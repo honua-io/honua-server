@@ -44,7 +44,7 @@ namespace Honua.Server.Tests.Import;
 [Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public class GeoServerImportEndpointTests : IAsyncLifetime
+public partial class GeoServerImportEndpointTests : IAsyncLifetime
 {
     private readonly DatabaseFixtureAdapter _database;
     private readonly TestGeoServerImportService _importService = new(TimeSpan.FromMilliseconds(250));
@@ -129,6 +129,26 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
         content!.RootElement.GetProperty("geoServerRestUrl").GetString().Should().Be("https://example.com/geoserver/rest");
         content.RootElement.GetProperty("version").GetString().Should().Be("2.28.0");
         content.RootElement.GetProperty("workspaces").GetArrayLength().Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [Endpoint("POST /api/v1/admin/import/geoserver/discover")]
+    [InlineData("discover", "TimeoutSeconds", 0)]
+    [InlineData("discover", "TimeoutSeconds", int.MaxValue)]
+    [InlineData("start", "RequestTimeoutSeconds", 0)]
+    [InlineData("start", "RequestTimeoutSeconds", int.MaxValue)]
+    public async Task ImportRequest_WithTimeoutOutOfRange_ReturnsBadRequest(string operation, string field, int seconds)
+    {
+        var client = await GetDefaultClientAsync();
+        var response = await client.PostAsJsonAsync($"/api/v1/admin/import/geoserver/{operation}", new Dictionary<string, object>
+        {
+            ["geoServerRestUrl"] = "https://example.com/geoserver/rest",
+            ["dryRun"] = true,
+            [JsonNamingPolicy.CamelCase.ConvertName(field)] = seconds
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain($"{field} must be");
     }
 
     [IntegrationTest]

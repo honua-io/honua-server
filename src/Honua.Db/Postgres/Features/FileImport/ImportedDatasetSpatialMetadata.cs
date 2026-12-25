@@ -105,19 +105,22 @@ internal static class ImportedDatasetSpatialMetadata
         return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
 
+    // This is the same key as the importer's session lock. Reentrant on its own connection;
+    // publication obtains it only after the importing connection releases the session lock.
+    internal static async Task LockTargetAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var advisory = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@lock_key, 0))", transaction.Connection, transaction);
+        advisory.Parameters.AddWithValue("lock_key", TargetLockKey(target.Schema, target.Table));
+        await advisory.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     internal static async Task<Identity> LockAndResolveAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction,
         string schema, string table, string geometryColumn, CancellationToken cancellationToken)
     {
-        // This is the same key as the importer's session lock. Reentrant on its own connection;
-        // publication obtains it only after the importing connection releases the session lock.
-        await using (var advisory = new NpgsqlCommand(
-            "SELECT pg_advisory_xact_lock(hashtextextended(@lock_key, 0))", connection, transaction))
-        {
-            advisory.Parameters.AddWithValue("lock_key", TargetLockKey(schema, table));
-            await advisory.ExecuteNonQueryAsync(cancellationToken);
-        }
-
+        await LockTargetAsync(transaction, (schema, table), cancellationToken);
         await LockRelationAsync(connection, transaction, schema, table, cancellationToken);
 
         await using var command = new NpgsqlCommand("""

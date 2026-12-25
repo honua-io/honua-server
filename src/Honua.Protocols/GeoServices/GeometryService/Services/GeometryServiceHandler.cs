@@ -7,6 +7,7 @@ using Honua.Core.Features.GeometryService.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Honua.Protocols.GeoServices.GeometryService.Models;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -33,6 +34,7 @@ internal sealed partial class GeometryServiceHandler(
     private const int MaxGeometryJsonLengthUpperBound = 10_000_000;
     private const int MaxRelationPairsPerRequest = 100_000;
     private const double MaxSampledDistancePairs = 10_000_000;
+    private const long MaxGeneralizeDistanceChecks = 50_000_000;
     private const double MeanEarthRadiusMeters = 6_371_000d;
 
     private const double PreserveShapeSegmentMeters = 10_000d;
@@ -883,7 +885,8 @@ internal sealed partial class GeometryServiceHandler(
             MaxDeviation = conversion.Value,
             MetricConversion = conversion,
             ResultBudget = GeometryServiceResultBudget.Create(context, geomInput.Geometries),
-            OverlayBudget = GeometryServiceOverlayBudget.Create(context)
+            OverlayBudget = GeometryServiceOverlayBudget.Create(context),
+            LineBudget = new LineSimplificationBudget(MaxGeneralizeDistanceChecks, ct)
         };
 
         GeometryServiceLog.RequestParsed(_logger, "generalize", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
@@ -1447,7 +1450,7 @@ internal sealed partial class GeometryServiceHandler(
             parameters.ZoneOneAt180);
 
     private static byte[] WritePoint(double x, double y)
-        => new WKBWriter().Write(
+        => new GeometryWkbWriter().Write(
             NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory().CreatePoint(new Coordinate(x, y)));
 
     private static Point ReadPoint(byte[] wkb) => (Point)new WKBReader().Read(wkb);
@@ -1649,7 +1652,7 @@ internal sealed partial class GeometryServiceHandler(
     private IResult ExecuteCut(CutParameters parameters, HonuaTelemetryScope scope)
     {
         var cutter = ReadGeometry(parameters.CutterJson);
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         var resultWkbs = new List<byte[]>();
         var cutIndexes = new List<int>();
 
@@ -1724,7 +1727,7 @@ internal sealed partial class GeometryServiceHandler(
         // Of the extendHow flags, only the two that keep an end from being extended apply.
         var extendableEnds = ParseExtendableEnds(parameters.ExtendHow);
         var trimLine = ReadGeometry(parameters.TrimExtendToJson);
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
 
         // Trimming tests each polyline segment against the trim line and keeps a piece per crossing.
         Geometry ReadChecked(string polylineJson)
@@ -1955,7 +1958,7 @@ internal sealed partial class GeometryServiceHandler(
     {
         // OffsetDistance is already in SR native units for uniform-scale CRSs, or in
         // ground meters when MetricConversion.Mode != LocalMetricMode.Native.
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         var joinStyle = ResolveOffsetJoinStyle(parameters.OffsetHow);
 
         var results = parameters.GeometryJsonStrings
@@ -2006,7 +2009,7 @@ internal sealed partial class GeometryServiceHandler(
             inputUnion = PreparedGeometryFactory.Prepare(NetTopologySuite.Operation.Union.UnaryUnionOp.Union(inputCollection));
         }
 
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         var results = new List<byte[]>();
         foreach (var polygon in polygonizer.GetPolygons().Cast<Geometry>())
         {
@@ -2031,7 +2034,7 @@ internal sealed partial class GeometryServiceHandler(
         parameters.OverlayBudget.Check(target, reshaper);
         var reshaped = ReshapeGeometry(target, reshaper);
 
-        var reshapedWkb = parameters.ResultBudget.Add(new WKBWriter().Write(reshaped));
+        var reshapedWkb = parameters.ResultBudget.Add(new GeometryWkbWriter().Write(reshaped));
         var geometryElement = _geometryConverter.ConvertWkbToGeoServicesGeometry(reshapedWkb, parameters.SR);
         var response = new GeometryServiceGeometryResponse { Geometry = geometryElement };
         GeometryServiceLog.BinaryOperationCompleted(_logger, "reshape", 1);
@@ -2574,7 +2577,7 @@ internal sealed partial class GeometryServiceHandler(
         {
             var (wkb1, wkb2) = parameters.CalculationType == MeasurementCalculationType.PreserveShape
                 ? SampleShapes((geometry1, geometry2), spatialContext, parameters.VertexBudget)
-                : (new WKBWriter().Write(geometry1), new WKBWriter().Write(geometry2));
+                : (new GeometryWkbWriter().Write(geometry1), new GeometryWkbWriter().Write(geometry2));
             var meters = await _operationService.DistanceAsync(wkb1, wkb2, parameters.SR, ct).ConfigureAwait(false);
             distance = meters / GroundLengthUnitMeters(parameters.DistanceUnit, spatialContext);
         }
@@ -2660,7 +2663,7 @@ internal sealed partial class GeometryServiceHandler(
         HonuaTelemetryScope scope,
         CancellationToken ct)
     {
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         var densified = new List<byte[]>(parameters.GeometryJsonStrings.Length);
         for (var i = 0; i < parameters.GeometryJsonStrings.Length; i++)
         {
@@ -2721,7 +2724,7 @@ internal sealed partial class GeometryServiceHandler(
             ? geometries[0]
             : factory.CreateGeometryCollection(geometries);
         var hull = combined.ConvexHull();
-        var hullWkb = parameters.ResultBudget.Add(new WKBWriter().Write(hull));
+        var hullWkb = parameters.ResultBudget.Add(new GeometryWkbWriter().Write(hull));
         var hullElement = _geometryConverter.ConvertWkbToGeoServicesGeometry(hullWkb, parameters.SR);
 
         var response = new GeometryServiceGeometryResponse { Geometry = hullElement };
@@ -2732,7 +2735,7 @@ internal sealed partial class GeometryServiceHandler(
 
     private IResult ExecuteGeneralize(GeneralizeParameters parameters, HonuaTelemetryScope scope)
     {
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         var generalized = parameters.GeometryJsonStrings
             .Select(geomJson => parameters.ResultBudget.Add(writer.Write(Generalize(ReadGeometry(geomJson), parameters))))
             .ToList();
@@ -2751,12 +2754,25 @@ internal sealed partial class GeometryServiceHandler(
         return GeometryServiceLocalMetricSpace.Transform(
             geometry,
             (parameters.MetricConversion, LocalMetricScaling.LargestInEnvelope),
-            part => NetTopologySuite.Simplify.DouglasPeuckerSimplifier.Simplify(part, parameters.MaxDeviation));
+            part => SimplifyLines(part, parameters));
+    }
+
+    private static Geometry SimplifyLines(Geometry geometry, GeneralizeParameters parameters)
+    {
+        try
+        {
+            return LineSimplification.Simplify(geometry, parameters.MaxDeviation, parameters.LineBudget);
+        }
+        catch (LineSimplificationLimitException)
+        {
+            throw new GeometryServiceLimitException(
+                $"Generalizing these geometries needs more than {MaxGeneralizeDistanceChecks} distance checks. Send fewer vertices or raise maxDeviation.");
+        }
     }
 
     private IResult ExecuteLabelPoints(LabelPointsParameters parameters, HonuaTelemetryScope scope)
     {
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         // InteriorPoint is guaranteed to lie inside the polygon, matching the
         // semantics GSR uses for label placement points.
         var points = parameters.GeometryJsonStrings
@@ -3109,7 +3125,7 @@ internal sealed partial class GeometryServiceHandler(
     {
         var projected = await ProjectItemsAsync(wkbs, new ProjectionSrids(srid, 4326), ct).ConfigureAwait(false);
         var boundaries = projected
-            .Select(static wkb => new WKBWriter().Write(new WKBReader().Read(wkb).Boundary))
+            .Select(static wkb => new GeometryWkbWriter().Write(new WKBReader().Read(wkb).Boundary))
             .ToArray();
         var areas = await _operationService.AreaManyAsync(projected, 4326, ct).ConfigureAwait(false);
         var perimeters = await _operationService.LengthManyAsync(boundaries, 4326, ct).ConfigureAwait(false);
@@ -3428,7 +3444,7 @@ internal sealed partial class GeometryServiceHandler(
         var spacingNative = ResolvePreserveShapeSpacingNative(geometry, spatialContext);
         if (!double.IsFinite(spacingNative) || spacingNative <= 0)
         {
-            return new WKBWriter().Write(geometry);
+            return new GeometryWkbWriter().Write(geometry);
         }
 
         // Sampling inserts vertices from a length and a spacing, as densify does. Sampled
@@ -3441,7 +3457,7 @@ internal sealed partial class GeometryServiceHandler(
         }
 
         var densified = NetTopologySuite.Densify.Densifier.Densify(geometry, spacingNative);
-        return new WKBWriter().Write(densified);
+        return new GeometryWkbWriter().Write(densified);
     }
 
     private static double ResolvePreserveShapeSpacingNative(

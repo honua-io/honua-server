@@ -21,6 +21,8 @@ internal sealed record PublicExportPromotionInput
 
     public required MetadataV2Service Service { get; init; }
 
+    public required MetadataV2Layer Layer { get; init; }
+
     public int StorageLayerId { get; init; }
 
     public int LayerIndex { get; init; }
@@ -135,7 +137,8 @@ internal sealed class PublicExportPromoter(
         PublicExportPromotionInput input,
         CancellationToken cancellationToken)
     {
-        var capturedCheck = await deps!.Eligibility.EvaluateAsync(input.Resource, input.Service, cancellationToken).ConfigureAwait(false);
+        var capturedCheck = await deps!.Eligibility.EvaluateAsync(
+            new PublicExportLayer(input.Resource, input.Service, input.Layer), cancellationToken).ConfigureAwait(false);
         if (!capturedCheck.IsEligible)
         {
             return StaysSignedIn(capturedCheck.Reason);
@@ -181,7 +184,7 @@ internal sealed class PublicExportPromoter(
         CancellationToken cancellationToken)
     {
         var snapshot = await deps!.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var target = new PublicExportLayerTarget(input.Service.Metadata.Id, input.Resource.Metadata.Id);
+        var target = new PublicExportLayerTarget(input.Service.Metadata.Id, input.Resource.Metadata.Id, input.Layer.Metadata.Id);
         return await deps.Eligibility.EvaluateSnapshotAsync(snapshot, target, cancellationToken).ConfigureAwait(false);
     }
 
@@ -194,6 +197,7 @@ internal sealed class PublicExportPromoter(
             Version = input.Descriptor.Version,
             ServiceId = input.Service.Metadata.Id,
             ResourceId = input.Resource.Metadata.Id,
+            LayerId = input.Layer.Metadata.Id,
             StorageLayerId = input.StorageLayerId,
             Title = input.Descriptor.Title ?? input.Resource.Metadata.Title ?? input.Descriptor.ExportId,
             CollectionUrl = collectionUrl.AbsoluteUri,

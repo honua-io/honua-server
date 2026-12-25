@@ -14,6 +14,7 @@ using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Honua.Tests.Telemetry;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
@@ -188,14 +189,7 @@ public class ImageServerSamplesHandlerTests
     [Operation(Operations.Query)]
     public async Task ReadAsync_WithDuplicateDimensions_ReturnsInvalidSelection()
     {
-        Activity? stoppedActivity = null;
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = static source => source.Name == "Honua.Core.Raster.Zarr",
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => stoppedActivity = activity,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture("Honua.Core.Raster.Zarr");
         var store = Substitute.For<IZarrStore>();
         var reader = new ZarrPointSliceReader(
             store,
@@ -215,11 +209,11 @@ public class ImageServerSamplesHandlerTests
         result.Status.Should().Be(ZarrPointSliceReadStatus.InvalidSelection);
         result.Error.Should().Contain("may be selected only once");
         await store.DidNotReceiveWithAnyArgs().ListByLayerAsync(default, default);
-        stoppedActivity.Should().NotBeNull();
-        stoppedActivity!.Status.Should().Be(ActivityStatusCode.Unset);
-        stoppedActivity.TagObjects.Should().Contain(
+        var span = capture.SingleActivity("zarr.point-slice.read-batch");
+        span.Status.Should().Be(ActivityStatusCode.Unset);
+        span.TagObjects.Should().Contain(
             tag => tag.Key == "honua.slice.failure_count" && Equals(tag.Value, 1));
-        stoppedActivity.TagObjects.Should().Contain(
+        span.TagObjects.Should().Contain(
             tag => tag.Key == "honua.slice.read_failure_count" && Equals(tag.Value, 0));
     }
 

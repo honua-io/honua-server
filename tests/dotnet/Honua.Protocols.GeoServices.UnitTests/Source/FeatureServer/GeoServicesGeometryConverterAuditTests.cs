@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.TestKit.Attributes;
@@ -13,6 +14,41 @@ namespace Honua.Protocols.GeoServices.Tests.Source.FeatureServer;
 
 public sealed class GeoServicesGeometryConverterAuditTests
 {
+    private static readonly GeometryLimits TwoDecimalPlaces = new()
+    {
+        MaxVerticesPerGeometry = 0,
+        MaxCoordinatePrecision = 2,
+        SimplifyTolerance = null
+    };
+
+    [UnitTest]
+    public void ConvertWkbToGeoServicesGeometry_MeasuredPoint_RoundsOnlyXAndY()
+    {
+        var point = GeoServicesGeometryConverter.ConvertWkbToGeoServicesGeometry(
+            WriteMeasuredWkb(new Point(new CoordinateZM(-1.125, 1.125, -2.125, 2.125))), geometryLimits: TwoDecimalPlaces);
+
+        point.Should().NotBeNull();
+        (point!.X, point.Y, point.Z, point.M).Should().Be((-1.13, 1.13, -2.125, 2.125));
+    }
+
+    [UnitTest]
+    public void ConvertWkbToGeoServicesGeometry_MeasuredLine_RoundsOnlyXAndY()
+    {
+        var line = new LineString(
+            [new CoordinateZM(-1.125, 1.125, -2.125, 2.125), new CoordinateZM(3.375, -3.375, 4.625, -4.625)]);
+
+        var converted = GeoServicesGeometryConverter.ConvertWkbToGeoServicesGeometry(
+            WriteMeasuredWkb(line), geometryLimits: TwoDecimalPlaces);
+
+        var path = converted!.Paths.Should().ContainSingle().Subject;
+        path.Should().HaveCount(2);
+        path[0].Should().Equal(-1.13, 1.13, -2.125, 2.125);
+        path[1].Should().Equal(3.38, -3.38, 4.625, -4.625);
+    }
+
+    private static byte[] WriteMeasuredWkb(Geometry geometry)
+        => new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true, emitM: true).Write(geometry);
+
     [UnitTest]
     public void SRV_GS_019_ConvertPolygon_WithNestedLake_AssignsHoleToSmallestContainingShell()
     {
@@ -268,6 +304,20 @@ public sealed class GeoServicesGeometryConverterAuditTests
         var polygons = converted.Should().BeOfType<MultiPolygon>().Which.Geometries.Cast<Polygon>().ToArray();
         polygons.Should().HaveCount(5_001);
         polygons.Sum(polygon => polygon.NumInteriorRings).Should().Be(5_000);
+    }
+
+    [UnitTest]
+    public void WriteWkb_LargePolygon_KeepsEveryRing()
+    {
+        var holes = Enumerable.Range(0, 20_000).Select(i => CounterClockwiseSquare((i * 2) + 1, 1, (i * 2) + 2, 2));
+        var polygon = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+            new GeoServicesGeometry { Rings = [ClockwiseSquare(0, 0, 50_000, 3), .. holes] })!;
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+
+        var wkb = GeoServicesGeometryConverter.WriteWkb(polygon);
+
+        (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore).Should().BeLessThan(20L * wkb.Length);
+        ((Polygon)new NetTopologySuite.IO.WKBReader().Read(wkb)).NumInteriorRings.Should().Be(20_000);
     }
 
     [UnitTest]

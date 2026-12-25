@@ -4,6 +4,7 @@
 using System.Text.Json;
 using System.Xml.Linq;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Infrastructure.Helpers;
 using Honua.Protocols.GeoServices.GPServer.Models;
 using Honua.ServiceDefaults;
@@ -124,7 +125,7 @@ internal static class GPServerSoapEndpoints
                     return Complete(scope, CreateSoapFault("The requested GPServer SOAP operation is not implemented.", StatusCodes.Status501NotImplemented, soap));
             }
 
-            return Complete(scope, CreateSoapResponse(soap, operation.Name.Namespace, name + "Response", result));
+            return Complete(scope, CreateSoapResponse(soap, operation.Name.NamespaceUri(), name + "Response", result));
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {

@@ -16,6 +16,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -317,11 +318,14 @@ internal sealed partial class Wfs20Handler
     // OWSLib rejects as ambiguous. Only discovery listings collapse; explicit typenames and RESOURCEID
     // requests still resolve every publication. Publishing also writes a STAC collection publication
     // beside the feature publication; it is listed only when the layer has no other publication,
-    // because it does not carry the layer's declared edit capabilities.
+    // because it does not carry the layer's declared edit capabilities. Publications with different filters
+    // are different layers and are all listed.
     private static ImmutableArray<WfsFeatureTypeDescriptor> SelectAdvertisedFeatureTypes(
         ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes)
         => InPublicationPreference(publishedTypes)
-            .DistinctBy(static featureType => featureType.StorageLayerId)
+            .DistinctBy(static featureType => (
+                featureType.StorageLayerId,
+                LayerReadSecurityTarget.ViewOf(featureType.Snapshot, featureType.Resource, featureType.Publication)))
             .OrderBy(static featureType => featureType.StorageLayerId)
             .ToImmutableArray();
 

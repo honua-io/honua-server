@@ -62,6 +62,9 @@ internal sealed class StreamSubscriptionFilter
 
     public int[]? LayerIds => _layerIds;
 
+    // The published layers the subscription was opened for; null when it covers every dataset.
+    public string[]? PublicationIds { get; init; }
+
     internal StreamSubscriberSecurity? SubscriberSecurity => _subscriberSecurity;
 
     internal FeatureStreamEnvelope? PrepareDelivery(FeatureStreamEnvelope envelope)

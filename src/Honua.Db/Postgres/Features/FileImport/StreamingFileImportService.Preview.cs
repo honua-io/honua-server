@@ -187,20 +187,19 @@ internal sealed partial class StreamingFileImportService
             var headerFeatureCount = ReadPreviewHeaderFeatureCount(fileStream, format.Value);
 
             // Stream features but only collect up to the limit
-            var features = new List<IFeature>();
+            IFeature? firstFeature = null;
+            var previewed = new CoordinateScan();
+            var previewedCount = 0;
             var featureStream = format.Value switch
             {
                 SupportedFileFormat.GeoJson => _geoJsonReader.ReadFeaturesAsync(fileStream, cancellationToken),
                 SupportedFileFormat.GeoServicesJson => GeoServicesJsonFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
                 SupportedFileFormat.Wkb => WkbFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
-                SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(
-                    fileStream,
-                    new WktReadOptions { MaxRecordBytes = _limits.MaxSingleFeatureBytes },
-                    cancellationToken),
-                SupportedFileFormat.Kml => KmlFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
-                SupportedFileFormat.Gpx => GpxFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
-                SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
-                SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(fileStream, delimiterOverride: null, diagnostics: null, request.CsvOptions, cancellationToken),
+                SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(fileStream, WktOptionsFor(diagnostics: null), cancellationToken),
+                SupportedFileFormat.Kml => KmlFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
+                SupportedFileFormat.Gpx => GpxFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
+                SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
+                SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(fileStream, delimiterOverride: null, diagnostics: null, LimitedCsvOptions(request.CsvOptions), cancellationToken),
                 SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
                 SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(shapefileScratch!, cancellationToken),
                 SupportedFileFormat.GeoPackage => ReadGeoPackageLayerAsync(
@@ -235,9 +234,11 @@ internal sealed partial class StreamingFileImportService
                 }
 
                 totalStreamedCount++;
-                if (features.Count < _limits.MaxPreviewFeatures)
+                if (previewedCount < _limits.MaxPreviewFeatures)
                 {
-                    features.Add(feature);
+                    firstFeature ??= feature;
+                    previewed.Add(feature);
+                    previewedCount++;
                 }
                 else if (!needsFullCount)
                 {
@@ -245,17 +246,17 @@ internal sealed partial class StreamingFileImportService
                 }
             }
 
-            var previewCrs = PreviewCoordinateSystem(format.Value, coordinateSystem ?? FromDetectedSrid(format.Value, detectedSrid), features);
+            var previewCrs = PreviewCoordinateSystem(format.Value, coordinateSystem ?? FromDetectedSrid(format.Value, detectedSrid), previewed);
 
             return new FilePreview
             {
                 Format = format.Value,
                 TotalFeatureCount = geoParquetTotalRows.HasValue
                     ? (int)Math.Min(geoParquetTotalRows.Value, int.MaxValue)
-                    : headerFeatureCount ?? (needsFullCount ? totalStreamedCount : features.Count),
+                    : headerFeatureCount ?? (needsFullCount ? totalStreamedCount : previewedCount),
                 DetectedSrid = detectedSrid,
                 CoordinateSystem = previewCrs.CoordinateSystem,
-                SampleProperties = GetPreviewSampleProperties(features.FirstOrDefault()),
+                SampleProperties = GetPreviewSampleProperties(firstFeature),
                 AvailableLayers = availableLayers,
                 Warnings = previewCrs.Warning is null ? warnings : [.. warnings, previewCrs.Warning]
             };

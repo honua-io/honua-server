@@ -16,7 +16,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
 [Collection("Database")]
 [Protocol(TestProtocols.FeatureServer)]
-public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
+public sealed partial class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
 {
     private const int MaxChangesPerLayer = 250;
 

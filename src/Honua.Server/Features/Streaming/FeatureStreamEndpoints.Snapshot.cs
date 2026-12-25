@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Realtime;
 using Honua.Infrastructure.Events;
@@ -472,7 +473,7 @@ internal static partial class FeatureStreamEndpoints
 
         foreach (var layerId in layerIds)
         {
-            var descriptor = ResolveStreamLayer(graph, service, layerId);
+            var descriptor = ResolveSnapshotLayer(new(graph, service, layerId), filter);
             if (descriptor is null)
             {
                 FeatureStreamLog.SnapshotUnservable(logger, layerId, "layer-not-in-catalog");
@@ -483,6 +484,7 @@ internal static partial class FeatureStreamEndpoints
 
             try
             {
+                using var layerScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
                 var probeIds = await deps.FeatureReader.QueryObjectIdsAsync(
                     descriptor.LayerId,
                     new FeatureQuery { Limit = 1 },
@@ -523,6 +525,27 @@ internal static partial class FeatureStreamEndpoints
 
         return null;
     }
+
+    // A subscribed layer that is gone is not replaced by another layer of its dataset.
+    private static StreamLayerDescriptor? ResolveSnapshotLayer(StreamLayerRequest request, StreamSubscriptionFilter filter)
+        => ResolveSubscribedLayer(request.Snapshot, filter, request.LayerId)
+            ?? (ResolveStreamLayer(request.Snapshot, request.Service, request.LayerId) is { } layer && (filter.PublicationIds is null || layer.Publication is null)
+                ? layer
+                : null);
+
+    // A baseline is refused when the subscription drops rows, so of several subscribed layers over one dataset the one
+    // without a filter holds everything the deltas will report.
+    private static StreamLayerDescriptor? ResolveSubscribedLayer(
+        MetadataV2GraphSnapshot graph,
+        StreamSubscriptionFilter filter,
+        int layerId)
+        => filter.PublicationIds?
+            .Select(id => graph.Index.PublicationsById.GetValueOrDefault(id))
+            .OfType<MetadataV2Layer>()
+            .Select(publication => CreateStreamLayer(graph, publication, graph.Index.ServicesById.GetValueOrDefault(publication.ServiceId)))
+            .Where(layer => layer?.LayerId == layerId)
+            .OrderBy(layer => LayerReadSecurityTarget.ForLayer(graph, layer!.Resource, layer.Publication!).HasPermanentFilter)
+            .FirstOrDefault();
 
     // An explicit cursor of zero is a real resume, and a trimmed window cannot be served as deltas alone.
     private static async Task<string?> ResolveResnapshotReasonAsync(
@@ -648,7 +671,7 @@ internal static partial class FeatureStreamEndpoints
                 break;
             }
 
-            var descriptor = ResolveStreamLayer(graph, service, layerId);
+            var descriptor = ResolveSnapshotLayer(new(graph, service, layerId), filter);
             if (descriptor is null)
             {
                 // The subscription filter authorized this layer at subscribe time; a
@@ -668,6 +691,8 @@ internal static partial class FeatureStreamEndpoints
                 incompleteReason ??= SnapshotIncompleteReasons.ScanBound;
                 break;
             }
+
+            using var layerScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
 
             // Identifier-first paging: one bounded id sweep, then ordered fetches by object
             // id. Offset paging over an unordered result would be unstable across pages.
@@ -717,13 +742,17 @@ internal static partial class FeatureStreamEndpoints
 
                     var projection = ProjectSnapshotFeature(
                         feature,
-                        serviceId,
-                        descriptor.LayerId,
-                        layerSrid,
-                        filter,
-                        snapshotId,
-                        subscriptionId,
-                        baselineCursor);
+                        new SnapshotLayerScope
+                        {
+                            ServiceId = serviceId,
+                            LayerId = descriptor.LayerId,
+                            LayerSrid = layerSrid,
+                            Filter = filter,
+                            SnapshotId = snapshotId,
+                            SubscriptionId = subscriptionId,
+                            BaselineCursor = baselineCursor,
+                        },
+                        logger);
                     if (projection is null)
                     {
                         continue;
@@ -865,44 +894,50 @@ internal static partial class FeatureStreamEndpoints
         }
     }
 
+    private sealed record SnapshotLayerScope
+    {
+        public required string ServiceId { get; init; }
+        public required int LayerId { get; init; }
+        public int? LayerSrid { get; init; }
+        public required StreamSubscriptionFilter Filter { get; init; }
+        public required string SnapshotId { get; init; }
+        public required string SubscriptionId { get; init; }
+        public required long BaselineCursor { get; init; }
+    }
+
     private static SnapshotFeatureProjection? ProjectSnapshotFeature(
         Feature feature,
-        string serviceId,
-        int layerId,
-        int? layerSrid,
-        StreamSubscriptionFilter filter,
-        string snapshotId,
-        string subscriptionId,
-        long baselineCursor)
+        SnapshotLayerScope scope,
+        ILogger logger)
     {
         var objectId = feature.ObjectId ?? feature.Id;
-        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, layerSrid);
+        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, scope.LayerSrid, logger);
         var rawAttributes = FeatureStreamPublisher.ParseAttributes(enrichment.PropertiesJson);
 
         // Evaluate the subscription predicate against an insert-shaped envelope: the same
         // representation and the same rules the live broadcast path uses.
         var probe = new FeatureStreamEnvelope
         {
-            EventId = snapshotId,
-            Cursor = baselineCursor,
+            EventId = scope.SnapshotId,
+            Cursor = scope.BaselineCursor,
             Timestamp = DateTimeOffset.UtcNow,
-            ServiceId = serviceId,
-            LayerId = layerId,
+            ServiceId = scope.ServiceId,
+            LayerId = scope.LayerId,
             ObjectId = objectId,
             FeatureId = objectId.ToString(CultureInfo.InvariantCulture),
             Operation = "insert",
             Protocol = "snapshot",
-            RequestId = snapshotId,
-            SubscriptionId = subscriptionId,
+            RequestId = scope.SnapshotId,
+            SubscriptionId = scope.SubscriptionId,
             Attributes = rawAttributes
         };
 
-        if (!filter.Matches(probe, enrichment.GeometryEnvelope, enrichment.PropertiesJson))
+        if (!scope.Filter.Matches(probe, enrichment.GeometryEnvelope, enrichment.PropertiesJson))
         {
             return null;
         }
 
-        var delivered = filter.PrepareDelivery(probe);
+        var delivered = scope.Filter.PrepareDelivery(probe);
         if (delivered is null)
         {
             return null;
@@ -914,11 +949,11 @@ internal static partial class FeatureStreamEndpoints
             : null;
 
         return new SnapshotFeatureProjection(
-            snapshotId,
-            subscriptionId,
-            baselineCursor,
-            serviceId,
-            layerId,
+            scope.SnapshotId,
+            scope.SubscriptionId,
+            scope.BaselineCursor,
+            scope.ServiceId,
+            scope.LayerId,
             delivered.FeatureId,
             objectId,
             geometry,

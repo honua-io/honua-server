@@ -3,6 +3,7 @@
 
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Capabilities;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Metadata.Services;
 using System.Collections.Immutable;
 using System.Diagnostics;
@@ -199,16 +200,17 @@ internal sealed partial class Wfs20Handler
                 cancellationToken).ConfigureAwait(false);
             var planSet = await BuildLayerQueryPlansAsync(
                 selectedTypes,
-                propertyName,
-                sortBy,
-                bbox,
-                normalizedFilter,
-                featureId,
-                srsName,
-                offset: 0,
-                count: limit,
-                cancellationToken,
-                wfsVersion: version).ConfigureAwait(false);
+                new LayerQueryRequest(new LayerPage(0, limit))
+                {
+                    PropertyName = propertyName,
+                    SortBy = sortBy,
+                    Bbox = bbox,
+                    Filter = normalizedFilter,
+                    ResourceId = featureId,
+                    SrsName = srsName,
+                    WfsVersion = version
+                },
+                cancellationToken).ConfigureAwait(false);
 
             if (isHitsRequest)
             {
@@ -1109,13 +1111,13 @@ internal sealed partial class Wfs20Handler
 
         var root = document.Root;
         if (root is null ||
-            !string.Equals(root.Name.NamespaceName, OgcFilterNamespace, StringComparison.Ordinal) ||
+            !string.Equals(root.Name.NamespaceUri(), OgcFilterNamespace, StringComparison.Ordinal) ||
             !string.Equals(root.Name.LocalName, "Filter", StringComparison.Ordinal))
         {
             return filter;
         }
 
-        return NormalizeLegacyFilterElement(root).ToString(SaveOptions.DisableFormatting);
+        return XmlDocumentSerializer.Serialize(NormalizeLegacyFilterElement(root));
     }
 
     private static void ThrowIfLegacyXmlLimitExceeded(XmlException ex)
@@ -1145,7 +1147,7 @@ internal sealed partial class Wfs20Handler
         {
             var document = SecureXmlDocumentParser.Parse(filter, LoadOptions.PreserveWhitespace);
             var root = document.Root ?? throw Fes20ParseException.Reportable("FILTER must contain a root element.");
-            return NormalizeLegacyFilterElement(root).ToString(SaveOptions.DisableFormatting);
+            return XmlDocumentSerializer.Serialize(NormalizeLegacyFilterElement(root));
         }
         catch (XmlException ex)
         {
@@ -1193,7 +1195,7 @@ internal sealed partial class Wfs20Handler
         var localName = element.Name.LocalName switch
         {
             "PropertyName" => "ValueReference",
-            "FeatureId" => "ResourceId",
+            "FeatureId" or "GmlObjectId" => "ResourceId",
             "outerBoundaryIs" => "exterior",
             "innerBoundaryIs" => "interior",
             _ => element.Name.LocalName
@@ -1201,12 +1203,12 @@ internal sealed partial class Wfs20Handler
 
         if (IsLegacyGmlElement(element) || IsKnownGmlElement(localName))
         {
-            return XName.Get(localName, Wfs20Utilities.GmlNamespace);
+            return element.Name.RenamedTo(localName, Wfs20Utilities.GmlNamespace);
         }
 
         if (IsLegacyFilterElement(element) || IsKnownFilterElement(localName))
         {
-            return XName.Get(localName, Wfs20Utilities.FesNamespace);
+            return element.Name.RenamedTo(localName, Wfs20Utilities.FesNamespace);
         }
 
         return element.Name;
@@ -1216,25 +1218,32 @@ internal sealed partial class Wfs20Handler
     {
         foreach (var attribute in source.Attributes())
         {
-            if (attribute.IsNamespaceDeclaration)
+            if (attribute.DeclaresNamespace())
             {
                 continue;
             }
 
             var attributeName = attribute.Name;
-            if (string.Equals(source.Name.LocalName, "FeatureId", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(attribute.Name.LocalName, "fid", StringComparison.OrdinalIgnoreCase))
+            if (IsLegacyFeatureIdentifier(source.Name.LocalName, attribute.Name))
             {
                 attributeName = "rid";
             }
-            else if (string.Equals(attribute.Name.NamespaceName, GmlLegacyNamespace, StringComparison.Ordinal))
+            else if (string.Equals(attribute.Name.NamespaceUri(), GmlLegacyNamespace, StringComparison.Ordinal))
             {
-                attributeName = XName.Get(attribute.Name.LocalName, Wfs20Utilities.GmlNamespace);
+                attributeName = attribute.Name.RenamedTo(attribute.Name.LocalName, Wfs20Utilities.GmlNamespace);
             }
 
             target.SetAttributeValue(attributeName, attribute.Value);
         }
     }
+
+    private static bool IsLegacyFeatureIdentifier(string elementName, XName attributeName)
+        => elementName switch
+        {
+            "FeatureId" => string.Equals(attributeName.LocalName, "fid", StringComparison.OrdinalIgnoreCase),
+            "GmlObjectId" => attributeName == XName.Get("id", GmlLegacyNamespace),
+            _ => false
+        };
 
     private static bool TryCreateLegacyCoordinateGeometry(XElement element, out XElement normalizedGeometry)
     {
@@ -1296,7 +1305,7 @@ internal sealed partial class Wfs20Handler
 
     private static XElement CreateNormalizedGmlElement(XElement source, string localName)
     {
-        var element = new XElement(XName.Get(localName, Wfs20Utilities.GmlNamespace));
+        var element = new XElement(source.Name.RenamedTo(localName, Wfs20Utilities.GmlNamespace));
         CopyNormalizedLegacyAttributes(source, element);
         return element;
     }
@@ -1430,12 +1439,12 @@ internal sealed partial class Wfs20Handler
     }
 
     private static bool IsLegacyFilterElement(XElement element)
-        => string.Equals(element.Name.NamespaceName, OgcFilterNamespace, StringComparison.Ordinal) ||
-           string.Equals(element.Name.NamespaceName, Wfs20Utilities.FesNamespace, StringComparison.Ordinal);
+        => string.Equals(element.Name.NamespaceUri(), OgcFilterNamespace, StringComparison.Ordinal) ||
+           string.Equals(element.Name.NamespaceUri(), Wfs20Utilities.FesNamespace, StringComparison.Ordinal);
 
     private static bool IsLegacyGmlElement(XElement element)
-        => string.Equals(element.Name.NamespaceName, GmlLegacyNamespace, StringComparison.Ordinal) ||
-           string.Equals(element.Name.NamespaceName, Wfs20Utilities.GmlNamespace, StringComparison.Ordinal);
+        => string.Equals(element.Name.NamespaceUri(), GmlLegacyNamespace, StringComparison.Ordinal) ||
+           string.Equals(element.Name.NamespaceUri(), Wfs20Utilities.GmlNamespace, StringComparison.Ordinal);
 
     private static bool IsKnownFilterElement(string localName)
         => localName is

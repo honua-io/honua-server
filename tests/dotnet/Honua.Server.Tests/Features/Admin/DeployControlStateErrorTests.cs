@@ -31,9 +31,9 @@ public sealed class DeployControlStateErrorTests
         conflictBody.Value.Detail.Should().NotContain("temporarily unavailable");
 
         var unavailable = await SubmitAsync(store: null);
-        var problem = unavailable.Should().BeOfType<ProblemHttpResult>().Subject;
+        var problem = unavailable.Should().BeOfType<JsonHttpResult<ProblemDetailsResponse>>().Subject;
         problem.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
-        problem.ProblemDetails.Detail.Should().Be("Deploy control is temporarily unavailable.");
+        problem.Value!.Detail.Should().Be("Deploy control is temporarily unavailable.");
     }
 
     private static async Task<IResult> SubmitAsync(IWorkflowOperationStore? store)

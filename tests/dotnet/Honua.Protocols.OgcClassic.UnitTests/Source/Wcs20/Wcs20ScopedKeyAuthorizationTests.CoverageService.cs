@@ -11,6 +11,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wcs20;
 public sealed partial class Wcs20ScopedKeyAuthorizationTests
 {
     private static readonly string[] MapProtocols = ["Wms", "MapServer"];
+    private static readonly string[] ImageProtocols = ["ImageServer"];
 
     public static TheoryData<string, string> EveryVersionAndOperation()
     {
@@ -55,12 +56,52 @@ public sealed partial class Wcs20ScopedKeyAuthorizationTests
 
     [UnitTheory]
     [MemberData(nameof(EveryVersionAndOperation))]
+    public async Task DirectRoute_ImageServiceWithoutWcs_IsNotFoundForAReader(string version, string operation)
+    {
+        var graph = Graph();
+        graph = graph with
+        {
+            Services = graph.Services.Select(service => service with
+            {
+                Protocols = ImageProtocols,
+                EnabledProtocols = ImageProtocols
+            }).ToArray()
+        };
+
+        await AssertNotFoundForAReaderAsync(version, operation, graph);
+    }
+
+    [UnitTheory]
+    [MemberData(nameof(EveryVersionAndOperation))]
+    public async Task DirectRoute_WcsDisabledOnTheLayer_IsNotFoundForAReader(string version, string operation)
+    {
+        var graph = Graph();
+        graph = graph with
+        {
+            Publications = graph.Publications.Select(layer => layer with { DisabledProtocols = ["Wcs"] }).ToArray()
+        };
+
+        await AssertNotFoundForAReaderAsync(version, operation, graph);
+    }
+
+    [UnitTheory]
+    [MemberData(nameof(EveryVersionAndOperation))]
     public async Task DirectRoute_UnpublishedRaster_IsNotFound(string version, string operation)
     {
         var graph = MapOnlyGraph(datasetPolicy: null) with { Publications = [] };
 
         var result = await ExecuteAsync(version, operation, User("reader"), graph: graph, directLayer: 101);
 
+        result.Status.Should().Be(404, result.Text);
+        AssertDenied(result);
+    }
+
+    private static async Task AssertNotFoundForAReaderAsync(string version, string operation, MetadataV2Graph graph)
+    {
+        var served = await ExecuteAsync(version, operation, User("reader"), graph: Graph(), directLayer: 101);
+        var result = await ExecuteAsync(version, operation, User("reader"), graph: graph, directLayer: 101);
+
+        served.Status.Should().Be(200, served.Text);
         result.Status.Should().Be(404, result.Text);
         AssertDenied(result);
     }

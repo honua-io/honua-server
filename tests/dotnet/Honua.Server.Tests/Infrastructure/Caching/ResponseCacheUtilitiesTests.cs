@@ -41,10 +41,19 @@ public sealed class ResponseCacheUtilitiesTests
             path: "/odata/Features(0)",
             queryString: "?$top=25");
 
-        var firstKey = ResponseCacheUtilities.BuildODataLayerKey(0, first.Request);
-        var secondKey = ResponseCacheUtilities.BuildODataLayerKey(0, second.Request);
+        var firstKey = ResponseCacheUtilities.BuildODataLayerKey(0, "layer", first.Request);
+        var secondKey = ResponseCacheUtilities.BuildODataLayerKey(0, "layer", second.Request);
 
         firstKey.Should().NotBe(secondKey);
+    }
+
+    [UnitTest]
+    public void BuildODataLayerKey_NumberLeadsToAnotherLayer_ProducesDifferentKey()
+    {
+        var request = new DefaultHttpContext().Request;
+
+        ResponseCacheUtilities.BuildODataLayerKey(0, "primary", request)
+            .Should().NotBe(ResponseCacheUtilities.BuildODataLayerKey(0, "sibling", request));
     }
 
     [Fact]
@@ -64,8 +73,8 @@ public sealed class ResponseCacheUtilitiesTests
             queryString: "?$top=25",
             prefer: "odata.track-changes");
 
-        var baselineKey = ResponseCacheUtilities.BuildODataLayerKey(0, baseline.Request);
-        var trackChangesKey = ResponseCacheUtilities.BuildODataLayerKey(0, trackChanges.Request);
+        var baselineKey = ResponseCacheUtilities.BuildODataLayerKey(0, "layer", baseline.Request);
+        var trackChangesKey = ResponseCacheUtilities.BuildODataLayerKey(0, "layer", trackChanges.Request);
 
         baselineKey.Should().NotBe(trackChangesKey);
     }
@@ -91,8 +100,8 @@ public sealed class ResponseCacheUtilitiesTests
             prefer: "foo|bar");
         second.Request.Headers.Accept = "application/json";
 
-        var firstKey = ResponseCacheUtilities.BuildODataLayerKey(0, first.Request);
-        var secondKey = ResponseCacheUtilities.BuildODataLayerKey(0, second.Request);
+        var firstKey = ResponseCacheUtilities.BuildODataLayerKey(0, "layer", first.Request);
+        var secondKey = ResponseCacheUtilities.BuildODataLayerKey(0, "layer", second.Request);
 
         firstKey.Should().NotBe(secondKey);
     }
@@ -113,8 +122,8 @@ public sealed class ResponseCacheUtilitiesTests
             path: "/odata/Features(0)",
             queryString: "?a=1&b=2");
 
-        var encodedValueKey = ResponseCacheUtilities.BuildODataLayerKey(0, encodedValue.Request);
-        var separateParametersKey = ResponseCacheUtilities.BuildODataLayerKey(0, separateParameters.Request);
+        var encodedValueKey = ResponseCacheUtilities.BuildODataLayerKey(0, "layer", encodedValue.Request);
+        var separateParametersKey = ResponseCacheUtilities.BuildODataLayerKey(0, "layer", separateParameters.Request);
 
         encodedValueKey.Should().NotBe(separateParametersKey);
     }
@@ -505,8 +514,8 @@ public sealed class ResponseCacheUtilitiesTests
             path: "/ogc/features/collections/7/items",
             queryString: "?limit=10");
 
-        var aliasKey = ResponseCacheUtilities.BuildOgcCollectionKey("pub-parcels", alias.Request);
-        var numericKey = ResponseCacheUtilities.BuildOgcCollectionKey("pub-parcels", numeric.Request);
+        var aliasKey = ResponseCacheUtilities.BuildOgcCollectionKey("pub-parcels", alias.Request, "https://api.example.test");
+        var numericKey = ResponseCacheUtilities.BuildOgcCollectionKey("pub-parcels", numeric.Request, "https://api.example.test");
 
         aliasKey.Should().StartWith("response:query:ogc:collection:pub-parcels:");
         numericKey.Should().StartWith("response:query:ogc:collection:pub-parcels:");

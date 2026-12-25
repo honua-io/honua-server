@@ -21,6 +21,7 @@ internal static partial class OgcFeatureEditGate
     }
 
     // Ended is the result that stops the edit before the write; any rejection fails the whole request.
+    [RequiresPublishedLayerScope]
     internal static async Task<(FeatureEditBatch Batch, FeatureEditResult? Ended)> PrepareAsync(
         Target target,
         FeatureEditBatch batch,

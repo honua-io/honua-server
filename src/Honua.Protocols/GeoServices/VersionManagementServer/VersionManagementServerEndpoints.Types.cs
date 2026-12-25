@@ -55,6 +55,10 @@ public static partial class VersionManagementServerEndpoints
 
     private readonly record struct RestoreParseInput(Guid VersionId, string Owner, IReadOnlyDictionary<string, StringValues> Values);
 
+    private readonly record struct RequestedResolution(VersionConflictResolution Resolution, int? ServiceLayerId);
+
+    private readonly record struct ShownConflict(VersionReconcileConflict Conflict, int[] ServiceLayerIds);
+
     private readonly record struct IntBounds(int Default, int Min, int Max);
 
     private readonly record struct DifferencesGateResult
@@ -199,9 +203,7 @@ public static partial class VersionManagementServerEndpoints
         string canonicalServiceId,
         (Guid VersionId, VersionJob Job) target)
     {
-        var matchesService = string.Equals(target.Job.Service, canonicalServiceId, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(target.Job.Service, route.ServiceId, StringComparison.OrdinalIgnoreCase);
-        if (!matchesService
+        if (!await IsJobOfServiceAsync(target.Job, canonicalServiceId, new ContextToken(route.Context, route.Context.RequestAborted)).ConfigureAwait(false)
             || target.Job.VersionId != target.VersionId
             || await FindVisibleVersionAsync(route.VersionManager, target.VersionId, new VersionLookupScope(route.Context, canonicalServiceId))
                 .ConfigureAwait(false) is not { } jobVersion)
@@ -218,4 +220,10 @@ public static partial class VersionManagementServerEndpoints
 
         return null;
     }
+
+    // A stored job can name its service by the text of the request that started it, so that text is resolved like a request path.
+    private static async Task<bool> IsJobOfServiceAsync(VersionJob job, string serviceId, ContextToken call)
+        => string.Equals(job.Service, serviceId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(
+                (await FindServiceAsync(job.Service, call).ConfigureAwait(false))?.Metadata.Id, serviceId, StringComparison.Ordinal);
 }

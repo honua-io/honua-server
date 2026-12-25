@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
@@ -33,7 +34,7 @@ internal static class McpCentralApprovalGate
 
     // A state-changing tool an agent calls runs only under a person's approval. A tool that can
     // file its call as a proposal does so; any other tool is refused with no side effect.
-    public static Task<McpToolsCallResult> InvokeAsync(
+    public static async Task<McpToolsCallResult> InvokeAsync(
         HttpContext httpContext,
         McpGatedToolCall call,
         CancellationToken cancellationToken)
@@ -41,13 +42,26 @@ internal static class McpCentralApprovalGate
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(call);
 
-        if (!RequiresHumanApproval(httpContext, call.Tool))
+        var requiresApproval = RequiresHumanApproval(httpContext, call.Tool);
+        if (call.Tool is IMcpProposingTool proposing && (requiresApproval || !proposing.ResumesDirectCalls))
         {
-            return call.Tool.InvokeAsync(httpContext, call.Arguments, cancellationToken);
+            var requester = new ApprovalRequester(
+                proposing.ProposalOperationId, McpAuthorizationHelper.ResolveActorId(httpContext.User));
+            if (await ApprovalContinuation.TryResumeAsync(httpContext, requester, cancellationToken).ConfigureAwait(false)
+                is { } resumed)
+            {
+                return resumed;
+            }
         }
 
-        return call.Tool is IMcpProposingTool proposing
-            ? proposing.ProposeAsync(httpContext, call.Arguments, cancellationToken)
+        if (!requiresApproval)
+        {
+            return await call.Tool.InvokeAsync(httpContext, call.Arguments, cancellationToken).ConfigureAwait(false);
+        }
+
+        return call.Tool is IMcpProposingTool filing
+            ? ApprovalContinuation.Offer(
+                httpContext, await filing.ProposeAsync(httpContext, call.Arguments, cancellationToken).ConfigureAwait(false))
             : throw Refusal(call.Tool);
     }
 

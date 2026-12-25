@@ -201,14 +201,14 @@ public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateD
         // Simulate a restart: a fresh manager instance reads the durable pending conflict the prior run
         // persisted, and a re-run recomputes the same pending set (idempotent) without double-counting.
         var secondManager = CreateVersionManager();
-        var pendingAfterRestart = await secondManager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None);
+        var pendingAfterRestart = await secondManager.GetPendingConflictsAsync(version.VersionId, cancellationToken: CancellationToken.None);
         pendingAfterRestart.Should().ContainSingle(c => c.ObjectId == feature.Id);
 
         var second = await secondManager.ReconcileAsync(version.VersionId, cancellationToken: CancellationToken.None);
         second.CanPost.Should().BeFalse();
         second.Conflicts.Should().ContainSingle(c => c.ObjectId == feature.Id);
 
-        var pendingAfterRerun = await secondManager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None);
+        var pendingAfterRerun = await secondManager.GetPendingConflictsAsync(version.VersionId, cancellationToken: CancellationToken.None);
         pendingAfterRerun.Should().HaveCount(1, "a re-run refreshes rather than duplicates the pending set");
     }
 

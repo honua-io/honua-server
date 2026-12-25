@@ -35,6 +35,9 @@ internal sealed partial class ReportingFileImportService(
 
     public string[] GetSupportedExtensions() => inner.GetSupportedExtensions();
 
+    public Task<ImportResult?> CheckImportAsync(ImportRequest request, CancellationToken cancellationToken = default)
+        => inner.CheckImportAsync(request, cancellationToken);
+
     public Task<FilePreview> PreviewFileAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
         => inner.PreviewFileAsync(fileStream, fileName, cancellationToken);
 

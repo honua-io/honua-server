@@ -6,8 +6,8 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using NetTopologySuite.Features;
-using NetTopologySuite.IO;
 using Npgsql;
 using FileGdb = Honua.Core.Features.FileImport.Services.FileGdb;
 using Honua.Core.Features.Migration.Abstractions;
@@ -119,8 +119,9 @@ internal sealed partial class StreamingFileImportService
                 // FileGDB/shapefile XYM/XYZM measures are preserved without forcing
                 // every 2-D coordinate through an emitZ/emitM writer (which serializes NaN
                 // Z/M ordinates that PostGIS rejects, dropping otherwise-valid rows).
-                var wkbWriter = new WKBWriter();
+                var wkbWriter = new GeometryWkbWriter();
                 var batch = new List<IFeature>(_limits.BatchSize);
+                var batchBudget = new HeldFeatureBudget(_limits.MaxMemoryBytes);
                 var typedColumnInference = new ImportTypedColumnInference(
                     preserveStringScalars: format != SupportedFileFormat.Csv,
                     inferTemporalStrings: format is SupportedFileFormat.GeoJson or SupportedFileFormat.Csv);
@@ -203,10 +204,11 @@ internal sealed partial class StreamingFileImportService
                     batchSourceRows.Add(rowScreen.ReleasedRow);
                     ObserveHiddenSourceProperties(feature, hiddenSourceWarnings);
                     batch.Add(feature);
+                    batchBudget.Add(feature);
                     ObserveTypedColumns(typedColumnInference, feature, batchSourceRows[^1]);
 
                     // Process batch when full
-                    if (batch.Count >= _limits.BatchSize)
+                    if (batch.Count >= _limits.BatchSize || batchBudget.IsSpent)
                     {
                         directBatchAttempted |= directGuard is not null;
                         var (imported, failed) = await InsertBatchAsync(connection, new ImportBatchRequest
@@ -232,6 +234,7 @@ internal sealed partial class StreamingFileImportService
                         totalFailed += failed;
                         batchesCommitted++;
                         batch.Clear();
+                        batchBudget.Reset();
                         batchSourceRows.Clear();
 
                         // Report progress
@@ -354,6 +357,7 @@ internal sealed partial class StreamingFileImportService
                                 LoadMode = loadMode,
                                 FeatureCount = totalImported,
                                 CommitParticipant = request.CommitParticipant,
+                                PublishingServiceName = request.PublishingServiceName,
                                 StorageSrid = request.TargetSrid!.Value,
                                 CoordinateEpoch = coordinateEpoch,
                                 ExpectedIdentity = target.LiveIdentity,
@@ -613,7 +617,7 @@ internal sealed partial class StreamingFileImportService
         public CoordinateScan? UndeclaredScan { get; init; }
     }
 
-    private static async Task<string[]> PreflightDirectExistingTargetCrsAsync(
+    private async Task<string[]> PreflightDirectExistingTargetCrsAsync(
         DirectExistingTargetCrsPreflight preflight,
         CancellationToken cancellationToken)
     {
@@ -670,7 +674,7 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    private static Task<string[]> PrepareDirectTargetCrsAsync(StreamingImportPlan plan, CancellationToken cancellationToken)
+    private Task<string[]> PrepareDirectTargetCrsAsync(StreamingImportPlan plan, CancellationToken cancellationToken)
         => PreflightDirectExistingTargetCrsAsync(
             new(plan.FileStream, plan.Format, plan.SourceSrid)
             {

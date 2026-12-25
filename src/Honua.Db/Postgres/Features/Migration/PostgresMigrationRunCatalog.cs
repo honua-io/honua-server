@@ -34,6 +34,49 @@ internal sealed partial class PostgresMigrationRunCatalog : IMigrationRunCatalog
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    // Starting a run that is under way or has succeeded changes nothing. A retry of a failed or
+    // cancelled run reopens it, so the retry's outcome can be recorded.
+    private const string StartRunSql = """
+        INSERT INTO honua.migration_runs (
+            run_id,
+            source_kind,
+            source_url,
+            source_display_name,
+            status,
+            started_at,
+            completed_at,
+            evidence_pack_ref,
+            evidence_pack_fingerprint,
+            evidence_pack_body,
+            status_note
+        )
+        VALUES (
+            @runId,
+            @sourceKind,
+            @sourceUrl,
+            @sourceDisplayName,
+            @status,
+            @startedAt,
+            @completedAt,
+            @evidenceRef,
+            @evidenceFingerprint,
+            CAST(@evidenceBody AS jsonb),
+            @statusNote
+        )
+        ON CONFLICT (run_id) DO UPDATE SET
+            status = EXCLUDED.status,
+            started_at = EXCLUDED.started_at,
+            completed_at = NULL,
+            evidence_pack_ref = NULL,
+            evidence_pack_fingerprint = NULL,
+            evidence_pack_body = NULL,
+            reconciliation_scorecard_fingerprint = NULL,
+            reconciliation_scorecard_body = NULL,
+            status_note = EXCLUDED.status_note
+        WHERE migration_runs.status IN ('failed', 'cancelled')
+          AND EXCLUDED.status = 'running';
+        """;
+
     public async Task<MigrationRunRecord> RecordStartedAsync(
         MigrationRunRecord record,
         CancellationToken cancellationToken = default)
@@ -44,40 +87,7 @@ internal sealed partial class PostgresMigrationRunCatalog : IMigrationRunCatalog
 
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-        // ON CONFLICT DO NOTHING keeps re-recording the same run id a no-op
-        // so apply services can retry safely. The follow-up SELECT returns
-        // the persisted row regardless of insert/conflict.
-        const string insertSql = """
-            INSERT INTO honua.migration_runs (
-                run_id,
-                source_kind,
-                source_url,
-                source_display_name,
-                status,
-                started_at,
-                completed_at,
-                evidence_pack_ref,
-                evidence_pack_fingerprint,
-                evidence_pack_body,
-                status_note
-            )
-            VALUES (
-                @runId,
-                @sourceKind,
-                @sourceUrl,
-                @sourceDisplayName,
-                @status,
-                @startedAt,
-                @completedAt,
-                @evidenceRef,
-                @evidenceFingerprint,
-                CAST(@evidenceBody AS jsonb),
-                @statusNote
-            )
-            ON CONFLICT (run_id) DO NOTHING;
-            """;
-
-        await using (var insert = new NpgsqlCommand(insertSql, connection))
+        await using (var insert = new NpgsqlCommand(StartRunSql, connection))
         {
             insert.Parameters.AddWithValue("@runId", record.RunId);
             insert.Parameters.AddWithValue("@sourceKind", record.SourceKind);

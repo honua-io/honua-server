@@ -8,32 +8,45 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 // expression: the guard reads it several times.
 internal static class FiniteGeometrySql
 {
-    public static string NullIfNonFinite(string column)
-        => NullUnless(IsFinite(column), column);
-
-    // The bounding box skips a NaN after the first vertex, but the 3D perimeter and length sum every
-    // vertex, so any non-finite ordinate makes the sum non-finite, and a non-finite sum times zero is
-    // NaN. A point's own ordinates and a multipoint's centroid cover the shapes without length. An
-    // empty geometry sums to NULL and is kept.
+    // A bounding box can skip a late NaN. Length and perimeter also visit interior vertices,
+    // while points use their ordinates and multipoints use their centroid. Multiply each value
+    // by zero before adding so even very large finite values cannot overflow the sum. Infinity
+    // and NaN yield NaN. A NULL result keeps an empty geometry.
     public static string IsFinite(string column)
-        => $"CASE ST_GeometryType({column}) WHEN 'ST_Point' THEN {IsFinitePoint(column)} "
-            + $"ELSE {IsFiniteNonPoint(column)} END";
+        => IsFinite(column, IsFiniteNonPoint(column, column));
 
-    private static string IsFiniteNonPoint(string column)
-        => $"COALESCE((ST_3DPerimeter({column}) + ST_3DLength({column}) "
-            + $"+ ST_XMin({column}) + ST_XMax({column}) + ST_YMin({column}) + ST_YMax({column}) "
-            + $"+ ST_ZMin({column}) + ST_ZMax({column}) "
+    // Each extremum implicitly casts the entire geometry to box3d. OFFSET 0 keeps PostgreSQL
+    // from inlining the cast six times. Use the correlated projection only on bounded pages.
+    public static string IsFiniteWithSharedBounds(string column)
+        => IsFinite(column, $"(SELECT {IsFiniteNonPoint("checked.shape", "checked.bounds")} "
+            + $"FROM (SELECT {column} AS shape, {column}::box3d AS bounds OFFSET 0) AS checked)");
+
+    private static string IsFinite(string column, string nonPoint)
+        => $"CASE ST_GeometryType({column}) WHEN 'ST_Point' THEN {IsFinitePoint(column)} "
+            + $"ELSE {nonPoint} END";
+
+    private static string IsFiniteNonPoint(string column, string bounds)
+        => $"COALESCE(ST_3DPerimeter({column}) * 0 + ST_3DLength({column}) * 0 "
+            + $"+ ST_XMin({bounds}) * 0 + ST_XMax({bounds}) * 0 "
+            + $"+ ST_YMin({bounds}) * 0 + ST_YMax({bounds}) * 0 "
+            + $"+ ST_ZMin({bounds}) * 0 + ST_ZMax({bounds}) * 0 "
             + $"+ CASE ST_GeometryType({column}) "
-            + $"WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid({column})) + ST_Y(ST_Centroid({column})) "
-            + "ELSE 0 END) * 0, 0) = 0";
+            + $"WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid({column})) * 0 + ST_Y(ST_Centroid({column})) * 0 "
+            + "ELSE 0 END, 0) = 0";
 
     // The planner prices the perimeter, length and centroid of IsFinite highly enough to move a
     // page of points onto a parallel plan; a point's own ordinates are priced as cheap column reads.
     public static string IsFinitePoint(string column)
-        => $"COALESCE(({PointOrdinateSum(column)}) * 0, 0) = 0";
+        => $"COALESCE(ST_X({column}) * 0 + ST_Y({column}) * 0 "
+            + $"+ COALESCE(ST_Z({column}), 0) * 0 + COALESCE(ST_M({column}), 0) * 0, 0) = 0";
 
-    private static string PointOrdinateSum(string column)
-        => $"ST_X({column}) + ST_Y({column}) + COALESCE(ST_Z({column}), 0) + COALESCE(ST_M({column}), 0)";
+    // Length, perimeter and box3d do not examine M. NaN represents a missing measure.
+    // Only expand measured non-points. The point guard already checks its single M.
+    public static Func<string, string> WithMeasureCheck(Func<string, string> spatialCheck)
+        => column => spatialCheck(column)
+            + $" AND CASE WHEN ST_Zmflag({column}) IN (1, 3) AND ST_GeometryType({column}) <> 'ST_Point' "
+            + $"THEN NOT EXISTS (SELECT 1 FROM ST_DumpPoints({column}) AS vertex "
+            + "WHERE ST_M(vertex.geom) IN ('Infinity'::float8, '-Infinity'::float8)) ELSE TRUE END";
 
     // Longitude and latitude beyond their range make PROJ fail the whole statement when projecting.
     public static string IsInsideGeographicRange(string column)

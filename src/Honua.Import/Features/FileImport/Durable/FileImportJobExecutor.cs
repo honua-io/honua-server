@@ -9,8 +9,10 @@ using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.ObjectStorage;
 using Honua.Core.Features.Security;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Security;
 
 namespace Honua.Import.FileImport.Durable;
@@ -118,6 +120,7 @@ internal sealed partial class FileImportJobExecutor(
         var stagedCopyIsReproducible = false;
         var outcomeRecorded = false;
         await using var scope = scopeFactory.CreateAsyncScope();
+        scope.ServiceProvider.GetService<RequestTenantContext>()?.Set(processing.TenantId, TenantContextSource.Header);
         try
         {
             try

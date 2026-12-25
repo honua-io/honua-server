@@ -15,7 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequiredTool
+internal sealed class PublishResultTool : IMcpApprovedReplayTool
 {
     public const string ToolName = "honua_publish_result";
 
@@ -60,14 +60,14 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
             : "a layer named after the result";
         var service = ApprovalSummaryText.Quote(McpApprovedToolCall.StringArgument(arguments, "serviceName") ?? "default");
         return new(OperationClass.ServicePublish,
-            $"Publish the result of job {ApprovalSummaryText.Quote(SourceJobId(arguments))} as {layer} in service {service}.");
+            $"Publish the result of job {ApprovalSummaryText.Quote(SourceJobId(arguments))} as {layer} in service {service}. Reading the layer requires sign-in.");
     }
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
     public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
 
-    public bool Resumes(McpRequestStateKind kind) => kind == McpRequestStateKind.Approval;
+    public bool ResumesDirectCalls => true;
 
     public McpToolDescriptor Describe() => new()
     {
@@ -108,6 +108,7 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
 
         var requester = new ApprovalRequester(PublishOperationId, McpAuthorizationHelper.ResolveActorId(principal))
         {
+            AlternativeOperationId = McpApprovedToolCall.OperationId,
             OnCompleted = (operation, _) => Task.FromResult(StoredApprovalResult(operation)
                 ?? throw new GeoprocessingPreconditionFailedException("The completed publish result attribution is unavailable.")),
             OnRunning = StoredApprovalResult,
@@ -235,7 +236,8 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
             .ResolveConnectionIdAsync(httpContext.RequestServices, argument.ConnectionId, cancellationToken)
             .ConfigureAwait(false);
         var bound = JsonSerializer.SerializeToElement(argument, McpJsonContext.Default.McpPublishResultArgument);
-        return (null, await ProposeAsync(httpContext, bound, cancellationToken).ConfigureAwait(false));
+        var receipt = await ProposeAsync(httpContext, bound, cancellationToken).ConfigureAwait(false);
+        return (null, ApprovalContinuation.Offer(httpContext, receipt));
     }
 
     private sealed record PublishSubmission(OperationRequest Request, string AuthorizationOutcome, PublishResultAttribution Result);

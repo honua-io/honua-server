@@ -5,6 +5,8 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -34,6 +36,8 @@ internal sealed partial class TileOperationExecutionCore
 
         public required ExportStore Store { get; init; }
 
+        public required ExportLayerOwnership Ownership { get; init; }
+
         public string? ReadScope { get; init; }
 
         public string? PointerETag { get; init; }
@@ -49,7 +53,7 @@ internal sealed partial class TileOperationExecutionCore
     {
         public required ExportStore Store { get; init; }
 
-        public required ExportLayerSource Source { get; init; }
+        public required ExportLayerOwnership Ownership { get; init; }
 
         public string? PointerETag { get; init; }
 
@@ -92,6 +96,7 @@ internal sealed partial class TileOperationExecutionCore
         CancellationToken cancellationToken)
     {
         var context = await OpenExportAsync(inputs.Request, inputs.GraphProvider, inputs.Services, cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(context.Source.Published.Publication);
         var tileSource = inputs.TileSources[inputs.Request.LayerId!.Value];
         if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.ReadScope != (await ImmutableArchiveReadPolicy
                 .CaptureBuildScopeAsync(inputs.Services, tileSource.Resource, cancellationToken).ConfigureAwait(false)).ReadScope)
@@ -129,6 +134,7 @@ internal sealed partial class TileOperationExecutionCore
         public required IServiceProvider Services { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<TileOperationProgress> CaptureAndActivateExportAsync(
         ExportPublishContext context,
         ExportRunInputs runInputs,
@@ -191,10 +197,7 @@ internal sealed partial class TileOperationExecutionCore
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        if (!string.Equals(request.TileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ExportException("Only TileMatrixSetId 'WebMercatorQuad' is currently supported.");
-        }
+        RequireSupportedTileMatrixSet(request);
 
         var store = OpenExportStore(services, request.ExportId!);
         var pointerETag = await store.ReadPointerETagAsync(cancellationToken).ConfigureAwait(false);
@@ -204,16 +207,20 @@ internal sealed partial class TileOperationExecutionCore
 
         var source = await ExportLayerSource.OpenAsync(
             graphProvider, services, request.ServiceId!, request.LayerId!.Value, cancellationToken).ConfigureAwait(false);
-        await RequireSameSourceAsync(
-            new ExportSourceCheck { Store = store, Source = source, PointerETag = pointerETag, UnpublishedETag = unpublishedETag },
+        var ownership = new ExportLayerOwnership(
+            source.Published, await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false));
+        await RequireSameLayerAsync(
+            new ExportSourceCheck { Store = store, Ownership = ownership, PointerETag = pointerETag, UnpublishedETag = unpublishedETag },
             cancellationToken).ConfigureAwait(false);
 
+        using var layerScope = LayerDefinitionFilterScope.Push(source.Published.Publication);
         return new ExportPublishContext
         {
             Run = NewExportRun(request.ExportId!),
             Source = source,
             Fields = ExportFields.Resolve(source.Resource, request.IdentityField!),
             Store = store,
+            Ownership = ownership,
             ReadScope = (await ImmutableArchiveReadPolicy.CaptureBuildScopeAsync(
                 services, source.Resource, cancellationToken).ConfigureAwait(false)).ReadScope,
             PointerETag = pointerETag,
@@ -221,6 +228,14 @@ internal sealed partial class TileOperationExecutionCore
             PublicPromoter = services.GetService<PublicExportPromoter>(),
             PublicRevocation = services.GetService<PublicExportRevocationService>()
         };
+    }
+
+    private static void RequireSupportedTileMatrixSet(TileOperationStartRequest request)
+    {
+        if (!string.Equals(request.TileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ExportException("Only TileMatrixSetId 'WebMercatorQuad' is currently supported.");
+        }
     }
 
     private static ExportStore OpenExportStore(IServiceProvider services, string exportId)
@@ -238,41 +253,39 @@ internal sealed partial class TileOperationExecutionCore
         return new ExportVersionRun(exportId, ExportVersionFactory.NewVersion(capturedAt, captureId), captureId, capturedAt);
     }
 
-    // An Export id names one Dataset; another Layer must not replace it, even after unpublish.
-    private static async Task RequireSameSourceAsync(ExportSourceCheck check, CancellationToken cancellationToken)
+    // An Export id names one Layer; another Layer must not replace it, even after unpublish.
+    private static async Task RequireSameLayerAsync(ExportSourceCheck check, CancellationToken cancellationToken)
     {
-        var serviceId = check.Source.Published.Service.Metadata.Id;
-        var layerId = check.Source.Resource.Metadata.Id;
+        if (await IsHeldByAnotherLayerAsync(check, cancellationToken).ConfigureAwait(false))
+        {
+            throw new ExportException(
+                "This export id already exports a different layer; choose another export id.");
+        }
+    }
+
+    private static async Task<bool> IsHeldByAnotherLayerAsync(ExportSourceCheck check, CancellationToken cancellationToken)
+    {
         if (check.PointerETag is not null)
         {
             var pointer = await check.Store.ReadPointerAsync(cancellationToken).ConfigureAwait(false);
             var active = pointer is null ? null : await check.Store.ReadCollectionAsync(pointer, cancellationToken).ConfigureAwait(false);
-            if (active is null || active.SourceLayer.Service != serviceId || active.SourceLayer.Layer != layerId)
-            {
-                throw new ExportException(
-                    "This export id already exports a different layer; choose another export id.");
-            }
-
-            return;
+            return active is null
+                || await check.Ownership.IsFromAnotherLayerAsync(check.Store, active, cancellationToken).ConfigureAwait(false);
         }
 
         if (check.UnpublishedETag is not null)
         {
             var marker = await check.Store.ReadUnpublishedAsync(cancellationToken).ConfigureAwait(false);
             if (marker is not null && !string.IsNullOrEmpty(marker.ServiceId)
-                && (marker.ServiceId != serviceId || marker.LayerId != layerId))
+                && check.Ownership.IsFromAnotherDataset(marker.ServiceId, marker.LayerId))
             {
-                throw new ExportException(
-                    "This export id already exports a different layer; choose another export id.");
+                return true;
             }
         }
 
         var existing = await check.Store.FindAnyStoredVersionAsync(cancellationToken).ConfigureAwait(false);
-        if (existing is not null && (existing.SourceLayer.Service != serviceId || existing.SourceLayer.Layer != layerId))
-        {
-            throw new ExportException(
-                "This export id already exports a different layer; choose another export id.");
-        }
+        return existing is not null
+            && await check.Ownership.IsFromAnotherLayerAsync(check.Store, existing, cancellationToken).ConfigureAwait(false);
     }
 
     private TileOperationStartRequest CapturedTileRequest(TileOperationStartRequest request, double[] bounds)
@@ -509,6 +522,7 @@ internal sealed partial class TileOperationExecutionCore
             PrivateStore = context.Store,
             Resource = context.Source.Resource,
             Service = context.Source.Published.Service,
+            Layer = context.Source.Published.Publication,
             StorageLayerId = context.Source.StorageLayerId,
             LayerIndex = context.Source.Published.Publication.LayerIndex ?? context.Source.StorageLayerId,
             MetadataRevision = context.Source.MetadataRevision

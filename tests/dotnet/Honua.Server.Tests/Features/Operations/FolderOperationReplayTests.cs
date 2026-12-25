@@ -84,8 +84,8 @@ public sealed class FolderOperationReplayTests
     [InlineData("not-json")]
     [InlineData("[]")]
     [InlineData("{\"detail\":42}")]
-    [InlineData("{\"detail\":\"sensitive internal failure\"}")]
-    public async Task FolderCreate_ApprovedReplay_DoesNotPromoteUnclassifiedResponse(string payload)
+    [InlineData("{\"detail\":\"Npgsql.PostgresException: 42P01\"}")]
+    public async Task FolderCreate_ApprovedReplay_KeepsTheStatusLineWithoutAReadableDetail(string payload)
     {
         using var handler = new FolderHandler(HttpStatusCode.PreconditionFailed) { ResponseBody = payload };
         using var client = new HttpClient(handler);
@@ -99,9 +99,9 @@ public sealed class FolderOperationReplayTests
     }
 
     [UnitTheory]
-    [InlineData("folder.create", null)]
-    [InlineData("folder.list", "approved")]
-    public async Task Submit_OutsideApprovedFolderMutation_PreservesGenericRefusal(string operationId, string? approval)
+    [InlineData("folder.create", null, "Admin API returned 412 (Precondition Failed).")]
+    [InlineData("folder.list", "approved", "Admin API returned 412 (Precondition Failed): The catalog changed after this folder proposal was submitted. Refresh the catalog and submit a fresh proposal.")]
+    public async Task Submit_OutsideApprovedFolderMutation_StartsWithTheStatusLine(string operationId, string? approval, string expected)
     {
         using var handler = new FolderHandler(HttpStatusCode.PreconditionFailed)
         {
@@ -113,7 +113,7 @@ public sealed class FolderOperationReplayTests
         var result = await executor.SubmitAsync(new OperationRequest { OperationId = operationId },
             new OperationPolicyContext { ApprovedProposalId = approval });
 
-        result.Reason.Should().Be("Admin API returned 412 (Precondition Failed).");
+        result.Reason.Should().Be(expected);
     }
 
     private static AdminApiOperationExecutor CreateExecutor(string operationId, HttpClient client)

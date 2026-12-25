@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -10,7 +11,7 @@ namespace Honua.Server.Features.Admin;
 internal static class AlertZoneGeometryParser
 {
     private static readonly WKBReader _wkbReader = new();
-    private static readonly WKBWriter _wkbWriter = new();
+    private static readonly GeometryWkbWriter _wkbWriter = new();
 
     public static bool TryParseWkt(
         string? wkt,

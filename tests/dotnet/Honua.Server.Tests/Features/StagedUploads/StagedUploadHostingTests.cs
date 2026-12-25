@@ -48,7 +48,7 @@ public sealed class StagedUploadHostingTests
             MaintenanceService(fixture).ExecuteTask!.IsCompleted.Should().BeFalse("the sweep keeps running");
             var claim = new StagedArtifactClaim(artifact.Reference, artifact.Submitter, "job");
             var leases = fixture.GetService<IStagedArtifactLeases>();
-            (await leases.ClaimAsync(claim, TimeSpan.FromMinutes(1))).Should().Be(artifact);
+            (await leases.ClaimAsync(claim, TimeSpan.FromMinutes(1))).Reference.Should().Be(artifact);
             await using var held = await leases.OpenReadAsync(claim);
             held.Length.Should().Be(_content.Length);
         }

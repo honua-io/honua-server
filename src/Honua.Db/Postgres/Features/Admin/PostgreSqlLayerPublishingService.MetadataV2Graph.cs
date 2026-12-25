@@ -15,12 +15,13 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
-using Npgsql;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
 
@@ -138,11 +139,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
         var writeBaseEtag = expectedEtag;
         var pinned = request.ExpectedPublicationScope is not null;
-        if (expectedEtag is null && (request.ImportTarget is not null || pinned))
+        var bootstrap = expectedEtag is null && (request.ImportTarget is not null || pinned || sharedMetadataTransaction is not null)
+            ? await _metadataGraphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false)
+            : null;
+        if (bootstrap is not null && (request.ImportTarget is not null || pinned))
         {
             // Planned imports retain seeded services; pinned first publications also need
             // the synthesized bootstrap ETag so SaveAsync checks it under the store lock.
-            var bootstrap = await _metadataGraphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             graph = bootstrap.Graph;
             expectedEtag = bootstrap.Etag;
             // Inside the shared transaction the catalog behind the bootstrap already holds this
@@ -301,7 +304,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var mutation = await PersistMetadataV2MutationAsync(
-                new MetadataV2GraphChange(graph, updatedGraph, writeBaseEtag),
+                new MetadataV2GraphChange(graph, updatedGraph, writeBaseEtag) { CatalogBeforeTransaction = bootstrap?.Graph },
                 sharedMetadataTransaction,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -400,7 +403,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
     }
 
-    internal sealed record MetadataV2GraphChange(MetadataV2Graph Previous, MetadataV2Graph Updated, string? ExpectedEtag);
+    internal sealed record MetadataV2GraphChange(MetadataV2Graph Previous, MetadataV2Graph Updated, string? ExpectedEtag)
+    {
+        public MetadataV2Graph? CatalogBeforeTransaction { get; init; }
+    }
 
     private void RequireServable(MetadataV2GraphChange change)
     {
@@ -421,8 +427,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var (previousGraph, updatedGraph, expectedEtag) = change;
         if (sharedMetadataTransaction is not null && _transactionalMetadataGraphStore is not null)
         {
+            var write = new Features.Metadata.MetadataV2GraphWrite(updatedGraph, expectedEtag)
+            {
+                CatalogBeforeTransaction = change.CatalogBeforeTransaction
+            };
             var staged = await _transactionalMetadataGraphStore
-                .SaveInTransactionAsync(sharedMetadataTransaction, new Features.Metadata.MetadataV2GraphWrite(updatedGraph, expectedEtag), cancellationToken)
+                .SaveInTransactionAsync(sharedMetadataTransaction, write, cancellationToken)
                 .ConfigureAwait(false);
             return new MetadataV2GraphMutation(previousGraph, staged.Graph, staged.Etag)
             {
@@ -494,6 +504,40 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .FirstOrDefault() is { } earliestId
            && string.Equals(earliestId, publication.Metadata.Id, StringComparison.Ordinal);
 
+    // The primary layer can have been deleted with its service. The oldest layer that the number of the dataset still leads
+    // to takes its place before another one is added. When it leads to none of several layers, no layer becomes primary, so
+    // that adding one never decides which rows the number shows.
+    private static (MetadataV2Graph Graph, bool AddedLayerIsPrimary) WithPrimaryAmongExistingLayers(
+        MetadataV2Graph graph, MetadataV2Object resource)
+    {
+        if (HasPrimaryPublication(graph, resource.Metadata.Id))
+        {
+            return (graph, false);
+        }
+
+        var existing = graph.Publications
+            .Where(publication => string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal)
+                && publication.IsRoutable(resource))
+            .OrderBy(static publication => publication.Metadata.CreatedAt ?? DateTimeOffset.MaxValue)
+            .ThenBy(static publication => publication.Metadata.Id, StringComparer.Ordinal)
+            .ToArray();
+        var number = SharedLayerName.SharedBy(
+            new MetadataV2GraphSnapshot(graph, "\"link-primary\"", DateTimeOffset.UtcNow), existing);
+        var primary = Array.Find(
+            existing, layer => layer.PublicationType != MetadataV2LayerType.StacCollection && number.Means(layer));
+        return primary is null
+            ? (graph, existing.Length == 0)
+            : (graph with
+            {
+                Publications =
+                [
+                    .. graph.Publications.Select(publication => ReferenceEquals(publication, primary)
+                        ? publication with { IsPrimary = true }
+                        : publication),
+                ],
+            }, false);
+    }
+
     private static IEnumerable<MetadataV2Layer> PrimaryPublications(MetadataV2Graph graph, string resourceId)
         => graph.Publications.Where(publication =>
             publication.IsPrimary &&
@@ -552,10 +596,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             service = service with { ConnectionId = scopeConnectionId.ToString("D") };
         }
+        var bindingLookup = PublicationBindingLookup.For(graph);
         var existingFeaturePublication = graph.Publications.FirstOrDefault(publication =>
             string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal) &&
             string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal) &&
-            string.Equals(publication.StorageBindingId, binding.Metadata.Id, StringComparison.Ordinal) &&
+            string.Equals(bindingLookup.Resolve(publication), binding.Metadata.Id, StringComparison.Ordinal) &&
             publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer);
         MetadataV2Layer featurePublication;
         if (existingFeaturePublication is not null)
@@ -571,6 +616,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
         else
         {
+            (graph, var addedLayerIsPrimary) = WithPrimaryAmongExistingLayers(graph, resource);
             var serviceLayerIndex = ResolvePublishedLayerIndex(
                 graph, (service.Metadata.Id, serviceName, null, null), (resource.Metadata.Id, binding.Metadata.Id));
             service = WithLayerIndexHighWater(service, serviceLayerIndex);
@@ -583,7 +629,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 BuildLayerGraphId("layer", layerId, storageScope?.ManagedLayerIds?.Contains(layerId) == true ? null : storageScope?.ConnectionId),
                 layerName,
                 MetadataV2LayerType.EsriFeatureLayer,
-                isPrimary: !HasPrimaryPublication(graph, resource.Metadata.Id),
+                isPrimary: addedLayerIsPrimary,
                 idPrefix: "pub",
                 enabled,
                 now);
@@ -595,7 +641,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .Distinct(StringComparer.Ordinal)
                 .ToArray()
         };
-        var bindingLookup = PublicationBindingLookup.For(graph);
         var targetServiceId = service.Metadata.Id;
         var bindingId = binding.Metadata.Id;
         var publications = UpsertPublication(

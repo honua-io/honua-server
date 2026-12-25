@@ -250,7 +250,8 @@
                   "replica-sync",
                   "feature-stream",
                   "geoparquet",
-                  "flatgeobuf"
+                  "flatgeobuf",
+                  "ogc-processes"
                 ]
               },
               "minItems": 1,

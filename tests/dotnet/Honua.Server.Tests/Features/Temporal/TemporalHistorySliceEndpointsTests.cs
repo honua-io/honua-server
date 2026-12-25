@@ -434,6 +434,31 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
+    [InlineData("rollback/plan")]
+    [InlineData("rollback")]
+    [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
+    public async Task Rollback_ThroughAFilteredLayer_IsRefused(string action)
+    {
+        var graph = BuildTemporalGraph();
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>().SetGraph(graph with
+        {
+            Publications = [.. graph.Publications.Select(static layer => layer.LayerIndex == TemporalLayerId
+                ? layer with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "name = 'shown'" } }
+                : layer)],
+        });
+        _changeTracker.CurrentGeneration = 20;
+        _store.RollbackScope = new TemporalRollbackScope { DifferingFeatures = 4 };
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/{action}",
+            new { checkpoint = new { kind = "generation", generation = 5 }, approved = true });
+
+        response.IsSuccessStatusCode.Should().BeFalse();
+        (await response.Content.ReadAsStringAsync()).Should().Contain("has a filter");
+        _rollbackRunner.SubmittedTargetGeneration.Should().Be(0);
+    }
+
+    [IntegrationTheory]
     [InlineData(5, HttpStatusCode.BadRequest)]
     [InlineData(6, HttpStatusCode.OK)]
     [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]

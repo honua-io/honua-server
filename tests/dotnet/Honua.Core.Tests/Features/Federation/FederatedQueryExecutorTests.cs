@@ -14,6 +14,7 @@ using Honua.Core.Features.Federation.Services;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.TestKit.Attributes;
+using Honua.Tests.Telemetry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -87,23 +88,15 @@ public sealed class FederatedQueryExecutorTests
         var executor = BuildExecutor(new StubConnector(FederatedSourceKind.HonuaGrpc, rows));
         var source = Source(FederatedSourceKind.HonuaGrpc);
 
-        var activities = new System.Collections.Generic.List<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = static s => s.Name == "Honua.Federation",
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activities.Add,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture("Honua.Federation");
 
         await executor.ExecuteAsync(source, new FeatureQuery());
 
-        Assert.Contains(activities, activity =>
-            activity.OperationName == "federation.execute" &&
-            activity.Kind == ActivityKind.Client &&
-            activity.Status != ActivityStatusCode.Error &&
-            activity.TagObjects.Any(t => t.Key == "source.id" && Equals(t.Value, source.Id)) &&
-            activity.TagObjects.Any(t => t.Key == "source.kind" && Equals(t.Value, source.Kind.ToString())));
+        var span = capture.SingleActivity("federation.execute");
+        Assert.Equal(ActivityKind.Client, span.Kind);
+        Assert.NotEqual(ActivityStatusCode.Error, span.Status);
+        Assert.Equal(source.Id, span.GetTagItem("source.id"));
+        Assert.Equal(source.Kind.ToString(), span.GetTagItem("source.kind"));
     }
 
     [UnitTest]
@@ -111,19 +104,12 @@ public sealed class FederatedQueryExecutorTests
     {
         var executor = BuildExecutor(new StubConnector(FederatedSourceKind.HonuaGrpc, ImmutableArray<Feature>.Empty));
 
-        var activities = new System.Collections.Generic.List<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = static s => s.Name == "Honua.Federation",
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activities.Add,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture("Honua.Federation");
 
         await Assert.ThrowsAsync<FederatedSourceUnavailableException>(
             () => executor.ExecuteAsync(Source(FederatedSourceKind.EsriRest), new FeatureQuery()));
 
-        Assert.Contains(activities, activity => activity.Status == ActivityStatusCode.Error);
+        Assert.Equal(ActivityStatusCode.Error, capture.SingleActivity("federation.execute").Status);
     }
 
     [UnitTest]

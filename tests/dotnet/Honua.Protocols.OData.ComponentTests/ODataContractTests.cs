@@ -135,6 +135,19 @@ public sealed class ODataContractTests(ODataComponentFixture fixture) : IClassFi
         remaining.RootElement.GetProperty("value").GetArrayLength().Should().Be(0);
     }
 
+    [Theory]
+    [InlineData("Layers?$orderby=", "id")]
+    [InlineData("Layers(0)/Features?$apply=groupby((name))&$orderby=", "name")]
+    public async Task BatchedSort_AcceptsUpToTheSortTermLimit(string url, string field)
+    {
+        var atTheLimit = await GetInBatchAsync(url + string.Join(',', Enumerable.Repeat(field, 100)));
+        var overTheLimit = await GetInBatchAsync(url + string.Join(',', Enumerable.Repeat(field, 101)));
+
+        atTheLimit.Status.Should().Be(200, atTheLimit.Body);
+        overTheLimit.Status.Should().Be(400, overTheLimit.Body);
+        overTheLimit.Body.Should().Contain("$orderby accepts at most 100 sort terms.");
+    }
+
     [Fact]
     public async Task PayloadLimits_RejectOversizedEditsBeforeMutation()
     {
@@ -195,6 +208,15 @@ public sealed class ODataContractTests(ODataComponentFixture fixture) : IClassFi
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return result.RootElement.GetProperty("responses")[0].GetProperty("status").GetInt32();
+    }
+
+    private async Task<(int Status, string Body)> GetInBatchAsync(string url)
+    {
+        using var payload = ODataContent(new { requests = new[] { new { id = "1", method = "GET", url } } });
+        using var response = await fixture.Client.PostAsync("/odata/$batch", payload);
+        using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var item = result.RootElement.GetProperty("responses")[0];
+        return (item.GetProperty("status").GetInt32(), item.GetProperty("body").ToString());
     }
 
     private static StringContent ODataContent<T>(T value)

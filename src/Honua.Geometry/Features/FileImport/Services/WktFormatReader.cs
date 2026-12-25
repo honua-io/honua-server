@@ -37,8 +37,7 @@ internal static class WktFormatReader
         var effectiveLimit = options.MaxRecordBytes > 0
             ? options.MaxRecordBytes
             : ImportLimits.Default.MaxSingleFeatureBytes;
-        var wktReader = new WKTReader();
-        var wkbReader = GeometryValueParser.CreateWkbReader();
+        var recordParser = new WktRecordParser(options);
         using var reader = new StreamReader(stream, leaveOpen: true);
         var lineReader = new BoundedTextLineReader(reader, effectiveLimit);
 
@@ -61,7 +60,7 @@ internal static class WktFormatReader
 
             if (accumulator.ShouldFlush())
             {
-                var feature = accumulator.Flush(wktReader, wkbReader, options.Diagnostics);
+                var feature = accumulator.Flush(recordParser);
                 if (feature != null)
                 {
                     yield return feature;
@@ -69,7 +68,7 @@ internal static class WktFormatReader
             }
         }
 
-        if (accumulator.HasBufferedText && accumulator.Flush(wktReader, wkbReader, options.Diagnostics) is { } trailing)
+        if (accumulator.HasBufferedText && accumulator.Flush(recordParser) is { } trailing)
         {
             yield return trailing;
         }
@@ -115,9 +114,9 @@ internal static class WktFormatReader
         public bool ShouldFlush()
             => _sawParen ? _depth <= 0 : !_isIncompletePrefix;
 
-        public Feature? Flush(WKTReader wktReader, WKBReader wkbReader, WktGeometryDiagnostics? diagnostics)
+        public IFeature? Flush(WktRecordParser parser)
         {
-            var feature = BuildFeature(_buffer, wktReader, wkbReader, diagnostics);
+            var feature = parser.Parse(_buffer.ToString().Trim());
             _buffer.Clear();
             _accumulatedBytes = 0;
             _depth = 0;
@@ -204,25 +203,34 @@ internal static class WktFormatReader
         return added;
     }
 
-    private static Feature? BuildFeature(
-        StringBuilder buffer,
-        WKTReader wktReader,
-        WKBReader wkbReader,
-        WktGeometryDiagnostics? diagnostics)
+    private sealed class WktRecordParser(WktReadOptions options)
     {
-        var text = buffer.ToString().Trim();
-        if (text.Length == 0)
+        private readonly WKTReader _wktReader = new();
+        private readonly WKBReader _wkbReader = GeometryValueParser.CreateWkbReader();
+
+        public IFeature? Parse(string text)
+        {
+            if (text.Length == 0)
+            {
+                return null;
+            }
+
+            if (GeometryValueParser.VertexLimitReason(text, options.MaxVertices) is { } reason)
+            {
+                return new RejectedSourceRow(new AttributesTable(), ImportRowCategories.GeometryTooLarge, reason);
+            }
+
+            if (GeometryValueParser.TryParse(text, _wktReader, _wkbReader) is { } geometry)
+            {
+                return new Feature(geometry, new AttributesTable());
+            }
+
+            // A non-empty record that parses to nothing is unparseable content (bad WKT, a stray
+            // header line, a truncated multi-line tail). Record it so the import surfaces a warning
+            // instead of silently dropping the record.
+            options.Diagnostics?.RecordUnparseableRecord();
             return null;
-
-        var geometry = GeometryValueParser.TryParse(text, wktReader, wkbReader);
-        if (geometry != null)
-            return new Feature(geometry, new AttributesTable());
-
-        // A non-empty record that parses to nothing is unparseable content (bad WKT, a stray
-        // header line, a truncated multi-line tail). Record it so the import surfaces a warning
-        // instead of silently dropping the record.
-        diagnostics?.RecordUnparseableRecord();
-        return null;
+        }
     }
 
     private static int ParenDelta(string line)
@@ -247,6 +255,8 @@ internal sealed class WktReadOptions
     public WktGeometryDiagnostics? Diagnostics { get; init; }
 
     public long MaxRecordBytes { get; init; } = ImportLimits.Default.MaxSingleFeatureBytes;
+
+    public int MaxVertices { get; init; } = ImportLimits.Default.MaxVertices;
 }
 
 internal sealed class WktGeometryDiagnostics

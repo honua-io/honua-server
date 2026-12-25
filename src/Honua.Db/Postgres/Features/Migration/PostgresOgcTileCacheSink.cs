@@ -14,6 +14,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
+using Honua.Core.Features.TileCachePackage.Domain;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
@@ -41,10 +42,17 @@ internal sealed partial class PostgresOgcTileCacheSink : IOgcTileCacheSink
     {
         ArgumentNullException.ThrowIfNull(descriptor);
 
-        var cacheId = BuildTileCacheId(descriptor);
-
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = lease.Connection.CreateCommand();
+        await using var cmd = CreateEnsureCommand(lease.Connection, descriptor);
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        var cacheId = BuildTileCacheId(descriptor);
+        Log.CacheEnsured(_logger, cacheId, descriptor.LayerIdentifier, descriptor.TileMatrixSetIdentifier);
+        return cacheId;
+    }
+
+    private static NpgsqlCommand CreateEnsureCommand(NpgsqlConnection connection, OgcTileCacheDescriptor descriptor)
+    {
+        var cmd = connection.CreateCommand();
         cmd.CommandText = """
             INSERT INTO honua.tile_caches (
                 tile_cache_id,
@@ -75,7 +83,7 @@ internal sealed partial class PostgresOgcTileCacheSink : IOgcTileCacheSink
                     tileset_title = COALESCE(EXCLUDED.tileset_title, honua.tile_caches.tileset_title),
                     updated_at    = NOW();
             """;
-        cmd.Parameters.AddWithValue("tile_cache_id", cacheId);
+        cmd.Parameters.AddWithValue("tile_cache_id", BuildTileCacheId(descriptor));
         cmd.Parameters.AddWithValue("layer_identifier", descriptor.LayerIdentifier);
         cmd.Parameters.AddWithValue("tile_matrix_set", descriptor.TileMatrixSetIdentifier);
         cmd.Parameters.AddWithValue("source_service_url", descriptor.SourceServiceUrl);
@@ -86,10 +94,7 @@ internal sealed partial class PostgresOgcTileCacheSink : IOgcTileCacheSink
         cmd.Parameters.AddWithValue("data_type", (object?)descriptor.DataType ?? DBNull.Value);
         cmd.Parameters.AddWithValue("tileset_title", (object?)descriptor.Title ?? DBNull.Value);
 
-        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        Log.CacheEnsured(_logger, cacheId, descriptor.LayerIdentifier, descriptor.TileMatrixSetIdentifier);
-
-        return cacheId;
+        return cmd;
     }
 
     public async Task<OgcTileCacheWriteStatus> WriteTileAsync(
@@ -99,34 +104,7 @@ internal sealed partial class PostgresOgcTileCacheSink : IOgcTileCacheSink
         ArgumentNullException.ThrowIfNull(record);
 
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = lease.Connection.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO honua.tile_cache_entries (
-                tile_cache_id,
-                zoom_level,
-                tile_column,
-                tile_row,
-                content_type,
-                content,
-                source_url)
-            VALUES (
-                @tile_cache_id,
-                @zoom_level,
-                @tile_column,
-                @tile_row,
-                @content_type,
-                @content,
-                @source_url)
-            ON CONFLICT (tile_cache_id, zoom_level, tile_column, tile_row) DO NOTHING;
-            """;
-        cmd.Parameters.AddWithValue("tile_cache_id", record.TileCacheId);
-        cmd.Parameters.AddWithValue("zoom_level", record.Z);
-        cmd.Parameters.AddWithValue("tile_column", record.X);
-        cmd.Parameters.AddWithValue("tile_row", record.Y);
-        cmd.Parameters.AddWithValue("content_type", record.ContentType);
-        cmd.Parameters.Add("content", NpgsqlDbType.Bytea).Value = record.Content;
-        cmd.Parameters.AddWithValue("source_url", record.SourceUrl);
-
+        await using var cmd = CreateWriteCommand(lease.Connection, record, "DO NOTHING");
         var inserted = await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         if (inserted == 1)
         {
@@ -136,15 +114,70 @@ internal sealed partial class PostgresOgcTileCacheSink : IOgcTileCacheSink
         return OgcTileCacheWriteStatus.AlreadyPresent;
     }
 
-    public async Task<OgcTileCacheWriteStatus> ReplaceTileAsync(
-        OgcTileCacheRecord record,
+    public async Task<OgcTileCacheReplacement> ReplaceCacheAsync(
+        OgcTileCacheDescriptor descriptor,
+        IAsyncEnumerable<TileCachePackageTile> tiles,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(descriptor);
+        ArgumentNullException.ThrowIfNull(tiles);
 
+        var cacheId = BuildTileCacheId(descriptor);
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = lease.Connection.CreateCommand();
-        cmd.CommandText = """
+        await using var transaction = await lease.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await ImportStatementBudget.ApplyToStatementsAndLockWaitsAsync(transaction, cancellationToken).ConfigureAwait(false);
+
+        await ClearCacheAsync(lease.Connection, descriptor, cancellationToken).ConfigureAwait(false);
+        var written = 0;
+        await foreach (var tile in tiles.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            await using var write = CreateWriteCommand(lease.Connection, RecordOf(tile, cacheId, descriptor), """
+                DO UPDATE SET
+                    content_type = EXCLUDED.content_type,
+                    content = EXCLUDED.content,
+                    source_url = EXCLUDED.source_url
+                """);
+            await ExecuteWithinImportBudgetAsync(write, cancellationToken).ConfigureAwait(false);
+            written++;
+        }
+
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return new OgcTileCacheReplacement(cacheId, written);
+    }
+
+    // Writing the cache's own row first makes two imports of one cache run one after the other.
+    private static async Task ClearCacheAsync(
+        NpgsqlConnection connection, OgcTileCacheDescriptor descriptor, CancellationToken cancellationToken)
+    {
+        await using var ensure = CreateEnsureCommand(connection, descriptor);
+        await ExecuteWithinImportBudgetAsync(ensure, cancellationToken).ConfigureAwait(false);
+        await using var clear = new NpgsqlCommand(
+            "DELETE FROM honua.tile_cache_entries WHERE tile_cache_id = @tile_cache_id;", connection);
+        clear.Parameters.AddWithValue("tile_cache_id", BuildTileCacheId(descriptor));
+        await ExecuteWithinImportBudgetAsync(clear, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static OgcTileCacheRecord RecordOf(TileCachePackageTile tile, string cacheId, OgcTileCacheDescriptor descriptor) => new()
+    {
+        TileCacheId = cacheId,
+        Z = tile.Z,
+        X = tile.X,
+        Y = tile.Y,
+        ContentType = descriptor.TileFormat,
+        Content = tile.Content,
+        SourceUrl = descriptor.SourceServiceUrl
+    };
+
+    // The transaction's statement timeout bounds the command, not the client's shorter default.
+    private static Task<int> ExecuteWithinImportBudgetAsync(NpgsqlCommand command, CancellationToken cancellationToken)
+    {
+        command.CommandTimeout = 0;
+        return command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static NpgsqlCommand CreateWriteCommand(NpgsqlConnection connection, OgcTileCacheRecord record, string onConflict)
+    {
+        var command = new NpgsqlCommand($"""
             INSERT INTO honua.tile_cache_entries (
                 tile_cache_id,
                 zoom_level,
@@ -161,61 +194,16 @@ internal sealed partial class PostgresOgcTileCacheSink : IOgcTileCacheSink
                 @content_type,
                 @content,
                 @source_url)
-            ON CONFLICT (tile_cache_id, zoom_level, tile_column, tile_row) DO UPDATE SET
-                content_type = EXCLUDED.content_type,
-                content = EXCLUDED.content,
-                source_url = EXCLUDED.source_url
-            RETURNING (xmax = 0) AS inserted;
-            """;
-        cmd.Parameters.AddWithValue("tile_cache_id", record.TileCacheId);
-        cmd.Parameters.AddWithValue("zoom_level", record.Z);
-        cmd.Parameters.AddWithValue("tile_column", record.X);
-        cmd.Parameters.AddWithValue("tile_row", record.Y);
-        cmd.Parameters.AddWithValue("content_type", record.ContentType);
-        cmd.Parameters.Add("content", NpgsqlDbType.Bytea).Value = record.Content;
-        cmd.Parameters.AddWithValue("source_url", record.SourceUrl);
-
-        var inserted = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return inserted is true
-            ? OgcTileCacheWriteStatus.Inserted
-            : OgcTileCacheWriteStatus.Replaced;
-    }
-
-    public async Task DeleteTilesExceptAsync(
-        string tileCacheId,
-        IReadOnlyList<OgcTileCoordinate> retained,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(tileCacheId);
-        ArgumentNullException.ThrowIfNull(retained);
-
-        var zs = new int[retained.Count];
-        var xs = new int[retained.Count];
-        var ys = new int[retained.Count];
-        for (var i = 0; i < retained.Count; i++)
-        {
-            zs[i] = retained[i].Z;
-            xs[i] = retained[i].X;
-            ys[i] = retained[i].Y;
-        }
-
-        await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var cmd = lease.Connection.CreateCommand();
-        cmd.CommandText = """
-            DELETE FROM honua.tile_cache_entries AS existing
-            WHERE existing.tile_cache_id = @tile_cache_id
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM unnest(@zs, @xs, @ys) AS kept(z, x, y)
-                  WHERE existing.zoom_level = kept.z
-                    AND existing.tile_column = kept.x
-                    AND existing.tile_row = kept.y);
-            """;
-        cmd.Parameters.AddWithValue("tile_cache_id", tileCacheId);
-        cmd.Parameters.Add("zs", NpgsqlDbType.Array | NpgsqlDbType.Integer).Value = zs;
-        cmd.Parameters.Add("xs", NpgsqlDbType.Array | NpgsqlDbType.Integer).Value = xs;
-        cmd.Parameters.Add("ys", NpgsqlDbType.Array | NpgsqlDbType.Integer).Value = ys;
-        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            ON CONFLICT (tile_cache_id, zoom_level, tile_column, tile_row) {onConflict};
+            """, connection);
+        command.Parameters.AddWithValue("tile_cache_id", record.TileCacheId);
+        command.Parameters.AddWithValue("zoom_level", record.Z);
+        command.Parameters.AddWithValue("tile_column", record.X);
+        command.Parameters.AddWithValue("tile_row", record.Y);
+        command.Parameters.AddWithValue("content_type", record.ContentType);
+        command.Parameters.Add("content", NpgsqlDbType.Bytea).Value = record.Content;
+        command.Parameters.AddWithValue("source_url", record.SourceUrl);
+        return command;
     }
 
     internal static string BuildTileCacheId(OgcTileCacheDescriptor descriptor)

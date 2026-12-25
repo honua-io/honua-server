@@ -70,13 +70,14 @@ internal static class TileJsonEndpoints
         var resource = layerValidation.Resource!;
         var publication = layerValidation.Publication!;
         var extentLayerId = ResolveExtentStorageLayerId(layerValidation.Snapshot, publication, resource, layerId);
-        var publicLayerId = ResolvePublicTileLayerId(layerValidation.Snapshot, publication, layerId);
+        var publicLayerId = SharedLayerName.PublicNumber(layerValidation.Snapshot, publication, layerId);
 
         var tileLimits = limitsOptions.Value.Tiles;
         var minZoom = Math.Max(0, tileLimits.MinTileZoom);
         var maxZoom = Math.Max(minZoom, tileLimits.MaxTileZoom);
 
         var layerReader = await ResolveSourceReaderAsync(context, layerValidation.ToServiceLayer(), cancellationToken);
+        using var layerScope = LayerDefinitionFilterScope.Push(publication);
         var extent = layerReader is null
             ? await ResolveExtentAsync(resource, extentLayerId, featureReader, cancellationToken)
             : await layerReader.GetExtentAsync(extentLayerId, CreateExtentQuery(resource), cancellationToken);
@@ -130,12 +131,6 @@ internal static class TileJsonEndpoints
         return storageLayerId ?? publication.LayerIndex ?? routeLayerId;
     }
 
-    internal static int ResolvePublicTileLayerId(
-        MetadataV2GraphSnapshot? snapshot,
-        MetadataV2Layer publication,
-        int routeLayerId)
-        => snapshot?.ResolveStorageLayerId(publication, resource: null) ?? publication.LayerIndex ?? routeLayerId;
-
     // A single point (or a line along one axis) would advertise zero-width bounds; widen it to
     // one finest-zoom tile, as the OGC Tiles and WMTS discovery documents do. TileJSON clients
     // need west < east, so a dateline-crossing extent advertises the full longitude range.
@@ -146,6 +141,7 @@ internal static class TileJsonEndpoints
         return west > east ? [-180, south, 180, north] : [west, south, east, north];
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<FeatureExtent?> ResolveExtentAsync(
         MetadataV2Object resource,
         int layerId,

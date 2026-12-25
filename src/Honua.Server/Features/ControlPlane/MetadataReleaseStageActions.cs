@@ -396,6 +396,7 @@ internal sealed class MetadataReleaseSmokeChecker(
                 FeatureProviderReadOperation.Query,
                 cancellationToken)
             .ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(publication);
         var result = await reader.QueryAsync(
                 storageLayerId,
                 new FeatureQuery
@@ -451,6 +452,7 @@ internal sealed class MetadataReleaseSmokeChecker(
                 FeatureProviderReadOperation.Query,
                 cancellationToken)
             .ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(publication);
         var result = await reader.QueryAsync(storageLayerId, new FeatureQuery { Limit = 1 }, cancellationToken).ConfigureAwait(false);
         return result.Items.Length > 0 || result.TotalCount > 0;
     }

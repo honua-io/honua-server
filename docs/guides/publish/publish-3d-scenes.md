@@ -83,7 +83,7 @@ The same route stores the layer's 3D symbology. Generated tiles use the color, o
 
 ### 3. Host an existing tileset (alternative to generation)
 
-To upload a tileset or model that is not on the server yet, import it. On a PostgreSQL-backed server, send `multipart/form-data` with a `file` field to:
+To upload a tileset or model that is not on the server yet, import it. On a PostgreSQL-backed server, send `multipart/form-data` with a `file` field, or a `stagedReference` field that names a file you sent in an [upload session](../../reference/protocols/3d-tiles-and-scenes.md#scene-files-from-an-upload-session), to:
 
 - `POST /api/v1/admin/scenes/ingest/archive` for a pre-tiled 3D Tiles ZIP or 3TZ archive (up to 256 MiB).
 - `POST /api/v1/admin/scenes/ingest/model` for a georeferenced GLB, embedded glTF or OBJ model (up to 128 MiB), placed with the required `longitude` and `latitude` form fields.

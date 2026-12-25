@@ -41,9 +41,9 @@ internal sealed class ShapefileStructure
     }.ToFrozenDictionary();
 
     private readonly string _shpPath;
-    private readonly List<RecordEntry> _records;
+    private readonly RecordOffsets _records;
 
-    private ShapefileStructure(string shpPath, List<RecordEntry> records, DbfStructure dbf)
+    private ShapefileStructure(string shpPath, RecordOffsets records, DbfStructure dbf)
     {
         _shpPath = shpPath;
         _records = records;
@@ -53,16 +53,16 @@ internal sealed class ShapefileStructure
     public DbfStructure Dbf { get; }
 
     public bool RecordHasCoordinates(int recordIndex)
-        => recordIndex < _records.Count && _records[recordIndex].Record.HasCoordinates;
+        => recordIndex < _records.Count && _records.HasCoordinates(recordIndex);
 
     public IReadOnlyList<Coordinate[]> ReadRings(int recordIndex)
-        => recordIndex < _records.Count ? ShapefileRings.Read(_shpPath, _records[recordIndex].ContentOffset) : [];
+        => recordIndex < _records.Count ? ShapefileRings.Read(_shpPath, _records.ContentOffset(recordIndex)) : [];
 
-    public static ShapefileStructure Validate(string shpPath, Encoding encoding)
+    public static ShapefileStructure Validate(string shpPath, Encoding encoding, CancellationToken cancellationToken = default)
     {
-        var records = ReadShapeRecords(shpPath);
-        ValidateIndex(Path.ChangeExtension(shpPath, ".shx"), records.Count);
         var dbf = DbfStructure.Read(Path.ChangeExtension(shpPath, ".dbf"), encoding);
+        var records = ReadShapeRecords(shpPath, dbf.RecordCount, cancellationToken);
+        ValidateIndex(Path.ChangeExtension(shpPath, ".shx"), records.Count);
         if (dbf.RecordCount != records.Count)
         {
             throw new InvalidDataException(
@@ -73,18 +73,19 @@ internal sealed class ShapefileStructure
         return new ShapefileStructure(shpPath, records, dbf);
     }
 
-    private static List<RecordEntry> ReadShapeRecords(string shpPath)
+    private static RecordOffsets ReadShapeRecords(string shpPath, int attributeRecords, CancellationToken cancellationToken)
     {
         using var shp = new FileStream(shpPath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
         var fileShapeType = ReadMainHeader(shp);
-        var records = new List<RecordEntry>();
+        var records = new RecordOffsets((int)Math.Min(attributeRecords, shp.Length / (RecordHeaderLength + sizeof(int))));
         var head = new byte[RecordHeadLength];
         while (shp.Position < shp.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var contentOffset = shp.Position + RecordHeaderLength;
             var record = ReadRecordHead(shp, records.Count + 1, head);
             ValidateRecord(record, fileShapeType);
-            records.Add(new RecordEntry(contentOffset, record));
+            records.Add(contentOffset, record);
             ValidatePartStarts(shp, record);
             shp.Position = contentOffset + record.ContentLength;
         }
@@ -191,7 +192,30 @@ internal sealed class ShapefileStructure
     private static InvalidDataException Incomplete(int recordNumber)
         => new($"The .shp file is incomplete: record {recordNumber:N0} is cut off. The file may have been cut off during copy.");
 
-    private readonly record struct RecordEntry(long ContentOffset, ShapeRecord Record);
+    // Counts every shape record and keeps the position of those that have an attribute record. Positions are even
+    // and a shapefile's length fits in 31 bits of two-byte words, so each is kept in one integer.
+    private sealed class RecordOffsets(int capacity)
+    {
+        private readonly int[] _wordOffsets = new int[capacity];
+
+        public int Count { get; private set; }
+
+        public void Add(long contentOffset, ShapeRecord record)
+        {
+            if (Count < _wordOffsets.Length)
+            {
+                var words = checked((int)(contentOffset / 2));
+                _wordOffsets[Count] = record.HasCoordinates ? words : ~words;
+            }
+
+            Count++;
+        }
+
+        public bool HasCoordinates(int recordIndex) => _wordOffsets[recordIndex] >= 0;
+
+        public long ContentOffset(int recordIndex)
+            => 2L * (HasCoordinates(recordIndex) ? _wordOffsets[recordIndex] : ~_wordOffsets[recordIndex]);
+    }
 
     private readonly record struct ShapeRecord(int Number, int ShapeType, long ContentLength)
     {

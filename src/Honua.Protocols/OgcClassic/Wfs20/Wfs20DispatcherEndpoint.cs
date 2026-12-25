@@ -6,6 +6,7 @@ using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
@@ -1428,7 +1429,7 @@ internal static class Wfs20DispatcherEndpoint
 
     private static void ApplyLegacyXmlDefaults(XElement root, Dictionary<string, string> values)
     {
-        if (!string.Equals(root.Name.NamespaceName, "http://www.opengis.net/wfs", StringComparison.Ordinal))
+        if (!string.Equals(root.Name.NamespaceUri(), "http://www.opengis.net/wfs", StringComparison.Ordinal))
         {
             return;
         }
@@ -1476,11 +1477,17 @@ internal static class Wfs20DispatcherEndpoint
     }
 
     private static string? NormalizeXmlTypeNames(XElement query, string? typeNames)
-        => string.IsNullOrWhiteSpace(typeNames)
-            ? null
-            : string.Join(",", typeNames
-                .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(typeName => WfsTypeNameBinding.Bind(typeName, WfsTypeNameBinding.InScopeOf(query))));
+    {
+        if (string.IsNullOrWhiteSpace(typeNames))
+        {
+            return null;
+        }
+
+        var namespaceOfPrefix = WfsTypeNameBinding.InScopeOf(query);
+        return string.Join(",", typeNames
+            .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(typeName => WfsTypeNameBinding.Bind(typeName, namespaceOfPrefix)));
+    }
 
     private static void BindKvpTypeNames(Dictionary<string, string> values)
     {

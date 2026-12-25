@@ -75,6 +75,25 @@ public sealed class WmsCqlAndHtmlTests
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public void CqlFilter_VisibleFields_ReusesPublicSchemaForTranslation()
+    {
+        var resource = CreateResource().WithoutHiddenSchemaFields();
+        var service = new FilterExpressionService(new FilterExpressionTranslator(_sql));
+        var tokens = OgcClassicCqlFilter.SplitTokens("  name LIKE 'Hon%'  ");
+        tokens.Should().Equal("name LIKE 'Hon%'");
+
+        var (filter, error) = OgcClassicCqlFilter.Translate((service, null), new(resource), tokens.Single());
+
+        error.Should().BeNull();
+        filter.Should().NotBeNull();
+        _sql.Received(1).Translate(Arg.Any<FilterExpression>(),
+            Arg.Is<MetadataV2Object>(actual => ReferenceEquals(actual, resource)));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public async Task CqlFilter_InvalidSyntax_ReturnsInvalidParameterValueException()
     {
         var (status, body) = await TranslateCqlAsync("population >>>");
@@ -114,7 +133,7 @@ public sealed class WmsCqlAndHtmlTests
         service.Normalize(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
             .Returns(_ => throw new NotSupportedException("internal-normalization-detail"));
 
-        var (filter, error) = OgcClassicCqlFilter.Translate((service, null), CreateResource(), "population > 100");
+        var (filter, error) = OgcClassicCqlFilter.Translate((service, null), new(CreateResource()), "population > 100");
 
         filter.Should().BeNull();
         error.Should().Be("Unsupported CQL_FILTER expression.");
@@ -130,7 +149,7 @@ public sealed class WmsCqlAndHtmlTests
         var parseService = Substitute.For<IFilterExpressionService>();
         parseService.Parse(FilterLanguage.Cql2Text, Arg.Any<string>())
             .Returns(FilterParseResult.Failure("internal-parse-detail"));
-        var (_, parseError) = OgcClassicCqlFilter.Translate((parseService, null), CreateResource(), "bad");
+        var (_, parseError) = OgcClassicCqlFilter.Translate((parseService, null), new(CreateResource()), "bad");
         parseError.Should().Be("Invalid CQL_FILTER expression.").And.NotContain("internal-parse-detail");
 
         var translateService = Substitute.For<IFilterExpressionService>();
@@ -142,7 +161,7 @@ public sealed class WmsCqlAndHtmlTests
         translateService.Translate(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
             .Returns(FilterTranslationResult.Failure("internal-sql-translator-detail"));
 
-        var (filter, translateError) = OgcClassicCqlFilter.Translate((translateService, null), CreateResource(), "population > 100");
+        var (filter, translateError) = OgcClassicCqlFilter.Translate((translateService, null), new(CreateResource()), "population > 100");
         filter.Should().BeNull();
         translateError.Should().Be("Invalid CQL_FILTER expression.").And.NotContain("internal-sql-translator-detail");
     }
@@ -274,6 +293,13 @@ public sealed class WmsCqlAndHtmlTests
 
     internal static ServiceProvider BuildWmsServices(
         (MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot) metadata, IFeatureReader reader, ISqlFilterTranslator sql)
+        => CreateWmsServices(metadata, reader, sql).BuildServiceProvider();
+
+    internal static IServiceCollection CreateWmsServices(MetadataV2Object resource, IFeatureReader reader, ISqlFilterTranslator sql)
+        => CreateWmsServices(CreateMetadataSnapshot(resource), reader, sql);
+
+    private static ServiceCollection CreateWmsServices(
+        (MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot) metadata, IFeatureReader reader, ISqlFilterTranslator sql)
     {
         var (service, snapshot) = metadata;
         var resourceValidator = Substitute.For<IResourceValidator>();
@@ -293,14 +319,24 @@ public sealed class WmsCqlAndHtmlTests
         services.AddSingleton(Substitute.For<ILayerStyleCatalog>());
         services.AddSingleton<IFilterExpressionService>(new FilterExpressionService(new FilterExpressionTranslator(sql)));
         services.AddSingleton<RasterRenderCapacityLimiter>();
-        return services.BuildServiceProvider();
+        return services;
     }
 
     internal static async Task<(int Status, string ContentType, byte[] Body)> ExecuteWmsAsync(
         IServiceProvider serviceProvider,
-        string queryString)
+        string queryString,
+        CancellationToken cancellationToken = default)
     {
-        var context = new DefaultHttpContext { RequestServices = serviceProvider };
+        var (response, body) = await ExecuteWmsResponseAsync(serviceProvider, queryString, cancellationToken);
+        return (response.StatusCode, response.ContentType ?? string.Empty, body);
+    }
+
+    internal static async Task<(HttpResponse Response, byte[] Body)> ExecuteWmsResponseAsync(
+        IServiceProvider serviceProvider,
+        string queryString,
+        CancellationToken cancellationToken = default)
+    {
+        var context = new DefaultHttpContext { RequestServices = serviceProvider, RequestAborted = cancellationToken };
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("example.test");
         context.Request.Path = "/rest/services/test-service/MapServer/WMS";
@@ -312,8 +348,8 @@ public sealed class WmsCqlAndHtmlTests
         await result.ExecuteAsync(context);
         context.Response.Body.Position = 0;
         using var ms = new MemoryStream();
-        await context.Response.Body.CopyToAsync(ms);
-        return (context.Response.StatusCode, context.Response.ContentType ?? string.Empty, ms.ToArray());
+        await context.Response.Body.CopyToAsync(ms, CancellationToken.None);
+        return (context.Response, ms.ToArray());
     }
 
     internal static MetadataV2Object CreateResource(JsonElement? popupInfo = null)
@@ -374,7 +410,7 @@ public sealed class WmsCqlAndHtmlTests
         var context = new DefaultHttpContext { RequestServices = new ServiceCollection().BuildServiceProvider() };
         context.Request.QueryString = new QueryString("?VERSION=1.3.0");
         return WmsRequestHandlers.TranslateWmsLayerCqlFilter(
-            context, (new FilterExpressionService(new FilterExpressionTranslator(_sql)), CreateResource()), cqlFilter);
+            context, (new FilterExpressionService(new FilterExpressionTranslator(_sql)), new(CreateResource())), cqlFilter);
     }
 
     private async Task<(int Status, string Body)> TranslateCqlAsync(string cqlFilter)

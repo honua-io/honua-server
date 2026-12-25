@@ -1209,39 +1209,31 @@ internal static partial class FeatureStreamEndpoints
             return (null, "Unfiltered all-layer feature streams require admin access.");
         }
 
+        StreamLayerSelection? selection = null;
         if (layerIds is not null)
         {
-            var resolvedLayerIds = new List<int>(layerIds.Length);
-            var seenResolvedLayerIds = new HashSet<int>();
+            var layers = new List<StreamLayerDescriptor>(layerIds.Length);
             foreach (var layerId in layerIds)
             {
                 // When a serviceId was provided, restrict layer ids to that service so a
                 // caller cannot piggy-back unrelated layers on an authorized service.
                 // When no serviceId was provided, look up the layer's primary service so
                 // the access policy check evaluates the service-level policy too.
-                StreamLayerDescriptor? layer;
-                MetadataV2Service? authService;
-                if (service is not null)
+                var (layer, notNamed) = await ChooseStreamLayerAsync(
+                    context, new(snapshot, service, layerId), cancellationToken).ConfigureAwait(false);
+                if (layer is null)
                 {
-                    layer = ResolveStreamLayer(snapshot, service, layerId);
-                    if (layer is null)
-                    {
-                        return (null, $"Layer {layerId} is not part of service '{service.Metadata.Name}'.");
-                    }
-
-                    authService = service;
-                }
-                else
-                {
-                    layer = ResolveStreamLayer(snapshot, service: null, layerId);
-                    if (layer is null)
-                    {
-                        return (null, $"Layer {layerId} not found.");
-                    }
-
-                    authService = layer.Service;
+                    return (null, service is null
+                        ? $"Layer {layerId} not found."
+                        : $"Layer {layerId} is not part of service '{service.Metadata.Name}'.");
                 }
 
+                if (notNamed is not null)
+                {
+                    return (null, notNamed);
+                }
+
+                var authService = service ?? layer.Service;
                 if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
                         context, layer.Resource, authService, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
                     || await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
@@ -1250,13 +1242,10 @@ internal static partial class FeatureStreamEndpoints
                     return (null, "Access to the requested stream layer is forbidden.");
                 }
 
-                if (seenResolvedLayerIds.Add(layer.LayerId))
-                {
-                    resolvedLayerIds.Add(layer.LayerId);
-                }
+                layers.Add(layer);
             }
 
-            layerIds = resolvedLayerIds.ToArray();
+            selection = StreamLayerSelection.Of(layers);
         }
         else if (service is not null)
         {
@@ -1267,8 +1256,10 @@ internal static partial class FeatureStreamEndpoints
                 return (null, serviceLayerError);
             }
 
-            layerIds = resolvedServiceLayers;
+            selection = resolvedServiceLayers;
         }
+
+        layerIds = selection?.LayerIds;
 
         double[]? bbox = null;
         if (control.Bbox is not null)
@@ -1384,7 +1375,7 @@ internal static partial class FeatureStreamEndpoints
         }
 
         var subscriberSecurity = await ResolveSubscriberSecurityAsync(
-            context, snapshot, service, layerIds, cancellationToken).ConfigureAwait(false);
+            context, snapshot, service, selection, cancellationToken).ConfigureAwait(false);
         if (subscriberSecurity.DescribeUnstreamableLayer(hasExplicitLayerScope ? layerIds : null) is { } unstreamableError)
         {
             return (null, unstreamableError);
@@ -1402,6 +1393,7 @@ internal static partial class FeatureStreamEndpoints
             routabilityGuard: deps.RoutabilityGuard,
             subscriberSecurity: subscriberSecurity)
         {
+            PublicationIds = selection?.PublicationIds,
             MetadataAtSubscribe = snapshot,
         };
         return DescribeMaskedFilterField(filter) is { } maskedFieldError
@@ -1409,7 +1401,7 @@ internal static partial class FeatureStreamEndpoints
             : (filter, null);
     }
 
-    private static async Task<(int[]? LayerIds, string? Error)> ResolveAuthorizedControlServiceLayersAsync(
+    private static async Task<(StreamLayerSelection? Layers, string? Error)> ResolveAuthorizedControlServiceLayersAsync(
         HttpContext context,
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service service)
@@ -1431,7 +1423,7 @@ internal static partial class FeatureStreamEndpoints
             }
         }
 
-        return (serviceLayers.Select(static layer => layer.LayerId).Distinct().ToArray(), null);
+        return (StreamLayerSelection.Of(serviceLayers), null);
     }
 
     private static int[]? ResolveControlLayerIds(FeatureStreamControlMessage control)

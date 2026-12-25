@@ -87,23 +87,26 @@ internal static class FilterParserGuard
         }
     }
 
-    internal static LiteralType? InferStaticExpressionType(FilterExpression expression)
-        => expression switch
+    internal static LiteralType? InferStaticExpressionType(FilterExpression expression, int depth = 1)
+    {
+        EnsureExpressionDepth(depth);
+        return expression switch
         {
             Literal { Type: LiteralType.Null } => null,
             Literal literal => literal.Type,
-            BinaryExpression binary => InferBinaryArithmeticType(binary),
+            BinaryExpression binary => InferBinaryArithmeticType(binary, depth + 1),
             UnaryExpression { Operator: UnaryOperator.Negate } => LiteralType.Number,
             FunctionCall function => InferStaticFunctionType(function.FunctionName),
             _ => null
         };
+    }
 
-    private static LiteralType? InferBinaryArithmeticType(BinaryExpression binary)
+    private static LiteralType? InferBinaryArithmeticType(BinaryExpression binary, int depth)
     {
         if (binary.Operator is BinaryOperator.Add or BinaryOperator.Subtract)
         {
-            var leftType = InferStaticExpressionType(binary.Left);
-            var rightType = InferStaticExpressionType(binary.Right);
+            var leftType = InferStaticExpressionType(binary.Left, depth);
+            var rightType = InferStaticExpressionType(binary.Right, depth);
             if (leftType == LiteralType.Number && rightType == LiteralType.Number)
             {
                 return LiteralType.Number;

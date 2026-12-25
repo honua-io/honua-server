@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Admin;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Metadata;
@@ -103,6 +104,17 @@ public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixtur
 
         var generationAfter = await ReadConfigurationGenerationAsync();
         generationAfter.Should().BeGreaterThan(generationBefore);
+    }
+
+    [IntegrationTest]
+    public async Task PublishLayerAsync_FirstSaveWithAPublicName_PublishesTheServiceUnderIt()
+    {
+        var (publisher, graphStore) = CreatePublisher();
+
+        await publisher.PublishLayerAsync(ConnectionString(), ParcelsRequest(publicName: _serviceName));
+
+        var service = (await graphStore.GetCurrentAsync()).Graph.Services.Single(service => service.Metadata.Name == _serviceName);
+        service.EffectivePublicName.Should().Be(_serviceName);
     }
 
     [IntegrationTest]
@@ -370,13 +382,15 @@ public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixtur
             schemaConfiguration: schemaConfiguration);
     }
 
-    private LayerPublishRequest ParcelsRequest(IReadOnlyList<string>? fields = null) => new()
+    private LayerPublishRequest ParcelsRequest(IReadOnlyList<string>? fields = null, string? publicName = null, AccessPolicy? policy = null) => new()
     {
+        AccessPolicy = policy,
         Fields = fields ?? [],
         Schema = _schema,
         Table = "parcels",
         LayerName = "Parcels",
         ServiceName = _serviceName,
+        PublicName = publicName,
         PrimaryKey = "id",
         GeometryColumn = "geom",
         GeometryType = "Point",

@@ -93,7 +93,7 @@ internal sealed partial class PostgresMetadataV2GraphStore
 
         try
         {
-            return await PublishGraphAsync(transaction, graph, cancellationToken).ConfigureAwait(false);
+            return await PublishGraphAsync(transaction, write with { Graph = graph }, cancellationToken).ConfigureAwait(false);
         }
         catch (PostgresException ex) when (IsGlobalIdIntegrityFailure(ex))
         {

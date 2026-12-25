@@ -79,6 +79,8 @@ public sealed record GeoservicesLayerInfo
 
     public bool SubtypesTruncated { get; init; }
 
+    public string? SubtypesUnsupportedDetail { get; init; }
+
     public IReadOnlyList<Honua.Core.Features.Metadata.Domain.V2.MetadataV2AttributeRule>? AttributeRules { get; init; }
 
     public bool AttributeRulesTruncated { get; init; }

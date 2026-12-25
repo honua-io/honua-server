@@ -106,6 +106,36 @@ public sealed class GeometryServiceOverlayLimitTests(GeometryServiceComponentFix
     }
 
     [IntegrationTest]
+    [Operation(Operations.Generalize)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/generalize")]
+    public async Task Generalize_LineThatNeedsTooManyDistanceChecks_Returns400ThatNamesTheLimit()
+    {
+        using var response = await PostAsync("generalize", GeneralizeLineWithNoRemovableVertex(vertices: 20_000));
+
+        await response.AssertGeoServicesErrorAsync(400);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("needs more than 50000000 distance checks");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Generalize)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/generalize")]
+    public async Task Generalize_LineJustUnderTheDistanceCheckLimit_KeepsEveryVertex()
+    {
+        using var response = await PostAsync("generalize", GeneralizeLineWithNoRemovableVertex(vertices: 10_000));
+
+        using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        result.RootElement.GetProperty("geometries")[0].GetProperty("paths")[0].GetArrayLength().Should().Be(10_000);
+    }
+
+    private static string GeneralizeLineWithNoRemovableVertex(int vertices)
+    {
+        var line = Polyline([$"[{string.Join(',', Enumerable.Range(0, vertices).Select(i => $"[{i},{(i % 2 == 0 ? i : -i)}]"))}]"]);
+        return $$"""
+        {"geometries": {"geometryType": "esriGeometryPolyline", "geometries": [{{line}}]}, "maxDeviation": 0.000001, "sr": "3857"}
+        """;
+    }
+
+    [IntegrationTest]
     [Operation(Operations.TrimExtend)]
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/trimExtend")]
     public async Task TrimExtend_LinesThatCrossTooOften_Returns400BeforeTrimming()

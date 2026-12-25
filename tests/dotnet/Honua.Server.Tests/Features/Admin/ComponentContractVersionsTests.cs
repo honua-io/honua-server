@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Honua.Server.Features.Admin;
+using Honua.Server.Features.Infrastructure.Monitoring;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 
@@ -131,6 +132,14 @@ public sealed class ComponentContractVersionsTests
     {
         ComponentVersionsDeclaration.Embedded.SchemaVersions["export-collection"]
             .Should().Be(Honua.Core.Features.Exports.ExportCollectionDocument.HonuaExtensionVersion);
+    }
+
+    [UnitTest]
+    public void DeclaredSupportTelemetryVersion_MatchesTheSnapshotTheServerSends()
+    {
+        var declared = ComponentVersionsDeclaration.Embedded.SchemaVersions["support-telemetry"];
+
+        SupportTelemetrySnapshotPayload.CurrentContractVersion.Should().Be($"support-telemetry.{declared}");
     }
 
     [UnitTest]

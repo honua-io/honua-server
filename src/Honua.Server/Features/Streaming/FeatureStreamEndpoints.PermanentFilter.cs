@@ -10,7 +10,7 @@ namespace Honua.Server.Features.Streaming;
 internal static partial class FeatureStreamEndpoints
 {
     private static bool PermanentFilterAccepted(
-        LayerReadSecurityTarget target,
+        LayerReadSecurityTarget[] targets,
         IFilterExpressionService filterExpressionService,
         List<FilterExpression> predicates)
     {
@@ -23,10 +23,10 @@ internal static partial class FeatureStreamEndpoints
                     return false;
                 }
 
-                predicates[index] = CanonicalizePermanentFilter(predicates[index], target.Resource);
+                predicates[index] = CanonicalizePermanentFilter(predicates[index], targets[0].Resource);
             }
 
-            AppendPermanentFilterPredicate(target, filterExpressionService, predicates);
+            AppendPermanentFilterPredicate(targets, filterExpressionService, predicates);
             return true;
         }
         catch (InvalidOperationException)
@@ -35,18 +35,24 @@ internal static partial class FeatureStreamEndpoints
         }
     }
 
+    // A subscription to several layers of one dataset receives a row when any of those layers holds it.
     internal static void AppendPermanentFilterPredicate(
-        LayerReadSecurityTarget target,
+        IReadOnlyList<LayerReadSecurityTarget> targets,
         IFilterExpressionService filterExpressionService,
         List<FilterExpression> predicates)
     {
         ArgumentNullException.ThrowIfNull(predicates);
-        var resource = target.Resource;
-        var expression = LayerReadSecurityResolver.RequirePermanentFilterExpression(target, filterExpressionService);
-        if (expression is null)
+        var resource = targets[0].Resource;
+        var expressions = targets
+            .Select(target => LayerReadSecurityResolver.RequirePermanentFilterExpression(target, filterExpressionService))
+            .ToArray();
+        if (expressions.Contains(null))
         {
             return;
         }
+
+        var expression = expressions.OfType<FilterExpression>()
+            .Aggregate(static (left, right) => new BinaryExpression(left, BinaryOperator.Or, right));
 
         // The same depth guard as a subscriber filter. Past the limit the
         // evaluator fails closed, and a surrounding NOT would invert that.

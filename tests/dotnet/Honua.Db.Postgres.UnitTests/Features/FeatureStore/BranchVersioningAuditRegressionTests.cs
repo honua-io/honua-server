@@ -26,7 +26,9 @@ public sealed class BranchVersioningAuditRegressionTests
             VersionAttrs = """{"branchOnly":2}""",
             BaseGeom = null,
             DefaultGeom = "POINT(1 1)",
-            VersionGeom = "POINT(2 2)"
+            VersionGeom = "POINT(2 2)",
+            DefaultGeomEwkb = [1],
+            VersionGeomEwkb = [2],
         };
 
         var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
@@ -52,7 +54,9 @@ public sealed class BranchVersioningAuditRegressionTests
             VersionAttrs = """{"name":"branch"}""",
             BaseGeom = null,
             DefaultGeom = "POINT(1 1)",
-            VersionGeom = "POINT(1 1)"
+            VersionGeom = "POINT(1 1)",
+            DefaultGeomEwkb = [1],
+            VersionGeomEwkb = [1],
         };
 
         var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
@@ -123,7 +127,8 @@ public sealed class BranchVersioningAuditRegressionTests
             VersionAttrs = null,
             BaseGeom = null,
             DefaultGeom = "POINT(1 1)",
-            VersionGeom = null
+            VersionGeom = null,
+            DefaultGeomEwkb = [1],
         };
 
         var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
@@ -149,7 +154,9 @@ public sealed class BranchVersioningAuditRegressionTests
             VersionAttrs = """{"other":"branch"}""",
             BaseGeom = null,
             DefaultGeom = "POINT(1 1)",
-            VersionGeom = "POINT(1 1)"
+            VersionGeom = "POINT(1 1)",
+            DefaultGeomEwkb = [1],
+            VersionGeomEwkb = [1],
         };
 
         var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
@@ -175,7 +182,10 @@ public sealed class BranchVersioningAuditRegressionTests
             VersionAttrs = """{"name":"branch"}""",
             BaseGeom = "POINT(0 0)",
             DefaultGeom = "POINT(1 1)",
-            VersionGeom = "POINT(2 2)"
+            VersionGeom = "POINT(2 2)",
+            BaseGeomEwkb = [0],
+            DefaultGeomEwkb = [1],
+            VersionGeomEwkb = [2],
         };
 
         var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);

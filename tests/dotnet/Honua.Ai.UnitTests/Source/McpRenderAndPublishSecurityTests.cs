@@ -96,8 +96,13 @@ public sealed class McpRenderAndPublishSecurityTests
                 }
             ]);
         var authorizer = Substitute.For<ILayerAccessAuthorizer>();
-        authorizer.AuthorizeLayerAsync(
-                Arg.Any<ClaimsPrincipal>(), StorageLayerId, AuthorizationOperation.Query, Arg.Any<CancellationToken>())
+        authorizer.AuthorizePublicationAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<MetadataV2Layer>(),
+                Arg.Any<MetadataV2Object>(),
+                Arg.Any<MetadataV2Service?>(),
+                AuthorizationOperation.Query,
+                Arg.Any<CancellationToken>())
             .Returns(AccessDecision.Allowed());
         using var services = BuildPublishServices(rlsStore, authorizer);
         var context = AuthenticatedContext(services);

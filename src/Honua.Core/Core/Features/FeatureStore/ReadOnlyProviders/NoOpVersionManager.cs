@@ -49,6 +49,7 @@ public sealed class NoOpVersionManager : IVersionManager
 
     public Task<IReadOnlyList<VersionReconcileConflict>> GetPendingConflictsAsync(
         Guid versionId,
+        IReadOnlyCollection<int>? layerIds = null,
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
 
@@ -59,6 +60,9 @@ public sealed class NoOpVersionManager : IVersionManager
         => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
 
     public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
+
+    public Task<VersionPostResult> PostRowsAsync(VersionPostRowsRequest request, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
 
     public Task<VersionDifferencesResult> GetDifferencesAsync(

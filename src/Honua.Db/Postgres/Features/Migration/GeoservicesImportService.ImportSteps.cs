@@ -50,6 +50,7 @@ internal sealed partial class GeoservicesImportService
             .OpenAsync(lease, cancellationToken, hasCallerTransaction: lease.Transaction is not null);
         var connection = session.Connection;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await ImportStatementBudget.ApplyToRemoteTransferAsync(transaction, cancellationToken);
 
         // One import per target table, for the whole job. A retry submitted while the original
         // job is still running, or two imports aimed at the same table, would otherwise race: the loser
@@ -80,6 +81,8 @@ internal sealed partial class GeoservicesImportService
                 return committed;
             }
 
+            _layerPublicationService.RequirePublisher(request);
+
             // Phase 1: Discover layer metadata
             ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Discovering, request,
                 "Discovering layer metadata", 0, null);
@@ -104,6 +107,11 @@ internal sealed partial class GeoservicesImportService
                 warnings.Add(string.Create(
                     CultureInfo.InvariantCulture,
                     $"Source field '{column.Field.Name}' was imported as column '{column.ColumnName}' because '{column.SanitizedName}' is reserved or already used."));
+            }
+
+            if (request.AutoPublish && DescribeBatchRules(layerInfo) is { } batchRules)
+            {
+                warnings.Add(batchRules);
             }
 
             var totalFeatures = layerInfo.FeatureCount;
@@ -134,20 +142,25 @@ internal sealed partial class GeoservicesImportService
 
             // A replacement must never trade a complete prior target for a weaker one. It loads
             // into a staging table and swaps it in just before commit, so the live target stays readable
-            // and unlocked for the whole transfer. The staging table is created inside the import
+            // for the whole transfer and is locked only while the new rows are checked. The staging table is created inside the import
             // transaction: a failure, a refused replacement, a cancellation or a crashed worker all remove
             // it with the rollback, and the prior target is never touched.
             var replacingExistingTarget = request.OverwriteExisting && targetExists;
             var loadTable = replacingExistingTarget
                 ? BuildStagingTableName(request.TableName, jobId)
                 : request.TableName;
+            var intendedPublication = IntendedPublicationOf(request, targetSchema);
             if (replacingExistingTarget)
             {
+                await AdmitReplacementAsync(transaction, intendedPublication, cancellationToken);
                 // Readers keep the prior rows during the transfer; writers wait for the swap rather than
                 // committing edits the swap would silently discard.
                 await ImportTableOwnership.AssertExistingOwnedAsync(connection, targetSchema, request.TableName, cancellationToken);
                 await FenceTargetWritesAsync(connection, targetSchema, request.TableName, cancellationToken);
             }
+
+            var intendedLayer = new GeoservicesLayerPublicationService.IntendedLayer(request, targetSchema, layerInfo);
+            await _layerPublicationService.RequireLayerCanBePublishedAsync(_connectionProvider.GetConnectionString(), intendedLayer, cancellationToken);
 
             // Phase 2: Create table
             stage = ImportFailureStage.CreatingTable;
@@ -360,6 +373,11 @@ internal sealed partial class GeoservicesImportService
                 sourceCountBeforeTransfer,
                 cancellationToken);
 
+            if (replacingExistingTarget)
+            {
+                RequireCompleteRead(sourceSnapshot, featuresProcessed, request.TableName);
+            }
+
             await AdvanceObjectIdSequenceAsync(transaction, (targetSchema, loadTable), cancellationToken);
             if (generatedObjectIds > 0)
             {
@@ -367,20 +385,23 @@ internal sealed partial class GeoservicesImportService
                     $"{generatedObjectIds} feature(s) had no readable source OBJECTID and received new object IDs; ids held by other systems do not reach them."));
             }
 
-            if (replacingExistingTarget)
-            {
-                await SwapStagingIntoTargetAsync(connection, targetSchema, loadTable, request.TableName, cancellationToken);
-            }
-
             // Phase 4: Create spatial index
             ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Publishing, request,
                 "Creating spatial index", featuresProcessed, totalFeatures, layerInfo.Name);
+
+            await IndexAndAnalyzeAsync((connection, targetSchema, loadTable), layerInfo, cancellationToken);
+
+            if (replacingExistingTarget)
+            {
+                await ReplaceTargetAsync(transaction, (loadTable, intendedPublication), cancellationToken);
+                await _layerPublicationService.RequireReplacedRowsCanBePublishedAsync(transaction, intendedLayer, cancellationToken);
+            }
 
             await PrepareImportCommitAsync(receiptContext with
             {
                 Features = featuresProcessed,
                 Failures = failedFeatures
-            }, layerInfo, cancellationToken);
+            }, cancellationToken);
 
             stage = ImportFailureStage.Committing;
             await transaction.CommitSafelyAsync(cancellationToken);
@@ -527,6 +548,7 @@ internal sealed partial class GeoservicesImportService
                     : DescribeUnappliedSourceRelationships(layerInfo, publishedLayer?.StorageLayerId),
                 SourceSnapshot = sourceSnapshot,
                 TruncatedMetadata = truncatedMetadata,
+                UnsupportedMetadata = CollectUnsupportedMetadata(layerInfo),
                 EditorTracking = editorTrackingResolution.MissingFields.Length > 0
                     ? new MigrationFidelityEditorTrackingInput { MissingFields = editorTrackingResolution.MissingFields }
                     : null
@@ -663,7 +685,9 @@ internal sealed partial class GeoservicesImportService
                 stopwatch.Elapsed) with
             {
                 ErrorCode = stage != ImportFailureStage.AfterCommit && ImportTargetDependencies.IsFailure(ex) ? ImportTargetDependencies.Code
-                    : ex is ImportTableOwnershipException ? ImportTableOwnershipException.Code : null,
+                    : ex is ImportTableOwnershipException ? ImportTableOwnershipException.Code
+                    : ex is ImportTargetPublishedElsewhereException ? ImportValidationErrorCodes.TargetPublishedElsewhere
+                    : AbortCodeOf(ex),
                 DataCommitted = stage == ImportFailureStage.AfterCommit,
                 FeatureCount = featuresProcessed,
                 FailedFeatures = failedFeatures,
@@ -725,9 +749,9 @@ internal sealed partial class GeoservicesImportService
             return ImportTargetDependencies.Message;
         }
 
-        if (exception is ImportTableOwnershipException ownership)
+        if (exception is ImportTableOwnershipException or ImportTargetPublishedElsewhereException)
         {
-            return ownership.Message;
+            return exception.Message;
         }
 
         if (exception is GeoServicesAuthenticationException auth)
@@ -839,6 +863,19 @@ internal sealed partial class GeoservicesImportService
         => sqlState.StartsWith("08", StringComparison.Ordinal)
             || sqlState.StartsWith("53", StringComparison.Ordinal)
             || sqlState.StartsWith("57", StringComparison.Ordinal);
+
+    private static MigrationFidelityUnsupportedMetadataInput[] CollectUnsupportedMetadata(GeoservicesLayerInfo layerInfo)
+        => layerInfo.SubtypesUnsupportedDetail is not { } detail
+            ? []
+            :
+            [
+                new MigrationFidelityUnsupportedMetadataInput
+                {
+                    Kind = "subtypes",
+                    Subject = string.IsNullOrWhiteSpace(layerInfo.Name) ? "layer" : layerInfo.Name,
+                    Detail = detail
+                }
+            ];
 
     private static MigrationFidelityTruncatedMetadataInput[] CollectTruncatedMetadata(GeoservicesLayerInfo layerInfo)
     {

@@ -29,6 +29,8 @@ internal static partial class ObservationStreamEndpoints
     public static IEndpointRouteBuilder MapSensorThingsStreamEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/sta/v1.1/ObservationsStream", HandleStream)
+            // Return the initial read denial before live revalidation maps a failed check to 401.
+            .AddEndpointFilter(EnforceStreamReadAsync)
             .AddEndpointFilter<LiveStreamAuthorizationFilter>()
             .WithDisplayName("STA Observation Stream")
             .WithName("StaObservationStream")
@@ -52,6 +54,13 @@ internal static partial class ObservationStreamEndpoints
 
         return endpoints;
     }
+
+    private static ValueTask<object?> EnforceStreamReadAsync(
+        EndpointFilterInvocationContext invocation,
+        EndpointFilterDelegate next)
+        => AuthorizeStreamRead(invocation.HttpContext) is { } denied
+            ? ValueTask.FromResult<object?>(denied)
+            : next(invocation);
 
     private static async Task<IResult> HandleStream(
         HttpContext context,

@@ -751,7 +751,7 @@ internal static partial class WmtsRequestHandlers
             {
                 Context = context,
                 Input = planInput,
-                RenderAsync = maskedFields => RenderWmtsVectorTileAsync(
+                RenderAsync = cachePlan => RenderWmtsVectorTileAsync(
                     context,
                     new WmtsVectorTileRenderInput
                     {
@@ -759,7 +759,7 @@ internal static partial class WmtsRequestHandlers
                         Layer = layer,
                         ServiceSrid = serviceSrid,
                         VerticalSelection = verticalSelection,
-                        MaskedFields = maskedFields,
+                        CachePlan = cachePlan,
                         TileMatrix = tileMatrix,
                         TileRow = tileRow,
                         TileCol = tileCol,
@@ -778,7 +778,7 @@ internal static partial class WmtsRequestHandlers
         public required WmtsLayer Layer { get; init; }
         public required int ServiceSrid { get; init; }
         public VerticalSelection? VerticalSelection { get; init; }
-        public System.Collections.Immutable.ImmutableArray<string>? MaskedFields { get; init; }
+        public WmtsTileCachePlan? CachePlan { get; init; }
         public required int TileMatrix { get; init; }
         public required int TileRow { get; init; }
         public required int TileCol { get; init; }
@@ -794,17 +794,14 @@ internal static partial class WmtsRequestHandlers
     {
         var descriptor = BuildRenderDescriptor(input.Layer, input.VerticalSelection) with
         {
+            StylePlan = input.CachePlan?.KeyRequest.StylePlan,
+            EnforcedMaskedFields = input.CachePlan?.EnforcedMaskedFields,
             Source = new MetadataV2ServiceLayerTriple(input.Service, input.Layer.Publication, input.Layer.Resource)
             {
                 StorageLayerId = input.Layer.StorageLayerId,
                 Snapshot = input.Layer.Snapshot
             }
         };
-        if (input.MaskedFields is { } masked)
-        {
-            descriptor = descriptor with { EnforcedMaskedFields = masked };
-        }
-
         TemporalFilter?[]? filters = input.TemporalFilter is { } f ? [f] : null;
         return input.BuiltInGrid is { } grid
             ? RenderRasterTileForGridAsync(context, input.ServiceSrid, [descriptor], input.TileMatrix, input.TileRow, input.TileCol, MaxFeaturesPerLayer, grid, cancellationToken, filters)
@@ -1035,25 +1032,25 @@ internal static partial class WmtsRequestHandlers
             mapX + toleranceX,
             mapY + toleranceY);
 
-        var gridSrid = gridGeometry.Srid;
-        var serviceSrid = service.ResolveSrid(layer.Resource);
-        if (serviceSrid != gridSrid)
+        var remaining = Math.Min(featureCount, 1000);
+        var format = new WmtsFeatureInfoFormatOptions
         {
-            var clickExtentTransform = await TryTransformExtentAsync(
-                context,
-                clickExtent,
-                gridSrid,
-                serviceSrid,
-                cancellationToken);
-            if (!clickExtentTransform.IsSuccess)
-            {
-                return CreateWmtsExceptionReport(context,
-                    "InvalidParameterValue",
-                    "TileMatrixSet",
-                    clickExtentTransform.Error ?? "Invalid spatial reference.");
-            }
+            LayerName = layer.Identifier,
+            HiddenFields = layer.Resource.HiddenSchemaFieldNames(),
+            InfoFormat = infoFormat,
+            Limit = remaining
+        };
+        var serviceSrid = service.ResolveSrid(layer.Resource);
+        var (searchExtent, clickExtentError) = await TryTransformQueryExtentAsync(
+            context, new(clickExtent, gridGeometry.Srid, serviceSrid), cancellationToken).ConfigureAwait(false);
+        if (clickExtentError is not null)
+        {
+            return CreateWmtsExceptionReport(context, "InvalidParameterValue", "TileMatrixSet", clickExtentError);
+        }
 
-            clickExtent = clickExtentTransform.Extent;
+        if (searchExtent is not { } layerClickExtent)
+        {
+            return FormatWmtsFeatureInfoResponse([], format);
         }
 
         var defaultFeatureReader = fallbackFeatureReader ?? context.RequestServices.GetRequiredService<IFeatureReader>();
@@ -1062,8 +1059,7 @@ internal static partial class WmtsRequestHandlers
                 context,
                 new WmtsLayerReaderTarget(service, layer, defaultFeatureReader),
                 cancellationToken).ConfigureAwait(false);
-        var spatialFilter = CreateBboxSpatialFilter(clickExtent, serviceSrid);
-        var remaining = Math.Min(featureCount, 1000);
+        var spatialFilter = CreateBboxSpatialFilter(layerClickExtent, serviceSrid);
         var (featureQuery, queryError) = BuildWmtsFeatureInfoQuery(
             context,
             layer,
@@ -1081,15 +1077,7 @@ internal static partial class WmtsRequestHandlers
 
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var queryResult = await featureReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
-        return FormatWmtsFeatureInfoResponse(
-            queryResult.Items,
-            new WmtsFeatureInfoFormatOptions
-            {
-                LayerName = layer.Identifier,
-                HiddenFields = layer.Resource.HiddenSchemaFieldNames(),
-                InfoFormat = infoFormat,
-                Limit = remaining
-            });
+        return FormatWmtsFeatureInfoResponse(queryResult.Items, format);
     }
 
     private static WmtsLayer[] ResolveWmtsLayers(MetadataV2GraphSnapshot snapshot, MetadataV2Service service, HttpContext context)
@@ -1292,12 +1280,9 @@ internal static partial class WmtsRequestHandlers
     {
         if (context is not null)
         {
-            context.RequestServices.GetService<RecentErrorBuffer>()?.Record(
+            context.RequestServices.GetService<RecentErrorBuffer>()?.RecordOgcException(
                 context,
-                statusCode,
-                code,
-                message,
-                includeClientErrors: true);
+                new StandardErrorResponse(statusCode, code, message));
         }
 
         var xml = BuildWmtsExceptionReport(code, locator, message);
@@ -1495,7 +1480,7 @@ internal static partial class WmtsRequestHandlers
                 var layerId = layer.Identifier;
                 var layerPath = Uri.EscapeDataString(layerId);
                 var isQueryable = IsWmtsLayerQueryable(layer);
-                MetadataV2TemporalRange? layerTemporalRange = wmtsTemporalRanges.TryGetValue(layer.StorageLayerId, out var fetchedRange)
+                MetadataV2TemporalRange? layerTemporalRange = wmtsTemporalRanges.TryGetValue(layer.Publication.Metadata.Id, out var fetchedRange)
                     ? fetchedRange
                     : null;
                 var dimensions = GetWmtsDimensionDefinitionsFromRange(layer, layerTemporalRange);
@@ -1711,7 +1696,7 @@ internal static partial class WmtsRequestHandlers
         }
     }
 
-    private static async Task<Dictionary<int, MetadataV2TemporalRange>> PrefetchWmtsTemporalRangesAsync(
+    private static async Task<Dictionary<string, MetadataV2TemporalRange>> PrefetchWmtsTemporalRangesAsync(
         HttpContext context,
         IReadOnlyList<WmtsLayerReaderTarget> targets,
         ILogger logger,
@@ -1736,12 +1721,12 @@ internal static partial class WmtsRequestHandlers
             cancellationToken).ConfigureAwait(false);
 
         var temporalLayers = temporalTargets.Select(static target => target.Layer).ToArray();
-        var dict = new Dictionary<int, MetadataV2TemporalRange>(temporalLayers.Length);
+        var dict = new Dictionary<string, MetadataV2TemporalRange>(temporalLayers.Length, StringComparer.Ordinal);
         for (var i = 0; i < temporalLayers.Length; i++)
         {
             if (results[i] is { } range)
             {
-                dict[temporalLayers[i].StorageLayerId] = range;
+                dict[temporalLayers[i].Publication.Metadata.Id] = range;
             }
         }
 
@@ -1758,6 +1743,7 @@ internal static partial class WmtsRequestHandlers
         try
         {
             var layerReader = await ResolveLayerReaderAsync(context, target, cancellationToken).ConfigureAwait(false);
+            using var layerScope = LayerDefinitionFilterScope.Push(layer.Publication);
             return await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
                 layer.Resource,
                 layer.StorageLayerId,
@@ -2097,6 +2083,7 @@ internal static partial class WmtsRequestHandlers
                 return (null, null);
             }
 
+            using var layerScope = LayerDefinitionFilterScope.Push(layer.Publication);
             var range = await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
                 layer.Resource, layer.StorageLayerId, featureReader, cancellationToken).ConfigureAwait(false);
             if (range is null || !range.Value.HasExtent || range.Value.Max is null)

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Serialization;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -40,6 +41,9 @@ public sealed record GeoServerServiceInfo
     public GeoServerServiceEndpointInfo[] ServiceEndpoints { get; init; } = [];
 
     public GeoServerSecurityRule[] SecurityRules { get; init; } = [];
+
+    [JsonIgnore]
+    public bool SecurityRulesUnavailable { get; init; }
 
     public GeoServerMigrationCompatibility? CompatibilityAssessment { get; init; }
 
@@ -119,6 +123,9 @@ public sealed record GeoServerLayerInfo
 
     public string? NativeName { get; init; }
 
+    // Null when the feature type document could not be read, so what the layer serves is unknown.
+    public GeoServerFeatureTypeInfo? FeatureType { get; init; }
+
     public string? SRS { get; init; }
 
     public string? NativeCRS { get; init; }
@@ -142,6 +149,20 @@ public sealed record GeoServerLayerInfo
     public IReadOnlyDictionary<string, object> Metadata { get; init; } = new Dictionary<string, object>();
 
     public GeoServerResourceCompatibility? Compatibility { get; init; }
+}
+
+public sealed record GeoServerFeatureTypeInfo
+{
+    public bool HasRowFilter { get; init; }
+
+    public bool IsSqlView { get; init; }
+
+    // Empty when GeoServer could not read the columns of the layer's source.
+    public string[] AttributeNames { get; init; } = [];
+
+    public string[] GeometryAttributeNames { get; init; } = [];
+
+    public string[] ComputedAttributeNames { get; init; } = [];
 }
 
 public sealed record GeoServerLayerGroupInfo

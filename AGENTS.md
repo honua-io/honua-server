@@ -88,7 +88,7 @@ Contract/schema version bumps require `eng/release/component-versions.v1.json` u
 Migrations are two-step: additive now, removal a release later (`docs/adr/0093-two-step-schema-migrations.md`).
 `ContractVersionsStartupCheck` and the release train reject mismatches.
 
-<!-- fleet:begin v3 sha256=2c5c9896ef56430ddcee7221072ff5685b96d73f4c51561e4862a1a965218242 -->
+<!-- fleet:begin v3 sha256=95ff51cee927879da9034c353eb59cbc82b6d5498e144307eb0ebf0cab21d724 -->
 ## Fleet rules (all Honua repos)
 
 Generated from the org fleet-rules source; do not edit this block. Start with org skill `honua-system-map`.
@@ -98,7 +98,7 @@ Generated from the org fleet-rules source; do not edit this block. Start with or
 3. Run .NET builds and tests only through the approved remote build-host shims. Never fall back to a local build. See org skill `honua-build-host`.
 4. Commit and push completed work; keep existing branches, commits and worktrees until their retention rules permit cleanup.
 5. Claim work before starting, reread the issue and current lane rulings, and release the claim after completion. See org skill `honua-dev-loop`.
-6. Reserve PR capacity and bundle at least three issues, a plan row, or a permitted single-work reason. Current caps and exceptions come from current lane rulings.
+6. Reserve PR capacity. A PR closes at least one issue (except trunk-red, security-tracker, main-named) in one area: 1 to 5 fixes, about 600 changed product lines. Caps and exceptions: see current lane rulings.
 7. Target the default branch with the repository's PR template and conventional title. Never force-push or use an admin merge.
 8. Run pre-PR checks, obtain one independent review of the final head, and resolve every review thread. Merge on green required checks; arm auto-merge where enforced checks support it. See org skill `honua-pr-flow`.
 9. Read failed required-check logs and fix in one push. For red trunk, fix forward or revert within the repository's current ruling deadline; see org skills `honua-red-pr` and `honua-trunk-red`.

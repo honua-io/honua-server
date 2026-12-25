@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
@@ -27,9 +28,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     }
 
     private bool IsNativePointEnvelope(FeatureQuery query, SpatialFilter filter) =>
+        IsPointEnvelope(query, filter, _storageSrid);
+
+    private bool IsPointEnvelope(FeatureQuery query, SpatialFilter filter, int filterSrid) =>
         filter.SpatialRelationship == SpatialRelationship.Intersects &&
         filter.IsSimpleEnvelope && !filter.AntimeridianSplit && !query.IncludeNullGeometry &&
-        (filter.Srid ?? _advertisedSrid) == _storageSrid && query.SpatialFilterDatumTransformation is null &&
+        (filter.Srid ?? _advertisedSrid) == filterSrid && query.SpatialFilterDatumTransformation is null &&
         _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point;
 
     private bool CanUseExactPointEnvelope(FeatureQuery query, SpatialFilter filter, int axisDivisor = 32) =>
@@ -74,7 +78,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(_storageSrid);
         var polygon = factory.ToGeometry(new NetTopologySuite.Geometries.Envelope(west, east, south, north));
-        var writer = new NetTopologySuite.IO.WKBWriter(NetTopologySuite.IO.ByteOrder.LittleEndian, handleSRID: true);
+        var writer = new GeometryWkbWriter { EmbedsSrid = true };
         return new ViewportParameter(Convert.ToHexString(writer.Write(polygon)));
     }
 }

@@ -315,6 +315,7 @@ internal static class GdalWorkerServiceCollectionExtensions
         // Native jobs are memory-heavy; this worker scales out by task, one job each.
         services.Configure<JobWorkerOptions>(static options => options.MaxConcurrentJobs = 1);
         services.AddJobExecutionDependencies();
+        services.AddEcsTaskDeploymentProbe();
         services.AddHostedService<JobExecutionService>();
         services.AddHostedService<JobWorkerPresenceAnnouncer>();
         services.AddHostedService<JobReconciliationService>();

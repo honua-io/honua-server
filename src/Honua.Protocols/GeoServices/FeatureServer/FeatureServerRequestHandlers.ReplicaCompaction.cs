@@ -41,55 +41,58 @@ internal static partial class FeatureServerEndpoints
         return response;
     }
 
+    private readonly record struct ReplicaUploadBase(string ReplicaId, long? LowestGeneration);
+
     private static async Task<IResult?> CheckReplicaUploadCompactionAsync(
         HttpContext context,
-        ReplicaState replica,
+        ReplicaUploadBase uploadBase,
         CancellationToken cancellationToken)
     {
-        if (replica.LastSyncGeneration <= 0)
+        if (uploadBase.LowestGeneration is null)
         {
             return null;
         }
 
         var changeTracker = context.RequestServices.GetRequiredService<IChangeTracker>();
         var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
-        if (replica.LastSyncGeneration >= compactedThrough)
+        if (uploadBase.LowestGeneration >= compactedThrough)
         {
             return null;
         }
 
         return StandardErrorHelpers.CreateConflict(
             context,
-            $"Replica '{replica.ReplicaId}' is behind the change-log compaction point ({compactedThrough}). Perform a full download resync before uploading edits.");
+            $"Replica '{uploadBase.ReplicaId}' is behind the change-log compaction point ({compactedThrough}). Perform a full download resync before uploading edits.");
     }
 
-    private enum CompactionDownloadMode
+    private readonly record struct ResyncProgress(long? Target, long? Origin)
     {
-        Incremental,
-        ContinueResync,
-        StartFullResync,
+        // A resync ends when the client shows that it holds every layer up to the target, not when the last window
+        // is sent, because that response can be lost.
+        public ResyncProgress ForClientHolding(IReadOnlyCollection<long> heldGenerations)
+            => Target is { } target && heldGenerations.All(held => held >= target) ? default : this;
+
+        // An origin that is also a generation the client now holds cannot tell a repeated start from a continuation.
+        public ResyncProgress AfterDelivering(IEnumerable<long> reachedGenerations)
+            => Origin is { } origin && reachedGenerations.Contains(origin) ? this with { Origin = null } : this;
+
+        public bool Continues(long heldGeneration) => heldGeneration < Target;
     }
 
-    private enum DeliveryWindowState
+    private readonly record struct CompactionDownloadPlan(ResyncProgress Resync)
     {
-        Complete,
-        MoreRemaining,
+        public bool StartsFullResync { get; init; }
     }
 
-    private readonly record struct CompactionDownloadPlan(
-        CompactionDownloadMode Mode,
-        long? ActiveResyncTarget)
+    private sealed record CompactionWindowRequest
     {
-        public bool IsFullResyncStart => Mode == CompactionDownloadMode.StartFullResync;
-        public bool IncludesOwnEdits => Mode != CompactionDownloadMode.Incremental;
+        public required ResyncProgress Resync { get; init; }
+        public required IReadOnlyCollection<long> HeldGenerations { get; init; }
+        public required Dictionary<int, long> SinceByLayer { get; init; }
+        public required long CurrentGeneration { get; init; }
     }
 
-    private readonly record struct CompactionWindowRequest(
-        long? ActiveResyncTarget,
-        Dictionary<int, long> SinceByLayer,
-        long CurrentGeneration);
-
-    private readonly record struct ReplicaResyncTransition(ReplicaState Replica, long? NextTarget);
+    private readonly record struct ReplicaResyncTransition(ReplicaState Replica, ResyncProgress Next);
 
     private readonly record struct InitialCursorContext(
         HttpContext HttpContext,
@@ -118,61 +121,57 @@ internal static partial class FeatureServerEndpoints
         public required ExtractReturnShape ReturnShape { get; init; }
     }
 
+    private static ResyncProgress ResyncOf(ReplicaState replica)
+        => new(replica.ResyncTargetGeneration, replica.ResyncOriginGeneration);
+
+    private static long? SmallestHeldGeneration(IEnumerable<long> generations)
+        => generations.Where(static generation => generation > 0).Select(static generation => (long?)generation).Min();
+
     private static async Task<CompactionDownloadPlan> ResolveCompactedDownloadPlanAsync(
         IChangeTracker changeTracker,
         CompactionWindowRequest request,
         CancellationToken cancellationToken)
     {
-        if (request.ActiveResyncTarget is { } target)
-        {
-            return new CompactionDownloadPlan(CompactionDownloadMode.ContinueResync, target);
-        }
-
+        var resync = request.Resync.ForClientHolding(request.HeldGenerations);
+        // A client that lost the first response of a full resync asks again from where it was before the resync.
+        // Every layer counts, because that request can download a different one.
+        var repeatsResyncStart = resync.Origin is { } origin && request.HeldGenerations.Contains(origin);
         var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
-        if (compactedThrough <= 0 ||
-            !request.SinceByLayer.Values.Any(since => since > 0 && since < compactedThrough))
+        var missesCompactedChanges = request.SinceByLayer.Values.Any(
+            since => since > 0 && since < compactedThrough && !resync.Continues(since));
+        if (!repeatsResyncStart && !missesCompactedChanges)
         {
-            return new CompactionDownloadPlan(CompactionDownloadMode.Incremental, ActiveResyncTarget: null);
+            return new CompactionDownloadPlan(resync);
         }
 
+        var heldBeforeStart = repeatsResyncStart ? resync.Origin : SmallestHeldGeneration(request.HeldGenerations);
         foreach (var layerId in request.SinceByLayer.Keys.ToArray())
         {
             request.SinceByLayer[layerId] = 0;
         }
 
-        return new CompactionDownloadPlan(CompactionDownloadMode.StartFullResync, request.CurrentGeneration);
+        return new CompactionDownloadPlan(new ResyncProgress(request.CurrentGeneration, heldBeforeStart)) { StartsFullResync = true };
     }
 
-    private static long? NextResyncTarget(
-        long? activeTarget,
-        long reachedGeneration,
-        DeliveryWindowState windowState)
+    private static async Task<IResult?> RecordExtractResyncAsync(
+        ExtractDeliveryContext services,
+        ReplicaResyncTransition transition,
+        CancellationToken cancellationToken)
     {
-        if (activeTarget is null)
+        if (transition.Next == ResyncOf(transition.Replica))
         {
             return null;
         }
 
-        return reachedGeneration > activeTarget.Value ||
-               (reachedGeneration >= activeTarget.Value && windowState == DeliveryWindowState.Complete)
-            ? null
-            : activeTarget;
-    }
-
-    private static async Task UpdateExtractResyncTargetAsync(
-        IReplicaStore replicaStore,
-        ReplicaResyncTransition transition,
-        CancellationToken cancellationToken)
-    {
-        if (transition.NextTarget == transition.Replica.ResyncTargetGeneration)
-        {
-            return;
-        }
-
-        await replicaStore.TrySetResyncTargetAsync(
+        var recorded = await services.ReplicaStore.TrySetResyncTargetAsync(
             transition.Replica.ReplicaId,
-            new ResyncTargetUpdate(transition.Replica.ResyncTargetGeneration, transition.NextTarget),
+            new ResyncTargetUpdate(transition.Replica.ResyncTargetGeneration, transition.Next.Target, transition.Next.Origin),
             cancellationToken).ConfigureAwait(false);
+        return recorded
+            ? null
+            : StandardErrorHelpers.CreateConflict(
+                services.HttpContext,
+                $"Replica '{transition.Replica.ReplicaId}' was synchronized by a concurrent request. Repeat extractChanges with the same server generation.");
     }
 
     private static async Task<IResult?> RecordInitialReplicaCursorAsync(
@@ -180,13 +179,9 @@ internal static partial class FeatureServerEndpoints
         ReplicaDelivery delivery,
         CancellationToken cancellationToken)
     {
-        var windowState = delivery.ExceededTransferLimit ? DeliveryWindowState.MoreRemaining : DeliveryWindowState.Complete;
-        var nextTarget = NextResyncTarget(
-            target.Registered.ResyncTargetGeneration,
-            delivery.ThroughGeneration,
-            windowState);
+        var next = ResyncOf(target.Registered).ForClientHolding([delivery.ThroughGeneration]);
         if (delivery.ThroughGeneration == target.Registered.LastSyncGeneration &&
-            nextTarget == target.Registered.ResyncTargetGeneration)
+            next == ResyncOf(target.Registered))
         {
             return null;
         }
@@ -194,7 +189,8 @@ internal static partial class FeatureServerEndpoints
         var windowed = target.Registered with
         {
             LastSyncGeneration = delivery.ThroughGeneration,
-            ResyncTargetGeneration = nextTarget
+            ResyncTargetGeneration = next.Target,
+            ResyncOriginGeneration = next.Origin
         };
         var cursorRecorded = await target.ReplicaStore.TrySetSyncStateAsync(
             windowed,
@@ -215,15 +211,20 @@ internal static partial class FeatureServerEndpoints
     {
         var plan = await ResolveCompactedDownloadPlanAsync(
             services.ChangeTracker,
-            new CompactionWindowRequest(request.Replica.ResyncTargetGeneration, request.SinceByLayer, request.CurrentGeneration),
+            new CompactionWindowRequest
+            {
+                Resync = ResyncOf(request.Replica),
+                HeldGenerations = request.SinceByLayer.Values,
+                SinceByLayer = request.SinceByLayer,
+                CurrentGeneration = request.CurrentGeneration,
+            },
             cancellationToken);
         var returnIdsOnly = request.ReturnShape == ExtractReturnShape.IdsOnly;
         var (extract, extractError) = await DeliverExtractWindowAsync(
             services.HttpContext,
-            plan.IncludesOwnEdits ? null : request.Replica.ReplicaId,
+            new ReplicaExtractBounds(request.Replica.ReplicaId, request.ThroughGeneration, plan.Resync.Target),
             request.ReplicaLayers,
             request.SinceByLayer,
-            request.ThroughGeneration,
             DeserializeReplicaScope(request.Replica.ScopeDefinition),
             request.Selection,
             returnIdsOnly,
@@ -233,17 +234,11 @@ internal static partial class FeatureServerEndpoints
             return extractError;
         }
 
-        var reached = extract!.ThroughByLayer.Values.DefaultIfEmpty(request.ThroughGeneration).Min();
-        var windowState = extract.ExceededTransferLimit ? DeliveryWindowState.MoreRemaining : DeliveryWindowState.Complete;
-        var nextTarget = NextResyncTarget(plan.ActiveResyncTarget, reached, windowState);
-        await UpdateExtractResyncTargetAsync(
-            services.ReplicaStore,
-            new ReplicaResyncTransition(request.Replica, nextTarget),
-            cancellationToken);
-
+        var transition = new ReplicaResyncTransition(request.Replica, plan.Resync.AfterDelivering(extract!.ThroughByLayer.Values));
+        var resyncConflict = await RecordExtractResyncAsync(services, transition, cancellationToken);
         var response = CreateExtractChangesResponse(request.Replica.ReplicaId, extract, returnIdsOnly);
-        return Results.Json(
-            plan.IsFullResyncStart ? MarkFullResyncRequired(response) : response,
+        return resyncConflict ?? Results.Json(
+            plan.StartsFullResync ? MarkFullResyncRequired(response) : response,
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }

@@ -4,22 +4,28 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Import.Domain;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO.Esri;
 using NetTopologySuite.IO.Esri.Shapefiles.Readers;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
+internal readonly record struct ShapefileSource(string ShpPath, Encoding Encoding, ImportLimits Limits);
+
 // Reads a shapefile only after its structure is validated. Invalid polygons are rebuilt from the record's rings
 // instead of being emptied, and a record that cannot be read becomes a reported row failure.
 internal static class ShapefileFeatureReader
 {
+    public static IAsyncEnumerable<IFeature> ReadAsync(string shpPath, Encoding encoding, CancellationToken cancellationToken)
+        => ReadAsync(new ShapefileSource(shpPath, encoding, ImportLimits.Default), cancellationToken);
+
     public static async IAsyncEnumerable<IFeature> ReadAsync(
-        string shpPath,
-        Encoding encoding,
+        ShapefileSource source,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var structure = ShapefileStructure.Validate(shpPath, encoding);
+        var (shpPath, encoding, limits) = source;
+        var structure = ShapefileStructure.Validate(shpPath, encoding, cancellationToken);
         var options = new ShapefileReaderOptions
         {
             GeometryBuilderMode = GeometryBuilderMode.IgnoreInvalidShapes,
@@ -36,7 +42,7 @@ internal static class ShapefileFeatureReader
                 continue;
             }
 
-            yield return RecordFeature(record.Feature, recordIndex, (structure, commaValues));
+            yield return RecordFeature(record.Feature, recordIndex, new RecordSource(structure, commaValues, limits));
             if (recordIndex % 256 == 255)
             {
                 await Task.Yield();
@@ -44,10 +50,13 @@ internal static class ShapefileFeatureReader
         }
     }
 
+    private readonly record struct RecordSource(ShapefileStructure Structure, DbfDecimalCommaValues CommaValues, ImportLimits Limits);
+
+    // A geometry over the size limits is passed on as read, for the import to reject.
     private static IFeature RecordFeature(
         IFeature feature,
         int recordIndex,
-        (ShapefileStructure Structure, DbfDecimalCommaValues CommaValues) source)
+        RecordSource source)
     {
         if (source.CommaValues.Apply(recordIndex, feature.Attributes) is { } unreadableValue)
         {
@@ -60,7 +69,11 @@ internal static class ShapefileFeatureReader
         }
 
         AsCalendarDates(feature.Attributes);
-        return UnreadableSourceFeature.AtIndex(ShapefilePolygons.Normalize(feature, () => source.Structure.ReadRings(recordIndex)), recordIndex);
+        var isWithinLimits = ImportGeometrySizeGuard
+            .Check(feature.Geometry, source.Limits.MaxVertices, source.Limits.MaxRings).IsWithinLimits;
+        return isWithinLimits
+            ? UnreadableSourceFeature.AtIndex(ShapefilePolygons.Normalize(feature, () => source.Structure.ReadRings(recordIndex)), recordIndex)
+            : feature;
     }
 
     // A DBF date field holds a calendar day with no time or zone. The reader surfaces it as midnight DateTime, which

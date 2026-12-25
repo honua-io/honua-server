@@ -5,11 +5,13 @@ using System.Net;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -25,11 +27,13 @@ public sealed class CoordinatedReleaseControlUnavailableTests
     [InlineData("POST", "approve")]
     public async Task Gate_DurableStoreUnavailable_Returns503(string method, string route)
     {
+        using var logs = new LogEventCapture();
         var fixture = new WebAppFixture().ConfigureServices(services =>
         {
             services.RemoveAll<IWorkflowOperationStore>();
             services.RemoveAll<CoordinatedReleaseControlService>();
             services.AddSingleton<CoordinatedReleaseControlService>();
+            services.AddSingleton<ILoggerProvider>(logs);
         });
         try
         {
@@ -41,6 +45,7 @@ public sealed class CoordinatedReleaseControlUnavailableTests
             using var response = await client.SendAsync(request);
 
             response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            await logs.AssertCauseLoggedOnceAsync(response, "PostgreSQL-backed durable storage");
         }
         finally
         {

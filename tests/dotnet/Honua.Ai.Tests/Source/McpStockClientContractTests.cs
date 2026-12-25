@@ -14,7 +14,7 @@ public sealed partial class McpWorkflowViewTests
     private static readonly string[] ServiceWriteOperations =
     [
         "admin.services.access-policy.set", "admin.services.layer-metadata.set",
-        "admin.services.protocols.set", "admin.services.timeinfo.set", "service.move"
+        "admin.services.protocols.set", "service.move"
     ];
     [UnitTest]
     public async Task LiveWorkflowViews_ServiceWrites_ProvideReadOnlyServiceDiscovery()

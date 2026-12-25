@@ -40,6 +40,7 @@ internal sealed partial class JobExecutionService : BackgroundService
     private static readonly TimeSpan DefaultPartitionLeaseRenewInterval = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DefaultPartitionLeaseContentionDelay = TimeSpan.FromSeconds(5);
 
+    private readonly TaskDeploymentWatch _deployment;
     private readonly EcsTaskScaleInProtection _scaleInProtection;
     private readonly TimeSpan _partitionLeaseDuration = DefaultPartitionLeaseDuration;
     private readonly TimeSpan _partitionLeaseRenewInterval = DefaultPartitionLeaseRenewInterval;
@@ -97,6 +98,7 @@ internal sealed partial class JobExecutionService : BackgroundService
         base.Dispose();
         _draining.Dispose();
         _scaleInProtection.Dispose();
+        _deployment.Dispose();
     }
 
     private async Task CancelDrainingAsync()
@@ -140,7 +142,8 @@ internal sealed partial class JobExecutionService : BackgroundService
         this.logger = logger;
         this.licensePolicy = licensePolicy;
         this.wake = wake;
-        _scaleInProtection = new(logger);
+        _deployment = new(logger);
+        _scaleInProtection = new(logger, _deployment);
         var executorList = executors as IJobExecutor[] ?? [.. executors];
         _executorsByKind = executorList.GroupBy(e => e.Kind).ToDictionary(g => g.Key, g => g.ToArray());
         _acceptedKinds = new(executorList.Select(e => e.Kind));
@@ -282,6 +285,12 @@ internal sealed partial class JobExecutionService : BackgroundService
 
             try
             {
+                if (await IsSupersededAsync(claimToken).ConfigureAwait(false))
+                {
+                    await pacer.WaitIdleAsync(claimToken).ConfigureAwait(false);
+                    continue;
+                }
+
                 for (var attempt = 0; attempt < claimBuckets.Length; attempt++)
                 {
                     var bucketIndex = (nextBucketOffset + attempt) % claimBuckets.Length;

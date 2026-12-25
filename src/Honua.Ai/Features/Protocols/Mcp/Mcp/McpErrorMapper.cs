@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Grounding.Domain;
 using Honua.Core.Features.Publishing.Content;
 using Honua.Core.Exceptions;
@@ -141,6 +142,8 @@ internal static class McpErrorMapper
                 Code = Codes.FailedPrecondition,
             }
         },
+
+        PublishedLayerNotNamedException layerNotNamed => InvalidArgument(layerNotNamed.Message),
 
         GeoprocessingValidationException validationEx => new McpJsonRpcError
         {
@@ -386,7 +389,9 @@ internal static class McpErrorMapper
     public static McpJsonRpcError InvalidRequestState() => new()
     {
         Code = JsonRpcInvalidParams,
-        Message = "The requestState is invalid, expired or does not match this request. Start the call again without it.",
+        Message = "The requestState is invalid, expired or does not match this request. "
+            + "If the first call filed a proposal, read honua://proposals/{proposalId} for its result. "
+            + "Otherwise start the call again without requestState.",
         Data = new McpErrorData { Code = Codes.InvalidRequestState }
     };
 

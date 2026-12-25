@@ -23,6 +23,10 @@ public sealed class LayerPublishRequest
     [JsonIgnore]
     public Honua.Core.Features.Migration.Domain.GeoservicesImportTarget? ImportTarget { get; init; }
 
+    // The caller refreshes the layer of this service that already publishes the table instead of publishing it again.
+    [JsonIgnore]
+    public bool RefreshesPublishedLayer { get; init; }
+
     public bool CreateEditableCopy { get; init; }
 
     public bool AllowEmptyTable { get; init; }
@@ -60,7 +64,7 @@ public sealed class LayerPublishRequest
     public MetadataV2ObjectTemporal? Temporal { get; init; }
 
     // Per-layer access policy persisted on the Metadata v2 resource.
-    public AccessPolicy? AccessPolicy { get; init; }
+    public AccessPolicy? AccessPolicy { get; set; }
 
     // Additional Metadata v2 resource extensions (for example declared WMS elevation dimensions).
     public IReadOnlyDictionary<string, JsonElement>? Extensions { get; init; }
@@ -247,6 +251,18 @@ public sealed class TablePublishValidationCheck
 
     public string? Actual { get; init; }
 }
+
+// What an import may not change on a layer that already exists.
+public sealed record PublishedLayerAccess
+{
+    public required bool Enabled { get; init; }
+
+    public AccessPolicy? AccessPolicy { get; init; }
+
+    public bool IsPublishedOnlyByOtherServices { get; init; }
+}
+
+public sealed record PublishedLayerReference(int LayerId, string ServiceName);
 
 public sealed class PublishedLayerSummary
 {

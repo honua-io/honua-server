@@ -6,6 +6,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Licensing;
+using Honua.Infrastructure.Monitoring;
 using Honua.Plugins;
 using Honua.Plugins.Abstractions;
 using Microsoft.Extensions.Options;
@@ -78,6 +79,7 @@ public static class PluginCustomEndpoints
         var builder = endpoints.MapMethods(pattern, declaredMethods, (HttpContext context, CancellationToken ct)
             => HandleAsync(endpoint, context, ct))
             .WithTags("Plugins")
+            .WithMetadata(FixedRouteTemplateMetadata.Plugin)
             .WithDisplayName($"Plugin endpoint: {pattern}");
 
         if (endpoint.RequiresAuthorization)
@@ -95,7 +97,7 @@ public static class PluginCustomEndpoints
                     context => InvokeFallbackAsync(endpoint, context))
                 .WithDisplayName($"Internal HEAD fallback for plugin endpoint: {pattern}")
                 .ExcludeFromDescription()
-                .WithMetadata(new ExplicitHeadOnlyEndpointMetadata(routeMethods));
+                .WithMetadata(new ExplicitHeadOnlyEndpointMetadata(routeMethods), FixedRouteTemplateMetadata.Plugin);
 
             if (endpoint.RequiresAuthorization)
             {

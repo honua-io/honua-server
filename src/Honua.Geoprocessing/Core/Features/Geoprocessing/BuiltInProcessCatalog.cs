@@ -1286,7 +1286,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("layerName", "Layer Name", "Display name for the published layer.", ProcessParameterValueType.Text, required: true),
                 Param("serviceName", "Service Name", "Service to publish the layer into. Defaults to 'default'.", ProcessParameterValueType.Text, defaultValue: "default"),
                 Param("description", "Description", "Optional layer description.", ProcessParameterValueType.Text),
-                Param("geometryColumn", "Geometry Column", "Optional geometry column name override for the published layer.", ProcessParameterValueType.Text),
+                Param("geometryColumn", "Geometry Column", "Geometry column of the published layer. Imports always store geometry in 'geometry'; any other name is refused.", ProcessParameterValueType.Text),
                 Param("targetSchema", "Target Schema", "Optional schema for the imported/typed data. Defaults to the configured operational-data schema (honua_data).", ProcessParameterValueType.Text),
                 Param("sourceUrl", "Source URL", "Optional originating URL when the source was fetched from a remote object, recorded in provenance.", ProcessParameterValueType.Text),
                 Param("sourceSrid", "Source SRID", "Optional source spatial reference identifier when the source lacks embedded CRS metadata.", ProcessParameterValueType.Srid),

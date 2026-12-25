@@ -2,16 +2,20 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 
@@ -27,6 +31,35 @@ public sealed class WmsProtectedLayerPresentationTests : OgcClassicAuthorization
     private const string Endpoint = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0";
     private const string GetMapQuery =
         "&REQUEST=GetMap&BBOX=-90,-180,90,180&CRS=EPSG:4326&WIDTH=64&HEIGHT=64&STYLES=&FORMAT=image/png&LAYERS=";
+
+    private readonly IAccessPolicyEvaluator _policies = Substitute.ForTypeForwardingTo<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+
+    public WmsProtectedLayerPresentationTests() => Fixture.ReplaceRequestService(_policies);
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wms13)]
+    [Operation(Operations.SecurityTesting)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    public async Task GetMap_FilteredOpenLayer_EvaluatesUnrequestedProtectedLayerOnce()
+    {
+        ConfigureMixedService(MetadataV2WmsProtectedLayers.Challenge);
+        const string filter = """
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo>
+            <fes:ValueReference>category</fes:ValueReference><fes:Literal>test</fes:Literal>
+            </fes:PropertyIsEqualTo></fes:Filter>
+            """;
+        _policies.ClearReceivedCalls();
+
+        using var response = await Fixture.Client.GetAsync(Endpoint + GetMapQuery + OpenLayer + "&FILTER=" + Uri.EscapeDataString(filter));
+
+        await AssertImageAsync(response);
+        _policies.Received(1).Evaluate(
+            Arg.Any<ClaimsPrincipal>(),
+            Arg.Is<AccessPolicy?>(policy => policy != null && policy.AllowedRoles != null && policy.AllowedRoles.Contains(ViewerRole)),
+            Arg.Any<AccessPolicy?>(),
+            Arg.Any<object?>());
+    }
 
     [IntegrationTest]
     [Protocol(TestProtocols.Wms13)]

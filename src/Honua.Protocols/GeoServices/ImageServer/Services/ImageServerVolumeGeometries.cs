@@ -2,13 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
-using NetTopologySuite.IO;
+using Honua.Core.Geometries;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Services;
 
 internal static class ImageServerVolumeGeometries
 {
-    private static readonly WKBWriter WkbWriter = new();
+    private static readonly GeometryWkbWriter WkbWriter = new();
 
     internal readonly record struct ParsedAoi(byte[] ClipGeometry, int? ClipSrid);
 

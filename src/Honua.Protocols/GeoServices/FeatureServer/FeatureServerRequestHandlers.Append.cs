@@ -91,6 +91,7 @@ internal static partial class FeatureServerEndpoints
     internal static bool IsAppendMatchField(MetadataV2Object resource, string fieldName)
         => resource.SchemaFields.Any(field => !field.Hidden && field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
 
+    [RequiresPublishedLayerScope]
     internal static Task<(Dictionary<string, long>? Matches, string? Error)> LoadAppendUpsertMatchesAsync(
         IFeatureReader featureReader,
         IFilterExpressionService filterService,
@@ -110,6 +111,7 @@ internal static partial class FeatureServerEndpoints
             cancellationToken);
 
     // Upsert object-id matches are read inside the named branch version so they are never taken from DEFAULT.
+    [RequiresPublishedLayerScope]
     internal static async Task<(Dictionary<string, long>? Matches, string? Error)> LoadAppendUpsertMatchesAsync(
         IFeatureReader featureReader,
         IFilterExpressionService filterService,
@@ -201,6 +203,7 @@ internal static partial class FeatureServerEndpoints
     }
 
     // A row added between the two lookups looks like a row outside the layer. Looking again tells them apart.
+    [RequiresPublishedLayerScope]
     internal static async Task<(AppendUpsertMatches? Found, string? Error)> ResolveAppendUpsertMatchesAsync(
         HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
     {
@@ -210,6 +213,7 @@ internal static partial class FeatureServerEndpoints
             : (found, null);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<(AppendUpsertMatches? Found, string? Error)> LookUpAppendKeysAsync(
         HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
     {
@@ -282,6 +286,7 @@ internal static partial class FeatureServerEndpoints
                 : (null, translation.ErrorMessage ?? "upsertMatchingField could not be queried.");
         }
 
+        [RequiresPublishedLayerScope]
         internal async Task<List<(string Key, Feature Row)>> ReadRowsAsync(FeatureQuery query, CancellationToken cancellationToken)
         {
             var rows = new List<(string Key, Feature Row)>();
@@ -310,6 +315,7 @@ internal static partial class FeatureServerEndpoints
         // A published layer's filter decides which rows can be updated through it, but a key is unique across the
         // resource. The resource's own filter and row security still apply, so a row they hide is never disclosed.
         // Null when a row outside the layer already holds one of the keys.
+        [RequiresPublishedLayerScope]
         internal async Task<ImmutableArray<ExpectedAbsence>?> FindAbsencesAsync(
             string[] unmatchedKeys, SqlFragment? resourceFilter, CancellationToken cancellationToken)
         {

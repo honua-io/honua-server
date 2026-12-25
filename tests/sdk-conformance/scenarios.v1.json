@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.3.0",
+  "version": "1.6.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -94,7 +94,7 @@
       },
       "steps": [
         "Set the page size.",
-        "For path read, read the whole points_50k layer. For path offline-download, download the replica layer for offline use.",
+        "For path read, read the whole points_50k layer. For path offline-download, download the replica layer for offline use, on transport grpc with a download whose pages come over gRPC. Give the page size to the SDK as it is, also when the server allows only smaller pages.",
         "Collect the id of every row."
       ],
       "observations": {
@@ -261,7 +261,7 @@
       "steps": [
         "Read every row of the layer.",
         "Select rows whose big_value equals layers.edge.maxInt64.",
-        "For source geoparquet-export, do both on an export of the layer."
+        "For source geoparquet-export, do both on an export of the layer, with the reader loaded the way an application gets it, such as from a production bundle. When it does not load, report that, load it in any way that works and go on."
       ],
       "observations": {
         "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
@@ -278,6 +278,30 @@
         {"actual": "matchCount", "operator": "equals", "expected": {"value": 1}},
         {"actual": "matchedId", "operator": "equals", "expected": {"key": "layers.edge.maxInt64RowId"}},
         {"actual": "matchedValue", "operator": "equals", "expected": {"key": "layers.edge.maxInt64"}}
+      ],
+      "variants": [
+        {
+          "description": "A reader that does not load leaves every other value out, which hides whether the filter works. It is an observation of its own, so each of the two can fail alone.",
+          "when": {"source": "geoparquet-export"},
+          "observations": {
+            "readerLoaded": {"type": "boolean", "description": "True when the reader loaded the way an application gets it"},
+            "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
+            "bigValuesSha256": {"type": "string", "description": "SHA-256 of the big_value numbers, in the id hash format"},
+            "amountsSha256": {"type": "string", "description": "SHA-256 of the amount numbers in object id order, each as its shortest decimal text, joined with commas"},
+            "matchCount": {"type": "integer", "description": "Rows matched by the equality filter"},
+            "matchedId": {"type": "string", "description": "Object id of the matched row, as decimal text"},
+            "matchedValue": {"type": "string", "description": "big_value of the matched row, as decimal text"}
+          },
+          "assertions": [
+            {"actual": "readerLoaded", "operator": "equals", "expected": {"value": true}},
+            {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.edge.idsSha256"}},
+            {"actual": "bigValuesSha256", "operator": "equals", "expected": {"key": "layers.edge.bigValuesSha256"}},
+            {"actual": "amountsSha256", "operator": "equals", "expected": {"key": "layers.edge.amountsSha256"}},
+            {"actual": "matchCount", "operator": "equals", "expected": {"value": 1}},
+            {"actual": "matchedId", "operator": "equals", "expected": {"key": "layers.edge.maxInt64RowId"}},
+            {"actual": "matchedValue", "operator": "equals", "expected": {"key": "layers.edge.maxInt64"}}
+          ]
+        }
       ]
     },
     {
@@ -635,19 +659,46 @@
       "steps": [
         "Open the source: for live the layer points_50k, otherwise a GeoParquet or FlatGeobuf export of the layer points_900.",
         "Apply where, bbox, timeFrom, timeTo and orderBy, for live from queries.combined and otherwise from queries.combinedInFile. Both time bounds are inclusive.",
-        "For the JavaScript SDK, run this in a production bundle."
+        "For the JavaScript SDK, run this in a production bundle.",
+        "For an export, load the reader the way an application gets it. When it does not load, report that, load it in any way that works and go on."
       ],
       "observations": {
         "rowCount": {"type": "integer", "description": "Rows returned"},
         "orderedIdsSha256": {"type": "string", "description": "SHA-256 of the ids in returned order, as decimal text joined with commas"}
       },
       "assertions": [
-        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combined.count"}, "when": {"source": "live"}},
-        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combined.orderedIdsSha256"}, "when": {"source": "live"}},
-        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}, "when": {"source": "geoparquet-export"}},
-        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}, "when": {"source": "geoparquet-export"}},
-        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}, "when": {"source": "flatgeobuf-file"}},
-        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}, "when": {"source": "flatgeobuf-file"}}
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combined.count"}},
+        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combined.orderedIdsSha256"}}
+      ],
+      "variants": [
+        {
+          "description": "A reader that does not load leaves the rows out, which hides whether the filter works. It is an observation of its own, so each of the two can fail alone.",
+          "when": {"source": "geoparquet-export"},
+          "observations": {
+            "readerLoaded": {"type": "boolean", "description": "True when the reader loaded the way an application gets it"},
+            "rowCount": {"type": "integer", "description": "Rows returned"},
+            "orderedIdsSha256": {"type": "string", "description": "SHA-256 of the ids in returned order, as decimal text joined with commas"}
+          },
+          "assertions": [
+            {"actual": "readerLoaded", "operator": "equals", "expected": {"value": true}},
+            {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}},
+            {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}}
+          ]
+        },
+        {
+          "description": "A reader that does not load leaves the rows out, which hides whether the filter works. It is an observation of its own, so each of the two can fail alone.",
+          "when": {"source": "flatgeobuf-file"},
+          "observations": {
+            "readerLoaded": {"type": "boolean", "description": "True when the reader loaded the way an application gets it"},
+            "rowCount": {"type": "integer", "description": "Rows returned"},
+            "orderedIdsSha256": {"type": "string", "description": "SHA-256 of the ids in returned order, as decimal text joined with commas"}
+          },
+          "assertions": [
+            {"actual": "readerLoaded", "operator": "equals", "expected": {"value": true}},
+            {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}},
+            {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}}
+          ]
+        }
       ]
     },
     {
@@ -691,6 +742,128 @@
       "assertions": [
         {"actual": "columns", "operator": "equals", "expected": {"key": "layers.edge.columns"}},
         {"actual": "unknownArgumentRefused", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R18",
+      "title": "A capped first page is not the whole layer",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest"]
+      },
+      "requires": ["fault-proxy"],
+      "parameters": {"readPath": ["collect", "table", "data-frame"]},
+      "steps": [
+        "Arm the fault {\"kind\": \"cap\", \"rows\": 1000, \"times\": \"until-cleared\", \"match\": {\"path\": \"/query$\"}}. A query that names no page size then gets the first 1000 rows, and nothing in the reply says that there are more.",
+        "Read the whole layer through the read path, with default options.",
+        "Read the armed fault with GET /faults, then clear it."
+      ],
+      "observations": {
+        "faultWasArmed": {"type": "boolean", "description": "True when GET /faults lists the fault after the read"},
+        "cappedReplyCount": {"type": "integer", "description": "The count fired of that fault. A read that raises has to have met it"},
+        "typedError": {"type": "boolean", "description": "True when the read raised the SDK's typed error"},
+        "rowCount": {"type": "integer", "description": "Rows the caller received as the result, 0 when the read raised"},
+        "distinctIdCount": {"type": "integer", "description": "Distinct ids among those rows"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format, or of the empty text when the read raised"}
+      },
+      "assertions": [
+        {"actual": "faultWasArmed", "operator": "equals", "expected": {"value": true}},
+        {
+          "anyOf": [
+            [
+              {"actual": "typedError", "operator": "equals", "expected": {"value": false}},
+              {"actual": "cappedReplyCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "distinctIdCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_50k.idsSha256"}}
+            ],
+            [
+              {"actual": "typedError", "operator": "equals", "expected": {"value": false}},
+              {"actual": "cappedReplyCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "cappedReplyCount", "operator": "atMost", "expected": {"value": 200}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "distinctIdCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_50k.idsSha256"}}
+            ],
+            [
+              {"actual": "typedError", "operator": "equals", "expected": {"value": true}},
+              {"actual": "cappedReplyCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "cappedReplyCount", "operator": "atMost", "expected": {"value": 200}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "distinctIdCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R19",
+      "title": "A process honours the filter of its layer",
+      "tier": "pr",
+      "layers": ["points_filtered"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "Open the points_filtered layer with the filter queries.largeAmounts.where, in the way the geoprocessing package offers, and buffer it by 10 metres without dissolving. Collect the object id of every row in the result.",
+        "On the same filtered layer, select the rows queries.largeAmounts.selectedIds by object id and buffer it again. Collect the object ids of this result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows in the result of the first run"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result of the first run, in the id hash format"},
+        "selectedIds": {"type": "integer-list", "description": "Object ids in the result of the second run, ascending"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.largeAmounts.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "queries.largeAmounts.idsSha256"}},
+        {"actual": "selectedIds", "operator": "equals", "expected": {"key": "queries.largeAmounts.matchingIds"}}
+      ]
+    },
+    {
+      "id": "R20",
+      "title": "A process never guesses its layer",
+      "tier": "pr",
+      "layers": ["points_900"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "parameters": {"naming": ["none", "unknown"]},
+      "steps": [
+        "Buffer the points_900 layer by 10 metres without dissolving, as proof that the process runs.",
+        "With the same client, ask for the same process again. For naming none, name no layer. For naming unknown, name no_such_layer, or 79999 where the SDK takes a layer id.",
+        "Read the log of the proxy."
+      ],
+      "observations": {
+        "controlRowCount": {"type": "integer", "description": "Rows in the result of the first run"},
+        "refusal": {
+          "type": "string",
+          "description": "How the second request ended: typed-error for the SDK's typed error, argument-error for the error the language raises for a missing argument, or none"
+        },
+        "rowCount": {"type": "integer", "description": "Rows in the result of the second request, 0 when it raised"},
+        "acceptedRunCount": {
+          "type": "integer",
+          "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status, for both requests together"
+        }
+      },
+      "assertions": [
+        {"actual": "controlRowCount", "operator": "equals", "expected": {"key": "layers.points_900.count"}},
+        {"actual": "refusal", "operator": "equals", "expected": {"value": "typed-error"}, "when": {"naming": "unknown"}},
+        {
+          "when": {"naming": "none"},
+          "anyOf": [
+            [{"actual": "refusal", "operator": "equals", "expected": {"value": "typed-error"}}],
+            [{"actual": "refusal", "operator": "equals", "expected": {"value": "argument-error"}}]
+          ]
+        },
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}}
       ]
     },
     {
@@ -858,7 +1031,8 @@
         "sentFields": {"type": "string-list", "description": "Attribute names in that request apart from the object id, sorted"},
         "savedStatus": {"type": "string", "description": "status of the row read back"},
         "createdRowCount": {"type": "integer", "description": "Rows on the server that hold the new name"},
-        "queuedCreateCount": {"type": "integer", "description": "Creates waiting in the form"}
+        "queuedCreateCount": {"type": "integer", "description": "Creates waiting in the form"},
+        "droppedReplyCount": {"type": "integer", "description": "Edit requests whose reply the proxy dropped after the server answered, as its list of faults shows"}
       },
       "assertions": [
         {"actual": "saveRequestCount", "operator": "equals", "expected": {"value": 1}},
@@ -871,7 +1045,35 @@
         },
         {"actual": "savedStatus", "operator": "equals", "expected": {"value": "closed"}},
         {"actual": "createdRowCount", "operator": "equals", "expected": {"value": 1}},
-        {"actual": "queuedCreateCount", "operator": "equals", "expected": {"value": 0}}
+        {"actual": "queuedCreateCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "droppedReplyCount", "operator": "equals", "expected": {"value": 1}}
+      ]
+    },
+    {
+      "id": "U04",
+      "title": "A map mounted with one call keeps its filter",
+      "tier": "pr",
+      "layers": ["points_filtered", "points_50k"],
+      "appliesTo": {
+        "sdks": ["js"],
+        "transports": ["geoservices-rest"]
+      },
+      "requires": ["browser"],
+      "parameters": {"filterSet": ["at-mount", "after-mount"]},
+      "steps": [
+        "Mount points_filtered in an empty page with the SDK's one-call mount and default options.",
+        "In a new page, mount points_50k the same way. For filterSet at-mount, give queries.group3.where in the mount options. For after-mount, mount without a filter and set it through the object that the call returned.",
+        "Move the view to queries.group3InView.bbox, pan one view width away and move back. Wait after each step until the map has loaded."
+      ],
+      "observations": {
+        "defaultDrawnCount": {"type": "integer", "description": "Features of points_filtered that the map holds"},
+        "filteredViewIdsSha256": {"type": "string", "description": "Id hash of the points_50k features that the map holds inside the bbox at the end"},
+        "unmatchedCount": {"type": "integer", "description": "Points_50k features that the map holds at the end, inside the bbox or not, and that the filter does not match"}
+      },
+      "assertions": [
+        {"actual": "defaultDrawnCount", "operator": "equals", "expected": {"key": "layers.points_filtered.count"}},
+        {"actual": "filteredViewIdsSha256", "operator": "equals", "expected": {"key": "queries.group3InView.idsSha256"}},
+        {"actual": "unmatchedCount", "operator": "equals", "expected": {"value": 0}}
       ]
     },
     {

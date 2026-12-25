@@ -521,7 +521,11 @@ internal sealed partial class ODataSearchService
         var (layerId, context, requireCount, requireTextSearch) = request;
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var tenantId = context is null ? null : TenantScopeHelpers.ResolveRequestTenantId(context);
-        var (candidates, matchedByLayerIndex) = SelectODataLayerCandidates(snapshot, layerId, tenantId);
+        var (numbered, matchedByLayerIndex) = SelectODataLayerCandidates(snapshot, layerId, tenantId);
+        var number = matchedByLayerIndex
+            ? SharedLayerName.SharedBy(snapshot, snapshot.Graph.Publications.Where(layer => layer.LayerIndex == layerId))
+            : SharedLayerName.ForStorageNumber(snapshot, layerId);
+        var candidates = number.MeantAmong(numbered);
         var (accessible, hasRefusedCandidate) = await CollectAccessibleLayersAsync(new(snapshot, candidates, context), cancellationToken)
             .ConfigureAwait(false);
 
@@ -534,7 +538,7 @@ internal sealed partial class ODataSearchService
 
         if (accessible.Count == 0)
         {
-            if (hasRefusedCandidate && (!matchedByLayerIndex || candidates.Length == 1))
+            if (hasRefusedCandidate && (!matchedByLayerIndex || candidates.Count == 1))
             {
                 throw new Honua.Core.Exceptions.ResourceAccessDeniedException();
             }
@@ -542,11 +546,21 @@ internal sealed partial class ODataSearchService
             throw new ResourceNotFoundException($"Layer {layerId} not found");
         }
 
-        var selected = accessible[0];
+        number.EnsureDecidedFor(accessible.Select(static layer => layer.Publication));
+        var selected = SelectPreferred(snapshot, accessible, layerId);
         var reader = await _providerResolver.ResolveQueryReaderAsync(
             snapshot, snapshot.Index.ServicesById[selected.Publication.ServiceId], selected.Resource, selected.Publication, selected.StorageLayerId,
             requireCount, requireTextSearch, cancellationToken).ConfigureAwait(false);
-        return new ResolvedODataLayer(reader, selected.Publication, selected.Resource, selected.StorageLayerId, selected.StorageLayerId);
+        var publicLayerId = SharedLayerName.PublicNumber(snapshot, selected.Publication, layerId);
+        return new ResolvedODataLayer(reader, selected.Publication, selected.Resource, publicLayerId, selected.StorageLayerId);
+    }
+
+    private static AccessibleODataLayer SelectPreferred(
+        MetadataV2GraphSnapshot snapshot, List<AccessibleODataLayer> accessible, int layerId)
+    {
+        var (preferred, _, _, _) = LayerValidationHelpers.SelectTripleForLayerId(
+            snapshot, accessible.ConvertAll(static layer => layer.Publication), layerId, ServiceProtocols.OData);
+        return accessible.First(layer => ReferenceEquals(layer.Publication, preferred));
     }
 
     private static async Task<(List<AccessibleODataLayer> Accessible, bool HasRefusedCandidate)> CollectAccessibleLayersAsync(
@@ -630,11 +644,7 @@ internal sealed partial class ODataSearchService
                 .ToArray();
         }
 
-        var ordered = candidates
-            .OrderByDescending(p => p.IsPrimary)
-            .ThenBy(p => ResolveServiceName(snapshot, p), StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        return (ordered, matchedByLayerIndex);
+        return (candidates, matchedByLayerIndex);
     }
 
     private static string ResolveServiceName(
@@ -653,7 +663,7 @@ internal sealed partial class ODataSearchService
 
     private readonly record struct ODataLayerCandidates(
         MetadataV2GraphSnapshot Snapshot,
-        MetadataV2Layer[] Publications,
+        List<MetadataV2Layer> Publications,
         HttpContext? Context);
 
     private sealed record ResolvedODataLayer(
@@ -671,6 +681,7 @@ internal sealed partial class ODataSearchService
         public required MetadataV2Layer Publication { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
         string expand,
         MetadataV2Object resource,
@@ -686,6 +697,7 @@ internal sealed partial class ODataSearchService
             cancellationToken)
             .ConfigureAwait(false);
 
+    [RequiresPublishedLayerScope]
     public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
         string expand,
         MetadataV2Object resource,

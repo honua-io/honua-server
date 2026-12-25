@@ -28,20 +28,12 @@ internal static partial class MapServerEndpoints
     // A layer refused to the caller is left out of listings; requesting it directly still answers 403.
     private static async Task<MapServerMetadataLayerDescriptor[]> WithoutRefusedLayersAsync(
         HttpContext context,
-        IEnumerable<MapServerMetadataLayerDescriptor> layers,
+        IReadOnlyList<MapServerMetadataLayerDescriptor> layers,
         CancellationToken cancellationToken)
     {
-        var listed = new List<MapServerMetadataLayerDescriptor>();
-        foreach (var layer in layers)
-        {
-            if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, layer.Resource, cancellationToken)
-                    .ConfigureAwait(false) is not null)
-            {
-                listed.Add(layer);
-            }
-        }
-
-        return [.. listed];
+        var readable = await CallerVisibleSchema.ReadableResourceIdsAsync(
+            context, layers.Select(static layer => layer.Resource), cancellationToken).ConfigureAwait(false);
+        return [.. layers.Where(layer => readable.Contains(layer.Resource.Metadata.Id))];
     }
 
     // A relationship names its related layer by the ID MapServer serves that layer at, not the one FeatureServer would pick.
@@ -60,11 +52,14 @@ internal static partial class MapServerEndpoints
         return ReadableLayerIds(readable);
     }
 
-    // Each readable layer by resource, at the lowest ID MapServer serves it at.
+    // A related records query reads through the same choice: the primary layer, then the lowest ID.
     private static Dictionary<string, int> ReadableLayerIds(IEnumerable<MapServerMetadataLayerDescriptor> layers)
         => layers
             .GroupBy(static layer => layer.Resource.Metadata.Id, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Min(static layer => layer.PublicLayerId), StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(group => group.Key, group => group
+                .OrderByDescending(static layer => layer.Publication.IsPrimary)
+                .ThenBy(static layer => layer.PublicLayerId)
+                .First().PublicLayerId, StringComparer.OrdinalIgnoreCase);
 
     private readonly record struct CallerLayerScope(MetadataV2Object Resource, IReadOnlyDictionary<string, int> ReadableLayerIds);
 }

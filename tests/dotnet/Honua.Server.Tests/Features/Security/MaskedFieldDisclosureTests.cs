@@ -6,10 +6,12 @@ using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Security;
 
@@ -228,6 +230,71 @@ public sealed class MaskedFieldDisclosureTests(MaskedFieldDisclosureFixture fixt
             .Select(field => field.GetProperty("name").GetString()!)];
     }
 
+    [IntegrationTheory]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.ValidateSql)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/validateSQL")]
+    [InlineData("0/validateSQL?sql={0} = 'x'")]
+    [InlineData("0/validateSQL?sql={0} DESC&sqlType=orderBy")]
+    public async Task ValidateSql_MaskedField_ReadsAsAnUndeclaredField(string request)
+    {
+        var masked = await GetBodyAsync(ValidateSql(request, MaskedFieldDisclosureFixture.DisplayField));
+        var undeclared = await GetBodyAsync(ValidateSql(request, "undeclared"));
+        var visible = await GetBodyAsync(ValidateSql(request, "name"));
+
+        visible.Should().Contain("\"isValidSQL\":true");
+        masked.Should().Contain("\"isValidSQL\":false");
+        masked.Replace(MaskedFieldDisclosureFixture.DisplayField, "undeclared", StringComparison.Ordinal).Should().Be(undeclared);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Streaming)]
+    [Operation(Operations.Streaming)]
+    [Endpoint("GET /api/v1/streaming/features/capabilities")]
+    public async Task StreamCapabilities_TimeFieldIsMasked_NamesNoTimeField()
+    {
+        using var json = JsonDocument.Parse(await GetOkAsync("/api/v1/streaming/features/capabilities"));
+
+        var layer = json.RootElement.GetProperty("data").GetProperty("layers").EnumerateArray()
+            .First(static layer => layer.GetProperty("layerId").GetInt32() == WebAppFixture.TestLayerId);
+        layer.GetProperty("supportsTemporalFilters").GetBoolean().Should().BeFalse();
+        (layer.TryGetProperty("temporalFields", out var fields) && fields.ValueKind != JsonValueKind.Null).Should().BeFalse();
+    }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.OgcApiTiles, TestProtocols.OgcApiMaps)]
+    [Operation(Operations.Tile)]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [Endpoint("GET /ogc/maps/collections/{collectionId}/map")]
+    [InlineData("/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0?")]
+    [InlineData("/ogc/tiles/tiles/WebMercatorQuad/0/0/0?collections=0&")]
+    [InlineData("/ogc/maps/collections/0/map?f=png&width=16&height=16&bbox=-123,37,-122,38&")]
+    public async Task DatetimeDrawing_FirstDateFieldIsMasked_FiltersOnTheFirstVisibleOne(string drawing)
+    {
+        MetadataV2ObjectTemporal? configured = null;
+        await _app.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, resource =>
+        {
+            configured = resource.Temporal;
+            return resource with { Temporal = null };
+        });
+        try
+        {
+            using var client = _app.CreateClient();
+            using var response = await client.GetAsync(
+                new Uri($"{drawing}datetime=2020-01-01T00:00:00Z/2020-12-31T00:00:00Z", UriKind.Relative));
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+            (await response.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
+        }
+        finally
+        {
+            await _app.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, resource => resource with { Temporal = configured });
+        }
+    }
+
+    private static string ValidateSql(string request, string field)
+        => $"{Layer}/FeatureServer/{string.Format(System.Globalization.CultureInfo.InvariantCulture, request, field)}&f=json";
+
     private async Task<string> GetBodyAsync(string path)
     {
         using var response = await _app.Client.GetAsync(path);
@@ -251,6 +318,7 @@ public sealed class MaskedFieldDisclosureFixture : IAsyncLifetime
     public const string RelatedKey = "related_id";
     public const string RelatedMaskedField = "type";
     public const string MaskedValue = "withheld-note";
+    public const string VisibleDateField = "surveyed_on";
     public const string MaskedYear = "1999";
     public static readonly string[] LayerMaskedFields = [DisplayField, "timestamp", StatisticsField];
 
@@ -258,7 +326,9 @@ public sealed class MaskedFieldDisclosureFixture : IAsyncLifetime
 
     public WebAppFixture App { get; }
 
-    public MaskedFieldDisclosureFixture() => App = new WebAppFixture().ReplaceService<IFieldMaskSource>(Masks);
+    public MaskedFieldDisclosureFixture() => App = new WebAppFixture()
+        .WithTestLicense(HonuaEdition.Pro)
+        .ReplaceService<IFieldMaskSource>(Masks);
 
     public async Task InitializeAsync()
     {
@@ -266,9 +336,15 @@ public sealed class MaskedFieldDisclosureFixture : IAsyncLifetime
         await App.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, resource => resource with
         {
             Display = (resource.Display ?? new MetadataV2ObjectDisplay()) with { DisplayField = DisplayField },
+            SchemaFields =
+            [
+                .. resource.SchemaFields.Where(static field => LayerMaskedFields.Contains(field.Name)),
+                new() { Name = VisibleDateField, Type = MetadataV2FieldType.DateTime },
+                .. resource.SchemaFields.Where(static field => !LayerMaskedFields.Contains(field.Name)),
+            ],
         });
         var origin = await InsertAsync(WebAppFixture.TestLayerId, $$"""
-            {"name":"masked-probe","notes":"{{MaskedValue}}","timestamp":"{{MaskedYear}}-06-01T00:00:00Z","founded_year":1850}
+            {"name":"masked-probe","notes":"{{MaskedValue}}","timestamp":"{{MaskedYear}}-06-01T00:00:00Z","founded_year":1850,"{{VisibleDateField}}":"2020-06-01T00:00:00Z"}
             """);
         await InsertAsync(2, $$"""{"name":"related-probe","type":"withheld-type","secondary_id":{{origin}}}""");
     }

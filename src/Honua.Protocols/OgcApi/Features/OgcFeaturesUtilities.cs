@@ -220,11 +220,11 @@ internal static class OgcFeaturesUtilities
     public static BadRequest<string>? ValidateItemsQueryParameters(
         HttpRequest request,
         MetadataV2Object resource,
-        IReadOnlyDictionary<string, string>? fieldAliases = null)
+        OgcExposedFieldMapping exposedFields)
         => ValidateCollectionQueryParameters(
             request,
             resource,
-            new CollectionQueryValidation(AllowedQueryParameters.Items, fieldAliases));
+            new CollectionQueryValidation(AllowedQueryParameters.Items, exposedFields));
 
     public static BadRequest<string>? ValidateAggregateQueryParameters(
         HttpRequest request,
@@ -232,11 +232,11 @@ internal static class OgcFeaturesUtilities
         => ValidateCollectionQueryParameters(
             request,
             resource,
-            new CollectionQueryValidation(AllowedQueryParameters.Aggregate, FieldAliases: null));
+            new CollectionQueryValidation(AllowedQueryParameters.Aggregate, OgcExposedFieldMapping.For(resource)));
 
     private readonly record struct CollectionQueryValidation(
         FrozenSet<string> OperationParameters,
-        IReadOnlyDictionary<string, string>? FieldAliases);
+        OgcExposedFieldMapping ExposedFields);
 
     private static BadRequest<string>? ValidateCollectionQueryParameters(
         HttpRequest request,
@@ -247,12 +247,11 @@ internal static class OgcFeaturesUtilities
         ArgumentNullException.ThrowIfNull(resource);
 
         var allowed = new HashSet<string>(validation.OperationParameters, StringComparer.OrdinalIgnoreCase);
-        var exposed = OgcExposedFieldMapping.For(resource, validation.FieldAliases);
         foreach (var field in resource.SchemaFields)
         {
             if (IsSimpleQueryableField(field) && !OgcExposedFieldMapping.IsComputed(field))
             {
-                allowed.Add(exposed.ExposedNameOf(field));
+                allowed.Add(validation.ExposedFields.ExposedNameOf(field));
             }
         }
 
@@ -264,6 +263,7 @@ internal static class OgcFeaturesUtilities
         return error == null ? null : TypedResults.BadRequest(error);
     }
 
+    [RequiresPublishedLayerScope]
     public static Task<TemporalExtent?> BuildTemporalExtentAsync(
         MetadataV2Object resource,
         int layerIndex,

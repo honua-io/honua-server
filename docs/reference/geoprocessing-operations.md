@@ -24,6 +24,7 @@ Execution notes that apply across families:
 - **GP workspace controls.** Managed-profile tasks use the configured PostgreSQL workspace store for `env:workspace` and `env:overwriteOutput`. Named creation enforces the configured per-owner active workspace-count limit atomically across labels and optional scopes. The native GDAL worker has no workspace lifecycle provider: GPServer rejects these two controls for native-profile tasks before submission, and the worker also rejects them on older queued or directly authored jobs. This is an explicit limitation; native-worker workspace output is not supported. `Geoprocessing:Workspace:EnableAutomaticCleanup=false` disables both polling and scheduled automatic sweeps.
 - **Delegated cloud inference.** `imagery.classify` delegates ML inference to a configured cloud endpoint (`Geoprocessing:ImageryInference`) — Honua bundles no model runtime. When no backend is configured the process stays advertised but every execution fails with a clear "no cloud inference backend is configured" message (no silent stub, no fake result).
 - **Raster sourcing.** Native raster/surface processes accept either base64-encoded GeoTIFF bytes on `source` or a catalog `layerId`/`rasterId` selector resolved at submit time and materialized onto `source` (at least one of `source`, `layerId`, or `rasterId` is required).
+- **Layer inputs.** A layer input such as `layerId` or `joinLayerId` takes a published layer as `<service>/<layer number>` (for example `parcels/0`), and the job reads it through that layer: its filter, hidden fields and row-level security apply. It also takes the storage layer number of a dataset. When the layers of that dataset have different filters, the number is accepted from a submitter who may read only one of them, and from an administrator, whose job then reads the whole dataset. A copy made that way is published beside a layer that has no filter; without one the job fails and asks for the layer. An enrichment `datasetId` means the primary layer of its dataset. Any other job is refused with a message that asks for the layer.
 - **Inline FeatureCollections.** Managed `*-managed`, `overlay.*`, `proximity.near*`, `statistics.*`, `transform.*`, `source.*`, and `sink.*` processes exchange features as `data:application/geo+json;base64` data URIs so they compose as workflow nodes.
 - **Approval gate.** `data-management.delete-features` and `data-management.calculate-field` are destructive and require operator approval.
 - **Deferred role revalidation.** Approval resumes re-resolve current roles for identities managed by the configured membership source and fail closed when the submitter is inactive or lost required membership. For identity-provider modes that cannot answer membership queries, the durable submitter snapshot remains authoritative with an operator warning; resubmit pending approvals after revoking roles in that mode.
@@ -266,6 +267,27 @@ Terminate a workflow by writing the input FeatureCollection and emitting a resul
 | `sink.honua-layer` | Load features into a table in the Honua catalog database (append/replace/upsert). Fields are written by name to the destination's typed columns; a field with no matching column or a value of the wrong type fails the load and names the field. Geometry is transformed into the destination's SRID, and Z or M is dropped or filled with 0 to match a column that declares its dimension. A `batchId` that is already loaded writes nothing: the result carries `replayed: true` and a warning. A missing table is created with typed columns and a generated `id` key (`honua_id` when the features carry their own `id`) and is not published until you publish it as a layer. An `upsert` updates every row whose key fields match in place: the row keeps its id and any column the feature does not carry, an explicit null clears a column, and features that match no row are inserted. Two input features with the same key fail the load. Loading into a published layer's table needs insert permission on the layer, plus delete for `replace` and update for `upsert`, and refreshes the layer's extent, tiles and caches. Executed by `HonuaLayerSinkExecutor` through the optional `IHonuaLayerSink` capability; **fails closed with a clear "unavailable in this deployment" message in lean, database-free deployments**. | `input`, `layer`, `targetSrid`, `loadMode`, `keyFields`, `schema`, `geometryColumn`, `batchId` | workflow |
 
 Native-format sinks (shapefile, GeoPackage) are deferred to the GDAL worker stream; for those, convert with `gdal.ogr2ogr`.
+
+### Replacing rows that already exist
+
+`import.dataset` always replaces the rows of its table, and `sink.honua-layer` does with `loadMode=replace`.
+Neither removes the existing rows until the new ones are accepted; a refused job leaves the table and its
+published layer as they were.
+
+`import.dataset` is refused before it reads the source when:
+
+- `connection` reaches a database other than the server's own, because imported tables are stored there;
+- `serviceName` already exists with a different namespace or tenant. Running an import again into the service
+  that already publishes its table is allowed, whether or not that service has a namespace;
+- the submitter's tenant cannot see the service that publishes the table;
+- `geometryColumn` is given and is not `geometry`, the column an import stores geometry in.
+
+It is refused before the replacement is committed when a layer of another service publishes the table, or when
+the new rows cannot be served: for example, they are outside the area of use of the service's coordinate system.
+
+`sink.honua-layer` refuses a `replace` when the input holds no feature it can load, either because the input is
+empty or because every feature lacks a geometry. When only some features lack a geometry, the others replace the
+rows and the result's `featuresRejected` gives the count.
 
 ### File-sink destinations and cancellation
 

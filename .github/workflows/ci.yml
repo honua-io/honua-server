@@ -697,6 +697,7 @@ jobs:
           FULL_CI: ${{ needs.changes.outputs.full_ci }}
           BASE_REF: ${{ github.event.pull_request.base.sha || needs.changes.outputs.selective_base || inputs.selective_base || 'origin/trunk' }}
           HEAD_REF: ${{ github.event.pull_request.head.sha || 'HEAD' }}
+        shell: bash
         run: |
           if [[ "${FULL_CI}" == true ]]; then
             affected=ALL
@@ -1058,8 +1059,10 @@ jobs:
           merge-multiple: true
 
       - name: Verify merged foundation results
+        shell: bash
         run: |
-          trx_count=$(find artifacts/test-results -name '*.trx' 2>/dev/null | wc -l)
+          mkdir -p artifacts/test-results
+          trx_count=$(find artifacts/test-results -name '*.trx' | wc -l)
           expected_trx=$(( $(scripts/ci/run-foundation-family.sh expected-trx-count) + 1 ))
           family_result='${{ needs.dotnet-foundation-family-tests.result }}'
           if [[ "${family_result}" == success && ! -f artifacts/test-results/source-architecture-tests.trx ]]; then
@@ -1095,7 +1098,7 @@ jobs:
           while IFS= read -r -d '' trx; do
             trx_args+=(--trx "${trx}")
           done < <(find artifacts/test-results -name '*.trx' -print0)
-          python3 scripts/ci/assert-trx-executed.py --label 'Foundation test results' "${trx_args[@]}"
+          python3 scripts/ci/assert-trx-executed.py --label 'Foundation test results' --min-passed-per-trx 1 "${trx_args[@]}"
 
       # Republish under the pre-split artifact name so anything pointing at
       # `foundation-test-results` keeps working.

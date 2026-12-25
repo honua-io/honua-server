@@ -38,8 +38,10 @@ internal sealed partial class PostgresSceneFeatureSource
 
         var sourceStream = await ResolveSourceStreamAsync(layer, cancellationToken).ConfigureAwait(false);
         var query = BuildSourceQuery(layer.Resource, attributeFields, combinedFilter);
-        await foreach (var feature in sourceStream
-            .StreamFeaturesAsync(layer.StorageLayerId, query, cancellationToken)
+        await foreach (var feature in LayerDefinitionFilterScope
+            .PushForStream(
+                layer.PublishedLayer,
+                () => sourceStream.StreamFeaturesAsync(layer.StorageLayerId, query, cancellationToken))
             .ConfigureAwait(false))
         {
             if (feature.Geometry is { } wkb && WkbGeometryReader.Parse(wkb) is { } geometry)

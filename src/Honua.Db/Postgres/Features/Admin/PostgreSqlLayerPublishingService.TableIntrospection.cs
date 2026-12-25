@@ -318,7 +318,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return selectedColumns.FirstOrDefault(c => IsDefaultPrimaryKeyName(c.Name))?.Name;
     }
 
-    private static bool IsDefaultPrimaryKeyName(string name)
+    internal static bool IsDefaultPrimaryKeyName(string name)
     {
         return name.Equals("id", StringComparison.OrdinalIgnoreCase)
                || name.Equals("objectid", StringComparison.OrdinalIgnoreCase)

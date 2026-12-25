@@ -49,20 +49,38 @@ schema changes and journal entries, then the next attempt runs the pending scrip
 again. An optional backup hook runs once, before the first attempt. Cancellation
 stops further attempts. Any other database error, or a third deadlock, fails the run.
 
-### In-flight geoprocessing jobs
+### In-flight jobs
 
-During an ECS traffic shift, removing a task from the ALB does not cancel its GP
-job. On graceful host shutdown the worker stops claiming new jobs, keeps its
-heartbeat and ownership, and waits for its current execution to publish its
-result and terminal state. Configure the host shutdown timeout and ECS stop
-timeout to cover the admitted job duration. If that deadline expires while the
-worker can still finish cleanup, the job fails with `Worker drain deadline expired.`;
-partial artifact references are removed and the job is not retried by the replacement
-worker. The host waits up to five additional seconds for terminal cleanup before
-releasing its store and queue resources. Reserve that cleanup budget in the task's
-stop timeout. A forced kill uses the separate crash-recovery path and is not an
-exactly-once execution guarantee. Long jobs should use a worker independent of the
-serving task.
+Let long imports, exports and rebuilds finish before you start an upgrade, or
+start them after it. An upgrade can end a job that needs more than two more hours.
+
+On ECS, a serving task that runs a job asks ECS for task protection, so autoscaling
+does not stop it. The task renews the protection every ten minutes for as long as the
+job runs. During a rolling update:
+
+1. Once the new deployment has a running task, the old tasks claim no more jobs,
+   normally within a minute. Queued jobs wait for the new tasks. If the new
+   deployment fails, the old tasks claim jobs again.
+2. Running jobs continue on the old tasks. When a task's last job ends, the task gives
+   up its protection and ECS stops it. A clear that fails is repeated every minute.
+3. Two hours after the replacement was seen, the protection has run out whatever the
+   job's maximum duration. ECS then stops the old task. The update waits for old tasks
+   until then; CloudFormation fails an update that takes longer than three hours.
+
+A stopping task claims no new jobs, keeps its heartbeat and ownership, and waits for
+its running jobs until the host shutdown timeout ends. A job still running then goes
+back to the queue. A task of the same image runs it again from the start. A task of
+another image fails it with `Worker drain deadline expired.` instead of running it
+again, because a deploy must not repeat work on a different release: submit it again
+after the upgrade. Partial artifact references are removed. The host waits up to five
+more seconds for this cleanup, so reserve them in the task's stop timeout. A forced kill
+uses the separate crash-recovery path and is not an exactly-once execution guarantee.
+Run jobs that take many hours on a worker independent of the serving task.
+
+The task role needs `ecs:UpdateTaskProtection`, and `ecs:DescribeTasks` and
+`ecs:DescribeServices` on its own service to see that it is being replaced. Without
+the last two, a task keeps claiming jobs during an update, and its protection ends two
+hours after it started its first running job, during autoscaling as well.
 
 On Lambda + Batch, changing the serving alias leaves the original Batch worker
 running. A replacement controller uses the persisted provider identity and
@@ -407,9 +425,9 @@ Promotion to full traffic, automatic or manual, is held until the canary service
 
 An image candidate that already serves traffic is rolled back when its ECS service does not return to steady state within 15 minutes, for example when Fargate cannot place a replacement task. A task definition deploy has 30 minutes, because it serves traffic during its whole rollout. In both cases, while the service is unsettled and receiving traffic, a canary without any healthy target is rolled back three minutes after ECS started to replace its tasks. A task definition deploy whose canary service has no running tasks, or a desired count of 0, with a separate stable service leaves traffic on stable (resetting any leftover canary weight to zero) until the candidate has healthy targets and deployment alarms permit admission; the same applies when a submission interrupted before the traffic shift is resumed. That wait is bounded by the 30-minute rollout limit; the server does not change the desired count, so scale the canary service up. The first canary ramp step starts its bake time when the candidate first receives traffic.
 
-If you return traffic to the stable service yourself after the candidate has served it, the server leaves it there and rolls the deploy back, at the latest when the observation window ends or, with no window open, after the same time limit.
+If you return traffic to the stable service yourself after the candidate has served it, with a canary weight of 0 and any stable weight above 0, the server leaves it there and rolls the deploy back, at the latest when the observation window ends or, with no window open, after the same time limit.
 
-Transient provider errors (including throttling) on task definition submission and observation are deferred under the 30-minute transient retry limit rather than failing immediately or looping without a deadline. When a deployment alarm blocks further steps on an exposed candidate and no telemetry gate is configured, the reconciler rolls the candidate back instead of holding traffic indefinitely: at once for a canary ramp step, and after five minutes for a candidate that already has all traffic at the end of its observation window, so one failed alarm read does not undo a healthy deploy; when a telemetry gate is configured, it keeps holding while telemetry remains healthy. On non-checkpointed backends, a failed canary ramp step on an exposed candidate triggers rollback through the same bounded retry path as checkpointed backends.
+Transient provider errors (including throttling) on task definition submission and observation are deferred under the 30-minute transient retry limit rather than failing immediately or looping without a deadline. Database connection errors and timeouts while a deploy is reconciled are retried under the same limit; when it is reached the deploy ends in `ManualInterventionRequired` with the last error. A database migration that was interrupted is never started again automatically. When a deployment alarm blocks further steps on an exposed candidate and no telemetry gate is configured, the reconciler rolls the candidate back instead of holding traffic indefinitely: at once for a canary ramp step, and after five minutes for a candidate that already has all traffic at the end of its observation window, so one failed alarm read does not undo a healthy deploy; when a telemetry gate is configured, it keeps holding while telemetry remains healthy. On non-checkpointed backends, a failed canary ramp step on an exposed candidate triggers rollback through the same bounded retry path as checkpointed backends.
 
 ### Worker rollback and contract compatibility
 
@@ -582,8 +600,26 @@ or modified, and the restore's deployment, if it has one, has finished. Then a p
 deploy approval authority approves the `release-cell` action on the failed restore operation
 (Admin API operation `releaseRestoreCell`), with the approval review opened from an interactive
 Console session. API keys and MCP tokens cannot release a cell. The approval is recorded on the
-restore, and the next deploy or restore clears the cell. A restore that has not failed, or whose
-deployment is still running, cannot be released.
+restore, and the next deploy or restore clears the cell. A restore that has not failed or ended in
+manual intervention, or whose deployment is still running, cannot be released.
+
+The executor saves the host that the connection secret names before it points the secret at the
+restored database. If the change cannot be confirmed, or the deployment of the prior image fails or
+is rolled back, the executor points the secret back at the original database and then marks the
+restore `Failed`. Tasks that started while the secret named the restored database keep using it, so
+replace them. When the provider does not answer while the executor reads the secret or puts it back,
+the executor repeats the step for up to 30 minutes. A change to the restored database that cannot be
+confirmed is not repeated: the executor undoes it.
+
+The restore ends in `ManualInterventionRequired`, and the cell stays closed, when the secret cannot
+be put back, when it names a database that the restore did not select, or when the deployment of the
+prior image itself needs manual intervention. If the prior image was deployed but the final check
+fails, the restore is `Failed` and the secret keeps naming the restored database, because the running
+image uses it. In every case `currentPhase` on the operation names the step that failed and what is
+known about the database in the secret. If the executor finds another database in the secret
+when it puts the secret back, `currentPhase` says so without naming that database. When the executor
+leaves the secret as it is, `currentPhase` says where the secret was last pointed, so check the
+secret itself before you change it.
 
 Restore progress is recorded durably. After a restart, the executor resumes a known
 RDS restore or deployment from its checkpoint. If interruption leaves the provider

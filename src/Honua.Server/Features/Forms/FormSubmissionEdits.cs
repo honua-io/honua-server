@@ -53,6 +53,7 @@ internal sealed class FormSubmissionEdits(
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<FormEditPreparation> PrepareAsync(
         HttpContext context,
         FormSubmissionEdit submission,
@@ -61,6 +62,7 @@ internal sealed class FormSubmissionEdits(
             ? refused
             : await PassEditGateAsync(context, submission, cancellationToken).ConfigureAwait(false);
 
+    [RequiresPublishedLayerScope]
     private async Task<FormEditPreparation?> CheckTargetAsync(
         HttpContext context,
         FormSubmissionEdit submission,
@@ -80,6 +82,12 @@ internal sealed class FormSubmissionEdits(
             throw new ReadOnlyFeatureWriteException(ManagedWriteStorage.WriteRefusal);
         }
 
+        // The writer addresses a row by its id alone, so a row outside the target layer is refused here.
+        if (await IsTargetRowMissingAsync(storageLayerId, edit, cancellationToken).ConfigureAwait(false))
+        {
+            return TargetFeatureNotFound();
+        }
+
         if (await FormTargetAttributeValidation.FindErrorAsync(
                 store.Features, new FormTargetEdit(resource, storageLayerId, edit), cancellationToken).ConfigureAwait(false) is { } fieldError)
         {
@@ -92,6 +100,7 @@ internal sealed class FormSubmissionEdits(
         return null;
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<FormEditPreparation> PassEditGateAsync(
         HttpContext context,
         FormSubmissionEdit submission,
@@ -133,6 +142,7 @@ internal sealed class FormSubmissionEdits(
         return new FormEditPreparation(new PreparedFormEdit(submission, gateTarget, gate.Batch) { OutboxScope = outboxScope }, null);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<FeatureEditResult> ApplyAsync(
         PreparedFormEdit prepared,
         FormEditDispatch dispatch,
@@ -152,6 +162,7 @@ internal sealed class FormSubmissionEdits(
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<bool> IsOwnerDeniedAsync(
         HttpContext context,
         FormSubmissionEdit submission,
@@ -169,16 +180,26 @@ internal sealed class FormSubmissionEdits(
         return !decision.IsAllowed;
     }
 
-    // The edit gate and the owner policy deny an unreadable row and another user's row alike. A row hidden
-    // by row security reads as missing.
+    [RequiresPublishedLayerScope]
     private async Task<FormEditPreparation> RefuseDeniedAsync(
         int storageLayerId,
         UnifiedEditRequest edit,
         CancellationToken cancellationToken)
-        => TargetFeatureId(edit) is { } featureId &&
-           await store.Features.GetAsync(storageLayerId, featureId, cancellationToken).ConfigureAwait(false) is null
-            ? FormEditPreparation.Refuse(FormEditRefusal.TargetFeatureNotFound, "The target feature was not found.")
+        => await IsTargetRowMissingAsync(storageLayerId, edit, cancellationToken).ConfigureAwait(false)
+            ? TargetFeatureNotFound()
             : FormEditPreparation.Refuse(FormEditRefusal.OwnerEditDenied, "Edit not permitted.");
+
+    // A row outside the layer's filter, or hidden by row security, reads as missing.
+    [RequiresPublishedLayerScope]
+    private async Task<bool> IsTargetRowMissingAsync(
+        int storageLayerId,
+        UnifiedEditRequest edit,
+        CancellationToken cancellationToken)
+        => TargetFeatureId(edit) is { } featureId &&
+           await store.Features.GetAsync(storageLayerId, featureId, cancellationToken).ConfigureAwait(false) is null;
+
+    private static FormEditPreparation TargetFeatureNotFound()
+        => FormEditPreparation.Refuse(FormEditRefusal.TargetFeatureNotFound, "The target feature was not found.");
 
     private static long? TargetFeatureId(UnifiedEditRequest edit)
         => edit.Updates is { IsDefaultOrEmpty: false } updates ? updates[0].ObjectId
@@ -201,6 +222,7 @@ internal sealed class FormSubmissionEdits(
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task PublishWithoutOutboxAsync(PreparedFormEdit prepared, long? featureId)
     {
         if (events.OutboxEnabled || featureId is not { } objectId)
@@ -227,6 +249,7 @@ internal sealed class FormSubmissionEdits(
             layerSrid: prepared.GateTarget.Resource.ReadSrid()).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<long, Feature>?> ReadDeletedRowAsync(
         int storageLayerId,
         UnifiedEditRequest edit,

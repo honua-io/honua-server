@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit;
@@ -22,6 +23,41 @@ public sealed class OgcFeaturesConditionalGetTests : IAsyncLifetime
     public Task InitializeAsync() => _fixture.InitializeAsync();
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_SpatialFormatLinks_KeepSelfAndVaryETagWithItsQuery()
+    {
+        var items = $"/ogc/features/collections/{TestLayerId}/items";
+        const string query = "?F=json&limit=100&offset=0&bbox=-123,37,-122,38";
+        const string alternate = "?limit=100&offset=0&bbox=-123%2C37%2C-122%2C38&f=";
+        using var first = await _fixture.Client.GetAsync(items + query);
+        first.StatusCode.Should().Be(HttpStatusCode.OK);
+        var etag = first.Headers.ETag;
+        etag.Should().NotBeNull();
+        etag!.IsWeak.Should().BeTrue();
+
+        using var response = JsonDocument.Parse(await first.Content.ReadAsByteArrayAsync());
+        var links = response.RootElement.GetProperty("links").EnumerateArray()
+            .Select(link => link.GetProperty("href").GetString()!).ToArray();
+        links[0].Should().EndWith(items + query);
+        var basePath = links[0][..^query.Length];
+        links.Skip(1).Take(4).Should().Equal(
+            basePath + alternate + "geojson", basePath + alternate + "gml",
+            basePath + alternate + "csv", basePath + alternate + "html");
+
+        using var repeat = new HttpRequestMessage(HttpMethod.Get, items + query);
+        repeat.Headers.IfNoneMatch.Add(etag);
+        using var unchanged = await _fixture.Client.SendAsync(repeat);
+        unchanged.StatusCode.Should().Be(HttpStatusCode.NotModified);
+
+        using var changed = new HttpRequestMessage(HttpMethod.Get, items + query.Replace("?F=", "?f=", StringComparison.Ordinal));
+        changed.Headers.IfNoneMatch.Add(etag);
+        using var other = await _fixture.Client.SendAsync(changed);
+        other.StatusCode.Should().Be(HttpStatusCode.OK);
+        other.Headers.ETag.Should().NotBeNull().And.NotBe(etag);
+    }
 
     [IntegrationTest]
     [Operation(Operations.Query)]

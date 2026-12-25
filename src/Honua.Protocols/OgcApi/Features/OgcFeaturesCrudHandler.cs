@@ -207,6 +207,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
+        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
         // to a generic 500 rather than crash the request.
@@ -352,6 +357,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
+        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
         // to a generic 500 rather than crash the request.
@@ -403,6 +413,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
         }
     }
 
+    [RequiresPublishedLayerScope]
     internal async Task<FeatureEditResult> ExecuteEditAsync(
         HttpContext context,
         int layerId,

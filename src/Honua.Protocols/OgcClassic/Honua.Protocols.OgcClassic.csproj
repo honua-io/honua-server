@@ -31,6 +31,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Preserve the protocol helper when both Core and Hosting expose this name. -->
+    <Using Include="Honua.Infrastructure.Helpers.FilterExpressionHelpers" Alias="FilterExpressionHelpers" />
     <InternalsVisibleTo Include="Honua.Server" />
     <InternalsVisibleTo Include="Honua.Protocols.OgcClassic.ComponentTests" />
     <InternalsVisibleTo Include="Honua.Server.Tests" />

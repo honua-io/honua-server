@@ -3,17 +3,21 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import struct
 import sys
 import unittest
 import zlib
+from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import feature_response_checks as checks  # noqa: E402
 import feature_response_samples as samples  # noqa: E402
+import parquet_feature_check as parquet  # noqa: E402
 from map_image_check import PNG_MAGIC, check_map_image  # noqa: E402
 
 CHECKED_SAMPLES = (
@@ -21,6 +25,7 @@ CHECKED_SAMPLES = (
     (checks.check_feature_collection, samples.QUERY_GEOJSON),
     (checks.check_feature_query_pbf, samples.QUERY_PBF),
     (checks.check_vector_tile, samples.VECTOR_TILE),
+    (parquet.check_feature_query_parquet, samples.QUERY_PARQUET),
 )
 
 
@@ -86,6 +91,55 @@ class FeatureResponseChecksTests(unittest.TestCase):
                 self.assertFalse(_check_pbf(features)[0])
         tile = b"".join(_message(2, b"") for _ in range(5))
         self.assertFalse(checks.check_vector_tile(samples.VECTOR_TILE[0], _message(3, tile))[0])
+
+
+class ParquetFeatureCheckTests(unittest.TestCase):
+    def _check_changed_footer(self, change: Callable[[dict], None]) -> tuple[bool, str]:
+        footer, data_end = parquet._read_footer(samples.QUERY_PARQUET[1])
+        changed = copy.deepcopy(footer)
+        change(changed)
+        with mock.patch.object(parquet, "_read_footer", return_value=(changed, data_end)):
+            return parquet.check_feature_query_parquet(*samples.QUERY_PARQUET)
+
+    def test_framed_file_without_a_readable_footer_fails(self) -> None:
+        framed = b"PAR1" + (b"\x00" * 16) + (8).to_bytes(4, "little") + b"PAR1"
+        self.assertFalse(parquet.check_feature_query_parquet(samples.QUERY_PARQUET[0], framed)[0])
+
+    def test_file_that_does_not_account_for_every_seeded_feature_fails(self) -> None:
+        def group(footer: dict) -> dict:
+            return footer[parquet.FILE_ROW_GROUPS][0]
+
+        def column(footer: dict, name: str) -> dict:
+            chunks = group(footer)[parquet.GROUP_COLUMNS]
+            return next(chunk[parquet.CHUNK_METADATA] for chunk in chunks
+                        if chunk[parquet.CHUNK_METADATA][parquet.COLUMN_PATH] == [name.encode()])
+
+        def put_dictionary_first(footer: dict) -> None:
+            name = column(footer, "name")
+            chunk_start = name[parquet.COLUMN_DATA_OFFSET]
+            _, data_end = parquet._read_footer(samples.QUERY_PARQUET[1])
+            name.update({
+                parquet.COLUMN_DICTIONARY_OFFSET: chunk_start,
+                parquet.COLUMN_DATA_OFFSET: data_end - 1,
+                parquet.COLUMN_COMPRESSED_BYTES: data_end - chunk_start,
+            })
+
+        self.assertTrue(self._check_changed_footer(lambda footer: None)[0])
+        self.assertTrue(self._check_changed_footer(put_dictionary_first)[0])
+        for name, change in {
+            "five rows": lambda footer: footer.update({parquet.FILE_ROW_COUNT: 5}),
+            "no row group": lambda footer: footer.update({parquet.FILE_ROW_GROUPS: []}),
+            "five rows in the group": lambda footer: group(footer).update({parquet.GROUP_ROW_COUNT: 5}),
+            "no geometry": lambda footer: column(footer, "geometry").update({parquet.COLUMN_PATH: [b"shape"]}),
+            "null name": lambda footer: column(footer, "name")[parquet.COLUMN_STATISTICS].update(
+                {parquet.STATISTICS_NULL_COUNT: 1}),
+            "unknown nulls": lambda footer: column(footer, "name").pop(parquet.COLUMN_STATISTICS),
+            "five names": lambda footer: column(footer, "name").update({parquet.COLUMN_VALUE_COUNT: 5}),
+            "values beyond the data": lambda footer: column(footer, "name").update(
+                {parquet.COLUMN_COMPRESSED_BYTES: len(samples.QUERY_PARQUET[1])}),
+        }.items():
+            with self.subTest(change=name):
+                self.assertFalse(self._check_changed_footer(change)[0])
 
 
 class MapImageCheckTests(unittest.TestCase):

@@ -599,6 +599,12 @@ internal static partial class FeatureServerEndpoints
                 return StandardErrorHelpers.CreateBadRequest(context, $"Field '{field}' does not exist in layer {layerId}.");
             }
 
+            if (IsFeatureIdentifier(resource, field))
+            {
+                return StandardErrorHelpers.CreateBadRequest(
+                    context, $"Field '{field}' identifies the feature and cannot be calculated.");
+            }
+
             if (sqlExpression is null)
             {
                 continue;
@@ -1903,7 +1909,11 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        var (isValid, validationError) = ValidateServiceSql(filterService, sqlExpression, clauseType, resource);
+        var (isValid, validationError) = ValidateServiceSql(
+            filterService,
+            sqlExpression,
+            clauseType,
+            await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false));
         var response = new ValidateSqlResponse
         {
             IsValidSql = isValid,
@@ -2013,7 +2023,8 @@ internal static partial class FeatureServerEndpoints
         }
 
         // Validate against a representative accessible layer of the service.
-        var representativeResource = accessibleLayers[0].Resource;
+        var representativeResource = await HideMaskedFieldsAsync(
+            context, accessibleLayers[0].Resource, cancellationToken).ConfigureAwait(false);
         var (isValid, validationError) = ValidateServiceSql(
             context.RequestServices.GetRequiredService<IFilterExpressionService>(),
             sqlExpression,

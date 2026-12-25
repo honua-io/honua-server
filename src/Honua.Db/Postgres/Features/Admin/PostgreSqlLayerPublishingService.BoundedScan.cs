@@ -19,7 +19,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         (publishingOptions ?? new LayerPublishingOptions()).GetValidatedValidationTimeoutSeconds();
 
     private async Task<GeometryHealth?> InspectGeometryHealthAsync(
-        NpgsqlConnection connection,
+        SourceScanScope scope,
         PostGisTableLookup source,
         CancellationToken cancellationToken)
     {
@@ -27,7 +27,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             $"{SqlIdentifier.QuoteIdentifier(source.Schema)}.{SqlIdentifier.QuoteIdentifier(source.Table)}",
             SqlIdentifier.QuoteIdentifier(source.GeometryColumn!));
         return await RunBoundedSourceScanAsync(
-                connection,
+                scope,
                 async transaction =>
                 {
                     await using var command = BoundedScanCommand(sql, transaction);
@@ -52,9 +52,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
     }
 
+    // EnclosingTransaction is set when the caller already holds a transaction on the connection.
+    private readonly record struct SourceScanScope(NpgsqlConnection Connection, NpgsqlTransaction? EnclosingTransaction = null);
+
     private sealed record SourceRowInspection
     {
-        public required NpgsqlConnection Connection { get; init; }
+        public required SourceScanScope Scope { get; init; }
 
         public required PostGisTableLookup Source { get; init; }
 
@@ -78,7 +81,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var candidate = new SourceKeyCandidate(inspection.Source.Schema, inspection.Source.Table, primaryKeyName);
-        if (await CheckSourceKeyUniquenessAsync(inspection.Connection, candidate, cancellationToken).ConfigureAwait(false) is
+        if (await CheckSourceKeyUniquenessAsync(inspection.Scope, candidate, cancellationToken).ConfigureAwait(false) is
             { } keyCheck)
         {
             inspection.Checks.Add(keyCheck);
@@ -108,7 +111,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         var estimatedRows = inspection.TableInfo.EstimatedRows;
-        var health = await InspectGeometryHealthAsync(inspection.Connection, inspection.Source, cancellationToken)
+        var health = await InspectGeometryHealthAsync(inspection.Scope, inspection.Source, cancellationToken)
             .ConfigureAwait(false);
         var sampledRows = health?.FeatureCount;
         AddSampledScanCheck(sampledRows, estimatedRows, inspection.Checks);
@@ -253,7 +256,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         var estimatedRows = inspection.TableInfo.EstimatedRows;
-        var sampledRows = await CountSampledRowsAsync(inspection.Connection, inspection.Source, cancellationToken)
+        var sampledRows = await CountSampledRowsAsync(inspection.Scope, inspection.Source, cancellationToken)
             .ConfigureAwait(false);
         AddSampledScanCheck(sampledRows, estimatedRows, inspection.Checks);
         var rowCount = ReportedRowCount(sampledRows, estimatedRows);
@@ -283,7 +286,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         """;
 
     private Task<long?> CountSampledRowsAsync(
-        NpgsqlConnection connection,
+        SourceScanScope scope,
         PostGisTableLookup source,
         CancellationToken cancellationToken)
     {
@@ -296,7 +299,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             ) sampled;
             """;
         return RunBoundedSourceScanAsync(
-            connection,
+            scope,
             async transaction =>
             {
                 await using var command = BoundedScanCommand(sql, transaction);
@@ -309,14 +312,31 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // A statement_timeout cancels the scan server-side and leaves the connection usable, so a
     // slow source turns into a warning instead of a failed request.
     private async Task<T?> RunBoundedSourceScanAsync<T>(
-        NpgsqlConnection connection,
+        SourceScanScope scope,
         Func<NpgsqlTransaction, Task<T?>> scan,
         CancellationToken cancellationToken)
         where T : struct
     {
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        if (scope.EnclosingTransaction is not { } enclosing)
+        {
+            await using var transaction = await scope.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            return await RunTimedScanAsync(transaction, scan, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Rolling back to the savepoint restores the enclosing timeout and clears a timed-out scan's error.
+        const string savepoint = "bounded_source_scan";
+        await enclosing.SaveAsync(savepoint, cancellationToken).ConfigureAwait(false);
+        var result = await RunTimedScanAsync(enclosing, scan, cancellationToken).ConfigureAwait(false);
+        await enclosing.RollbackAsync(savepoint, cancellationToken).ConfigureAwait(false);
+        return result;
+    }
+
+    private async Task<T?> RunTimedScanAsync<T>(
+        NpgsqlTransaction transaction, Func<NpgsqlTransaction, Task<T?>> scan, CancellationToken cancellationToken)
+        where T : struct
+    {
         await using (var timeout = new NpgsqlCommand(
-                         "SELECT set_config('statement_timeout', @timeout, true);", connection, transaction))
+                         "SELECT set_config('statement_timeout', @timeout, true);", transaction.Connection, transaction))
         {
             timeout.Parameters.AddWithValue(
                 "timeout", (_validationTimeoutSeconds * 1000).ToString(CultureInfo.InvariantCulture));

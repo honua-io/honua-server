@@ -42,6 +42,14 @@ public sealed class OgcStyleProjectionSecurityTests
     }
 
     [UnitTest]
+    public void RewriteToSld11_CommentBeforeTheRoot_IsKept()
+    {
+        var rewritten = OgcStyleProjection.RewriteToSld11("<!--legend--><StyledLayerDescriptor xmlns=\"http://www.opengis.net/sld\"/>");
+
+        Assert.Contains("<!--legend-->", rewritten, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
     public void RewriteToSld11_SldWithDtd_ProhibitsDtdAndSkipsRewrite()
     {
         const string sldWithDtd = """

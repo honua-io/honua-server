@@ -13,6 +13,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
@@ -1726,7 +1727,8 @@ internal sealed partial class OgcCoveragesHandler
     {
         var factory = new GeometryFactory(new PrecisionModel(), crs.Srid);
         Geometry geometry;
-        if (crs.IsGeographic && minX > maxX)
+        var crossesAntimeridian = crs.IsGeographic && minX > maxX;
+        if (crossesAntimeridian)
         {
             var eastPolygon = factory.CreatePolygon(
             [
@@ -1751,12 +1753,12 @@ internal sealed partial class OgcCoveragesHandler
             geometry = factory.ToGeometry(new Envelope(minX, maxX, minY, maxY));
         }
 
-        return CreateClipRegion(geometry, crs.Srid);
+        return CreateClipRegion(geometry, crs.Srid) with { WholeCells = !crossesAntimeridian };
     }
 
     private static RasterClipRegion CreateClipRegion(Geometry geometry, int srid)
     {
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         return new RasterClipRegion
         {
             Geometry = writer.Write(geometry),

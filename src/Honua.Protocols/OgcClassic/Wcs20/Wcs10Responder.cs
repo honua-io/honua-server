@@ -66,6 +66,13 @@ internal sealed partial class Wcs20Handler
             return TranslateResolverError(coverageResult.Error);
         }
 
+        var offerings = new List<XElement>();
+        foreach (var coverage in coverageResult.Coverages)
+        {
+            var lonLatEnvelope = await BuildWcs10LonLatEnvelopeAsync(context, coverage, cancellationToken).ConfigureAwait(false);
+            offerings.Add(BuildWcs10CoverageOfferingBrief(coverage, lonLatEnvelope));
+        }
+
         var endpoint = GetCurrentEndpointUrl(context);
         var document = new XDocument(
             new XDeclaration("1.0", "utf-8", null),
@@ -77,8 +84,7 @@ internal sealed partial class Wcs20Handler
                 new XAttribute("updateSequence", "0"),
                 BuildWcs10Service(),
                 BuildWcs10Capability(endpoint),
-                new XElement(Wcs10 + "ContentMetadata",
-                    coverageResult.Coverages.Select(BuildWcs10CoverageOfferingBrief))));
+                new XElement(Wcs10 + "ContentMetadata", offerings)));
 
         return Xml(document);
     }
@@ -120,7 +126,7 @@ internal sealed partial class Wcs20Handler
                         new XElement(Wcs10 + "OnlineResource",
                             new XAttribute(XLink + "href", href))))));
 
-    private static XElement BuildWcs10CoverageOfferingBrief(WcsCoverage coverage)
+    private static XElement BuildWcs10CoverageOfferingBrief(WcsCoverage coverage, XElement? lonLatEnvelope)
     {
         var coverageId = FormatCoverageId(coverage.PublicationLayerIndex ?? coverage.LayerId);
         var label = string.IsNullOrWhiteSpace(coverage.Descriptive.Title) ? coverageId : coverage.Descriptive.Title;
@@ -135,33 +141,12 @@ internal sealed partial class Wcs20Handler
             new XElement(Wcs10 + "label", label),
         };
 
-        var lonLatEnvelope = BuildWcs10LonLatEnvelope(coverage);
         if (lonLatEnvelope is not null)
         {
             children.Add(lonLatEnvelope);
         }
 
         return new XElement(Wcs10 + "CoverageOfferingBrief", children);
-    }
-
-    // The 1.0 lonLatEnvelope is emitted only for a coverage already in WGS84, because this path cannot transform and must not label native coordinates as WGS84.
-    private static XElement? BuildWcs10LonLatEnvelope(WcsCoverage coverage)
-    {
-        if (!TryResolveExtent(coverage.Raster, out var extent))
-        {
-            return null;
-        }
-
-        var srid = extent.Srid ?? coverage.Raster.Srid ?? coverage.Resource.ReadSrid();
-        if (srid != 4326)
-        {
-            return null;
-        }
-
-        return new XElement(Wcs10 + "lonLatEnvelope",
-            new XAttribute("srsName", "urn:ogc:def:crs:OGC:1.3:CRS84"),
-            new XElement(Gml10 + "pos", FormatPosition(extent.XMin, extent.YMin)),
-            new XElement(Gml10 + "pos", FormatPosition(extent.XMax, extent.YMax)));
     }
 
     private async Task<IResult> HandleWcs10DescribeCoverageAsync(
@@ -233,11 +218,13 @@ internal sealed partial class Wcs20Handler
         var offerings = new List<XElement>(coverages.Count);
         foreach (var coverage in coverages)
         {
+            var lonLatEnvelope = await BuildWcs10LonLatEnvelopeAsync(context, coverage, cancellationToken).ConfigureAwait(false);
             if (!TryBuildWcs10CoverageOffering(coverage, out var offering, out var error))
             {
                 return Wcs10ErrorResults.CreateInternalServerError(error ?? "Coverage metadata is incomplete.");
             }
 
+            offering.Element(Wcs10 + "label")!.AddAfterSelf(lonLatEnvelope);
             offerings.Add(offering);
         }
 
@@ -287,12 +274,6 @@ internal sealed partial class Wcs20Handler
             new XElement(Wcs10 + "name", coverageId),
             new XElement(Wcs10 + "label", label),
         };
-
-        var lonLatEnvelope = BuildWcs10LonLatEnvelope(coverage);
-        if (lonLatEnvelope is not null)
-        {
-            children.Add(lonLatEnvelope);
-        }
 
         children.Add(BuildWcs10DomainSet(coverage, extent, coverageId, srsName));
         children.Add(BuildWcs10RangeSet(coverage, coverageId));
@@ -486,7 +467,14 @@ internal sealed partial class Wcs20Handler
             return envelopeError!;
         }
 
-        if (!TryResolveWcs10Size(query, envelope, coverage.Raster, out var width, out var height, out var sizeError))
+        var sizeEnvelope = await ResolveWcs10SizeEnvelopeAsync(
+            context, new(envelope, requestSrid, responseSrid), cancellationToken).ConfigureAwait(false);
+        if (sizeEnvelope is null)
+        {
+            return CreateUnknownResolutionError();
+        }
+
+        if (!TryResolveWcs10Size(query, sizeEnvelope, coverage.Raster, out var width, out var height, out var sizeError))
         {
             return sizeError!;
         }

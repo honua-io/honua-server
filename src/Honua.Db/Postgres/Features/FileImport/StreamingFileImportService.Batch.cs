@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.Text.Json;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries.Utilities;
-using NetTopologySuite.IO;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Npgsql;
 using NpgsqlTypes;
@@ -39,7 +38,7 @@ internal sealed partial class StreamingFileImportService
         public required List<IFeature> Features { get; init; }
         public int SourceSrid { get; init; }
         public int TargetSrid { get; init; }
-        public required WKBWriter WkbWriter { get; init; }
+        public required GeometryWkbWriter WkbWriter { get; init; }
         public ImportLoadMode LoadMode { get; init; }
         public required IReadOnlyList<string> KeyColumns { get; init; }
         public required GeometryRepairTally RepairTally { get; init; }
@@ -464,7 +463,7 @@ internal sealed partial class StreamingFileImportService
 
     private WkbGateResult CreateWkb(
         IFeature feature,
-        WKBWriter wkbWriter,
+        GeometryWkbWriter wkbWriter,
         GeometryRepairTally repairTally,
         int targetSrid)
     {
@@ -485,13 +484,7 @@ internal sealed partial class StreamingFileImportService
         var sizeResult = ImportGeometrySizeGuard.Check(geometry, _limits.MaxVertices, _limits.MaxRings);
         if (!sizeResult.IsWithinLimits)
         {
-            if (_limits.SkipInvalidGeometry)
-            {
-                ImportLog.GeometryTooLargeSkipped(_logger, sizeResult.Message ?? "Geometry exceeds import size limit.");
-                return WkbGateResult.Skip(repairTally, TooLarge(sizeResult.Message));
-            }
-
-            throw new ImportGeometryTooLargeException(sizeResult.Message ?? "Geometry exceeds import size limit.");
+            return SkipTooLarge(repairTally, sizeResult.Message ?? "Geometry exceeds import size limit.");
         }
 
         // Mixed vertex dimensions would store NaN elevations, so they are refused even when the
@@ -543,6 +536,11 @@ internal sealed partial class StreamingFileImportService
                 }
 
                 // ValidationMode.Repair
+                if (ImportGeometryRepair.LimitReason(geometry) is { } tooComplex)
+                {
+                    return SkipTooLarge(repairTally, tooComplex);
+                }
+
                 NtsGeometry? repaired;
                 try
                 {
@@ -678,7 +676,11 @@ internal sealed partial class StreamingFileImportService
             return null;
         }
 
-        var message = sizeResult.Message ?? $"{derivedBy} geometry exceeds import size limit.";
+        return SkipTooLarge(repairTally, sizeResult.Message ?? $"{derivedBy} geometry exceeds import size limit.");
+    }
+
+    private WkbGateResult SkipTooLarge(GeometryRepairTally repairTally, string message)
+    {
         if (!_limits.SkipInvalidGeometry)
         {
             throw new ImportGeometryTooLargeException(message);
@@ -708,9 +710,9 @@ internal sealed partial class StreamingFileImportService
         return null;
     }
 
-    private static WKBWriter SelectWkbWriter(
+    private static GeometryWkbWriter SelectWkbWriter(
         NetTopologySuite.Geometries.Geometry geometry,
-        WKBWriter plainWriter,
+        GeometryWkbWriter plainWriter,
         IImportGeometrySource? sourceGeometry)
     {
         var (hasZ, hasM) = DetectZm(geometry);
@@ -721,7 +723,7 @@ internal sealed partial class StreamingFileImportService
             return plainWriter;
         }
 
-        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
+        return new GeometryWkbWriter { WritesZ = hasZ, WritesM = hasM };
     }
 
     private static readonly GateIssue Unrepairable = GateIssue.Rejected(ImportRowCategories.InvalidGeometry, GateReasons.Unrepairable);

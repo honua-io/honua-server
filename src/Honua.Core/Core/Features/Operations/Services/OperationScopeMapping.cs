@@ -62,7 +62,7 @@ public static class OperationScopeMapping
                 "admin.layer.popup-info.set" or "admin.layer.drawing-info.set" or
                 "admin.layer.style.set" or "admin.layer.style.import-sld" or
                 "admin.services.protocols.set" or "admin.services.access-policy.set" or
-                "admin.services.timeinfo.set" or "admin.services.layer-metadata.set" or
+                "admin.services.layer-metadata.set" or
                 "admin.metadata.layer-discovery.set" or "admin.metadata.service-discovery.set" or
                 "admin.connections.update" or "admin.connections.extents.refresh" or
                 "admin.connections.features.refresh" or "dataset.ingest.append" => OperatorOperation.Update,
@@ -91,6 +91,7 @@ public static class OperationScopeMapping
             "admin.layer.extrusion.get" or "admin.layer.status.get" or
             "admin.layer.filter.get" or "admin.layer.popup-info.get" or "admin.layer.drawing-info.get" or
             "admin.layer.style.get" or "admin.layer.style.export-sld" or
+            "admin.metadata.layer-discovery.get" or "admin.metadata.service-discovery.get" or
             "admin.services.list" or "admin.services.settings.get" => OperatorOperation.Read,
         "admin.layer.display.set" or "admin.layer.spatial.set" or
             "admin.layer.extrusion.set" or "admin.layer.status.set" => OperatorOperation.Update,

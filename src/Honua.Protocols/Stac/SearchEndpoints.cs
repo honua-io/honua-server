@@ -279,13 +279,11 @@ internal static partial class SearchEndpoints
             }
 
             // Multiple STAC-enabled publications can resolve to the same storage layer
-            // (e.g. one resource published through two services). Deduplicate by storage
-            // layer (or resource id when unbound) rather than per-service LayerIndex so
-            // distinct services that both publish layer 0 are both searchable.
+            // (e.g. one resource published through two services). Deduplicate those that show the
+            // same rows by storage layer (or resource id when unbound) rather than per-service
+            // LayerIndex so distinct services that both publish layer 0 are both searchable.
             IEnumerable<StacV2Lookups.ResolvedStacPublication> targets = matchedPublications
-                .GroupBy(static t => t.StorageLayerId is { } storageId
-                    ? $"storage:{storageId}"
-                    : $"resource:{t.Resource.Metadata.Id}", StringComparer.Ordinal)
+                .GroupBy(static t => (t.StorageLayerId, LayerReadSecurityTarget.ViewOf(t.Snapshot, t.Resource, t.Publication)))
                 .Select(g => g.First())
                 .ToArray();
 
@@ -420,7 +418,7 @@ internal static partial class SearchEndpoints
                     candidate.Feature,
                     candidate.Target.Resource,
                     candidate.Target.Publication,
-                    candidate.Target.CollectionNumber,
+                    candidate.Target.CollectionId,
                     baseUrl,
                     candidate.Projection?.SelectedProperties,
                     geometrySrid: Wgs84Srid,
@@ -510,7 +508,7 @@ internal static partial class SearchEndpoints
                     geometryService,
                     filterProcessor,
                     defaultFilterLangIsText,
-                    target.CollectionNumber.ToString(CultureInfo.InvariantCulture),
+                    target.CollectionId,
                     isStorageBound,
                     crossCollectionResources,
                     cancellationToken);
@@ -539,6 +537,7 @@ internal static partial class SearchEndpoints
                 var projection = layerQueryResult.Projection;
                 var layerId = target.LayerIndex;
                 var collectionNumber = target.CollectionNumber;
+                var collectionId = target.CollectionId;
                 var resolvedOrder = query.OrderBy is { IsDefaultOrEmpty: false } orderBy
                     ? orderBy
                     : ImmutableArray<OrderByClause>.Empty;
@@ -557,6 +556,41 @@ internal static partial class SearchEndpoints
                 var targetReader = readerResolution.Reader;
                 var storageLayerId = readerResolution.StorageLayerId;
                 using var definitionFilterScope = LayerDefinitionFilterScope.Push(target.Publication);
+
+                async Task AddMatchesToPageAsync(ImmutableArray<Feature> matchedFeatures)
+                {
+                    totalMatched += matchedFeatures.Length;
+
+                    if (remainingSkip >= matchedFeatures.Length)
+                    {
+                        remainingSkip -= matchedFeatures.Length;
+                        return;
+                    }
+
+                    var remaining = pageLimit - allItems.Count;
+                    if (remaining > 0)
+                    {
+                        var matchedCog = await CogForLayerAsync(collectionNumber, cancellationToken);
+                        var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
+                        {
+                            Resource = target.Resource,
+                            Publication = target.Publication,
+                            CollectionId = collectionId,
+                            BaseUrl = baseUrl,
+                            SelectedProperties = projection?.SelectedProperties,
+                            GeometrySrid = Wgs84Srid,
+                            CogArtifact = matchedCog
+                        });
+                        var takeEnd = Math.Min(matchedFeatures.Length, remainingSkip + remaining);
+                        for (var i = remainingSkip; i < takeEnd; i++)
+                        {
+                            allItems.Add(ApplyFieldProjection(
+                                StacMappingService.MapFeatureToItem(matchedFeatures[i], mappingContext), projection));
+                        }
+                    }
+
+                    remainingSkip = 0;
+                }
 
                 if (isStorageBound && requestedItemIds is { Length: > 0 } boundItemIds)
                 {
@@ -585,37 +619,7 @@ internal static partial class SearchEndpoints
                         continue;
                     }
 
-                    totalMatched += matchedFeatures.Length;
-
-                    if (remainingSkip >= matchedFeatures.Length)
-                    {
-                        remainingSkip -= matchedFeatures.Length;
-                        continue;
-                    }
-
-                    var remaining = pageLimit - allItems.Count;
-                    if (remaining > 0)
-                    {
-                        var matchedCog = await CogForLayerAsync(collectionNumber, cancellationToken);
-                        var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
-                        {
-                            Resource = target.Resource,
-                            Publication = target.Publication,
-                            LayerIndex = collectionNumber,
-                            BaseUrl = baseUrl,
-                            SelectedProperties = projection?.SelectedProperties,
-                            GeometrySrid = Wgs84Srid,
-                            CogArtifact = matchedCog
-                        });
-                        var takeEnd = Math.Min(matchedFeatures.Length, remainingSkip + remaining);
-                        for (var i = remainingSkip; i < takeEnd; i++)
-                        {
-                            allItems.Add(ApplyFieldProjection(
-                                StacMappingService.MapFeatureToItem(matchedFeatures[i], mappingContext), projection));
-                        }
-                    }
-
-                    remainingSkip = 0;
+                    await AddMatchesToPageAsync(matchedFeatures).ConfigureAwait(false);
                     continue;
                 }
 
@@ -681,37 +685,7 @@ internal static partial class SearchEndpoints
                         matchedFeatures = FeatureOrdering.Apply(matchedFeatures, unboundOrderBy, target.Resource);
                     }
 
-                    totalMatched += matchedFeatures.Length;
-
-                    if (remainingSkip >= matchedFeatures.Length)
-                    {
-                        remainingSkip -= matchedFeatures.Length;
-                        continue;
-                    }
-
-                    var remaining = pageLimit - allItems.Count;
-                    if (remaining > 0)
-                    {
-                        var matchedCog = await CogForLayerAsync(collectionNumber, cancellationToken);
-                        var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
-                        {
-                            Resource = target.Resource,
-                            Publication = target.Publication,
-                            LayerIndex = collectionNumber,
-                            BaseUrl = baseUrl,
-                            SelectedProperties = projection?.SelectedProperties,
-                            GeometrySrid = Wgs84Srid,
-                            CogArtifact = matchedCog
-                        });
-                        var takeEnd = Math.Min(matchedFeatures.Length, remainingSkip + remaining);
-                        for (var i = remainingSkip; i < takeEnd; i++)
-                        {
-                            allItems.Add(ApplyFieldProjection(
-                                StacMappingService.MapFeatureToItem(matchedFeatures[i], mappingContext), projection));
-                        }
-                    }
-
-                    remainingSkip = 0;
+                    await AddMatchesToPageAsync(matchedFeatures).ConfigureAwait(false);
                     continue;
                 }
 
@@ -770,7 +744,7 @@ internal static partial class SearchEndpoints
                         {
                             Resource = target.Resource,
                             Publication = target.Publication,
-                            LayerIndex = collectionNumber,
+                            CollectionId = collectionId,
                             BaseUrl = baseUrl,
                             SelectedProperties = projection?.SelectedProperties,
                             GeometrySrid = Wgs84Srid,
@@ -808,7 +782,7 @@ internal static partial class SearchEndpoints
                     {
                         Resource = target.Resource,
                         Publication = target.Publication,
-                        LayerIndex = collectionNumber,
+                        CollectionId = collectionId,
                         BaseUrl = baseUrl,
                         SelectedProperties = projection?.SelectedProperties,
                         GeometrySrid = Wgs84Srid,
@@ -833,7 +807,7 @@ internal static partial class SearchEndpoints
                     {
                         Resource = target.Resource,
                         Publication = target.Publication,
-                        LayerIndex = collectionNumber,
+                        CollectionId = collectionId,
                         BaseUrl = baseUrl,
                         SelectedProperties = projection?.SelectedProperties,
                         GeometrySrid = Wgs84Srid,
@@ -1010,9 +984,15 @@ internal static partial class SearchEndpoints
                 right.Feature,
                 right.Target.Resource,
                 right.OrderBy);
+            if (comparison == 0)
+            {
+                comparison = left.Target.LayerIndex.CompareTo(right.Target.LayerIndex);
+            }
+
+            // Collections of one dataset can hold the same item, and pages need one fixed order.
             return comparison != 0
                 ? comparison
-                : left.Target.LayerIndex.CompareTo(right.Target.LayerIndex);
+                : string.CompareOrdinal(left.Target.Publication.Metadata.Id, right.Target.Publication.Metadata.Id);
         });
     }
 
@@ -2258,6 +2238,7 @@ internal static partial class SearchEndpoints
         string? AmbiguityError);
 
     // A numeric id names a storage layer when one has it; otherwise it falls back to a layer index held by one collection only.
+    // Collections of one dataset share its number, so that number selects the one it leads to and those with the same rows.
     internal static RequestedCollectionSelection SelectRequestedCollections(
         StacV2Lookups.ResolvedStacPublication[] targets,
         ImmutableArray<string> requestedCollections)
@@ -2272,8 +2253,19 @@ internal static partial class SearchEndpoints
                 ? targets.Where(t => t.StorageLayerId == numericId.Value).ToArray()
                 : [];
             var matches = byStorage.Length > 0
-                ? byStorage
+                ? CollectionsMeantBy(SharedLayerName.ForStorageNumber(byStorage[0].Snapshot, numericId!.Value), byStorage)
                 : targets.Where(t => StacV2Lookups.MatchesCollectionId(t.Publication, requestedId, numericId)).ToArray();
+            if (numericId is { } layerIndex && byStorage.Length == 0 && matches.Length > 0)
+            {
+                matches = CollectionsMeantBy(StacV2Lookups.LayerIndexName(matches[0].Snapshot, layerIndex), matches);
+            }
+
+            if (!numericId.HasValue && matches.Length > 0)
+            {
+                StacV2Lookups.EnsureNameLeadsToOneOf(matches[0].Snapshot, matches, requestedId);
+                matches = StacV2Lookups.MeantByName(matches[0].Snapshot, matches, requestedId);
+            }
+
             if (numericId.HasValue && byStorage.Length == 0
                 && matches.Select(static m => m.Resource.Metadata.Id).Distinct(StringComparer.Ordinal).Skip(1).Any())
             {
@@ -2284,5 +2276,13 @@ internal static partial class SearchEndpoints
         }
 
         return new(targets.Where(selected.Contains).ToArray(), null);
+    }
+
+    private static StacV2Lookups.ResolvedStacPublication[] CollectionsMeantBy(
+        SharedLayerName number,
+        StacV2Lookups.ResolvedStacPublication[] readable)
+    {
+        number.EnsureDecidedFor(readable.Select(static collection => collection.Publication));
+        return Array.FindAll(readable, collection => number.Means(collection.Publication));
     }
 }

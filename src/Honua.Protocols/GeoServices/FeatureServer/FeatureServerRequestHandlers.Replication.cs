@@ -401,14 +401,9 @@ internal static partial class FeatureServerEndpoints
         // selected layer also needs Query access, the gate extractChanges applies. A write-only credential
         // must not bulk-read a layer it may not query.
         var queryAccess = await ResolveReplicaLayerAccessAsync(context, service, snapshot, AccessScope.Read, cancellationToken).ConfigureAwait(false);
-        // codeql[cs/linq/missed-select]: returns the first create-layer access error and does not evaluate the remaining layers
-        foreach (var layer in createLayers)
+        if (RequireAccessToEach(queryAccess, createLayers) is { } queryAccessError)
         {
-            var queryAccessError = queryAccess.RequireAccess(layer.Resource);
-            if (queryAccessError is not null)
-            {
-                return queryAccessError;
-            }
+            return queryAccessError;
         }
 
         // Every createReplica parameter is honored or rejected; none is silently dropped.
@@ -779,6 +774,7 @@ internal static partial class FeatureServerEndpoints
             [.. classified.DeleteIds, .. filtered.DeleteIds]);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<HashSet<long>> QueryReadablePreChangeIdsAsync(
         IPreChangeImageReader reader,
         ReplicaLayerV2 layer,
@@ -806,6 +802,7 @@ internal static partial class FeatureServerEndpoints
         return readable;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<HashSet<long>> QueryReadableReplicaIdsAsync(
         IFeatureReader featureReader,
         ReplicaLayerV2 layer,
@@ -924,10 +921,9 @@ internal static partial class FeatureServerEndpoints
 
         var (extract, extractError) = await DeliverExtractWindowAsync(
             context,
-            replicaId: null,
+            new ReplicaExtractBounds(ReplicaId: null, throughGeneration, ResyncTarget: null),
             extractLayers,
             sinceByLayer,
-            throughGeneration,
             scope,
             selection,
             returnIdsOnly,
@@ -1054,32 +1050,41 @@ internal static partial class FeatureServerEndpoints
             return synchronizeRbacError;
         }
 
-        var syncDirection = NormalizeSyncDirection(GetValueString(values, "syncDirection"));
-        if (syncDirection is null)
+        var requestedDirection = GetValueString(values, "syncDirection");
+        if (NormalizeSyncDirection(requestedDirection) is null)
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid syncDirection parameter. Allowed values are 'download', 'upload', or 'bidirectional'.");
         }
 
-        var editsJson = GetValueString(values, "edits");
-        // "upload" and "bidirectional" carry client edits to apply; "download" and "bidirectional" return
-        // a server-to-client delta. The default (download) delivers the delta only.
-        var isUploadDirection = syncDirection is "upload" or "bidirectional";
-        var isDownloadDirection = syncDirection is "download" or "bidirectional";
+        int[] publicLayerIds = [.. replicaLayers.Select(static layer => layer.PublicLayerId)];
+        var parsedSyncLayers = ParseSyncLayers(values, publicLayerIds);
+        if (parsedSyncLayers.Error is not null)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid syncLayers parameter",
+                [parsedSyncLayers.Error]);
+        }
+        var syncLayerGens = parsedSyncLayers.LayerServerGens;
+        var directions = ResolveSyncDirections(requestedDirection, parsedSyncLayers.LayerDirections, publicLayerIds);
+        var syncDirection = directions.Overall;
+        if (DescribePartialDownload(replica, directions, publicLayerIds) is { } partialDownloadError)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid syncLayers parameter", [partialDownloadError]);
+        }
 
-        // A download returns feature data, so it needs Query access on every replica layer, as extractChanges
+        var editsJson = GetValueString(values, "edits");
+        var isDownloadDirection = directions.DownloadLayerIds.Count > 0;
+
+        // A download returns feature data, so it needs Query access on every layer it delivers, as extractChanges
         // and createReplica do; write access alone must not read the layers.
         if (isDownloadDirection)
         {
             var queryAccess = await ResolveReplicaLayerAccessAsync(context, service, snapshot, AccessScope.Read, cancellationToken).ConfigureAwait(false);
-            // codeql[cs/linq/missed-select]: returns the first layer access error and does not evaluate the remaining layers
-            foreach (var layer in replicaLayers)
+            var downloadedLayers = replicaLayers.Where(layer => directions.DownloadLayerIds.Contains(layer.PublicLayerId));
+            if (RequireAccessToEach(queryAccess, downloadedLayers) is { } queryAccessError)
             {
-                var queryAccessError = queryAccess.RequireAccess(layer.Resource);
-                if (queryAccessError is not null)
-                {
-                    return queryAccessError;
-                }
+                return queryAccessError;
             }
         }
 
@@ -1088,32 +1093,11 @@ internal static partial class FeatureServerEndpoints
         // Honoring it prevents the download cursor from jumping over edits committed
         // between the client's extractChanges call and this acknowledgment, which
         // would silently never be delivered to the replica.
-        long? acknowledgedServerGen = null;
-        var replicaServerGenRaw = GetValueString(values, "replicaServerGen");
-        if (!string.IsNullOrWhiteSpace(replicaServerGenRaw))
+        var (acknowledgedServerGen, serverGenError) = ReadAcknowledgedServerGen(values);
+        if (serverGenError is not null)
         {
-            if (!long.TryParse(
-                    replicaServerGenRaw.Trim(),
-                    System.Globalization.NumberStyles.Integer,
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    out var parsedServerGen) ||
-                parsedServerGen < 0)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    "replicaServerGen must be a non-negative integer.");
-            }
-
-            acknowledgedServerGen = parsedServerGen;
+            return StandardErrorHelpers.CreateBadRequest(context, serverGenError);
         }
-
-        var parsedSyncLayers = ParseSyncLayers(values, [.. replicaLayers.Select(static layer => layer.PublicLayerId)]);
-        if (parsedSyncLayers.Error is not null)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid syncLayers parameter",
-                [parsedSyncLayers.Error]);
-        }
-        var syncLayerGens = parsedSyncLayers.LayerServerGens;
 
         // Defaults to true so a client that omits rollbackOnFailure gets atomic per-layer apply;
         // best-effort per-row apply is opt-in via explicit rollbackOnFailure=false.
@@ -1161,11 +1145,16 @@ internal static partial class FeatureServerEndpoints
         long uploadServerGen = 0;
         var didUpload = false;
         var uploadReplayed = false;
-        if (isUploadDirection && !string.IsNullOrWhiteSpace(editsJson))
+        if (!string.IsNullOrWhiteSpace(editsJson))
         {
             if (!TryParseSynchronizeReplicaEdits(editsJson!, replicaLayers, out var layerEdits, out var parseError))
             {
                 return StandardErrorHelpers.CreateBadRequest(context, "Invalid edits parameter", [parseError!]);
+            }
+
+            if (DescribeEditsOutsideUpload(layerEdits, directions) is { } directionError)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, "Invalid edits parameter", [directionError]);
             }
 
             // Retry safety: a field client that times out re-sends the identical upload, and the
@@ -1261,7 +1250,11 @@ internal static partial class FeatureServerEndpoints
 
             if (!layerEdits.IsDefaultOrEmpty && replayedUpload is null)
             {
-                if (await CheckReplicaUploadCompactionAsync(context, replica, cancellationToken) is { } compactionConflict)
+                var uploadBounds = new SyncDownloadBounds(
+                    acknowledgedServerGen, replica.LastSyncGeneration, await changeTracker.GetCurrentGenerationAsync(cancellationToken));
+                layerEdits = WithHeldGenerations(layerEdits, syncLayerGens, uploadBounds);
+                var uploadBase = new ReplicaUploadBase(replicaId, SmallestHeldGeneration(layerEdits.Select(static layer => layer.HeldGeneration ?? 0)));
+                if (await CheckReplicaUploadCompactionAsync(context, uploadBase, cancellationToken) is { } compactionConflict)
                 {
                     await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
                     return compactionConflict;
@@ -1427,10 +1420,10 @@ internal static partial class FeatureServerEndpoints
         // without skipping other clients' intervening changes.
         LayerChanges[]? downloadEdits = null;
         ReplicaInfoLayerServerGeneration[]? downloadLayerServerGens = null;
-        var downloadThroughGen = currentGen;
+        var downloadWatermark = replica.LastSyncGeneration;
         var downloadExceededTransferLimit = false;
         var downloadFullResync = false;
-        var nextResyncTarget = replica.ResyncTargetGeneration;
+        var nextResync = ResyncOf(replica);
         if (isDownloadDirection)
         {
             var outcome = await ExecuteReplicaDownloadAsync(
@@ -1439,6 +1432,7 @@ internal static partial class FeatureServerEndpoints
                 {
                     Replica = replica,
                     ReplicaLayers = replicaLayers,
+                    DownloadLayerIds = directions.DownloadLayerIds,
                     SyncLayerGens = syncLayerGens,
                     Bounds = new SyncDownloadBounds(acknowledgedServerGen, replica.LastSyncGeneration, currentGen)
                 },
@@ -1449,22 +1443,21 @@ internal static partial class FeatureServerEndpoints
             }
 
             downloadEdits = outcome.Edits;
-            downloadThroughGen = outcome.ThroughGeneration;
-            downloadExceededTransferLimit = outcome.WindowState == DeliveryWindowState.MoreRemaining;
-            downloadFullResync = outcome.Mode == CompactionDownloadMode.StartFullResync;
-            nextResyncTarget = outcome.NextResyncTarget;
+            downloadWatermark = outcome.WatermarkAfter(replica.LastSyncGeneration);
+            downloadExceededTransferLimit = outcome.ExceededTransferLimit;
+            downloadFullResync = outcome.StartsFullResync;
+            nextResync = outcome.NextResync;
             downloadLayerServerGens = outcome.LayerServerGens;
         }
 
         var updated = replica with
         {
             LastSyncTime = DateTimeOffset.UtcNow,
-            LastSyncGeneration = isDownloadDirection
-                ? ClampDownloadWatermark(replica.LastSyncGeneration, downloadThroughGen)
-                : replica.LastSyncGeneration,
+            LastSyncGeneration = downloadWatermark,
             // A replayed upload applied nothing, so it keeps the upload cursor its fingerprint record is keyed to.
             UploadBaseGeneration = didUpload && !uploadReplayed ? currentGen : replica.UploadBaseGeneration,
-            ResyncTargetGeneration = nextResyncTarget
+            ResyncTargetGeneration = nextResync.Target,
+            ResyncOriginGeneration = nextResync.Origin
         };
 
         // Compare-and-set against the cursors read at the top of the handler: a concurrent
@@ -1484,10 +1477,15 @@ internal static partial class FeatureServerEndpoints
         }
 
         // The stored cursor can be past what this client holds when it repeats a request whose response was lost.
-        var reachedGeneration = isDownloadDirection
-            ? downloadThroughGen
-            : Math.Min(acknowledgedServerGen ?? long.MaxValue, updated.LastSyncGeneration);
+        downloadLayerServerGens ??= ToLayerServerGenerations(ResolveHeldGenerations(
+            publicLayerIds,
+            syncLayerGens,
+            new SyncDownloadBounds(acknowledgedServerGen, updated.LastSyncGeneration, currentGen)));
+        var reachedGeneration = downloadLayerServerGens.Min(static layer => layer.ServerGen);
         var isPerLayer = string.Equals(replica.SyncModel, "perLayer", StringComparison.OrdinalIgnoreCase);
+        var reportedGenerations = downloadFullResync || acknowledgedServerGen is not null
+            ? downloadLayerServerGens
+            : ReportedLayerGenerations(downloadLayerServerGens, directions, syncLayerGens);
         var response = new SynchronizeReplicaResponse
         {
             Success = true,
@@ -1495,11 +1493,7 @@ internal static partial class FeatureServerEndpoints
             SyncDirection = syncDirection,
             ServerGen = isPerLayer ? null : reachedGeneration,
             Edits = downloadEdits,
-            LayerServerGens = isPerLayer
-                ? (downloadLayerServerGens ?? BuildLayerServerGens(
-                    replicaLayers.Select(static layer => layer.PublicLayerId),
-                    reachedGeneration))
-                : null,
+            LayerServerGens = isPerLayer ? reportedGenerations : null,
             AppliedAdds = appliedAdds,
             AppliedUpdates = appliedUpdates,
             AppliedDeletes = appliedDeletes,
@@ -2299,6 +2293,26 @@ internal static partial class FeatureServerEndpoints
     private static readonly AuthorizationOperation[] _replicaWriteOperations =
         [AuthorizationOperation.Update, AuthorizationOperation.Insert, AuthorizationOperation.Delete];
 
+    private static (long? Generation, string? Error) ReadAcknowledgedServerGen(IReadOnlyDictionary<string, StringValues> values)
+    {
+        var raw = GetValueString(values, "replicaServerGen");
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return (null, null);
+        }
+
+        return long.TryParse(
+                raw.Trim(),
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var generation) && generation >= 0
+            ? (generation, null)
+            : (null, "replicaServerGen must be a non-negative integer.");
+    }
+
+    private static IResult? RequireAccessToEach(ResourceAccessSet access, IEnumerable<ReplicaLayerV2> layers)
+        => layers.Select(layer => access.RequireAccess(layer.Resource)).FirstOrDefault(static error => error is not null);
+
     private static Task<ResourceAccessSet> ResolveReplicaLayerAccessAsync(
         HttpContext context,
         MetadataV2Service service,
@@ -2580,15 +2594,6 @@ internal static partial class FeatureServerEndpoints
                 includeZ: true,
                 includeM: true)
         };
-    }
-
-    private static readonly string[] SyncDirections = ["download", "upload", "bidirectional"];
-
-    // An absent syncDirection means download; any other value must name a direction exactly, so a typo is refused rather than applied as an upload.
-    internal static string? NormalizeSyncDirection(string? raw)
-    {
-        var requested = string.IsNullOrWhiteSpace(raw) ? "download" : raw.Trim();
-        return SyncDirections.FirstOrDefault(direction => direction.Equals(requested, StringComparison.OrdinalIgnoreCase));
     }
 
     // Z and M are requested because a plain WKB read strips them, and coordinates are reprojected to the advertised spatial reference so a storage-mapped resource is not returned in its storage CRS.

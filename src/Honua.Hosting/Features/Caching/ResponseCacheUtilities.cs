@@ -101,14 +101,14 @@ internal static class ResponseCacheUtilities
         return string.IsNullOrWhiteSpace(advertisedCollectionId) ? string.Empty : advertisedCollectionId;
     }
 
-    internal static string BuildOgcCollectionKey(string collectionId, HttpRequest request)
-        => BuildKey($"{OgcPrefix}{NormalizeKeyPart(collectionId)}:", request);
+    internal static string BuildOgcCollectionKey(string collectionId, HttpRequest request, string baseUrl)
+        => BuildKey($"{OgcPrefix}{NormalizeKeyPart(collectionId)}:", request, baseUrl);
 
     internal static string BuildOgcCollectionPattern(string collectionId)
         => $"{OgcPrefix}{NormalizeKeyPart(collectionId)}:*";
 
-    internal static string BuildODataLayerKey(int layerId, HttpRequest request)
-        => BuildKey($"{ODataPrefix}{layerId}:", request);
+    internal static string BuildODataLayerKey(int layerId, string? publicationId, HttpRequest request)
+        => BuildKey($"{ODataPrefix}{layerId}:{publicationId}:", request);
 
     internal static string BuildODataLayerPattern(int layerId)
         => $"{ODataPrefix}{layerId}:*";
@@ -212,28 +212,24 @@ internal static class ResponseCacheUtilities
         return Results.Bytes(cached.Payload, cached.ContentType);
     }
 
-    private static string BuildKey(string prefix, HttpRequest request)
+    private static string BuildKey(string prefix, HttpRequest request, string? ogcBaseUrl = null)
     {
-        var canonicalQuery = BuildCanonicalQueryString(request.Query);
-        var accept = request.Headers.Accept.ToString();
-        var prefer = request.Headers["Prefer"].ToString();
-        var tenant = TenantScopeHelpers.ResolveRequestTenantId(request.HttpContext) ?? "<none>";
-        // Same fingerprint the output cache varies on. Anonymous metadata
-        // and query bodies that differ by edition must not share an entry.
-        var license = ResolveLicenseKey(request);
-        var testSchema = ResolveTestSchemaKey(request);
-        var keyMaterial = string.Concat(
-            EncodeKeySegment(request.Method),
-            EncodeKeySegment(request.Scheme),
-            EncodeKeySegment(request.Host.Value),
-            EncodeKeySegment(request.PathBase.Value ?? string.Empty),
-            EncodeKeySegment(request.Path.Value ?? string.Empty),
-            EncodeKeySegment(canonicalQuery),
-            EncodeKeySegment(accept),
-            EncodeKeySegment(prefer),
-            EncodeKeySegment(tenant),
-            EncodeKeySegment(license),
-            EncodeKeySegment(testSchema));
+        var tenant = TenantScopeHelpers.ResolveRequestTenantId(request.HttpContext);
+        string?[] fields =
+        [
+            request.Method,
+            request.Scheme,
+            request.Host.Value,
+            request.PathBase.Value ?? string.Empty,
+            request.Path.Value ?? string.Empty,
+            ogcBaseUrl is null ? BuildCanonicalQueryString(request.Query) : request.QueryString.Value,
+            request.Headers.Accept.ToString(),
+            request.Headers["Prefer"].ToString(),
+            ogcBaseUrl is null ? tenant ?? "<none>" : tenant,
+            ResolveLicenseKey(request),
+            ResolveTestSchemaKey(request)
+        ];
+        var keyMaterial = BuildKeyMaterial(ogcBaseUrl, fields);
 
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyMaterial)))
             .ToLowerInvariant();
@@ -241,10 +237,30 @@ internal static class ResponseCacheUtilities
         return string.Concat(prefix, hash);
     }
 
-    private static string EncodeKeySegment(string? value)
+    // Frame all fields because queries, headers and URLs can contain delimiters.
+    // OGC self links include the public base URL and the wire query. Keep their versioned
+    // representation (including nulls) separate from the canonical query cache keys.
+    private static string BuildKeyMaterial(string? ogcBaseUrl, string?[] fields)
     {
-        var text = value ?? string.Empty;
-        return string.Concat(text.Length.ToString(CultureInfo.InvariantCulture), ":", text, "|");
+        var material = new StringBuilder();
+        if (ogcBaseUrl is not null)
+        {
+            material.Append(CultureInfo.InvariantCulture, $"ogc:2|{ogcBaseUrl.Length}:{ogcBaseUrl}");
+        }
+
+        foreach (var field in fields)
+        {
+            if (ogcBaseUrl is null)
+            {
+                material.Append(CultureInfo.InvariantCulture, $"{field?.Length ?? 0}:{field}|");
+            }
+            else
+            {
+                material.Append(CultureInfo.InvariantCulture, $"{field?.Length ?? -1}:{field}");
+            }
+        }
+
+        return material.ToString();
     }
 
     private static string BuildCanonicalQueryString(IQueryCollection query)

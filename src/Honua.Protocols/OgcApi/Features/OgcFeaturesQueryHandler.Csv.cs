@@ -24,6 +24,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         FeatureQuery Query)
     {
         public required string[] FieldNames { get; init; }
+        public required OgcExposedFieldMapping ExposedFields { get; init; }
         public required AxisOrder AxisOrder { get; init; }
         public ImmutableHashSet<string>? ProjectedProperties { get; init; }
         public required string CrsUri { get; init; }
@@ -38,7 +39,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         return new StreamingCsvItemsResult(
             token => StreamCsvFeaturesAsync(store, query, token),
             new CsvResponseOptions(query.FieldNames,
-                query.Resource.FindPrimaryIdField()?.Name, cancellationToken),
+                query.ExposedFields.ExposedIdentifierName(query.Resource), cancellationToken),
             query.CrsUri);
     }
 
@@ -47,19 +48,20 @@ internal sealed partial class OgcFeaturesQueryHandler
         CsvStreamQuery query,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(query.Resource, false);
-        using var definitionFilterScope = LayerDefinitionFilterScope.Push(query.Publication);
-        await foreach (var feature in store.StreamFeaturesAsync(query.LayerId, query.Query, cancellationToken)
+        var projection = new OgcFeatureProjection
+        {
+            Resource = query.Resource,
+            AxisOrder = query.AxisOrder,
+            GeometryServices = _geometryServices,
+            ProjectedProperties = query.ProjectedProperties,
+            ExposedFields = query.ExposedFields,
+            Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(query.Resource, false)
+        };
+        await foreach (var feature in LayerDefinitionFilterScope
+            .PushForStream(query.Publication, () => store.StreamFeaturesAsync(query.LayerId, query.Query, cancellationToken))
             .WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            yield return ToOgcFeature(feature, new OgcFeatureProjection
-            {
-                Resource = query.Resource,
-                AxisOrder = query.AxisOrder,
-                GeometryServices = _geometryServices,
-                ProjectedProperties = query.ProjectedProperties,
-                Schema = schema
-            });
+            yield return ToOgcFeature(feature, projection);
         }
     }
 
@@ -83,7 +85,7 @@ internal sealed partial class OgcFeaturesQueryHandler
             catch (Exception exception) when (!httpContext.Response.HasStarted &&
                 exception is not (OperationCanceledException or OutOfMemoryException))
             {
-                var result = StandardErrorHelpers.CreateQueryFailure(
+                var result = StandardErrorHelpers.CreateLoggedQueryFailure(
                     httpContext, exception, "An error occurred while retrieving items.");
                 await result.ExecuteAsync(httpContext);
             }

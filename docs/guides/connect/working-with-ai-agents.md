@@ -145,13 +145,14 @@ Don't replace the serving container by hand, run `docker compose down --volumes`
 
 ## 7. Operating skills
 
-The package's `skills/` directory contains five optional Agent Skills:
+The package's `skills/` directory contains six optional Agent Skills:
 
 - `skills/honua-exports/SKILL.md`: cloud-native file Exports, approvals and public URL readback.
 - `skills/honua-install/SKILL.md`: install, readiness and secret files.
 - `skills/honua-ops/SKILL.md`: health, failed jobs and layers, keys and access, approvals, upgrades and rollback.
 - `skills/honua-services/SKILL.md`: import, publish, filtered queries and readback.
 - `skills/honua-tuning/SKILL.md`: measured layer publication budgets.
+- `skills/honua-wildfire-burn-impact/SKILL.md`: burn-impact analysis with GPU packs, which are off by default.
 
 Install the relevant skills from this directory before starting your host:
 

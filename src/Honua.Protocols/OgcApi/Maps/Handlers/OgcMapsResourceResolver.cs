@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Shared.Models;
@@ -30,6 +31,13 @@ internal static class OgcMapsResourceResolver
         public MetadataV2ServiceLayerTriple? Source { get; init; }
 
         public ResolvedMapLayer ToMapLayer(int layerId) => new(layerId, Resource.Metadata.Id) { Source = Source };
+    }
+
+    internal sealed record DatasetMapEntry(int LayerId, MetadataV2Object Resource, MetadataV2Service? Service)
+    {
+        public MetadataV2ServiceLayerTriple? Source { get; init; }
+
+        public ResolvedMapLayer ToMapLayer() => new(LayerId, Resource.Metadata.Id) { Source = Source };
     }
 
     internal static async Task<(AuthorizedCollection? Collection, IResult? Error)> ResolveAuthorizedCollectionAsync(
@@ -62,18 +70,36 @@ internal static class OgcMapsResourceResolver
                 return (null, error);
             }
         }
-        return (new(resource, service!)
-        {
-            Source = source ?? ResolveRenderSource(snapshot, (layerId, resource, service), tenantId),
-        }, null);
+        return await WithCallerVisibleFieldsAsync(
+            context,
+            new(resource, service!) { Source = source ?? ResolveRenderSource(snapshot, (layerId, resource, service), tenantId) },
+            cancellationToken).ConfigureAwait(false);
     }
 
-    public static List<(int LayerId, MetadataV2Object Resource, MetadataV2Service? Service)> EnumerateDatasetEntries(
+    private static async Task<(AuthorizedCollection? Collection, IResult? Error)> WithCallerVisibleFieldsAsync(
+        HttpContext? context,
+        AuthorizedCollection collection,
+        CancellationToken cancellationToken)
+    {
+        if (context is null)
+        {
+            return (collection, null);
+        }
+
+        var resource = await CallerVisibleSchema
+            .HideMaskedFieldsUnlessRefusedAsync(context, collection.Resource, cancellationToken).ConfigureAwait(false);
+        return resource is null
+            ? (null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage))
+            : (collection with { Resource = resource }, null);
+    }
+
+    // Layers of one dataset that show different rows are separate entries; layers that show the same rows are one.
+    public static List<DatasetMapEntry> EnumerateDatasetEntries(
         MetadataV2GraphSnapshot snapshot,
         ILogger logger,
         string? tenantId = null)
     {
-        var entries = new List<(int LayerId, MetadataV2Object Resource, MetadataV2Service? Service)>();
+        var entries = new List<DatasetMapEntry>();
         var seenStorageLayerIds = new HashSet<int>();
         foreach (var binding in snapshot.Graph.StorageBindings)
         {
@@ -86,12 +112,19 @@ internal static class OgcMapsResourceResolver
             var (resolvedResource, resolvedService) = ResolveMapsResource(snapshot, (storageLayerId, logger), tenantId);
             if (resolvedResource is not null)
             {
-                entries.Add((storageLayerId, resolvedResource, resolvedService));
+                var views = EnumerateRenderSources(snapshot, (storageLayerId, resolvedResource), tenantId)
+                    .DistinctBy(source => LayerReadSecurityTarget.ViewOf(snapshot, resolvedResource, source.Publication))
+                    .Select(source => new DatasetMapEntry(storageLayerId, resolvedResource, source.Service) { Source = source })
+                    .ToArray();
+                entries.AddRange(views.Length > 0
+                    ? views
+                    : [new DatasetMapEntry(storageLayerId, resolvedResource, resolvedService)]);
             }
             else if (snapshot.Index.ResourcesByStorageLayerId.TryGetValue(storageLayerId, out var indexResource) &&
                      !snapshot.Index.PublicationsByResource[indexResource.Metadata.Id].Any())
             {
-                entries.Add((storageLayerId, indexResource, ResolveOgcApiMapsService(snapshot, indexResource, tenantId)));
+                entries.Add(new DatasetMapEntry(
+                    storageLayerId, indexResource, ResolveOgcApiMapsService(snapshot, indexResource, tenantId)));
             }
         }
 
@@ -273,11 +306,18 @@ internal static class OgcMapsResourceResolver
         MetadataV2GraphSnapshot snapshot,
         (int StorageLayerId, MetadataV2Object Resource, MetadataV2Service? Service) layer,
         string? tenantId)
-        => EnumerateOgcApiMapsPublications(snapshot, layer.Resource, tenantId)
-            .Where(source => string.Equals(source.Service.Metadata.Id, layer.Service?.Metadata.Id, StringComparison.Ordinal)
-                && snapshot.ResolveStorageLayerId(source.Publication, layer.Resource) == layer.StorageLayerId)
-            .Select(source => (MetadataV2ServiceLayerTriple?)(source with { StorageLayerId = layer.StorageLayerId, Snapshot = snapshot }))
+        => EnumerateRenderSources(snapshot, (layer.StorageLayerId, layer.Resource), tenantId)
+            .Where(source => string.Equals(source.Service.Metadata.Id, layer.Service?.Metadata.Id, StringComparison.Ordinal))
+            .Select(static source => (MetadataV2ServiceLayerTriple?)source)
             .FirstOrDefault();
+
+    private static IEnumerable<MetadataV2ServiceLayerTriple> EnumerateRenderSources(
+        MetadataV2GraphSnapshot snapshot,
+        (int StorageLayerId, MetadataV2Object Resource) layer,
+        string? tenantId)
+        => EnumerateOgcApiMapsPublications(snapshot, layer.Resource, tenantId)
+            .Where(source => snapshot.ResolveStorageLayerId(source.Publication, layer.Resource) == layer.StorageLayerId)
+            .Select(source => source with { StorageLayerId = layer.StorageLayerId, Snapshot = snapshot });
 
     private static IEnumerable<MetadataV2ServiceLayerTriple> EnumerateOgcApiMapsPublications(
         MetadataV2GraphSnapshot snapshot,

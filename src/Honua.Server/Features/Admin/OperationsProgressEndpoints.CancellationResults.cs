@@ -25,6 +25,7 @@ using Honua.ControlPlane;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure;
+using Honua.Migration;
 using Microsoft.AspNetCore.Mvc;
 
 using Honua.Server.Features.Admin.TileOperations;
@@ -79,6 +80,8 @@ internal static partial class OperationsProgressEndpoints
         {
             var progressStore = httpContext.RequestServices.GetRequiredService<IUniversalProgressStore>();
             await MarkUnclaimedProgressCancelledAsync(progressStore, cancelledImport, cancellationToken).ConfigureAwait(false);
+            await httpContext.RequestServices.GetRequiredService<ImportRunTerminalCallback>()
+                .OnTerminalAsync(cancelledImport, CancellationToken.None).ConfigureAwait(false);
         }
     }
 

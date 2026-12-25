@@ -318,7 +318,7 @@ internal static partial class StyleDocumentWithheldFields
             element.Remove();
         }
 
-        var body = OutputXmlWriter.Serialize(document);
+        var body = OutputXmlWriter.SerializeDocument(document);
         return document.Declaration is { } declaration ? declaration + body : body;
     }
 

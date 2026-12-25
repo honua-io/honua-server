@@ -3,7 +3,6 @@
 
 using System.Collections.Generic;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Threading;
 using Honua.Core.Features.Geoprocessing.Domain;
@@ -147,8 +146,7 @@ internal static class GeoJsonPageReader
         }
 
         var password = credentials.Password.RevealFor(request.RequestUri);
-        var encoded = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{credentials.Username}:{password}"));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", encoded);
+        request.Headers.Authorization = BasicAuthenticationHeader.Create(credentials.Username, password);
     }
 }
 

@@ -201,6 +201,10 @@ Current gaps, stated as fact. Protocol-level GeoServices REST parity detail live
   Datastream and its Thing/Sensor/ObservedProperty, and between an Observation
   and its Datastream. Related Datastream collections apply query options within
   the relationship, including counts and continuation links.
+- **SensorThings `geo.intersects` reads a polygon as map clients draw it**, with straight
+  edges in longitude and latitude. The OData endpoint follows great circles instead. To
+  cross the 180th meridian, continue the longitudes beyond it, such as 170 to 190 or
+  -190 to -170. A ring from 170 to -170 covers the long way round, through longitude 0.
 - **SensorThings query options are honoured or refused, never ignored.** `$filter`,
   `$orderby`, `$select`, `$top`, `$skip` and `$count` work on every entity set, and
   `$expand` works on Datastreams for `Thing`, `Sensor`, `ObservedProperty` and
@@ -215,6 +219,22 @@ Current gaps, stated as fact. Protocol-level GeoServices REST parity detail live
   a literal of the wrong type for its property, returns HTTP 400. Collection-only
   options (`$filter`, `$orderby`, `$top`, `$skip`, `$count`) on single-entity routes,
   including singleton navigation, return HTTP 400 because they cannot apply.
+- **A SensorThings answer with `$expand` holds at most 2,000 related entities.** A page
+  that would need more ends earlier, with an `@iot.nextLink` to the next entities. When
+  the first entity of the page alone needs more, its nested collections are cut and each
+  one carries its own `<navigation>@iot.nextLink`. A single related entity, such as the
+  `Thing` of a Datastream, is never left out.
+- **SensorThings links an inline entity by its `@iot.id` when that entity exists**, also
+  when the request repeats its other properties, which stay as stored. A stored Datastream
+  that is sent inline with a new Thing moves to that Thing and leaves its earlier one. A
+  new Location for an existing Thing becomes its current Location and adds a
+  HistoricalLocation, also when it has another `encodingType` than the earlier Location.
+  To keep two representations of one place, name both ids in the `Locations` of a `PATCH`
+  of the Thing. A `PATCH` ignores the control information of an entity that was read
+  before.
+- **SensorThings time filters compare whole intervals.** For `phenomenonTime` and
+  `resultTime` of Datastreams and `validTime` of Observations, `lt` and `gt` mean that
+  the interval ends before or starts after the given time.
 - **OGC API Processes negotiates sync and async execution.** Omission runs a process
   synchronously when it advertises `sync-execute`; `Prefer: respond-async` requests a
   durable job. Document-mode JSON is the default, while synchronous single-output

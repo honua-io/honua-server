@@ -57,6 +57,40 @@ public sealed class GeoServicesRestPaginationTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task QueryAsync_NoCallerOrder_OrdersEveryPageByTheObjectId()
+    {
+        var client = new PagingGeoServicesRestFeatureClient(upstreamMaxRecordCount: 2, totalFeatures: 5);
+
+        await CreateReader(client).QueryAsync(LayerId, new FeatureQuery());
+
+        Assert.Equal(3, client.QueryRequests.Count);
+        Assert.All(client.QueryRequests, url => Assert.Contains("&orderByFields=objectid%20ASC&", url, StringComparison.Ordinal));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task QueryAsync_CallerOrder_IsForwardedUnchanged()
+    {
+        var client = new PagingGeoServicesRestFeatureClient(upstreamMaxRecordCount: 2, totalFeatures: 1);
+
+        await CreateReader(client).QueryAsync(LayerId, new FeatureQuery { OrderBy = [new OrderByClause("name", ascending: false)] });
+
+        Assert.Contains("&orderByFields=name%20DESC&", Assert.Single(client.QueryRequests), StringComparison.Ordinal);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task QueryAsync_DistinctRows_AreNotOrderedByTheObjectId()
+    {
+        var client = new PagingGeoServicesRestFeatureClient(upstreamMaxRecordCount: 2, totalFeatures: 1);
+
+        await CreateReader(client).QueryAsync(LayerId, new FeatureQuery { Distinct = true, OutFields = ["name"] });
+
+        Assert.DoesNotContain("orderByFields", Assert.Single(client.QueryRequests), StringComparison.Ordinal);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task QueryAsync_WithCallerLimit_HonorsLimitAndDoesNotOverFetch()
     {
         // Caller asked for 3 records; upstream pages at 2. The provider must fetch

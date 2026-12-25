@@ -3,6 +3,7 @@
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
+[RequiresPublishedLayerScope]
 public interface IDistinctFeatureReader
 {
 }

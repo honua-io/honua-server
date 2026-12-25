@@ -111,6 +111,7 @@ internal sealed partial class PbfQueryFormatter
             Srid = srid,
             RequestedOutputSrid = options.RequestedOutputSrid,
             ReturnGeometry = options.ReturnGeometry,
+            ReturnCentroid = QueryFormatter.ShouldReturnCentroid(resource, options.ReturnCentroid),
             ReturnZ = options.ReturnZ,
             ReturnM = options.ReturnM,
             GeometryLimits = limits,
@@ -128,9 +129,12 @@ internal sealed partial class PbfQueryFormatter
             runtimeFields: null);
         var fieldSpecs = BuildFieldSpecs(queryFields, options.ObjectIdFieldName);
 
-        double scale = ComputeScale(options.Srid, options.QuantizationTransform);
         return new FeatureEncoding(queryFields, fieldSpecs, options.ObjectIdFieldName, options.ReturnGeometry,
-            ReturnZ: false, ReturnM: false, options.GeometryLimits, scale, options.QuantizationTransform, options.Srid);
+            ReturnZ: false, ReturnM: false, options.GeometryLimits,
+            options.QuantizationTransform ?? DefaultTransform(options.Srid), options.Srid)
+        {
+            ReturnCentroid = options.ReturnCentroid
+        };
     }
 
     private static byte[] BuildStreamingHeaderBytes(StreamingHeaderInput input)
@@ -156,7 +160,7 @@ internal sealed partial class PbfQueryFormatter
             writer.WriteBool(9, input.HasMoreResults);
             writer.WriteBool(10, encoding.ReturnZ);
             writer.WriteBool(11, encoding.ReturnM);
-            if (hasGeometry && encoding.ReturnGeometry)
+            if (hasGeometry && (encoding.ReturnGeometry || encoding.ReturnCentroid))
                 WriteTransform(ref writer, encoding);
 
             foreach (var field in encoding.Fields)
@@ -266,9 +270,16 @@ internal sealed partial class PbfQueryFormatter
         var writer = new ProtobufWriter(256);
         try
         {
-            WriteFeature(ref writer, feature, encoding.FieldSpecs,
-                encoding.ReturnGeometry, encoding.ReturnZ, encoding.ReturnM, encoding.Limits,
-                encoding.Scale, encoding.Transform, encoding.Srid);
+            WriteFeature(ref writer, feature, encoding);
+            if (encoding.ReturnCentroid && QuantizeCentroid(feature, encoding) is { } point)
+            {
+                var centroid = new ProtobufWriter(32);
+                centroid.WritePackedUInt32(2, [1u]);
+                centroid.WritePackedSInt64(3, [point.X, point.Y]);
+                writer.WriteMessage(4, ref centroid);
+                centroid.Dispose();
+            }
+
             return writer.DetachBuffer();
         }
         finally
@@ -276,6 +287,12 @@ internal sealed partial class PbfQueryFormatter
             writer.Dispose();
         }
     }
+
+    private static (long X, long Y)? QuantizeCentroid(Feature feature, FeatureEncoding encoding)
+        => GeoServicesGeometryConverter.ConvertWkbToGeoServicesCentroid(feature.Geometry, srid: null, encoding.Limits)
+            is { X: { } x, Y: { } y }
+                ? (encoding.Transform.QuantizeX(x), encoding.Transform.QuantizeY(y))
+                : null;
 
     private static int VarintLength(int value)
     {
@@ -295,6 +312,7 @@ internal sealed partial class PbfQueryFormatter
         public int Srid { get; init; }
         public int? RequestedOutputSrid { get; init; }
         public bool ReturnGeometry { get; init; }
+        public bool ReturnCentroid { get; init; }
         public bool ReturnZ { get; init; }
         public bool ReturnM { get; init; }
         public required GeometryLimits GeometryLimits { get; init; }
@@ -304,7 +322,10 @@ internal sealed partial class PbfQueryFormatter
 
     private sealed record FeatureEncoding(GeoServicesFieldInfo[] Fields, PbfFieldSpec[] FieldSpecs,
         string ObjectId, bool ReturnGeometry, bool ReturnZ, bool ReturnM, GeometryLimits Limits,
-        double Scale, QuantizationTransform? Transform, int Srid = 0);
+        QuantizationTransform Transform, int Srid)
+    {
+        public bool ReturnCentroid { get; init; }
+    }
 
     private readonly record struct SpooledPbfPayload(byte[] Header, PbfFeatureSpool Spool, int FeatureResultLength);
 

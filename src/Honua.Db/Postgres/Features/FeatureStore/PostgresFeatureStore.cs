@@ -105,7 +105,10 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
 
     public FeatureProviderCapabilities Capabilities => FeatureProviderCapabilities.ReadWritePostgis;
 
+    internal IRuntimeTunableAdmissionGate? AdmissionGate { get; init; }
     internal bool ForceCustomPlanForPointViewports { get; init; }
+
+    internal bool ReuseTableTotals { get; init; } = true;
     internal ILayerSourceChangeLog? SourceChangeLog { get; init; }
 
     public IFeatureReader Reader => this;
@@ -139,7 +142,9 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             secretReferenceResolver: _secretReferenceResolver,
             resolvedConnectionStringValidator: _resolvedConnectionStringValidator)
         {
+            AdmissionGate = this.AdmissionGate,
             ForceCustomPlanForPointViewports = this.ForceCustomPlanForPointViewports,
+            ReuseTableTotals = this.ReuseTableTotals,
             NamedLayer = binding.NamedLayer,
             SourceChanges = SourceChangeLog is null ? null : new(SourceChangeLog, binding.StorageLayerId),
         };
@@ -566,6 +571,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             : QueryResult<Feature>.Create(features.Length, features, false);
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<long> CountTopFeaturesAsync(
         int layerId,
         FeatureQuery query,

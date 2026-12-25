@@ -14,6 +14,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
@@ -262,7 +263,6 @@ internal static partial class MapServerEndpoints
             // order (NorthEast) silently transposes extents where |lon|<=90.
             if (!TryParseBbox(
                     normalizedMapExtent,
-                    AxisOrder.EastNorth,
                     mapExtentCrsDefinition.IsGeographic,
                     out var mapExtent))
             {
@@ -1285,7 +1285,7 @@ internal static partial class MapServerEndpoints
             return wkb;
         }
 
-        return new WKBWriter().Write(geometry.Buffer(tolerance));
+        return new GeometryWkbWriter().Write(geometry.Buffer(tolerance));
     }
 
     private static byte[] CreatePointBufferWkb(double x, double y, double tolerance)

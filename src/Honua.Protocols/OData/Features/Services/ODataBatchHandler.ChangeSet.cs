@@ -10,6 +10,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Collaboration;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 using Honua.ServiceDefaults;
@@ -437,7 +438,9 @@ internal sealed partial class ODataBatchHandler
             {
                 Log.BatchRequestParseFailed(_logger, request.Id, ex);
                 rollback = true;
-                responses.Add(CreateErrorResponse(request.Id, 400, "InvalidRequest", "Failed to parse request."));
+                responses.Add(ExceptionMapper.IsLayerSourceRefusal(ex)
+                    ? CreateLayerSourceRefusalResponse(request.Id, ex)
+                    : CreateErrorResponse(request.Id, 400, "InvalidRequest", "Failed to parse request."));
             }
         }
 
@@ -661,7 +664,7 @@ internal sealed partial class ODataBatchHandler
                     for (var i = 0; i < result.CreateResults.Length && i < layerCreates.Count; i++)
                     {
                         var createResult = result.CreateResults[i];
-                        var (requestId, submittedFeature, _) = layerCreates[i];
+                        var (requestId, _, _) = layerCreates[i];
 
                         if (createResult.IsSuccess && createResult.ObjectId.HasValue)
                         {
@@ -670,7 +673,6 @@ internal sealed partial class ODataBatchHandler
                                 {
                                     RequestId = requestId,
                                     ObjectId = createResult.ObjectId.Value,
-                                    SubmittedFeature = submittedFeature,
                                     Layer = layer,
                                     AxisOrder = axisOrder,
                                     BaseUrl = baseUrl

@@ -151,14 +151,24 @@ internal sealed partial class ODataBatchHandler
             Log.BatchSingleRequestFailed(_logger, request.Id, ex);
             if (ExceptionMapper.IsLayerSourceRefusal(ex))
             {
-                var mapped = ExceptionMapper.Map(ex);
-                var code = mapped.StatusCode == StatusCodes.Status503ServiceUnavailable ? "ServiceUnavailable" : "BadGateway";
-                return CreateErrorResponse(request.Id, mapped.StatusCode, code, mapped.Detail);
+                return CreateLayerSourceRefusalResponse(request.Id, ex);
             }
 
             // Use safe error message to avoid leaking internal details
             return CreateErrorResponse(request.Id, 500, "InternalError", "An error occurred while processing the request.");
         }
+    }
+
+    private static ODataBatchResponseItem CreateLayerSourceRefusalResponse(string requestId, Exception refusal)
+    {
+        var mapped = ExceptionMapper.Map(refusal);
+        var code = mapped.StatusCode switch
+        {
+            StatusCodes.Status400BadRequest => "InvalidRequest",
+            StatusCodes.Status503ServiceUnavailable => "ServiceUnavailable",
+            _ => "BadGateway",
+        };
+        return CreateErrorResponse(requestId, mapped.StatusCode, code, mapped.Detail);
     }
 
     private static bool IsHandledBatchException(Exception ex, CancellationToken cancellationToken)
@@ -171,12 +181,14 @@ internal sealed partial class ODataBatchHandler
     private static string NormalizeBatchTargetUrl(string url)
     {
         var trimmed = url.Trim();
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
         {
-            return absoluteUri.PathAndQuery.TrimStart('/');
+            return trimmed.TrimStart('/');
         }
 
-        return trimmed.TrimStart('/');
+        var path = absoluteUri.PathAndQuery;
+        var servicePathStart = path.IndexOf("/odata/", StringComparison.OrdinalIgnoreCase);
+        return path[Math.Max(servicePathStart, 0)..].TrimStart('/');
     }
 
     private static bool TryNormalizeClientBatchTargetUrl(

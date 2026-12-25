@@ -108,4 +108,35 @@ public sealed class ODataApplyPipelineTests
         var row = Assert.IsType<Dictionary<string, object?>>(Assert.Single(result.Value));
         Assert.Null(row["Total"]);
     }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_NonCanonicalFieldCasing_GroupsAndAggregates()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("region", "west").Add("revenue", "1.00")),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("region", "west").Add("revenue", "2.5")));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(2, items));
+        var queryService = new ODataQueryService(
+            new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>()),
+            Substitute.For<IQueryParameterAdapter<ODataQueryParameters>>(),
+            Substitute.For<IQueryProcessor>());
+        var handler = new ODataAggregationHandler(reader, streamingFeatureStore: null, queryService);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "region", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "revenue", Type = MetadataV2FieldType.Decimal },
+            ]
+        };
+
+        var result = await handler.ProcessAggregationAsync(
+            1, resource, "groupby((REGION), aggregate(REVENUE with sum as total))", null, "https://example.test", 1, CancellationToken.None);
+
+        var row = Assert.IsType<Dictionary<string, object?>>(Assert.Single(result.Value));
+        Assert.Equal("west", row["REGION"]);
+        Assert.Equal(3.5m, Convert.ToDecimal(row["total"], System.Globalization.CultureInfo.InvariantCulture));
+    }
 }

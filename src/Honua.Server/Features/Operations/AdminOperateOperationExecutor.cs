@@ -336,7 +336,7 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
                     Status = OperationHandleStatus.Failed,
                     CreatedAt = now,
                     UpdatedAt = now,
-                    Reason = $"Admin API returned HTTP {(int)response.StatusCode} ({response.StatusCode}).",
+                    Reason = AdminApiFailureReason.Describe(context, $"Admin API returned HTTP {(int)response.StatusCode} ({response.StatusCode})", payload),
                     Result = result with
                     {
                         Details = failureDetails,

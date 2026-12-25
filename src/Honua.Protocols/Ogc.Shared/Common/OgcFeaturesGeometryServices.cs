@@ -26,10 +26,13 @@ internal sealed partial class OgcFeaturesGeometryServices
     private readonly ICoordinateTransformService _coordinateTransformService;
     private readonly GeometryLimits _geometryLimits;
 
-    // Registered scoped (per-request) and invoked sequentially within a request, so a single
-    // reused GeoJsonWriter and WKBReader are safe and avoids allocating one per feature conversion (PA-101).
+    // Requests convert features sequentially. Reuse the writer and create each reader
+    // only when its encoding first occurs in this request (PA-101).
     private readonly GeoJsonWriter _geoJsonWriter = GeoJsonWriters.Create(RingOrientationOption.DoNotModify);
-    private readonly WKBReader _wkbReader = new();
+    private WKBReader? _wkbReader;
+    private WKBReader DefaultReader => _wkbReader ??= new WKBReader();
+    private WKBReader? _packedLineReader;
+    private WKBReader PackedLineReader => _packedLineReader ??= new WKBReader(PackedLineServices);
 
     public OgcFeaturesGeometryServices(
         IGeometryService geometryService,
@@ -68,14 +71,9 @@ internal sealed partial class OgcFeaturesGeometryServices
             return false;
         }
 
-        var x = point.X;
-        var y = point.Y;
-        if (_geometryLimits.MaxCoordinatePrecision >= 0)
-        {
-            var precision = Math.Clamp(_geometryLimits.MaxCoordinatePrecision, 0, 15);
-            x = Math.Round(x, precision, MidpointRounding.AwayFromZero);
-            y = Math.Round(y, precision, MidpointRounding.AwayFromZero);
-        }
+        var precision = GeometryOutputProcessor.GetPrecision(_geometryLimits);
+        var x = GeometryOutputProcessor.RoundOrdinate(point.X, precision);
+        var y = GeometryOutputProcessor.RoundOrdinate(point.Y, precision);
 
         var first = axisOrder == AxisOrder.NorthEast ? y : x;
         var second = axisOrder == AxisOrder.NorthEast ? x : y;
@@ -89,28 +87,30 @@ internal sealed partial class OgcFeaturesGeometryServices
         return true;
     }
 
+    private static OgcGeometryType? ReadWkbType(ReadOnlySpan<byte> wkb)
+    {
+        if (wkb.Length < 5)
+        {
+            return null;
+        }
+
+        // Keep dimension and SRID flags intact so only plain 2D types match.
+        return wkb[0] switch
+        {
+            0 => (OgcGeometryType)BinaryPrimitives.ReadInt32BigEndian(wkb[1..]),
+            1 => (OgcGeometryType)BinaryPrimitives.ReadInt32LittleEndian(wkb[1..]),
+            _ => null
+        };
+    }
+
     private static WkbPoint2D? Read2DWkbPoint(ReadOnlySpan<byte> wkb)
     {
-        if (wkb.Length != 21)
+        if (wkb.Length != 21 || ReadWkbType(wkb) != OgcGeometryType.Point)
         {
             return null;
         }
 
-        var byteOrder = wkb[0];
-        if (byteOrder is not (0 or 1))
-        {
-            return null;
-        }
-
-        var isLittleEndian = byteOrder == 1;
-        var typeCode = isLittleEndian
-            ? BinaryPrimitives.ReadUInt32LittleEndian(wkb.Slice(1, 4))
-            : BinaryPrimitives.ReadUInt32BigEndian(wkb.Slice(1, 4));
-        if (typeCode != 1u)
-        {
-            return null;
-        }
-
+        var isLittleEndian = wkb[0] == 1;
         var x = isLittleEndian
             ? BinaryPrimitives.ReadDoubleLittleEndian(wkb.Slice(5, 8))
             : BinaryPrimitives.ReadDoubleBigEndian(wkb.Slice(5, 8));
@@ -127,7 +127,7 @@ internal sealed partial class OgcFeaturesGeometryServices
             return null;
         }
 
-        var geometry = _wkbReader.Read(wkb);
+        var geometry = DefaultReader.Read(wkb);
         if (geometry == null)
         {
             return null;
@@ -363,10 +363,15 @@ internal sealed partial class OgcFeaturesGeometryServices
     }
 
     private SimpleGeoJsonGeometry ConvertGeometryToSimpleGeometry(Geometry geometry, AxisOrder axisOrder)
+        => Materialize(NormalizeGeometry(ApplyLimits(geometry), axisOrder));
+
+    private Geometry ApplyLimits(Geometry geometry)
+        => GeometryOutputProcessor.ApplyLimitsInPlace(geometry, _geometryLimits) ?? geometry;
+
+    private static Geometry NormalizeGeometry(Geometry geometry, AxisOrder axisOrder)
     {
         // Apply simplification/precision limits and right-hand-rule ring normalization in
         // canonical (East, North) space before swapping axes for NorthEast output.
-        geometry = GeometryOutputProcessor.ApplyLimitsInPlace(geometry, _geometryLimits) ?? geometry;
         geometry = RingWindingNormalizer.NormalizeToRightHandRule(geometry);
 
         if (axisOrder == AxisOrder.NorthEast)
@@ -375,6 +380,11 @@ internal sealed partial class OgcFeaturesGeometryServices
             geometry.GeometryChanged();
         }
 
+        return geometry;
+    }
+
+    private SimpleGeoJsonGeometry Materialize(Geometry geometry)
+    {
         var geoJson = _geoJsonWriter.Write(geometry);
 
         using var document = JsonDocument.Parse(geoJson);
@@ -539,7 +549,7 @@ internal sealed partial class OgcFeaturesGeometryServices
         }
 
         var (hasZ, hasM) = GetHasZandM(geometry);
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: srid > 0, emitZ: hasZ, emitM: hasM);
+        var writer = new GeometryWkbWriter { EmbedsSrid = srid > 0, WritesZ = hasZ, WritesM = hasM };
         var wkb = writer.Write(geometry);
         return WkbCreationResult.Success(wkb);
     }

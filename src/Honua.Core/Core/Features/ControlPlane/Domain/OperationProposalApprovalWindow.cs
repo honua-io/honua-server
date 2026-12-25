@@ -7,11 +7,15 @@ namespace Honua.Core.Features.ControlPlane.Domain;
 
 public static class OperationProposalApprovalWindow
 {
+    public static readonly TimeSpan Longest = TimeSpan.FromHours(72);
+
+    private static readonly TimeSpan Standard = TimeSpan.FromHours(24);
+
     public static DateTimeOffset GetDeadline(OperationProposal proposal)
-        => proposal.ApprovalExpiresAt ?? proposal.CreatedAt.AddHours(
-            (proposal.AutonomyMetadata?.Severity is { } severity
+        => proposal.ApprovalExpiresAt ?? proposal.CreatedAt +
+            ((proposal.AutonomyMetadata?.Severity is { } severity
                 ? severity == OpsFindingSeverity.Critical
-                : proposal.Plan.RiskLevel == ProposalRiskLevel.High) ? 72 : 24);
+                : proposal.Plan.RiskLevel == ProposalRiskLevel.High) ? Longest : Standard);
 
     public static bool IsElapsed(OperationProposal proposal, DateTimeOffset now)
         => now >= GetDeadline(proposal);

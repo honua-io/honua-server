@@ -74,12 +74,13 @@ internal static partial class OgcWfsImportEndpoints
 
         pageSize = OgcWfsImportRequest.ClampPageSize(pageSize);
 
-        var timeoutSeconds = request.RequestTimeoutSeconds ?? 120;
-        if (timeoutSeconds <= 0)
+        if (MigrationTimeoutValidation.Validate(request.RequestTimeoutSeconds, "requestTimeoutSeconds") is { } timeoutError)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "requestTimeoutSeconds must be greater than zero.", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
             return;
         }
+
+        var timeoutSeconds = request.RequestTimeoutSeconds ?? 120;
 
         if (!ImportValidationHelpers.IsPermittedTargetSchema(request.TargetSchema, context.RequestServices))
         {
@@ -184,9 +185,15 @@ internal static partial class OgcWfsImportEndpoints
 
     private static int? TryFailureStatusCode(OgcWfsImportResult result)
     {
-        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies or WfsTargetTableTakenException.Code)
+        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies
+            or WfsTargetTableTakenException.Code or WfsPublishedContractException.Code)
         {
             return StatusCodes.Status409Conflict;
+        }
+
+        if (result.ErrorCode == ImportFailureCodes.PublishedLayerNotRefreshed)
+        {
+            return StatusCodes.Status500InternalServerError;
         }
 
         if (result.PartiallySucceeded)

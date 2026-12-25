@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Filtering;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -17,9 +18,9 @@ internal static class StacFilterHelpers
     private static readonly GeometryFactory Wgs84Factory = new(new PrecisionModel(), 4326);
 
     [ThreadStatic]
-    private static WKBWriter? _wkbWriter;
+    private static GeometryWkbWriter? _wkbWriter;
 
-    private static WKBWriter GetWkbWriter() => _wkbWriter ??= new WKBWriter();
+    private static GeometryWkbWriter GetWkbWriter() => _wkbWriter ??= new GeometryWkbWriter();
 
     public static SpatialFilter? ParseBbox(string bbox)
     {

@@ -24,6 +24,8 @@ Honua exposes layers and features as an OData v4 service at `/odata`, so BI tool
 | DELETE | `/odata/Features(LayerId={layerId},ObjectId={objectId})` | Delete feature. |
 | POST | `/odata/$batch` | Batch (JSON and multipart/mixed; atomicity groups supported). |
 
+A batch part may name its resource relative to the service root, by absolute path, or by an absolute address on this service.
+
 Connection-bound publications use their configured provider for reads, including $search, $apply, and entity-by-key lookups. OData writes to connection-bound or secondary providers return HTTP 501 ProviderWriteNotSupported, including batch changesets, until binding-aware writes are supported. Managed layers retain CRUD support.
 
 `{layerId}` is the `Id` that `/odata/Layers` lists for the layer: its storage layer id, which is unique across services. A GeoServices layer index is also accepted when exactly one layer you can read has it; when several services share that index the request returns `409 Conflict` with `AmbiguousIdentifier`, so use the listed `Id`.
@@ -38,7 +40,7 @@ On managed PostgreSQL layers, concurrent PATCH requests may return `409 Conflict
 | --- | --- | --- |
 | `$filter` | Partial | Operators and functions limited to the implemented subset below. |
 | `$select` | Implemented | Field projection; `*` returns all fields. |
-| `$orderby` | Partial | Simple field names with `asc`/`desc`; no expressions. |
+| `$orderby` | Partial | Simple field names with `asc`/`desc`; no expressions. At most 100 terms on `Layers` and on `$apply` results. |
 | `$top` / `$skip` | Implemented | Normalized by server limits; `$top` is capped to the server page size (`OData:MaxPageSize`, see below). |
 | `$skiptoken` | Implemented | Opaque cursor paging; mutually exclusive with `$skip`. |
 | `$count` | Implemented | `@odata.count` in payload; `/$count` routes return text. |
@@ -103,7 +105,8 @@ from forcing a pathological database plan on a very large `LIMIT`.
   page uses the server page size until the collection is exhausted.
 
 Feature collections in the default `ObjectId` order continue with a keyset `$skiptoken`
-that resumes after the last `ObjectId` returned. Every such link can be followed to the
+that resumes after the last row returned. `ObjectId` here is the key of the stored row, also when
+the table has a column of that name. Every such link can be followed to the
 end of the layer, however large, and editing earlier rows during a refresh does not shift
 later pages. `@odata.count` is reported on the first page. A request with an explicit
 `$orderby` continues with `$skip` and is bounded by `Limits:Query:MaxOffset`

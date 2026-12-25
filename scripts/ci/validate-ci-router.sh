@@ -1747,6 +1747,7 @@ echo "Checking flake-hunt report contract..."
 # report at all. Untested, it silently emits an empty green report.
 run_fixture scripts/ci/summarize-flaky-detection.test.py "${PYTHON_BIN}" scripts/ci/summarize-flaky-detection.test.py
 run_fixture scripts/ci/test-workflow-input-hardening.py "${PYTHON_BIN}" scripts/ci/test-workflow-input-hardening.py
+run_fixture scripts/ci/test-workflow-token-permissions.py "${PYTHON_BIN}" scripts/ci/test-workflow-token-permissions.py
 
 echo "Checking shard headroom audit and its drain guard..."
 # #3204: the audit decides whether a shard still has room, and its

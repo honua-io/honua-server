@@ -15,7 +15,10 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointBatchReader
 {
     private readonly record struct RasterRows(
-        int Capacity, FeatureSelectProjection Projection, Action<long, NpgsqlDataReader> Add);
+        int Capacity, FeatureSelectProjection Projection, Func<NpgsqlDataReader, bool> Add)
+    {
+        public RasterPointReadState? Points { get; init; }
+    }
 
     public async IAsyncEnumerable<ImmutableArray<Feature>> StreamRasterGeometryBatchesAsync(
         FeatureQuery query,
@@ -25,8 +28,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         using var features = new PooledFeatureBuffer();
         var omittedGeometryCount = 0L;
         var batch = new RasterRows(batchSize, FeatureSelectProjection.RasterGeometry,
-            (id, reader) =>
+            reader =>
             {
+                var id = ReadKey(reader);
                 var geometry = ReadGeometryBytes(reader, 1);
                 if (geometry.Omitted)
                 {
@@ -34,6 +38,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
                 }
 
                 features.Add(Feature.Create(id, geometry.Bytes));
+                return true;
             });
         try
         {
@@ -59,7 +64,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         // distinguishes larger geometries without allocating a buffer for each row.
         var buffer = new byte[1 + 4 + 4 + (4 * sizeof(double)) + 1];
         var state = new RasterPointReadState(batch, buffer, query.OutputSrid ?? _advertisedSrid);
-        var rows = new RasterRows(batch.Capacity, FeatureSelectProjection.RasterPoints, (_, reader) => ReadRasterPoint(reader, state));
+        var rows = new RasterRows(batch.Capacity, FeatureSelectProjection.RasterPoints, reader => ReadRasterPoint(reader, state))
+        {
+            Points = state
+        };
         try
         {
             await foreach (var count in StreamRasterRowsAsync(query, rows, cancellationToken).ConfigureAwait(false))
@@ -82,10 +90,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         public bool ProjectToWebMercator { get; } = outputSrid == 3857;
 
         public long OmittedGeometryCount { get; set; }
+
+        public RasterPointWindow? Window { get; set; }
     }
 
-    private static void ReadRasterPoint(NpgsqlDataReader reader, RasterPointReadState state)
+    private bool ReadRasterPoint(NpgsqlDataReader reader, RasterPointReadState state)
     {
+        ValidateRasterPointKey(reader);
         if (!reader.IsDBNull(1))
         {
             var length = (int)reader.GetBytes(1, 0, state.Buffer, 0, state.Buffer.Length);
@@ -100,43 +111,75 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         }
         else if (!reader.IsDBNull(2))
         {
-            var point = reader.GetFieldValue<NpgsqlPoint>(2);
+            var source = reader.GetFieldValue<NpgsqlPoint>(2);
+            // Classify in the viewport CRS before projecting either callback's coordinates.
+            var (point, exterior) = state.Window?.ResolvePoint(source) ?? (source, null);
+            var addPoint = exterior ?? state.Batch.AddPoint;
             if (state.ProjectToWebMercator)
             {
-                AddWebMercatorPoint(point, state.Batch);
+                AddWebMercatorPoint(point, addPoint);
             }
             else
             {
-                state.Batch.AddPoint(point.X, point.Y);
+                addPoint(point.X, point.Y);
             }
+
+            return exterior is null;
         }
+
+        return true;
     }
 
-    private static void AddWebMercatorPoint(NpgsqlPoint point, RasterPointBatch batch)
+    private static void AddWebMercatorPoint(NpgsqlPoint point, Action<double, double> addPoint)
     {
         // SQL supplies only ordinary WGS84 points within Mercator's latitude limits.
         // Use the spherical PROJ formula so zero latitude stays exactly on the equator.
         const double RadiansPerDegree = Math.PI / 180;
         var x = point.X * RadiansPerDegree * SpatialConstants.EarthRadius;
         var y = Math.Asinh(Math.Tan(point.Y * RadiansPerDegree)) * SpatialConstants.EarthRadius;
-        batch.AddPoint(x, y);
+        addPoint(x, y);
     }
 
-    private void AppendRasterSelect(SqlBuilder sql, FeatureQuery query, (FeatureSelectProjection Projection, bool ProbeLimit) selection)
+    private SqlBuilder BuildRasterSelect(FeatureQuery query, FeatureReadOpenOptions options, SmallintComparison? comparison)
     {
-        var (projection, probeLimit) = selection;
+        var projection = options.Projection;
+        var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
+        var sql = CreateFeatureSelectBuilder((projection, probeLimit), comparison);
         var geometrySelect = BuildGeometrySelect(query, projection);
-        if (projection == FeatureSelectProjection.RasterPoints && CanStreamNativeRasterPoints(query))
+        if (projection == FeatureSelectProjection.RasterPoints && CanStreamRasterPoints(query))
         {
-            AppendRasterPointStream(sql, query, geometrySelect);
-            return;
+            if (CanReadNativeRasterPoints(query))
+            {
+                AppendRasterPointStream(sql, query, (geometrySelect, options.Window));
+                return sql;
+            }
+
+            if (CanReadMercatorGridPoints(query))
+            {
+                AppendMercatorPointStream(sql, query, geometrySelect);
+                return sql;
+            }
         }
 
-        var columns = projection == FeatureSelectProjection.RasterPoints
-            ? BuildRasterPointColumns(query, geometrySelect)
-            : $"{geometrySelect} AS geometry";
-        sql.Append(CultureInfo.InvariantCulture, $"SELECT {_primaryKeyColumn}::bigint AS objectid, {columns}");
+        var (key, columns) = projection == FeatureSelectProjection.RasterPoints
+            ? (RasterPointKeyCheck, BuildRasterPointColumns(query, geometrySelect))
+            : ($"{_primaryKeyColumn}::bigint AS objectid", $"{geometrySelect} AS geometry");
+        sql.Append(CultureInfo.InvariantCulture, $"SELECT {key}, {columns}");
         AppendPagedFeatureSource(sql, query, probeLimit);
+        return sql;
+    }
+
+    private async ValueTask<FeatureQuery> PrepareRasterQueryAsync(
+        FeatureQuery query, RasterRows batch, CancellationToken cancellationToken)
+    {
+        ValidateRasterQuery(query, batch);
+        query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
+        if (batch.Points is { Batch.Margin: { } margin } points)
+        {
+            points.Window = ResolveRasterPointWindow(query, margin);
+        }
+
+        return query;
     }
 
     private async IAsyncEnumerable<int> StreamRasterRowsAsync(
@@ -144,14 +187,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         RasterRows batch,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        ValidateRasterQuery(query, batch);
-        query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
+        query = await PrepareRasterQueryAsync(query, batch, cancellationToken).ConfigureAwait(false);
         int count;
         await using (var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false))
         {
             var options = new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease)
             {
-                Projection = batch.Projection
+                Projection = batch.Projection,
+                Window = batch.Points?.Window
             };
             await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
             while (true)
@@ -187,15 +230,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         }
     }
 
-    private async ValueTask<int> ReadRasterRowsAsync(
+    private static async ValueTask<int> ReadRasterRowsAsync(
         NpgsqlDataReader reader, RasterRows batch, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var count = 0;
         while (count < batch.Capacity && await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            batch.Add(ReadKey(reader), reader);
-            count++;
+            if (batch.Add(reader))
+            {
+                count++;
+            }
+            else
+            {
+                // Buffered exterior rows can continue indefinitely without yielding a page.
+                cancellationToken.ThrowIfCancellationRequested();
+            }
         }
 
         return count;
@@ -203,7 +253,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
 
     private string BuildSelectedGeometryExpression(FeatureQuery query, FeatureSelectProjection projection)
     {
-        var fallback = BuildGeometryExpression(query);
+        var shareBounds = projection is FeatureSelectProjection.Default or FeatureSelectProjection.PageWithTotal &&
+            query.Limit is > 0 and <= MaxBoundedSpatialPlanLimit && IsLineOrPolygonSource();
+        Func<string, string> isFinite = shareBounds
+            ? FiniteGeometrySql.IsFiniteWithSharedBounds
+            : FiniteGeometrySql.IsFinite;
+        var fallback = BuildGeometryExpression(query, query.IncludeM ? FiniteGeometrySql.WithMeasureCheck(isFinite) : isFinite);
         var outputSrid = query.OutputSrid ?? _advertisedSrid;
         if (projection != FeatureSelectProjection.RasterGeometry ||
             !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid) ||
@@ -229,25 +284,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
                CanReadGeographicPoints(query, outputSrid == 4326 ? 90 : SpatialConstants.WebMercatorMaxLatitude);
     }
 
-    private bool CanStreamNativeRasterPoints(FeatureQuery query) =>
+    private bool CanStreamRasterPoints(FeatureQuery query) =>
         query.Limit is null && query.Offset.GetValueOrDefault() == 0 && HasDefaultPlannerOrder(query) &&
-        _geometryColumn != "\"__honua_wgs84_point\"" && _primaryKeyColumn != "\"__honua_wgs84_point\"" &&
-        CanReadNativeRasterPoints(query);
+        _geometryColumn != "\"__honua_wgs84_point\"" && _primaryKeyColumn != "\"__honua_wgs84_point\"";
 
-    private void AppendRasterPointStream(SqlBuilder sql, FeatureQuery query, string geometrySelect)
+    private void AppendRasterPointStream(SqlBuilder sql, FeatureQuery query, (string Geometry, RasterPointWindow? Window) selection)
     {
+        var (geometrySelect, window) = selection;
         var filter = query.SpatialFilter!.Value;
         var column = $"{_geometryColumn}::geometry";
         var source = BuildFeatureSource(query, sql);
         var conditions = BuildFilterConditions(sql, query with { SpatialFilter = null });
-        var bounds = BindEnvelope(filter, sql);
-        var envelope = bounds.MakeEnvelope(_storageSrid);
-        conditions.Add($"{column} && {envelope}");
+        var (candidate, point, mixed) = BindRasterWindow(sql, column, filter, window);
+        conditions.Add(candidate);
 
         // OFFSET 0 keeps the point cast below the exact recheck so PostgreSQL can reuse
         // the same coordinates for filtering and drawing. GiST boxes alone round outwards.
         sql.Append(CultureInfo.InvariantCulture, $"""
-            SELECT {_primaryKeyColumn}::bigint AS objectid,
+            SELECT {RasterPointKeyCheck},
                    CASE WHEN __honua_wgs84_point IS NULL THEN {geometrySelect} END AS geometry,
                    __honua_wgs84_point
             FROM (SELECT {_primaryKeyColumn}, {_geometryColumn},
@@ -258,27 +312,75 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         sql.Append(CultureInfo.InvariantCulture, $"""
 
                   OFFSET 0) AS candidates
-            WHERE CASE WHEN __honua_wgs84_point IS NULL THEN ST_Intersects({column}, {envelope})
-                       ELSE (__honua_wgs84_point)[0] BETWEEN {bounds.Min.X} AND {bounds.Max.X}
-                        AND (__honua_wgs84_point)[1] BETWEEN {bounds.Min.Y} AND {bounds.Max.Y} END
+            WHERE CASE WHEN __honua_wgs84_point IS NULL THEN {mixed} ELSE {point} END
+            ORDER BY candidates.{_primaryKeyColumn}
+            """);
+    }
+
+    private void AppendMercatorPointStream(SqlBuilder sql, FeatureQuery query, string geometrySelect)
+    {
+        var column = $"{_geometryColumn}::geometry";
+        var source = BuildFeatureSource(query, sql);
+        var conditions = BuildFilterConditions(sql, query);
+        var latitude = DatumTransformSql.WebMercatorMaxLatitudeLiteral;
+        var inRange = $"(__honua_wgs84_point)[0] BETWEEN -180 AND 180 AND (__honua_wgs84_point)[1] BETWEEN -{latitude} AND {latitude}";
+
+        // Keep the exact transformed spatial predicate and any row filters on the source.
+        // OFFSET 0 prevents PostgreSQL from inlining the point cast into both output columns.
+        // Sort before expanding the fallback geometry so the sort carries only source data.
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT {RasterPointKeyCheck},
+                   CASE WHEN {inRange} THEN NULL ELSE {geometrySelect} END AS geometry,
+                   CASE WHEN {inRange} THEN __honua_wgs84_point END AS __honua_wgs84_point
+            FROM (SELECT {_primaryKeyColumn}, {_geometryColumn},
+                         CASE WHEN {IsOrdinaryRasterPoint(column)} THEN ({column})::pg_catalog.point END AS __honua_wgs84_point
+                  FROM {source}
+            """);
+        AppendConditions(sql, conditions, "WHERE");
+        sql.Append(CultureInfo.InvariantCulture, $"""
+
+                  ORDER BY {_primaryKeyColumn}
+                  OFFSET 0) AS candidates
             ORDER BY candidates.{_primaryKeyColumn}
             """);
     }
 
     private string BuildRasterPointColumns(FeatureQuery query, string geometrySelect)
     {
+        var column = $"{_geometryColumn}::geometry";
+        var direct = IsOrdinaryRasterPoint(column);
         if (!CanReadNativeRasterPoints(query))
         {
-            return $"{geometrySelect} AS geometry, NULL::pg_catalog.point AS __honua_wgs84_point";
+            if (!CanReadMercatorGridPoints(query))
+            {
+                return $"{geometrySelect} AS geometry, NULL::pg_catalog.point AS __honua_wgs84_point";
+            }
+
+            // Keep the original transformed viewport predicate. Verify source ordinates
+            // independently before bypassing the clamp. CASE keeps ST_X/Y off non-points.
+            var latitude = DatumTransformSql.WebMercatorMaxLatitudeLiteral;
+            direct = $"CASE WHEN {direct} THEN ST_X({column}) BETWEEN -180 AND 180 " +
+                     $"AND ST_Y({column}) BETWEEN -{latitude} AND {latitude} END";
         }
 
         // Preserve the normal encoded geometry for mixed rows. Only XY points in the exact
         // viewport can bypass WKB serialization and be sent as a native pair of doubles.
-        var column = $"{_geometryColumn}::geometry";
-        var direct = IsOrdinaryRasterPoint(column);
         return $"CASE WHEN {direct} THEN NULL ELSE {geometrySelect} END AS geometry, " +
                $"CASE WHEN {direct} THEN ({column})::pg_catalog.point END AS __honua_wgs84_point";
     }
+
+    private bool CanReadMercatorGridPoints(FeatureQuery query) =>
+        !query.ExcludeGeometry && _geometryColumn is not null && _storageSrid == 4326 &&
+        (query.OutputSrid ?? _advertisedSrid) == 3857 && query.OutputDatumTransformation is null &&
+        query.SpatialFilter is
+        {
+            EnvelopeMinX: >= -SpatialConstants.WebMercatorExtent,
+            EnvelopeMaxX: <= SpatialConstants.WebMercatorExtent,
+            EnvelopeMinY: >= -SpatialConstants.WebMercatorExtent,
+            EnvelopeMaxY: <= SpatialConstants.WebMercatorExtent
+        } filter &&
+        filter.EnvelopeMinX < filter.EnvelopeMaxX && filter.EnvelopeMinY < filter.EnvelopeMaxY &&
+        IsPointEnvelope(query, filter, 3857);
 
     private bool CanReadGeographicPoints(FeatureQuery query, double maxLatitude) =>
         query.OutputDatumTransformation is null &&

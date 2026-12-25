@@ -181,7 +181,10 @@ public sealed class AuditFix_Postgres_Tests
             VersionAttrs = """{"a":1}""",
             BaseGeom = "POINT(0 0)",
             DefaultGeom = "POINT(1 1)",
-            VersionGeom = "POINT(1 1)"
+            VersionGeom = "POINT(1 1)",
+            BaseGeomEwkb = [0],
+            DefaultGeomEwkb = [1],
+            VersionGeomEwkb = [1],
         };
 
         var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
@@ -191,7 +194,7 @@ public sealed class AuditFix_Postgres_Tests
         merge!.DefaultChangedFields.Should().BeEmpty();
         merge.MergeDefaultGeometry.Should().BeFalse();
         merge.DefaultAttributesJson.Should().Be("""{"a":1}""");
-        merge.DefaultGeometryWkt.Should().Be("POINT(1 1)");
+        merge.DefaultGeometryEwkb.Should().Equal([1]);
 
         var mergeSql = PostgresVersionManager.BuildFieldMergeUpdateSql(
             "honua.features",
@@ -202,7 +205,111 @@ public sealed class AuditFix_Postgres_Tests
         mergeSql.Should().NotContain("@patch");
         mergeSql.Should().NotContain(", geometry = f.geometry");
         mergeSql.Should().Contain("f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb");
-        mergeSql.Should().Contain("ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom");
+        mergeSql.Should().Contain("ST_AsEWKB(f.geometry) IS NOT DISTINCT FROM @expected_default_geom");
+    }
+
+    [Theory]
+    [InlineData(1, ReplicaConflictType.DuplicateInsert)]
+    [InlineData(2, ReplicaConflictType.UpdateDelete)]
+    [InlineData(3, ReplicaConflictType.DeleteUpdate)]
+    public void PostgresVersionManager_ClassifyDriftConflict_MapsNonAttributeDriftTypes(
+        short branchOp,
+        ReplicaConflictType expected)
+    {
+        var conflict = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 10,
+            BranchOp = branchOp,
+            DefaultExists = expected != ReplicaConflictType.UpdateDelete,
+        });
+
+        conflict.ConflictType.Should().Be(expected);
+        conflict.FieldDiffs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void PostgresVersionManager_ClassifyDriftConflict_BranchAttributeEditDoesNotHideGeometryDrift()
+    {
+        var conflict = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 12,
+            BranchOp = 2,
+            DefaultExists = true,
+            BaseAttrs = """{"name":"Original"}""",
+            DefaultAttrs = """{"name":"Original"}""",
+            VersionAttrs = """{"name":"Renamed"}""",
+            BaseGeomEwkb = [1, 2, 3],
+            DefaultGeomEwkb = [1, 2, 4],
+        });
+
+        conflict.ConflictType.Should().Be(ReplicaConflictType.Geometry);
+        conflict.FieldDiffs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void PostgresVersionManager_ClassifyDriftConflict_ClassifiesEwkbGeometryAndAttributeDiffs()
+    {
+        var geometryDrift = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 13,
+            BranchOp = 2,
+            DefaultExists = true,
+            BaseAttrs = """{"a":1}""",
+            DefaultAttrs = """{"a":1}""",
+            VersionAttrs = """{"a":1}""",
+            BaseGeom = "POINT(1 1)",
+            DefaultGeom = "POINT(1 1)",
+            VersionGeom = "POINT(1 1)",
+            BaseGeomEwkb = [1, 2, 3],
+            DefaultGeomEwkb = [1, 2, 4],
+        });
+        geometryDrift.ConflictType.Should().Be(ReplicaConflictType.Geometry);
+        geometryDrift.FieldDiffs.Should().BeEmpty();
+
+        var attrDrift = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 14,
+            BranchOp = 2,
+            DefaultExists = true,
+            BaseAttrs = """{"a":1}""",
+            DefaultAttrs = """{"a":2}""",
+            VersionAttrs = """{"a":3}""",
+        });
+        attrDrift.ConflictType.Should().Be(ReplicaConflictType.Attribute);
+        attrDrift.FieldDiffs.Should().ContainSingle(d => d.Name == "a" && d.Default == "2" && d.Version == "3");
+    }
+
+    [Fact]
+    public void PostgresVersionManager_ClassifyOverlap_DetectsEwkbOnlyDefaultGeometryChangeForMerge()
+    {
+        var row = new PostgresVersionManager.OverlapRow
+        {
+            LayerId = 1,
+            ObjectId = 42,
+            BranchOp = 2,
+            DefaultOp = 2,
+            BaseAttrs = """{"a":1}""",
+            DefaultAttrs = """{"a":1}""",
+            VersionAttrs = """{"a":2}""",
+            BaseGeom = "POINT(1 1)",
+            DefaultGeom = "POINT(1 1)",
+            VersionGeom = "POINT(1 1)",
+            DefaultMatchesBase = false,
+            BaseGeomEwkb = [1, 2, 3],
+            DefaultGeomEwkb = [1, 2, 4],
+            VersionGeomEwkb = [1, 2, 3],
+        };
+
+        var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
+
+        conflict.Should().BeNull();
+        merge.Should().NotBeNull();
+        merge!.MergeDefaultGeometry.Should().BeTrue();
+        merge.DefaultGeometryEwkb.Should().Equal([1, 2, 4]);
     }
 
     [Fact]
@@ -268,7 +375,7 @@ public sealed class AuditFix_Postgres_Tests
     public void PostgresFieldProfilingService_NumericQueries_UseDoublePrecisionAndExcludeNonFinite()
     {
         var valuesSql = PostgresFieldProfilingService.BuildNumericValuesSql("honua.features", "metric");
-        var statsSql = PostgresFieldProfilingService.BuildProfileStatsSql("honua.features", "metric", isNumeric: true);
+        var statsSql = PostgresFieldProfilingService.BuildProfileStatsSql("honua.features", new MetadataV2Field { Name = "metric", Type = MetadataV2FieldType.Double });
 
         foreach (var sql in new[] { valuesSql, statsSql })
         {

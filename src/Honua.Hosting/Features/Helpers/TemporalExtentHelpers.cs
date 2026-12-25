@@ -108,6 +108,7 @@ internal static class TemporalExtentHelpers
             field.Type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.Time
                 or MetadataV2FieldType.TimestampOffset)?.Name;
 
+    [RequiresPublishedLayerScope]
     public static async Task<MetadataV2TemporalRange?> TryResolveTemporalRangeV2Async(
         MetadataV2Object resource,
         int layerIndex,
