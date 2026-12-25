@@ -86,6 +86,8 @@ public static class MigrationFidelityDifferenceCodes
     // A source domain, subtype set, or attribute rule set exceeded the capture cap and was not persisted.
     public const string MetadataTruncated = "fidelity.metadata.truncated";
 
+    public const string MetadataUnsupported = "fidelity.metadata.unsupported";
+
     // One or more source editFieldsInfo tracking columns could not be mapped onto the published layer.
     public const string EditorTrackingIncomplete = "fidelity.editor-tracking.incomplete";
 }

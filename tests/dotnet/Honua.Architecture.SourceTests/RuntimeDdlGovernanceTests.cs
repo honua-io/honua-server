@@ -46,13 +46,15 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Db/Postgres/Features/Migration/OgcWfsImportService.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 7, "OgcWfsImportService owns atomic staging promotion and rollback/drop cleanup for its generated target table."),
             ["src/Honua.Db/Postgres/Features/Migration/GeoservicesImportService.cs"] =
-                new(RuntimeDdlCategory.GeneratedImportTarget, 6, "GeoservicesImportService owns the generated target index and the replacement swap (drop the prior target, rename the job-scoped staging table and its derived key, sequence and index) inside its import transaction; rollback discards the staging table (#4600)."),
+                new(RuntimeDdlCategory.GeneratedImportTarget, 6, "GeoservicesImportService owns the generated target index and the replacement swap (drop the prior target, rename the job-scoped staging table and its derived index, key and sequence) inside its import transaction; rollback discards the staging table (#4600)."),
             ["src/Honua.Db/Postgres/Features/Migration/GeoservicesImportService.ImportSteps.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 2, "GeoservicesImportService creates its generated import table, or job-scoped staging table, and schema inside the import transaction; rollback is the cleanup."),
             ["src/Honua.Db/Postgres/Features/Infrastructure/GeometryFamilyViews.cs"] =
                 new(RuntimeDdlCategory.GeometryFamilyView, 2, "GeometryFamilyViews owns the marker-commented per-geometry-type views over a mixed source table: created in the layer publish transaction, and dropped and recreated around an import's table swap inside that import's transaction. Views without the marker are never touched."),
             ["src/Honua.Db/Postgres/Features/Migration/PostgresMigrationCatalogWriter.cs"] =
-                new(RuntimeDdlCategory.GeneratedImportTarget, 2, "PostgresMigrationCatalogWriter owns attempt-scoped target creation and catalog rollback."),
+                new(RuntimeDdlCategory.GeneratedImportTarget, 1, "PostgresMigrationCatalogWriter creates the schema that holds feature copies."),
+            ["src/Honua.Db/Postgres/Features/Migration/PostgresMigrationCatalogWriter.FeatureCopy.cs"] =
+                new(RuntimeDdlCategory.GeneratedImportTarget, 2, "PostgresMigrationCatalogWriter creates a feature copy inside its copy transaction, where rollback discards it, and drops a copy it recorded when the copy cannot be published."),
             ["src/Honua.Db/Postgres/Features/Migration/PostgresMigrationCatalogWriter.FeatureCopySequences.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 1, "PostgresMigrationCatalogWriter gives each serial key of a table it has just created in the copy transaction an identity sequence of its own; rollback discards it."),
             ["src/Honua.Db/Postgres/Features/Geoprocessing/PostgresHonuaLayerSink.cs"] =

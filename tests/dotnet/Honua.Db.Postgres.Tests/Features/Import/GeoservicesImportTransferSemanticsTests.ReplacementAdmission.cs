@@ -116,7 +116,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
             var publication = new GeoservicesLayerPublicationService(
                 NullLogger<GeoservicesLayerPublicationService>.Instance, publisher.Object);
 
-            await CreateService(publication, new TransferFeatureServerHandler(["CCC", "DDD"]), (null, schemaName))
+            await CreateService(publication, new TransferFeatureServerHandler(["CCC", "DDD"]), (new FixtureConnectionProvider(fixture, null), schemaName))
                 .ImportLayerAsync(BuildRequest(schemaName) with { AutoPublish = true, ServiceName = "transfer" });
 
             readDuringTheCheck.Should().Equal("AAA", "BBB");
@@ -144,7 +144,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
             var publication = new GeoservicesLayerPublicationService(
                 NullLogger<GeoservicesLayerPublicationService>.Instance, publisher.Object);
 
-            var result = await CreateService(publication, new TransferFeatureServerHandler(["CCC", "DDD"]), (null, schemaName))
+            var result = await CreateService(publication, new TransferFeatureServerHandler(["CCC", "DDD"]), (new FixtureConnectionProvider(fixture, null), schemaName))
                 .ImportLayerAsync(BuildRequest(schemaName));
 
             result.Success.Should().BeFalse();

@@ -50,6 +50,7 @@ internal sealed partial class GeoservicesImportService
             .OpenAsync(lease, cancellationToken, hasCallerTransaction: lease.Transaction is not null);
         var connection = session.Connection;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await ImportStatementBudget.ApplyToRemoteTransferAsync(transaction, cancellationToken);
 
         // One import per target table, for the whole job. A retry submitted while the original
         // job is still running, or two imports aimed at the same table, would otherwise race: the loser
@@ -97,6 +98,11 @@ internal sealed partial class GeoservicesImportService
             Log.LayerDiscovered(_logger, layerInfo.Name, layerInfo.Fields.Length, layerInfo.FeatureCount);
 
             warnings.AddRange(GeoservicesImportColumns.DescribeChangedFields(layerInfo));
+
+            if (request.AutoPublish && DescribeBatchRules(layerInfo) is { } batchRules)
+            {
+                warnings.Add(batchRules);
+            }
 
             var totalFeatures = layerInfo.FeatureCount;
             var batchSize = request.BatchSize ?? layerInfo.MaxRecordCount ?? 1000;
@@ -372,7 +378,9 @@ internal sealed partial class GeoservicesImportService
             // Phase 4: Create spatial index
             ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Publishing, request,
                 "Creating spatial index", featuresProcessed, totalFeatures, layerInfo.Name);
-            await IndexImportedRowsAsync(receiptContext, (loadTable, layerInfo), cancellationToken);
+
+            await IndexAndAnalyzeAsync((connection, targetSchema, loadTable), layerInfo, cancellationToken);
+
             if (replacingExistingTarget)
             {
                 var replacement = new GeoservicesLayerPublicationService.StagedLayer(intendedLayer, intendedPublication.Table, loadTable);
@@ -535,6 +543,7 @@ internal sealed partial class GeoservicesImportService
                     : DescribeUnappliedSourceRelationships(layerInfo, publishedLayer?.StorageLayerId),
                 SourceSnapshot = sourceSnapshot,
                 TruncatedMetadata = truncatedMetadata,
+                UnsupportedMetadata = CollectUnsupportedMetadata(layerInfo),
                 EditorTracking = editorTrackingResolution.MissingFields.Length > 0
                     ? new MigrationFidelityEditorTrackingInput { MissingFields = editorTrackingResolution.MissingFields }
                     : null
@@ -849,6 +858,19 @@ internal sealed partial class GeoservicesImportService
         => sqlState.StartsWith("08", StringComparison.Ordinal)
             || sqlState.StartsWith("53", StringComparison.Ordinal)
             || sqlState.StartsWith("57", StringComparison.Ordinal);
+
+    private static MigrationFidelityUnsupportedMetadataInput[] CollectUnsupportedMetadata(GeoservicesLayerInfo layerInfo)
+        => layerInfo.SubtypesUnsupportedDetail is not { } detail
+            ? []
+            :
+            [
+                new MigrationFidelityUnsupportedMetadataInput
+                {
+                    Kind = "subtypes",
+                    Subject = string.IsNullOrWhiteSpace(layerInfo.Name) ? "layer" : layerInfo.Name,
+                    Detail = detail
+                }
+            ];
 
     private static MigrationFidelityTruncatedMetadataInput[] CollectTruncatedMetadata(GeoservicesLayerInfo layerInfo)
     {
