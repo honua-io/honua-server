@@ -8,8 +8,8 @@ using Grpc.Core;
 
 namespace Honua.Infrastructure.Grpc;
 
-// Walks the wire format of a message without creating its objects. The generated parser skips some malformed bytes
-// that end the walk, so a message that cannot be walked to its end is refused and never reaches the parser.
+// Walks the wire format of a message without creating its objects. A message that cannot be walked to its end
+// is refused and never reaches the parser.
 internal ref struct GrpcMessageScanner
 {
     // Above the parser's own depth limit, so every message the parser accepts can be walked.
