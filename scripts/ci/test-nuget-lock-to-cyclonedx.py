@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 from urllib.parse import unquote
@@ -21,6 +22,7 @@ def _load_module():
     spec = importlib.util.spec_from_file_location("nuget_lock_to_cyclonedx", SCRIPT_PATH)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -55,48 +57,48 @@ class NuGetLockToCycloneDxTests(unittest.TestCase):
     def test_real_aot_lock_files_cover_every_non_project_package(self) -> None:
         for rid in ("linux-x64", "linux-arm64"):
             with self.subTest(rid=rid):
-                lock_path = ROOT / f"eng/nuget-locks/honua-server.aot-postgis.{rid}.lock.json"
-                lock = json.loads(lock_path.read_text(encoding="utf-8"))
-                digest = "sha256:" + ("a" * 64)
-                bom = self.module.build_cyclonedx_bom(
-                    lock,
-                    image_name="ghcr.io/honua-io/honua-server",
-                    image_digest=digest,
-                    lock_label=lock_path.relative_to(ROOT).as_posix(),
-                )
+                self._assert_lock_bom(rid)
 
-                self.assertEqual("CycloneDX", bom["bomFormat"])
-                self.assertEqual("1.5", bom["specVersion"])
-                self.assertEqual(digest, bom["metadata"]["component"]["version"])
+    def _assert_lock_bom(self, rid: str) -> None:
+        lock_path = ROOT / f"eng/nuget-locks/honua-server.aot-postgis.{rid}.lock.json"
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        digest = "sha256:" + ("a" * 64)
+        metadata = self.module.ImageBomMetadata(
+            image_name="ghcr.io/honua-io/honua-server",
+            image_digest=digest,
+            lock_label=lock_path.relative_to(ROOT).as_posix(),
+        )
+        bom = self.module.build_cyclonedx_bom(lock, metadata)
 
-                locked = _locked_packages(lock)
-                self.assertEqual([], _missing_from_bom(bom, locked))
-                self.assertEqual(len(locked), len(bom["components"]))
+        self.assertEqual("CycloneDX", bom["bomFormat"])
+        self.assertEqual("1.5", bom["specVersion"])
+        self.assertEqual(digest, bom["metadata"]["component"]["version"])
 
-                by_name = {component["name"].lower(): component for component in bom["components"]}
-                # Both frameworks contribute packages.
-                self.assertIn(f"runtime.{rid}.microsoft.dotnet.ilcompiler", by_name)
-                self.assertIn("npgsql", by_name)
-                # Build-only packages stay present and marked excluded.
-                for build_only in (
-                    "microsoft.codeanalysis.bannedapianalyzers",
-                    "roslynator.analyzers",
-                    "sonaranalyzer.csharp",
-                    "microsoft.sourcelink.github",
-                    "microsoft.dotnet.ilcompiler",
-                    "microsoft.net.illink.tasks",
-                    f"runtime.{rid}.microsoft.dotnet.ilcompiler",
-                ):
-                    self.assertEqual("excluded", by_name[build_only].get("scope"), build_only)
-                # Runtime packages stay in scope even when also referenced by build-only packages.
-                self.assertNotIn("scope", by_name["system.io.hashing"])
-                self.assertNotIn("scope", by_name["npgsql"])
-                # Project references are omitted.
-                self.assertNotIn("honua.core", by_name)
+        locked = _locked_packages(lock)
+        self.assertEqual([], _missing_from_bom(bom, locked))
+        self.assertEqual(len(locked), len(bom["components"]))
+        self._assert_component_scopes(rid, bom)
 
-                # Removing any package must fail the lock comparison.
-                truncated = {**bom, "components": bom["components"][:-1]}
-                self.assertEqual(1, len(_missing_from_bom(truncated, locked)))
+        truncated = {**bom, "components": bom["components"][:-1]}
+        self.assertEqual(1, len(_missing_from_bom(truncated, locked)))
+
+    def _assert_component_scopes(self, rid: str, bom: dict) -> None:
+        by_name = {component["name"].lower(): component for component in bom["components"]}
+        self.assertIn(f"runtime.{rid}.microsoft.dotnet.ilcompiler", by_name)
+        self.assertIn("npgsql", by_name)
+        for build_only in (
+            "microsoft.codeanalysis.bannedapianalyzers",
+            "roslynator.analyzers",
+            "sonaranalyzer.csharp",
+            "microsoft.sourcelink.github",
+            "microsoft.dotnet.ilcompiler",
+            "microsoft.net.illink.tasks",
+            f"runtime.{rid}.microsoft.dotnet.ilcompiler",
+        ):
+            self.assertEqual("excluded", by_name[build_only].get("scope"), build_only)
+        self.assertNotIn("scope", by_name["system.io.hashing"])
+        self.assertNotIn("scope", by_name["npgsql"])
+        self.assertNotIn("honua.core", by_name)
 
     def test_nightly_build_aot_attests_child_digest_with_permissions(self) -> None:
         workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
