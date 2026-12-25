@@ -167,6 +167,64 @@ public sealed class PgRoutingSameVertexTests
         Assert.Contains("SELECT SUM(ST_Length(raw_geom::geography)) FROM oriented", mergeSql, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ShadowTopologyBuilder_WithDeclaredTravelProfiles_CopiesEveryProfileCostColumn()
+    {
+        const string profilesJson =
+            """[{"name":"driving","forwardCostColumn":"drive_cost","reverseCostColumn":"drive_rev_cost"},{"name":"walking","forwardCostColumn":"walk_cost","reverseCostColumn":"walk_rev_cost"}]""";
+        await using var session = new ShadowBuilderSqlSession(
+            4326,
+            profilesJson,
+            ["drive_cost", "drive_rev_cost", "walk_cost", "walk_rev_cost"]);
+        var builder = new NetworkTopologyShadowTopologyBuilder(new SingleSessionFactory(session));
+
+        await builder.BuildAsync("roads", 1, 1, CancellationToken.None);
+
+        var createEdgesSql = Assert.Single(session.Sql, sql => sql.Contains("_edges AS", StringComparison.Ordinal));
+        Assert.Contains("\"drive_cost\"", createEdgesSql, StringComparison.Ordinal);
+        Assert.Contains("\"drive_rev_cost\"", createEdgesSql, StringComparison.Ordinal);
+        Assert.Contains("\"walk_cost\"", createEdgesSql, StringComparison.Ordinal);
+        Assert.Contains("\"walk_rev_cost\"", createEdgesSql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ShadowTopologyBuilder_WithMissingDeclaredProfileColumn_RefusesRebuild()
+    {
+        const string profilesJson =
+            """[{"name":"driving","forwardCostColumn":"cost","reverseCostColumn":"reverse_cost"},{"name":"walking","forwardCostColumn":"walk_cost","reverseCostColumn":"walk_rev_cost"}]""";
+        await using var session = new ShadowBuilderSqlSession(
+            4326,
+            profilesJson,
+            ["cost", "reverse_cost"]);
+        var builder = new NetworkTopologyShadowTopologyBuilder(new SingleSessionFactory(session));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => builder.BuildAsync("roads", 1, 1, CancellationToken.None));
+        Assert.Contains("walk_cost", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SolveRoute_OnPromotedShadowTableWithTurnRestrictions_UsesPgrTrsp()
+    {
+        await using var session = new RestrictedShadowRoutingSession();
+        var dataset = new NetworkDataset("roads", "Roads", "honua.topology_shadow_roads_1_edges", "honua.topology_shadow_roads_1_vertices", 4326);
+        var provider = new PgRoutingProvider(
+            new SingleSessionFactory(session),
+            NullLogger<PgRoutingProvider>.Instance,
+            networkDatasetId: "roads",
+            datasetResolver: new StaticDatasetResolver(dataset));
+
+        var result = await provider.SolveRouteAsync(
+            new RouteSolveRequest([new RoutePoint(0, 0), new RoutePoint(0.01, 0)]),
+            CancellationToken.None);
+
+        Assert.True(result.Solved);
+        var trspSql = Assert.Single(session.Sql, sql => sql.Contains("pgr_trsp(", StringComparison.Ordinal));
+        Assert.Contains("network_topology_restriction_edits", trspSql, StringComparison.Ordinal);
+        Assert.Contains("Infinity", trspSql, StringComparison.Ordinal);
+        Assert.Contains("required", trspSql, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(4326, 2)]
     [InlineData(3857, 0)]
@@ -199,7 +257,10 @@ public sealed class PgRoutingSameVertexTests
             => throw new NotSupportedException();
     }
 
-    private sealed class ShadowBuilderSqlSession(int networkSrid) : ScriptedRoutingSqlSession
+    private sealed class ShadowBuilderSqlSession(
+        int networkSrid,
+        string? travelProfilesJson = null,
+        string[]? numericColumns = null) : ScriptedRoutingSqlSession
     {
         public override Task<IDatabaseSession> BeginTransactionAsync(
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
@@ -214,6 +275,16 @@ public sealed class PgRoutingSameVertexTests
 
         protected override List<object?[]> RowsFor(string sql, object? parameters)
         {
+            if (sql.Contains("to_regclass('honua.network_datasets')", StringComparison.Ordinal))
+            {
+                return [[travelProfilesJson is not null]];
+            }
+
+            if (sql.Contains("FROM honua.network_datasets", StringComparison.Ordinal))
+            {
+                return travelProfilesJson is null ? [] : [[travelProfilesJson]];
+            }
+
             if (sql.Contains("spatial_ref_sys", StringComparison.Ordinal))
             {
                 return [[networkSrid == 4326]];
@@ -226,7 +297,8 @@ public sealed class PgRoutingSameVertexTests
 
             if (sql.Contains("information_schema.columns", StringComparison.Ordinal))
             {
-                return [["cost"], ["reverse_cost"]];
+                var columns = numericColumns ?? ["cost", "reverse_cost"];
+                return columns.Select(static c => new object?[] { c }).ToList();
             }
 
             if (sql.Contains("SELECT COUNT(*)", StringComparison.Ordinal))
@@ -235,6 +307,43 @@ public sealed class PgRoutingSameVertexTests
             }
 
             throw new InvalidOperationException("Unexpected shadow builder SQL: " + sql);
+        }
+    }
+
+    private sealed class StaticDatasetResolver(NetworkDataset dataset) : INetworkDatasetResolver
+    {
+        public Task<NetworkDataset?> ResolveAsync(string datasetId, CancellationToken cancellationToken = default)
+            => Task.FromResult<NetworkDataset?>(dataset);
+    }
+
+    private sealed class RestrictedShadowRoutingSession : ScriptedRoutingSqlSession
+    {
+        protected override List<object?[]> RowsFor(string sql, object? parameters)
+        {
+            var args = parameters as IReadOnlyDictionary<string, object?>;
+            if (sql.Contains("network_topology_restriction_edits", StringComparison.Ordinal)
+                && sql.Contains("to_regclass", StringComparison.Ordinal))
+            {
+                return [[true]];
+            }
+
+            if (sql.Contains("topology_shadow_roads_1_vertices", StringComparison.Ordinal))
+            {
+                return [SnappedVertexRow(args!)];
+            }
+
+            if (sql.Contains("pgr_trsp(", StringComparison.Ordinal))
+            {
+                var source = Convert.ToInt64(args!["source"], System.Globalization.CultureInfo.InvariantCulture);
+                return [[source, 10L, 1d]];
+            }
+
+            if (sql.Contains("ST_MakeLine", StringComparison.Ordinal) && sql.Contains("WITH steps", StringComparison.Ordinal))
+            {
+                return [["{\"type\":\"LineString\",\"coordinates\":[[0,0],[0.01,0]]}", 100d]];
+            }
+
+            throw new InvalidOperationException("Unexpected restricted routing SQL: " + sql);
         }
     }
 
