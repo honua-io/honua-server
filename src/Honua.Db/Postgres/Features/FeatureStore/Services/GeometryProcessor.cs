@@ -101,8 +101,15 @@ internal sealed class GeometryProcessor : IGeometryProcessor
         }
 
         // KML polygons use right-hand-rule winding (exterior CCW, holes CW); normalize CW-exterior
-        // stored data to match the GeoJSON/GML paths.
-        return $"ST_AsKML({WithCounterClockwiseShells(baseGeometry)}, {FeatureQueryEncoding.GeometryTextPrecision})";
+        // stored data to match the GeoJSON/GML paths. PostGIS ST_AsKML rejects GeometryCollection,
+        // so dump collection members into a KML MultiGeometry (skipping empty members).
+        var normalized = WithCounterClockwiseShells(baseGeometry);
+        var precision = FeatureQueryEncoding.GeometryTextPrecision;
+        return $"(SELECT CASE WHEN GeometryType(kml_geom.g) = 'GEOMETRYCOLLECTION' "
+            + $"THEN (SELECT '<MultiGeometry>' || string_agg(ST_AsKML(kml_part.geom, {precision}), '' ORDER BY kml_part.path) || '</MultiGeometry>' "
+            + $"FROM ST_Dump(kml_geom.g) AS kml_part WHERE NOT ST_IsEmpty(kml_part.geom)) "
+            + $"ELSE ST_AsKML(kml_geom.g, {precision}) END "
+            + $"FROM (VALUES ({normalized})) AS kml_geom(g))";
     }
 
     // ST_ForcePolygonCCW also reverses lines before PostGIS 3.4.5, 3.5.4 and 3.6.1, and skips polygons inside a
