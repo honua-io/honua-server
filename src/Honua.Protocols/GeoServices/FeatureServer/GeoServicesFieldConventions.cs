@@ -126,82 +126,51 @@ internal static class GeoServicesFieldConventions
         {
             if (attributes.TryGetValue(fieldName, out var value) &&
                 value is not null &&
-                TryConvertBooleanToSmallInteger(value, out var numericValue))
+                ConvertBooleanToSmallInteger(value) is { } numericValue)
             {
                 attributes[fieldName] = numericValue;
             }
         }
     }
 
-    internal static bool TryConvertBooleanToSmallInteger(object value, out int numericValue)
+    internal static int? ConvertBooleanToSmallInteger(object value) => value switch
     {
-        switch (value)
-        {
-            case bool b:
-                numericValue = b ? 1 : 0;
-                return true;
-            case int i when i is 0 or 1:
-                numericValue = i;
-                return true;
-            case short s when s is 0 or 1:
-                numericValue = s;
-                return true;
-            case long l when l is 0L or 1L:
-                numericValue = (int)l;
-                return true;
-            case JsonElement element:
-                return TryConvertJsonElementToSmallInteger(element, out numericValue);
-            case string text:
-                return TryParseBooleanStringToSmallInteger(text.AsSpan().Trim(), out numericValue);
-        }
+        bool b => b ? 1 : 0,
+        int i when i is 0 or 1 => i,
+        short s when s is 0 or 1 => s,
+        long l when l is 0L or 1L => (int)l,
+        JsonElement element => ConvertJsonElementToSmallInteger(element),
+        string text => ParseBooleanStringToSmallInteger(text.AsSpan().Trim()),
+        _ => null,
+    };
 
-        numericValue = 0;
-        return false;
-    }
-
-    private static bool TryConvertJsonElementToSmallInteger(JsonElement element, out int numericValue)
+    private static int? ConvertJsonElementToSmallInteger(JsonElement element) => element.ValueKind switch
     {
-        switch (element.ValueKind)
-        {
-            case JsonValueKind.True:
-                numericValue = 1;
-                return true;
-            case JsonValueKind.False:
-                numericValue = 0;
-                return true;
-            case JsonValueKind.Number when element.TryGetInt32(out var number) && number is 0 or 1:
-                numericValue = number;
-                return true;
-            case JsonValueKind.String:
-                return TryParseBooleanStringToSmallInteger(element.GetString().AsSpan().Trim(), out numericValue);
-        }
+        JsonValueKind.True => 1,
+        JsonValueKind.False => 0,
+        JsonValueKind.Number when element.TryGetInt32(out var number) && number is 0 or 1 => number,
+        JsonValueKind.String => ParseBooleanStringToSmallInteger(element.GetString().AsSpan().Trim()),
+        _ => null,
+    };
 
-        numericValue = 0;
-        return false;
-    }
-
-    private static bool TryParseBooleanStringToSmallInteger(ReadOnlySpan<char> text, out int numericValue)
+    private static int? ParseBooleanStringToSmallInteger(ReadOnlySpan<char> text)
     {
         if (bool.TryParse(text, out var parsed))
         {
-            numericValue = parsed ? 1 : 0;
-            return true;
+            return parsed ? 1 : 0;
         }
 
         if (text.Equals("t", StringComparison.OrdinalIgnoreCase) || text.Equals("1", StringComparison.Ordinal))
         {
-            numericValue = 1;
-            return true;
+            return 1;
         }
 
         if (text.Equals("f", StringComparison.OrdinalIgnoreCase) || text.Equals("0", StringComparison.Ordinal))
         {
-            numericValue = 0;
-            return true;
+            return 0;
         }
 
-        numericValue = 0;
-        return false;
+        return null;
     }
 
     private static bool TryConvertJsonElementToEpochMilliseconds(JsonElement element, out long epochMilliseconds)

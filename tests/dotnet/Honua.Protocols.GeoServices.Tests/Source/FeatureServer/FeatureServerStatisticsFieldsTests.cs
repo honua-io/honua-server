@@ -484,6 +484,11 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
             Nullable = true
         });
         await App.InsertFeatureAsync(0, "statistics-null-input");
+        await SeedTypedStatisticsFeaturesAsync();
+    }
+
+    private async Task SeedTypedStatisticsFeaturesAsync()
+    {
         await using var connection = await App.Postgres.GetConnectionAsync(App.CurrentSchema!);
         await using var command = connection.CreateCommand();
         command.CommandText = """
