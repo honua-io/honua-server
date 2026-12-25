@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data.Common;
-using System.Globalization;
 using Honua.Protocols.Stac.Models;
 using Honua.Protocols.Stac.Services;
 
@@ -37,10 +36,17 @@ internal static class StacSearchTargetSkip
         StacV2Lookups.ResolvedStacPublication[] targets,
         SkippedSearchTarget skipped)
     {
-        var layerIndex = skipped.Target.LayerIndex;
-        StacLog.SearchCollectionSkipped(logger, layerIndex.ToString(CultureInfo.InvariantCulture), skipped.Error);
-        return [.. targets.Where(target => target.LayerIndex != layerIndex)];
+        var skippedTarget = skipped.Target;
+        StacLog.SearchCollectionSkipped(logger, skippedTarget.CollectionId, skipped.Error);
+        return [.. targets.Where(target => !IsSamePublication(target, skippedTarget))];
     }
+
+    private static bool IsSamePublication(
+        StacV2Lookups.ResolvedStacPublication candidate,
+        StacV2Lookups.ResolvedStacPublication skipped)
+        => string.Equals(candidate.Service.Metadata.Id, skipped.Service.Metadata.Id, StringComparison.Ordinal)
+            && string.Equals(candidate.Publication.Metadata.Id, skipped.Publication.Metadata.Id, StringComparison.Ordinal)
+            && candidate.LayerIndex == skipped.LayerIndex;
 
     // SQLSTATE 42P01 (undefined table) and 3F000 (invalid schema): the publication's storage is gone,
     // which retrying cannot fix. Other storage errors still fail the search. Only PostgreSQL-backed

@@ -5,9 +5,11 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.Stac;
 using Honua.Protocols.Stac.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Stac;
@@ -52,6 +54,38 @@ public sealed class StacStorageLayerResolutionTests
             CancellationToken.None);
 
         resolution.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void StacSearchTargetSkip_Without_RemovesOnlySkippedServicePublication()
+    {
+        var snapshot = Snapshot();
+        var serviceA = snapshot.Index.ServicesById["service.stac"];
+        var serviceB = new MetadataV2Service
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "service.other", Name = "other" },
+            Protocols = [ServiceProtocols.Stac],
+            Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
+        };
+        var targetA = new StacV2Lookups.ResolvedStacPublication(
+            snapshot.Index.PublicationsById["pub.parcels"],
+            snapshot.Index.ResourcesById["resource.parcels"],
+            serviceA,
+            CollectionLayerIndex,
+            snapshot);
+        var targetB = new StacV2Lookups.ResolvedStacPublication(
+            Publication("pub.other", "resource.permits") with { ServiceId = serviceB.Metadata.Id },
+            snapshot.Index.ResourcesById["resource.permits"],
+            serviceB,
+            CollectionLayerIndex,
+            snapshot);
+
+        var remaining = StacSearchTargetSkip.Without(
+            NullLogger.Instance,
+            [targetA, targetB],
+            new SkippedSearchTarget(targetA, new InvalidOperationException("42P01")));
+
+        remaining.Should().ContainSingle().Which.Service.Metadata.Id.Should().Be("service.other");
     }
 
     [UnitTest]

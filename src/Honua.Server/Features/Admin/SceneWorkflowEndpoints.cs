@@ -3,6 +3,7 @@
 
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
@@ -437,6 +438,7 @@ internal static partial class SceneWorkflowEndpoints
                 ? await registration.ListAsync(includeInactive: true, cancellationToken).ConfigureAwait(false)
                 : [];
 
+            var storage = context.RequestServices.GetService<ICloudFileStorage>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var results = new List<SceneAssetLifecycleResponse>(records.Count);
             foreach (var record in records)
@@ -448,7 +450,16 @@ internal static partial class SceneWorkflowEndpoints
                 }
 
                 var latestJob = coordinator.GetLatestJobForScene(record.Id);
-                results.Add(ToAssetResponse(SceneAssetLifecycleProjector.Project(record, latestJob, baseUrl)));
+                var snapshot = SceneAssetLifecycleProjector.Project(record, latestJob, baseUrl);
+                if (snapshot.ByteSize == 0)
+                {
+                    var stored = await SceneAssetLifecycleProjector.MeasureObjectStorageAsync(
+                            storage, record.AssetStoragePrefix, cancellationToken)
+                        .ConfigureAwait(false);
+                    snapshot = SceneAssetLifecycleProjector.WithStoredSize(snapshot, stored);
+                }
+
+                results.Add(ToAssetResponse(snapshot));
             }
 
             foreach (var job in coordinator.GetLatestJobsByScene())
@@ -500,6 +511,15 @@ internal static partial class SceneWorkflowEndpoints
 
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
             var view = SceneAssetLifecycleProjector.Project(record, latestJob, baseUrl);
+            if (view.ByteSize == 0 && record is not null)
+            {
+                var storage = context.RequestServices.GetService<ICloudFileStorage>();
+                var stored = await SceneAssetLifecycleProjector.MeasureObjectStorageAsync(
+                        storage, record.AssetStoragePrefix, cancellationToken)
+                    .ConfigureAwait(false);
+                view = SceneAssetLifecycleProjector.WithStoredSize(view, stored);
+            }
+
             return Results.Json(ToAssetResponse(view), SceneWorkflowJsonContext.Default.SceneAssetLifecycleResponse);
         }
         // Top-level endpoint boundary: log and return a sanitized problem response.

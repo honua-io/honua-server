@@ -6,6 +6,8 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Publishing.Domain;
 using Honua.Core.Features.Scene.Domain;
@@ -16,6 +18,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Scene;
 
@@ -328,6 +331,57 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         view.ByteSize.Should().BeGreaterThan(0);
         view.FileCount.Should().Be(2);
         view.Warnings.Should().Contain("model normalized from obj");
+    }
+
+    [UnitTest]
+    public void SceneGlbAssetReader_PrefersObjectIdOverTextOrDuplicateIdAttribute()
+    {
+        Dictionary<string, object?>[] rows =
+        [
+            new(StringComparer.Ordinal) { ["id"] = "shared", ["OBJECTID"] = 10 },
+            new(StringComparer.Ordinal) { ["id"] = "shared", ["objectid"] = 20 },
+        ];
+
+        var features = SceneGlbAssetReader.Features(rows);
+
+        features.Select(static f => f.Id).Should().Equal(10L, 20L);
+        features[0].Attributes["id"].Should().Be("shared");
+        features[1].Attributes["id"].Should().Be("shared");
+    }
+
+    [UnitTest]
+    public async Task SceneAssetLifecycleProjector_MissingLocalDirectory_UsesObjectStorageSizeAndFileCount()
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        storage.ListFilesAsync("scenes/restarted/", 50_000, false, Arg.Any<CancellationToken>())
+            .Returns([
+                new CloudFile
+                {
+                    FileId = "f1", FileName = "tileset.json", StoragePath = "scenes/restarted/tileset.json",
+                    ContentType = "application/json", SizeBytes = 1024, UploadedAt = DateTimeOffset.UtcNow,
+                },
+                new CloudFile
+                {
+                    FileId = "f2", FileName = "root.b3dm", StoragePath = "scenes/restarted/root.b3dm",
+                    ContentType = "application/octet-stream", SizeBytes = 2048, UploadedAt = DateTimeOffset.UtcNow,
+                },
+            ]);
+        var record = new SceneDatasetRecord
+        {
+            Id = "restarted-scene",
+            Name = "Restarted",
+            AssetRoot = Path.Join(_outputRoot, "missing-local-dir"),
+            AssetStoragePrefix = "scenes/restarted/",
+            CreatedBy = "test",
+        };
+
+        var view = SceneAssetLifecycleProjector.Project(record, latestJob: null, "https://gis.example.test");
+        var stored = await SceneAssetLifecycleProjector.MeasureObjectStorageAsync(
+            storage, record.AssetStoragePrefix, CancellationToken.None);
+        view = SceneAssetLifecycleProjector.WithStoredSize(view, stored);
+
+        view.ByteSize.Should().Be(3072L);
+        view.FileCount.Should().Be(2);
     }
 
     [UnitTest]
