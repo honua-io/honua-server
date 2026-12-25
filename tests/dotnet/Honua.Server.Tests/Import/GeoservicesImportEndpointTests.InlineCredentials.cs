@@ -96,7 +96,7 @@ public partial class GeoservicesImportEndpointTests
             "/api/v1/admin/import/geoservices/start",
             new
             {
-                ServiceUrl = "https://example.com/arcgis/rest/services/Test/FeatureServer",
+                ServiceUrl = "https://example.com/rest/services/Test/FeatureServer",
                 LayerId = 0,
                 TableName = "test_private_token_url",
                 Credentials = new
@@ -113,6 +113,44 @@ public partial class GeoservicesImportEndpointTests
         content.Should().Contain("private").And.NotContain("secret");
     }
 
+    [UnitTest]
+    public async Task ResolveSecretReferences_ReadDoesNotRemoveUntilScrubbed()
+    {
+        const string inlineToken = "retryable-import-token";
+        var secretStore = new Honua.Server.Features.Operations.VolatileOperationSecretStore();
+        await using var services = new ServiceCollection()
+            .AddSingleton<Honua.Core.Features.Operations.Abstractions.IOperationSecretStore>(secretStore)
+            .BuildServiceProvider();
+        var scope = new Honua.Migration.GeoservicesSecretScope("job-retry-1", "operator-1", "tenant-1");
+        var protectedCredentials = Honua.Migration.GeoservicesCredentialResolution.ProtectInlineSecretsForJob(
+            new GeoservicesCredentialDescriptor { Mode = GeoservicesAuthenticationModes.Token, AccessToken = inlineToken },
+            scope,
+            services);
+        var request = new GeoservicesImportRequest
+        {
+            JobId = "job-retry-1",
+            TenantId = "tenant-1",
+            ServiceUrl = "https://example.com/rest/services/Test/FeatureServer",
+            LayerId = 0,
+            TableName = "retry_table",
+            Credentials = protectedCredentials
+        };
+
+        var firstAttempt = await Honua.Migration.GeoservicesCredentialResolution
+            .ResolveSecretReferencesAsync(request, services, CancellationToken.None);
+        var secondAttempt = await Honua.Migration.GeoservicesCredentialResolution
+            .ResolveSecretReferencesAsync(request, services, CancellationToken.None);
+        firstAttempt.Credentials!.AccessToken.Should().Be(inlineToken);
+        secondAttempt.Credentials!.AccessToken.Should().Be(inlineToken);
+
+        Honua.Migration.GeoservicesCredentialResolution
+            .TryScrubQueuedSecrets(protectedCredentials, scope, services);
+
+        var afterScrub = async () => await Honua.Migration.GeoservicesCredentialResolution
+            .ResolveSecretReferencesAsync(request, services, CancellationToken.None);
+        await afterScrub.Should().ThrowAsync<Honua.Core.Features.Configuration.SecretNotFoundException>();
+    }
+
     private readonly record struct ProtectedImportCase(string TableName, object Credentials, string Secret);
 
     private static async Task<string> StartProtectedImportAsync(HttpClient client, ProtectedImportCase input)
@@ -121,7 +159,7 @@ public partial class GeoservicesImportEndpointTests
             "/api/v1/admin/import/geoservices/start",
             new
             {
-                ServiceUrl = "https://example.com/arcgis/rest/services/Test/FeatureServer",
+                ServiceUrl = "https://example.com/rest/services/Test/FeatureServer",
                 LayerId = 0,
                 TableName = input.TableName,
                 AutoPublish = false,

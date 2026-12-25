@@ -55,6 +55,29 @@ internal sealed class PostgresOperationSecretStore(
         return reference;
     }
 
+    public string? Read(OperationSecretReference reference, OperationSecretBinding binding)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+        ArgumentNullException.ThrowIfNull(binding);
+
+        using var command = dataSource.CreateCommand(
+            $"""
+            SELECT protected_value
+            FROM {_secrets}
+            WHERE reference_id = @reference_id AND operation_instance_id = @operation_instance_id
+              AND operation_id = @operation_id AND principal_id = @principal_id AND tenant_id = @tenant_id
+              AND expires_at > now()
+            """);
+        AddBindingParameters(command, reference.ReferenceId, binding);
+        if (command.ExecuteScalar() is not string protectedValue)
+        {
+            return null;
+        }
+
+        VerifyCustody();
+        return _protector.Unprotect(protectedValue);
+    }
+
     public string? Consume(OperationSecretReference reference, OperationSecretBinding binding)
     {
         ArgumentNullException.ThrowIfNull(reference);

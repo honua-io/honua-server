@@ -40,6 +40,22 @@ public sealed class VolatileOperationSecretStore : IOperationSecretStore
         return reference;
     }
 
+    public string? Read(OperationSecretReference reference, OperationSecretBinding binding)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(reference.ReferenceId, out var entry) ||
+                entry.ExpiresAt <= DateTimeOffset.UtcNow ||
+                !Matches(entry, binding))
+            {
+                return null;
+            }
+
+            return entry.Value;
+        }
+    }
+
     public string? Consume(OperationSecretReference reference, OperationSecretBinding binding)
     {
         ArgumentNullException.ThrowIfNull(reference);
