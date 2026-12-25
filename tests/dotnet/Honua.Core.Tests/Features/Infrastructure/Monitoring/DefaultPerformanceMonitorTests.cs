@@ -280,6 +280,36 @@ public class DefaultPerformanceMonitorTests
         Assert.Contains("result", recordedTags);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void RecordHttpRequestMetric_DoesNotChangeServingSnapshot()
+    {
+        _monitor.RecordServingRequest(500, TimeSpan.FromMilliseconds(200));
+        _monitor.RecordHttpRequestMetric("GET", "/healthz/live", 200, TimeSpan.FromMilliseconds(1));
+
+        var snapshot = _monitor.GetHttpRequestMetricsSnapshot();
+        Assert.Equal(1, snapshot.TotalRequests);
+        Assert.Equal(1, snapshot.TotalServerErrors);
+        Assert.Equal(200.0, snapshot.AvgDurationMs, precision: 3);
+        Assert.Equal(200.0, snapshot.MaxDurationMs, precision: 3);
+        Assert.Equal(200.0, snapshot.P95DurationMs, precision: 3);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void RecordServingRequestOutcome_CountsErrorsWithoutSkewingDurations()
+    {
+        _monitor.RecordServingRequest(200, TimeSpan.FromMilliseconds(50));
+        _monitor.RecordServingRequestOutcome(500);
+
+        var snapshot = _monitor.GetHttpRequestMetricsSnapshot();
+        Assert.Equal(2, snapshot.TotalRequests);
+        Assert.Equal(1, snapshot.TotalServerErrors);
+        Assert.Equal(50.0, snapshot.AvgDurationMs, precision: 3);
+        Assert.Equal(50.0, snapshot.MaxDurationMs, precision: 3);
+        Assert.Equal(50.0, snapshot.P95DurationMs, precision: 3);
+    }
+
     private static MeterListener CaptureInstrument(string instrumentName, ConcurrentBag<Dictionary<string, object?>> sink)
     {
         var listener = new MeterListener

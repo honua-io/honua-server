@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Middleware;
@@ -282,6 +284,121 @@ public class PerformanceMonitoringMiddlewareTests
         var response = await requestTask;
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal([1, -1], deltas);
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task PerformanceMiddleware_ExcludesProbesAndMonitoringFromServingSnapshot()
+    {
+        var monitor = new DefaultPerformanceMonitor();
+        var middleware = CreateDirectMiddleware(monitor, static async ctx =>
+        {
+            if (ctx.Request.Path == "/collections")
+            {
+                await Task.Delay(5);
+                ctx.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                return;
+            }
+
+            ctx.Response.StatusCode = StatusCodes.Status200OK;
+        });
+
+        await InvokeAsync(middleware, "/healthz/live");
+        await InvokeAsync(middleware, "/metrics");
+        await InvokeAsync(middleware, "/api/v1/metrics/performance");
+        Assert.Equal(0, monitor.GetHttpRequestMetricsSnapshot().TotalRequests);
+
+        await InvokeAsync(middleware, "/collections");
+        var afterServing = monitor.GetHttpRequestMetricsSnapshot();
+        Assert.Equal(1, afterServing.TotalRequests);
+        Assert.Equal(1, afterServing.TotalServerErrors);
+        Assert.True(afterServing.AvgDurationMs > 0);
+
+        await InvokeAsync(middleware, "/healthz/live");
+        await InvokeAsync(middleware, "/metrics");
+        await InvokeAsync(middleware, "/api/v1/metrics/performance");
+        var afterProbes = monitor.GetHttpRequestMetricsSnapshot();
+        Assert.Equal(afterServing.TotalRequests, afterProbes.TotalRequests);
+        Assert.Equal(afterServing.TotalServerErrors, afterProbes.TotalServerErrors);
+        Assert.Equal(afterServing.AvgDurationMs, afterProbes.AvgDurationMs);
+        Assert.Equal(afterServing.MaxDurationMs, afterProbes.MaxDurationMs);
+        Assert.Equal(afterServing.P95DurationMs, afterProbes.P95DurationMs);
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task PerformanceMiddleware_CountsGrpcServerErrorStatusFromHttp200()
+    {
+        var monitor = new DefaultPerformanceMonitor();
+        var systemMetrics = Substitute.For<ISystemMetricsCollector>();
+        systemMetrics.TrackRequest().Returns(Substitute.For<IDisposable>());
+        var middleware = new PerformanceMonitoringMiddleware(
+            static ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+                ctx.Response.Headers["grpc-status"] = "13";
+                return Task.CompletedTask;
+            },
+            NullLogger<PerformanceMonitoringMiddleware>.Instance,
+            monitor,
+            systemMetrics,
+            Options.Create(new PerformanceMonitoringOptions { EnableMemoryTracking = false }));
+
+        await InvokeAsync(middleware, "/geospatial.v1.FeatureService/Query");
+
+        var snapshot = monitor.GetHttpRequestMetricsSnapshot();
+        Assert.Equal(1, snapshot.TotalRequests);
+        Assert.Equal(1, snapshot.TotalServerErrors);
+        systemMetrics.Received().RecordRequest(Arg.Any<TimeSpan>(), true);
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task PerformanceMiddleware_ExcludesLongLivedSseDurationFromSnapshot()
+    {
+        var monitor = new DefaultPerformanceMonitor();
+        var middleware = CreateDirectMiddleware(monitor, static async ctx =>
+        {
+            ctx.Response.StatusCode = StatusCodes.Status200OK;
+            if (ctx.Request.Path == "/mcp")
+            {
+                ctx.Response.ContentType = "text/event-stream";
+                await Task.Delay(30);
+            }
+        });
+
+        await InvokeAsync(middleware, "/collections");
+        var beforeStream = monitor.GetHttpRequestMetricsSnapshot();
+
+        await InvokeAsync(middleware, "/mcp");
+        var afterStream = monitor.GetHttpRequestMetricsSnapshot();
+
+        Assert.Equal(beforeStream.TotalRequests + 1, afterStream.TotalRequests);
+        Assert.Equal(beforeStream.AvgDurationMs, afterStream.AvgDurationMs);
+        Assert.Equal(beforeStream.MaxDurationMs, afterStream.MaxDurationMs);
+        Assert.Equal(beforeStream.P95DurationMs, afterStream.P95DurationMs);
+    }
+
+    private static PerformanceMonitoringMiddleware CreateDirectMiddleware(
+        DefaultPerformanceMonitor monitor,
+        RequestDelegate next)
+    {
+        var systemMetrics = Substitute.For<ISystemMetricsCollector>();
+        systemMetrics.TrackRequest().Returns(Substitute.For<IDisposable>());
+        return new PerformanceMonitoringMiddleware(
+            next,
+            NullLogger<PerformanceMonitoringMiddleware>.Instance,
+            monitor,
+            systemMetrics,
+            Options.Create(new PerformanceMonitoringOptions { EnableMemoryTracking = false }));
+    }
+
+    private static Task InvokeAsync(PerformanceMonitoringMiddleware middleware, string path)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = path;
+        return middleware.InvokeAsync(context);
     }
 
     private static async Task<WebApplication> CreateInFlightAppAsync(

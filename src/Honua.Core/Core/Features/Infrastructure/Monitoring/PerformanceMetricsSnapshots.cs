@@ -18,6 +18,17 @@ public interface IHttpRequestMetricsSnapshotProvider
     HttpRequestMetricsSnapshot GetHttpRequestMetricsSnapshot();
 }
 
+// Separates process-wide HTTP instrument emission from the serving-plane snapshot
+// reported by performance metrics and support telemetry.
+public interface IHttpRequestMetricsRecorder
+{
+    void RecordHttpRequestMetric(string method, string endpoint, int statusCode, TimeSpan duration);
+
+    void RecordServingRequest(int statusCode, TimeSpan duration);
+
+    void RecordServingRequestOutcome(int statusCode);
+}
+
 public sealed record DatabasePerformanceMetricsSnapshot
 {
     public double CacheHitRate { get; init; }
