@@ -20,7 +20,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.Resilience;
 [Protocol(ProtocolNames.FeatureServer, TestProtocols.Admin)]
 public sealed class DatabaseOutageRecoveryIntegrationTests
 {
-    private const string PostgisImage = "postgis/postgis:18-3.6";
+    private const string PostgisImage = PostgresFixture.DefaultImage;
     private const string FeatureQueryPath = "/rest/services/test_service/FeatureServer/0/query?f=json&returnCountOnly=true&where=1%3D1";
     private const string AdminExportPath = "/api/v1/admin/services/test_service/layers/0/export?format=csv";
 

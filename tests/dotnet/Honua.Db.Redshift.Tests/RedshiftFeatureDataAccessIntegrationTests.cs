@@ -52,7 +52,7 @@ public sealed class RedshiftFeatureDataAccessIntegrationTests : IAsyncLifetime
         }
 
         _container = new PostgreSqlBuilder()
-            .WithImage("postgis/postgis:16-3.4")
+            .WithImage(PostgresDefaultImage.Value)
             .WithDatabase("honua_test")
             .WithUsername("test")
             .WithPassword("test")
