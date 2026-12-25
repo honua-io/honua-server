@@ -2,6 +2,7 @@
 
 using FluentAssertions;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Edit;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Npgsql;
 
@@ -102,6 +103,22 @@ public sealed class FeatureDataAccessGeometryRequiredMappingTests
 
         FeatureDataAccess.GetSafeEditOperationError(mapped, "Create")
             .Should().Be("Geometry is required for create operation on a spatial layer");
+    }
+
+    [Fact]
+    public void GetSafeEditOperationError_GeometryRequiredForUpdate_SurfacesActionableMessageAnd400()
+    {
+        var mapped = new GeometryRequiredForUpdateException(NotNullViolation("geometry"));
+
+        FeatureDataAccess.GetSafeEditOperationError(mapped, "Update")
+            .Should().Be(EditOperationFailureStatus.GeometryRequiredForUpdateMessage);
+
+        var result = FeatureDataAccess.CreateFailedOperationResult(mapped, "Update", objectId: 42);
+        result.IsSuccess.Should().BeFalse();
+        result.ObjectId.Should().Be(42);
+        result.IsCommitOutcomeUnknown.Should().BeFalse();
+        result.ErrorMessage.Should().Be(EditOperationFailureStatus.GeometryRequiredForUpdateMessage);
+        EditOperationFailureStatus.Of(result).Should().Be(400);
     }
 
     [Fact]

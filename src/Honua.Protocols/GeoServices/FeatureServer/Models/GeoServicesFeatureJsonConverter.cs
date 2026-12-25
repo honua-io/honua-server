@@ -40,10 +40,15 @@ internal sealed class GeoServicesFeatureJsonConverter : JsonConverter<GeoService
         GeoServicesGeometry? geometry = null;
         GeoServicesGeometry? centroid = null;
         var includeGeometry = false;
+        var clearGeometry = false;
         if (root.TryGetProperty("geometry", out var geometryElement))
         {
             includeGeometry = true;
-            if (geometryElement.ValueKind != JsonValueKind.Null)
+            if (geometryElement.ValueKind == JsonValueKind.Null)
+            {
+                clearGeometry = true;
+            }
+            else
             {
                 geometry = JsonSerializer.Deserialize(geometryElement, _geometryTypeInfo) as GeoServicesGeometry;
             }
@@ -60,7 +65,8 @@ internal sealed class GeoServicesFeatureJsonConverter : JsonConverter<GeoService
             Attributes = attributes,
             Geometry = geometry,
             Centroid = centroid,
-            IncludeGeometry = includeGeometry
+            IncludeGeometry = includeGeometry,
+            ClearGeometry = clearGeometry
         };
     }
 
