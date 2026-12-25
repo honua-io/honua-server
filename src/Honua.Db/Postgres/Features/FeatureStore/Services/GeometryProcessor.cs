@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Infrastructure;
 using CoreGeometryStorageType = Honua.Core.Features.FeatureStore.Abstractions.GeometryStorageType;
@@ -223,10 +224,7 @@ internal sealed class GeometryProcessor : IGeometryProcessor
         if (!axisOrder.HasValue)
         {
             var outputSrid = query.OutputSrid ?? query.SpatialReferenceSrid;
-            if (outputSrid.HasValue && SpatialReference.Create(outputSrid.Value).IsGeographic)
-            {
-                axisOrder = AxisOrder.NorthEast;
-            }
+            axisOrder = outputSrid is { } srid ? EpsgAxisOrderCatalog.ResolveAxisOrder(srid) : null;
         }
 
         const int longSrsNameOption = 1;

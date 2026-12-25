@@ -51,6 +51,39 @@ public sealed class ParallelRelationshipIdTests
         replay.Rejected.Should().BeEmpty();
     }
 
+    [UnitTheory]
+    [InlineData(MetadataV2LifecycleStatus.Active)]
+    [InlineData(MetadataV2LifecycleStatus.Retired)]
+    [InlineData(MetadataV2LifecycleStatus.Archived)]
+    public void PlanCompositeRelationships_IdHeldByAnotherLayer_StaysReservedInEveryLifecycleState(MetadataV2LifecycleStatus lifecycle)
+    {
+        var graph = Graph(new MetadataV2Relationship
+        {
+            Id = "existing",
+            Name = "existing",
+            RelatedResourceId = "res-layer-10",
+            Role = "origin",
+            OriginField = "other_id",
+            DestinationField = "id",
+            GeoServicesRelationshipId = 0
+        });
+        graph = graph with
+        {
+            Publications = [.. graph.Publications.Select(publication => publication.LayerIndex == 12
+                ? publication with { Status = new MetadataV2Status { Lifecycle = lifecycle } }
+                : publication)]
+        };
+        MigrationRelationshipApplyRequest[] requests = [Origin(0), Destination(0)];
+
+        var plan = PostgresMigrationCatalogWriter.PlanCompositeRelationships(graph, requests);
+        var replay = PostgresMigrationCatalogWriter.PlanCompositeRelationships(plan.Candidate, requests);
+
+        AssignedIds(plan.Candidate, "res-layer-10").Should().Equal(("rel-10-0", 1));
+        AssignedIds(plan.Candidate, "res-layer-11").Should().Equal(("rel-11-0", 1));
+        replay.Changed.Should().BeFalse();
+        replay.Rejected.Should().BeEmpty();
+    }
+
     private static (string Id, int? GeoServicesId)[] AssignedIds(MetadataV2Graph graph, string resourceId)
         => [.. graph.Resources.Single(resource => resource.Metadata.Id == resourceId).Relationships
             .Select(relationship => (relationship.Id, relationship.GeoServicesRelationshipId))

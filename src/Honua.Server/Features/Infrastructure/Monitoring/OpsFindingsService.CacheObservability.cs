@@ -11,7 +11,6 @@ internal sealed partial class OpsFindingsService
 {
     internal const string RuleCacheHitRatioLow = "cache-hit-ratio-low";
     internal const string RuleCacheInvalidationLag = "cache-invalidation-lag";
-    internal const string RuleCacheInProcessTtlExceedsCdn = "cache-inprocess-ttl-exceeds-cdn";
     internal const string RuleCachePurgeStorm = "cache-purge-storm";
     internal const string RuleCachePurgeFailed = "cache-purge-failed";
     internal const string RuleCacheVariantExplosion = "cache-variant-explosion";
@@ -32,7 +31,6 @@ internal sealed partial class OpsFindingsService
         var snapshot = _cacheObservability.GetSnapshot(context.Now);
         EvaluateCacheHitRatio(context, snapshot.Shared);
         EvaluateCacheInvalidationLag(context, snapshot);
-        EvaluateCacheInProcessTtlMismatch(context, snapshot);
         EvaluateCachePurgeStorm(context, snapshot.Shared.Purges);
         EvaluateCachePurgeFailures(context, snapshot.Shared.Purges);
         EvaluateCacheVariantExplosion(context, snapshot.Shared);
@@ -112,46 +110,6 @@ internal sealed partial class OpsFindingsService
                 "metric:honua_cache_catalog_revision",
             ],
         });
-    }
-
-    private static void EvaluateCacheInProcessTtlMismatch(CacheEvaluationContext context, OpsCacheObservabilitySnapshot snapshot)
-    {
-        if (!snapshot.Shared.CdnConfigured)
-        {
-            return;
-        }
-
-        var byClass = new Dictionary<string, CacheTtlMismatchObservation>(StringComparer.Ordinal);
-        foreach (var item in snapshot.ConfiguredTtlMismatches)
-        {
-            byClass[item.CacheClass] = item;
-        }
-
-        foreach (var item in snapshot.Shared.RuntimeTtlMismatches)
-        {
-            byClass[item.CacheClass] = item;
-        }
-
-        foreach (var mismatch in byClass.Values.OrderBy(static item => item.CacheClass, StringComparer.Ordinal))
-        {
-            var subject = new OpsFindingSubject { TargetId = "cache", WorkloadId = mismatch.CacheClass };
-            var localSeconds = mismatch.InProcessTtl.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture);
-            var cdnSeconds = mismatch.CdnTtl.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture);
-            context.Findings.Add(new OpsFinding
-            {
-                Id = OpsFindingId.Create(RuleCacheInProcessTtlExceedsCdn, subject),
-                Rule = RuleCacheInProcessTtlExceedsCdn,
-                Severity = OpsFindingSeverity.Warning,
-                Title = $"In-process cache TTL exceeds CDN lifetime for {mismatch.CacheClass}",
-                Explanation =
-                    $"Configured in-process output-cache TTL for '{mismatch.CacheClass}' ({localSeconds}s) is longer than " +
-                    $"the CDN shared lifetime ({cdnSeconds}s). Align OutputCache TTLs at or below SharedCache s-maxage so " +
-                    "origin tasks never outlive the edge after a purge.",
-                DetectedAt = context.Now,
-                Subject = subject,
-                EvidenceRefs = ["config:OutputCache", "config:SharedCache"],
-            });
-        }
     }
 
     private static void EvaluateCachePurgeStorm(CacheEvaluationContext context, CachePurgeWindowSummary purges)

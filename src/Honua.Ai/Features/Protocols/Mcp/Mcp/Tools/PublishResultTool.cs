@@ -60,7 +60,7 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
             : "a layer named after the result";
         var service = ApprovalSummaryText.Quote(McpApprovedToolCall.StringArgument(arguments, "serviceName") ?? "default");
         return new(OperationClass.ServicePublish,
-            $"Publish the result of job {ApprovalSummaryText.Quote(SourceJobId(arguments))} as {layer} in service {service}.");
+            $"Publish the result of job {ApprovalSummaryText.Quote(SourceJobId(arguments))} as {layer} in service {service}. Reading the layer requires sign-in.");
     }
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;

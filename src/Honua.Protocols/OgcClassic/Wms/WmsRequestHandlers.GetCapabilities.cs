@@ -401,8 +401,14 @@ internal static partial class WmsRequestHandlers
         var contact = CatalogCapabilitiesXml.WmsContact(service.Metadata);
         if (contact is not null)
             sb.Append("    ").AppendLine(contact.ToString());
-        sb.Append("    <Fees>").Append(EscapeXml(service.Metadata.Fees ?? string.Empty)).AppendLine("</Fees>");
-        sb.Append("    <AccessConstraints>").Append(EscapeXml(service.Metadata.AccessConstraints ?? string.Empty)).AppendLine("</AccessConstraints>");
+        AppendWmsUsageTerms(sb, service.Metadata.Fees, service.Metadata.AccessConstraints);
+        if (!isWms111)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"    <LayerLimit>{GetWmsMaxLayersPerRequest(context)}</LayerLimit>");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"    <MaxWidth>{WmsMaxImageDimension}</MaxWidth>");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"    <MaxHeight>{WmsMaxImageDimension}</MaxHeight>");
+        }
+
         sb.AppendLine("  </Service>");
 
         sb.AppendLine("  <Capability>");
@@ -689,6 +695,20 @@ internal static partial class WmsRequestHandlers
             var projected = transformed.Extent;
             AppendWmsBoundingBox(builder, crs, projected.MinX, projected.MinY, projected.MaxX, projected.MaxY,
                 bounds.Indent, bounds.IsWms111);
+        }
+    }
+
+    // Left out when not configured: an empty element says nothing, and "none" would claim that there are none.
+    private static void AppendWmsUsageTerms(StringBuilder builder, string? fees, string? accessConstraints)
+    {
+        if (!string.IsNullOrWhiteSpace(fees))
+        {
+            builder.Append("    <Fees>").Append(EscapeXml(fees)).AppendLine("</Fees>");
+        }
+
+        if (!string.IsNullOrWhiteSpace(accessConstraints))
+        {
+            builder.Append("    <AccessConstraints>").Append(EscapeXml(accessConstraints)).AppendLine("</AccessConstraints>");
         }
     }
 

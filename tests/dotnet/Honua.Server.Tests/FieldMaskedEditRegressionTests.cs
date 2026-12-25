@@ -36,10 +36,10 @@ public sealed class FieldMaskedEditRegressionTests
             PreserveOmittedMaskedAttributes = true
         };
 
-        var merged = FeatureDataAccess.PreserveOmittedAttributes(update, stored);
+        var merged = FeatureDataAccess.KeepOmittedAttributes(update, stored);
 
         Assert.Equal("after", merged.Attributes["name"]);
-        Assert.Equal("preserve me", merged.Attributes["secret"]);
+        Assert.Equal(["secret"], merged.PreservedAttributeNames.ToArray());
     }
 
     [UnitTest]
@@ -75,9 +75,9 @@ public sealed class FieldMaskedEditRegressionTests
         for (var i = 0; i < stored.Length; i++)
         {
             Assert.True(batch.Updates[i].PreserveOmittedMaskedAttributes);
-            var merged = FeatureDataAccess.PreserveOmittedAttributes(batch.Updates[i], stored[i]);
+            var merged = FeatureDataAccess.KeepOmittedAttributes(batch.Updates[i], stored[i]);
             Assert.Equal(partials[i].Attributes["name"], merged.Attributes["name"]);
-            Assert.Equal(stored[i].Attributes["secret"], merged.Attributes["secret"]);
+            Assert.Equal(["secret"], merged.PreservedAttributeNames.ToArray());
         }
 
         var replacement = FeatureServerEditsHandler.MarkPartialGeoServicesUpdate(
@@ -89,8 +89,8 @@ public sealed class FieldMaskedEditRegressionTests
         var replacedBatch = new EditProcessor(NullLogger<EditProcessor>.Instance)
             .ToFeatureEditBatch(replaced.EditRequest!.Value, new MetadataV2Object());
         Assert.False(replacedBatch.Updates[0].PreserveOmittedMaskedAttributes);
-        var replacedRow = FeatureDataAccess.PreserveOmittedAttributes(replacedBatch.Updates[0], stored[0]);
-        Assert.False(replacedRow.Attributes.ContainsKey("secret"));
+        var replacedRow = FeatureDataAccess.KeepOmittedAttributes(replacedBatch.Updates[0], stored[0]);
+        Assert.True(replacedRow.PreservedAttributeNames.IsDefaultOrEmpty);
     }
 
     [UnitTest]

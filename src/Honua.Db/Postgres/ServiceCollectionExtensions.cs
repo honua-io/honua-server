@@ -1300,7 +1300,7 @@ internal static partial class ServiceCollectionExtensions
             return new PostgresAuditLogIntegrityVerifier(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 AuditLogSchema,
-                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.PreviousKey))
+                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.RetiredKeys))
             {
                 AnchorStore = serviceProvider.GetService<IAuditChainAnchorStore>(),
             };
@@ -1314,7 +1314,7 @@ internal static partial class ServiceCollectionExtensions
                     serviceProvider.GetRequiredService<IAuditLog>(),
                     serviceProvider.GetRequiredService<IAuditLogIntegrityVerifier>()),
                 AuditLogSchema,
-                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.PreviousKey));
+                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.RetiredKeys));
         });
     }
 }

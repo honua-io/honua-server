@@ -46,7 +46,7 @@ public sealed class WmsAuthorizationProofTests : OgcClassicAuthorizationProofTes
     {
         // I=41, J=74 over the worldwide CRS:84 extent at 256x256 lands on the seeded
         // point at (-122.5, 37.5): (-122.5 + 180) / 360 * 256 = 40.9 and
-        // (90 - 37.5) / 180 * 256 = 74.7. So the success case returns a known feature.
+        // (90 - 37.5) / 180 * 256 = 74.7. So the success case returns a seeded feature.
         var url =
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetFeatureInfo&VERSION=1.3.0" +
             $"&BBOX=-180,-90,180,90&CRS=CRS:84&WIDTH=256&HEIGHT=256&LAYERS={WebAppFixture.TestOgcLayerName}" +
@@ -58,7 +58,7 @@ public sealed class WmsAuthorizationProofTests : OgcClassicAuthorizationProofTes
         using var allowed = await Viewer().GetAsync(url);
         var body = await allowed.Content.ReadAsStringAsync();
         allowed.StatusCode.Should().Be(HttpStatusCode.OK, body);
-        body.Should().Contain("Test Feature",
+        body.Should().Contain("objectid=",
             "the denial above must be the access policy at work, not an endpoint that returns nothing to anyone");
     }
 

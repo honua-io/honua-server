@@ -98,6 +98,8 @@ internal interface IConnectionSecretRetarget
 {
     bool IsConfigured { get; }
 
+    // False means the provider refused the change. An outage, or a change that is not visible yet, throws a transient
+    // exception instead.
     Task<bool> PointAtAsync(string secretId, string host, CancellationToken cancellationToken);
 
     Task<string?> ReadHostAsync(string secretId, CancellationToken cancellationToken);
@@ -376,14 +378,14 @@ internal sealed class PreMigrationRestoreExecutionService(
             return await FailAsync(PreMigrationRestoreCodes.RestoreIncomplete, "The restored database is not the backup schema. The prior image was not started.", payload, request, decision.Kind, cancellationToken).ConfigureAwait(false);
         }
 
-        var pointed = await secrets.PointAtAsync(options.ConnectionSecretId, endpoint, cancellationToken).ConfigureAwait(false);
-        if (!pointed)
+        var notPointed = await PointAtRestoredAsync(starter, endpoint, cancellationToken).ConfigureAwait(false);
+        if (notPointed is not null)
         {
-            return await FailAsync(PreMigrationRestoreCodes.ProviderFailed, "The serving connection was not observed on the restored database. The prior image was not started.", payload, request, decision.Kind, cancellationToken).ConfigureAwait(false);
+            return await FailAsync(PreMigrationRestoreCodes.ProviderFailed, $"{notPointed} The prior image was not started.", payload, request, decision.Kind, cancellationToken).ConfigureAwait(false);
         }
 
         var imageId = starter is DurableRestoreWorker.CheckpointStarter durable
-            ? await durable.StartRestoredAsync(request, payload.Serialize(), decision.ExpectedSchema!.Value, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(endpoint))).ToLowerInvariant(), cancellationToken).ConfigureAwait(false)
+            ? await durable.StartRestoredAsync(request, payload.Serialize(), decision.ExpectedSchema!.Value, RestoredDatabaseHost.Hash(endpoint), cancellationToken).ConfigureAwait(false)
             : await starter.StartAsync(request, payload.Serialize(), cancellationToken).ConfigureAwait(false);
         if (starter is DurableRestoreWorker.CheckpointStarter && !string.IsNullOrWhiteSpace(imageId))
         {
@@ -415,6 +417,32 @@ internal sealed class PreMigrationRestoreExecutionService(
             AuditPersisted = persisted,
         };
     }
+
+    // Null once the connection is seen on the restored database.
+    private async Task<string?> PointAtRestoredAsync(IPriorImageStarter starter, string endpoint, CancellationToken cancellationToken)
+    {
+        var secretId = restoreOptions.Value.ConnectionSecretId;
+        if (starter is DurableRestoreWorker.CheckpointStarter durable)
+        {
+            var current = await secrets.ReadHostAsync(secretId, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(current))
+                return "The serving connection could not be read, so it was not changed.";
+            if (!await durable.CheckpointConnectionChangeAsync(current, endpoint, cancellationToken).ConfigureAwait(false))
+                return "The original database of the serving connection could not be recorded, so the connection was not changed.";
+        }
+
+        try
+        {
+            return await secrets.PointAtAsync(secretId, endpoint, cancellationToken).ConfigureAwait(false) ? null : NotObservedOnRestored;
+        }
+        catch (Exception ex) when (ex is DeployProviderTransientException or TimeoutException)
+        {
+            // The change may have taken effect, so the caller fails the restore and the connection is put back.
+            return NotObservedOnRestored;
+        }
+    }
+
+    private const string NotObservedOnRestored = "The serving connection was not observed on the restored database.";
 
     private async Task<RestoreCompletion> FailAsync(
         string? code,

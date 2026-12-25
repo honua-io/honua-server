@@ -8,6 +8,7 @@ namespace Honua.Infrastructure.Monitoring;
 internal sealed partial class OpsFindingsService
 {
     private const string ExternalEventsComponentId = "recent-events";
+    private const string UnchangedConditionsComponentId = "unchanged-conditions";
 
     // Bounds one pass by the events that yield a finding, so events that yield none never displace them.
     private const int ExternalEventFindingLimit = 10_000;
@@ -27,6 +28,9 @@ internal sealed partial class OpsFindingsService
             EvidencePostureVocabulary.BackendKinds.DurableStore,
             "postgres-ops-external-events", _clock);
         var mapped = await ReadExternalEventFindingsAsync(collection, now, cancellationToken).ConfigureAwait(false);
+        var unchangedConditions = await collection.ReadAsync(UnchangedConditionsComponentId,
+            token => _externalEventStore.ReadUnchangedConditionsAsync(now - ExternalEventWindow, token), cancellationToken).ConfigureAwait(false);
+        mapped.AddRange(OpsExternalEventMapper.MapEach(unchangedConditions.Value ?? [], now));
         findings.AddRange(OpsExternalEventMapper.Consolidate(mapped, now));
 
         return collection.Publish(_collectionLedger, SignalValidity);

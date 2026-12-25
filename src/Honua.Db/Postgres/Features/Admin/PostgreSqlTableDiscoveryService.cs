@@ -294,6 +294,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
           AND n.nspname <> 'information_schema'
           AND n.nspname !~ '^pg_'
           AND c.relname NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
+          AND has_any_column_privilege(c.oid, 'SELECT')
           AND NOT EXISTS (
               SELECT 1
               FROM pg_catalog.pg_attribute AS a

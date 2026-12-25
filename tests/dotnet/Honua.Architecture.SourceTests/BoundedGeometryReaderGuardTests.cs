@@ -30,7 +30,6 @@ public sealed partial class BoundedGeometryReaderGuardTests
         "src/Honua.Db/SqlServer/Features/FeatureStore/Services/SqlServerGeographyWinding.cs",
         "src/Honua.Geometry/Features/Authorization/RlsPolicyRestrictions.cs",
         "src/Honua.Geometry/Features/FeatureExport/FlatGeobufFeatureWriter.cs",
-        "src/Honua.Geometry/Features/FileImport/Services/CsvFormatReader.cs",
         "src/Honua.Geometry/Features/FileImport/Services/WktFormatReader.cs",
         "src/Honua.Geometry/Features/Spec/Canonical/SpecJsonReader.cs",
         "src/Honua.Geometry/Features/Spec/Grammar/SpecParser.cs",

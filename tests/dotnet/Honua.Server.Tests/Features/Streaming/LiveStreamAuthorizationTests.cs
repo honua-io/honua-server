@@ -477,51 +477,92 @@ public sealed partial class LiveStreamAuthorizationTests
     public async Task Filter_AdmissionAndInvalidationSerializeAudienceRefreshes()
     {
         var gated = new GatedAudience();
+        await using var services = CreateGatedServices(gated);
+        using var scope = services.CreateScope();
+        var context = await AuthenticatedContextAsync(services, scope.ServiceProvider);
+        var registry = services.GetRequiredService<LiveStreamSecurityRegistry>();
+        registry.AttachConsumer();
+        await new LiveStreamAuthorizationFilter().InvokeAsync(EndpointFilterInvocationContext.Create(context), async _ =>
+        {
+            var policies = context.Features.Get<LiveStreamPolicyRefreshFeature>()!;
+            await AssertSecondRefreshWaitsAsync(context, gated, new RefreshOrder(
+                First: () => registry.RefreshAsync(null, CancellationToken.None),
+                Second: () => policies.RevalidateAsync!(static _ => Task.FromResult(true), CancellationToken.None)));
+            context.RequestAborted.IsCancellationRequested.Should().BeTrue("the revoked audience must terminate the stream");
+            return Results.Empty;
+        });
+    }
+
+    [UnitTest]
+    public async Task Session_InvalidationDuringAdmissionCheck_WaitsAndRereadsTheAudience()
+    {
+        var gated = new GatedAudience();
+        await using var services = CreateGatedServices(gated);
+        using var scope = services.CreateScope();
+        var context = await AuthenticatedContextAsync(services, scope.ServiceProvider);
+        using var session = new LiveStreamAuthorizationSession(context, PortalTokenAuthenticationExtensions.PortalTokenScheme);
+        context.Features.Set(session.Policies);
+        await session.RefreshAuthorizationAsync(CancellationToken.None);
+
+        await AssertSecondRefreshWaitsAsync(context, gated, new RefreshOrder(
+            First: () => session.Policies.RevalidateAsync!(static _ => Task.FromResult(true), CancellationToken.None),
+            Second: () => session.RefreshAuthorizationAsync(CancellationToken.None)));
+
+        session.Ended.Should().BeTrue("the revoked audience must terminate the stream");
+    }
+
+    private static ServiceProvider CreateGatedServices(GatedAudience gated)
+    {
         var audience = Substitute.For<IPortalAudienceSnapshotProvider>();
         audience.GetServiceIdsAsync("subject-a", Arg.Is<TenantReadScope>(read => read.TenantId == "tenant-a"), Arg.Any<CancellationToken>())
-            .Returns(call => gated.ReadAsync(call.Arg<CancellationToken>()));
+            .Returns(_ => gated.ReadAsync());
         var tenant = Substitute.For<ITenantContext>();
         tenant.TenantId.Returns("tenant-a");
-        await using var services = CreateServices(registrations =>
+        return CreateServices(registrations =>
         {
             registrations.AddSingleton(audience);
             registrations.AddSingleton(tenant);
             registrations.AddSingleton<LiveStreamSecurityRegistry>();
         });
-        using var scope = services.CreateScope();
-        var token = await IssueAsync(services.GetRequiredService<IPortalTokenIssuer>(), "tenant-a", ["reader"]);
-        var context = Context(scope.ServiceProvider, token.Token);
-        context.User = (await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme)).Principal!;
-        var registry = services.GetRequiredService<LiveStreamSecurityRegistry>();
-        registry.AttachConsumer();
-        await new LiveStreamAuthorizationFilter().InvokeAsync(EndpointFilterInvocationContext.Create(context), async _ =>
-        {
-            await AssertSerializedAudienceRefreshAsync(context, registry, gated);
-            return Results.Empty;
-        });
     }
 
-    private static async Task AssertSerializedAudienceRefreshAsync(
-        HttpContext context,
-        LiveStreamSecurityRegistry registry,
-        GatedAudience gated)
+    private static async Task<HttpContext> AuthenticatedContextAsync(IServiceProvider services, IServiceProvider requestServices)
+    {
+        var token = await IssueAsync(services.GetRequiredService<IPortalTokenIssuer>(), "tenant-a", ["reader"]);
+        var context = Context(requestServices, token.Token);
+        context.User = (await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme)).Principal!;
+        return context;
+    }
+
+    private sealed record RefreshOrder(Func<Task> First, Func<Task> Second);
+
+    // Starting the second refresh on the thread that holds the first one's audience read queues it without
+    // waiting for a free pool thread.
+    private static async Task AssertSecondRefreshWaitsAsync(HttpContext context, GatedAudience gated, RefreshOrder order)
     {
         var policies = context.Features.Get<LiveStreamPolicyRefreshFeature>()!;
-        var invalidationQueued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        policies.OnRefreshQueued = () => invalidationQueued.TrySetResult();
         policies.SetRefresh(_ => Task.FromResult(PortalAudienceSnapshot.HasService(context, "svc")));
-        var admission = policies.RevalidateAsync!(static _ => Task.FromResult(true), CancellationToken.None);
-        await gated.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var invalidation = registry.RefreshAsync(null, CancellationToken.None);
-        await invalidationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        invalidation.IsCompleted.Should().BeFalse("invalidation must wait for the in-flight admission refresh");
-        gated.Calls.Should().Be(2, "invalidation must not start a second audience read before admission finishes");
-        gated.Resume.TrySetResult();
-        await Task.WhenAll(admission, invalidation);
+        var queued = false;
+        policies.OnRefreshQueued = () => queued = true;
+        Task? waiting = null;
+        var completedWhileHeld = false;
+        var readsWhileHeld = 0;
+        gated.DuringSecondRead = () =>
+        {
+            waiting = order.Second();
+            completedWhileHeld = waiting.IsCompleted;
+            readsWhileHeld = gated.Calls;
+        };
+
+        await order.First();
+        await waiting!;
+
+        queued.Should().BeTrue("the second refresh must wait for the one in flight");
+        completedWhileHeld.Should().BeFalse("the second refresh must not finish before the one in flight");
+        readsWhileHeld.Should().Be(2, "the second refresh must not read the audience before the one in flight finishes");
         gated.Overlapped.Should().BeFalse("admission and invalidation must never refresh the audience at the same time");
-        gated.Calls.Should().Be(3, "invalidation must run a fresh audience read after admission finishes");
-        PortalAudienceSnapshot.HasService(context, "svc").Should().BeFalse("the revoked audience from invalidation must remain in effect");
-        context.RequestAborted.IsCancellationRequested.Should().BeTrue("the revoked audience must terminate the stream");
+        gated.Calls.Should().Be(3, "the second refresh must read the audience again");
+        PortalAudienceSnapshot.HasService(context, "svc").Should().BeFalse("the revoked audience from the later refresh must remain in effect");
     }
 
     [UnitTest]
@@ -669,15 +710,13 @@ public sealed partial class LiveStreamAuthorizationTests
         private int _running;
         private int _calls;
 
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Action? DuringSecondRead { get; set; }
 
         public bool Overlapped { get; private set; }
 
         public int Calls => Volatile.Read(ref _calls);
 
-        public async Task<IReadOnlySet<string>> ReadAsync(CancellationToken cancellationToken)
+        public Task<IReadOnlySet<string>> ReadAsync()
         {
             if (Interlocked.Increment(ref _running) != 1)
             {
@@ -689,11 +728,10 @@ public sealed partial class LiveStreamAuthorizationTests
                 var call = Interlocked.Increment(ref _calls);
                 if (call == 2)
                 {
-                    Started.TrySetResult();
-                    await Resume.Task.WaitAsync(cancellationToken);
+                    DuringSecondRead?.Invoke();
                 }
 
-                return call <= 2 ? new HashSet<string> { "svc" } : new HashSet<string>();
+                return Task.FromResult<IReadOnlySet<string>>(call <= 2 ? new HashSet<string> { "svc" } : new HashSet<string>());
             }
             finally
             {

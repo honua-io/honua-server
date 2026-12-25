@@ -64,7 +64,7 @@ public sealed class LayerPublishRequest
     public MetadataV2ObjectTemporal? Temporal { get; init; }
 
     // Per-layer access policy persisted on the Metadata v2 resource.
-    public AccessPolicy? AccessPolicy { get; init; }
+    public AccessPolicy? AccessPolicy { get; set; }
 
     // Additional Metadata v2 resource extensions (for example declared WMS elevation dimensions).
     public IReadOnlyDictionary<string, JsonElement>? Extensions { get; init; }

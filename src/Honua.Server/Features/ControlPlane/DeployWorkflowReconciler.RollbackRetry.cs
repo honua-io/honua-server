@@ -51,7 +51,7 @@ internal sealed partial class DeployWorkflowReconciler
     {
         var recovering = await ApplyRollbackSignalsAsync(
             failed, failed, backend, false, false, true, failed.ErrorMessage, telemetrySignalEvaluator, cancellationToken).ConfigureAwait(false);
-        await workflowStore.TrySetAsync(recovering, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await SaveStepOutcomeAsync(recovering, cancellationToken).ConfigureAwait(false);
     }
 
     // The observation limit measures how long a reachable provider takes to show the prior revision.

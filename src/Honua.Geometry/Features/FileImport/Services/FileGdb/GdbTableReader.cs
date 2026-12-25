@@ -193,7 +193,7 @@ internal sealed class GdbTableReader : IDisposable
         var tableStream = _reader.BaseStream;
         var tableLength = tableStream.Length;
         var deletedSentinel = (1L << (entrySize * 8)) - 1;
-        var seenOffsets = new HashSet<long>();
+        var seenOffsets = new GdbRowOffsetSet(tableLength);
         long totalRowBytesRead = 0;
         var entryBuffer = new byte[6];
 
@@ -632,11 +632,7 @@ internal sealed class GdbTableReader : IDisposable
         // Has default value (bit 2).
         if ((flags & 4) != 0)
         {
-            var defaultLen = (int)GdbVarInt.ReadVarUInt(_reader);
-            if (defaultLen > 0)
-            {
-                _reader.ReadBytes(defaultLen);
-            }
+            SkipDefaultValue();
         }
 
         return new GdbField
@@ -787,11 +783,7 @@ internal sealed class GdbTableReader : IDisposable
 
         if (supportsDefault && (flags & 4) != 0)
         {
-            var defaultLen = (int)GdbVarInt.ReadVarUInt(_reader);
-            if (defaultLen > 0)
-            {
-                _reader.ReadBytes(defaultLen);
-            }
+            SkipDefaultValue();
         }
 
         return new GdbField
@@ -801,6 +793,18 @@ internal sealed class GdbTableReader : IDisposable
             FieldType = fieldType,
             IsNullable = isNullable,
         };
+    }
+
+    private void SkipDefaultValue()
+    {
+        var length = GdbVarInt.ReadVarUInt(_reader);
+        var stream = _reader.BaseStream;
+        if (length > (ulong)(stream.Length - stream.Position))
+        {
+            throw new InvalidDataException("FileGDB field has a default value that is longer than its table file. The file is malformed.");
+        }
+
+        stream.Seek((long)length, SeekOrigin.Current);
     }
 
     internal static int DetectSridFromWkt(string? wkt)

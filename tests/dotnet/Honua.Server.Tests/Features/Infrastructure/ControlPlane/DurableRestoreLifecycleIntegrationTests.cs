@@ -12,6 +12,7 @@ using Honua.Core.Features.ControlPlane.Restore;
 using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Server.Tests.Features.ControlPlane;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -127,10 +128,7 @@ public sealed class DurableRestoreLifecycleIntegrationTests
             snapshots.BeginAsync(Arg.Any<RdsRestoreRequest>(), Arg.Any<CancellationToken>()).Returns(new RdsRestoreSubmission(true, "db-resource-1", null));
             snapshots.ObserveAsync(Arg.Any<string>(), "db-resource-1", Arg.Any<CancellationToken>()).Returns(
                 new RdsNewInstance(false, null, "restore-pending"), new RdsNewInstance(true, "restored.internal", null));
-            var secrets = Substitute.For<IConnectionSecretRetarget>();
-            secrets.IsConfigured.Returns(true);
-            secrets.PointAtAsync(Arg.Any<string>(), "restored.internal", Arg.Any<CancellationToken>()).Returns(true);
-            secrets.ReadHostAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("restored.internal");
+            var secrets = new InMemoryConnectionSecret();
             var probe = Substitute.For<IRestoredSchemaProbe>();
             probe.ProbeAsync("restored.internal", Arg.Any<CancellationToken>()).Returns(new SchemaJournalSnapshot(true,
                 [new AppliedSchemaMigration(141, "expand", 0)]));
@@ -248,6 +246,8 @@ public sealed class DurableRestoreLifecycleIntegrationTests
             await restarted.ReconcileAsync(approved.ExecutionOperationId, CancellationToken.None);
             checkpoint = await workflows.GetAsync(approved.ExecutionOperationId);
             Assert.Equal("awaiting-deploy", checkpoint?.PreMigrationRestore?.Phase);
+            Assert.Equal(RestoredConnectionFixture.OriginalHost, checkpoint?.PreMigrationRestore?.OriginalHost);
+            Assert.Equal("restored.internal", secrets.Host);
             await Assert.ThrowsAsync<ResourceConflictException>(async () =>
             {
                 await using var admission = await RestoreDeployAdmission.AcquireAsync(workflows, "unrelated-deploy", null, false, CancellationToken.None);

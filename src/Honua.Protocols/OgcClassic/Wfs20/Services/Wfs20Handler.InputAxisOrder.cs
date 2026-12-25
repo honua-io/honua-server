@@ -8,10 +8,9 @@ using Honua.Infrastructure.Services;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
-// The GML and BBOX parsers read ordinates in each CRS's conventional order: geographic
-// north-first, projected east-first. Some projected CRSs (EPSG:3035, 2193, 2180, 31466) are
-// officially northing-first. Output follows the registry's official order, so input in that
-// official order is resolved through the same registry before it reaches the parsers.
+// The GML and BBOX parsers read ordinates in the EPSG axis order. A spatial_ref_sys entry can
+// declare another one. Output follows the registry, so input in the registry's order is
+// restated before it reaches the parsers.
 internal sealed partial class Wfs20Handler
 {
     private async ValueTask<CrsDefinition> WithOfficialAxisOrderAsync(
@@ -40,13 +39,13 @@ internal sealed partial class Wfs20Handler
         var changed = false;
         foreach (var geometry in GmlOrdinateAxes.TopLevelGeometries(toggled).ToArray())
         {
-            if (ResolveConventionalGeometryCrs(geometry, defaultSrid) is not { } conventional)
+            if (ResolveEpsgGeometryCrs(geometry, defaultSrid) is not { } epsg)
             {
                 continue;
             }
 
-            var official = await WithOfficialAxisOrderAsync(conventional, cancellationToken).ConfigureAwait(false);
-            if (official.AxisOrder != conventional.AxisOrder)
+            var official = await WithOfficialAxisOrderAsync(epsg, cancellationToken).ConfigureAwait(false);
+            if (official.AxisOrder != epsg.AxisOrder)
             {
                 GmlOrdinateAxes.SwapHorizontalAxes(geometry);
                 changed = true;
@@ -74,20 +73,28 @@ internal sealed partial class Wfs20Handler
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static CrsDefinition? ResolveConventionalGeometryCrs(XElement geometry, int defaultSrid)
+    // WFS 1.0.0 writes the longitude or the easting first in every CRS, also when srsName is a URN or omitted.
+    private static XElement RestateWfs10Filter(XElement filter, int defaultSrid)
+    {
+        var restated = new XElement(filter);
+        foreach (var geometry in GmlOrdinateAxes.TopLevelGeometries(restated).ToArray())
+        {
+            if (ResolveEpsgGeometryCrs(geometry, defaultSrid) is { AxisOrder: AxisOrder.NorthEast })
+            {
+                GmlOrdinateAxes.SwapHorizontalAxes(geometry);
+            }
+        }
+
+        return restated;
+    }
+
+    private static CrsDefinition? ResolveEpsgGeometryCrs(XElement geometry, int defaultSrid)
     {
         var srsName = geometry.Attribute("srsName")?.Value;
         return SpatialReferenceHelpers.TryParseCrsDefinition(
             string.IsNullOrWhiteSpace(srsName) ? defaultSrid.ToString(CultureInfo.InvariantCulture) : srsName,
             out var crs)
-            ? crs with { AxisOrder = ResolveConventionalAxisOrder(crs) }
+            ? crs
             : null;
     }
-
-    private static AxisOrder ResolveConventionalAxisOrder(CrsDefinition crs)
-        => string.Equals(crs.Uri, SpatialReferenceHelpers.Crs84Uri, StringComparison.Ordinal)
-            ? AxisOrder.EastNorth
-            : crs.IsGeographic
-                ? AxisOrder.NorthEast
-                : AxisOrder.EastNorth;
 }

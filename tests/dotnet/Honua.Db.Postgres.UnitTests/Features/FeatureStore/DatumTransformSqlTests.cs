@@ -319,6 +319,7 @@ public sealed class DatumTransformSqlTests
     [InlineData(
         """PROJCRS["ETRS89-extended / LAEA Europe",BASEGEOGCRS["ETRS89",DATUM["European Terrestrial Reference System 1989",ELLIPSOID["GRS 1980",6378137,298.257222101]],CS[ellipsoidal,2],AXIS["latitude",north],AXIS["longitude",east]],CONVERSION["Europe Equal Area",METHOD["Lambert Azimuthal Equal Area"]],CS[Cartesian,2],AXIS["Northing (Y)",north],AXIS["Easting (X)",east],LENGTHUNIT["metre",1]]""",
         AxisOrder.NorthEast)]
+    [InlineData("""PROJCS["Krovak",GEOGCS["S-JTSK"],PROJECTION["Krovak"],UNIT["metre",1],AXIS["X",SOUTH],AXIS["Y",WEST]]""", AxisOrder.EastNorth)]
     public void PostgresCrsRegistry_TryParseAxisOrder_IgnoresInnerBaseGeographicAxesAndSemiMajorAxisParameter(
         string wkt, AxisOrder expected)
     {
