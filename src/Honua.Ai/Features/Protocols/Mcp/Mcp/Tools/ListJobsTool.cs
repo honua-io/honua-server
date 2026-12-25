@@ -5,8 +5,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.ControlPlane.Domain;
-using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing;
+using Honua.Geoprocessing.Diagnostics;
 using Honua.Ai.Protocols.Mcp.Models;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
@@ -136,9 +136,7 @@ internal sealed class ListJobsTool : IMcpTool
                 JobId = job.OperationId,
                 Status = job.Status.ToString(),
                 Phase = job.CurrentPhase,
-                ErrorMessage = string.IsNullOrWhiteSpace(job.ErrorMessage)
-                    ? null
-                    : WorkspacePathSanitizer.SanitizeForClient(job.ErrorMessage, workspace: null),
+                ErrorMessage = string.IsNullOrWhiteSpace(job.ErrorMessage) ? null : GpDiagnosticRedactor.RedactProse(job.ErrorMessage),
                 CorrelationId = job.Audit.CorrelationId,
                 Priority = job.Priority.ToString(),
                 CreatedAt = job.CreatedAt.ToString("O", CultureInfo.InvariantCulture),

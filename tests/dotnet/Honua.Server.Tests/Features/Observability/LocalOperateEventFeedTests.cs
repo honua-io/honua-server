@@ -675,13 +675,13 @@ public sealed partial class LocalOperateEventFeedTests
         jobStore.Add(NewExecutionJob("job-with-error", DateTimeOffset.UtcNow, ExecutionJobStatus.Failed) with
         {
             CurrentPhase = "Failed",
-            ErrorMessage = "The input layer has no geometry.",
+            ErrorMessage = "The input layer has no geometry; read from https://worker:hunter2@files.example/roads",
         });
         var feed = new LocalOperateEventFeed(NullLogger<LocalOperateEventFeed>.Instance, jobStore: jobStore);
 
         var page = await feed.ListAsync(new OperateEventFilter { Kinds = [OperateEventKind.Job], PageSize = 10 });
 
-        page.Items.Should().ContainSingle().Which.Summary.Should().Be("The input layer has no geometry.");
+        page.Items.Should().ContainSingle().Which.Summary.Should().StartWith("The input layer has no geometry").And.NotContain("hunter2");
     }
 
     [UnitTest]

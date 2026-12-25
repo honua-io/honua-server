@@ -8,12 +8,12 @@ using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
-using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.ControlPlane;
+using Honua.Geoprocessing.Diagnostics;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -834,7 +834,7 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
     }
 
     private static string? DescribeOutcome(string? error, string? phase)
-        => string.IsNullOrWhiteSpace(error) ? phase : WorkspacePathSanitizer.SanitizeForClient(error, workspace: null);
+        => string.IsNullOrWhiteSpace(error) ? phase : GpDiagnosticRedactor.RedactProse(error);
 
     private static OperateEvent MapExecutionJob(ExecutionJobRecord job)
     {

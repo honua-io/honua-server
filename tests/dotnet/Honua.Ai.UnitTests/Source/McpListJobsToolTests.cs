@@ -38,7 +38,7 @@ public sealed class McpListJobsToolTests
                     Job("gp-queued-1", ExecutionJobStatus.Queued, "Queued"),
                     Job("gp-failed-1", ExecutionJobStatus.Failed, "Failed") with
                     {
-                        ErrorMessage = "The input layer has no geometry; password=hunter2",
+                        ErrorMessage = "The input layer has no geometry; read from https://worker:hunter2@files.example/roads",
                         Audit = new OperationAuditInfo { CorrelationId = "corr-failed-1" },
                     }
                 ],
