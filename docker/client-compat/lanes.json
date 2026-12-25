@@ -1,6 +1,6 @@
 {
   "contract": "honua.client-compat-lanes/v1",
-  "_comment": "Every Docker client lane in compose.yml. The Real-Client Interop Matrix nightly runs all of them; the pull request lanes run those named by the `client_lanes` of the protocol shards a change selects in .github/ci-shards.json. client_lane is the lane identity the lane writes into its .cert.json envelopes. skip_allowance is the recorded number of skipped cases across a lane's envelopes; diff-baselines.py fails the lane when a run skips more. Lower an allowance when a lane stops skipping; never raise one to pass a run. paths are the lane's own sources and shared_paths those of every lane: a pull request that changes them runs the affected lanes, so a lane change is proven by the lane itself.",
+  "_comment": "Every Docker client lane in compose.yml. The Real-Client Interop Matrix nightly runs all of them; the pull request lanes run those named by the `client_lanes` of the protocol shards a change selects in .github/ci-shards.json. client_lane is the lane identity the lane writes into its .cert.json envelopes. skip_allowance is the recorded number of skipped cases across a lane's envelopes; diff-baselines.py fails the lane when a run skips more. Lower an allowance when a lane stops skipping; never raise one to pass a run. paths are the lane's own sources and shared_paths those of every lane: a pull request that changes them runs the affected lanes, so a lane change is proven by the lane itself. paths_outside_server_image are sources that .dockerignore keeps out of the image: a pull request that changes nothing else selects no lane through its shards.",
   "lanes": {
     "gdal": {
       "client_lane": "cli",
@@ -102,6 +102,7 @@
       ]
     }
   },
+  "paths_outside_server_image": ["tests/dotnet/"],
   "shared_paths": [
     "docker/client-compat/compose.yml",
     "docker/client-compat/lanes.json",

@@ -6,7 +6,7 @@ on:
   #   .github/codeql/pr-paths.txt (auth, admin endpoints, connections and
   #   secrets, import and object storage, SQL building, operation approval,
   #   the MCP and Studio AI surface, outbound HTTP proxies, sharing, sessions,
-  #   exports, workflows). That file
+  #   exports, the scan's own configuration). That file
   #   is the only list; scripts/ci/codeql-pr-paths.test.py fails when this
   #   block drifts. Other source changes wait for the trunk push or the weekly
   #   scan, which also covers test code.
@@ -90,8 +90,7 @@ on:
       - 'src/Honua.Protocols/GeoServices/Sharing/**'
       - 'src/Honua.Core/Core/Features/Infrastructure/Session/**'
       - 'src/Honua.Io/Features/Export/**'
-      - '.github/workflows/**'
-      - '.github/actions/**'
+      - '.github/workflows/codeql.yml'
       - '.github/codeql/**'
   schedule:
     # Run weekly on Monday at 00:00 UTC

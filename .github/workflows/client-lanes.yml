@@ -3,7 +3,8 @@ name: Client lanes
 # Runs Docker client lanes (docker/client-compat/lanes.json) against an image
 # built from the checked-out source and the client seed, then judges them:
 # every lane must exit 0, and diff-baselines.py --strict must pass, which also
-# fails a lane that skips more cases than its recorded allowance. The
+# fails a lane that skips more cases than its recorded allowance. Lanes that
+# share a job run one after another against one image build. The
 # Real-Client Interop Matrix nightly calls this with every lane; the protocol
 # client lanes beside PR Gate call it with the lanes of the shards a change
 # selects. Evidence, the gap report and per-shard results are CI artifacts.
@@ -12,7 +13,9 @@ on:
   workflow_call:
     inputs:
       lanes:
-        description: JSON array of lane names from docker/client-compat/lanes.json
+        description: >-
+          JSON array with one entry per job; an entry is a lane name from docker/client-compat/lanes.json,
+          or several joined by commas that share one server image build
         required: true
         type: string
       tier:
@@ -26,13 +29,13 @@ permissions:
 
 jobs:
   lane:
-    name: Client lane (${{ matrix.lane }})
+    name: Client lane (${{ matrix.lanes }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(inputs.lanes) }}
+        lanes: ${{ fromJSON(inputs.lanes) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,58 +73,25 @@ jobs:
             github_token=${{ github.token }}
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64
 
-      - name: Run lane against the built image
-        id: run
-        shell: bash
+      - name: Run the lanes against the built image
         env:
-          LANE: ${{ matrix.lane }}
+          LANES: ${{ matrix.lanes }}
           BUILD_OUTCOME: ${{ steps.build.outcome }}
           # Binds every lane's .cert.json receipt to the exact source revision under test.
           HONUA_SERVER_COMMIT: ${{ github.sha }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set +e
-          evidence="artifacts/client-interop/${LANE}"
-          mkdir -p "${evidence}"
-          compose=(docker compose -f docker/client-compat/compose.yml --profile "${LANE}")
-          exit_code=1
-          if [[ "${BUILD_OUTCOME}" == success ]]; then
-            "${compose[@]}" build seed "${LANE}"
-            exit_code=$?
-          fi
-          if [[ "${exit_code}" -eq 0 ]]; then
-            # The server image already exists, so compose reuses it without rebuilding.
-            "${compose[@]}" run --rm "${LANE}" 2>&1 | tee "${evidence}/lane.log"
-            exit_code=${PIPESTATUS[0]}
-          fi
-          if [[ "${exit_code}" -ne 0 ]]; then
-            printf 'lane=%s\nexit_code=%s\nrun_url=%s\n' "${LANE}" "${exit_code}" "${RUN_URL}" > "${evidence}/lane-exit-code.txt"
-            "${compose[@]}" logs --no-color postgres seed honua "${LANE}" > "${evidence}/compose.log" 2>&1
-          else
-            rm -f "${evidence}/lane.log"
-          fi
-          docker compose -f docker/client-compat/compose.yml down --remove-orphans
-          echo "exit_code=${exit_code}" >> "$GITHUB_OUTPUT"
+        run: scripts/client-compat/run-lanes.sh "$LANES" artifacts/client-lane-evidence
 
       - name: Upload lane evidence
         if: always()
         uses: ./.github/actions/upload-ci-evidence
         with:
           kind: evidence
-          suffix: client-compat-${{ matrix.lane }}
-          path: artifacts/client-interop/${{ matrix.lane }}
+          suffix: client-compat-job-${{ strategy.job-index }}
+          path: artifacts/client-lane-evidence
           tier: ${{ inputs.tier }}
-
-      - name: Fail a failed lane after preserving evidence
-        if: steps.run.outputs.exit_code != '0'
-        env:
-          LANE: ${{ matrix.lane }}
-          EXIT_CODE: ${{ steps.run.outputs.exit_code }}
-        run: |
-          echo "::error::Lane ${LANE} exited with code ${EXIT_CODE}"
-          exit 1
 
   verdict:
     name: Verdict
@@ -143,6 +113,7 @@ jobs:
       - name: Verify the lane manifest and artifact staging controls
         run: |
           python3 scripts/client-compat/client_lanes.py check
+          python3 -m unittest discover -s tests/python/unit -p 'test_client_*lane*.py' -v
           python3 -m unittest discover -s tests/python/unit -p test_client_interop_artifact_staging.py -v
 
       - name: Download lane evidence
@@ -150,7 +121,7 @@ jobs:
         with:
           path: artifacts/client-interop-downloads
           pattern: '*evidence-client-compat-*'
-          merge-multiple: false
+          merge-multiple: true
 
       - name: Stage current-run envelopes
         id: stage
