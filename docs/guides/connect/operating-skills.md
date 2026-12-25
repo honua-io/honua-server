@@ -5,7 +5,7 @@ description: "Use the quickstart's task-specific Agent Skills and verify their p
 ---
 # Honua operating skills
 
-The Compose quickstart carries five [Agent Skills](https://agentskills.io/specification)
+The Compose quickstart carries six [Agent Skills](https://agentskills.io/specification)
 under `skills/`, alongside `AGENTS.md`. Each directory contains `SKILL.md` and
 supporting references. Installation is explicit; the package does not change
 your home directory or permissions.
@@ -17,6 +17,7 @@ your home directory or permissions.
 | `honua-ops` | Health, failed jobs and layers, keys and access, approvals, upgrades and rollback | Automate / Deploy |
 | `honua-services` | Import, publish and verify filtered results | Publish Data |
 | `honua-tuning` | Measured publication budgets | Automate / Deploy |
+| `honua-wildfire-burn-impact` | Burn-impact analysis with GPU packs, which are off by default | Analyze |
 
 These workflow families align with geospatial-mcp's skills catalog. Its
 visualization, composition, query-shaping and publishing skills complement
