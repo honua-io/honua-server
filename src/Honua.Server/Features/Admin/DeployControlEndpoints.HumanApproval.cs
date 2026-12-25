@@ -32,10 +32,9 @@ internal static partial class DeployControlEndpoints
         {
             return DeployHumanApprovalDenied(exception);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(StatusCodes.Status503ServiceUnavailable,
-                "Service unavailable", DeployControlUnavailableMessage);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, DeployControlUnavailableMessage);
         }
     }
 

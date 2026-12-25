@@ -83,6 +83,18 @@ internal static class StandardErrorHelpers
             _ => CreateInternalServerError(context, internalErrorDetail)
         };
 
+    // For a caller that has no log line of its own for the failed query.
+    internal static IResult CreateLoggedQueryFailure(HttpContext context, Exception exception, string internalErrorDetail)
+    {
+        var statusCode = ExceptionMapper.Map(exception).StatusCode;
+        if (statusCode >= StatusCodes.Status500InternalServerError)
+        {
+            ServerErrorLog.Record(context, exception, statusCode);
+        }
+
+        return CreateQueryFailure(context, exception, internalErrorDetail);
+    }
+
     // A retryable outage, a refused layer, or a layer source refusal keeps its own status and message; anything else is a generic 500.
     internal static IResult CreateReadFailure(HttpContext context, Exception exception, string internalErrorDetail)
         => exception is ResourceAccessDeniedException
@@ -168,6 +180,12 @@ internal static class StandardErrorHelpers
             retryable);
 
         return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);
+    }
+
+    internal static IResult CreateRetryableUnavailable(HttpContext context, Exception cause, string detail)
+    {
+        ServerErrorLog.Record(context, cause, StatusCodes.Status503ServiceUnavailable);
+        return CreateServiceUnavailable(context, detail, retryable: true);
     }
 
     public static IResult CreateTooManyRequests(HttpContext context, string detail, int? retryAfterSeconds = null, IReadOnlyList<string>? additionalDetails = null)

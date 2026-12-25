@@ -85,7 +85,7 @@ internal sealed partial class OgcFeaturesQueryHandler
             catch (Exception exception) when (!httpContext.Response.HasStarted &&
                 exception is not (OperationCanceledException or OutOfMemoryException))
             {
-                var result = StandardErrorHelpers.CreateQueryFailure(
+                var result = StandardErrorHelpers.CreateLoggedQueryFailure(
                     httpContext, exception, "An error occurred while retrieving items.");
                 await result.ExecuteAsync(httpContext);
             }

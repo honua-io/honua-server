@@ -62,10 +62,8 @@ internal static class MetadataPrevalidationEndpoints
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status500InternalServerError,
-                "Metadata compatibility prevalidation could not be completed.");
+            return ProblemDetailsHelpers.CreateAdminServerError(
+                context, ex, "Metadata compatibility prevalidation could not be completed.");
         }
     }
 
