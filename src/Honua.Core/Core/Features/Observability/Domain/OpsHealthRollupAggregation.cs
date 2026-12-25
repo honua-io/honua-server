@@ -101,7 +101,6 @@ public static class OpsHealthRollupAggregation
         var poolCount = 0;
         var dbActive = 0;
         double cacheSum = 0;
-        double errorSum = 0;
         var breakdown = new Dictionary<string, int>(StringComparer.Ordinal);
 
         foreach (var point in points)
@@ -140,7 +139,6 @@ public static class OpsHealthRollupAggregation
 
             dbActive += point.DbActiveConnections;
             cacheSum += point.CacheHitRatio;
-            errorSum += point.ErrorRate;
         }
 
         return new OpsHealthVitalsPoint
@@ -153,7 +151,7 @@ public static class OpsHealthRollupAggregation
             DbPoolUtilization = poolCount > 0 ? poolSum / poolCount : null,
             DbActiveConnections = dbActive,
             CacheHitRatio = cacheSum / points.Count,
-            ErrorRate = errorSum / points.Count,
+            ErrorRate = points.Average(point => point.ErrorRate),
         };
     }
 
