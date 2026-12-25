@@ -174,10 +174,7 @@ internal static class ObservabilityServiceCollectionExtensions
             {
                 ObservabilityTracker = tracker,
                 RevisionLagTracker = lagTracker,
-                CdnInvalidator = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICdnInvalidator>(),
                 PurgeReliability = sp.GetService<Honua.Infrastructure.SharedCaching.CdnPurgeReliability>(),
-                OutputCacheTtl = sp.GetService<IOptions<OutputCacheTtlOptions>>(),
-                SharedCacheOptions = sp.GetService<IOptionsMonitor<Honua.Infrastructure.SharedCaching.SharedCacheOptions>>(),
             });
         });
     }

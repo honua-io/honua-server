@@ -56,6 +56,17 @@ public sealed class OpsWatchdogEventMapperTests
         OpsWatchdogEventMapper.Map(document.RootElement).Should().BeNull();
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_MessageWithACredential_IsRedacted()
+    {
+        using var original = Envelope("needs_person", "Critical");
+        using var document = JsonDocument.Parse(original.RootElement.GetRawText()
+            .Replace("requested restart preceded recovery.", "Host=db;Password=hunter2;", StringComparison.Ordinal));
+
+        OpsWatchdogEventMapper.Map(document.RootElement)!.Explanation.Should().Contain("Host=db").And.NotContain("hunter2");
+    }
+
     [UnitTheory]
     [InlineData("message")]
     [InlineData("stage")]

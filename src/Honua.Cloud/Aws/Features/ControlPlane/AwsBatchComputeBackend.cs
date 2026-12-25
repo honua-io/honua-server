@@ -124,7 +124,7 @@ internal static class AwsBatchJobDefinitionTierSelector
 
 internal static class AwsBatchStateMapper
 {
-    public const string CancelReason = "Cancelled by Honua control plane";
+    public const string CancelReason = ExecutionJobCancellation.ProviderReason;
 
     public static ExecutionJobStatus MapStatus(string? awsStatus)
     {
