@@ -56,6 +56,7 @@ Before creating the installation, use the host's tools to check:
 | Compose | `docker compose version` meets the [quickstart](quickstart.md) minimum, currently 2.23.1. A standalone old `docker-compose` command is not the same prerequisite. |
 | Supporting tools | Python 3.11+, OpenSSL 3, and the shell utilities used by the selected procedure. On Windows, choose the documented PowerShell/WSL path. |
 | Capacity and ownership | Available disk space on the installation and Docker storage filesystems, Docker memory allocation, a writable installation directory, and existing projects that must be preserved. Report measured values; do not invent a certified resource minimum. |
+| Managed keys | Two distinct AWS KMS or Vault Transit keys and a workload identity that can use them. The package does not start without them; see [Set the managed keys](quickstart.md#set-the-managed-keys). |
 | Ports | Unused loopback HTTP and gRPC ports, propagated consistently into configuration and client URLs. |
 | Published artifacts | The chosen server image is anonymously pullable for the intended platform, and the exact client versions can be fetched. Record the resolved image digest. |
 
@@ -68,13 +69,8 @@ is broken or that the evaluator needs registry credentials.
 
 ### Start, connect, and prove the installation
 
-Follow the [package quickstart](quickstart.md). Its `HONUA_IMAGE` is the
-2026.1 release channel `ghcr.io/honua-io/honua-server:2026.1-rc`. That tag is
-not published until release promotion. The
-[artifact receipt](../reference/local-preview-artifact.md) qualifies
-`nightly-0e03bdd` only; do not treat its digest or checks as evidence for the
-RC tag. Until the channel tag exists, a local evaluation uses that preview
-image and says so. Create an isolated Compose
+Follow the [package quickstart](quickstart.md) and use the server image that it
+sets. Create an isolated Compose
 project, generate installation secrets directly into protected local files,
 start Honua/PostGIS with persistent volumes, and verify readiness and an
 authenticated operation. Then connect the agent as described in step 3. For a

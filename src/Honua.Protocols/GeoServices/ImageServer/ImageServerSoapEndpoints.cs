@@ -9,6 +9,7 @@ using System.Xml.Linq;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
@@ -83,7 +84,7 @@ internal static partial class ImageServerSoapEndpoints
 
         var operation = request.Operation!;
         var soapNamespace = request.SoapNamespace!;
-        var operationNamespace = operation.Name.Namespace;
+        XNamespace operationNamespace = operation.Name.NamespaceUri();
         var operationName = operation.Name.LocalName;
         var authorizationOperation = operationName switch
         {

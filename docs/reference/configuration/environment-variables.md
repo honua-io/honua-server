@@ -423,6 +423,13 @@ These limits apply to every file import. A refused file ends the import with an 
 
 A GeoParquet file can be uncompressed or use Snappy, GZIP, Brotli, Zstandard or LZ4_RAW compression. LZO compression is refused, and so is the older LZ4 compression when a column is delta-encoded; the error names the compression.
 
+### XML limits
+
+These limits are fixed.
+
+- **XML requests:** in the XML of an OGC, SOAP or style request, a sign-in response or a GPX file, a name or a namespace may have at most 1,024 characters, and one element at most 1,024 attributes. XML read from another server has the same limits. Some protocols answer with their general error for XML that is not valid.
+- **SAML signatures:** a `PrefixList` may name at most 256 different prefixes. A sign-in response or sign-out request over it is refused.
+
 ## Admission and pooling
 
 Database connection pool and query admission:

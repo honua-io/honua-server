@@ -57,6 +57,7 @@
     <EmbeddedResource Include="Features/Infrastructure/Crs/Resources/epsg-axis-order.txt" />
     <EmbeddedResource Include="Features/Infrastructure/Crs/Resources/geoparquet-crs-projjson.json" />
     <EmbeddedResource Include="Features/Tiles/Catalog/*.json" />
+    <EmbeddedResource Include="Features/Infrastructure/Xml/XmlNameVocabulary.txt" LogicalName="Honua.Core.XmlNameVocabulary.txt" />
   </ItemGroup>
 
   <ItemGroup>

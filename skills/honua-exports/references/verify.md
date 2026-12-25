@@ -4,7 +4,8 @@ Call a file Export done only after readback confirms a `ready` Version and reach
 
 1. Read `GET /api/v1/admin/exports/{exportId}` (`admin.exports.get`) and record:
    - `status` (must be `ready`)
-   - `currentVersion`
+   - `message` (must be empty; otherwise the newest job failed or was cancelled)
+   - `currentVersion` (must differ from the Version noted before the Export)
    - `collectionUrl`
    - `publicUrl` or `notPublicReason`
    - `versions` entry matching `currentVersion` (`featureCount` and `artifacts` byte sizes)

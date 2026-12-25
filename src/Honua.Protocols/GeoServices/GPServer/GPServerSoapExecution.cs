@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Protocols.GeoServices.GPServer.Models;
 using Honua.Geoprocessing;
 using Honua.Protocols.GeoServices.Soap;
@@ -249,8 +250,8 @@ internal static partial class GPServerSoapExecution
     {
         var qualified = value.Attribute(Xsi + "type")?.Value ?? throw Invalid("A GPValue requires xsi:type.");
         var parts = qualified.Split(':');
-        var ns = parts.Length == 2 ? value.GetNamespaceOfPrefix(parts[0]) : value.GetDefaultNamespace();
-        if (parts.Length > 2 || ns is null || !GeoServicesSoapNamespaces.IsSupported(ns))
+        var ns = parts.Length == 2 ? value.NamespaceUriOfPrefix(parts[0]) : value.DefaultNamespaceUri();
+        if (parts.Length > 2 || !GeoServicesSoapNamespaces.IsSupported(ns))
         {
             throw Invalid("Invalid GPValue type namespace.");
         }
@@ -275,12 +276,12 @@ internal static partial class GPServerSoapExecution
         return false;
     }
 
-    private static string RequiredScalar(XElement parent, string name)
+    private static string RequiredScalar(XElement parent, XName name)
     {
         var child = parent.Element(name);
         if (child is null || child.HasElements || string.IsNullOrWhiteSpace(child.Value))
         {
-            throw Invalid($"{name} requires a non-empty scalar value.");
+            throw Invalid($"{name.LocalName} requires a non-empty scalar value.");
         }
         return child.Value;
     }
@@ -291,7 +292,7 @@ internal static partial class GPServerSoapExecution
         {
             throw Invalid($"{parent.Name.LocalName} must not contain text outside its arguments.");
         }
-        if (parent.Elements().FirstOrDefault(child => child.Name.Namespace != XNamespace.None || !names.Contains(child.Name.LocalName, StringComparer.Ordinal)) is { } unsupported)
+        if (parent.Elements().FirstOrDefault(child => child.Name.NamespaceUri().Length != 0 || !names.Contains(child.Name.LocalName, StringComparer.Ordinal)) is { } unsupported)
         {
             throw Invalid($"{parent.Name.LocalName} does not accept the '{unsupported.Name.LocalName}' argument.");
         }

@@ -324,6 +324,23 @@ public sealed class SamlAssertionValidatorTests
         Assert.Contains(expectedReason, result.FailureReason!, StringComparison.Ordinal);
     }
 
+    [UnitTheory]
+    [InlineData(256, "signature is invalid")]
+    [InlineData(257, "may name at most 256 prefixes")]
+    public void Validate_PrefixListOfManyPrefixes_IsReadUpToTheLimit(int prefixCount, string expectedReason)
+    {
+        using var cert = SamlTestAssertions.CreateSigningCertificate();
+        var validator = CreateValidator(SamlTestAssertions.ToBase64Der(cert));
+        var prefixes = string.Join(' ', Enumerable.Range(1, prefixCount - 1).Select(static index => $"p{index}").Prepend("xs"));
+        var response = OpenSamlShapedResponse.Create(cert, "user@example.com")
+            .Replace("PrefixList=\"xs\"", $"PrefixList=\"{prefixes}\"", StringComparison.Ordinal);
+
+        var result = validator.Validate(response);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(expectedReason, result.FailureReason!, StringComparison.Ordinal);
+    }
+
     [UnitTest]
     public void Validate_InclusiveNamespacesOutsideExcC14nNamespace_IsIgnored()
     {

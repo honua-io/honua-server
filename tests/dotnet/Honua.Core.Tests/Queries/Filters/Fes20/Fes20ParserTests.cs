@@ -921,6 +921,16 @@ public sealed class Fes20ParserTests
         act.Should().Throw<Fes20ParseException>();
     }
 
+    [UnitTheory]
+    [InlineData("<parcelRow xmlns='urn:example:features'/>", "got {urn:example:features}parcelRow")]
+    [InlineData("<parcelRow/>", "got parcelRow")]
+    public void ParseFilter_UnknownRootElement_ReportsTheNameTheDocumentWrote(string xml, string expected)
+    {
+        var act = () => Fes20Parser.ParseFilter(xml);
+
+        act.Should().Throw<Fes20ParseException>().Which.Message.Should().EndWith(expected);
+    }
+
     private static LineString ParseLine(string gmlLineString)
         => ParseGeometry($"""
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
