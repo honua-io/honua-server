@@ -90,7 +90,7 @@ internal sealed class AuditChainHeadPublication(IOptions<AuditChainVerificationO
             }
 
             return clock.GetUtcNow() >= dueAt
-                ? "No published chain head has been confirmed since this server started, so the check covers only the rows in the database."
+                ? "No published chain head is confirmed, so the check covers only the rows in the database."
                 : null;
         }
     }

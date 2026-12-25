@@ -38,6 +38,32 @@ public sealed class AuditChainVerificationTests
     }
 
     [UnitTest]
+    public async Task Verifier_ThatCannotBeConstructedAtFirst_LeavesTheServerRunningAndVerifiesOnTheNextPass()
+    {
+        var constructions = 0;
+        using var provider = new ServiceCollection()
+            .AddScoped<IAuditLogIntegrityVerifier>(_ => Interlocked.Increment(ref constructions) == 1
+                ? throw new InvalidOperationException("The database connection is not configured")
+                : new FakeVerifier(new AuditIntegrityReport { Verified = true, RowsChecked = 1, UnhashedRows = 0 }))
+            .BuildServiceProvider();
+        using var service = new AuditChainVerificationBackgroundService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new AuditChainVerificationOptions { InitialDelay = TimeSpan.Zero, Interval = TimeSpan.FromMilliseconds(50) }),
+            NullLogger<AuditChainVerificationBackgroundService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+        while (!service.HasVerified && !service.ExecuteTask!.IsCompleted && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(20);
+        }
+
+        service.ExecuteTask!.IsFaulted.Should().BeFalse();
+        service.HasVerified.Should().BeTrue();
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [UnitTest]
     public async Task Verifier_WhenChainIntact_PublishesHealthySignal()
     {
         var okReport = new AuditIntegrityReport

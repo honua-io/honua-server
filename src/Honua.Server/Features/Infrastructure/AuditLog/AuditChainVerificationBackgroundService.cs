@@ -113,11 +113,11 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
         return !HasVerified || (awaitsHead && !IsChainBroken);
     }
 
-    // Only a host with a Postgres audit log has a verifier.
+    // Only a host with a Postgres audit log has a verifier. Constructing one can fail, so that is left to the pass.
     private bool CanVerify()
     {
         using var scope = _scopeFactory.CreateScope();
-        return scope.ServiceProvider.GetService<IAuditLogIntegrityVerifier>() is not null;
+        return scope.ServiceProvider.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IAuditLogIntegrityVerifier));
     }
 
     private void UseAnchorPublisher(Action<AuditChainAnchorPublisher> use)
