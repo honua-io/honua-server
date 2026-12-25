@@ -4,6 +4,7 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Models;
 
@@ -98,7 +99,7 @@ internal static class DeployControlRollbackResponses
                 .ConfigureAwait(false);
             return (handle, null);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
         {
             if (await TryCreateRetryPendingProblemAsync(invocation.DeployWorkflowService, operationId).ConfigureAwait(false) is { } retryPending)
             {
