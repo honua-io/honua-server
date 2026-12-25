@@ -598,8 +598,10 @@ be put back, when it names a database that the restore did not select, or when t
 prior image itself needs manual intervention. If the prior image was deployed but the final check
 fails, the restore is `Failed` and the secret keeps naming the restored database, because the running
 image uses it. In every case `currentPhase` on the operation names the step that failed and what is
-known about the database in the secret. If the secret names a database that the restore did not
-select, `currentPhase` says so without naming it.
+known about the database in the secret. If the executor finds another database in the secret
+when it puts the secret back, `currentPhase` says so without naming that database. When the executor
+leaves the secret as it is, `currentPhase` says where the secret was last pointed, so check the
+secret itself before you change it.
 
 Restore progress is recorded durably. After a restart, the executor resumes a known
 RDS restore or deployment from its checkpoint. If interruption leaves the provider
