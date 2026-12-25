@@ -396,6 +396,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             // Statistics budget elapsed. Coordinates already succeeded.
         }
 
+        RasterExecutionRecorder.Current?.ForgetToolFailure();
         return coordinates;
     }
 

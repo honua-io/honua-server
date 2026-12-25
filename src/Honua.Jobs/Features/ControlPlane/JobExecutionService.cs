@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization;
 using Honua.Core.Features.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Licensing.Abstractions;
 
@@ -642,7 +643,10 @@ internal sealed partial class JobExecutionService : BackgroundService
         // fences artifact publication: a stale attempt cannot publish after requeue.
         using var context = new JobExecutionContext(
             operationId, workerId, jobStore, logStore, job.HeartbeatPolicy ?? JobHeartbeatPolicy.Default, jobCts, logger,
-            running.AttemptCount, licenseCancellation);
+            running.AttemptCount, licenseCancellation)
+        {
+            TimeLimit = timeoutCts.Token,
+        };
 
         // Linked to host shutdown only. The executor can still be running after
         // its token is cancelled, and a missing beat makes the reconciler treat
@@ -1388,6 +1392,7 @@ internal sealed partial class JobExecutionService : BackgroundService
                 PercentComplete = null,
                 ErrorMessage = null,
                 ProviderOperationId = null,
+                RasterExecutionJson = null,
                 CompletedAt = null,
                 ArtifactReferences = latestBeforeRequeue.CommittedEffectReferences,
                 Warnings = latestBeforeRequeue.CommittedEffectReferences.Count > 0
@@ -1655,12 +1660,18 @@ internal sealed partial class JobExecutionContext(
     int claimedAttempt = 0,
     CancellationToken licenseCancellation = default) : IJobExecutionContext, IDisposable
 {
+    private const int MaxCasRetries = 10;
+
     private static readonly TimeSpan HeartbeatRetryDelay = TimeSpan.FromSeconds(2);
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private int _leaseLost;
 
     public string OperationId => operationId;
+
+    public CancellationToken TimeLimit { get; init; }
+
+    public bool JobTimeLimitReached => TimeLimit.IsCancellationRequested;
 
     internal bool LeaseLost => Volatile.Read(ref _leaseLost) != 0;
 
@@ -1743,14 +1754,13 @@ internal sealed partial class JobExecutionContext(
         string artifactReference, bool committedEffect, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(artifactReference);
-        const int maxCasRetries = 10;
 
         licenseCancellation.ThrowIfCancellationRequested();
 
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            for (var attempt = 0; attempt < maxCasRetries; attempt++)
+            for (var attempt = 0; attempt < MaxCasRetries; attempt++)
             {
                 licenseCancellation.ThrowIfCancellationRequested();
                 var job = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
@@ -1803,8 +1813,45 @@ internal sealed partial class JobExecutionContext(
             }
 
             throw new InvalidOperationException(
-                $"Failed to durably publish an artifact reference for job '{operationId}' after {maxCasRetries} "
+                $"Failed to durably publish an artifact reference for job '{operationId}' after {MaxCasRetries} "
                 + "version conflicts.");
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task RecordRasterExecutionAsync(
+        RasterExecutionTelemetrySummary summary,
+        CancellationToken cancellationToken = default)
+    {
+        var rasterExecutionJson = RasterExecutionTelemetryJson.Serialize(summary);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            for (var attempt = 0; attempt < MaxCasRetries; attempt++)
+            {
+                var job = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+                if (!TryObserveLease(job))
+                {
+                    return;
+                }
+
+                var updated = job with
+                {
+                    RasterExecutionJson = rasterExecutionJson,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                    LastHeartbeatAt = DateTimeOffset.UtcNow
+                };
+                if (await jobStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
+                {
+                    return;
+                }
+            }
+
+            throw new InvalidOperationException(
+                $"Failed to record the raster execution of job '{operationId}' after {MaxCasRetries} version conflicts.");
         }
         finally
         {
