@@ -1,11 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Text.RegularExpressions;
+using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit;
 using Microsoft.Extensions.ObjectPool;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -85,6 +89,44 @@ public sealed class DbscanTileBorderIntegrationTests(PostgresFixture fixture)
         }
     }
 
+    [Fact]
+    public async Task Cluster_WorldwideExtent_JoinsPointsAcrossTheAntimeridian()
+    {
+        // The ring leaves no gap wider than eps, so the tiles go all the way round and start at the antimeridian.
+        var ring = Enumerable.Range(0, 2_398).Select(step => new MapPoint(100 + step, -179.8 + (0.15 * step), 60));
+
+        var clusters = await ClusterAsync([(1, -179.9, 0), (2, 179.9, 0), (3, 90, 0), .. ring], new DbscanCase(EpsMetres: 100_000, MinPoints: 2));
+
+        clusters[1].Should().NotBeNull("the points are 22 km apart").And.Be(clusters[2]);
+        clusters[3].Should().BeNull();
+        ring.Select(point => clusters[point.Id]).Distinct().Should().ContainSingle().Which.Should().NotBeNull().And.NotBe(clusters[1]);
+    }
+
+    [Fact]
+    public async Task Cluster_ManyPointsAroundATileBorder_IsOneCluster()
+    {
+        var dense = Enumerable.Range(0, 600).Select(step => AtEquator(100 + step, 399 + (step / 300d))).ToArray();
+
+        var clusters = await ClusterAsync([AtEquator(1, 0), AtEquator(2, 4_000), .. dense], new DbscanCase(EpsMetres: 10_000, MinPoints: 5));
+
+        dense.Select(point => clusters[point.Id]).Distinct().Should().ContainSingle().Which.Should().NotBeNull();
+        clusters[1].Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Cluster_PointsNearAPole_AreHeldByFewTiles()
+    {
+        const int polarPoints = 300;
+        var points = Enumerable.Range(0, polarPoints).Select(step => new MapPoint(100 + step, -180 + (1.2 * step), 88.5)).ToList();
+        points.Add(new MapPoint(1, 0, -70));
+
+        var plan = await ExplainAsync(points, new DbscanCase(EpsMetres: 100_000, MinPoints: 5));
+
+        var numbered = plan.SkipWhile(line => !line.Contains("CTE numbered", StringComparison.Ordinal)).Skip(1).First();
+        var copies = double.Parse(Regex.Match(numbered, "rows=([0-9.]+)").Groups[1].Value, CultureInfo.InvariantCulture);
+        copies.Should().BeInRange(polarPoints, 20 * polarPoints);
+    }
+
     private static HashSet<long> Reached(long core, Dictionary<long, long[]> neighbours, HashSet<long> cores)
     {
         var reached = new HashSet<long> { core };
@@ -128,7 +170,34 @@ public sealed class DbscanTileBorderIntegrationTests(PostgresFixture fixture)
 
     private static MapPoint AtEquator(long id, double kilometres) => new(id, kilometres * 1_000 / EquatorMetresPerDegree, 0);
 
-    private async Task<Dictionary<long, long?>> ClusterAsync(IReadOnlyList<MapPoint> points, DbscanCase dbscan)
+    private Task<Dictionary<long, long?>> ClusterAsync(IReadOnlyList<MapPoint> points, DbscanCase dbscan)
+        => ReadAsync(points, dbscan, async command =>
+        {
+            var clusters = new Dictionary<long, long?>();
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                clusters[reader.GetInt64(0)] = reader.IsDBNull(1) ? null : reader.GetInt64(1);
+            }
+
+            return clusters;
+        });
+
+    private Task<List<string>> ExplainAsync(IReadOnlyList<MapPoint> points, DbscanCase dbscan)
+        => ReadAsync(points, dbscan, async command =>
+        {
+            command.CommandText = "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) " + command.CommandText;
+            var plan = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                plan.Add(reader.GetString(0));
+            }
+
+            return plan;
+        });
+
+    private async Task<T> ReadAsync<T>(IReadOnlyList<MapPoint> points, DbscanCase dbscan, Func<NpgsqlCommand, Task<T>> read)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("DbscanTiles");
         try
@@ -140,7 +209,10 @@ public sealed class DbscanTileBorderIntegrationTests(PostgresFixture fixture)
                     objectid bigint PRIMARY KEY, layer_id integer, geometry geometry, attributes jsonb);
                 INSERT INTO {schema}.features (objectid, layer_id, geometry, attributes) VALUES {rows};
                 """);
-            return await ReadClustersAsync(schema, dbscan);
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using var command = connection.CreateCommand();
+            Configure(command, schema, dbscan);
+            return await read(command);
         }
         finally
         {
@@ -148,7 +220,7 @@ public sealed class DbscanTileBorderIntegrationTests(PostgresFixture fixture)
         }
     }
 
-    private async Task<Dictionary<long, long?>> ReadClustersAsync(string schema, DbscanCase dbscan)
+    private static void Configure(NpgsqlCommand command, string schema, DbscanCase dbscan)
     {
         var pool = new DefaultObjectPoolProvider().Create(new Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy());
         var built = new FeatureQueryBuilder(pool, new GeometryProcessor(), schema).BuildClusterQuery(
@@ -163,23 +235,12 @@ public sealed class DbscanTileBorderIntegrationTests(PostgresFixture fixture)
                 ReturnHullPerCluster = false,
                 MaxInputFeatures = 10_000
             });
-        await using var connection = await fixture.DataSource.OpenConnectionAsync();
-        await using var command = connection.CreateCommand();
         command.CommandText = built.Sql;
         command.Parameters.AddWithValue(1);
         foreach (var parameter in built.WhereParameters)
         {
             command.Parameters.AddWithValue(parameter);
         }
-
-        var clusters = new Dictionary<long, long?>();
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
-        {
-            clusters[reader.GetInt64(0)] = reader.IsDBNull(1) ? null : reader.GetInt64(1);
-        }
-
-        return clusters;
     }
 
     private sealed record DbscanCase(double EpsMetres, int MinPoints);

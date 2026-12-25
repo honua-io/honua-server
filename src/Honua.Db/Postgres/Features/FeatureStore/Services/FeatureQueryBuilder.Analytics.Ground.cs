@@ -173,7 +173,7 @@ internal sealed partial class FeatureQueryBuilder
                 FROM filtered f
             ), plane_located AS (
                 SELECT p.*,
-                    d.center_lon_single, d.mid_lat, d.origin_lon, d.min_y, d.width_m, d.height_m,
+                    d.center_lon_single, d.mid_lat, d.origin_lon, d.min_y, d.width_deg, d.width_m, d.height_m,
                     d.metres_per_degree_lat, d.metres_per_degree_lon, d.split,
                     CASE
                         WHEN p.plane_lon IS NULL THEN NULL
