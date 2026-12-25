@@ -35,6 +35,46 @@ public sealed partial class GrpcMaskedFieldPredicateTests
     }
 
     [UnitTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/DescribeService")]
+    public async Task DescribeService_StatesStatisticsAreNotSupportedOverGrpc()
+    {
+        var service = _service with
+        {
+            Metadata = _service.Metadata with { Description = "Road network service." }
+        };
+        _resourceValidator.ValidateServiceV2Async("test", Arg.Any<CancellationToken>())
+            .Returns(Honua.Core.Features.Validation.Abstractions.ResourceValidationResult.Success(
+                service, ServiceMetadataSnapshot(1)));
+        using var context = CreateCallContext();
+
+        var response = await _sut.DescribeService(new() { ServiceId = "test" }, context);
+
+        response.Service.Description.Should().Be(
+            $"Road network service. {Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.UnsupportedStatisticsNotice}");
+        AssertNoRead();
+    }
+
+    [UnitTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/DescribeService")]
+    public async Task DescribeService_EmptyDescription_ReportsStatisticsLimitationWithoutLeadingSpace()
+    {
+        var service = _service with
+        {
+            Metadata = _service.Metadata with { Description = null }
+        };
+        _resourceValidator.ValidateServiceV2Async("test", Arg.Any<CancellationToken>())
+            .Returns(Honua.Core.Features.Validation.Abstractions.ResourceValidationResult.Success(
+                service, ServiceMetadataSnapshot(1)));
+        using var context = CreateCallContext();
+
+        var response = await _sut.DescribeService(new() { ServiceId = "test" }, context);
+
+        response.Service.Description.Should().Be(
+            Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.UnsupportedStatisticsNotice);
+        AssertNoRead();
+    }
+
+    [UnitTest]
     [Endpoint("POST /geospatial.v1.FeatureService/DescribeLayer")]
     public async Task DescribeLayer_ProjectedBbox_PreservesCoordinatesAndCrs()
     {
