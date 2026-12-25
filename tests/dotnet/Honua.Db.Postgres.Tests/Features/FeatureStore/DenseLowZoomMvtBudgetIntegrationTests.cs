@@ -155,6 +155,26 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
         }
     }
 
+    [IntegrationTheory]
+    [InlineData(0, null, "OBJECTID", "name", "objectid", "payload")]
+    [InlineData(1000, null, "OBJECTID", "name", "objectid", "payload")]
+    [InlineData(1000, "payload", "OBJECTID", "name", "objectid")]
+    public async Task BuildMvtTileQuery_RowStoresAnObjectIdAttribute_KeepsTheRowIdentifierUnderThatKey(
+        int featureLimit, string? maskedField, params string[] expectedKeys)
+    {
+        await _fixture.ExecuteAsync(
+            $"UPDATE {_schema}.features SET attributes = attributes || jsonb_build_object('objectid', -1, 'OBJECTID', -2)");
+        var query = new FeatureQuery { SpatialReferenceSrid = 4326, EnforcedMaskedFields = maskedField is null ? null : [maskedField] };
+        var limits = new TileLimits { MaxTileSize = long.MaxValue, MaxFeaturesPerTile = featureLimit };
+
+        var tile = await ExecuteScalarAsync(CreateQueryBuilder().BuildMvtTileQuery(1, 0, 0, 0, query, Options, limits));
+
+        var features = MvtTileDecoder.Decode(tile!).Layer("layer").Features.ToList();
+        features.Should().HaveCount(16 + 2).And.OnlyContain(feature => feature.Attributes.Keys.Order(StringComparer.Ordinal).SequenceEqual(expectedKeys));
+        features.Should().OnlyContain(feature => Equals(feature.Attributes["OBJECTID"], -2L));
+        features.Select(feature => feature.Attributes["objectid"]).Should().OnlyHaveUniqueItems().And.NotContain(-1L);
+    }
+
     [IntegrationTest]
     public async Task GetMvtTile_DenserThanTheFeatureCapWithLowIdsInOneCorner_CoversTheWholeTile()
     {
