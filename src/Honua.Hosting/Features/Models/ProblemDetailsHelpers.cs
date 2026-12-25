@@ -20,15 +20,15 @@ internal static class ProblemDetailsHelpers
         => CreateProblem(context, AdminType, statusCode, title, detail);
 
     public static IResult CreateAdminUnavailable(HttpContext context, Exception cause, string detail)
-        => CreateLoggedAdminProblem(context, cause, StatusCodes.Status503ServiceUnavailable, detail);
+    {
+        ServerErrorLog.Record(context, cause, StatusCodes.Status503ServiceUnavailable);
+        return CreateAdminProblem(context, StatusCodes.Status503ServiceUnavailable, detail);
+    }
 
     public static IResult CreateAdminServerError(HttpContext context, Exception cause, string detail)
-        => CreateLoggedAdminProblem(context, cause, StatusCodes.Status500InternalServerError, detail);
-
-    private static IResult CreateLoggedAdminProblem(HttpContext context, Exception cause, int statusCode, string detail)
     {
-        ServerErrorLog.Record(context, cause, statusCode);
-        return CreateAdminProblem(context, statusCode, detail);
+        ServerErrorLog.Record(context, cause, StatusCodes.Status500InternalServerError);
+        return CreateAdminProblem(context, StatusCodes.Status500InternalServerError, detail);
     }
 
     public static ProblemDetailsResponse CreateAdminProblemDetails(HttpContext context, int statusCode, string detail)
