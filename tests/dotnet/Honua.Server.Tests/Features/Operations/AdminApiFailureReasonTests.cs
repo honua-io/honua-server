@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Infrastructure.Models;
 using Honua.Server.Features.Operations;
 using Honua.TestKit.Attributes;
 
@@ -22,19 +23,32 @@ public sealed class AdminApiFailureReasonTests
         => Assert.Equal($"{StatusLine}.", Describe(new OperationPolicyContext(), "Layer 'roads' already exists."));
 
     [UnitTheory]
-    [InlineData("A role named 'field-crew' already exists.")]
     [InlineData("The metadata snapshot has changed. Refresh and retry.")]
     [InlineData("A network dataset with this id is already registered.")]
-    [InlineData("Connection is in use by 3 published layer(s).")]
-    [InlineData("Layer 4 not found in service 'city_parcels'.")]
     [InlineData("The current snapshot ETag is required in If-Match.")]
     [InlineData("Change summary must be 1000 characters or fewer.")]
     [InlineData("Conflict review is not supported for this service's data provider.")]
     [InlineData("Deploy operation '0f8fad5b-d9cb-469f-a165-70867728950e' was not found.")]
     [InlineData("Policy abcdefab-abcd-abcd-abcd-abcdefabcdef already exists.")]
-    [InlineData("API key not found, expired, or revoked")]
-    public void PlainSentence_IsShown(string detail)
+    [InlineData("Table name is required")]
+    public void ProblemDetail_IsShown(string detail)
         => Assert.Equal($"{StatusLine}: {detail}", Describe(Approved, detail));
+
+    [UnitTheory]
+    [InlineData("Connection is in use by 3 published layer(s).")]
+    [InlineData("Layer 4 not found in service 'city_parcels'.")]
+    [InlineData("A role named 'field-crew' already exists.")]
+    [InlineData("Connection is in use by services")]
+    [InlineData("Service 'city_parcels' not found.")]
+    [InlineData("The catalog was updated concurrently. Retry the request.")]
+    [InlineData("Primary key must be an integer column.")]
+    [InlineData("API key not found, expired, or revoked")]
+    public void FailureEnvelopeMessage_IsShown(string message)
+        => Assert.Equal($"{StatusLine}: {message}", DescribeAnswer(ApiResponse<object>.Failure(message)));
+
+    [UnitTest]
+    public void MessageOfAnAnswerThatIsNotAFailure_KeepsTheStatusLine()
+        => Assert.Equal($"{StatusLine}.", DescribeAnswer(ApiResponse<object>.SuccessWithMessage("Connection is in use by services")));
 
     [UnitTheory]
     [InlineData("42P01: relation \"gis.parcels\" does not exist")]
@@ -62,13 +76,26 @@ public sealed class AdminApiFailureReasonTests
     [InlineData("The source https://app:opaque-value@files.example/a?token=opaque-value was refused.")]
     [InlineData("Npgsql.PostgresException: 42P01: relation does not exist")]
     [InlineData("first line\nsecond line")]
-    public void DetailThatIsNotAPlainSentence_KeepsTheStatusLine(string detail)
-        => Assert.Equal($"{StatusLine}.", Describe(Approved, detail));
+    [InlineData("Value cannot be null. (Parameter 'graph')")]
+    public void TextThatIsNotAPlainSentence_KeepsTheStatusLine(string text)
+    {
+        Assert.Equal($"{StatusLine}.", Describe(Approved, text));
+        Assert.Equal($"{StatusLine}.", DescribeAnswer(ApiResponse<object>.Failure(text)));
+    }
 
-    [UnitTest]
-    public void LongDetail_IsCut()
-        => Assert.InRange(Describe(Approved, string.Join(' ', Enumerable.Repeat("word", 1000))).Length, 500, 560);
+    [UnitTheory]
+    [InlineData(100, true)]
+    [InlineData(101, false)]
+    public void TextOverTheLimit_KeepsTheStatusLine(int fiveCharacterWords, bool isShown)
+    {
+        var text = string.Concat(Enumerable.Repeat("word ", fiveCharacterWords - 1)) + "words";
+
+        Assert.Equal(isShown ? $"{StatusLine}: {text}" : $"{StatusLine}.", Describe(Approved, text));
+    }
 
     private static string Describe(OperationPolicyContext context, string detail)
         => AdminApiFailureReason.Describe(context, StatusLine, JsonSerializer.Serialize(new { detail }));
+
+    private static string DescribeAnswer(ApiResponse<object> answer)
+        => AdminApiFailureReason.Describe(Approved, StatusLine, JsonSerializer.Serialize(answer));
 }

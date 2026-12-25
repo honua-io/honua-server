@@ -13,23 +13,23 @@ namespace Honua.Server.Features.Operations;
 // where the caller learns what the admin API answered.
 internal static partial class AdminApiFailureReason
 {
-    private const int MaxDetailLength = 500;
+    private const int MaxShownLength = 500;
 
     internal static string Describe(OperationPolicyContext context, string statusLine, string payload)
-        => !string.IsNullOrWhiteSpace(context.ApprovedProposalId) && ReadDetail(payload) is { Length: > 0 } detail
-            ? $"{statusLine}: {detail}"
+        => !string.IsNullOrWhiteSpace(context.ApprovedProposalId) && ReadShownText(payload) is { Length: > 0 } text
+            ? $"{statusLine}: {text}"
             : $"{statusLine}.";
 
-    internal static string? ReadRawDetail(string payload)
+    // The admin API refuses with problem details, or with a response envelope whose text is its message.
+    internal static string? ReadRefusalText(string payload)
     {
         try
         {
             using var document = JsonDocument.Parse(payload);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("detail", out var detail) &&
-                detail.ValueKind == JsonValueKind.String
-                    ? detail.GetString()
-                    : null;
+            var answer = document.RootElement;
+            return answer.ValueKind != JsonValueKind.Object
+                ? null
+                : ReadText(answer, "detail") ?? (IsFailureEnvelope(answer) ? ReadText(answer, "message") : null);
         }
         catch (JsonException)
         {
@@ -37,10 +37,18 @@ internal static partial class AdminApiFailureReason
         }
     }
 
-    private static string ReadDetail(string payload)
-        => ReadRawDetail(payload) is { } detail && DiagnosticTextRedactor.ScrubText(detail) is var scrubbed && IsPlainSentence(scrubbed)
-            ? ErrorMessageSanitizer.Sanitize(scrubbed, fallback: string.Empty, MaxDetailLength)
-            : string.Empty;
+    private static bool IsFailureEnvelope(JsonElement answer)
+        => answer.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False;
+
+    private static string? ReadText(JsonElement answer, string property)
+        => answer.TryGetProperty(property, out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null;
+
+    private static string ReadShownText(string payload)
+        => ReadRefusalText(payload) is { Length: <= MaxShownLength } text
+            && DiagnosticTextRedactor.ScrubText(text) is { Length: <= MaxShownLength } scrubbed
+            && IsPlainSentence(scrubbed)
+                ? ErrorMessageSanitizer.Sanitize(scrubbed, fallback: string.Empty, MaxShownLength)
+                : string.Empty;
 
     private static bool IsPlainSentence(string text)
     {
@@ -54,15 +62,15 @@ internal static partial class AdminApiFailureReason
         }
     }
 
-    // Admin API details are sentences of words, numbers, ids and single-quoted names. Addresses, paths, connection
-    // settings and most database messages need other characters. The lookahead refuses the SQL, table names, ports and
-    // credential values that can be written with these. It knows shapes only: a short secret, a bare host name or a
+    // Admin API refusals are sentences of words, numbers, ids and single-quoted names. Addresses, paths, connection
+    // settings and most database messages need other characters. The lookahead refuses the SQL, ports, credential values
+    // and argument exception texts that can be written with these. It knows shapes only: a short secret, a bare host name or a
     // database message in plain words passes.
     [GeneratedRegex(
         """
         \A
         (?! .* (?: \d: | \bselect\b.*\bfrom\b | \bdelete\s+from\b | \binsert\s+into\b | \bupdate\b.*\bset\b
-                | \btable\s+\p{L} | \bport\s+\d
+                | \b(?:for|drop)\s+table\b | \bport\s+\d | \(Parameter\s
                 | \b(?:key|token|secret|credential|password)s?\b
                   (?: :?(?:\s+\p{L}+){0,2}:?\s*(?<!\p{L})' | \s+[\p{L}\d-]{12,} ) ) )
         (?: \(?

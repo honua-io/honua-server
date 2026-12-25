@@ -183,7 +183,7 @@ internal sealed class AdminApiOperationExecutor : IOperationExecutor, IOperation
         var isClassified = folderRefusal is not null
             && !string.IsNullOrWhiteSpace(context.ApprovedProposalId)
             && FolderOperationCredential.IsFolderMutation(OperationId)
-            && AdminApiFailureReason.ReadRawDetail(payload) == folderRefusal.Detail;
+            && AdminApiFailureReason.ReadRefusalText(payload) == folderRefusal.Detail;
         return isClassified
             ? folderRefusal!.Detail
             : AdminApiFailureReason.Describe(context, $"Admin API returned {(int)response.StatusCode} ({response.ReasonPhrase})", payload);

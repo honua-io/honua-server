@@ -2,10 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Models;
 using Honua.Server.Features.Operations;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
@@ -52,12 +54,39 @@ public sealed partial class AdminOperationRequestContractTests
         }
     }
 
+    [UnitTest]
+    public async Task ApprovedConnectionDelete_ConnectionInUse_ReportsTheMessageOfTheAnswer()
+    {
+        const string inUse = "Connection is in use by 3 published layer(s).";
+        using var handler = new ProblemStubHandler { Body = JsonSerializer.Serialize(ApiResponse<object>.Failure(inUse)) };
+        using var client = new HttpClient(handler);
+        var accessor = Substitute.For<IHttpContextAccessor>();
+        accessor.HttpContext.Returns(_ => CreateLoopbackCallerContext());
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(default!).ReturnsForAnyArgs(client);
+        var executor = new AdminConnectImportOperationExecutor(
+            AdminConnectImportOperationCatalog.Definitions.Single(item => item.OperationId == "admin.connections.delete"),
+            ConnectImportTestDependencies.Create(factory, accessor));
+
+        var handle = await executor.SubmitAsync(
+            new OperationRequest
+            {
+                OperationId = executor.OperationId,
+                Parameters = new Dictionary<string, string?> { ["id"] = "connection-1" },
+            },
+            new OperationPolicyContext { ApprovedProposalId = "approved" });
+
+        handle.Reason.Should().Be($"Admin API returned HTTP 409 (Conflict): {inUse}");
+    }
+
     private sealed class ProblemStubHandler : HttpMessageHandler
     {
+        public string Body { get; init; } = $$"""{"title":"Conflict","detail":"{{ProblemDetail}}"}""";
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
             {
-                Content = new StringContent($$"""{"title":"Conflict","detail":"{{ProblemDetail}}"}""")
+                Content = new StringContent(Body)
             });
     }
 }

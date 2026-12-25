@@ -213,9 +213,8 @@ internal static partial class RlsPolicyEndpoints
                 $"/api/v1/admin/rls-policies/{created.PolicyId}",
                 ApiResponse<RlsPolicyResponse>.CreateSuccess(ToResponse(created)));
         }
-        catch (InvalidOperationException ex)
+        catch (DuplicateReadPolicyException ex)
         {
-            // Duplicate scope (unique-constraint violation) is a client error.
             return TypedResults.BadRequest(ApiResponse<object>.Failure(ex.Message));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

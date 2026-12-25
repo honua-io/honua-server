@@ -173,13 +173,12 @@ internal static partial class FieldMaskPolicyEndpoints
                 $"/api/v1/admin/field-mask-policies/{created.PolicyId}",
                 ApiResponse<FieldMaskPolicyResponse>.CreateSuccess(ToResponse(created)));
         }
-        catch (InvalidOperationException ex)
+        catch (DuplicateReadPolicyException ex)
         {
-            // Duplicate scope (unique-constraint violation) is a client error.
             return TypedResults.BadRequest(ApiResponse<object>.Failure(ex.Message));
         }
         // Intentional broad catch: this is the request-handling boundary for the field-mask policy
-        // create endpoint (after the more specific InvalidOperationException case above); the
+        // create endpoint (after the duplicate-policy case above); the
         // failure is logged and mapped to a generic problem response below.
         catch (Exception ex) when (ex is not OutOfMemoryException && !context.RequestAborted.IsCancellationRequested)
         {

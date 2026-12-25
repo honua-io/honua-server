@@ -82,7 +82,7 @@ internal sealed partial class PostgresRlsPolicyStore : IRlsPolicyStore, ICombine
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            throw new InvalidOperationException(
+            throw new DuplicateReadPolicyException(
                 $"An RLS policy for role '{policy.Role}', service '{policy.Service}', layer '{policy.Layer}', attribute '{policy.Attribute}', claim '{policy.ClaimType}' already exists.",
                 ex);
         }
