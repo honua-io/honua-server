@@ -4,6 +4,7 @@
 using Grpc.AspNetCore.Server;
 using Honua.Core.Configuration;
 using Honua.Infrastructure.Middleware;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -32,6 +33,9 @@ internal readonly record struct GrpcMessageLimits(EditLimits Edits, long MaxMess
         var ceiling = context.User.Identity?.IsAuthenticated == true
             ? configured
             : Math.Min(configured, LimitsEnforcementMiddleware.ResolveReadOnlyCeiling(limits));
-        return new GrpcMessageLimits(limits.Edits, ceiling);
+        return new GrpcMessageLimits(limits.Edits, Math.Min(ceiling, EndpointLimit(context) ?? ceiling));
     }
+
+    internal static long? EndpointLimit(HttpContext context)
+        => context.GetEndpoint()?.Metadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize;
 }

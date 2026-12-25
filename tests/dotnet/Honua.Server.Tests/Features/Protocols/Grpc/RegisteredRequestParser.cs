@@ -7,6 +7,7 @@ using Grpc.AspNetCore.Server;
 using Grpc.Core;
 using Honua.Core.Configuration;
 using Honua.Geoprocessing;
+using Honua.Scene.Grpc;
 using Honua.Server.Features.Protocols.Grpc;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,6 +26,7 @@ internal sealed class RegisteredRequestParser : ServiceBinderBase
     {
         HonuaFeatureServiceBinding.BindService(this, null!);
         HonuaProcessServiceBinding.BindService(this, null!);
+        HonuaElevationServiceBinding.BindService(this, null!);
         var services = new ServiceCollection();
         services.Configure<LimitsOptions>(limits => limits.Edits = edits);
         services.Configure<GrpcServiceOptions>(options => options.MaxReceiveMessageSize = MaxMessageBytes);

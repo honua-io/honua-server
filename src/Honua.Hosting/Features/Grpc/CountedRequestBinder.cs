@@ -14,6 +14,11 @@ internal sealed class CountedRequestBinder(
     ServiceDescriptor service,
     Func<GrpcMessageLimits, GrpcEntryCounter> createCounter) : ServiceBinderBase
 {
+    public CountedRequestBinder(ServiceBinderBase binder, ServiceDescriptor service)
+        : this(binder, service, static limits => new GrpcEntryCounter(limits))
+    {
+    }
+
     public override void AddMethod<TRequest, TResponse>(
         Method<TRequest, TResponse> method, UnaryServerMethod<TRequest, TResponse>? handler)
         => binder.AddMethod(WithCountedRequest(method), handler);

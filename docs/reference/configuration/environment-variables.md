@@ -401,7 +401,8 @@ A request over one of these limits returns a 400 error that names the limit. The
 
 These limits follow the named settings:
 
-- **Entries in a gRPC feature or process message:** one per 16 bytes of the largest message the caller may send: 1,048,576 at the default `Grpc__MaxReceiveMessageSize` of 16 MB, and 65,536 at the default 1 MB without a credential. Each list element, attribute, coordinate and undefined field is one entry; packed number lists do not count. The call ends with `INVALID_ARGUMENT` and a text that names the limit.
+- **Entries in a gRPC request message:** one per 16 bytes of the largest message the caller may send: 1,048,576 at the default `Grpc__MaxReceiveMessageSize` of 16 MB, and 65,536 at the default 1 MB without a credential. Each list element, attribute, coordinate and undefined field is one entry; packed number lists do not count. The call ends with `INVALID_ARGUMENT` and a text that names the limit.
+- **gRPC health check request:** at most 4,096 bytes (fixed), also after decompression. The call ends with `RESOURCE_EXHAUSTED`.
 - **gRPC message size after decompression:** `Grpc__MaxReceiveMessageSize` (16 MB) with a credential, and `Limits__Query__MaxReadOnlyPayloadSize` (1 MB) without one. The call ends with `RESOURCE_EXHAUSTED`.
 - **Edits without a credential:** the request body is at most `Limits__Query__MaxReadOnlyPayloadSize` (1 MB) on FeatureServer `applyEdits`, `addFeatures`, `updateFeatures` and `deleteFeatures`, GPServer `submitJob`, and every gRPC edit and plan call. HTTP routes answer with status 413, GeoServices routes with an error body that has code 413, and gRPC with `RESOURCE_EXHAUSTED`, or with HTTP status 413 if the request declares its length.
 

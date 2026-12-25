@@ -10,7 +10,5 @@ namespace Honua.Geoprocessing;
 internal static class HonuaProcessServiceBinding
 {
     public static void BindService(ServiceBinderBase binder, Proto.ProcessService.ProcessServiceBase service)
-        => Proto.ProcessService.BindService(
-            new CountedRequestBinder(binder, Proto.ProcessService.Descriptor, static limits => new GrpcEntryCounter(limits)),
-            service);
+        => Proto.ProcessService.BindService(new CountedRequestBinder(binder, Proto.ProcessService.Descriptor), service);
 }

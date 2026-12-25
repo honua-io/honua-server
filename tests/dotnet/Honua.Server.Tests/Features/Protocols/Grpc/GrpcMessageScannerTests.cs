@@ -17,7 +17,16 @@ namespace Honua.Server.Tests.Features.Protocols.Grpc;
 public sealed class GrpcMessageScannerTests
 {
     private static readonly MessageDescriptor[] _requests =
-        [.. Proto.FeatureService.Descriptor.Methods.Concat(Proto.ProcessService.Descriptor.Methods).Select(static method => method.InputType)];
+        [.. new[]
+            {
+                Proto.FeatureService.Descriptor,
+                Proto.ProcessService.Descriptor,
+                Proto.ElevationService.Descriptor,
+                Proto.SceneService.Descriptor,
+                Proto.TileService.Descriptor,
+                Proto.SpecService.Descriptor,
+            }
+            .SelectMany(static service => service.Methods).Select(static method => method.InputType)];
 
     [UnitTest]
     public void Scan_RandomMessages_CountsAtLeastTheEntriesTheParserCreates()

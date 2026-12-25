@@ -3,6 +3,7 @@
 
 using System.IO.Pipelines;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Infrastructure.Grpc;
 
@@ -22,8 +23,14 @@ internal static class BodyLimitRefusal
         return service;
     }
 
+    // For a service from a library, whose requests cannot be counted.
+    public static GrpcServiceEndpointConventionBuilder WithMessageSizeLimit(
+        this GrpcServiceEndpointConventionBuilder service, int maxBytes)
+        => service.WithBodyLimitRefusal().WithMetadata(new RequestSizeLimitAttribute(maxBytes));
+
     internal static async Task HandleAsync(HttpContext context, RequestDelegate handle)
     {
+        ApplyEndpointLimit(context);
         var body = new LimitedBody(PipeReader.Create(new LimitedStream(context)));
         context.Features.Set<IRequestBodyPipeFeature>(body);
         try
@@ -33,6 +40,15 @@ internal static class BodyLimitRefusal
         finally
         {
             await body.Reader.CompleteAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static void ApplyEndpointLimit(HttpContext context)
+    {
+        if (GrpcMessageLimits.EndpointLimit(context) is { } limit
+            && context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } body)
+        {
+            body.MaxRequestBodySize = Math.Min(limit, body.MaxRequestBodySize ?? limit);
         }
     }
 

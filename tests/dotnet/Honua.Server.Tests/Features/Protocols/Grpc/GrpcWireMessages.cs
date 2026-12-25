@@ -29,6 +29,9 @@ internal static class GrpcWireMessages
 
     public static byte[] EmptyEntries(int field, int count) => Repeat(Entry(field, []), count);
 
+    // An elevation profile request whose line has this many empty paths.
+    public static byte[] ElevationLine(int pathCount) => Entry(3, EmptyEntries(field: 1, pathCount));
+
     public static ReadOnlySequence<byte> Split(byte[] message, int segmentLength)
     {
         var first = new Segment(message.AsMemory(0, Math.Min(segmentLength, message.Length)), previous: null);

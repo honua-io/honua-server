@@ -43,6 +43,12 @@ public sealed class GrpcMessageLimitIntegrationTests(GrpcMessageLimitIntegration
     private static readonly Method<byte[], byte[]> QueryFeaturesStreamBytes =
         new(MethodType.ServerStreaming, Service, "QueryFeaturesStream", Bytes, Bytes);
 
+    private static readonly Method<byte[], byte[]> GetElevationProfileBytes =
+        new(MethodType.Unary, "geospatial.v1.ElevationService", "GetElevationProfile", Bytes, Bytes);
+
+    private static readonly Method<byte[], byte[]> CheckHealthBytes =
+        new(MethodType.Unary, "grpc.health.v1.Health", "Check", Bytes, Bytes);
+
     // A real listener enforces the request body limit, which the in-memory server does not.
     public sealed class KestrelHost : IAsyncLifetime
     {
@@ -145,6 +151,37 @@ public sealed class GrpcMessageLimitIntegrationTests(GrpcMessageLimitIntegration
             QueryFeaturesStreamBytes, host: null, new CallOptions(Headers(Caller.Anonymous, encoding: null)), query);
 
         await ShouldEndWithTooManyEntriesAsync(() => call.ResponseStream.MoveNext(CancellationToken.None), limit: 65_536);
+    }
+
+    [IntegrationTheory]
+    [InlineData(Caller.Anonymous, null, 65_536)]
+    [InlineData(Caller.Anonymous, "gzip", 65_536)]
+    [InlineData(Caller.SignedIn, "gzip", 1_048_576)]
+    [Endpoint("POST /geospatial.v1.ElevationService/GetElevationProfile")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.ElevationService/GetElevationProfile")]
+    public async Task GetElevationProfile_LineBeyondTheEntryLimit_IsRefused(Caller caller, string? encoding, int limit)
+    {
+        using var call = host.Calls.AsyncUnaryCall(
+            GetElevationProfileBytes, host: null, new CallOptions(Headers(caller, encoding)), GrpcWireMessages.ElevationLine(limit + 1));
+
+        await ShouldEndWithTooManyEntriesAsync(() => call.ResponseAsync, limit);
+    }
+
+    [IntegrationTheory]
+    [InlineData(null)]
+    [InlineData("gzip")]
+    [Endpoint("POST /grpc.health.v1.Health/Check")]
+    public async Task HealthCheck_MessageOverItsSizeLimit_IsRefused(string? encoding)
+    {
+        using var small = host.Calls.AsyncUnaryCall(
+            CheckHealthBytes, host: null, new CallOptions(Headers(Caller.Anonymous, encoding)), []);
+        using var large = host.Calls.AsyncUnaryCall(
+            CheckHealthBytes, host: null, new CallOptions(Headers(Caller.Anonymous, encoding)), GrpcWireMessages.EmptyEntries(field: 1, count: 4_000));
+
+        await small.ResponseAsync;
+        var refusal = (await FluentActions.Awaiting(() => large.ResponseAsync).Should().ThrowAsync<RpcException>()).Which.Status;
+        refusal.StatusCode.Should().Be(StatusCode.ResourceExhausted);
+        refusal.Detail.Should().Be("Received message exceeds the maximum message size of 4096 bytes.");
     }
 
     private static async Task ShouldEndWithTooManyEntriesAsync(Func<Task> receive, int limit)

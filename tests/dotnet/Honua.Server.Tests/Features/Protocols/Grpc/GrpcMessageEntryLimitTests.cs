@@ -3,13 +3,13 @@
 
 using System.Globalization;
 using FluentAssertions;
-using FluentAssertions.Execution;
 using Google.Protobuf;
 using Grpc.Core;
 using Honua.Core.Configuration;
 using Honua.Server.Features.Protocols.Grpc;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using static Honua.Server.Tests.Features.Protocols.Grpc.GrpcRefusal;
 using Proto = Geospatial.V1;
 
 namespace Honua.Server.Tests.Features.Protocols.Grpc;
@@ -21,6 +21,7 @@ public sealed class GrpcMessageEntryLimitTests
     private const string ApplyEdits = "ApplyEdits";
     private const string ApplyServiceEdits = "ApplyServiceEdits";
     private const string SubmitJob = "SubmitJob";
+    private const string GetElevationProfile = "GetElevationProfile";
     private const string TooManyFeatures = "Too many features in a single edit operation. Maximum per operation: 500.";
     private const string TooManyEntries = "Too many entries in a single message. Maximum per message: 1048576.";
     private const string TooManyEntriesWithoutIdentity = "Too many entries in a single message. Maximum per message: 65536.";
@@ -39,11 +40,6 @@ public sealed class GrpcMessageEntryLimitTests
 
     // Field 3 with a wire type that does not exist.
     private static readonly byte[] _unreadableTag = [0x1E];
-
-    private static readonly string _geometryKind = Proto.Geometry.Descriptor.FindFieldByNumber(3).RealContainingOneof.Name;
-
-    // A refused message is counted without creating its entries.
-    private const long RefusalAllocationLimit = 1024 * 1024;
 
     // Fits the anonymous message ceiling of 1 MB at two bytes per entry.
     private const int AnonymousEntryCount = 500_000;
@@ -292,65 +288,26 @@ public sealed class GrpcMessageEntryLimitTests
     }
 
     [UnitTest]
-    public void ApplyEdits_RepeatedGeometryKind_IsRefused()
+    public void GetElevationProfile_LineBeyondTheEntryLimit_IsRefused()
     {
-        const int polyline = 3;
-        byte[] geometry =
-        [
-            .. GrpcWireMessages.Entry(polyline, GrpcWireMessages.EmptyEntries(field: 1, count: 50_000)),
-            .. GrpcWireMessages.EmptyEntries(polyline, 1_000),
-        ];
-
-        ShouldRefuse<Proto.ApplyEditsRequest>(
+        ShouldRefuse<Proto.GetElevationProfileRequest>(
+            RegisteredRequestParser.SignedIn(),
+            new RefusedMessage(GetElevationProfile, GrpcWireMessages.ElevationLine(EntryCount), TooManyEntries));
+        ShouldRefuse<Proto.GetElevationProfileRequest>(
             RegisteredRequestParser.Anonymous(),
-            new RefusedMessage(ApplyEdits, GrpcWireMessages.Entry(Adds, GrpcWireMessages.Entry(Geometry, geometry)), SetTwice(_geometryKind)));
+            new RefusedMessage(GetElevationProfile, GrpcWireMessages.ElevationLine(AnonymousEntryCount), TooManyEntriesWithoutIdentity));
     }
 
     [UnitTest]
-    public void ApplyEdits_GeometryKindsAlternating_IsRefused()
+    public void GetElevationProfile_MessageFullOfCoordinates_IsParsed()
     {
-        byte[] kinds = [.. GrpcWireMessages.Entry(3, []), .. GrpcWireMessages.Entry(5, [])];
-        var feature = GrpcWireMessages.Entry(Geometry, GrpcWireMessages.Repeat(kinds, 50_000));
+        var path = new Proto.CoordinateSequence();
+        path.Coords.AddRange(Enumerable.Range(1, 47_000).Select(static index => new Proto.Coordinate { X = index, Y = -index }));
+        var request = new Proto.GetElevationProfileRequest { Line = new() { Paths = { path } } };
 
-        ShouldRefuse<Proto.ApplyEditsRequest>(
-            RegisteredRequestParser.Anonymous(),
-            new RefusedMessage(ApplyEdits, GrpcWireMessages.Entry(Adds, feature), SetTwice(_geometryKind)));
+        RegisteredRequestParser.Anonymous().Parse<Proto.GetElevationProfileRequest>(GetElevationProfile, request.ToByteArray())
+            .Should().Be(request);
     }
-
-    [UnitTest]
-    public void ApplyEdits_GeometryKindRepeatedOverSeveralGeometries_IsRefused()
-    {
-        var geometry = GrpcWireMessages.Entry(Geometry, GrpcWireMessages.Entry(3, GrpcWireMessages.EmptyEntries(field: 1, count: 1)));
-        var feature = GrpcWireMessages.Repeat(geometry, 50_000);
-
-        ShouldRefuse<Proto.ApplyEditsRequest>(
-            RegisteredRequestParser.Anonymous(),
-            new RefusedMessage(ApplyEdits, GrpcWireMessages.Entry(Adds, feature), SetTwice("geometry")));
-    }
-
-    [UnitTest]
-    public void ApplyEdits_SameGeometryKindInEveryFeature_IsParsed()
-    {
-        var feature = GrpcWireMessages.Entry(Adds, GrpcWireMessages.Entry(Geometry, GrpcWireMessages.Entry(3, [])));
-
-        RegisteredRequestParser.Anonymous().Parse<Proto.ApplyEditsRequest>(ApplyEdits, GrpcWireMessages.Repeat(feature, 500))
-            .Adds.Should().HaveCount(500);
-    }
-
-    [UnitTest]
-    public void SubmitJob_RepeatedPlan_IsRefused()
-    {
-        byte[] message =
-        [
-            .. GrpcWireMessages.Entry(Plan, GrpcWireMessages.EmptyEntries(Steps, 50_000)),
-            .. GrpcWireMessages.EmptyEntries(Plan, 100_000),
-        ];
-
-        ShouldRefuse<Proto.SubmitJobRequest>(
-            RegisteredRequestParser.Anonymous(), new RefusedMessage(SubmitJob, message, SetTwice("plan")));
-    }
-
-    private static string SetTwice(string field) => $"Field '{field}' is set more than once in a message.";
 
     [UnitTest]
     public void ApplyEdits_AnonymousMessageOverTheReadOnlyCeiling_IsRefused()
@@ -361,29 +318,6 @@ public sealed class GrpcMessageEntryLimitTests
             .Should().Be("Received message exceeds the maximum message size of 1048576 bytes.");
         RegisteredRequestParser.SignedIn().Parse<Proto.ApplyEditsRequest>(ApplyEdits, message)
             .ServiceId.Should().HaveLength(1_048_577);
-    }
-
-    private sealed record RefusedMessage(string Method, byte[] Content, string Refusal);
-
-    private static void ShouldRefuse<TRequest>(RegisteredRequestParser parser, RefusedMessage message)
-        where TRequest : class
-    {
-        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        string? actual = null;
-        try
-        {
-            _ = parser.Parse<TRequest>(message.Method, message.Content);
-        }
-        catch (RpcException exception)
-        {
-            actual = exception.Status.Detail;
-        }
-
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-
-        using var scope = new AssertionScope();
-        actual.Should().Be(message.Refusal);
-        allocated.Should().BeLessThan(RefusalAllocationLimit);
     }
 
     private static string Refusal(Action parse) => parse.Should().Throw<RpcException>().Which.Status.Detail;
