@@ -104,7 +104,7 @@ public sealed class WmsDeclaredDimensionValueTests
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public async Task GetMap_BoxSeveralWorldsWide_DrawsTheWorldInTheMiddle()
     {
-        var (response, body) = await ExecuteAsync(Dimensions, "GetMap", "", "&CRS=EPSG:3857&BBOX=-60000000,-60000000,60000000,60000000");
+        var (response, body) = await ExecuteAsync(Dimensions, "GetMap", "CRS=EPSG:3857&BBOX=-60000000,-60000000,60000000,60000000");
 
         response.StatusCode.Should().Be(StatusCodes.Status200OK, Encoding.UTF8.GetString(body));
         using var map = SKBitmap.Decode(body);
@@ -113,8 +113,9 @@ public sealed class WmsDeclaredDimensionValueTests
     }
 
     private static async Task<(HttpResponse Response, byte[] Body)> ExecuteAsync(
-        string declared, string request, string requested, string box = "&CRS=CRS:84&BBOX=-1,-1,1,1")
+        string declared, string request, string requested)
     {
+        var box = requested.Contains("BBOX=", StringComparison.Ordinal) ? "" : "&CRS=CRS:84&BBOX=-1,-1,1,1";
         var resource = WmsCqlAndHtmlTests.CreateResource();
         resource = resource with
         {
