@@ -91,8 +91,13 @@ internal sealed partial class StreamingGeoJsonReader
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // Read more data from stream
-                var bytesRead = await stream.ReadAsync(buffer, cancellationToken);
+                // An unfinished token is scanned again from its start, so each read at least doubles the data held.
+                var readSize = NextReadSize(leftoverLength);
+                buffer = GrowBuffer(buffer, readSize);
+                var minimumRead = Math.Clamp(leftoverLength, 1, readSize);
+                var bytesRead = await stream.ReadAtLeastAsync(
+                    buffer.AsMemory(0, readSize), minimumRead, throwOnEndOfStream: false, cancellationToken);
+                var isFinalBlock = bytesRead < minimumRead;
                 // Combine leftover with new data
                 ReadOnlyMemory<byte> data;
                 if (leftoverLength == 0)
@@ -113,7 +118,7 @@ internal sealed partial class StreamingGeoJsonReader
                 if (firstChunk)
                 {
                     // A stream may return fewer than the three bytes needed to recognize a BOM.
-                    if (data.Length < 3 && bytesRead > 0)
+                    if (data.Length < 3 && !isFinalBlock)
                     {
                         leftoverBuffer ??= MemoryPool.RentByteArray(3);
                         data.Span.CopyTo(leftoverBuffer);
@@ -135,7 +140,7 @@ internal sealed partial class StreamingGeoJsonReader
 
                 // Process chunk synchronously to avoid ref struct issues
                 var (features, newState, newProcessingState, consumed) = ProcessJsonChunk(
-                    data, new Utf8JsonReader(data.Span, bytesRead == 0, jsonReaderState), processingState);
+                    data, new Utf8JsonReader(data.Span, isFinalBlock, jsonReaderState), processingState);
 
                 jsonReaderState = newState;
                 processingState = newProcessingState;
@@ -203,7 +208,7 @@ internal sealed partial class StreamingGeoJsonReader
                     break;
                 }
 
-                if (processingState.IsComplete || bytesRead == 0)
+                if (processingState.IsComplete || isFinalBlock)
                 {
                     singleObjectShape = processingState.SingleObjectShape;
                     break;
@@ -228,6 +233,29 @@ internal sealed partial class StreamingGeoJsonReader
         {
             yield return UnreadableSourceFeature.AtIndex(await ReadSingleObjectAsync(stream, new(start, shape), cancellationToken), 0);
         }
+    }
+
+    private static byte[] GrowBuffer(byte[] buffer, int capacity)
+    {
+        if (buffer.Length >= capacity)
+        {
+            return buffer;
+        }
+
+        var larger = MemoryPool.RentByteArray(capacity);
+        MemoryPool.ReturnByteArray(buffer);
+        return larger;
+    }
+
+    private int NextReadSize(int leftoverLength)
+    {
+        if (_limits.MaxSingleFeatureBytes <= 0)
+        {
+            return Math.Max(_limits.StreamBufferSize, leftoverLength);
+        }
+
+        var remainingFeatureBytes = Math.Max(0, _limits.MaxSingleFeatureBytes - leftoverLength);
+        return (int)Math.Max(_limits.StreamBufferSize, Math.Min(leftoverLength, remainingFeatureBytes + 1));
     }
 
     public async Task<GeoJsonValidationResult> ValidateAsync(
@@ -270,7 +298,8 @@ internal sealed partial class StreamingGeoJsonReader
                     MemoryPool.ReturnByteArray(buffer);
                     buffer = larger;
                 }
-                var read = await stream.ReadAsync(buffer.AsMemory(buffered, capacity - buffered), cancellationToken);
+                var read = await stream.ReadAtLeastAsync(
+                    buffer.AsMemory(buffered, capacity - buffered), capacity - buffered, throwOnEndOfStream: false, cancellationToken);
                 buffered += read;
                 if (firstChunk)
                 {
@@ -295,7 +324,7 @@ internal sealed partial class StreamingGeoJsonReader
             if (IsSingleObject(validation.RootShape) && !validation.SawFeaturesArray && stream.CanSeek)
             {
                 stream.Position = 0;
-                using var document = await ParseSingleObjectAsync(stream, cancellationToken);
+                using var document = await ParseSingleObjectAsync(stream, validation.RootShape, cancellationToken);
                 return ValidateSingleObject(document, validation.RootShape);
             }
 
@@ -381,24 +410,21 @@ internal sealed partial class StreamingGeoJsonReader
             }
             else if (validation.InFeaturesArray && reader.CurrentDepth == validation.FeatureDepth)
             {
-                if (!JsonDocument.TryParseValue(ref reader, out var feature))
+                var entry = new PositionCounter(reader, GeoJsonRootShape.Feature);
+                if (entry.CountToEnd() is not { } positions)
                 {
                     reader = before;
                     break;
                 }
-                using (feature)
+
+                if (IsWithinLimits(validation, positions))
                 {
-                    if (_limits.MaxFeaturesPerFile > 0 && validation.FeatureCount >= _limits.MaxFeaturesPerFile)
-                    {
-                        validation.ExceedsFeatureLimit = true;
-                    }
-                    else
-                    {
-                        validation.FeatureCount++;
-                        validation.HasNonObjectEntry |= feature.RootElement.ValueKind != JsonValueKind.Object;
-                        if (validation.ErrorCount < MaxValidationIssues)
-                            validation.Add(ValidateFeature(feature.RootElement, validation.FeatureCount - 1), MaxValidationIssues);
-                    }
+                    using var feature = JsonDocument.ParseValue(ref reader);
+                    ValidateEntry(validation, feature.RootElement);
+                }
+                else
+                {
+                    reader = entry.Reader;
                 }
             }
             else if (reader.CurrentDepth == 1)
@@ -408,6 +434,15 @@ internal sealed partial class StreamingGeoJsonReader
         }
         state = reader.CurrentState;
         return checked((int)reader.BytesConsumed);
+    }
+
+    private void ValidateEntry(ValidationState validation, JsonElement entry)
+    {
+        validation.HasNonObjectEntry |= entry.ValueKind != JsonValueKind.Object;
+        if (validation.ErrorCount < MaxValidationIssues)
+        {
+            validation.Add(ValidateFeature(entry, validation.FeatureCount - 1), MaxValidationIssues);
+        }
     }
 
     private static void ReadRootMember(Utf8JsonReader reader, ValidationState validation)
@@ -635,6 +670,11 @@ internal sealed partial class StreamingGeoJsonReader
     {
         try
         {
+            if (VertexLimitReason(CountPositions(featureJson.Span, GeoJsonRootShape.Feature)) is { } reason)
+            {
+                return UnreadableSourceFeature.Unplaced(reason);
+            }
+
             using var document = JsonDocument.Parse(featureJson);
             return ToFeature(document.RootElement);
         }
@@ -766,9 +806,9 @@ internal sealed partial class StreamingGeoJsonReader
             return "GeoJSON geometry is empty.";
         }
 
-        if (geometry.NumPoints > _limits.MaxVertices)
+        if (VertexLimitReason(geometry.NumPoints) is { } vertexLimitReason)
         {
-            return $"Geometry vertex count ({geometry.NumPoints:N0}) exceeds maximum allowed ({_limits.MaxVertices:N0}).";
+            return vertexLimitReason;
         }
 
         var ringCount = CountRings(geometry);

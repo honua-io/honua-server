@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.Core.Features.Guardrails.Domain;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
@@ -48,8 +49,16 @@ internal interface IMcpTool
 // A state-changing tool whose agent call becomes a proposal one person approves. The central
 // approval gate calls ProposeAsync instead of InvokeAsync for an agent caller; the proposal
 // must have no side effect beyond recording what will run.
-internal interface IMcpProposingTool : IMcpTool
+internal interface IMcpProposingTool : IMcpTool, IMcpInputRequiredTool
 {
+    // The operation id its proposals carry; a geoprocessing proposal carries none.
+    string? ProposalOperationId => null;
+
+    // True when InvokeAsync itself answers the retry of a direct call that filed a proposal.
+    bool ResumesDirectCalls => false;
+
+    bool IMcpInputRequiredTool.Resumes(McpRequestStateKind kind) => kind == McpRequestStateKind.Approval;
+
     Task<McpToolsCallResult> ProposeAsync(
         HttpContext httpContext,
         JsonElement? arguments,
@@ -60,6 +69,8 @@ internal interface IMcpProposingTool : IMcpTool
 // replayed with the same arguments on the approving person's request.
 internal interface IMcpApprovedReplayTool : IMcpProposingTool
 {
+    string? IMcpProposingTool.ProposalOperationId => McpApprovedToolCall.OperationId;
+
     IReadOnlyList<ReplayedOperation> ReplayedOperations { get; }
 
     // Resolves the exact operations performed for a specific invocation's arguments.

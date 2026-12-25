@@ -20,7 +20,7 @@ using Moq;
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public sealed class GeoservicesImportServiceScanTests
+public sealed partial class GeoservicesImportServiceScanTests
 {
     [Fact]
     public async Task ScanSourceAsync_GeoServicesWebMercatorAlias_NormalizesToEpsg3857()

@@ -484,13 +484,7 @@ internal sealed partial class StreamingFileImportService
         var sizeResult = ImportGeometrySizeGuard.Check(geometry, _limits.MaxVertices, _limits.MaxRings);
         if (!sizeResult.IsWithinLimits)
         {
-            if (_limits.SkipInvalidGeometry)
-            {
-                ImportLog.GeometryTooLargeSkipped(_logger, sizeResult.Message ?? "Geometry exceeds import size limit.");
-                return WkbGateResult.Skip(repairTally, TooLarge(sizeResult.Message));
-            }
-
-            throw new ImportGeometryTooLargeException(sizeResult.Message ?? "Geometry exceeds import size limit.");
+            return SkipTooLarge(repairTally, sizeResult.Message ?? "Geometry exceeds import size limit.");
         }
 
         // Mixed vertex dimensions would store NaN elevations, so they are refused even when the
@@ -542,6 +536,11 @@ internal sealed partial class StreamingFileImportService
                 }
 
                 // ValidationMode.Repair
+                if (ImportGeometryRepair.LimitReason(geometry) is { } tooComplex)
+                {
+                    return SkipTooLarge(repairTally, tooComplex);
+                }
+
                 NtsGeometry? repaired;
                 try
                 {
@@ -677,7 +676,11 @@ internal sealed partial class StreamingFileImportService
             return null;
         }
 
-        var message = sizeResult.Message ?? $"{derivedBy} geometry exceeds import size limit.";
+        return SkipTooLarge(repairTally, sizeResult.Message ?? $"{derivedBy} geometry exceeds import size limit.");
+    }
+
+    private WkbGateResult SkipTooLarge(GeometryRepairTally repairTally, string message)
+    {
         if (!_limits.SkipInvalidGeometry)
         {
             throw new ImportGeometryTooLargeException(message);

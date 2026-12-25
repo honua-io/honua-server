@@ -38,6 +38,9 @@ internal sealed partial class StreamingFileImportService
     private sealed class SourceRowScreen(RowScreenSource source, ImportTypedColumnInference inference)
     {
         private const int SampleRows = 1_000;
+
+        // About 6.7 million vertices.
+        private const long MaxSampleBytes = 256 * 1024 * 1024;
         private const double MaxLongitude = 180;
 
         // Lines and polygons that cross the antimeridian may continue past ±180; they are cut there when stored.
@@ -45,6 +48,7 @@ internal sealed partial class StreamingFileImportService
 
         private readonly bool _checksEmbeddedSrid = source.Request.SourceSrid.HasValue
             && source.Format is SupportedFileFormat.Csv or SupportedFileFormat.Wkt;
+        private readonly HeldFeatureBudget _heldBudget = new(MaxSampleBytes);
         private List<(IFeature Feature, int Row)>? _held = [];
         private int? _fileSrid;
 
@@ -97,7 +101,8 @@ internal sealed partial class StreamingFileImportService
             }
 
             _held.Add((feature, row));
-            return _held.Count < SampleRows ? [] : Release();
+            _heldBudget.Add(feature);
+            return _held.Count < SampleRows && !_heldBudget.IsSpent ? [] : Release();
         }
 
         private List<(IFeature Feature, int Row)> Release()

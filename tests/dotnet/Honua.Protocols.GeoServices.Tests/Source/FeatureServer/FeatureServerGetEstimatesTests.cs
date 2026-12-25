@@ -36,7 +36,7 @@ public sealed class FeatureServerGetEstimatesTests : IClassFixture<WebAppFixture
         var root = document.RootElement;
 
         root.TryGetProperty("count", out var count).Should().BeTrue();
-        count.GetInt64().Should().BeGreaterOrEqualTo(0);
+        count.GetInt64().Should().Be(5, "the seed stores five rows in the layer");
 
         root.TryGetProperty("extent", out _).Should().BeTrue();
     }
@@ -72,10 +72,9 @@ public sealed class FeatureServerGetEstimatesTests : IClassFixture<WebAppFixture
         layers.ValueKind.Should().Be(JsonValueKind.Array);
         layers.GetArrayLength().Should().BeGreaterThan(0);
 
-        var firstLayer = layers[0];
-        firstLayer.TryGetProperty("id", out _).Should().BeTrue();
-        firstLayer.TryGetProperty("count", out var count).Should().BeTrue();
-        count.GetInt64().Should().BeGreaterOrEqualTo(0);
+        var testLayer = layers.EnumerateArray()
+            .Should().ContainSingle(static layer => layer.GetProperty("id").GetInt32() == WebAppFixture.TestLayerId).Subject;
+        testLayer.GetProperty("count").GetInt64().Should().Be(5, "the seed stores five rows in the layer");
     }
 
     [IntegrationTest]

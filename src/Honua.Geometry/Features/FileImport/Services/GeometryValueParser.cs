@@ -48,7 +48,25 @@ internal static class GeometryValueParser
         return TryReadWkt(trimmed, wktReader);
     }
 
+    // Every position of a WKT geometry after the first follows a comma, so the commas bound the vertices before
+    // any of them is built.
+    internal static string? VertexLimitReason(string value, int maxVertices)
+    {
+        var bodyStart = value.IndexOf('(');
+        if (maxVertices <= 0 || bodyStart < 0 || !value.AsSpan(0, bodyStart).ContainsAnyInRange('A', 'z'))
+        {
+            return null;
+        }
+
+        var vertices = value.AsSpan(bodyStart).Count(',') + 1;
+        return vertices <= maxVertices
+            ? null
+            : string.Create(CultureInfo.InvariantCulture, $"Geometry vertex count ({vertices:N0}) exceeds the import limit ({maxVertices:N0}).");
+    }
+
     internal static WKBReader CreateWkbReader() => new() { HandleSRID = true };
+
+    internal static WKTReader CreateWktReader() => new();
 
     private static bool TryStripSridPrefix(string value, out int? srid, out string wktBody)
     {

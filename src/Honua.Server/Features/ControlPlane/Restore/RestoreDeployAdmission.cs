@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics.CodeAnalysis;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -54,7 +55,7 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
                     if (!await store.TrySetAsync(owner with { CurrentPhase = null, UpdatedAt = DateTimeOffset.UtcNow },
                             OwnerRetention, admission.Token).ConfigureAwait(false))
                         throw new ResourceConflictException("Restore owner cleanup must be retried.");
-                    if (restore?.Status == WorkflowOperationStatus.Failed)
+                    if (EndedUnsuccessfully(restore))
                         LogFailedOwnerReleased(logger, restore.OperationId);
                 }
                 else
@@ -81,9 +82,12 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
     internal static bool IsReleasedByOperator(WorkflowOperationRecord operation)
         => operation.Audit.DeployHumanApproval?.Action == ReleaseCellAction;
 
+    internal static bool EndedUnsuccessfully([NotNullWhen(true)] WorkflowOperationRecord? operation)
+        => operation?.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired;
+
     private static ResourceConflictException CellFenced(string restoreId, WorkflowOperationRecord? restore)
     {
-        var exception = new ResourceConflictException(restore?.Status == WorkflowOperationStatus.Failed
+        var exception = new ResourceConflictException(EndedUnsuccessfully(restore)
             ? $"Deploy admission is blocked by failed restore '{restoreId}'. Once the cell is quiet, release it with the {ReleaseCellAction} action on that operation."
             : $"Deploy admission is blocked by restore '{restoreId}' until it finishes.");
         exception.Data[FencingRestoreKey] = restoreId;
@@ -106,8 +110,9 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
     {
         if (operation?.Kind != WorkflowOperationKind.PreMigrationRestore) return false;
         if (operation.Status == WorkflowOperationStatus.Succeeded) return true;
-        if (operation.Status != WorkflowOperationStatus.Failed) return false;
+        if (!EndedUnsuccessfully(operation)) return false;
         if (IsReleasedByOperator(operation)) return true;
+        if (operation.Status == WorkflowOperationStatus.ManualInterventionRequired) return false;
         if (operation.PreMigrationRestore is not { } checkpoint) return false;
         if (string.IsNullOrWhiteSpace(checkpoint.DeployOperationId)) return checkpoint.Phase is "queued" or "acting" or RdsRefusedPhase;
         var child = await store.GetAsync(checkpoint.DeployOperationId, cancellationToken).ConfigureAwait(false);

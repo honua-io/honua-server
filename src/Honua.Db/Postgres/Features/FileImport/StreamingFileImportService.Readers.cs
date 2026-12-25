@@ -21,10 +21,11 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private static IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
+    private IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
         ShapefileScratch shapefile,
         CancellationToken cancellationToken)
-        => ShapefileFeatureReader.ReadAsync(shapefile.ShpPath, shapefile.TextEncoding.Encoding, cancellationToken);
+        => ShapefileFeatureReader.ReadAsync(
+            new ShapefileSource(shapefile.ShpPath, shapefile.TextEncoding.Encoding, _limits), cancellationToken);
 
     private async IAsyncEnumerable<IFeature> ReadGeoPackageStreamingAsync(
         Stream stream,
@@ -137,27 +138,47 @@ internal sealed partial class StreamingFileImportService
     {
         await using var connection = await OpenGeoPackageReadOnlyAsync(filePath, cancellationToken);
         var hasSpatialRefSys = await ValidateGeoPackageMetadataTablesAsync(connection, cancellationToken);
-        var sql = hasSpatialRefSys
-            ? $"""
-                SELECT DISTINCT c.table_name, g.column_name, g.srs_id,
-                    (SELECT s.organization FROM main.gpkg_spatial_ref_sys s WHERE s.srs_id = g.srs_id LIMIT 1),
-                    (SELECT s.organization_coordsys_id FROM main.gpkg_spatial_ref_sys s WHERE s.srs_id = g.srs_id LIMIT 1)
-                FROM (SELECT DISTINCT table_name FROM main.gpkg_contents WHERE data_type = 'features' LIMIT {MaxGeoPackageLayers + 1}) c
-                JOIN (SELECT DISTINCT table_name, column_name, srs_id FROM main.gpkg_geometry_columns LIMIT {MaxGeoPackageLayers + 1}) g
-                    ON c.table_name = g.table_name
-                ORDER BY c.table_name
-                LIMIT {MaxGeoPackageLayers + 1}
-                """
-            : $"""
-                SELECT DISTINCT c.table_name, g.column_name, g.srs_id
-                FROM (SELECT DISTINCT table_name FROM main.gpkg_contents WHERE data_type = 'features' LIMIT {MaxGeoPackageLayers + 1}) c
-                JOIN (SELECT DISTINCT table_name, column_name, srs_id FROM main.gpkg_geometry_columns LIMIT {MaxGeoPackageLayers + 1}) g
-                    ON c.table_name = g.table_name
-                ORDER BY c.table_name
-                LIMIT {MaxGeoPackageLayers + 1}
-                """;
+        var layers = await ReadGeoPackageLayerRowsAsync(connection, cancellationToken);
+        var authorities = hasSpatialRefSys ? await ReadGeoPackageAuthoritiesAsync(connection, layers, cancellationToken) : [];
+        return
+        [
+            .. layers.Select(layer =>
+            {
+                var authority = layer.SrsId is { } srsId ? authorities.GetValueOrDefault(srsId) : default;
+                return new GeoPackageLayerInfo(
+                    layer.TableName,
+                    layer.GeometryColumn,
+                    ResolveGeoPackageSrid(layer.SrsId, authority.Organization, authority.CoordinateSystemId));
+            })
+        ];
+    }
 
-        return await ReadGeoPackageLayerRowsAsync(connection, sql, cancellationToken);
+    private readonly record struct GeoPackageLayerRow(string TableName, string GeometryColumn, long? SrsId);
+
+    private readonly record struct GeoPackageAuthority(string? Organization, int? CoordinateSystemId);
+
+    // The first row of each coordinate system a layer uses, read in one pass over the table.
+    private static async Task<Dictionary<long, GeoPackageAuthority>> ReadGeoPackageAuthoritiesAsync(
+        SqliteConnection connection,
+        IReadOnlyList<GeoPackageLayerRow> layers,
+        CancellationToken cancellationToken)
+    {
+        var used = layers.Select(layer => layer.SrsId).ToHashSet();
+        var authorities = new Dictionary<long, GeoPackageAuthority>();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT srs_id, organization, organization_coordsys_id FROM main.gpkg_spatial_ref_sys";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            if (reader.GetValue(0) is long srsId && used.Contains(srsId) && !authorities.ContainsKey(srsId))
+            {
+                authorities.Add(srsId, new GeoPackageAuthority(
+                    reader.IsDBNull(1) ? null : reader.GetString(1),
+                    ReadNullableInt32(reader, 2)));
+            }
+        }
+
+        return authorities;
     }
 
     private static async Task<bool> ValidateGeoPackageMetadataTablesAsync(
@@ -182,16 +203,25 @@ internal sealed partial class StreamingFileImportService
         return hasSpatialRefSys;
     }
 
-    private static async Task<IReadOnlyList<GeoPackageLayerInfo>> ReadGeoPackageLayerRowsAsync(
+    private static readonly string _geoPackageLayersSql =
+        $"""
+        SELECT DISTINCT c.table_name, g.column_name, g.srs_id
+        FROM (SELECT DISTINCT table_name FROM main.gpkg_contents WHERE data_type = 'features' LIMIT {MaxGeoPackageLayers + 1}) c
+        JOIN (SELECT DISTINCT table_name, column_name, srs_id FROM main.gpkg_geometry_columns LIMIT {MaxGeoPackageLayers + 1}) g
+            ON c.table_name = g.table_name
+        ORDER BY c.table_name
+        LIMIT {MaxGeoPackageLayers + 1}
+        """;
+
+    private static async Task<IReadOnlyList<GeoPackageLayerRow>> ReadGeoPackageLayerRowsAsync(
         SqliteConnection connection,
-        string sql,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
-        command.CommandText = sql;
+        command.CommandText = _geoPackageLayersSql;
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var layers = new List<GeoPackageLayerInfo>();
+        var layers = new List<GeoPackageLayerRow>();
 
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -201,7 +231,10 @@ internal sealed partial class StreamingFileImportService
                     $"GeoPackage exceeds the maximum of {MaxGeoPackageLayers:N0} feature layers.");
             }
 
-            layers.Add(ReadGeoPackageLayerInfo(reader));
+            layers.Add(new GeoPackageLayerRow(
+                ReadRequiredMetadataName(reader, 0, "table_name"),
+                ReadRequiredMetadataName(reader, 1, "column_name"),
+                ReadNullableInt64(reader, 2)));
         }
 
         return layers;
@@ -221,20 +254,6 @@ internal sealed partial class StreamingFileImportService
 
         throw new InvalidDataException(
             $"GeoPackage layer '{layer.TableName}' is missing its geometry column.");
-    }
-
-    private static GeoPackageLayerInfo ReadGeoPackageLayerInfo(SqliteDataReader reader)
-    {
-        var hasSrsColumns = reader.FieldCount >= 5;
-        var tableName = ReadRequiredMetadataName(reader, 0, "table_name");
-        var geometryColumn = ReadRequiredMetadataName(reader, 1, "column_name");
-        var srsId = ReadNullableInt64(reader, 2);
-        var organization = hasSrsColumns && !reader.IsDBNull(3) ? reader.GetString(3) : null;
-        var organizationCoordSysId = hasSrsColumns ? ReadNullableInt32(reader, 4) : null;
-        return new GeoPackageLayerInfo(
-            tableName,
-            geometryColumn,
-            ResolveGeoPackageSrid(srsId, organization, organizationCoordSysId));
     }
 
     private static string ReadRequiredMetadataName(SqliteDataReader reader, int ordinal, string fieldName)

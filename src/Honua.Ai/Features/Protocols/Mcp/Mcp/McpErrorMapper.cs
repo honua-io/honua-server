@@ -389,7 +389,9 @@ internal static class McpErrorMapper
     public static McpJsonRpcError InvalidRequestState() => new()
     {
         Code = JsonRpcInvalidParams,
-        Message = "The requestState is invalid, expired or does not match this request. Start the call again without it.",
+        Message = "The requestState is invalid, expired or does not match this request. "
+            + "If the first call filed a proposal, read honua://proposals/{proposalId} for its result. "
+            + "Otherwise start the call again without requestState.",
         Data = new McpErrorData { Code = Codes.InvalidRequestState }
     };
 

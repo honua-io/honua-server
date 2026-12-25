@@ -393,11 +393,39 @@ A refused request gets `429` with `Retry-After` and an error body that names the
 
 ### Fixed request limits
 
-These request limits are fixed. A request over one returns a 400 error.
+These request limits are fixed. Unless a limit says otherwise, a request over it returns a 400 error that names the limit.
 
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
-- **ImageServer training areas:** merging the areas of one class in `computeClassStatistics` may add at most 100,000 vertices where segments cross, and all classes of a request at most 400,000. One class may count `Limits__Geometry__MaxOverlayCandidatePairs` pairs of segments that could cross, and all classes four times that; both are a quarter for callers that are not signed in. All areas together may have at most 100,000 vertices. In one class, the number of areas times the sum of its areas and 15 for each hole may be at most 450,000,000; the holes are those of the areas, and one for each two vertices that merging adds. A class of one area is not merged and does not count. If a request with many areas, such as those of an image segmentation, is refused, send fewer classes per request or fewer areas per class.
+- **ImageServer `measure`:** a geodesic area is measured in at most 500,000 steps of up to 10 km, with at least one for each edge. The number of rings times the vertices of the first ring may be at most 100,000,000.
+
+### ImageServer training areas
+
+Merging the areas of one class in `computeClassStatistics` may add at most 100,000 vertices where segments cross, and all classes of a request at most 400,000. One class may count `Limits__Geometry__MaxOverlayCandidatePairs` pairs of segments that could cross, and all classes four times that; both are a quarter for callers that are not signed in. All areas together may have at most 100,000 vertices. In one class, the number of areas times the sum of its areas and 15 for each hole may be at most 450,000,000; the holes are those of the areas, and one for each two vertices that merging adds. A class of one area is not merged and does not count. If a request with many areas, such as those of an image segmentation, is refused, send fewer classes per request or fewer areas per class.
+
+### Import limits
+
+These limits apply to every file import. A refused file ends the import with an error that names the limit. A rejected row is listed in the import report, and the other rows are imported. A limit without a setting is fixed.
+
+| Applies to | Limit | Over the limit | Setting |
+| --- | --- | --- | --- |
+| CSV header, or attributes of one feature | 10,000 columns | File refused | |
+| Vertices in the geometry of one row | 100,000; a GeoJSON, CSV, WKT, KML, GML or GPX geometry is counted while it is read | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxVertices` |
+| Rings in the geometry of one row | 1,000 | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxRings` |
+| Text of one KML or GML coordinate list | 16,777,216 characters | Row rejected | |
+| Attributes of one KML, GML or GPX feature | 64 MiB, at two bytes per character | File refused | `Import__Limits__MaxSingleFeatureBytes` |
+| Invalid geometry of one row that needs repair | 10,000 places where its boundary crosses itself, and 20,000,000 segment comparisons to find them | Row rejected | |
+| Assigning the holes of one polygon to its outer rings | 10,000,000 comparisons | Row rejected | |
+| Key field of an import | 10,000,000 different values | File refused | |
+| Archive (zipped shapefile, geodatabase or KMZ) | 10,000 entries | File refused | `Import__Limits__MaxArchiveEntries` |
+| Folders in a geodatabase archive | 1,000 folders, 16 levels deep | File refused | |
+| `.prj` and `.cpg` file of a shapefile | 64 KiB each | File refused | |
+| Table definitions of a GeoPackage | 16 MiB | File refused | |
+| One row group of a GeoParquet file | 100 MiB in memory | File refused | `Import__Limits__MaxMemoryBytes` |
+| Decoded text, binary, list and struct values of a GeoParquet file | 1 GiB, or 200 times the file size when that is more | File refused | `Import__Limits__MaxArchiveExtractedBytes`, `Import__Limits__MaxArchiveCompressionRatio` |
+| Tile package | 100,000 archive entries and 10,000,000 tiles in the imported zoom levels | File refused | |
+
+A GeoParquet file can be uncompressed or use Snappy, GZIP, Brotli, Zstandard or LZ4_RAW compression. LZO compression is refused, and so is the older LZ4 compression when a column is delta-encoded; the error names the compression.
 
 ## Admission and pooling
 

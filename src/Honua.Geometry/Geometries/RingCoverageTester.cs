@@ -1,14 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Geometries;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index;
 using NetTopologySuite.Index.Chain;
 using NetTopologySuite.Operation.RelateNG;
 
-namespace Honua.Protocols.GeoServices;
+namespace Honua.Core.Geometries;
 
 // Tells whether one ring covers another. The tests of all geometries of a request share a budget of work, because
 // rings that cross or touch each other in many places make a single test expensive.
@@ -25,6 +24,9 @@ internal sealed class RingCoverageTester(long workLimit)
     private const int TopologyVertexWork = 4;
     private const int TopologyComparisonWork = 64;
 
+    private const string InteriorsOverlapPattern = "T********";
+
+    private readonly long _workLimit = workLimit;
     private long _remainingWork = workLimit;
 
     public bool Covers(IndexedShell shell, Coordinate point)
@@ -41,6 +43,34 @@ internal sealed class RingCoverageTester(long workLimit)
             return false;
         }
 
+        var crossings = FindCrossings(shell, ring);
+        return !crossings.HasCrossing
+            && (!crossings.HasTouch || CompareTopology(shell, ring, RelatePredicate.Covers()));
+    }
+
+    // Tells whether the areas inside the two rings share more than an edge or a point.
+    public bool InteriorsOverlap(IndexedShell shell, Polygon ring)
+    {
+        var crossings = FindCrossings(shell, ring);
+        if (crossings.HasCrossing)
+        {
+            return true;
+        }
+
+        return crossings.HasTouch
+            ? CompareTopology(shell, ring, RelatePredicate.Matches(InteriorsOverlapPattern))
+            : Covers(shell, ring.Coordinate) || Contains(ring, shell.Polygon.Coordinate);
+    }
+
+    private bool Contains(Polygon ring, Coordinate point)
+    {
+        Spend(ring.NumPoints);
+        return PointLocation.IsInRing(point, ring.Shell.Coordinates);
+    }
+
+    // Stops at the first crossing.
+    private CrossingDetector FindCrossings(IndexedShell shell, Polygon ring)
+    {
         Spend(ring.NumPoints);
         var crossings = new CrossingDetector(this);
         foreach (var chain in MonotoneChainBuilder.GetChains(ring.Shell.Coordinates))
@@ -49,18 +79,18 @@ internal sealed class RingCoverageTester(long workLimit)
             shell.Chains.Query(chain.Envelope, crossings);
             if (crossings.HasCrossing)
             {
-                return false;
+                break;
             }
         }
 
-        return !crossings.HasTouch || CoversTouchingRing(shell, ring);
+        return crossings;
     }
 
     // Rings that only touch can still leave each other at a shared vertex.
-    private bool CoversTouchingRing(IndexedShell shell, Polygon ring)
+    private bool CompareTopology(IndexedShell shell, Polygon ring, TopologyPredicate predicate)
     {
         Spend(TopologyComparisonWork + ((long)TopologyVertexWork * ring.NumPoints));
-        return shell.Topology.Evaluate(ring, RelatePredicate.Covers());
+        return shell.Topology.Evaluate(ring, predicate);
     }
 
     public void Spend(long work)
@@ -68,7 +98,7 @@ internal sealed class RingCoverageTester(long workLimit)
         _remainingWork -= work;
         if (_remainingWork < 0)
         {
-            throw new ArgumentException("Polygon geometry exceeds shell containment complexity limit.");
+            throw new RingNestingLimitException(_workLimit);
         }
     }
 

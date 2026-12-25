@@ -1,10 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 
-namespace Honua.Protocols.GeoServices;
+namespace Honua.Core.Geometries;
 
 internal sealed class ShellContainmentLookup
 {
@@ -70,22 +69,40 @@ internal sealed class ShellContainmentLookup
         }
     }
 
+    public LinearRing? FindSmallestShellCovering(Polygon ring)
+        => FindSmallestShell(ring.EnvelopeInternal, shell => _coverage.Covers(shell.Coverage, ring));
+
+    public LinearRing? FindSmallestShellCovering(Coordinate point)
+        => FindSmallestShell(new Envelope(point), shell => _coverage.Covers(shell.Coverage, point));
+
+    public LinearRing? FindSmallestShellOverlapping(Polygon ring)
+    {
+        var matches = Query(ring.EnvelopeInternal);
+        matches.Sort(_compareShellSize);
+        return matches.Find(shell => _coverage.InteriorsOverlap(shell.Coverage, ring))?.Ring;
+    }
+
+    // A ring that crosses the shell's boundary counts as covered when its interior point is.
+    public LinearRing? FindSmallestLargerShellCovering(LinearRing ring)
+    {
+        var polygon = _factory.CreatePolygon(ring);
+        var area = polygon.Area;
+        var interiorPoint = polygon.InteriorPoint.Coordinate;
+        return FindSmallestShell(
+            new Envelope(interiorPoint),
+            shell => shell.Area > area && _coverage.Covers(shell.Coverage, interiorPoint));
+    }
+
     private void AssignHole(LinearRing hole)
     {
         // Assign the hole to the smallest shell that covers the whole hole ring. Testing a single
         // interior point is not enough: with concentric rings that point can also fall inside a
         // nested island shell that is smaller than the hole itself.
         var holePolygon = _factory.CreatePolygon(hole);
-        var assignedShell = FindSmallestShell(holePolygon.EnvelopeInternal, shell => _coverage.Covers(shell.Coverage, holePolygon));
-
         // Slightly malformed input (a hole that crosses its shell boundary) is not covered by any
         // shell; fall back to the smallest shell that covers the hole's interior point.
-        if (assignedShell == null)
-        {
-            var interiorPoint = holePolygon.InteriorPoint;
-            assignedShell = FindSmallestShell(interiorPoint.EnvelopeInternal, shell => _coverage.Covers(shell.Coverage, interiorPoint.Coordinate));
-        }
-
+        var assignedShell = FindSmallestShellCovering(holePolygon)
+            ?? FindSmallestShellCovering(holePolygon.InteriorPoint.Coordinate);
         if (assignedShell == null)
         {
             PromoteHoleToShell(hole, holePolygon);

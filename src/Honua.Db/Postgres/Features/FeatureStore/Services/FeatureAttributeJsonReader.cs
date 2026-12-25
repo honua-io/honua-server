@@ -47,16 +47,21 @@ internal static class FeatureAttributeJsonReader
             var name = options.Names is null ? property.Name : options.Names.GetName(property, index);
             index++;
             var value = property.Value;
-            destination[name] = KeepsJsonValue(value, name, options.JsonFields)
+            destination[name] = KeepsJsonValue(value, name, options)
                 ? value.Clone() // Kept values outlive this document, as in the original reader.
                 : JsonElementConverter.ConvertToScalar(value);
         }
     }
 
     // Converting a JSON field's number to long or double changes its text or rounds it.
-    private static bool KeepsJsonValue(JsonElement value, string name, IReadOnlySet<string>? jsonFields)
+    private static bool KeepsJsonValue(JsonElement value, string name, FeatureAttributeReadOptions options)
         => value.ValueKind is JsonValueKind.Object or JsonValueKind.Array
-            || (value.ValueKind == JsonValueKind.Number && jsonFields?.Contains(name) == true);
+            || (value.ValueKind == JsonValueKind.Number &&
+                (options.JsonFields?.Contains(name) == true || (options.Numbers == NumberReading.Exact && MayRound(value))));
+
+    // A double holds every decimal of up to 15 significant digits.
+    private static bool MayRound(JsonElement number)
+        => !number.TryGetInt64(out _) && number.GetRawText().Count(char.IsAsciiDigit) > 15;
 
     internal static IReadOnlySet<string>? ToFieldSet(IEnumerable<string>? jsonFields)
     {
@@ -79,6 +84,8 @@ internal sealed class FeatureAttributeReadContext
     private readonly FeatureAttributeReadOptions _options;
 
     internal static FeatureAttributeReadContext Uncached { get; } = new(default(FeatureAttributeReadOptions));
+
+    internal static FeatureAttributeReadContext ExactNumbers { get; } = new(new FeatureAttributeReadOptions(null, null, NumberReading.Exact));
 
     public FeatureAttributeReadContext(IEnumerable<string>? jsonFields = null)
         : this(new FeatureAttributeReadOptions(new FeatureAttributeNameCache(), FeatureAttributeJsonReader.ToFieldSet(jsonFields)))
@@ -113,8 +120,18 @@ internal sealed class FeatureAttributeReadContext
     }
 }
 
+// Exact keeps the JSON value of a number that Int64 and double may not hold.
+internal enum NumberReading
+{
+    Scalar,
+    Exact
+}
+
 // Names reuses key strings across rows; JsonFields names the fields whose numbers keep their JSON value.
-internal readonly record struct FeatureAttributeReadOptions(FeatureAttributeNameCache? Names, IReadOnlySet<string>? JsonFields);
+internal readonly record struct FeatureAttributeReadOptions(
+    FeatureAttributeNameCache? Names,
+    IReadOnlySet<string>? JsonFields,
+    NumberReading Numbers = NumberReading.Scalar);
 
 // JSONB stores object keys in a fixed order (by length, then bytes), so the rows of one result set
 // present the same names at the same positions. A hit is checked in place and reuses the cached

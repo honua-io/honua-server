@@ -327,6 +327,15 @@ public sealed class WmsCqlAndHtmlTests
         string queryString,
         CancellationToken cancellationToken = default)
     {
+        var (response, body) = await ExecuteWmsResponseAsync(serviceProvider, queryString, cancellationToken);
+        return (response.StatusCode, response.ContentType ?? string.Empty, body);
+    }
+
+    internal static async Task<(HttpResponse Response, byte[] Body)> ExecuteWmsResponseAsync(
+        IServiceProvider serviceProvider,
+        string queryString,
+        CancellationToken cancellationToken = default)
+    {
         var context = new DefaultHttpContext { RequestServices = serviceProvider, RequestAborted = cancellationToken };
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("example.test");
@@ -340,7 +349,7 @@ public sealed class WmsCqlAndHtmlTests
         context.Response.Body.Position = 0;
         using var ms = new MemoryStream();
         await context.Response.Body.CopyToAsync(ms, CancellationToken.None);
-        return (context.Response.StatusCode, context.Response.ContentType ?? string.Empty, ms.ToArray());
+        return (context.Response, ms.ToArray());
     }
 
     internal static MetadataV2Object CreateResource(JsonElement? popupInfo = null)

@@ -24,20 +24,14 @@ internal sealed partial class StreamingFileImportService
 
     // The preview makes the import's WGS 84 assumption for undeclared text formats, judged on the rows it read.
     private static PreviewCrs PreviewCoordinateSystem(
-        SupportedFileFormat format, ImportCoordinateSystem detected, IReadOnlyList<IFeature> features)
+        SupportedFileFormat format, ImportCoordinateSystem detected, CoordinateScan previewed)
     {
         if (detected.DetectedSrid.HasValue || !CanDefaultUndeclaredCrs(format))
         {
             return new PreviewCrs(detected, null);
         }
 
-        var scan = new CoordinateScan();
-        foreach (var feature in features)
-        {
-            scan.Add(feature);
-        }
-
-        var decision = DecideUndeclaredCrs(scan);
+        var decision = DecideUndeclaredCrs(previewed);
         return decision.Srid is { } srid
             ? new PreviewCrs(ImportCoordinateSystem.FromDetection(srid, ImportCrsProvenance.Assumed), UndeclaredCrsWarning)
             : new PreviewCrs(detected, null);

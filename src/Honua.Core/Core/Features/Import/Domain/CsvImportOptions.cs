@@ -25,6 +25,8 @@ public sealed record CsvImportOptions
     // The CRS of coordinate columns, which carry none of their own: WGS 84 unless the import names its source CRS.
     // Geocoded addresses are always WGS 84.
     internal int CoordinateColumnSrid { get; init; } = 4326;
+
+    internal int MaxGeometryVertices { get; init; } = ImportLimits.Default.MaxVertices;
 }
 
 // The message is built only from caller-supplied options and CSV header names, so it is safe to show to a client.

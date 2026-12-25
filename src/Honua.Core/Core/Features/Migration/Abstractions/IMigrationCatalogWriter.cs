@@ -35,6 +35,13 @@ public interface IMigrationCatalogWriter
         MigrationFeatureCopyRequest request,
         CancellationToken cancellationToken = default);
 
+    // Removes a copy that could not be published, so a later import copies the corrected source again.
+    Task DiscardFeatureCopyAsync(
+        string connectionString,
+        MigrationFeatureCopyRequest request,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
     Task<MigrationCatalogWriteOutcome> EnsureStyleAsync(
         string connectionString,
         MigrationStyleRequest request,

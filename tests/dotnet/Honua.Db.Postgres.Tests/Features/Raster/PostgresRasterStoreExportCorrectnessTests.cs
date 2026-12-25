@@ -105,6 +105,78 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         }
     }
 
+    // The 4 x 4 grid holds 0 to 15 row by row, from the top left cell.
+    [IntegrationTheory]
+    [InlineData("NULL", new[] { 0d, 2d, 2d, 4d }, "{{0,1},{4,5}}")]
+    [InlineData("NULL", new[] { 0.6, 1.4, 1.6, 3.6 }, "{{0,1},{4,5},{8,9}}")]
+    [InlineData("NULL", new[] { 2.5, 1.5, 9d, 1.5 }, "{{10,11}}")]
+    [InlineData("NULL", new[] { 4d, -1d, 4d, 0.5 }, "{{15}}")]
+    [InlineData("255", new[] { 0.6, 1.4, 1.6, 3.6 }, "{{0,1},{4,5},{8,9}}")]
+    public async Task ExportImageAsync_WholeCellTrim_KeepsTheTouchedCellsAndTheNoDataState(
+        string noData, double[] trim, string expectedValues)
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                "whole-cell-trim",
+                new RasterGrid(
+                    $"'8BUI'::text, 0, {noData}",
+                    "ARRAY[[0,1,2,3],[4,5,6,7],[8,9,10,11],[12,13,14,15]]::double precision[][]")
+                {
+                    Side = 4
+                });
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery
+                {
+                    OutputFormat = RasterFormat.TIFF,
+                    ClipRegion = new RasterClipRegion
+                    {
+                        Geometry = new WKBWriter().Write(new GeometryFactory().ToGeometry(new Envelope(trim[0], trim[2], trim[1], trim[3]))),
+                        Srid = 4326,
+                        WholeCells = true
+                    }
+                });
+
+            var (noDataValue, values) = await ReadBandValuesAsync(schemaName, exported.Data);
+            noDataValue.Should().Be(noData == "NULL" ? null : 255d);
+            values.Should().Be(expectedValues);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ExportImageAsync_WholeCellTrimBesideTheRaster_ReturnsNoData()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertZeroAndNonZeroNullNoDataRasterAsync(schemaName);
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery
+                {
+                    OutputFormat = RasterFormat.TIFF,
+                    ClipRegion = new RasterClipRegion { Geometry = CreateEnvelopeWkb((5, 5, 6, 6)), Srid = 4326, WholeCells = true }
+                });
+
+            exported.Data.Should().BeEmpty();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     [IntegrationTheory]
     [InlineData("16BUI", "ARRAY[ARRAY[0.0, 3000.0], ARRAY[6000.0, 10000.0]]", RasterFormat.PNG)]
     [InlineData("16BUI", "ARRAY[ARRAY[0.0, 3000.0], ARRAY[6000.0, 10000.0]]", RasterFormat.JPEG)]
@@ -558,6 +630,21 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         await using var reader = await inspect.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
         return (reader.GetBoolean(0), reader.IsDBNull(1), reader.GetDouble(1), reader.GetDouble(2));
+    }
+
+    private async Task<(double? NoData, string Values)> ReadBandValuesAsync(string schemaName, byte[] data)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var inspect = connection.CreateCommand();
+        inspect.CommandText = """
+            WITH r AS (SELECT ST_FromGDALRaster(@data) AS rast)
+            SELECT ST_BandNoDataValue(rast, 1), ST_DumpValues(rast, 1, FALSE)::text
+            FROM r
+            """;
+        inspect.Parameters.AddWithValue("data", data);
+        await using var reader = await inspect.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return (reader.IsDBNull(0) ? null : reader.GetDouble(0), reader.GetString(1));
     }
 
     private async Task<(string PixelType, double Min, double Max, long SaturatedPixels)> ReadBandDistributionAsync(

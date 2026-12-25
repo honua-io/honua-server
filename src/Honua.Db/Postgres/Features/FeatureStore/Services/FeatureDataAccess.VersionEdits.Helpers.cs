@@ -280,8 +280,8 @@ internal sealed partial class FeatureDataAccess
             async () =>
             {
                 var returnedFeature = await UpsertOverlayRowAsync(
-                    session.LayerId, session.VersionId, update.Id, operation: 2, update.Geometry, update.Attributes,
-                    geometryStorageType, layerSrid, isDelete: false, ownerGuard, session.Connection, session.Transaction, cancellationToken).ConfigureAwait(false);
+                    session.LayerId, session.VersionId, update.Id, operation: 2, update,
+                    geometryStorageType, layerSrid, ownerGuard, session.Connection, session.Transaction, cancellationToken).ConfigureAwait(false);
                 return returnedFeature.HasValue
                     ? (update.Id, returnedFeature.Value)
                     : throw new ResourceNotFoundException($"Feature {update.Id} not found");
@@ -314,8 +314,8 @@ internal sealed partial class FeatureDataAccess
 
                 await BeginOperationEvidenceAsync(session.Connection, session.Transaction, cancellationToken).ConfigureAwait(false);
                 var deletedRow = await UpsertOverlayRowAsync(
-                    session.LayerId, session.VersionId, objectId, operation: 3, geometry: null, attributes: null,
-                    geometryStorageType, layerSrid, isDelete: true, ownerGuard, session.Connection, session.Transaction, cancellationToken).ConfigureAwait(false);
+                    session.LayerId, session.VersionId, objectId, operation: 3, update: null,
+                    geometryStorageType, layerSrid, ownerGuard, session.Connection, session.Transaction, cancellationToken).ConfigureAwait(false);
 
                 if (!deletedRow.HasValue)
                 {

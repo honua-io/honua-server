@@ -175,6 +175,39 @@ public sealed class PostgresAlertEventQueryTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task ListAsync_NewerRuleEventsFillThePage_SourceAndRuleNameFiltersStillFindTheOlderEvent()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAlertEventQueryTests));
+        try
+        {
+            await EnsureSchemaAsync(schema);
+            await fixture.ExecuteAsync($"INSERT INTO \"{schema}\".alert_rules VALUES (1, 'busy'), (2, 'Harbour')");
+            var baseTime = new DateTimeOffset(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
+            var opsEventId = await InsertOpsEventAsync(schema, severity: "critical", occurredAt: baseTime);
+            var (harbourEventId, _) = await InsertEventAsync(schema, ruleId: 2, severity: "info", occurredAt: baseTime.AddSeconds(1));
+            for (var i = 0; i < 3; i++)
+            {
+                await InsertEventAsync(schema, ruleId: 1, severity: "info", occurredAt: baseTime.AddMinutes(1).AddSeconds(i));
+            }
+
+            var query = new PostgresAlertEventQuery(new TestConnectionProvider(fixture.DataSource, schema), schema);
+
+            var ops = await query.ListAsync(new AlertEventFilter { PageSize = 2, Source = AlertEventSource.Ops });
+            var harbour = await query.ListAsync(new AlertEventFilter { PageSize = 2, RuleName = "harbour" });
+            var rules = await query.ListAsync(new AlertEventFilter { PageSize = 10, Source = AlertEventSource.Gis });
+
+            ops.Items.Should().ContainSingle().Which.EventId.Should().Be(opsEventId);
+            ops.NextCursor.Should().BeNull();
+            harbour.Items.Should().ContainSingle().Which.EventId.Should().Be(harbourEventId);
+            rules.Items.Should().HaveCount(4).And.OnlyContain(item => item.RuleId != null);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task SuppressAsync_PersistsExpiryAndAuditMetadata()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAlertEventQueryTests));

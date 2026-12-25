@@ -205,16 +205,35 @@ public sealed class LayerSourceDriftProbeTests
         Assert.Equal([1], scan.UncheckedLayerIds);
     }
 
+    [UnitTest]
+    public async Task ScanAsync_LayerDisabledInEveryService_IsForgotten()
+    {
+        _layersWithoutTable.UnionWith([1, 2]);
+        var graph = BuildGraph([new(1), new(2)]);
+        var sweep = new LayerSourceDriftSweep(_clock);
+        await CreateProbe(new TestMetadataV2GraphProvider(graph), sweep).ScanAsync(CancellationToken.None);
+        var disabled = Active with { Lifecycle = MetadataV2LifecycleStatus.Retired };
+        var withoutSecondLayer = graph with
+        {
+            Publications = [graph.Publications[0], graph.Publications[1] with { Status = disabled }],
+        };
+
+        var scan = await CreateProbe(new TestMetadataV2GraphProvider(withoutSecondLayer), sweep).ScanAsync(CancellationToken.None);
+
+        Assert.Equal(1, Assert.Single(scan.DriftedLayers).StorageLayerId);
+        Assert.Empty(scan.UncheckedLayerIds);
+    }
+
     private LayerValidationSourceDriftProbe CreateProbe(IEnumerable<LayerSource> layers)
         => CreateProbe(new TestMetadataV2GraphProvider(BuildGraph(layers.ToArray())));
 
-    private LayerValidationSourceDriftProbe CreateProbe(TestMetadataV2GraphProvider graph)
+    private LayerValidationSourceDriftProbe CreateProbe(TestMetadataV2GraphProvider graph, LayerSourceDriftSweep? sweep = null)
     {
         var validation = new LayerValidationService(
             new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections),
             Substitute.For<IFilterExpressionService>(),
             graph);
-        return new LayerValidationSourceDriftProbe(graph, validation, new LayerSourceDriftSweep(_clock));
+        return new LayerValidationSourceDriftProbe(graph, validation, sweep ?? new LayerSourceDriftSweep(_clock));
     }
 
     private static MetadataV2Graph BuildGraph(LayerSource[] layers) => new()

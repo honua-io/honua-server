@@ -29,14 +29,14 @@ public sealed class SensorThingsExpansionBudgetTests
     private static readonly long[] ExpectedBatchParentIds = [10L, 20L, 30L];
 
     [UnitTest]
-    public async Task Expand_CyclicLocations_Returns400WithinTheQueryBudget()
+    public async Task Expand_CyclicLocations_ReturnsAPartWithinTheQueryBudget()
     {
         var store = new FanOutStore();
         var context = Context("/sta/v1.1/Things", "?$expand=Locations($expand=Things($expand=Locations))");
 
         var result = await SensorThingsEndpoints.HandleCoreRead(context, store, Translator());
 
-        Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         Assert.InRange(store.Calls, 1, RunawayCeiling);
         Assert.True(store.Calls < SensorThingsEndpoints.MaxExpansionQueries);
         Assert.True(store.Calls < SensorThingsEndpoints.MaxExpandedEntities);
