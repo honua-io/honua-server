@@ -147,6 +147,31 @@ public sealed class McpOperatorReadServiceTests
         result.GetProperty("proposals")[0].GetProperty("resolutionReason").GetString().Should().Be("The layer is in use.");
     }
 
+    [UnitTheory]
+    [InlineData(200, false)]
+    [InlineData(201, true)]
+    public async Task ListProposalsAsync_EndedStatus_SaysWhetherOlderProposalsWereLeftOut(int stored, bool truncated)
+    {
+        var proposalStore = Substitute.For<IOperationProposalStore>();
+        EndedProposalQuery? asked = null;
+        proposalStore.ListEndedAsync(Arg.Do<EndedProposalQuery>(query => asked = query), Arg.Any<CancellationToken>())
+            .Returns(call => Enumerable.Range(0, Math.Min(stored, call.Arg<EndedProposalQuery>().Limit))
+                .Select(index => Proposal($"p-{index}", "tenant-a", OperationProposalStatus.Failed)).ToArray());
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddSingleton(proposalStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
+
+        var result = await service.ListProposalsAsync(
+            AdminPrincipal, new McpListProposalsArgument { Status = "Failed", RequestedBy = " agent " }, CancellationToken.None);
+
+        result.GetProperty("proposalCount").GetInt32().Should().Be(200);
+        result.GetProperty("truncated").GetBoolean().Should().Be(truncated);
+        asked!.RequestedBy.Should().Be("agent");
+        asked.Owner.Should().Be(new ProposalOwnerScope("tenant-a"));
+    }
+
     [UnitTest]
     public async Task ListProposalsAsync_ProposalCanNoLongerBeApproved_IsSettledAndLeftOut()
     {

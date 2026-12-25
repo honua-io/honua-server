@@ -6,7 +6,18 @@ using Honua.Core.Features.Guardrails.Domain;
 
 namespace Honua.Core.Features.ControlPlane.Abstractions;
 
-public sealed record EndedProposalQuery(OperationProposalStatus Status, OperationClass? Kind, int Limit);
+public sealed record EndedProposalQuery(OperationProposalStatus Status, OperationClass? Kind, int Limit)
+{
+    public string? RequestedBy { get; init; }
+
+    // Null lists the proposals of every owner.
+    public ProposalOwnerScope? Owner { get; init; }
+}
+
+public sealed record ProposalOwnerScope(string? TenantId)
+{
+    public bool IncludesUnowned { get; init; }
+}
 
 public static class OperationProposalStatuses
 {

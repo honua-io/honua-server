@@ -115,36 +115,60 @@ internal sealed class McpOperatorReadService(
         ArgumentNullException.ThrowIfNull(argument);
         await EnsureAdminReadAsync(principal, cancellationToken).ConfigureAwait(false);
 
-        var proposalStore = RequireProposalStore();
-        var kindFilter = ParseOptionalKind(argument.Kind);
-        var statusFilter = ParseOptionalStatus(argument.Status);
-        var requestedBy = string.IsNullOrWhiteSpace(argument.RequestedBy) ? null : argument.RequestedBy.Trim();
-        var tenantId = services.GetService<ITenantContext>()?.TenantId;
-
-        EndedProposalQuery? endedQuery = statusFilter is { } wanted && OperationProposalStatuses.HasEnded(wanted)
-            ? new(wanted, kindFilter, MaxLimit)
-            : null;
-        var proposals = await (endedQuery is null
-            ? proposalStore.ListActiveAsync(kindFilter, cancellationToken)
-            : proposalStore.ListEndedAsync(endedQuery, cancellationToken)).ConfigureAwait(false);
-        var visible = proposals
-            .Where(proposal =>
-                OperationTenantAuthorization.CanAccess(principal, services, proposal.TenantId)
-                && (proposal.Evidence is null || string.Equals(proposal.Evidence.TenantId, tenantId, StringComparison.Ordinal))
-                && (statusFilter is null || proposal.Status == statusFilter.Value)
-                && (requestedBy is null || string.Equals(proposal.RequestedBy, requestedBy, StringComparison.OrdinalIgnoreCase)));
-        var listed = endedQuery is null
-            ? await ListedProposalSettlement.KeepApprovableAsync(visible, services, cancellationToken).ConfigureAwait(false)
-            : visible;
-        var items = listed.Select(MapProposalSummary).ToArray();
+        var filter = new ProposalFilter(ParseOptionalStatus(argument.Status), ParseOptionalKind(argument.Kind))
+        {
+            RequestedBy = string.IsNullOrWhiteSpace(argument.RequestedBy) ? null : argument.RequestedBy.Trim(),
+        };
+        var page = filter.Status is { } wanted && OperationProposalStatuses.HasEnded(wanted)
+            ? await ReadEndedProposalsAsync(principal, filter, cancellationToken).ConfigureAwait(false)
+            : await ReadActiveProposalsAsync(principal, filter, cancellationToken).ConfigureAwait(false);
+        var items = page.Proposals.Select(MapProposalSummary).ToArray();
 
         return JsonSerializer.SerializeToElement(new McpProposalListDto
         {
             ProposalCount = items.Length,
-            Truncated = endedQuery is not null && proposals.Count == MaxLimit,
+            Truncated = page.Truncated,
             Proposals = items,
         }, McpOperatorReadOutputJsonContext.Default.McpProposalListDto);
     }
+
+    private sealed record ProposalFilter(OperationProposalStatus? Status, OperationClass? Kind)
+    {
+        public string? RequestedBy { get; init; }
+    }
+
+    private sealed record ProposalPage(IEnumerable<OperationProposal> Proposals)
+    {
+        public bool Truncated { get; init; }
+    }
+
+    private async Task<ProposalPage> ReadActiveProposalsAsync(ClaimsPrincipal principal, ProposalFilter filter, CancellationToken cancellationToken)
+    {
+        var proposals = await RequireProposalStore().ListActiveAsync(filter.Kind, cancellationToken).ConfigureAwait(false);
+        var visible = proposals.Where(proposal => IsVisible(principal, filter, proposal));
+        return new(await ListedProposalSettlement.KeepApprovableAsync(visible, services, cancellationToken).ConfigureAwait(false));
+    }
+
+    private async Task<ProposalPage> ReadEndedProposalsAsync(ClaimsPrincipal principal, ProposalFilter filter, CancellationToken cancellationToken)
+    {
+        var query = new EndedProposalQuery(filter.Status!.Value, filter.Kind, MaxLimit + 1)
+        {
+            RequestedBy = filter.RequestedBy,
+            Owner = OperationTenantAuthorization.IsMultiTenantAdmin(principal, services)
+                ? null
+                : new ProposalOwnerScope(CurrentTenantId) { IncludesUnowned = OperationTenantAuthorization.CanAccess(principal, services, ownerTenantId: null) },
+        };
+        var proposals = await RequireProposalStore().ListEndedAsync(query, cancellationToken).ConfigureAwait(false);
+        return new(proposals.Take(MaxLimit).Where(proposal => IsVisible(principal, filter, proposal))) { Truncated = proposals.Count > MaxLimit };
+    }
+
+    private string? CurrentTenantId => services.GetService<ITenantContext>()?.TenantId;
+
+    private bool IsVisible(ClaimsPrincipal principal, ProposalFilter filter, OperationProposal proposal)
+        => OperationTenantAuthorization.CanAccess(principal, services, proposal.TenantId)
+            && (proposal.Evidence is null || string.Equals(proposal.Evidence.TenantId, CurrentTenantId, StringComparison.Ordinal))
+            && (filter.Status is null || proposal.Status == filter.Status.Value)
+            && (filter.RequestedBy is null || string.Equals(proposal.RequestedBy, filter.RequestedBy, StringComparison.OrdinalIgnoreCase));
 
     private IOperationProposalStore RequireProposalStore()
     {
