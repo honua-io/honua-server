@@ -24,6 +24,7 @@ internal sealed partial class StreamingFileImportService
         string filePath,
         CancellationToken cancellationToken)
     {
+        await GeoPackageSchemaSize.EnsureWithinLimitAsync(filePath, cancellationToken);
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = filePath,
