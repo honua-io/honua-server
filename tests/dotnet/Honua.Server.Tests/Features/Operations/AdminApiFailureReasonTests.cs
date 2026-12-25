@@ -83,15 +83,20 @@ public sealed class AdminApiFailureReasonTests
         Assert.Equal($"{StatusLine}.", DescribeAnswer(ApiResponse<object>.Failure(text)));
     }
 
-    [UnitTheory]
-    [InlineData(100, true)]
-    [InlineData(101, false)]
-    public void TextOverTheLimit_KeepsTheStatusLine(int fiveCharacterWords, bool isShown)
+    [UnitTest]
+    public void TextAtTheLimit_IsShown()
     {
-        var text = string.Concat(Enumerable.Repeat("word ", fiveCharacterWords - 1)) + "words";
+        var text = SentenceOfLength(500);
 
-        Assert.Equal(isShown ? $"{StatusLine}: {text}" : $"{StatusLine}.", Describe(Approved, text));
+        Assert.Equal($"{StatusLine}: {text}", Describe(Approved, text));
     }
+
+    [UnitTest]
+    public void TextOverTheLimit_KeepsTheStatusLine()
+        => Assert.Equal($"{StatusLine}.", Describe(Approved, SentenceOfLength(505)));
+
+    private static string SentenceOfLength(int length)
+        => string.Concat(Enumerable.Repeat("word ", length / 5))[..^1] + ".";
 
     private static string Describe(OperationPolicyContext context, string detail)
         => AdminApiFailureReason.Describe(context, StatusLine, JsonSerializer.Serialize(new { detail }));
