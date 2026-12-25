@@ -6,7 +6,7 @@ Honua API.
 
 | File | Purpose |
 |---|---|
-| `scenarios.v1.json` | The scenarios: reads R01 to R17, UI U01 to U03, writes W01 to W10 |
+| `scenarios.v1.json` | The scenarios: reads R01 to R20, UI U01 to U04, writes W01 to W10 |
 | `scenarios.schema.json` | The shape of that file |
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
@@ -23,6 +23,15 @@ Honua API.
 | `environment.py`, `server.lock.json` | Starts everything a run needs, with the images named in the lock file |
 | `live_environment.py` | Checks on a running environment, over HTTP |
 | `test_*.py` | Checks on the list and the seed |
+
+A green run says nothing about these:
+
+- **The WFS, GML and catalog clients** that some SDKs ship. Each SDK ships a different set, and no transport of the suite is
+  common to them.
+- **The colours of a map.** How values fall into classes is a choice of the SDK, so SQL has no answer to compare with.
+- **An editor's second Save when the first sent nothing.** U03 already fails on the first.
+- **Replies of other servers that mark a capped page in their own way.** The suite runs against the Honua server. R18
+  covers the harder case, a reply without any mark.
 
 An SDK repository uses the suite through an action, as [below](#in-another-repository).
 
@@ -179,12 +188,14 @@ python3 tests/sdk-conformance/seed.py server-edit --dsn "$DSN"
 | `FileStorage__Provider` | `Local` | Attachments: W09. The Development settings already choose it |
 | `Capabilities__Experimental__realtime.feature-streams__Enabled` | `true` | Live updates: W10 |
 
-Two details of offline sync:
+Three details of offline sync:
 
 - The capability manifest reports `sync.offline` as available only to a caller that may edit and names a workspace:
   `GET /api/v1/capabilities/manifest?workspaceId=sdk-conformance` with an `X-API-Key` header. An anonymous call, or one
   without `workspaceId`, reports `available: false` with a reason code.
 - Creating a replica needs an authenticated caller, even though the service accepts anonymous reads and edits.
+- The call `DownloadReplicaPage` refuses a page size above 500. R02 also asks for larger pages, and the SDK
+  has to split them, not the runner.
 
 ## Fault proxy and second origin
 
@@ -205,6 +216,7 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
 | `redirect` | A redirect to the same path on the second origin | `status` (307) |
 | `cut` | A stream that breaks off after so many bytes, or after so many events that contain `eventText` | `afterBytes`, or `afterEvents` and `eventText` |
 | `delay` | The reply after a pause | `milliseconds` |
+| `cap` | The first rows of a FeatureServer layer, and nothing that says more exist | `rows` |
 
 - `times` is a number, 1 by default, or `until-cleared`.
 - `match` and `releaseAfter` hold a `method` and regular expressions for `path`, `query` and `body`, the last two
@@ -213,6 +225,10 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
 - A request takes the first armed fault that matches. A `next-link` without a next link, or a `cut` that lies beyond the
   end, does not count. Neither does a fault other than `delay` on a reply that the server breaks off. A response that
   was cut does not release a held one.
+- A `cap` acts on a query for rows that names no page size, no ids and no statistics. It asks the server for that many
+  rows, so it works the same whatever the server does with such a query, and takes `exceededTransferLimit` out of JSON.
+  Without that mark a JSON reply is an error or the whole answer, so it stays as it is and does not count. Neither does a
+  reply in another format, apart from Arrow and Parquet, which always count. A body other than a URL-encoded form takes no `cap`.
 - The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
 
 Native gRPC uses the same address, faults and log. A client that opens the connection with the HTTP/2 preface gets HTTP/2
@@ -223,7 +239,7 @@ without TLS, and its calls go to the gRPC endpoint of the server. There:
   the status 200, which R11 needs, send it the gRPC way: `"headers": {"Content-Type": "application/grpc",
   "grpc-status": "13", "grpc-message": "..."}` and no `body`.
 - `delay` pauses before every message, because each message of a stream is a page.
-- `next-link` never acts, because a reply has no links.
+- `next-link` and `cap` never act, because a reply has no links and a call is no FeatureServer query.
 - A path prefix comes before the name of the gRPC service, as in `/gis/geospatial.v1.FeatureService/QueryFeatures`.
 
 | Control request | Effect |
@@ -272,9 +288,13 @@ python3 tests/sdk-conformance/check_results.py results.json --sdk python --tier 
 
 What applies to an SDK is the intersection of the scenario list and `sdks.v1.json`. That file lists every transport the
 SDK ships and, for each, the values of the parameters `readPath`, `path` and `source` it can run there. A combination
-applies when all of its values are listed for its transport, so `offline-download` runs on `replica-sync` only. An SDK
-that gains a transport or a read path adds it there. One that starts to follow the next links of a transport takes it out
-of `pagesByOffset`.
+applies when all of its values are listed for its transport, so `offline-download` runs on `grpc` only for an SDK that can
+download a layer over gRPC. An SDK that gains a transport or a read path adds it there. One that starts to follow the next
+links of a transport takes it out of `pagesByOffset`. `notApplicable` gives the reason for each transport that a scenario
+asks of the SDK and the SDK does not ship, such as `ogc-processes` without a geoprocessing package. `missingRunners`
+names the scenarios of the suite version an SDK pins that its runner has no code for, with the reason. A scenario of a
+newer version is not listed, because no runner has it before the SDK moves its pin. Neither is anything of an SDK
+without a pin. The list excuses nothing: these scenarios stay required, so that SDK is red at their tier.
 
 The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
 skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result
@@ -298,7 +318,8 @@ contain it, so a run that fails for another reason is not excused. The runner ha
 A gap with `observations` and without `onlyUnanswered` also excuses wrong values. Its optional `reason` says why they are wrong.
 
 An expired gap fails the run. So does a stale one, whose combinations all pass, or one that names an observation that is
-right in all of them: remove it, or that name.
+right in all of them: remove it, or that name. An SDK repository reads the list at the commit it pins, so it takes a newer
+pin first. Only a gap that the newest suite still lists has to change here.
 
 ## In another repository
 

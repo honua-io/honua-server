@@ -15,8 +15,11 @@ using Honua.Geoprocessing;
 namespace Honua.Ai.Protocols.Mcp.Mrtr;
 
 // The operation and actor a resumed approval must belong to.
-internal sealed record ApprovalRequester(string OperationId, string? ActorId)
+internal sealed record ApprovalRequester(string? OperationId, string? ActorId)
 {
+    // A second operation the same tool files its proposals under; its result is the plain status.
+    public string? AlternativeOperationId { get; init; }
+
     public Func<OperationHandle, CancellationToken, Task<McpToolsCallResult>>? OnCompleted { get; init; }
     public Func<OperationHandle, McpToolsCallResult?>? OnRunning { get; init; }
     public Func<OperationProposal, OperationHandle, CancellationToken, Task>? OnFailed { get; init; }
@@ -30,17 +33,21 @@ internal static class ApprovalContinuation
 {
     internal const string InputKey = "approve";
 
-    internal static readonly TimeSpan StateLifetime = TimeSpan.FromHours(1);
+    // The state only reads one proposal back to its requester, so it stays valid for as long as any
+    // proposal can wait for a person.
+    internal static readonly TimeSpan StateLifetime = OperationProposalApprovalWindow.Longest;
 
     internal const string ConsentNotice =
         "Review and approve this change in Honua Console, signed in as yourself. "
         + "Accepting in your MCP client only opens the page; it does not approve the change.";
 
     public static McpToolsCallResult? TryRequest(HttpContext httpContext, OperationHandle handle)
+        => handle.Status == OperationHandleStatus.RequiresApproval ? TryRequest(httpContext, handle.ProposalId) : null;
+
+    public static McpToolsCallResult? TryRequest(HttpContext httpContext, string? filedProposalId)
     {
         if (McpRequestContinuation.From(httpContext) is not { Modes.Url: true } continuation
-            || handle.Status != OperationHandleStatus.RequiresApproval
-            || handle.ProposalId is not { Length: > 0 } proposalId
+            || filedProposalId is not { Length: > 0 } proposalId
             || httpContext.RequestServices.GetService<McpMrtrRuntime>()?.ApprovalUrl(proposalId) is not { } url)
         {
             return null;
@@ -63,6 +70,17 @@ internal static class ApprovalContinuation
             document.RootElement.Clone(),
             new McpRequestStateGrant(McpRequestStateKind.Approval, proposalId, continuation.Codec.UtcNow + StateLifetime));
     }
+
+    // A client that can open a URL is sent to the proposal it just filed; any other client gets the receipt.
+    public static McpToolsCallResult Offer(HttpContext httpContext, McpToolsCallResult receipt)
+        => TryRequest(httpContext, FiledProposalId(receipt)) ?? receipt;
+
+    private static string? FiledProposalId(McpToolsCallResult receipt)
+        => receipt is { IsError: false, StructuredContent: { ValueKind: JsonValueKind.Object } content }
+            && content.TryGetProperty("proposalId", out var proposalId)
+            && proposalId.ValueKind == JsonValueKind.String
+                ? proposalId.GetString()
+                : null;
 
     // Returns null when this call is not an approval retry.
     public static async Task<McpToolsCallResult?> TryResumeAsync(
@@ -94,7 +112,12 @@ internal static class ApprovalContinuation
         CancellationToken cancellationToken)
     {
         var (proposal, operation) = execution;
-        var output = Project(proposal, OperationProposalExecutionView.From(proposal, operation));
+        var output = ProjectWithResourceIds(proposal, operation);
+        if (!string.Equals(proposal.OperationId, requester.OperationId, StringComparison.Ordinal))
+        {
+            return StatusResult(output);
+        }
+
         if (requester.OnCompleted is { } onCompleted && output.Status == nameof(OperationHandleStatus.Completed))
         {
             if (operation?.Status != OperationHandleStatus.Completed || !MatchesOperation(proposal, operation))
@@ -123,6 +146,17 @@ internal static class ApprovalContinuation
         return StatusResult(output);
     }
 
+    private static McpOperationToolOutput ProjectWithResourceIds(OperationProposal proposal, OperationHandle? operation)
+    {
+        var output = Project(proposal, OperationProposalExecutionView.From(proposal, operation));
+        if (operation is not null && output.Status == nameof(OperationHandleStatus.Completed) && MatchesOperation(proposal, operation))
+        {
+            output.ResourceIds = new Dictionary<string, string>(operation.ResourceIds, StringComparer.Ordinal);
+        }
+
+        return output;
+    }
+
     private static McpToolsCallResult StatusResult(McpOperationToolOutput output)
     {
         var result = McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpOperationToolOutput);
@@ -144,7 +178,9 @@ internal static class ApprovalContinuation
     {
         var tenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId;
         if (proposal is null
-            || !string.Equals(proposal.OperationId, requester.OperationId, StringComparison.Ordinal)
+            || (!string.Equals(proposal.OperationId, requester.OperationId, StringComparison.Ordinal)
+                && (requester.AlternativeOperationId is null
+                    || !string.Equals(proposal.OperationId, requester.AlternativeOperationId, StringComparison.Ordinal)))
             || string.IsNullOrEmpty(requester.ActorId)
             || !string.Equals(proposal.RequestedBy, requester.ActorId, StringComparison.Ordinal)
             || !string.Equals(proposal.TenantId, tenantId, StringComparison.Ordinal))

@@ -110,11 +110,14 @@ internal static partial class ZarrCfGeoreferencing
         return axes;
     }
 
+    // Readers find a time step by its place between the first and the last instant. An axis with another
+    // spacing, order or calendar would give them the wrong step, so it has no usable time extent.
     private static async Task<TemporalExtent?> ResolveTemporalAsync(
         ZarrCfScan scan, CfCoordinate time, CancellationToken cancellationToken)
     {
         var values = await ReadValuesAsync(scan, time.Array, cancellationToken).ConfigureAwait(false);
-        if (values.Length == 0 || time.Units is not { } units
+        if (values.Length == 0 || time.Units is not { } units || !time.HasGregorianCalendar
+            || (values.Length > 1 && RegularStep(values) is not > 0)
             || !GdalInfoCoverageEnricher.TryDecodeCfTime(units, values.Min(), values.Max(), out var start, out var end))
         {
             return null;
@@ -141,15 +144,7 @@ internal static partial class ZarrCfGeoreferencing
     // axis (a Gaussian latitude grid, a gap) is not georeferenced.
     private static CfEdges? CellEdges(double[] centres)
     {
-        if (centres.Length < 2)
-        {
-            return null;
-        }
-
-        var step = (centres[^1] - centres[0]) / (centres.Length - 1);
-        var regular = centres.Zip(centres.Skip(1), (previous, next) => next - previous)
-            .All(delta => Math.Abs(delta - step) <= Math.Abs(step) * RegularGridTolerance);
-        if (!(Math.Abs(step) > 0) || !regular || !double.IsFinite(step))
+        if (RegularStep(centres) is not { } step)
         {
             return null;
         }
@@ -157,6 +152,19 @@ internal static partial class ZarrCfGeoreferencing
         var low = Math.Min(centres[0], centres[^1]) - (Math.Abs(step) / 2);
         var high = Math.Max(centres[0], centres[^1]) + (Math.Abs(step) / 2);
         return new CfEdges(low, high, step);
+    }
+
+    private static double? RegularStep(double[] values)
+    {
+        if (values.Length < 2)
+        {
+            return null;
+        }
+
+        var step = (values[^1] - values[0]) / (values.Length - 1);
+        var regular = values.Zip(values.Skip(1), (previous, next) => next - previous)
+            .All(delta => Math.Abs(delta - step) <= Math.Abs(step) * RegularGridTolerance);
+        return Math.Abs(step) > 0 && regular && double.IsFinite(step) ? step : null;
     }
 
     private static async Task<double[]> ReadValuesAsync(
@@ -224,6 +232,9 @@ internal static partial class ZarrCfGeoreferencing
     private sealed record CfCoordinate(ZarrArrayMetadata Array, JsonElement? Attributes)
     {
         public string? Units => Attribute("units");
+
+        public bool HasGregorianCalendar
+            => Attribute("calendar")?.ToLowerInvariant() is null or "standard" or "gregorian" or "proleptic_gregorian";
 
         // CF axis identification: the axis attribute, then standard_name, units, and conventional names.
         public char? Axis => Attribute("axis")?.ToUpperInvariant() switch

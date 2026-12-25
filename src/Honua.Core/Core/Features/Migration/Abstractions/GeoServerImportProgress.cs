@@ -102,6 +102,8 @@ public sealed record GeoServerImportProgress : IOperationProgress, ICancellableO
             CurrentPhase = currentPhase ?? CurrentPhase
         };
 
+    public static string MigrationRunIdFor(string jobId) => $"geoserver-run-{jobId}";
+
     public static GeoServerImportProgress CreateInitial(
         string jobId,
         string sourceGeoServerUrl,

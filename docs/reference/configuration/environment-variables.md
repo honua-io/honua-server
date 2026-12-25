@@ -355,6 +355,7 @@ Each `Cors__AllowedOrigins__N` entry is either an exact origin or a subdomain wi
 | `Database__ForceCustomPlanForPointViewports` | `false` | Force a transaction-local custom plan for eligible unfiltered first-page point bbox reads with a limit of 100. Requires bounded serial reads. See the [PostGIS profile](data-sources/postgis.md#bounded-source-backed-spatial-reads). |
 | `Database__DisableJitForSourceSpatialCounts` | `false` | Opt-in transaction-local JIT suppression for exact counts on source-backed point layers with simple intersects/envelope bboxes. Preserves predicates and parallel-worker settings; excludes ambient and borrowed transactions. See the [PostGIS count profile](data-sources/postgis.md#source-backed-spatial-counts). |
 | `Database__PreferSerialSourceSpatialCounts` | unset (automatic) | Serial planning for exact counts associated with eligible bounded source-backed point bbox reads. Standalone and unbounded counts retain database planning. Set `false` to opt out or `true` to include eligible standalone spatial counts. Independent of count JIT suppression and the read option; excludes distinct, non-default versions and caller-owned transactions. See the [PostGIS profile](data-sources/postgis.md#source-backed-spatial-counts). |
+| `Database__ReuseTableTotals` | `true` | Return the exact total of an unfiltered table from the database session that last counted it while the database snapshot is unchanged. Set `false` to scan the table for every total. See [whole-table totals](data-sources/postgis.md#whole-table-totals). |
 | `Database__MigrationSafety__ContractApplyPolicy` | `Gate` | `Gate` requires explicit approval before pending reviewed contract-phase (schema-narrowing) migrations apply on an existing database. Journal-scoped: fresh installs always provision fully. See [Deploy with Docker Compose — Upgrade & Rollback](../../guides/deploy/docker-compose.md#upgrade--rollback). |
 | `HONUA_APPROVE_CONTRACT_MIGRATIONS` | unset | One-shot operator approval nonce printed by the migration safety error. Unset it after the upgrade. |
 | `Database__AdoptSeededSchemaOnFirstMigration` | `false` | For test and certification fixtures that create migration-owned tables before the server's first boot. When `true` and the migration journal (`public.schema_versions`) is empty, the pending migrations adopt complete seed-created tables instead of failing with `SchemaExistsWithoutJournal`. Before anything runs, each present table is checked against its creation migration: every column and its type, nullability, default/generated expression and owned sequence, required constraints, partitioning and table properties, and definitions of existing indexes. Missing tables and standalone indexes and later schema alterations are left to the pending migrations; the full schema floor is verified afterwards. Has no effect once any migration is journaled. Leave it unset in production so a database that has lost its journal fails closed. |
@@ -389,6 +390,45 @@ Why the general defaults are this high: a desktop GIS paging through a layer ask
 The sign-in throttles are sized for an office behind one address: password sign-in carries no account name (it is the one built-in administrator), so the limit is per address, counted together for every session or identity at that address, and set well above what colleagues signing in at the start of the day need, while the failed-credential lockout bounds password guessing. Source addresses come from forwarded headers only when `ForwardedHeaders__Enabled=true` and the proxy is listed in `ForwardedHeaders__KnownProxies__*` or `ForwardedHeaders__KnownNetworks__*`; otherwise the connection address is used.
 
 A refused request gets `429` with `Retry-After` and an error body that names the limit and the setting that controls it. MCP answers with HTTP 200 and a JSON-RPC error carrying the same text, `retryable` and `retryAfterSeconds`; gRPC answers with status 8 (`RESOURCE_EXHAUSTED`), the text in `grpc-message`, and the retry delay in response metadata. With PostgreSQL configured, policies persist across restarts and counters enforce one shared budget across replicas using database time for fixed windows, returning HTTP 503 with `Retry-After` when the shared policy or counter store is unavailable. Deployments without PostgreSQL use process-local policies and counters (a limit of N admits up to N requests per window on each replica). The removed keys `RateLimiting__Enabled`, `RateLimiting__GlobalRequestsPerMinute`, `RateLimiting__QueryRequestsPerMinute`, `RateLimiting__MetadataRequestsPerMinute`, `RateLimiting__UploadRequestsPerMinute` and `RateLimiting__StatusCode` are ignored: their values are not applied, and the server logs one startup configuration warning per key naming its replacement (`RateLimiting__General__*` or `RateLimiting__Throttles__*`; refusals always use `429`). Invalid values in the two new groups still stop startup.
+
+### Fixed request limits
+
+These request limits are fixed. Unless a limit says otherwise, a request over it returns a 400 error that names the limit.
+
+- **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
+- **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
+- **ImageServer `measure`:** a geodesic area is measured in at most 500,000 steps of up to 10 km, with at least one for each edge. The number of rings times the vertices of the first ring may be at most 100,000,000.
+
+### Import limits
+
+These limits apply to every file import. A refused file ends the import with an error that names the limit. A rejected row is listed in the import report, and the other rows are imported. A limit without a setting is fixed.
+
+| Applies to | Limit | Over the limit | Setting |
+| --- | --- | --- | --- |
+| CSV header, or attributes of one feature | 10,000 columns | File refused | |
+| Vertices in the geometry of one row | 100,000; a GeoJSON, CSV, WKT, KML, GML or GPX geometry is counted while it is read | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxVertices` |
+| Rings in the geometry of one row | 1,000 | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxRings` |
+| Text of one KML or GML coordinate list | 16,777,216 characters | Row rejected | |
+| Attributes of one KML, GML or GPX feature | 64 MiB, at two bytes per character | File refused | `Import__Limits__MaxSingleFeatureBytes` |
+| Invalid geometry of one row that needs repair | 10,000 places where its boundary crosses itself, and 20,000,000 segment comparisons to find them | Row rejected | |
+| Assigning the holes of one polygon to its outer rings | 10,000,000 comparisons | Row rejected | |
+| Key field of an import | 10,000,000 different values | File refused | |
+| Archive (zipped shapefile, geodatabase or KMZ) | 10,000 entries | File refused | `Import__Limits__MaxArchiveEntries` |
+| Folders in a geodatabase archive | 1,000 folders, 16 levels deep | File refused | |
+| `.prj` and `.cpg` file of a shapefile | 64 KiB each | File refused | |
+| Table definitions of a GeoPackage | 16 MiB | File refused | |
+| One row group of a GeoParquet file | 100 MiB in memory | File refused | `Import__Limits__MaxMemoryBytes` |
+| Decoded text, binary, list and struct values of a GeoParquet file | 1 GiB, or 200 times the file size when that is more | File refused | `Import__Limits__MaxArchiveExtractedBytes`, `Import__Limits__MaxArchiveCompressionRatio` |
+| Tile package | 100,000 archive entries and 10,000,000 tiles in the imported zoom levels | File refused | |
+
+A GeoParquet file can be uncompressed or use Snappy, GZIP, Brotli, Zstandard or LZ4_RAW compression. LZO compression is refused, and so is the older LZ4 compression when a column is delta-encoded; the error names the compression.
+
+### XML limits
+
+These limits are fixed.
+
+- **XML requests:** in the XML of an OGC, SOAP or style request, a sign-in response or a GPX file, a name or a namespace may have at most 1,024 characters, and one element at most 1,024 attributes. XML read from another server has the same limits. Some protocols answer with their general error for XML that is not valid.
+- **SAML signatures:** a `PrefixList` may name at most 256 different prefixes. A sign-in response or sign-out request over it is refused.
 
 ## Admission and pooling
 
@@ -429,7 +469,7 @@ Each replica shares the following limits across rendering and raster decoding op
 | --- | --- | --- |
 | `Limits__HeavyWork__Enabled` | `true` | Apply memory and concurrency checks. |
 | `Limits__HeavyWork__MaxConcurrentOperations` | `0` | Active operation limit, 1–256. Zero selects the smaller of two slots per CPU and one per 512 MiB of available memory, bounded to 2–16 slots. |
-| `Limits__HeavyWork__MaxQueuedOperations` | `0` | Maximum waiting requests across all operations, 1–256. Zero allows four waiters per active slot. Callers share the queue the same way as the slots. Only requests with a positive wait timeout can queue. |
+| `Limits__HeavyWork__MaxQueuedOperations` | `0` | Maximum waiting requests across all operations, 1–256. Zero allows four waiters per active slot. Callers share the queue the same way as the slots. Tiles and map exports with a zero heavy-work timeout also count while waiting for a renderer. |
 | `Limits__HeavyWork__AcquireTimeoutMs` | `2000` for requests, `0` for background work | Maximum wait for an active slot, 0–30,000 ms. An explicit value applies to all operations. Set `0` to reject immediately at capacity. |
 | `Limits__HeavyWork__MemoryHighWaterMarkRatio` | `0.85` | Reject at or above this fraction of the memory limit, both before queueing and on leaving the queue. |
 | `Limits__HeavyWork__RetryAfterSeconds` | `2` | Suggested retry delay when the queue is full or the wait expires. |
@@ -440,6 +480,8 @@ Callers share these slots, the 256 MiB of image memory behind them, print capaci
 When the timeout is unset, a request waits up to two seconds for its turn, which absorbs bursts from map viewers. A full queue or memory pressure triggers an immediate retry response.
 
 With eight active slots, 32 more requests can wait by default. Setting `Limits__HeavyWork__MaxQueuedOperations=64` lets up to 64 requests wait without increasing active work or extending the timeout. A larger queue holds more request state in memory and can increase latency. The separate render limit still applies after admission.
+
+With a zero heavy-work timeout, a tile or map export request fails immediately if heavy work is at capacity. If only the renderer is busy, the request can use one queue position while waiting for the renderer, without holding an active heavy-work slot. When a renderer becomes available, Honua checks memory and heavy-work capacity again without waiting. With a positive heavy-work timeout, the request acquires a heavy-work slot before it waits for a renderer.
 
 Setting `Limits__HeavyWork__AcquireTimeoutMs=1000` allows requests across all operations to share the queue and wait up to one second for admission. For WMS, check the returned image and content type. A service exception can arrive with HTTP 200 and a `Retry-After` header.
 

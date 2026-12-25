@@ -208,7 +208,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         catch (HonuaLayerSinkRejectedException ex)
         {
             Log.SinkLoadFailed(_logger, job.OperationId, ex);
-            return JobExecutionResult.Failed($"{HandledProcessId} load failed: {ex.Message}");
+            return JobExecutionResult.Failed($"{HandledProcessId} load failed: {ex.Message}{DescribeRejected(rejected)}");
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -241,6 +241,9 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         };
     }
 
+    private static string DescribeRejected(long rejected)
+        => rejected == 0 ? string.Empty : $" {rejected} feature(s) without a geometry were rejected.";
+
     private static (string Name, object Value)[] ReceiptMembers(HonuaLayerSinkOutcome outcome, HonuaLayerLoadMode loadMode, long rejected)
     {
         (string Name, object Value)[] load =
@@ -258,7 +261,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
 
     private async Task<bool> RefreshPublishedLayersAsync(string operationId, HonuaLayerSinkOutcome outcome)
     {
-        using var scope = _serviceScopeFactory!.CreateScope();
+        using var scope = _serviceScopeFactory!.CreateScopeForTenant(JobSecurityScope.Current?.Submitter?.TenantId);
         return await ImportedSnapshotRefresher.RefreshAsync(
             new(scope.ServiceProvider, ex => Log.PublishedLayersNotRefreshed(_logger, operationId, ex)),
             new ImportedSnapshotRefresher.ImportedTable(outcome.Schema, outcome.Table),
@@ -283,7 +286,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
             return "this job carries no submitter security context, so its sink destination cannot be authorized.";
         }
 
-        using var scope = _serviceScopeFactory.CreateScope();
+        using var scope = _serviceScopeFactory.CreateScopeForTenant(submitter.TenantId);
         var services = scope.ServiceProvider;
         var metadataProvider = services.GetService<IMetadataV2GraphProvider>();
         if (metadataProvider is null)
@@ -298,18 +301,18 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         // rather than trusting the caller-supplied text: two different (schema, table) pairs can
         // never be treated as the same target, and the same pair always resolves to the same bound
         // catalog layers for the lifetime of this check.
-        var existingLayerIds = CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, destination.Schema, destination.Table);
-        if (existingLayerIds.Count > 0)
+        var existingLayers = CatalogLayerWriteAccess.FindExistingLayers(snapshot, destination.Schema, destination.Table);
+        if (existingLayers.Count > 0)
         {
             var requiredOperations = RequiredOperations(destination.LoadMode);
-            foreach (var existingLayerId in existingLayerIds)
+            foreach (var existingLayer in existingLayers)
             {
                 var denied = await CatalogLayerWriteAccess.FindDeniedOperationAsync(
                     new LayerWriteRequest
                     {
                         Services = services,
                         Principal = principal,
-                        LayerId = existingLayerId,
+                        Layer = existingLayer,
                         Operations = requiredOperations
                     },
                     cancellationToken).ConfigureAwait(false);

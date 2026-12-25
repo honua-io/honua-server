@@ -12,9 +12,17 @@ Get-ChildItem -LiteralPath $RepositoryRoot -Recurse -File -Filter '*.md' |
         $relativePath = $path.Substring($RepositoryRoot.TrimEnd('\', '/').Length + 1)
         $lineNumber = 0
 
+        $normalizedPath = $relativePath -replace '\\', '/'
+
         foreach ($line in [System.IO.File]::ReadLines($path)) {
             $lineNumber++
-            if ($forbiddenCommand.IsMatch($line)) {
+            $candidate = $line
+            # The cmocean `curl` colormap name in THIRD-PARTY-NOTICES.md is a colour table identifier,
+            # not a command; RasterColormapNoticeTests requires it verbatim.
+            if ($normalizedPath -eq 'THIRD-PARTY-NOTICES.md' -and $line.StartsWith('|') -and $line.Contains('cmocean')) {
+                $candidate = $line.Replace('`curl`', '')
+            }
+            if ($forbiddenCommand.IsMatch($candidate)) {
                 $violations.Add("${relativePath}:${lineNumber}:$($line.Trim())")
             }
         }

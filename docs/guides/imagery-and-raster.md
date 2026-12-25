@@ -34,6 +34,7 @@ or select them in the [API explorer](../reference/openapi-and-explorer.md):
 - `GET /rest/services/1/ImageServer/exportImage?bbox=-122.5,37.7,-122.3,37.9&f=json`
 - `GET /ogc/coverages/collections`
 - `GET /rest/services/1/ImageServer/WCS?service=WCS&request=GetCapabilities`
+  (needs the `Wcs` protocol enabled on the service)
 
 PostGIS-backed ImageServer exports also return raw pixel blocks of the stored
 samples: `format=bsq`, `format=bip`, or `format=lerc`, and `esriImageBSQ`

@@ -54,7 +54,7 @@ internal static class ODataV2Lookups
 
         var snapshot = await GetSnapshotAsync(context, cancellationToken).ConfigureAwait(false);
         var resolved = new List<ResolvedODataPublication>();
-        // OData identifies a layer by its storage number only, so a layer that the number does not lead to is not listed.
+        // The list names a layer by its storage number, so a layer that the number does not lead to is not listed.
         var publications = TenantScopeHelpers.FilterVisiblePublications(context, snapshot, snapshot.Graph.Publications)
             .Where(layer => snapshot.ResolveStorageLayerId(layer) is not { } storageLayerId
                 || SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(layer))

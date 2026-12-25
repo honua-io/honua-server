@@ -4,6 +4,7 @@
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 
 namespace Honua.Core.Features.Shared.Services;
 
@@ -29,12 +30,18 @@ public sealed class OutputXmlWriter : XmlWriter
         => new OutputXmlWriter(XmlWriter.Create(output, settings));
 
     // The same text XNode.ToString(SaveOptions.DisableFormatting) produces, with the output rule applied.
-    public static string Serialize(XNode node)
+    // Only for a tree Honua built; SerializeDocument writes one that was read.
+    public static string Serialize(XNode node) => WriteText(node.WriteTo);
+
+    public static string SerializeDocument(XDocument document)
+        => WriteText(writer => XmlDocumentSerializer.Write(writer, document));
+
+    private static string WriteText(Action<XmlWriter> write)
     {
         var builder = new StringBuilder();
         using (var writer = Open(builder, new XmlWriterSettings { OmitXmlDeclaration = true, ConformanceLevel = ConformanceLevel.Auto }))
         {
-            node.WriteTo(writer);
+            write(writer);
         }
 
         return builder.ToString();

@@ -26,4 +26,9 @@ internal interface ITransactionalMetadataV2GraphStore
         CancellationToken cancellationToken = default);
 }
 
-internal sealed record MetadataV2GraphWrite(MetadataV2Graph Graph, string? ExpectedEtag);
+internal sealed record MetadataV2GraphWrite(MetadataV2Graph Graph, string? ExpectedEtag)
+{
+    // The V1 catalog as it was before the caller's transaction wrote to it. Before the first save, the
+    // catalog read inside that transaction already lists the published service, under another id.
+    public MetadataV2Graph? CatalogBeforeTransaction { get; init; }
+}

@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
@@ -54,6 +53,8 @@ internal static partial class RasterMapRenderingPipeline
 {
     internal sealed class RasterStylePlan
     {
+        public required string? MapLibreStyleJson { get; init; }
+
         public required MapLibreStyleLayer[] StyleLayers { get; init; }
 
         public required string[] ReferencedFields { get; init; }
@@ -65,13 +66,11 @@ internal static partial class RasterMapRenderingPipeline
     {
         public required int StyleVersion { get; init; }
 
-        public string? MapLibreStyleJson { get; init; }
-
         public required RasterStylePlan Plan { get; init; }
 
         public bool Matches(LayerStyleDefinition? style) =>
             StyleVersion == (style?.StyleVersion ?? 0) &&
-            string.Equals(MapLibreStyleJson, style?.MapLibreStyleJson, StringComparison.Ordinal);
+            string.Equals(Plan.MapLibreStyleJson, style?.MapLibreStyleJson, StringComparison.Ordinal);
     }
 
     internal const int TileSize = 256;
@@ -79,7 +78,8 @@ internal static partial class RasterMapRenderingPipeline
     internal const int GeographicTileSrid = 4326;
     internal const int MaxFeaturesPerLayer = 10_000;
     private const string InvalidSpatialReferenceMessage = "Invalid spatial reference.";
-    private static readonly ConcurrentDictionary<int, CachedRasterStylePlan> _rasterStylePlanCache = new();
+    private static readonly RasterStyleCache<CachedRasterStylePlan> _rasterStylePlanCache =
+        new(static cached => cached.Plan.MapLibreStyleJson?.Length ?? 0);
 
     internal readonly record struct RenderLayerDescriptor(
         int LayerId,
@@ -92,6 +92,7 @@ internal static partial class RasterMapRenderingPipeline
         MetadataV2Object? Resource = null)
     {
         public MetadataV2ServiceLayerTriple? Source { get; init; }
+        public RasterStylePlan? StylePlan { get; init; }
     }
 
     internal static RenderLayerDescriptor CreateRenderLayerDescriptorFromV2(
@@ -196,34 +197,15 @@ internal static partial class RasterMapRenderingPipeline
             tileBounds.XMax,
             tileBounds.YMax);
 
-        IDisposable? heavyLease = null;
-        if (services.GetService<HeavyWorkAdmissionGate>() is { } heavyGate)
-        {
-            var decision = await heavyGate.TryAcquireAsync("tile.render", cancellationToken).ConfigureAwait(false);
-            if (!decision.IsAdmitted)
-            {
-                throw new RasterRenderCapacityExceededException(
-                    RasterRenderCapacityLimiter.CapacityExceededMessage,
-                    decision.RetryAfterSeconds ?? RasterRenderCapacityLimiter.RetryAfterSeconds);
-            }
+        var (lease, retryAfter) = await RasterAdmissionLeaseScope.TryAcquireAsync(
+            (services.GetRequiredService<RasterRenderCapacityLimiter>(), services.GetService<HeavyWorkAdmissionGate>(), null),
+            ("tile.render", TileSize, TileSize),
+            cancellationToken).ConfigureAwait(false);
 
-            heavyLease = decision.Lease;
-        }
-
-        using var heavyScope = heavyLease;
-
-        await using var renderLease = await services
-            .GetRequiredService<RasterRenderCapacityLimiter>()
-            .TryAcquireAsync(TileSize, TileSize, cancellationToken)
-            .ConfigureAwait(false);
-        if (renderLease is null)
-        {
-            // The core is HTTP-independent: signal the failure through a typed exception so an
-            // HTTP caller can shape a 503 while the durable tile-export producer fails the job.
-            throw new RasterRenderCapacityExceededException(
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                RasterRenderCapacityLimiter.RetryAfterSeconds);
-        }
+        // HTTP callers shape a 503. The durable tile-export producer fails the job.
+        await using var renderScope = lease ?? throw new RasterRenderCapacityExceededException(
+            RasterRenderCapacityLimiter.CapacityExceededMessage,
+            retryAfter ?? RasterRenderCapacityLimiter.RetryAfterSeconds);
 
         if (renderLayers.Count == 0)
         {
@@ -294,11 +276,11 @@ internal static partial class RasterMapRenderingPipeline
                 continue;
             }
 
-            // With a resource, tiles draw the layer's saved presentation like export and GetMap.
-            var stylePlan = layer.Resource is { } layerResource
+            // A cached tile must render the exact style used to build its key, even during a catalog edit.
+            var stylePlan = layer.StylePlan ?? (layer.Resource is { } layerResource
                 ? await GetRasterStylePlanAsync(styleSources, layerResource, layer.LayerId, cancellationToken)
                     .ConfigureAwait(false)
-                : await GetRasterStylePlanAsync(styleCatalog, layer.LayerId, cancellationToken).ConfigureAwait(false);
+                : await GetRasterStylePlanAsync(styleCatalog, layer.LayerId, cancellationToken).ConfigureAwait(false));
             if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, renderZoom))
             {
                 continue;
@@ -324,6 +306,7 @@ internal static partial class RasterMapRenderingPipeline
                     Canvas = canvas,
                     Reader = await LayerFeatureReaders.ResolveAsync(services, layer.Source, cancellationToken).ConfigureAwait(false),
                     LayerId = layer.LayerId,
+                    IsTile = true,
                     Publication = layer.Source?.Publication,
                     GeometryType = layer.GeometryType,
                     StylePlan = stylePlan,
@@ -420,7 +403,7 @@ internal static partial class RasterMapRenderingPipeline
     internal readonly record struct VectorCollectionLayer(int LayerId, MetadataV2ServiceLayerTriple? Source);
 
     // Skia returns no surface when it cannot allocate one at this size.
-    private static SKSurface? CreateRenderSurface(int imageWidth, int imageHeight)
+    internal static SKSurface? CreateRenderSurface(int imageWidth, int imageHeight)
         => SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
 
     internal static async Task<VectorCollectionRenderResult> RenderVectorCollectionAsync(
@@ -454,22 +437,11 @@ internal static partial class RasterMapRenderingPipeline
 
         // Reproject the request extent into the storage CRS the feature reader expects,
         // mirroring WMS GetMap's per-layer handling.
-        var queryExtent = requestExtent;
-        if (requestSrid != serviceSrid)
+        var (queryExtent, extentError) = await TryTransformQueryExtentAsync(
+            context, new(requestExtent, requestSrid, serviceSrid), cancellationToken).ConfigureAwait(false);
+        if (extentError is not null)
         {
-            var extentTransformResult = await TryTransformExtentAsync(
-                context,
-                requestExtent,
-                requestSrid,
-                serviceSrid,
-                cancellationToken).ConfigureAwait(false);
-            if (!extentTransformResult.IsSuccess)
-            {
-                return VectorCollectionRenderResult.Failure(
-                    StandardErrorHelpers.CreateBadRequest(context, extentTransformResult.Error ?? InvalidSpatialReferenceMessage));
-            }
-
-            queryExtent = extentTransformResult.Extent;
+            return VectorCollectionRenderResult.Failure(StandardErrorHelpers.CreateBadRequest(context, extentError));
         }
 
         using var surface = CreateRenderSurface(imageWidth, imageHeight);
@@ -484,7 +456,7 @@ internal static partial class RasterMapRenderingPipeline
         canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor ?? SKColors.White);
 
         var totalFeatureCount = 0;
-        if (geometryType != MetadataV2GeometryType.None)
+        if (geometryType != MetadataV2GeometryType.None && queryExtent is { } searchExtent)
         {
             var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, cancellationToken)
                 .ConfigureAwait(false);
@@ -497,7 +469,7 @@ internal static partial class RasterMapRenderingPipeline
                 imageHeight,
                 cancellationToken).ConfigureAwait(false);
             var stylePlan = BuildRasterStylePlanFromJson(mapLibreStyleJson);
-            var spatialFilter = CreateBboxSpatialFilter(queryExtent, serviceSrid);
+            var spatialFilter = CreateBboxSpatialFilter(searchExtent, serviceSrid);
             var featureQuery = CreateRasterFeatureQuery(
                 stylePlan,
                 spatialFilter,
@@ -642,19 +614,22 @@ internal static partial class RasterMapRenderingPipeline
         CancellationToken cancellationToken)
     {
         var style = await styleCatalog.GetLayerStyleAsync(layerId, cancellationToken).ConfigureAwait(false);
-        if (_rasterStylePlanCache.TryGetValue(layerId, out var cached) &&
-            cached.Matches(style))
+        return GetRasterStylePlan(style, layerId);
+    }
+
+    internal static RasterStylePlan GetRasterStylePlan(LayerStyleDefinition? style, int layerId)
+    {
+        if (_rasterStylePlanCache.Find(layerId) is { } cached && cached.Matches(style))
         {
             return cached.Plan;
         }
 
         var plan = BuildRasterStylePlan(style);
-        _rasterStylePlanCache[layerId] = new CachedRasterStylePlan
+        _rasterStylePlanCache.Store(layerId, new CachedRasterStylePlan
         {
             StyleVersion = style?.StyleVersion ?? 0,
-            MapLibreStyleJson = style?.MapLibreStyleJson,
             Plan = plan
-        };
+        });
 
         return plan;
     }
@@ -669,6 +644,7 @@ internal static partial class RasterMapRenderingPipeline
 
         return new RasterStylePlan
         {
+            MapLibreStyleJson = mapLibreStyleJson,
             StyleLayers = styleLayers,
             ReferencedFields = referencedFields,
             SimpleCircleStyle = TryResolveSimpleCircleStyle(styleLayers, referencedFields)
@@ -723,113 +699,6 @@ internal static partial class RasterMapRenderingPipeline
             OutFields = referencedFields.Length > 0 ? ImmutableArray.CreateRange(referencedFields) : null,
             ExcludeAttributes = referencedFields.Length == 0
         };
-    }
-
-    [RequiresPublishedLayerScope]
-    internal static async Task<int> TryRenderAllRasterPointPagesAsync(
-        SKCanvas canvas,
-        IFeatureReader featureReader,
-        int layerId,
-        MetadataV2GeometryType geometryType,
-        RasterStylePlan stylePlan,
-        FeatureQuery featureQuery,
-        SkiaMapRenderer.RenderExtent renderExtent,
-        int imageWidth,
-        int imageHeight,
-        Func<double, double, SKPoint> transform,
-        CancellationToken cancellationToken)
-    {
-        if (featureReader is not IRasterPointReader rasterPointReader ||
-            !TryCreateRasterPointFastPathQuery(
-                geometryType,
-                stylePlan,
-                featureQuery,
-                renderExtent,
-                imageWidth,
-                imageHeight,
-                out var pointQuery,
-                out var circleStyle))
-        {
-            return -1;
-        }
-
-        var pageSize = Math.Max(1, pointQuery.Limit ?? MaxFeaturesPerLayer);
-        var offset = pointQuery.Offset ?? 0;
-        var total = 0;
-        while (true)
-        {
-            var points = await rasterPointReader.QueryProjectedPointsAsync(
-                layerId,
-                pointQuery with { Limit = pageSize, Offset = offset },
-                cancellationToken).ConfigureAwait(false);
-            if (points.Length == 0)
-            {
-                break;
-            }
-
-            RenderProjectedCirclePoints(canvas, points, transform, circleStyle);
-            total += points.Length;
-            if (points.Length < pageSize)
-            {
-                break;
-            }
-
-            offset = checked(offset + points.Length);
-        }
-
-        return total;
-    }
-
-    private static bool TryCreateRasterPointFastPathQuery(
-        MetadataV2GeometryType geometryType,
-        RasterStylePlan stylePlan,
-        FeatureQuery featureQuery,
-        SkiaMapRenderer.RenderExtent renderExtent,
-        int imageWidth,
-        int imageHeight,
-        out FeatureQuery pointQuery,
-        out ResolvedCircleStyle circleStyle)
-    {
-        pointQuery = default;
-        circleStyle = default!;
-
-        if (geometryType != MetadataV2GeometryType.Point ||
-            stylePlan.SimpleCircleStyle is null ||
-            !featureQuery.ExcludeAttributes ||
-            imageWidth <= 0 ||
-            imageHeight <= 0 ||
-            CoordinateTransformer.GetEffectiveWidth(renderExtent) <= 0 ||
-            renderExtent.Height <= 0)
-        {
-            return false;
-        }
-
-        circleStyle = stylePlan.SimpleCircleStyle;
-        var generalizationPixels = Math.Max(SkiaFeatureDrawing.PointGeneralizationPixels, circleStyle.Radius);
-        var cellWidth = CoordinateTransformer.GetEffectiveWidth(renderExtent) / imageWidth * generalizationPixels;
-        var cellHeight = renderExtent.Height / imageHeight * generalizationPixels;
-        if (cellWidth <= 0 || cellHeight <= 0)
-        {
-            return false;
-        }
-
-        var spatialFilter = featureQuery.SpatialFilter is { SpatialRelationship: SpatialRelationship.Intersects } currentSpatialFilter
-            ? currentSpatialFilter with { SpatialRelationship = SpatialRelationship.EnvelopeIntersects }
-            : featureQuery.SpatialFilter;
-
-        pointQuery = featureQuery with
-        {
-            SpatialFilter = spatialFilter,
-            RasterPointGrid = new RasterPointGrid
-            {
-                OriginX = renderExtent.MinX,
-                OriginY = renderExtent.MaxY,
-                CellWidth = cellWidth,
-                CellHeight = cellHeight
-            }
-        };
-
-        return true;
     }
 
     [RequiresPublishedLayerScope]
@@ -904,63 +773,6 @@ internal static partial class RasterMapRenderingPipeline
         {
             Attributes = feature.Attributes.RemoveRange(feature.Attributes.Keys.Where(masks.Contains))
         }).ToImmutableArray();
-    }
-
-    private static void RenderProjectedCirclePoints(
-        SKCanvas canvas,
-        ImmutableArray<ProjectedPoint> points,
-        Func<double, double, SKPoint> transform,
-        ResolvedCircleStyle circleStyle)
-    {
-        if (points.IsDefaultOrEmpty || circleStyle.Radius <= 0)
-        {
-            return;
-        }
-
-        var projectedPoints = new SKPoint[points.Length];
-
-        for (var i = 0; i < points.Length; i++)
-        {
-            projectedPoints[i] = transform(points[i].X, points[i].Y);
-        }
-
-        if (points.Length >= SkiaFeatureDrawing.PointGeneralizationThreshold)
-        {
-            if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
-            {
-                using var strokePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
-                    circleStyle.StrokeColor.Value,
-                    Math.Max(1f, (circleStyle.Radius * 2f) + circleStyle.StrokeWidth));
-                SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, points.Length, strokePaint);
-            }
-
-            using var circlePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
-                circleStyle.FillColor,
-                Math.Max(1f, circleStyle.Radius * 2f));
-            SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, points.Length, circlePaint);
-
-            return;
-        }
-
-        using var fillPaint = new SKPaint
-        {
-            Style = SKPaintStyle.Fill,
-            Color = circleStyle.FillColor,
-            IsAntialias = true
-        };
-        SkiaFeatureDrawing.DrawCircleLoop(canvas, projectedPoints, points.Length, circleStyle.Radius, fillPaint);
-
-        if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
-        {
-            using var strokePaint = new SKPaint
-            {
-                Style = SKPaintStyle.Stroke,
-                Color = circleStyle.StrokeColor.Value,
-                StrokeWidth = circleStyle.StrokeWidth,
-                IsAntialias = true
-            };
-            SkiaFeatureDrawing.DrawCircleLoop(canvas, projectedPoints, points.Length, circleStyle.Radius, strokePaint);
-        }
     }
 
     internal static async Task<RenderZoom> DeriveRenderZoomAsync(
@@ -1066,6 +878,33 @@ internal static partial class RasterMapRenderingPipeline
                 : ExtentTransformResult.Failure(InvalidSpatialReferenceMessage);
         }
     }
+
+    // The box to search in a layer's storage CRS for a request box. Neither an extent nor an error means that no
+    // stored feature can lie in the request box.
+    internal static async Task<QueryExtentResult> TryTransformQueryExtentAsync(
+        HttpContext context, RequestExtent request, CancellationToken cancellationToken)
+    {
+        var (extent, requestSrid, storageSrid) = request;
+        if (!CoordinateTransformer.CanTransformInMemory(requestSrid, storageSrid) &&
+            context.RequestServices.GetService<ICoordinateTransformService>() is { } transforms)
+        {
+            var transformed = await transforms.TransformQueryExtentAsync(
+                new((extent.MinX, extent.MinY, extent.MaxX, extent.MaxY), requestSrid, storageSrid), cancellationToken).ConfigureAwait(false);
+            if (transformed.IsKnown)
+            {
+                return new(
+                    transformed.Box is { } box ? new SkiaMapRenderer.RenderExtent(box.MinX, box.MinY, box.MaxX, box.MaxY) : null,
+                    Error: null);
+            }
+        }
+
+        var whole = await TryTransformExtentAsync(context, extent, requestSrid, storageSrid, cancellationToken).ConfigureAwait(false);
+        return whole.IsSuccess ? new(whole.Extent, Error: null) : new(Extent: null, whole.Error ?? InvalidSpatialReferenceMessage);
+    }
+
+    internal readonly record struct RequestExtent(SkiaMapRenderer.RenderExtent Extent, int RequestSrid, int StorageSrid);
+
+    internal readonly record struct QueryExtentResult(SkiaMapRenderer.RenderExtent? Extent, string? Error);
 
     private static async Task<SkiaMapRenderer.RenderExtent?> TryTransformExtentWithPostGisAsync(
         IAdoNetDatabaseConnectionProvider connectionProvider,

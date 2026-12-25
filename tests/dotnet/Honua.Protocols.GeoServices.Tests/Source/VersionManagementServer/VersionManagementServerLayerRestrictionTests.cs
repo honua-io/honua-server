@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementSer
 [Collection("Database")]
 [Protocol(TestProtocols.VersionManagementServer)]
 [Operation(Operations.VersionManagement)]
-public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetime
+public sealed partial class VersionManagementServerLayerRestrictionTests : IAsyncLifetime
 {
     private const string ServiceId = BranchVersioningPublicationFixture.ServiceName;
     private const string VersionBase = "/rest/services/" + ServiceId + "/VersionManagementServer";
@@ -77,6 +77,22 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
         using var result = JsonDocument.Parse(accepted);
         result.RootElement.GetProperty("resolved").GetInt32().Should().Be(1, accepted);
         result.RootElement.GetProperty("remaining").GetInt32().Should().Be(1, "the hidden row is still in conflict");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/reconcile")]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
+    public async Task ConflictRequests_ServiceAddressedByItsMetadataId_AnswerLikeThoseByName()
+    {
+        var serviceMetadataId = _fixture.GetCurrentV2GraphSnapshot().Index.ServicesByName[ServiceId].Metadata.Id;
+        var versionById = $"/rest/services/{serviceMetadataId}/VersionManagementServer/versions/{_version}";
+
+        var reconciled = await SendFormAsync($"{versionById}/reconcile", ("f", "json"));
+        var resolved = await SendFormAsync($"{versionById}/resolveConflicts", ("conflicts", TakeVersion(_shownId)), ("f", "json"));
+
+        serviceMetadataId.Should().NotBe(ServiceId);
+        reconciled.Should().Contain(ShownName).And.Contain(HiddenName);
+        RemainingOf(resolved).Should().Be(1, resolved);
     }
 
     [IntegrationTest]

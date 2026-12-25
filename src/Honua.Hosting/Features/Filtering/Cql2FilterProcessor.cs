@@ -6,6 +6,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Geometries;
 using Honua.Infrastructure.Stac;
@@ -1473,7 +1474,7 @@ internal sealed class Cql2FilterProcessor(
             clone.GeometryChanged();
 
             var (hasZ, hasM) = Honua.Infrastructure.Services.GeometryService.DetectZMFromGeometry(clone);
-            var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
+            var writer = new GeometryWkbWriter { WritesZ = hasZ, WritesM = hasM };
             var wkb = writer.Write(clone);
 
             return geometry with { Wkb = wkb };

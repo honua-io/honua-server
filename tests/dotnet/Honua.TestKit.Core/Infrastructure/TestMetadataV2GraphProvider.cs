@@ -58,7 +58,7 @@ public sealed class TestMetadataV2GraphProvider : IMetadataV2GraphStore
     public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
     {
         var snapshot = CurrentSnapshot();
-        var activatedGraph = Interlocked.Exchange(ref _activateAfterNextRead, null);
+        var activatedGraph = IsBackgroundRead() ? null : Interlocked.Exchange(ref _activateAfterNextRead, null);
         if (activatedGraph is not null)
         {
             SetGraph(activatedGraph);
@@ -183,6 +183,11 @@ public sealed class TestMetadataV2GraphProvider : IMetadataV2GraphStore
 
         return _baseline;
     }
+
+    // Requests carry a schema; hosted services do not. The stream relay reads the graph whenever another
+    // test edits a feature in the shared database, and must not use up a swap queued for a request.
+    private bool IsBackgroundRead()
+        => _ambientSchemaAccessor is not null && string.IsNullOrWhiteSpace(_ambientSchemaAccessor());
 
     private string ResolveSchemaKey(string? schema)
     {

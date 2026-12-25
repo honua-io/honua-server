@@ -132,6 +132,14 @@ public sealed class RefusedLayerFieldMaskAnalyzerTests
     }
 
     [Fact]
+    public async Task HN0006b_ImportAssembly_FlagsMissingFieldMaskCalls()
+    {
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = FieldMaskFlaggedSource, AssemblyName = "Honua.Import" });
+
+        Assert.Equal(4, diagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
+    }
+
+    [Fact]
     public async Task HN0006b_AssemblyAndPathGating_RestrictsToTargetAssemblies()
     {
         var hostingDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = FieldMaskFlaggedSource, AssemblyName = "Honua.Hosting" });

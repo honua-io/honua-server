@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
-using System.Text;
 using Honua.ControlPlane.Executors;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -146,12 +144,18 @@ internal sealed partial class DurableRestoreWorker(
                 await FailAsync(record, PreMigrationRestoreCodes.RestoreIncomplete, lostLease.Token).ConfigureAwait(false);
                 return;
             }
+            if (context.Phase == ReturningConnectionPhase)
+            {
+                await ReturnConnectionAsync(record, lostLease.Token).ConfigureAwait(false);
+                return;
+            }
             var proposal = string.IsNullOrWhiteSpace(record.Audit.ProposalId)
                 ? null : await proposals.GetAsync(record.Audit.ProposalId, lostLease.Token).ConfigureAwait(false);
             if (context.Phase is "awaiting-local-deploy" or "awaiting-rds" or "awaiting-compatible-deploy" or "awaiting-deploy"
                 && (proposal is null || !MatchesResumedApproval(proposal, record)))
             {
-                await FailAsync(record, PreMigrationRestoreCodes.RestoreIncomplete, lostLease.Token).ConfigureAwait(false);
+                await FailAsync(record, new RestoreFailure(PreMigrationRestoreCodes.RestoreIncomplete,
+                    "The restore no longer matches its approval."), lostLease.Token).ConfigureAwait(false);
                 return;
             }
             if (context.Phase == "awaiting-local-deploy")
@@ -258,7 +262,7 @@ internal sealed partial class DurableRestoreWorker(
             if (ReaderIncompatibleRestorePolicy.IsReportedSuccess(completion))
                 await FinishAsync(latest, WorkflowOperationStatus.Succeeded, null, lostLease.Token).ConfigureAwait(false);
             else
-                await FailAsync(latest, completion.Code ?? PreMigrationRestoreCodes.RestoreIncomplete, lostLease.Token).ConfigureAwait(false);
+                await FailAsync(latest, RestoreFailure.From(completion), lostLease.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (lostLease.IsCancellationRequested)
         {
@@ -421,7 +425,7 @@ internal sealed partial class DurableRestoreWorker(
         var latest = await store.GetAsync(record.OperationId, cancellationToken).ConfigureAwait(false);
         if (latest?.PreMigrationRestore?.Phase is "awaiting-deploy" or "awaiting-compatible-deploy") return;
         if (latest is not null)
-            await FailAsync(latest, completion.Code ?? PreMigrationRestoreCodes.RestoreIncomplete, cancellationToken).ConfigureAwait(false);
+            await FailAsync(latest, RestoreFailure.From(completion), cancellationToken).ConfigureAwait(false);
     }
 
     // A short operation-store lease serializes updates to the durable owner record. The owner survives
@@ -460,7 +464,7 @@ internal sealed partial class DurableRestoreWorker(
             }
             var claimed = await store.TrySetAsync(owner with { CurrentPhase = id, UpdatedAt = DateTimeOffset.UtcNow },
                 RestoreDeployAdmission.OwnerRetention, cancellationToken).ConfigureAwait(false);
-            if (claimed && previous?.Status == WorkflowOperationStatus.Failed)
+            if (claimed && RestoreDeployAdmission.EndedUnsuccessfully(previous))
                 RestoreDeployAdmission.LogFailedOwnerReleased(logger, previous.OperationId);
             return claimed;
         }
@@ -507,14 +511,16 @@ internal sealed partial class DurableRestoreWorker(
         if (workflow is null || workflow.Status is not (WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling or WorkflowOperationStatus.Succeeded))
         {
             // A crash before actual submission cannot be retried blindly.
-            await FailAsync(record, PreMigrationRestoreCodes.RestoreIncomplete, cancellationToken).ConfigureAwait(false);
+            await FailAsync(record, new RestoreFailure(PreMigrationRestoreCodes.RestoreIncomplete,
+                "The deployment of the prior image did not complete."), cancellationToken).ConfigureAwait(false);
             return;
         }
         // Succeeded is emitted only after the workflow's entire post-activation protection window.
         if (workflow.Status != WorkflowOperationStatus.Succeeded) return;
         var code = await verifier.VerifyAsync(record, payload, checkpoint.ExpectedSchema.Value, cancellationToken).ConfigureAwait(false);
-        await FinishAsync(record, code is null ? WorkflowOperationStatus.Succeeded : WorkflowOperationStatus.Failed,
-            code, cancellationToken).ConfigureAwait(false);
+        await (code is null
+            ? FinishAsync(record, WorkflowOperationStatus.Succeeded, null, cancellationToken)
+            : FailAsync(record, new RestoreFailure(code, "The final check of the restored database did not pass."), cancellationToken)).ConfigureAwait(false);
     }
 
     // A contract-gate refusal applied nothing and restarted the prior, so report the gate itself,
@@ -528,11 +534,6 @@ internal sealed partial class DurableRestoreWorker(
                 ErrorMessage = ComposeExecutorCodes.ContractApprovalRequired
             }, cancellationToken)
             : FailAsync(record, PreMigrationRestoreCodes.RestoreIncomplete, cancellationToken);
-
-    private Task FailAsync(WorkflowOperationRecord record, string code, CancellationToken cancellationToken)
-        => FinishAsync(record, WorkflowOperationStatus.Failed, code, cancellationToken);
-
-    private const string AttentionPhase = "Restore requires operator attention.";
 
     private Task FinishAsync(WorkflowOperationRecord record, WorkflowOperationStatus status, string? code, CancellationToken cancellationToken)
         => WriteFinishAsync(record with
@@ -563,7 +564,7 @@ internal sealed partial class DurableRestoreWorker(
             if (owner is not null && string.Equals(owner.CurrentPhase, id, StringComparison.Ordinal) &&
                 await RestoreDeployAdmission.CanReleaseOwnerAsync(store, operation, cancellationToken).ConfigureAwait(false) &&
                 await store.TrySetAsync(owner with { CurrentPhase = null, UpdatedAt = DateTimeOffset.UtcNow }, RestoreDeployAdmission.OwnerRetention, cancellationToken).ConfigureAwait(false) &&
-                operation?.Status == WorkflowOperationStatus.Failed)
+                RestoreDeployAdmission.EndedUnsuccessfully(operation))
                 RestoreDeployAdmission.LogFailedOwnerReleased(logger, id);
         }
         finally
@@ -663,6 +664,24 @@ internal sealed partial class DurableRestoreWorker(
             return await store.TrySetAsync(checkpoint, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
+        // The original host is saved before the connection changes, so a restart can still put it back. UpdatedAt stays as
+        // it is, because the wait for the restored database is measured from it.
+        public async Task<bool> CheckpointConnectionChangeAsync(string currentHost, string restoredHost, CancellationToken cancellationToken)
+        {
+            var saved = record.PreMigrationRestore!;
+            if (saved.OriginalHost is not null)
+                return string.Equals(currentHost, saved.OriginalHost, StringComparison.Ordinal)
+                    || string.Equals(currentHost, restoredHost, StringComparison.Ordinal);
+            if (string.Equals(currentHost, restoredHost, StringComparison.Ordinal)) return false;
+            var checkpoint = record with
+            {
+                PreMigrationRestore = saved with { OriginalHost = currentHost, RestoredHostHash = RestoredDatabaseHost.Hash(restoredHost) }
+            };
+            if (!await store.TrySetAsync(checkpoint, cancellationToken: cancellationToken).ConfigureAwait(false)) return false;
+            record = checkpoint with { Version = checkpoint.Version + 1 };
+            return true;
+        }
+
         public async Task<string?> StartAsync(OperationGatewayRequest request, string? executionPayload, CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(executionPayload)) return null;
@@ -717,11 +736,13 @@ internal sealed class DurableRestoreCompletionVerifier(
     IConnectionSecretRetarget secrets,
     IOptions<RestoreCellOptions> options)
 {
+    public RestoredConnectionReturn ConnectionReturn => new(secrets, options);
+
     public async Task<string?> VerifyAsync(WorkflowOperationRecord record, DeployExecutionPayload payload, int expectedSchema, CancellationToken cancellationToken)
     {
         var expectedHostHash = record.PreMigrationRestore?.RestoredHostHash;
         var host = await secrets.ReadHostAsync(options.Value.ConnectionSecretId, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(host) || !HostMatches(host, expectedHostHash))
+        if (string.IsNullOrWhiteSpace(host) || !RestoredDatabaseHost.Matches(host, expectedHostHash))
             return PreMigrationRestoreCodes.ReadbackIncomplete;
         var observed = await schemaProbe.ProbeAsync(host, cancellationToken).ConfigureAwait(false);
         var max = observed.Applied.Count == 0 ? (int?)null : observed.Applied.Max(item => item.Number);
@@ -730,7 +751,7 @@ internal sealed class DurableRestoreCompletionVerifier(
             || !await customerProbe.SucceededAsync(cancellationToken).ConfigureAwait(false))
             return PreMigrationRestoreCodes.ReadbackIncomplete;
         var confirmedHost = await secrets.ReadHostAsync(options.Value.ConnectionSecretId, cancellationToken).ConfigureAwait(false);
-        if (confirmedHost is null || !HostMatches(confirmedHost, expectedHostHash))
+        if (confirmedHost is null || !RestoredDatabaseHost.Matches(confirmedHost, expectedHostHash))
             return PreMigrationRestoreCodes.ReadbackIncomplete;
         var written = await audit.AppendAsync(new PreMigrationRestoreAuditLine
         {
@@ -751,10 +772,10 @@ internal sealed class DurableRestoreCompletionVerifier(
     {
         var expected = record.PreMigrationRestore?.RestoredHostHash;
         var host = await secrets.ReadHostAsync(options.Value.ConnectionSecretId, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(host) || !HostMatches(host, expected)
+        if (string.IsNullOrWhiteSpace(host) || !RestoredDatabaseHost.Matches(host, expected)
             || !await customerProbe.SucceededAsync(cancellationToken).ConfigureAwait(false)) return PreMigrationRestoreCodes.ReadbackIncomplete;
         var confirmed = await secrets.ReadHostAsync(options.Value.ConnectionSecretId, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(confirmed) || !HostMatches(confirmed, expected)) return PreMigrationRestoreCodes.ReadbackIncomplete;
+        if (string.IsNullOrWhiteSpace(confirmed) || !RestoredDatabaseHost.Matches(confirmed, expected)) return PreMigrationRestoreCodes.ReadbackIncomplete;
         var written = await audit.AppendAsync(new PreMigrationRestoreAuditLine
         {
             Time = DateTimeOffset.UtcNow,
@@ -772,9 +793,6 @@ internal sealed class DurableRestoreCompletionVerifier(
     public async Task<string?> CaptureHostHashAsync(CancellationToken cancellationToken)
     {
         var host = await secrets.ReadHostAsync(options.Value.ConnectionSecretId, cancellationToken).ConfigureAwait(false);
-        return string.IsNullOrWhiteSpace(host) ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(host))).ToLowerInvariant();
+        return string.IsNullOrWhiteSpace(host) ? null : RestoredDatabaseHost.Hash(host);
     }
-
-    private static bool HostMatches(string host, string? expected)
-        => string.Equals(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(host))).ToLowerInvariant(), expected, StringComparison.Ordinal);
 }

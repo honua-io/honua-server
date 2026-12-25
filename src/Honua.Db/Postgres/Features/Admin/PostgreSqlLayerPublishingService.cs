@@ -269,52 +269,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             connectionString, request.ConnectionEndpointFingerprint,
             request.CommittedSinkPublication, request.Schema, request.Table);
 
-        var schema = request.Schema?.Trim();
-        var table = request.Table?.Trim();
-        if (string.IsNullOrWhiteSpace(schema) || string.IsNullOrWhiteSpace(table))
-        {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                "Schema and table are required.");
-        }
-
-        if (string.IsNullOrWhiteSpace(request.LayerName))
-        {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                "Layer name is required.");
-        }
-
-        if (request.ServiceLayerIndex is < 0)
-        {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                "serviceLayerIndex must be zero or greater.");
-        }
-
-        if (!LayerPublishSourceMetadataBounds.TryValidate(request, out var sourceMetadataError))
-        {
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation, sourceMetadataError!);
-        }
-
-        if (!IsSafeIdentifier(schema) || !IsSafeIdentifier(table))
-        {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                "Schema or table contains invalid characters.");
-        }
-
-        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
-        {
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
-                CommittedSinkSchemaGate.RefusalMessage(_schemaConfiguration, schema, table));
-        }
-
-        var serviceName = NormalizeServiceName(request.ServiceName);
-        var publicationScope = ResolvePublicationScope(request.Namespace, _tenantContext?.TenantId);
-        var (scopeGraph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
-        ValidatePublicationScope(scopeGraph, serviceName, publicationScope);
-        PublishedServiceOrganization.RequirePublicNameForNewService(scopeGraph, serviceName, request);
+        var ((schema, table), serviceName, publicationScope) = await AdmitPublicationAsync(request, cancellationToken).ConfigureAwait(false);
         var isManagedStore = request.StorageMode == LayerStorageMode.Managed || request.CreateEditableCopy;
         var publicationCapabilities = ResolvePublicationCapabilities(
             request.Capabilities ?? (request.CreateEditableCopy ? _editableCapabilities : null), isManagedStore);
@@ -342,24 +297,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         var validation = await ValidateTableForPublishCoreAsync(
                 connectionString,
-                new TablePublishValidationRequest
-                {
-                    AllowEmptyTable = request.AllowEmptyTable,
-                    ManagedStore = isManagedStore,
-                    ExactTypes = request.ExactTypes,
-                    TemporalColumn = request.TemporalColumn,
-                    Schema = schema,
-                    Table = table,
-                    LayerName = request.LayerName,
-                    ServiceName = serviceName,
-                    TargetSrid = request.Srid,
-                    GeometryColumn = request.GeometryColumn,
-                    GeometryType = request.GeometryType,
-                    PrimaryKey = request.PrimaryKey,
-                    Fields = request.Fields,
-                    ConnectionEndpointFingerprint = request.ConnectionEndpointFingerprint,
-                    CommittedSinkPublication = request.CommittedSinkPublication
-                },
+                BuildValidationRequest(request, (schema, table), serviceName),
                 cancellationToken,
                 databases)
             .ConfigureAwait(false);
@@ -431,11 +369,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var serviceSrid = await ResolveExistingServiceSridAsync(databases.Catalog, serviceName, cancellationToken)
             .ConfigureAwait(false);
         var sourceSrid = validation.SourceSrid is > 0 ? validation.SourceSrid : null;
-        var srid = serviceSrid ?? request.Srid ?? sourceSrid ?? 4326;
-        if (srid <= 0)
-        {
-            srid = 4326;
-        }
+        var srid = PublishedSrid(serviceSrid, request, sourceSrid);
         var storageSrid = sourceSrid ?? srid;
         var targetAreaOfUse = sourceSrid is { } source && source != srid
             ? await ReadAreaOfUseAsync(connection, srid, cancellationToken).ConfigureAwait(false)
@@ -927,7 +861,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             checks);
         var inspection = new SourceRowInspection
         {
-            Connection = connection,
+            Scope = new SourceScanScope(connection, databases.EnclosingTransaction),
             Source = new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = geometryColumn },
             TableInfo = tableInfo,
             Request = request,

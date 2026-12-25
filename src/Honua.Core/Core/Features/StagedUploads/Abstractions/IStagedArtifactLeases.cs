@@ -9,7 +9,7 @@ namespace Honua.Core.Features.StagedUploads.Abstractions;
 // Claiming again under a live lease extends it, so a restarted job can always begin with ClaimAsync.
 public interface IStagedArtifactLeases
 {
-    Task<StagedArtifactReference> ClaimAsync(StagedArtifactClaim claim, TimeSpan duration, CancellationToken cancellationToken = default);
+    Task<StagedArtifact> ClaimAsync(StagedArtifactClaim claim, TimeSpan duration, CancellationToken cancellationToken = default);
 
     Task RenewAsync(StagedArtifactClaim claim, TimeSpan duration, CancellationToken cancellationToken = default);
 

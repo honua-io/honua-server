@@ -30,7 +30,6 @@ public sealed partial class BoundedGeometryReaderGuardTests
         "src/Honua.Db/SqlServer/Features/FeatureStore/Services/SqlServerGeographyWinding.cs",
         "src/Honua.Geometry/Features/Authorization/RlsPolicyRestrictions.cs",
         "src/Honua.Geometry/Features/FeatureExport/FlatGeobufFeatureWriter.cs",
-        "src/Honua.Geometry/Features/FileImport/Services/CsvFormatReader.cs",
         "src/Honua.Geometry/Features/FileImport/Services/WktFormatReader.cs",
         "src/Honua.Geometry/Features/Spec/Canonical/SpecJsonReader.cs",
         "src/Honua.Geometry/Features/Spec/Grammar/SpecParser.cs",
@@ -89,10 +88,26 @@ public sealed partial class BoundedGeometryReaderGuardTests
             "all filter parsers must route WKT/WKB parsing through FilterParserGeometryGuard");
     }
 
+    [ArchitectureTest]
+    public void WkbWriting_GoesThroughTheGeometryWkbWriter()
+    {
+        var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+
+        var otherWriters = Directory.EnumerateFiles(ArchitectureTestHelpers.CombinePath(repoRoot, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(file => !IsBuildOutput(file) && Path.GetFileName(file) != "GeometryWkbWriter.cs")
+            .Where(file => LibraryWkbWriterPattern().IsMatch(File.ReadAllText(file)))
+            .Select(file => Path.GetRelativePath(repoRoot, file));
+
+        otherWriters.Should().BeEmpty("geometries are written as WKB with GeometryWkbWriter");
+    }
+
     private static bool IsBuildOutput(string file)
         => file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
             || file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
 
     [GeneratedRegex(@"\bnew\s+(?:WK[TB]Reader|GeoPackageGeoReader)\b|\b(?:WK[TB]Reader|GeoPackageGeoReader)\s+[^;]*(?:=|=>)\s*new\s*\(")]
     private static partial Regex ReaderConstructionPattern();
+
+    [GeneratedRegex(@"\bWKBWriter\b|\.AsBinary\(\)")]
+    private static partial Regex LibraryWkbWriterPattern();
 }

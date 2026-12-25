@@ -36,7 +36,8 @@ internal sealed class PostgresLayerFieldConfigurationStore : ILayerFieldConfigur
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await GetFieldConfigurationsAsync(connection, layerId, cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadAsync(new LayerFieldRows(transaction, _fieldsTable, layerId), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<LayerFieldConfiguration>> UpdateFieldConfigurationsAsync(
@@ -46,14 +47,25 @@ internal sealed class PostgresLayerFieldConfigurationStore : ILayerFieldConfigur
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = new LayerFieldRows(transaction, _fieldsTable, layerId);
+        await WriteAsync(rows, updates, cancellationToken).ConfigureAwait(false);
+        var fields = await ReadAsync(rows, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return fields;
+    }
 
+    internal static async Task WriteAsync(
+        LayerFieldRows rows,
+        IReadOnlyList<LayerFieldConfigurationUpdate> updates,
+        CancellationToken cancellationToken)
+    {
         const string fieldNameParameter = "fieldName";
         const string aliasParameter = "alias";
         const string domainParameter = "domain";
         const string hiddenParameter = "hidden";
 
         string sql = $"""
-            UPDATE {_fieldsTable}
+            UPDATE {rows.Table}
             SET
                 description = CASE WHEN @keepsAlias THEN description ELSE @{aliasParameter} END,
                 domain = CASE WHEN @keepsDomain THEN domain ELSE @{domainParameter} END,
@@ -64,8 +76,8 @@ internal sealed class PostgresLayerFieldConfigurationStore : ILayerFieldConfigur
 
         foreach (var update in updates)
         {
-            await using var command = new NpgsqlCommand(sql, connection, transaction);
-            command.Parameters.AddWithValue("layerId", layerId);
+            await using var command = new NpgsqlCommand(sql, rows.Transaction.Connection, rows.Transaction);
+            command.Parameters.AddWithValue("layerId", rows.LayerId);
             command.Parameters.AddWithValue(fieldNameParameter, update.Name);
             command.Parameters.AddWithValue("keepsAlias", update.KeepsAlias);
             command.Parameters.AddWithValue("keepsDomain", update.KeepsDomain);
@@ -79,35 +91,21 @@ internal sealed class PostgresLayerFieldConfigurationStore : ILayerFieldConfigur
 
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        var fields = await GetFieldConfigurationsAsync(connection, layerId, transaction, cancellationToken).ConfigureAwait(false);
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return fields;
     }
 
-    private async Task<IReadOnlyList<LayerFieldConfiguration>> GetFieldConfigurationsAsync(
-        NpgsqlConnection connection,
-        int layerId,
-        CancellationToken cancellationToken)
-    {
-        return await GetFieldConfigurationsAsync(connection, layerId, transaction: null, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<IReadOnlyList<LayerFieldConfiguration>> GetFieldConfigurationsAsync(
-        NpgsqlConnection connection,
-        int layerId,
-        NpgsqlTransaction? transaction,
+    internal static async Task<IReadOnlyList<LayerFieldConfiguration>> ReadAsync(
+        LayerFieldRows rows,
         CancellationToken cancellationToken)
     {
         string sql = $"""
             SELECT field_name, description, domain, hidden
-            FROM {_fieldsTable}
+            FROM {rows.Table}
             WHERE layer_id = @layerId
             ORDER BY field_order
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("layerId", layerId);
+        await using var command = new NpgsqlCommand(sql, rows.Transaction.Connection, rows.Transaction);
+        command.Parameters.AddWithValue("layerId", rows.LayerId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var fields = new List<LayerFieldConfiguration>();
@@ -137,3 +135,6 @@ internal sealed class PostgresLayerFieldConfigurationStore : ILayerFieldConfigur
         return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 }
+
+// The stored field rows of one layer, in the catalog schema's field table.
+internal readonly record struct LayerFieldRows(NpgsqlTransaction Transaction, string Table, int LayerId);

@@ -36,4 +36,16 @@ internal static partial class RasterMapRenderingPipelineLog
         int width,
         int height,
         Exception exception);
+
+    [LoggerMessage(
+        EventId = 3477,
+        Level = LogLevel.Warning,
+        Message = "Circles of radius {Radius} painted directly differ from Skia. Skia draws them until the server restarts; maps stay correct but render more slowly")]
+    public static partial void CircleTableMismatch(ILogger logger, int radius);
+
+    [LoggerMessage(
+        EventId = 3478,
+        Level = LogLevel.Warning,
+        Message = "Failed to compare circles of radius {Radius} with Skia. Skia draws them until the server restarts; maps stay correct but render more slowly")]
+    public static partial void CircleTableVerificationFailed(ILogger logger, int radius, Exception exception);
 }

@@ -40,6 +40,42 @@ internal sealed partial class StreamingFileImportService
         public double? CoordinateEpoch { get; init; }
     }
 
+    private sealed record ImportTarget(ImportRequest Request, string Schema, string Table);
+
+    // Returns whether the target table already exists.
+    private async Task<bool> EnsureTargetAcceptsLoadAsync(
+        NpgsqlTransaction transaction, ImportTarget target, CancellationToken cancellationToken)
+    {
+        var request = target.Request;
+        var connection = transaction.Connection!;
+        var existed = await ImportTableExistsAsync(connection, target.Schema, target.Table, cancellationToken, transaction);
+        if (existed && request.LoadMode.RefusesExistingTarget())
+        {
+            throw new ImportTargetExistsException();
+        }
+        await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
+            transaction,
+            new(new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table), request.PublishingServiceName),
+            cancellationToken);
+        // A replace drops the live table. Prove ownership before resolving geometry:
+        // an unowned table may have no geometry column, and that lookup would report
+        // a missing identity instead of IMPORT_TARGET_NOT_OWNED. The swap rechecks
+        // under its own lock.
+        if (existed && request.LoadMode == ImportLoadMode.Replace &&
+            !await TargetIsImporterOwnedAsync(connection, target.Schema, target.Table, cancellationToken, transaction))
+        {
+            throw new ImportTableOwnershipException(target.Schema, target.Table);
+        }
+        // An append writes the importer's row layout; a table without it was made by someone else.
+        if (existed && request.LoadMode is (ImportLoadMode.Append or ImportLoadMode.Upsert) &&
+            !await HasImporterLayoutAsync(transaction, (target.Schema, target.Table), cancellationToken))
+        {
+            throw new ImportTableOwnershipException(target.Schema, target.Table);
+        }
+
+        return existed;
+    }
+
     private async Task<ImportTargetPreparation> PrepareImportTargetAsync(
         NpgsqlConnection connection, ImportTargetOptions options, CancellationToken cancellationToken)
     {
@@ -51,27 +87,9 @@ internal sealed partial class StreamingFileImportService
             throw new NotSupportedException("Imported dataset spatial metadata migration is required before importing.");
         }
 
-        var existed = await ImportTableExistsAsync(connection, options.Schema, options.Table, cancellationToken, transaction);
         var mode = options.Request.LoadMode;
-        if (existed && mode.RefusesExistingTarget())
-        {
-            throw new ImportTargetExistsException();
-        }
-        // A replace drops the live table. Prove ownership before resolving geometry:
-        // an unowned table may have no geometry column, and that lookup would report
-        // a missing identity instead of IMPORT_TARGET_NOT_OWNED. The swap rechecks
-        // under its own lock.
-        if (existed && mode == ImportLoadMode.Replace &&
-            !await TargetIsImporterOwnedAsync(connection, options.Schema, options.Table, cancellationToken, transaction))
-        {
-            throw new ImportTableOwnershipException(options.Schema, options.Table);
-        }
-        // An append writes the importer's row layout; a table without it was made by someone else.
-        if (existed && mode is (ImportLoadMode.Append or ImportLoadMode.Upsert) &&
-            !await HasImporterLayoutAsync(transaction, (options.Schema, options.Table), cancellationToken))
-        {
-            throw new ImportTableOwnershipException(options.Schema, options.Table);
-        }
+        var existed = await EnsureTargetAcceptsLoadAsync(
+            transaction, new(options.Request, options.Schema, options.Table), cancellationToken);
         ImportedDatasetSpatialMetadata.Identity? identity = null;
         if (existed)
         {

@@ -86,6 +86,10 @@ internal static class McpInputDescriptions
                 or "admin.connections.tables.delete"
                 => "honua_admin_connection_tables_list",
             "folderId" or "If-Match" => PublishedOperationTool.ProjectName("folder.list"),
+            "etag" when operationId is "admin.metadata.layer-discovery.set" or "admin.metadata.service-discovery.set"
+                => $"{PublishedOperationTool.ProjectName(operationId[..^3] + "get")} (etag)",
+            "expectedRevisionId" when operationId is "admin.oidc-provider.undo" or "admin.rate-limit-policy.undo"
+                => $"{PublishedOperationTool.ProjectName(operationId[..^4] + "revisions")} (revisionId)",
             "exportId" when operationId is "admin.exports.get" or "admin.exports.delete"
                 => PublishedOperationTool.ProjectName("admin.exports.list"),
             "source" when operationId == "admin.exports.create"

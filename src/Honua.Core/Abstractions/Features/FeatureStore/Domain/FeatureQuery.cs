@@ -33,6 +33,10 @@ public readonly record struct FeatureQuery
 
     public ImmutableArray<long>? ObjectIds { get; init; }
 
+    // Continue a page read after the row with this Feature.Id. It bounds the storage key itself, so it holds when a
+    // published field shares the key's alias. Leave OrderBy empty: such a read is ordered by the storage key.
+    public long? AfterFeatureId { get; init; }
+
     public ImmutableArray<string>? OutFields { get; init; }
 
     // Project physical columns as one PostgreSQL record when building raw point properties.

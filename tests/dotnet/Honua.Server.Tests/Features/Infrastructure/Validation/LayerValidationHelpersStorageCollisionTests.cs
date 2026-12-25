@@ -58,6 +58,48 @@ public sealed class LayerValidationHelpersStorageCollisionTests
         result.Resource!.Metadata.Id.Should().Be("res-writable");
     }
 
+    [Theory]
+    [InlineData("svc-open", null, "pub-exact")]
+    [InlineData("svc-restricted", null, "pub-open")]
+    [InlineData("svc-open", ServiceProtocols.OData, "pub-open")]
+    [InlineData("svc-open", ServiceProtocols.Wms, "pub-exact")]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    [Operation(Operations.Metadata)]
+    public async Task ValidateLayerWithAccessV2_OneResourceAcrossPublications_PrefersReadableExactIndex(
+        string exactServiceId, string? disabledProtocol, string expectedPublication)
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-open", "open", protocols: [ServiceProtocols.OData])
+            .AddService("svc-restricted", "restricted", protocols: [ServiceProtocols.OData])
+            .AddResource("res", "parcels")
+            .AddStorageBinding("bind", "res", "public.parcels", storageLayerId: 10)
+            .AddPublication("pub-open", "svc-open", "res", null, 0, "bind", null, MetadataV2LayerType.ODataEntitySet)
+            .AddPublication("pub-exact", exactServiceId, "res", null, 10, "bind", null, MetadataV2LayerType.ODataEntitySet)
+            .Build();
+        var context = BuildHttpContext(AllowAnonymousOnAllResources(graph) with
+        {
+            Services = graph.Services.Select(service => service with
+            {
+                AccessPolicy = new AccessPolicy { AllowAnonymous = service.Metadata.Id == "svc-open" },
+            }).ToArray(),
+            Publications = graph.Publications.Select(publication =>
+                publication.Metadata.Id == "pub-exact" && disabledProtocol is not null
+                    ? publication with { DisabledProtocols = [disabledProtocol] }
+                    : publication).ToArray(),
+        });
+
+        var result = await LayerValidationHelpers.ValidateLayerWithAccessV2Async(
+            context,
+            layerId: 10,
+            LayerValidationHelpers.ValidationProtocol.OData,
+            AccessScope.Read,
+            requiredProtocol: ServiceProtocols.OData);
+
+        result.IsValid.Should().BeTrue();
+        result.Publication!.Metadata.Id.Should().Be(expectedPublication);
+    }
+
     private static MetadataV2Graph BuildSharedStorageProtocolGraph()
     {
         var graph = new TestMetadataV2GraphBuilder()
@@ -106,10 +148,11 @@ public sealed class LayerValidationHelpersStorageCollisionTests
             .Returns(call =>
             {
                 var policy = call.ArgAt<AccessPolicy?>(1);
+                var servicePolicy = call.ArgAt<AccessPolicy?>(2);
                 var scope = call.ArgAt<AccessScope>(3);
                 var allowed = scope == AccessScope.Write
                     ? policy?.AllowAnonymousWrite == true
-                    : policy?.AllowAnonymous == true;
+                    : policy?.AllowAnonymous == true && servicePolicy?.AllowAnonymous != false;
                 return allowed ? AccessDecision.Allowed() : AccessDecision.Forbidden("Denied");
             });
 

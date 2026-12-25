@@ -111,6 +111,13 @@ internal static partial class LayerValidationHelpers
             return SelectTripleFromCandidates(lookup.Snapshot, meant, lookup.RequiredProtocol);
         }
 
+        // Tenant visibility is already applied. Access and field masks cannot distinguish
+        // publications of the same resource on the same service. The selected target is still authorized.
+        if (!number.IsUndecidedFor(meant) && !HasDistinctAccessTargets(meant))
+        {
+            return SelectTripleForLayerId(lookup.Snapshot, meant, lookup.LayerId, lookup.RequiredProtocol);
+        }
+
         var accessible = await FilterAccessiblePublicationsAsync(
             context, (lookup.Snapshot, meant, lookup.Operation), cancellationToken).ConfigureAwait(false);
         number.EnsureDecidedFor(accessible);
@@ -192,6 +199,21 @@ internal static partial class LayerValidationHelpers
                 .Where(candidate => MatchesCollectionCandidate(snapshot, candidate, collectionId)
                     && IsNamedItself(candidate, collectionId) == isNamedItself))
             .Means(publication);
+    }
+
+    private static bool HasDistinctAccessTargets(List<MetadataV2Layer> candidates)
+    {
+        var first = candidates[0];
+        for (var i = 1; i < candidates.Count; i++)
+        {
+            if (!string.Equals(candidates[i].ObjectId, first.ObjectId, StringComparison.Ordinal) ||
+                !string.Equals(candidates[i].ServiceId, first.ServiceId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static List<MetadataV2Layer> FilterByRequiredProtocol(

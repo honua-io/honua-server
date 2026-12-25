@@ -5,21 +5,32 @@ using System.Buffers;
 
 namespace Honua.Infrastructure.Helpers;
 
-// A write-only buffer rented from ArrayPool<byte>.Shared, usable as a Stream (for XmlWriter) and as an
+// A write-only buffer rented from an ArrayPool<byte>, usable as a Stream (for XmlWriter) and as an
 // IBufferWriter<byte> (for Utf8JsonWriter). Growing copies into a larger rented array and returns the old
 // one; disposing returns the current array.
 internal sealed class PooledByteBuffer : Stream, IBufferWriter<byte>
 {
     internal const int DefaultInitialCapacity = 16 * 1024;
 
+    private readonly ArrayPool<byte> _pool;
+    private readonly int _capacityHint;
     private byte[] _buffer;
     private int _written;
     private bool _disposed;
 
     internal PooledByteBuffer(int initialCapacity = DefaultInitialCapacity)
+        : this(ArrayPool<byte>.Shared, initialCapacity)
     {
+    }
+
+    internal PooledByteBuffer(ArrayPool<byte> pool, int initialCapacity = DefaultInitialCapacity, int capacityHint = 0)
+    {
+        ArgumentNullException.ThrowIfNull(pool);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(initialCapacity);
-        _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+        ArgumentOutOfRangeException.ThrowIfNegative(capacityHint);
+        _pool = pool;
+        _capacityHint = capacityHint;
+        _buffer = _pool.Rent(initialCapacity);
     }
 
     internal ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
@@ -100,7 +111,7 @@ internal sealed class PooledByteBuffer : Stream, IBufferWriter<byte>
             var rented = _buffer;
             _buffer = [];
             _written = 0;
-            ArrayPool<byte>.Shared.Return(rented);
+            _pool.Return(rented);
         }
 
         base.Dispose(disposing);
@@ -121,9 +132,16 @@ internal sealed class PooledByteBuffer : Stream, IBufferWriter<byte>
             throw new InvalidOperationException("The pooled buffer cannot grow past the maximum array length.");
         }
 
-        var next = ArrayPool<byte>.Shared.Rent((int)Math.Min(Array.MaxLength, Math.Max(minimum, (long)_buffer.Length * 2)));
+        // Grow to a nearby expected end in one step. An underestimate must never limit writes.
+        var capacity = Math.Max(minimum, (long)_buffer.Length * 2);
+        if (minimum <= _capacityHint && _capacityHint <= capacity + capacity / 8)
+        {
+            capacity = _capacityHint;
+        }
+
+        var next = _pool.Rent((int)Math.Min(Array.MaxLength, capacity));
         _buffer.AsSpan(0, _written).CopyTo(next);
-        ArrayPool<byte>.Shared.Return(_buffer);
+        _pool.Return(_buffer);
         _buffer = next;
     }
 }

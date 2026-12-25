@@ -173,27 +173,27 @@ In the authorized [API explorer](../openapi-and-explorer.md), run `POST /api/v1/
 
 ## Scene import (admin, Community)
 
-These routes import an already-built 3D asset as a hosted 3D Tiles scene, register it in the scene dataset registry, and return `201` with the scene id, tileset URL and I3S URL. They need `serve.3d-tiles-scene` on a PostgreSQL-backed server (HTTP `404` otherwise) and admin authorization; they are not edition-gated. Both accept `multipart/form-data` with a `file` field. A scene id or display name that is already registered returns `409`.
+These routes import an already-built 3D asset as a hosted 3D Tiles scene, register it in the scene dataset registry, and return `201` with the scene id, tileset URL and I3S URL. They need `serve.3d-tiles-scene` on a PostgreSQL-backed server (HTTP `404` otherwise) and admin authorization; they are not edition-gated. Both accept `multipart/form-data` with a `file` field or, for a file sent in an upload session, a [`stagedReference`](#scene-files-from-an-upload-session) field. A scene id or display name that is already registered returns `409`.
 
 | Method | Path | Source → output | Upload limit |
 | --- | --- | --- | --- |
 | POST | `/api/v1/admin/scenes/ingest/archive` | Pre-tiled 3D Tiles ZIP or 3TZ archive → hosted 3D Tiles tileset | 256 MiB |
 | POST | `/api/v1/admin/scenes/ingest/model` | Georeferenced GLB, embedded glTF or OBJ model → 3D Tiles 1.1 tileset | 128 MiB |
 
-Common form fields: `file` (required), `sceneId` (optional URL slug; derived when omitted), `displayName`, `description`, `editionGate`, `cacheMaxAgeSeconds`, `requiresAuth`. The archive route also takes `tilesetFileName` (default `tileset.json`). An archive is rejected with `400` above 128 MiB for one entry, path depth 32 or relative paths over 512 characters. An archive that declares more content or entries than the [scene output limit](#scene-limits-and-usage) allows is rejected with `413` before any file is written.
+Common form fields: `file` or `stagedReference` (exactly one), `sceneId` (optional URL slug; derived when omitted), `displayName`, `description`, `editionGate`, `cacheMaxAgeSeconds`, `requiresAuth`. The archive route also takes `tilesetFileName` (default `tileset.json`). An archive is rejected with `400` above 128 MiB for one entry, path depth 32 or relative paths over 512 characters. An archive that declares more content or entries than the [scene output limit](#scene-limits-and-usage) allows is rejected with `413` before any file is written.
 
 The model route places the model with `longitude` and `latitude` (required, degrees), and optional `height` (metres, default `0`), `headingDegrees`, `pitchDegrees`, `rollDegrees` (default `0`), and `scale` or per-axis `scaleX`/`scaleY`/`scaleZ` (default `1`).
 
 ## Scene ingest (admin, Enterprise)
 
-Ingest endpoints convert a source document into a deterministic 3D Tiles tileset, register it in the scene dataset registry, and return the servable tileset URL. Once opted in via `Capabilities:Experimental` (`scene.bim-ingest` / `scene.pointcloud-ingest`; HTTP `404` otherwise), all routes require admin authorization, are gated by an Enterprise entitlement (a `402` upgrade response otherwise), and accept `multipart/form-data` with a `file` field. Geographic, uncompressed LAS and CityGML conversion is managed in-process; compressed or projected point clouds use the configured out-of-process `pcloud.translate` worker. The tileset is materialised inline and promoted atomically to its asset root.
+Ingest endpoints convert a source document into a deterministic 3D Tiles tileset, register it in the scene dataset registry, and return the servable tileset URL. Once opted in via `Capabilities:Experimental` (`scene.bim-ingest` / `scene.pointcloud-ingest`; HTTP `404` otherwise), all routes require admin authorization, are gated by an Enterprise entitlement (a `402` upgrade response otherwise), and accept `multipart/form-data` with a `file` or [`stagedReference`](#scene-files-from-an-upload-session) field. Geographic, uncompressed LAS and CityGML conversion is managed in-process; compressed or projected point clouds use the configured out-of-process `pcloud.translate` worker. The tileset is materialised inline and promoted atomically to its asset root.
 
 | Method | Path | Source → output | Entitlement |
 | --- | --- | --- | --- |
 | POST | `/api/v1/admin/scenes/ingest/citygml` | CityGML building model → Building Scene Layer (`.glb`) tileset | `scene.bim-ingest` |
 | POST | `/api/v1/admin/scenes/ingest/pointcloud` | LAS point cloud → 3D Tiles point (`.pnts`) quadtree | `scene.pointcloud-ingest` |
 
-Common form fields: `file` (required), `sceneId` (optional URL slug; derived when omitted), `displayName`, `description`, `editionGate`, `cacheMaxAgeSeconds`, `requiresAuth`.
+Common form fields: `file` or `stagedReference` (exactly one), `sceneId` (optional URL slug; derived when omitted), `displayName`, `description`, `editionGate`, `cacheMaxAgeSeconds`, `requiresAuth`.
 
 ### Point cloud (`/pointcloud`)
 
@@ -206,6 +206,12 @@ Decodes a LAS point cloud into a quadtree of `.pnts` tiles plus `tileset.json`, 
 Run `POST /api/v1/admin/scenes/ingest/pointcloud` with form values `file=cloud.las`, `sceneId=lidar-survey`, and `sourceCrsAxisOrder=lonlat`. Success returns `201` with the scene id and tileset URL.
 
 The registered tileset serves through the standard [hosted serving](#hosted-3d-tiles-serving) routes and loads in CesiumJS like any other point tileset.
+
+### Scene files from an upload session
+
+Send a large or interruptible file in a [resumable upload session](../admin-api/imports-and-jobs.md#resumable-upload-sessions) first, then pass the `reference` it returns as the `stagedReference` form field in place of `file`. Every import and ingest route above accepts it, with the same upload limits; the file name given to the session is used where the format depends on it.
+
+Only the caller who uploaded the file can use its reference; to any other administrator it does not exist (`404`, `upload.not_found`). An expired upload returns `410` (`upload.expired`). The job holds the upload until it succeeds, fails or is cancelled, so an upload that expires while its job waits or runs is kept until the job ends. The scene job stores only the reference, which its status shows as `sourceReference`; a compressed or projected point cloud is still passed by content to the worker that converts it. The same upload can be used again until it expires.
 
 ### Experimental asynchronous scene jobs
 
@@ -220,8 +226,8 @@ async requests and the job status routes return HTTP 503.
 The experimental queue is bounded by the [scene limits](#scene-limits-and-usage). A
 full queue returns HTTP 429 with `Retry-After: 5`. A queued job that a limit stops
 ends as `failed`, with the limit's code in `errorCode` and its values in `limit`. Poll the instance that accepted the job. Restarting
-that instance loses accepted jobs and their status. Durable staging, shared job
-status across replicas, and idempotent async submission remain future work.
+that instance loses accepted jobs and their status. Shared job
+status across replicas and idempotent async submission remain future work.
 
 ## Scene jobs and asset lifecycle (admin)
 
@@ -266,7 +272,8 @@ server's general request size check, with a plain `413`.
 A limit response is a problem document with `code`, `retryable` and `limit`, where
 `limit` holds `name`, `scope` (`request`, `job`, `instance` or `deployment`), `maximum`
 and, when it is known, `requested`. Only `429` is retryable; it carries `Retry-After`.
-Capacity is checked against the declared upload size before the body is read. An
+Capacity is checked against the declared upload size before the body is read, and
+again with the size of the staged file when the request names one. An
 upload without a `Content-Length` reserves, and may not exceed, the smallest of its route's
 upload limit, `MaxAdmittedBytes` and `MaxDeploymentInFlightBytes`.
 

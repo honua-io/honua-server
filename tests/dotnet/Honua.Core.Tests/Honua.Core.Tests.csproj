@@ -61,5 +61,7 @@
   <ItemGroup>
     <Compile Include="../Shared/OutboundSecurity/OutboundAddressCases.cs" Link="Shared/OutboundAddressCases.cs" />
     <Compile Include="../Shared/MetadataReleaseSupport/MetadataReleaseParcelsGraph.cs" Link="Shared/MetadataReleaseParcelsGraph.cs" />
+    <Compile Include="../Shared/TelemetrySupport/ActivityCapture.cs" Link="Shared/ActivityCapture.cs" />
+    <Compile Include="../Shared/ProcessMeasurement/*.cs" LinkBase="Shared" />
   </ItemGroup>
 </Project>

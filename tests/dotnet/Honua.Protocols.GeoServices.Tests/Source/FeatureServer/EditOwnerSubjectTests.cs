@@ -126,7 +126,7 @@ public sealed class EditOwnerSubjectTests
             snapshots);
         omitted.PreserveOmittedMaskedAttributes.Should().BeTrue();
         omitted.Attributes.ContainsKey("owner").Should().BeFalse();
-        FeatureDataAccess.PreserveOmittedAttributes(omitted, stored).Attributes["owner"].Should().Be("subject-a");
+        FeatureDataAccess.KeepOmittedAttributes(omitted, stored).PreservedAttributeNames.Should().Contain("owner");
 
         var adminEdit = await handler.BuildFeatureFromGeoServicesAsync(
             FeatureWith("after", "subject-b"),
@@ -281,9 +281,10 @@ public sealed class EditOwnerSubjectTests
             CancellationToken.None, stored, snapshots);
 
         edited.PreserveOmittedMaskedAttributes.Should().BeFalse();
-        var replacement = FeatureDataAccess.PreserveOmittedAttributes(edited, stored);
+        var replacement = FeatureDataAccess.KeepOmittedAttributes(edited, stored);
         replacement.Attributes["owner"].Should().Be("subject-a");
         replacement.Attributes.ContainsKey("secret").Should().BeFalse();
+        replacement.PreservedAttributeNames.IsDefaultOrEmpty.Should().BeTrue();
     }
 
     [UnitTest]

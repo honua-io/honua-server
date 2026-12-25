@@ -9,6 +9,18 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Protocols.Ogc.Classic;
 
+internal enum OgcClassicFilterSyntax
+{
+    Cql,
+    Fes
+}
+
+internal readonly struct OgcClassicFilterFields(MetadataV2Object resource, IReadOnlyDictionary<string, string>? aliases = null)
+{
+    public MetadataV2Object Resource { get; } = resource.WithoutHiddenSchemaFields();
+    public IReadOnlyDictionary<string, string>? Aliases { get; } = aliases;
+}
+
 // The vendor CQL_FILTER parameter shared by WMS GetMap/GetFeatureInfo and WFS GetFeature.
 // Each protocol maps the returned error text into its own exception document.
 internal static partial class OgcClassicCqlFilter
@@ -23,6 +35,11 @@ internal static partial class OgcClassicCqlFilter
     private static partial void LogCqlTranslationFailed(ILogger logger, string resourceId, string reason);
     internal static string[] SplitTokens(string cqlFilterParam)
     {
+        if (!cqlFilterParam.Contains(';'))
+        {
+            return [cqlFilterParam.Trim()];
+        }
+
         var tokens = new List<string>();
         var start = 0;
         var activeQuote = '\0';
@@ -52,15 +69,11 @@ internal static partial class OgcClassicCqlFilter
 
     internal static (SqlFragment? Filter, string? Error) Translate(
         (IFilterExpressionService Service, ILogger? Logger) services,
-        MetadataV2Object resource,
+        OgcClassicFilterFields fields,
         string cqlText)
     {
-        var publicResource = resource with
-        {
-            SchemaFields = resource.SchemaFields.Where(field => !field.Hidden).ToArray()
-        };
-
-        var (expression, error) = ParseAndNormalize(services, publicResource, cqlText);
+        var publicResource = fields.Resource;
+        var (expression, error) = ParseAndNormalize(services, fields, cqlText);
         if (expression is null)
         {
             return (null, error);
@@ -82,9 +95,10 @@ internal static partial class OgcClassicCqlFilter
 
     private static (FilterExpression? Expression, string? Error) ParseAndNormalize(
         (IFilterExpressionService Service, ILogger? Logger) services,
-        MetadataV2Object publicResource,
+        OgcClassicFilterFields fields,
         string cqlText)
     {
+        var publicResource = fields.Resource;
         var parseResult = services.Service.Parse(FilterLanguage.Cql2Text, cqlText);
         if (!parseResult.IsSuccess || parseResult.Expression is null)
         {
@@ -99,10 +113,7 @@ internal static partial class OgcClassicCqlFilter
         FilterExpression expression;
         try
         {
-            expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
-                parseResult.Expression,
-                publicResource,
-                propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(publicResource, propertyName) { AllowGeometryAlias = true }));
+            expression = WfsPropertyNameResolver.ResolveFilterProperties(parseResult.Expression, fields, OgcClassicFilterSyntax.Cql);
             expression = services.Service.Normalize(expression, publicResource);
         }
         catch (ArgumentException ex)

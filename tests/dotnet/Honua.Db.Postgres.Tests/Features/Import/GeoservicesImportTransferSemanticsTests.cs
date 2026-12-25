@@ -19,7 +19,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
 [Collection("Database")]
-public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixture)
+public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixture fixture)
 {
     private const string TableName = "geoservices_transfer_target";
 
@@ -45,7 +45,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
 
                     try
                     {
-                        codesReadMidTransfer = ReadCodesWithLockTimeout(schemaName);
+                        codesReadMidTransfer = ReadCodes(schemaName, lockTimeout: "2s");
                     }
                     catch (PostgresException ex)
                     {
@@ -499,6 +499,10 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
     };
 
     private GeoservicesImportService CreateService(HttpMessageHandler handler, string? applicationName = null, string? targetSchema = null)
+        => CreateService(handler, new FixtureConnectionProvider(fixture, applicationName), targetSchema);
+
+    private static GeoservicesImportService CreateService(
+        HttpMessageHandler handler, IAdoNetDatabaseConnectionProvider connections, string? targetSchema)
     {
         var restClient = new GeoServicesRestClient(
             new HttpClient(handler),
@@ -507,7 +511,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
 
         return new GeoservicesImportService(
             restClient,
-            new FixtureConnectionProvider(fixture, applicationName),
+            connections,
             new Mock<ICrsRegistry>(MockBehavior.Loose).Object,
             new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors),
             NullLogger<GeoservicesImportService>.Instance,
@@ -550,10 +554,10 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
     }
 
     // Synchronous on purpose: it runs inside the mock source's request handler, mid-transfer.
-    private string[] ReadCodesWithLockTimeout(string schemaName)
+    private string[] ReadCodes(string schemaName, string lockTimeout)
     {
         using var connection = fixture.DataSource.OpenConnection();
-        using (var setTimeout = new NpgsqlCommand("SET lock_timeout = '2s'", connection))
+        using (var setTimeout = new NpgsqlCommand($"SET lock_timeout = '{lockTimeout}'", connection))
         {
             setTimeout.ExecuteNonQuery();
         }
@@ -603,9 +607,13 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
 
         public Action<long>? OnObjectIdWindow { get; init; }
 
+        public int? FeaturesReturned { get; init; }
+
         public int? CountAfterDiscovery { get; init; }
 
         public bool FailCountAfterDiscovery { get; init; }
+
+        public bool FailEveryCount { get; init; }
 
         public long[]? ObjectIdsAfterFirstEnumeration { get; init; }
 
@@ -646,7 +654,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
             else if (pathAndQuery.Contains("returnCountOnly=true", StringComparison.Ordinal))
             {
                 var later = Interlocked.Increment(ref _countRequests) > 1;
-                if (later && FailCountAfterDiscovery)
+                if (FailEveryCount || (later && FailCountAfterDiscovery))
                 {
                     throw new HttpRequestException("Source count unavailable.");
                 }
@@ -664,11 +672,11 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
             else if (TryReadObjectIdWindow(pathAndQuery, out var objectId))
             {
                 OnObjectIdWindow?.Invoke(objectId);
-                payload = FeaturePage([objectId]);
+                payload = FeaturePage(FeaturesReturned == 0 ? [] : [objectId]);
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {
-                payload = FeaturePage(Enumerable.Range(1, codes.Length).Select(static id => (long)id).ToArray());
+                payload = FeaturePage(Enumerable.Range(1, FeaturesReturned ?? codes.Length).Select(static id => (long)id).ToArray());
             }
             else if (pathAndQuery.Contains("resultOffset=", StringComparison.Ordinal))
             {

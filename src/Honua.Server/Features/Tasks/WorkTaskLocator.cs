@@ -6,6 +6,7 @@ using System.Text.Json;
 using Honua.Core.Features.Assets;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -84,7 +85,7 @@ internal sealed class WorkTaskLocator(
             return WorkTaskLocation.Fail("location", $"location must be a valid, non-empty WGS 84 GeoJSON geometry of at most {MaxLocationVertices} vertices.");
         }
 
-        return new WorkTaskLocation { Wkb = new WKBWriter().Write(geometry), Srid = Wgs84, Source = "explicit" };
+        return new WorkTaskLocation { Wkb = new GeometryWkbWriter().Write(geometry), Srid = Wgs84, Source = "explicit" };
     }
 }
 

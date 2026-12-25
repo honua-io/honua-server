@@ -104,9 +104,11 @@ class ScenarioScopeTests(unittest.TestCase):
         rows = {layer["name"]: layer["rowCount"] for layer in SCENARIOS["layers"]}
         self.assertLessEqual(max(rows["edge"], rows["points_900"]), LARGEST_EXPORTED_FILE)
         file_sources = {"geoparquet-export", "flatgeobuf-file"}
-        checks = scenario_by_id("R15")["assertions"]
-        for source in file_sources | {"live"}:
-            keys = {check["expected"]["key"].rsplit(".", 1)[0] for check in checks if check["when"] == {"source": source}}
+        judged = {case.parameters["source"]: case.scenario["assertions"]
+                  for case in cases_for(SUITE, "js") if case.scenario["id"] == "R15"}
+        self.assertEqual(set(judged), file_sources | {"live"})
+        for source, checks in judged.items():
+            keys = {check["expected"]["key"].rsplit(".", 1)[0] for check in checks if "key" in check["expected"]}
             self.assertEqual(keys, {"queries.combinedInFile" if source in file_sources else "queries.combined"})
 
 

@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Query;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 
@@ -408,22 +409,14 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
         List<(ImageServerCatalogItem Item, RasterInfo Source)> projected,
         IReadOnlyList<ImageServerCatalogOrderBy> orderBy)
     {
-        IOrderedEnumerable<(ImageServerCatalogItem Item, RasterInfo Source)>? ordered = null;
-        foreach (var term in orderBy)
-        {
-            object? KeySelector((ImageServerCatalogItem Item, RasterInfo Source) entry)
-                => ImageServerCatalogFields.TryResolve(term.Field, entry.Item, out var value) ? value : null;
+        return [.. RequestedSort.Apply(projected, orderBy.Select(ToSortTerm))];
 
-            ordered = ordered is null
-                ? (term.Descending
-                    ? projected.OrderByDescending(KeySelector, FieldValueComparer.Instance)
-                    : projected.OrderBy(KeySelector, FieldValueComparer.Instance))
-                : (term.Descending
-                    ? ordered.ThenByDescending(KeySelector, FieldValueComparer.Instance)
-                    : ordered.ThenBy(KeySelector, FieldValueComparer.Instance));
-        }
-
-        return ordered is null ? projected : ordered.ToList();
+        static SortTerm<(ImageServerCatalogItem Item, RasterInfo Source)> ToSortTerm(ImageServerCatalogOrderBy term)
+            => new(
+                term.Field,
+                entry => ImageServerCatalogFields.TryResolve(term.Field, entry.Item, out var value) ? value : null,
+                FieldValueComparer.Instance)
+            { Descending = term.Descending };
     }
 
     private sealed class FieldValueComparer : IComparer<object?>

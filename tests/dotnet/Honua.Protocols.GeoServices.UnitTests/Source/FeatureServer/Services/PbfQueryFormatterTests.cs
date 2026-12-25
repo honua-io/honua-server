@@ -344,7 +344,7 @@ public sealed partial class PbfQueryFormatterTests
         var coords = ExtractGeometryCoords(response);
         coords.Should().ContainInOrder(
             (long)Math.Round(1.25 * 1_000_000_000d),
-            (long)Math.Round(2.5 * 1_000_000_000d),
+            (long)Math.Round(-2.5 * 1_000_000_000d),
             (long)Math.Round(4.75 * 1_000_000d));
     }
 
@@ -417,7 +417,7 @@ public sealed partial class PbfQueryFormatterTests
         var scale = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(featureResult, 12), 2);
         var coords = ExtractGeometryCoords(response);
         (coords[0] * ReadDoubleField(scale, 1)).Should().BeApproximately(coordinate, tolerance);
-        (coords[1] * ReadDoubleField(scale, 2)).Should().BeApproximately(coordinate, tolerance);
+        (coords[1] * ReadDoubleField(scale, 2)).Should().BeApproximately(-coordinate, tolerance);
     }
 
     [Fact]
@@ -471,7 +471,7 @@ public sealed partial class PbfQueryFormatterTests
     }
 
     [Fact]
-    public void FormatAsPbf_WithMultiVertexZmLineString_DeltaEncodesZAndMAndResetsPerPart()
+    public void FormatAsPbf_WithMultiVertexZmLineString_DeltaEncodesXAndYPerPart()
     {
         var layer = CreateLayer(
             [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false }],
@@ -500,13 +500,13 @@ public sealed partial class PbfQueryFormatterTests
         var coords = ExtractGeometryCoords(response);
         coords.Should().Equal(
             // Part 1 vertex 0 (absolute from 0); geographic XY at 1e9, Z/M at 1e6
-            1_000_000_000L, 2_000_000_000L, 10_000_000L, 100_000_000L,
-            // Part 1 vertex 1 (delta from vertex 0)
-            500_000_000L, 500_000_000L, 2_500_000L, 5_000_000L,
+            1_000_000_000L, -2_000_000_000L, 10_000_000L, 100_000_000L,
+            // Part 1 vertex 1 (X/Y delta from vertex 0, Z/M absolute)
+            500_000_000L, -500_000_000L, 12_500_000L, 105_000_000L,
             // Part 2 vertex 0 (restarts from 0)
-            5_000_000_000L, 6_000_000_000L, 20_000_000L, 200_000_000L,
-            // Part 2 vertex 1 (delta from part 2 vertex 0)
-            500_000_000L, 500_000_000L, -1_000_000L, -5_000_000L);
+            5_000_000_000L, -6_000_000_000L, 20_000_000L, 200_000_000L,
+            // Part 2 vertex 1 (X/Y delta from part 2 vertex 0, Z/M absolute)
+            500_000_000L, -500_000_000L, 19_000_000L, 195_000_000L);
     }
 
     [Fact]
@@ -525,7 +525,7 @@ public sealed partial class PbfQueryFormatterTests
             maxAllowableOffset: null, outFields: null);
 
         var coords = ExtractGeometryCoords(response);
-        coords.Should().Equal(1_230_000_000L, 2_350_000_000L);
+        coords.Should().Equal(1_230_000_000L, -2_350_000_000L);
     }
 
     [Fact]

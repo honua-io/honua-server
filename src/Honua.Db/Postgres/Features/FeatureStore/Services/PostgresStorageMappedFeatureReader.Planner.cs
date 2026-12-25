@@ -5,6 +5,7 @@ using System.Transactions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Queries.Filters;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -34,22 +35,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private bool CanUseScopedPointViewportPlan(FeatureQuery query) =>
         _resource.ReadGeometryType() == MetadataV2GeometryType.Point && CanUseScopedViewportPlan(query);
 
-    // Generic plans can underestimate broad viewports and sort every matching
-    // geometry on disk. Keep parallelism available and plan against the bounds.
-    private bool ShouldReplanOrderedViewport(FeatureQuery query, int maxLimit = MaxBoundedSpatialPlanLimit) =>
+    private bool IsLineOrPolygonSource() =>
         _resource.ReadGeometryType() is MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString
-            or MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon &&
-        CanUseScopedViewportPlan(query) && _layerDiscriminatorColumn is null &&
+            or MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon;
+
+    // Generic plans can underestimate broad viewports and sort every matching
+    // geometry on disk. Plan against the bounds, allowing parallel workers
+    // unless other requests are already queued for the full pool.
+    private bool ShouldReplanOrderedViewport(FeatureQuery query, int maxLimit = MaxBoundedSpatialPlanLimit) =>
+        IsLineOrPolygonSource() && CanUseScopedViewportPlan(query) && _layerDiscriminatorColumn is null &&
         query.Limit is > 0 && query.Limit <= maxLimit && query.Offset.GetValueOrDefault() == 0 &&
         query.StatementBudget is null && !query.IncludeNullGeometry && !query.IncludeReadStateToken &&
         query.SpatialFilter is { ReturnDistance: false } && HasOnlySpatialPredicate(query) &&
         HasDefaultPlannerOrder(query);
 
-    private bool CanUseScopedViewportPlan(FeatureQuery query) =>
+    private bool CanUseScopedSpatialPlan(FeatureQuery query) =>
         _mapping.IsSourceBacked &&
         _geometryColumn != null &&
         !query.Distinct &&
         query.VersionContext is not { IsDefault: false } &&
+        // SET LOCAL would outlive the batch in an outer transaction. Exclude
+        // ambient scopes here and borrowed explicit transactions after opening
+        // the connection lease at each read site.
+        Transaction.Current == null;
+
+    private bool CanUseScopedViewportPlan(FeatureQuery query) =>
+        CanUseScopedSpatialPlan(query) && HasSimpleViewport(query);
+
+    private static bool HasSimpleViewport(FeatureQuery query) =>
         query.SpatialFilter is
         {
             IsSimpleEnvelope: true,
@@ -58,11 +71,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             EnvelopeMaxX: not null,
             EnvelopeMaxY: not null,
             SpatialRelationship: SpatialRelationship.Intersects or SpatialRelationship.EnvelopeIntersects
-        } &&
-        // SET LOCAL would outlive the batch in an outer transaction. Exclude
-        // ambient scopes here and borrowed explicit transactions after opening
-        // the connection lease at each read site.
-        Transaction.Current == null;
+        };
 
     private bool HasDefaultPlannerOrder(FeatureQuery query)
     {
@@ -93,18 +102,49 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         "THEN pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true) END",
         "SELECT ALL /* honua:custom-ordered-viewport */");
 
+    private static readonly ScopedPlannerStatement SerialOrderedViewportCountPlan = new(
+        CustomOrderedViewportPlan.Settings +
+        ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)" +
+        ", pg_catalog.set_config('jit', 'off', true)",
+        "SELECT ALL /* honua:serial-ordered-viewport-count */");
+
+    private static readonly ScopedPlannerStatement SerialOrderedViewportPagePlan = new(
+        SerialOrderedViewportCountPlan.Settings, "SELECT ALL /* honua:serial-ordered-viewport-page */");
+
     // Keep forced-custom samples out of the prepared cost history shared by other page sizes.
     private static readonly ScopedPlannerStatement CustomPointViewportPlan = new(
         SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)",
         "SELECT ALL /* honua:custom-point-viewport */");
 
+    private const string ReusablePointSettings =
+        "CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' " +
+        "THEN pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true) END";
+
     private static readonly ScopedPlannerStatement ReusablePointPagePlan = new(
-        SerialSpatialPlanSettings + ", CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' " +
-        "THEN pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true) END",
-        "SELECT ALL /* honua:tiny-point-page */");
+        SerialSpatialPlanSettings + ", " + ReusablePointSettings, "SELECT ALL /* honua:tiny-point-page */");
+
+    private static readonly ScopedPlannerStatement ReusablePointMapPlan = new(
+        "SELECT " + ReusablePointSettings, "SELECT ALL /* honua:tiny-point-map */");
 
     private static readonly ScopedPlannerStatement ProjectedPointPlan = new(
         DisableJitSettings, "SELECT ALL /* honua:projected-point-viewport */");
+
+    // World tiles and street-level tiles reuse the same SQL with very different selectivity.
+    private static readonly ScopedPlannerStatement ProjectedGridPointPlan = new(
+        CustomOrderedViewportPlan.Settings + ", pg_catalog.set_config('jit', 'off', true)",
+        "SELECT ALL /* honua:projected-grid-points */");
+
+    // Before PostgreSQL 18, prefetching a single page ahead repeats a buffer lookup for each cached heap
+    // page of a bitmap scan. From 18 on, scans use read streams and 0 would force synchronous reads.
+    // A tablespace's own effective_io_concurrency takes precedence over this setting.
+    private const string SkipSinglePagePrefetchSettings =
+        "CASE WHEN pg_catalog.current_setting('server_version_num')::int < 180000 " +
+        "AND pg_catalog.current_setting('effective_io_concurrency') = '1' " +
+        "THEN pg_catalog.set_config('effective_io_concurrency', '0', true) END";
+
+    private static readonly ScopedPlannerStatement FilteredPointMapPlan = new(
+        CustomOrderedViewportPlan.Settings + ", " + SkipSinglePagePrefetchSettings,
+        "SELECT ALL /* honua:filtered-point-map */");
 
     private ScopedPlannerStatement? ResolveFeatureReadPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
     {
@@ -112,52 +152,99 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var maxLimit = options.PlanMode == FeatureReadPlanMode.Default
             ? MaxBoundedSpatialPlanLimit + 1
             : MaxBoundedSpatialPlanLimit;
-        if (options.PagingMode == FeatureReadPagingMode.Exact &&
-            options.Projection == FeatureSelectProjection.Default && ShouldReplanOrderedViewport(query, maxLimit))
+        // Some next-page probes keep an explicit match-all predicate. Normalize
+        // only for plan selection. The secured query and its SQL stay intact.
+        var viewport = options.PagingMode == FeatureReadPagingMode.ProbeNextPage &&
+            query.Where is { } where && LegacyWhereClauseParser.IsTrueLiteral(where.Trim())
+            ? query with { Where = null }
+            : query;
+        if (options.PagingMode is FeatureReadPagingMode.Exact or FeatureReadPagingMode.ProbeNextPage &&
+            options.Projection == FeatureSelectProjection.Default && ShouldReplanOrderedViewport(viewport, maxLimit))
         {
-            return CustomOrderedViewportPlan;
+            return _preferSerialBoundedSpatialReads is not false && IsAdmissionSaturated()
+                ? SerialOrderedViewportPagePlan
+                : CustomOrderedViewportPlan;
+        }
+
+        if (options.PlanMode == FeatureReadPlanMode.AllowSerial && sql.ProjectsMatchedTotal)
+        {
+            return FirstPageTotalPlan;
         }
 
         if (options.PlanMode == FeatureReadPlanMode.AllowSerial && ShouldUseSerialSpatialPlan(query))
         {
-            if (options.PagingMode == FeatureReadPagingMode.ProbeNextPage &&
-                options.Projection == FeatureSelectProjection.Default)
-            {
-                if (ShouldReplanPointPage(query))
-                {
-                    return CustomPointViewportPlan;
-                }
+            return ResolveSerialSpatialPlan(query, options);
+        }
 
-                if (CanReuseTinyPointPagePlan(query))
-                {
-                    return ReusablePointPagePlan;
-                }
+        return ResolveRasterPlan(query, options);
+    }
+
+    private ScopedPlannerStatement? ResolveRasterPlan(FeatureQuery query, FeatureReadOpenOptions options)
+    {
+        var projection = options.Projection;
+        if (projection == FeatureSelectProjection.RasterPoints && query.StatementBudget is null &&
+            (query.OutputSrid ?? _advertisedSrid) == _storageSrid &&
+            CanUseScopedPointViewportPlan(query) && CanStreamRasterPoints(query) && CanReadNativeRasterPoints(query))
+        {
+            // A generic bbox estimate can hide useful intersections of a GiST and an attribute index.
+            if (query.SqlFilter is { Parameters.Count: > 0 })
+            {
+                return FilteredPointMapPlan;
             }
 
-            return sql.CountsMatchedKeys ? FirstPageTotalPlan : SerialSpatialPlan;
+            return CanReuseTinyPointPlan(query, options.Window) ? ReusablePointMapPlan : null;
         }
 
         // PostgreSQL prices every Mercator clamp branch, even though point layers only use the cheapest one.
-        return (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints) &&
-               query.StatementBudget is null &&
-               GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
-               SpatialReferenceExtensions.IsWebMercatorSrid(query.OutputSrid ?? _advertisedSrid) &&
-               CanUseScopedPointViewportPlan(query)
-            ? ProjectedPointPlan
-            : null;
+        if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints &&
+            query.StatementBudget is null &&
+            GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
+            SpatialReferenceExtensions.IsWebMercatorSrid(query.OutputSrid ?? _advertisedSrid) &&
+            CanUseScopedPointViewportPlan(query))
+        {
+            return projection == FeatureSelectProjection.RasterPoints &&
+                   CanStreamRasterPoints(query) && CanReadMercatorGridPoints(query)
+                ? ProjectedGridPointPlan
+                : ProjectedPointPlan;
+        }
+
+        return null;
+    }
+
+    private ScopedPlannerStatement ResolveSerialSpatialPlan(FeatureQuery query, FeatureReadOpenOptions options)
+    {
+        if (options.PagingMode is FeatureReadPagingMode.ProbeNextPage or FeatureReadPagingMode.Exact &&
+            options.Projection == FeatureSelectProjection.Default)
+        {
+            if (ShouldReplanPointPage(query) &&
+                (options.PagingMode == FeatureReadPagingMode.ProbeNextPage || CanReuseTinyPointPlan(query)))
+            {
+                return CustomPointViewportPlan;
+            }
+
+            if (CanReuseTinyPointPlan(query))
+            {
+                return ReusablePointPagePlan;
+            }
+        }
+
+        return SerialSpatialPlan;
     }
 
     // In tiny windows, planning can cost more than the indexed read. Wider windows can
     // switch to a primary-key scan, so keep them out of the reusable statement.
-    private bool CanReuseTinyPointPagePlan(FeatureQuery query) =>
+    // For maps, measure the actual search including the symbol margin. A wrapped
+    // margin adds a second strip with a different index predicate.
+    private bool CanReuseTinyPointPlan(FeatureQuery query, RasterPointWindow? window = null) =>
         _layerDiscriminatorColumn is null &&
         query.Offset.GetValueOrDefault() == 0 &&
         query.StatementBudget is null && !query.IncludeReadStateToken && HasOnlySpatialPredicate(query) &&
-        query.SpatialFilter is { ReturnDistance: false } filter && CanUseExactPointEnvelope(query, filter, axisDivisor: 1024);
+        query.SpatialFilter is { ReturnDistance: false } filter && window?.AcrossDateline is null &&
+        CanUseExactPointEnvelope(query, window?.Search ?? filter, axisDivisor: 1024);
 
     private static bool HasOnlySpatialPredicate(FeatureQuery query) =>
         string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null &&
-        query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.TopFilter is null;
+        query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.AfterFeatureId is null && query.TopFilter is null;
 
     // For a first 100-point viewport page the best access path depends on the actual
     // bounds. PostgreSQL can otherwise reuse a generic prepared plan for very

@@ -131,6 +131,9 @@ internal sealed class IdentityLayerClient(HttpClient client, IdentityLayer layer
     public Task UpdateFeaturesAsync(string features)
         => EditAsync("updateFeatures", ("features", features), "updateResults");
 
+    public Task UpdateThroughApplyEditsAsync(string features)
+        => EditAsync("applyEdits", ("updates", features), "updateResults");
+
     public Task DeleteFeaturesAsync(long id)
         => EditAsync("deleteFeatures", ("objectIds", id.ToString(CultureInfo.InvariantCulture)), "deleteResults");
 

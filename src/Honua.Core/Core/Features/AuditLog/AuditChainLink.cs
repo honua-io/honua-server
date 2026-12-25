@@ -5,11 +5,31 @@ using Honua.Core.Features.AuditLog.Abstractions;
 
 namespace Honua.Core.Features.AuditLog;
 
-internal readonly record struct AuditChainKeySet(ReadOnlyMemory<byte> Current, ReadOnlyMemory<byte> Previous)
+// Retired keys are ordered from the most recently retired to the oldest.
+internal readonly record struct AuditChainKeySet(
+    ReadOnlyMemory<byte> Current, params IReadOnlyList<ReadOnlyMemory<byte>> Retired)
 {
     public bool HasCurrent => AuditChainKeyMaterial.IsConfigured(Current);
 
-    public bool HasPrevious => AuditChainKeyMaterial.IsConfigured(Previous);
+    public int Count => Retired.Count + 1;
+
+    public int? FindSigningKeyAge(AuditChainAnchor anchor)
+    {
+        if (anchor.Verifies(Current.Span))
+        {
+            return 0;
+        }
+
+        for (var index = 0; index < Retired.Count; index++)
+        {
+            if (anchor.Verifies(Retired[index].Span))
+            {
+                return index + 1;
+            }
+        }
+
+        return null;
+    }
 }
 
 internal readonly struct AuditChainLink

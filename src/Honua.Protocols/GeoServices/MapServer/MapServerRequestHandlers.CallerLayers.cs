@@ -28,20 +28,12 @@ internal static partial class MapServerEndpoints
     // A layer refused to the caller is left out of listings; requesting it directly still answers 403.
     private static async Task<MapServerMetadataLayerDescriptor[]> WithoutRefusedLayersAsync(
         HttpContext context,
-        IEnumerable<MapServerMetadataLayerDescriptor> layers,
+        IReadOnlyList<MapServerMetadataLayerDescriptor> layers,
         CancellationToken cancellationToken)
     {
-        var listed = new List<MapServerMetadataLayerDescriptor>();
-        foreach (var layer in layers)
-        {
-            if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, layer.Resource, cancellationToken)
-                    .ConfigureAwait(false) is not null)
-            {
-                listed.Add(layer);
-            }
-        }
-
-        return [.. listed];
+        var readable = await CallerVisibleSchema.ReadableResourceIdsAsync(
+            context, layers.Select(static layer => layer.Resource), cancellationToken).ConfigureAwait(false);
+        return [.. layers.Where(layer => readable.Contains(layer.Resource.Metadata.Id))];
     }
 
     // A relationship names its related layer by the ID MapServer serves that layer at, not the one FeatureServer would pick.

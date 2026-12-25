@@ -97,7 +97,7 @@ public sealed partial class McpRequestCancellationTests
         await using var request = Assert.IsType<McpSessionManager.McpRequestLease>(lease);
         Assert.Equal(McpRequestState.Active, state);
         Assert.True(request.Token.IsCancellationRequested);
-        Assert.False(await request.CompleteAsync());
+        Assert.True(await request.CompleteAsync());
         Assert.Equal(0, manager.ActiveRequestCount);
         Assert.True(store.Contains(session));
     }

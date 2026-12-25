@@ -16,13 +16,21 @@ internal static partial class FeatureServerEndpoints
         long LastSyncGeneration,
         long CurrentGen);
 
-    private sealed record SyncLayersParseResult(Dictionary<int, long>? LayerServerGens, string? Error)
+    private sealed record SyncLayersParseResult(
+        Dictionary<int, long>? LayerServerGens,
+        Dictionary<int, string>? LayerDirections,
+        string? Error)
     {
-        public static SyncLayersParseResult Empty { get; } = new(null, null);
-        public static SyncLayersParseResult Failure(string error) => new(null, error);
+        public static SyncLayersParseResult Empty { get; } = new(null, null, null);
+        public static SyncLayersParseResult Failure(string error) => new(null, null, error);
     }
 
-    private readonly record struct SyncLayerEntry(int LayerId, long? ServerGen, string? Error);
+    private readonly record struct SyncLayerEntry(int LayerId, long? ServerGen, string? Direction)
+    {
+        public string? Error { get; init; }
+
+        public static SyncLayerEntry Failure(string error) => new() { Error = error };
+    }
 
     private readonly record struct SyncDownloadContext(HttpContext HttpContext, IChangeTracker ChangeTracker);
 
@@ -30,6 +38,7 @@ internal static partial class FeatureServerEndpoints
     {
         public required ReplicaState Replica { get; init; }
         public required ReplicaLayerV2[] ReplicaLayers { get; init; }
+        public required IReadOnlySet<int> DownloadLayerIds { get; init; }
         public Dictionary<int, long>? SyncLayerGens { get; init; }
         public required SyncDownloadBounds Bounds { get; init; }
     }
@@ -39,10 +48,14 @@ internal static partial class FeatureServerEndpoints
         public required LayerChanges[] Edits { get; init; }
         public required ReplicaInfoLayerServerGeneration[] LayerServerGens { get; init; }
         public required long ThroughGeneration { get; init; }
-        public required DeliveryWindowState WindowState { get; init; }
-        public required CompactionDownloadMode Mode { get; init; }
-        public long? NextResyncTarget { get; init; }
+        public required bool ExceededTransferLimit { get; init; }
+        public required bool StartsFullResync { get; init; }
+        public required ResyncProgress NextResync { get; init; }
         public IResult? Error { get; init; }
+
+        // A full resync starts over, so the stored watermark follows what the client holds even when that is lower.
+        public long WatermarkAfter(long storedGeneration)
+            => StartsFullResync ? ThroughGeneration : ClampDownloadWatermark(storedGeneration, ThroughGeneration);
     }
 
     private static SyncLayersParseResult ParseSyncLayers(
@@ -79,6 +92,7 @@ internal static partial class FeatureServerEndpoints
         IReadOnlyCollection<int> layerIds)
     {
         var parsed = new Dictionary<int, long>();
+        var directions = new Dictionary<int, string>();
         var seenIds = new HashSet<int>();
         foreach (var element in entries.EnumerateArray())
         {
@@ -97,9 +111,14 @@ internal static partial class FeatureServerEndpoints
             {
                 parsed[entry.LayerId] = generation;
             }
+
+            if (entry.Direction is { } direction)
+            {
+                directions[entry.LayerId] = direction;
+            }
         }
 
-        return new SyncLayersParseResult(parsed.Count > 0 ? parsed : null, null);
+        return new SyncLayersParseResult(parsed.Count > 0 ? parsed : null, directions.Count > 0 ? directions : null, null);
     }
 
     private static SyncLayerEntry ReadSingleSyncLayerEntry(
@@ -111,63 +130,41 @@ internal static partial class FeatureServerEndpoints
             idElement.ValueKind != JsonValueKind.Number ||
             !idElement.TryGetInt32(out var layerId))
         {
-            return new SyncLayerEntry(0, null, "syncLayers must be a JSON array of layer sync objects with an integer id.");
+            return SyncLayerEntry.Failure("syncLayers must be a JSON array of layer sync objects with an integer id.");
         }
 
         if (!layerIds.Contains(layerId))
         {
-            return new SyncLayerEntry(0, null, $"syncLayers references layer {layerId}, which is not part of this replica.");
+            return SyncLayerEntry.Failure($"syncLayers references layer {layerId}, which is not part of this replica.");
         }
 
-        if (ValidateSyncLayerDirection(entry) is { } directionError)
+        var (direction, directionError) = ReadSyncLayerDirection(entry);
+        if (directionError is not null)
         {
-            return new SyncLayerEntry(0, null, directionError);
+            return SyncLayerEntry.Failure(directionError);
         }
 
         if (!TryGetPropertyIgnoreCase(entry, "serverGen", out var genElement))
         {
-            return new SyncLayerEntry(layerId, null, null);
+            return new SyncLayerEntry(layerId, null, direction);
         }
 
         return genElement.ValueKind != JsonValueKind.Number ||
                !genElement.TryGetInt64(out var generation) ||
                generation < 0
-            ? new SyncLayerEntry(0, null, "syncLayers serverGen values must be non-negative integers.")
-            : new SyncLayerEntry(layerId, generation, null);
+            ? SyncLayerEntry.Failure("syncLayers serverGen values must be non-negative integers.")
+            : new SyncLayerEntry(layerId, generation, direction);
     }
 
-    private static string? ValidateSyncLayerDirection(JsonElement entry)
-    {
-        if (!TryGetPropertyIgnoreCase(entry, "syncDirection", out var directionElement))
-        {
-            return null;
-        }
-
-        const string invalid = "syncLayers syncDirection must be 'download', 'upload', 'bidirectional', or 'none'.";
-        if (directionElement.ValueKind != JsonValueKind.String)
-        {
-            return invalid;
-        }
-
-        var normalized = directionElement.GetString()?.Trim();
-        return normalized is not null &&
-               (string.Equals(normalized, "download", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(normalized, "upload", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(normalized, "bidirectional", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(normalized, "none", StringComparison.OrdinalIgnoreCase))
-            ? null
-            : invalid;
-    }
-
-    private static Dictionary<int, long> ResolveSyncDownloadSinceByLayer(
-        IReadOnlyCollection<int> layerIds,
+    private static Dictionary<int, long> ResolveHeldGenerations(
+        int[] layerIds,
         Dictionary<int, long>? syncLayerGens,
         SyncDownloadBounds bounds)
     {
         var fallback = bounds.AcknowledgedServerGen is { } acknowledged
             ? Math.Min(acknowledged, bounds.CurrentGen)
             : bounds.LastSyncGeneration;
-        var sinceByLayer = new Dictionary<int, long>(layerIds.Count);
+        var sinceByLayer = new Dictionary<int, long>(layerIds.Length);
         foreach (var layerId in layerIds)
         {
             sinceByLayer[layerId] = syncLayerGens is not null && syncLayerGens.TryGetValue(layerId, out var layerGen)
@@ -183,64 +180,79 @@ internal static partial class FeatureServerEndpoints
         SyncDownloadRequest request,
         CancellationToken cancellationToken)
     {
-        var sinceByLayer = ResolveSyncDownloadSinceByLayer(
+        var heldByLayer = ResolveHeldGenerations(
             [.. request.ReplicaLayers.Select(static layer => layer.PublicLayerId)],
             request.SyncLayerGens,
             request.Bounds);
+        ReplicaLayerV2[] downloadLayers =
+            [.. request.ReplicaLayers.Where(layer => request.DownloadLayerIds.Contains(layer.PublicLayerId))];
+        var sinceByLayer = heldByLayer
+            .Where(entry => request.DownloadLayerIds.Contains(entry.Key))
+            .ToDictionary();
         var plan = await ResolveCompactedDownloadPlanAsync(
             context.ChangeTracker,
-            new CompactionWindowRequest(request.Replica.ResyncTargetGeneration, sinceByLayer, request.Bounds.CurrentGen),
+            new CompactionWindowRequest
+            {
+                Resync = ResyncOf(request.Replica),
+                HeldGenerations = heldByLayer.Values,
+                SinceByLayer = sinceByLayer,
+                CurrentGeneration = request.Bounds.CurrentGen,
+            },
             cancellationToken);
         var (extract, error) = await DeliverExtractWindowAsync(
             context.HttpContext,
-            plan.IncludesOwnEdits ? null : request.Replica.ReplicaId,
-            request.ReplicaLayers,
+            new ReplicaExtractBounds(request.Replica.ReplicaId, request.Bounds.CurrentGen, plan.Resync.Target),
+            downloadLayers,
             sinceByLayer,
-            request.Bounds.CurrentGen,
             DeserializeReplicaScope(request.Replica.ScopeDefinition),
             ReplicaChangeSelection.All,
             returnIdsOnly: false,
             cancellationToken);
         return error is not null
-            ? FailedSyncDownload(request.Replica.ResyncTargetGeneration, error)
-            : BuildSyncDownloadOutcome(extract!, plan, request.Bounds.CurrentGen);
+            ? FailedSyncDownload(ResyncOf(request.Replica), error)
+            : BuildSyncDownloadOutcome(extract!, plan, heldByLayer);
     }
 
-    private static SyncDownloadOutcome FailedSyncDownload(long? resyncTarget, IResult error) => new()
+    private static SyncDownloadOutcome FailedSyncDownload(ResyncProgress resync, IResult error) => new()
     {
         Edits = [],
         LayerServerGens = [],
         ThroughGeneration = 0,
-        WindowState = DeliveryWindowState.Complete,
-        Mode = CompactionDownloadMode.Incremental,
-        NextResyncTarget = resyncTarget,
+        ExceededTransferLimit = false,
+        StartsFullResync = false,
+        NextResync = resync,
         Error = error
     };
 
+    // A layer that was not downloaded keeps the generation the client holds, so the replica cursor cannot pass changes
+    // that were never delivered. The start of a full resync makes the client discard every layer, so it holds nothing.
     private static SyncDownloadOutcome BuildSyncDownloadOutcome(
         ReplicaExtractResult extract,
         CompactionDownloadPlan plan,
-        long currentGeneration)
+        Dictionary<int, long> heldByLayer)
     {
-        var through = extract.ThroughByLayer.Values.DefaultIfEmpty(currentGeneration).Min();
-        var windowState = extract.ExceededTransferLimit ? DeliveryWindowState.MoreRemaining : DeliveryWindowState.Complete;
-        var layerGens = extract.ThroughByLayer
+        var reachedByLayer = heldByLayer.ToDictionary(
+            static entry => entry.Key,
+            entry => extract.ThroughByLayer.GetValueOrDefault(entry.Key, plan.StartsFullResync ? 0 : entry.Value));
+        return new SyncDownloadOutcome
+        {
+            Edits = [.. extract.Layers.Select(static layer => layer.Changes)],
+            LayerServerGens = ToLayerServerGenerations(reachedByLayer),
+            ThroughGeneration = reachedByLayer.Values.Min(),
+            ExceededTransferLimit = extract.ExceededTransferLimit,
+            StartsFullResync = plan.StartsFullResync,
+            NextResync = plan.Resync.AfterDelivering(extract.ThroughByLayer.Values)
+        };
+    }
+
+    private static ReplicaInfoLayerServerGeneration[] ToLayerServerGenerations(
+        IReadOnlyDictionary<int, long> generationByLayer)
+        => [.. generationByLayer
             .OrderBy(static entry => entry.Key)
             .Select(static entry => new ReplicaInfoLayerServerGeneration
             {
                 Id = entry.Key,
                 ServerGen = entry.Value,
                 ServerSibGen = entry.Value
-            })
-            .ToArray();
-        return new SyncDownloadOutcome
-        {
-            Edits = [.. extract.Layers.Select(static layer => layer.Changes)],
-            LayerServerGens = layerGens,
-            ThroughGeneration = through,
-            WindowState = windowState,
-            Mode = plan.Mode,
-            NextResyncTarget = NextResyncTarget(plan.ActiveResyncTarget, through, windowState)
-        };
-    }
+            })];
 }

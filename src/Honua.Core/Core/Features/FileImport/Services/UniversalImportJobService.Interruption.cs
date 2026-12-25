@@ -6,6 +6,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.MultiTenancy;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Core.Features.FileImport.Services;
@@ -109,6 +110,7 @@ internal sealed partial class UniversalImportJobService
     // keeps its job, and a replace that committed just before its server stopped is reported as committed.
     private async Task<bool> FailAbandonedJobAsync(ImportProgress job, CancellationToken cancellationToken)
     {
+        using var jobTenant = BackgroundJobTenant.Begin(job.TenantId);
         using var scope = _scopeFactory.CreateScope();
         var cleanup = scope.ServiceProvider.GetService<IInterruptedImportCleanup>();
         await using var target = cleanup is null ? null : await cleanup.TryHoldTargetAsync(job, cancellationToken).ConfigureAwait(false);

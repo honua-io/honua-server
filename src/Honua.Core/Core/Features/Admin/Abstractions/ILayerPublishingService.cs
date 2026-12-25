@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Import.Domain;
 
 namespace Honua.Core.Features.Admin.Abstractions;
 
@@ -53,6 +54,22 @@ public interface ILayerPublishingService
         CancellationToken cancellationToken = default)
         => Task.FromResult(0L);
 
+    // Throws LayerPublishingException when the table an import is about to write could not be published through
+    // this connection and request, so the caller refuses the import before any row is replaced.
+    Task RequireImportCanBePublishedAsync(
+        string connectionString,
+        LayerPublishRequest request,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    // Runs inside an import's own transaction, over the rows it is about to commit. Throws LayerPublishingException when
+    // those rows could not be published, so the import rolls back. A table that already has a layer is refreshed instead.
+    Task RequireImportedTableCanBePublishedAsync(
+        ImportCommitScope scope,
+        LayerPublishRequest request,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
     // The layer already published from this source table, or null. Lets a queued publish refuse
     // a duplicate at admission, as the synchronous path does.
     Task<int?> FindPublishedSourceLayerAsync(
@@ -67,6 +84,14 @@ public interface ILayerPublishingService
         int layerId,
         CancellationToken cancellationToken = default)
         => Task.FromResult<string?>(null);
+
+    // How the service publishes a cataloged layer, and the layer's access policy. Enabled describes the layer itself
+    // when the service does not publish it. Null when the layer does not exist.
+    Task<PublishedLayerAccess?> FindLayerAccessAsync(
+        string connectionString,
+        PublishedLayerReference layer,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<PublishedLayerAccess?>(null);
 
     Task<PublishedLayerSummary?> LinkExistingLayerToServiceAsync(
         string connectionString,

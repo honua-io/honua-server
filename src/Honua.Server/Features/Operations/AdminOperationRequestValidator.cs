@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.WorkflowPackages.Domain;
 
 namespace Honua.Server.Features.Operations;
 
@@ -24,7 +26,50 @@ internal static class AdminOperationRequestValidator
             };
             if (!present) missing.Add($"Required parameter '{parameter.Name}' is missing.");
         }
-        return new OperationValidation { IsValid = missing.Count == 0, Status = missing.Count == 0 ? "valid" : "invalid", Messages = missing.ToArray() };
+        string[] messages = [.. missing, .. descriptor.InputSchema.Select(parameter => TypeError(parameter, request)).OfType<string>()];
+        return new OperationValidation { IsValid = messages.Length == 0, Status = messages.Length == 0 ? "valid" : "invalid", Messages = messages };
+    }
+
+    private static string? TypeError(OperationParameterDescriptor parameter, OperationRequest request)
+    {
+        if (request.Parameters.GetValueOrDefault(parameter.Name) is not { } value)
+        {
+            return null;
+        }
+
+        var expected = parameter.Schema.Type switch
+        {
+            WorkflowSchemaValueType.WholeNumber => "a whole number",
+            WorkflowSchemaValueType.DecimalNumber => "a number",
+            WorkflowSchemaValueType.Flag => "true or false",
+            WorkflowSchemaValueType.List => "a JSON array",
+            WorkflowSchemaValueType.Structured => "a JSON object",
+            _ => null,
+        };
+        return expected is null || IsOfType(value, parameter.Schema.Type)
+            ? null
+            : $"Parameter '{parameter.Name}' must be {expected}.";
+    }
+
+    private static bool IsOfType(string value, WorkflowSchemaValueType type)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(value);
+            var element = document.RootElement;
+            return element.ValueKind == JsonValueKind.Null || type switch
+            {
+                WorkflowSchemaValueType.WholeNumber => element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out _),
+                WorkflowSchemaValueType.DecimalNumber => element.ValueKind == JsonValueKind.Number,
+                WorkflowSchemaValueType.Flag => element.ValueKind is JsonValueKind.True or JsonValueKind.False,
+                WorkflowSchemaValueType.List => element.ValueKind == JsonValueKind.Array,
+                _ => element.ValueKind == JsonValueKind.Object,
+            };
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     internal static string? RouteValue(OperationRequest request, string name) => name switch

@@ -2,11 +2,15 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Scene.Bim;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.PointCloud;
+using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Scene;
 using Honua.Scene;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,7 +53,11 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         ArgumentNullException.ThrowIfNull(submission);
         ArgumentNullException.ThrowIfNull(work);
 
-        var entry = new SceneJobEntry(lease.JobId.ToString("N"), submission, DateTimeOffset.UtcNow);
+        var entry = new SceneJobEntry(lease.JobId.ToString("N"), submission, DateTimeOffset.UtcNow)
+        {
+            SourceReference = lease.SourceReference,
+            Schema = SchemaContext.AmbientCurrentSchema,
+        };
 
         _jobs[entry.JobId] = entry;
         TrimOldTerminalJobs();
@@ -57,8 +65,24 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         SceneJobCoordinatorLog.JobQueued(_logger, entry.JobId, entry.SourceKind, submission.RequestedSceneId ?? "<auto>");
 
         var snapshot = entry.ToSnapshot();
-        _ = Task.Run(() => ExecuteJobAsync(entry, work, lease), CancellationToken.None);
+        RunOutsideTheRequest(() => ExecuteJobAsync(entry, work, lease));
         return snapshot;
+    }
+
+    // The job outlives the request, so it must not see the request's ambient state, such as its HttpContext. It keeps the trace, and the schema recorded in its entry.
+    private static void RunOutsideTheRequest(Func<Task> job)
+    {
+        var submitter = Activity.Current;
+        using (ExecutionContext.SuppressFlow())
+        {
+            _ = Task.Run(
+                () =>
+                {
+                    Activity.Current = submitter;
+                    return job();
+                },
+                CancellationToken.None);
+        }
     }
 
     public SceneJobSnapshot? GetJob(string jobId)
@@ -162,6 +186,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
     {
         var token = _lifetime.ApplicationStopping;
         var acquired = false;
+        var isRefusedByLimit = false;
         try
         {
             await lease.WaitForSlotAsync(_concurrencyGate, lease.QueueRenewalInterval, token).ConfigureAwait(false);
@@ -170,25 +195,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             entry.MarkRunning();
             SceneJobCoordinatorLog.JobStarted(_logger, entry.JobId, entry.SourceKind);
 
-            await using var scope = _scopeFactory.CreateAsyncScope();
-            scope.ServiceProvider.GetRequiredService<SceneJobBudget>().Attach(lease);
-            var result = await work(scope.ServiceProvider, token).ConfigureAwait(false);
-            result = result with { ByteSize = result.ByteSize ?? lease.OutputBytes };
-
-            var invalidator = scope.ServiceProvider.GetService<OutputCacheInvalidationService>();
-            if (invalidator is not null)
-            {
-                try
-                {
-                    await invalidator.InvalidateSceneAsync(result.SceneId, token).ConfigureAwait(false);
-                }
-                // Best-effort cache invalidation must not mark a completed publish job as failed.
-                catch (Exception cacheEx) when (cacheEx is not OutOfMemoryException)
-                {
-                    SceneJobCoordinatorLog.CacheInvalidationFailed(_logger, result.SceneId, cacheEx);
-                }
-            }
-
+            var result = await RunWorkAsync(entry, work, lease).ConfigureAwait(false);
             entry.MarkSucceeded(result);
             SceneJobCoordinatorLog.JobCompleted(_logger, entry.JobId, entry.SourceKind, result.SceneId);
         }
@@ -199,8 +206,15 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         }
         catch (SceneLimitExceededException lex)
         {
+            isRefusedByLimit = true;
             entry.MarkLimitExceeded(lex.Diagnostic);
             SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, lex.Diagnostic.Code, lex.Message);
+        }
+        catch (StagedUploadException upload)
+        {
+            var code = StagedUploadProblems.Describe(upload.Failure).Code;
+            entry.MarkFailed(code, upload.Message);
+            SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, code, upload.Message);
         }
         catch (ValidationException vex)
         {
@@ -240,10 +254,44 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             }
             finally
             {
-                await lease.CloseAsync(token.IsCancellationRequested ? SceneJobOutcome.Cancelled : SceneJobOutcome.Failed)
-                    .ConfigureAwait(false);
+                var unfinishedOutcome = token.IsCancellationRequested ? SceneJobOutcome.Cancelled : SceneJobOutcome.Failed;
+                await lease.CloseAsync(isRefusedByLimit ? SceneJobOutcome.LimitExceeded : unfinishedOutcome).ConfigureAwait(false);
             }
         }
+    }
+
+    private async Task<SceneJobExecutionResult> RunWorkAsync(
+        SceneJobEntry entry,
+        Func<IServiceProvider, CancellationToken, Task<SceneJobExecutionResult>> work,
+        SceneJobLease lease)
+    {
+        var token = _lifetime.ApplicationStopping;
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        // Services read the schema when they are resolved.
+        if (scope.ServiceProvider.GetService<ISchemaContext>() is SchemaContext schema)
+        {
+            schema.CurrentSchema = entry.Schema;
+        }
+
+        scope.ServiceProvider.GetRequiredService<SceneJobBudget>().Attach(lease);
+        var result = await work(scope.ServiceProvider, token).ConfigureAwait(false);
+        result = result with { ByteSize = result.ByteSize ?? lease.OutputBytes };
+
+        var invalidator = scope.ServiceProvider.GetService<OutputCacheInvalidationService>();
+        if (invalidator is not null)
+        {
+            try
+            {
+                await invalidator.InvalidateSceneAsync(result.SceneId, token).ConfigureAwait(false);
+            }
+            // Best-effort cache invalidation must not mark a completed publish job as failed.
+            catch (Exception cacheEx) when (cacheEx is not OutOfMemoryException)
+            {
+                SceneJobCoordinatorLog.CacheInvalidationFailed(_logger, result.SceneId, cacheEx);
+            }
+        }
+
+        return result;
     }
 
     private void TrimOldTerminalJobs()
@@ -315,6 +363,8 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         public string SourceKind { get; }
         public string? DisplayName { get; }
         public string BaseUrl { get; }
+        public string? SourceReference { get; init; }
+        public string? Schema { get; init; }
         public DateTimeOffset CreatedAt { get; }
 
         public void MarkRunning()
@@ -388,6 +438,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
                     Status = _status,
                     SceneId = _sceneId,
                     DisplayName = DisplayName,
+                    SourceReference = SourceReference,
                     StatusUrl = $"/api/v1/admin/scenes/jobs/{JobId}",
                     TilesetUrl = tilesetUrl,
                     I3sUrl = i3sUrl,
@@ -467,6 +518,8 @@ internal sealed record SceneJobSnapshot
     public required string? SceneId { get; init; }
 
     public required string? DisplayName { get; init; }
+
+    public required string? SourceReference { get; init; }
 
     public required string StatusUrl { get; init; }
 

@@ -212,16 +212,7 @@ internal sealed partial class ODataBatchHandler
             return false;
         }
 
-        resolvedRequest = new ODataBatchRequestItem
-        {
-            Id = request.Id,
-            Method = request.Method,
-            Url = resolvedUrl,
-            Headers = request.Headers,
-            Body = resolvedBody,
-            AtomicityGroup = request.AtomicityGroup,
-            DependsOn = request.DependsOn
-        };
+        resolvedRequest = request with { Url = resolvedUrl, Body = resolvedBody };
 
         return true;
     }

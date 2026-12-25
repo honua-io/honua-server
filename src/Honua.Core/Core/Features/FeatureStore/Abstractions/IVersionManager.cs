@@ -45,6 +45,9 @@ public interface IVersionManager
     Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default);
 
     [RequiresPublishedLayerScope]
+    Task<VersionPostResult> PostRowsAsync(VersionPostRowsRequest request, CancellationToken cancellationToken = default);
+
+    [RequiresPublishedLayerScope]
     Task<VersionDifferencesResult> GetDifferencesAsync(
         VersionDifferencesRequest request,
         CancellationToken cancellationToken = default);

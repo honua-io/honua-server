@@ -127,6 +127,7 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         var query = _exportQueries.Single();
         query.OutputFormat.Should().Be(RasterFormat.TIFF);
         query.ClipRegion.Should().NotBeNull();
+        query.ClipRegion!.Value.WholeCells.Should().BeTrue("the cells at the edge of a trim keep their values");
 
         // The requested bbox is the whole raster footprint, so the covered extent is
         // the footprint — but it is now DERIVED from the clip the handler passed down, and the
@@ -285,6 +286,7 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         var clip = _exportQueries.Single().ClipRegion;
         clip.Should().NotBeNull();
         clip!.Value.Srid.Should().Be(4326);
+        clip!.Value.WholeCells.Should().BeFalse("the bounding box of the two halves spans the globe");
         var geometry = new WKBReader().Read(clip!.Value.Geometry);
         geometry.GeometryType.Should().Be("MultiPolygon");
         geometry.NumGeometries.Should().Be(2);

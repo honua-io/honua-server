@@ -216,36 +216,6 @@ internal static class SkiaFeatureDrawing
             IsAntialias = true
         };
 
-    internal static void DrawPointBatch(
-        SKCanvas canvas,
-        SKPoint[] rented,
-        int count,
-        SKPaint paint)
-    {
-        if (count == rented.Length)
-        {
-            canvas.DrawPoints(SKPointMode.Points, rented, paint);
-            return;
-        }
-
-        var points = new SKPoint[count];
-        Array.Copy(rented, points, count);
-        canvas.DrawPoints(SKPointMode.Points, points, paint);
-    }
-
-    internal static void DrawCircleLoop(
-        SKCanvas canvas,
-        SKPoint[] rented,
-        int count,
-        float radius,
-        SKPaint paint)
-    {
-        for (var i = 0; i < count; i++)
-        {
-            canvas.DrawCircle(rented[i], radius, paint);
-        }
-    }
-
     internal static float[] NormalizeDashArray(float[] dashArray)
     {
         if (dashArray.Length % 2 == 0)

@@ -235,66 +235,62 @@ public static partial class FilterExpressionNormalizer
         }
     }
 
-    internal static IEnumerable<FilterExpression> EnumerateChildren(FilterExpression expression)
+    internal static FilterChildren EnumerateChildren(FilterExpression expression) => expression switch
     {
-        switch (expression)
+        BinaryExpression binary => new(binary.Left, binary.Right),
+        UnaryExpression unary => new(unary.Operand),
+        SpatialPredicate spatial => new(spatial.Left, spatial.Right),
+        SpatialDistancePredicate distance => new(distance.Left, distance.Right, distance.Distance),
+        TemporalPredicate temporal => new(temporal.Left, temporal.Right),
+        ArrayPredicate array => new(array.Left, array.Right),
+        FunctionCall function => new(function.Arguments),
+        ArrayLiteral literal => new(literal.Elements),
+        ValueList values => new(values.Values),
+        IntervalLiteral { Start: { } start, End: { } end } => new(start, end),
+        IntervalLiteral { Start: { } start } => new(start),
+        IntervalLiteral { End: { } end } => new(end),
+        _ => default
+    };
+
+    // Multiple independent guards walk each tree. Keep fixed operands inline and read lists
+    // one element at a time so the node budget still stops a wide expression immediately.
+    internal readonly struct FilterChildren
+    {
+        private readonly FilterExpression? _first;
+        private readonly FilterExpression? _second;
+        private readonly FilterExpression? _third;
+        private readonly IReadOnlyList<FilterExpression>? _list;
+        private readonly int _count;
+
+        internal FilterChildren(FilterExpression first)
+            => (_first, _count) = (first, 1);
+
+        internal FilterChildren(FilterExpression first, FilterExpression second)
+            => (_first, _second, _count) = (first, second, 2);
+
+        internal FilterChildren(FilterExpression first, FilterExpression second, FilterExpression third)
+            => (_first, _second, _third, _count) = (first, second, third, 3);
+
+        internal FilterChildren(IReadOnlyList<FilterExpression> list)
+            => (_list, _count) = (list, list.Count);
+
+        public Enumerator GetEnumerator() => new(this);
+
+        internal struct Enumerator(FilterChildren children)
         {
-            case BinaryExpression binary:
-                yield return binary.Left;
-                yield return binary.Right;
-                yield break;
-            case UnaryExpression unary:
-                yield return unary.Operand;
-                yield break;
-            case SpatialPredicate spatial:
-                yield return spatial.Left;
-                yield return spatial.Right;
-                yield break;
-            case SpatialDistancePredicate spatialDistance:
-                yield return spatialDistance.Left;
-                yield return spatialDistance.Right;
-                yield return spatialDistance.Distance;
-                yield break;
-            case TemporalPredicate temporal:
-                yield return temporal.Left;
-                yield return temporal.Right;
-                yield break;
-            case ArrayPredicate array:
-                yield return array.Left;
-                yield return array.Right;
-                yield break;
-            case FunctionCall function:
-                foreach (var argument in function.Arguments)
-                {
-                    yield return argument;
-                }
+            private int _position;
 
-                yield break;
-            case ArrayLiteral arrayLiteral:
-                foreach (var element in arrayLiteral.Elements)
-                {
-                    yield return element;
-                }
+            public bool MoveNext() => ++_position <= children._count;
 
-                yield break;
-            case ValueList valueList:
-                foreach (var value in valueList.Values)
+            public FilterExpression Current => children._list is { } list
+                ? list[_position - 1]
+                : _position switch
                 {
-                    yield return value;
-                }
-
-                yield break;
-            case IntervalLiteral interval when interval.Start is not null:
-                yield return interval.Start;
-                if (interval.End is not null)
-                {
-                    yield return interval.End;
-                }
-
-                yield break;
-            case IntervalLiteral interval when interval.End is not null:
-                yield return interval.End;
-                yield break;
+                    1 => children._first!,
+                    2 => children._second!,
+                    3 => children._third!,
+                    _ => throw new InvalidOperationException()
+                };
         }
     }
 

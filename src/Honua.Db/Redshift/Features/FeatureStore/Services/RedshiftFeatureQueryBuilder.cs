@@ -417,6 +417,12 @@ internal static partial class RedshiftFeatureQueryBuilder
 
     private static void AppendObjectIdsFilter(StringBuilder sb, RedshiftLayerMapping mapping, FeatureQuery query, List<object> parameters)
     {
+        if (query.AfterFeatureId is { } afterFeatureId)
+        {
+            sb.Append(" AND ").Append(mapping.QuotedPrimaryKeyColumn).Append(" > ").Append("@p" + parameters.Count.ToString(CultureInfo.InvariantCulture));
+            parameters.Add(afterFeatureId);
+        }
+
         if (!query.ObjectIds.HasValue || query.ObjectIds.Value.IsDefaultOrEmpty)
         {
             return;

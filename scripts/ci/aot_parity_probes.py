@@ -20,11 +20,10 @@ from feature_response_checks import (
     parse_json_object,
 )
 from map_image_check import check_map_image
+from parquet_feature_check import check_feature_query_parquet
 
 SCHEMA_VERSION = "honua.eval.aot-runtime-parity.v1"
-PARQUET_MAGIC = b"PAR1"
-PARQUET_TRAILER_BYTES = 8
-BINARY_VALIDATORS = frozenset({"feature_query_pbf", "parquet_magic", "png_image"})
+BINARY_VALIDATORS = frozenset({"feature_query_pbf", "feature_query_parquet", "png_image"})
 ERROR_ENVELOPE_KEYS = frozenset(
     {"error", "title", "detail", "code", "message", "status", "type"}
 )
@@ -58,6 +57,7 @@ class ParityConfig:
     boot_timeout: float = 120.0
     postgis_image: str = "postgis/postgis:16-3.4"
     api_key: str | None = None
+    mcp_api_key: str | None = None
     scorecard: Path | None = None
 
 
@@ -131,7 +131,7 @@ def _geoservices_and_ogc_api_probes(cfg: ParityConfig) -> list[ProbeSpec]:
         ProbeSpec("featureserver_json", "geoservices", "GET", f"{fs}&f=json", 200, "feature_query_json"),
         ProbeSpec("featureserver_pbf", "geoservices", "GET", f"{fs}&f=pbf", 200, "feature_query_pbf"),
         ProbeSpec("featureserver_geojson", "geoservices", "GET", f"{fs}&f=geojson", 200, "feature_collection"),
-        ProbeSpec("featureserver_parquet", "geoservices", "GET", f"{fs}&f=parquet", 200, "parquet_magic"),
+        ProbeSpec("featureserver_parquet", "geoservices", "GET", f"{fs}&f=parquet", 200, "feature_query_parquet"),
         ProbeSpec("mapserver_png_export", "geoservices", "GET", ms, 200, "png_image"),
         ProbeSpec("ogc_api_features", "ogc_api", "GET", "/ogc/features/collections", 200, "collection_list"),
         ProbeSpec("ogc_api_tiles", "ogc_api", "GET", "/ogc/tiles/tileMatrixSets", 200, "tile_matrix_set_list"),
@@ -149,6 +149,8 @@ def _ogc_classic_odata_mcp_probes(cfg: ParityConfig) -> list[ProbeSpec]:
     )
     mcp_body = b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
     mcp_hdr = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    if cfg.mcp_api_key:
+        mcp_hdr["X-API-Key"] = cfg.mcp_api_key
     return [
         ProbeSpec("wfs_20", "ogc_classic", "GET", "/wfs?service=WFS&version=2.0.0&request=GetCapabilities", 200, "capabilities_document"),
         ProbeSpec("wms_130", "ogc_classic", "GET", f"/rest/services/{ms}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities", 200, "capabilities_document"),
@@ -214,15 +216,6 @@ def _json_member_check(member: str, member_type: type) -> Callable[[str, bytes],
     return check
 
 
-def _check_parquet(_content_type: str, body: bytes) -> Verdict:
-    if len(body) < 12 or body[:4] != PARQUET_MAGIC or body[-4:] != PARQUET_MAGIC:
-        return False, f"invalid Parquet magic ({len(body)} bytes)"
-    footer_length = int.from_bytes(body[-PARQUET_TRAILER_BYTES:-len(PARQUET_MAGIC)], "little")
-    if not 0 < footer_length < len(body) - PARQUET_TRAILER_BYTES - len(PARQUET_MAGIC):
-        return False, f"Parquet file has no data before a {footer_length}-byte footer"
-    return True, f"ok ({len(body)} bytes)"
-
-
 def _check_capabilities(_content_type: str, body: bytes) -> Verdict:
     try:
         root_name = ElementTree.fromstring(body).tag.rpartition("}")[2]
@@ -250,9 +243,18 @@ def _check_mcp_tools(_content_type: str, body: bytes) -> Verdict:
     except json.JSONDecodeError as exc:
         return False, f"invalid MCP JSON-RPC response: {exc}"
     result = parsed.get("result") if isinstance(parsed, dict) else None
-    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+    tools = result.get("tools") if isinstance(result, dict) else None
+    if not isinstance(tools, list):
         return False, "MCP tools/list result missing tools list"
-    return True, f"ok ({len(result['tools'])} tools)"
+    if not tools:
+        return False, "MCP tools/list returned no tools; an anonymous caller is offered none"
+    if not all(_is_tool_descriptor(tool) for tool in tools):
+        return False, "an MCP tool lacks its name or input schema"
+    return True, f"ok ({len(tools)} tools)"
+
+
+def _is_tool_descriptor(tool: object) -> bool:
+    return isinstance(tool, dict) and bool(tool.get("name")) and isinstance(tool.get("inputSchema"), dict)
 
 
 def _check_error_envelope(_content_type: str, body: bytes) -> Verdict:
@@ -290,7 +292,7 @@ VALIDATORS: dict[str, Callable[[str, bytes], Verdict]] = {
     "feature_query_pbf": check_feature_query_pbf,
     "feature_collection": check_feature_collection,
     "single_feature_collection": check_single_feature_collection,
-    "parquet_magic": _check_parquet,
+    "feature_query_parquet": check_feature_query_parquet,
     "png_image": check_map_image,
     "capabilities_document": _check_capabilities,
     "mcp_tools": _check_mcp_tools,

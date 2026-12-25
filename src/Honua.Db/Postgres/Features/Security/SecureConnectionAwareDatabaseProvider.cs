@@ -17,7 +17,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Security;
 
-internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseConnectionProvider, IDisposable
+internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseConnectionProvider, ILookupConnectionProvider, IDisposable
 {
     private readonly IAdoNetDatabaseConnectionProvider _defaultProvider;
     private readonly ISecureConnectionResolver _secureResolver;
@@ -32,6 +32,7 @@ internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseCon
         return _defaultProvider.GetConnectionString();
     }
     private readonly QueryConcurrencyGate? _concurrencyGate;
+    private readonly GateQueuePlace? _queuePlace;
     private readonly string? _namedConnectionToUse;
     private readonly bool _allowFallbackToDefault;
     private int _acquiredSlots;
@@ -57,9 +58,9 @@ internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseCon
         LoggerMessage.Define<string>(LogLevel.Error, new EventId(8, nameof(_logSecureConnectionResolutionFailed)),
             "Failed to resolve secure connection '{ConnectionName}' and Database:SecureConnection:AllowFallback is disabled — failing closed");
 
-    private static readonly Action<ILogger, Exception?> _logSecureConnectionAcquisitionTimedOut =
-        LoggerMessage.Define(LogLevel.Warning, new EventId(7, nameof(_logSecureConnectionAcquisitionTimedOut)),
-            "Secure connection acquisition timed out — server is under heavy load");
+    private static readonly Action<ILogger, int, Exception?> _logQueryAdmissionTimedOut =
+        LoggerMessage.Define<int>(LogLevel.Warning, new EventId(7, nameof(_logQueryAdmissionTimedOut)),
+            "No database query slot became free within {TimeoutSeconds} s (Limits:Connections:MaxConcurrentQueries); the request was refused before a secure connection was opened");
 
     public SecureConnectionAwareDatabaseProvider(
         IAdoNetDatabaseConnectionProvider defaultProvider,
@@ -79,6 +80,7 @@ internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseCon
         _schemaContext = schemaContext;
         _activeDbConnectionTracker = activeDbConnectionTracker;
         _concurrencyGate = concurrencyGate;
+        _queuePlace = concurrencyGate is null ? null : new GateQueuePlace(concurrencyGate);
 
         // Check if a specific named connection should be used
         _namedConnectionToUse = _configuration["Database:SecureConnection:Name"];
@@ -103,6 +105,18 @@ internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseCon
 
     internal bool UsesDefaultProvider(IAdoNetDatabaseConnectionProvider provider)
         => string.IsNullOrWhiteSpace(_namedConnectionToUse) && ReferenceEquals(_defaultProvider, provider);
+
+    public async Task<DbConnection> OpenLookupConnectionAsync(CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(_namedConnectionToUse))
+        {
+            return await _defaultProvider.OpenLookupConnectionAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        _queuePlace?.Keep();
+        return connection;
+    }
 
     public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
     {
@@ -160,11 +174,11 @@ internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseCon
         var slotAcquiredAt = 0L;
         if (_concurrencyGate is not null)
         {
-            if (!await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false))
+            if (!await _queuePlace!.WaitAsync(cancellationToken).ConfigureAwait(false))
             {
-                _logSecureConnectionAcquisitionTimedOut(_logger, null);
+                _logQueryAdmissionTimedOut(_logger, _concurrencyGate.AcquisitionTimeoutSeconds, null);
                 throw new ServiceUnavailableException(
-                    "Connection acquisition timed out — server is under heavy load.",
+                    "Timed out waiting for a database query slot. All slots stayed busy.",
                     _concurrencyGate.AcquisitionTimeoutSeconds);
             }
 

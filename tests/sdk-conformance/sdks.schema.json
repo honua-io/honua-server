@@ -36,6 +36,10 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
     "caseCount": {
       "type": "integer",
       "minimum": 1
@@ -49,7 +53,8 @@
         "replica-sync",
         "geoparquet",
         "flatgeobuf",
-        "feature-stream"
+        "feature-stream",
+        "ogc-processes"
       ]
     },
     "sdk": {
@@ -109,9 +114,34 @@
             },
             "feature-stream": {
               "$ref": "#/$defs/readPaths"
+            },
+            "ogc-processes": {
+              "$ref": "#/$defs/readPaths"
             }
           },
           "additionalProperties": false
+        },
+        "notApplicable": {
+          "description": "Every transport that a scenario asks of the SDK and the SDK does not ship, with the reason.",
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "odata": {
+              "$ref": "#/$defs/reason"
+            },
+            "ogc-processes": {
+              "$ref": "#/$defs/reason"
+            }
+          },
+          "additionalProperties": false
+        },
+        "missingRunners": {
+          "description": "The scenarios of the suite version the SDK pins that its runner has no code for, with the reason. A scenario added since is not listed. This is information only: every one of them stays required.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/reason"
+          }
         },
         "pagesByOffset": {
           "description": "The transports whose replies hold a next link that the SDK ignores, because it asks for the next page by offset.",

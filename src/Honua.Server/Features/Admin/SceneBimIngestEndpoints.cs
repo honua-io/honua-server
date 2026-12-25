@@ -48,6 +48,7 @@ internal static partial class SceneBimIngestEndpoints
             .Produces<CityGmlIngestResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
             .EnforceSceneJobBudget()
+            .AcceptStagedUpload()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -75,20 +76,20 @@ internal static partial class SceneBimIngestEndpoints
         if (!context.Request.HasFormContentType)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                "Request must be multipart/form-data with a 'file' field carrying the CityGML document.");
+                "Request must be multipart/form-data with a 'file' or 'stagedReference' field naming the CityGML document.");
         }
 
-        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(
-            context, new SceneUploadLimit(SceneSourceKind.CityGml, ImportPayloadSize.MaxSceneCityGmlBytes), cancellationToken).ConfigureAwait(false);
+        var limit = new SceneUploadLimit(SceneSourceKind.CityGml, ImportPayloadSize.MaxSceneCityGmlBytes);
+        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(context, limit, cancellationToken).ConfigureAwait(false);
         if (form is null)
         {
             return formError!;
         }
-        var file = SceneIngestRequestHelpers.FindUpload(form);
-        if (file is null || file.Length == 0)
+
+        var (source, sourceError) = await SceneIngestSource.ResolveAsync(context, form, new SceneIngestInput(limit, "CityGML document")).ConfigureAwait(false);
+        if (source is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                "A non-empty 'file' field carrying the CityGML document is required.");
+            return sourceError!;
         }
 
         var cacheMaxAgeResult = SceneIngestFormHelpers.ParseOptionalInt(form, "cacheMaxAgeSeconds");
@@ -112,10 +113,12 @@ internal static partial class SceneBimIngestEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var document = await SceneIngestRequestHelpers.ReadUploadAsync(file, cancellationToken).ConfigureAwait(false);
+        var readContent = asyncRequested
+            ? await source.OpenForQueuedJobAsync(context).ConfigureAwait(false)
+            : await source.ReadDuringRequestAsync(context).ConfigureAwait(false);
 
         var request = new CityGmlSceneIngestRequest(
-            Document: document,
+            Document: [],
             SceneId: NullIfBlank(form["sceneId"]),
             DisplayName: NullIfBlank(form["displayName"]),
             Description: NullIfBlank(form["description"]),
@@ -133,7 +136,8 @@ internal static partial class SceneBimIngestEndpoints
                 work: async (services, ct) =>
                 {
                     var scopedExecutor = services.GetRequiredService<CityGmlScenePublishExecutor>();
-                    var asyncOutcome = await scopedExecutor.IngestAsync(request, ct).ConfigureAwait(false);
+                    var content = await readContent(services, ct).ConfigureAwait(false);
+                    var asyncOutcome = await scopedExecutor.IngestAsync(request with { Document = content }, ct).ConfigureAwait(false);
                     return new SceneJobExecutionResult(
                         asyncOutcome.SceneId,
                         TileCount: asyncOutcome.TileCount,
@@ -147,7 +151,8 @@ internal static partial class SceneBimIngestEndpoints
         try
         {
             var executor = context.RequestServices.GetRequiredService<CityGmlScenePublishExecutor>();
-            var outcome = await executor.IngestAsync(request, cancellationToken).ConfigureAwait(false);
+            var content = await readContent(context.RequestServices, cancellationToken).ConfigureAwait(false);
+            var outcome = await executor.IngestAsync(request with { Document = content }, cancellationToken).ConfigureAwait(false);
             await InvalidateSceneCacheAsync(context, outcome.SceneId, logger, cancellationToken).ConfigureAwait(false);
 
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);

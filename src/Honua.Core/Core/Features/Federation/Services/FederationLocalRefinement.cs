@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Query;
 
 namespace Honua.Core.Features.Federation.Services;
 
@@ -55,26 +56,14 @@ internal static class FederationLocalRefinement
             return features;
         }
 
-        // OrderBy/ThenBy is documented as a stable sort, which preserves remote order for ties.
-        IOrderedEnumerable<Feature>? ordered = null;
-        foreach (var clause in orderBy)
-        {
-            ordered = ordered is null
-                ? Sort(features, clause)
-                : Then(ordered, clause);
-        }
+        return [.. RequestedSort.Apply(features, orderBy.Select(ToSortTerm))];
 
-        return ordered is null ? features : ordered.ToImmutableArray();
-
-        static IOrderedEnumerable<Feature> Sort(IEnumerable<Feature> source, OrderByClause clause) =>
-            clause.Ascending
-                ? source.OrderBy(f => GetValue(f, clause.Field), new FederationValueComparer(clause.NullOrdering, ascending: true))
-                : source.OrderByDescending(f => GetValue(f, clause.Field), new FederationValueComparer(clause.NullOrdering, ascending: false));
-
-        static IOrderedEnumerable<Feature> Then(IOrderedEnumerable<Feature> source, OrderByClause clause) =>
-            clause.Ascending
-                ? source.ThenBy(f => GetValue(f, clause.Field), new FederationValueComparer(clause.NullOrdering, ascending: true))
-                : source.ThenByDescending(f => GetValue(f, clause.Field), new FederationValueComparer(clause.NullOrdering, ascending: false));
+        static SortTerm<Feature> ToSortTerm(OrderByClause clause)
+            => new(
+                clause.Field,
+                feature => GetValue(feature, clause.Field),
+                new FederationValueComparer(clause.NullOrdering, clause.Ascending))
+            { Descending = !clause.Ascending };
     }
 
     public static ImmutableArray<Feature> ApplyPaging(ImmutableArray<Feature> features, int? offset, int? limit)
@@ -174,7 +163,7 @@ internal static class FederationLocalRefinement
                 Convert.ToString(y, CultureInfo.InvariantCulture));
         }
 
-        // The framework inverts this comparer's result for OrderByDescending, so the value we
+        // A descending sort inverts this comparer's result, so the value we
         // return for a null operand must pre-compensate for that flip to land nulls in the
         // intended final position.
         private int NullSortValue()

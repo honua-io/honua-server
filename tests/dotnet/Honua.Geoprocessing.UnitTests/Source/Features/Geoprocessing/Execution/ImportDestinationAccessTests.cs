@@ -20,7 +20,7 @@ public sealed class ImportDestinationAccessTests
             new HonuaLayerSinkExecutorTests.CatalogLayer(3, "etl.imported_parcels__honua_pg", MetadataV2StorageType.SqlView),
             new HonuaLayerSinkExecutorTests.CatalogLayer(4, "etl.imported_roads", MetadataV2StorageType.RelationalTable));
 
-        ImportDestinationAccess.LayersReloadedBy(snapshot, Destination("etl", "parcels"))
+        ImportDestinationAccess.LayersReloadedBy(snapshot, Destination("etl", "parcels")).Select(static layer => layer.LayerId)
             .Should().BeEquivalentTo([1, 2, 3]);
     }
 
@@ -29,7 +29,7 @@ public sealed class ImportDestinationAccessTests
     {
         var snapshot = HonuaLayerSinkExecutorTests.CatalogSnapshot(new HonuaLayerSinkExecutorTests.CatalogLayer(7, "etl.imported_parcels", MetadataV2StorageType.RelationalTable));
 
-        ImportDestinationAccess.LayersReloadedBy(snapshot, Destination("ETL", "parcels")).Should().Equal(7);
+        ImportDestinationAccess.LayersReloadedBy(snapshot, Destination("ETL", "parcels")).Select(static layer => layer.LayerId).Should().Equal(7);
     }
 
     [UnitTest]
@@ -39,7 +39,7 @@ public sealed class ImportDestinationAccessTests
             new HonuaLayerSinkExecutorTests.CatalogLayer(8, "etl.imported_parcels", MetadataV2StorageType.RelationalTable),
             new HonuaLayerSinkExecutorTests.CatalogLayer(9, "etl.imported_parcels", MetadataV2StorageType.RelationalTable));
 
-        ImportDestinationAccess.LayersReloadedBy(snapshot, Destination("etl", "parcels")).Should().BeEquivalentTo([8, 9]);
+        ImportDestinationAccess.LayersReloadedBy(snapshot, Destination("etl", "parcels")).Select(static layer => layer.LayerId).Should().BeEquivalentTo([8, 9]);
     }
 
     [UnitTest]

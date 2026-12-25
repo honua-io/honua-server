@@ -73,6 +73,7 @@ internal sealed class QueryFormatter
                 _pbfFormatter.FormatAsPbfStream(result, resource, new PbfStreamEncodingOptions
                 {
                     ReturnGeometry = returnGeometry,
+                    ReturnCentroid = returnCentroid,
                     OutputSrid = outputSrid,
                     RequestedOutputSrid = requestedOutputSrid,
                     ReturnZ = returnZ,
@@ -708,7 +709,7 @@ internal sealed class QueryFormatter
             return null;
         }
 
-        geometry = GeometryOutputProcessor.ApplyLimitsInPlace(geometry, geometryLimits) ?? geometry;
+        geometry = GeometryOutputProcessor.ApplyGeoServicesLimitsInPlace(geometry, geometryLimits) ?? geometry;
         if (!returnZ || !returnM)
         {
             geometry = GeometryOutputProcessor.ApplyDimensionFilterInPlace(geometry, returnZ, returnM);

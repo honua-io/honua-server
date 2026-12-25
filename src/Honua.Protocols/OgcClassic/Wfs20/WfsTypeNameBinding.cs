@@ -3,6 +3,7 @@
 
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20;
 
@@ -85,7 +86,7 @@ internal static partial class WfsTypeNameBinding
     private static partial Regex TypeNameToken();
 
     public static Func<string, string?> InScopeOf(XElement element)
-        => prefix => element.GetNamespaceOfPrefix(prefix)?.NamespaceName;
+        => XmlPrefixScope.Of(element).NamespaceUriOf;
 
     // NAMESPACES=xmlns(prefix,uri),xmlns(prefix2,uri2) in WFS 2.0; WFS 1.1 wrote xmlns(prefix=uri).
     public static Func<string, string?>? FromParameters(IReadOnlyDictionary<string, string> values)

@@ -137,6 +137,17 @@ when it finishes, so the evidence is still there when you come back to it.
 - **Dependent database objects are retained.** Replacement is refused when views, materialized views,
   foreign keys, or other external objects depend on the existing target. Remove or migrate those
   dependencies explicitly before retrying; the import does not delete them.
+- **A table stays with the service that publishes it.** A job that publishes into a different service is
+  refused with `import.target_published_elsewhere` and changes neither the rows nor the published layer.
+- **A layer that cannot be published is not imported.** A job with `autoPublish` is refused with
+  `import.publication_refused` when no layer can be published from it: it names no service, or the service
+  belongs to another namespace. Both are checked before features are read. A replacement whose rows the service
+  cannot serve, or that holds no rows, is refused with the same code before anything is committed, and the
+  existing rows are kept.
+- **An incomplete read replaces nothing.** When the source returns fewer features than it reports, or returns
+  none without reporting a count, a replacement fails with `import.source_incomplete` and the existing rows are
+  kept. A first import fails with the same code, and creates no table, when the source repeats a page or returns
+  only some of the object IDs in a request.
 - **One writer per table.** A second job aimed at a table that another import is writing fails
   immediately and changes nothing. Retry it after the first job finishes.
 - **No silent overwrite.** A job without `overwriteExisting` fails when the table already exists.

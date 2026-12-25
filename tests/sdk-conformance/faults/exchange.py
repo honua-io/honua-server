@@ -11,7 +11,7 @@ import json
 from typing import Any, Iterator
 
 from content import Content, Headers, PathPrefix, cut_after_bytes, cut_after_events, on_origin
-from fault_rules import Fault, Faults, Request
+from fault_rules import ROW_COUNT_PARAMETER, Fault, Faults, Request
 from request_log import ReceivedRequest, RequestLog
 
 
@@ -47,6 +47,14 @@ class Exchange:
     @property
     def kind(self) -> str | None:
         return self.fault.kind if self.fault else None
+
+    @property
+    def target(self) -> str:
+        """What the server is asked for. A cap asks it for the first rows, so its own limit does not matter."""
+        if self.kind != "cap":
+            return self.request.target
+        separator = "&" if self.request.query else "?"
+        return f"{self.request.target}{separator}{ROW_COUNT_PARAMETER}={self.fault.parameter('rows')}"
 
 
 def cut_chunks(fault: Fault, chunks: Iterator[bytes]) -> Iterator[bytes]:

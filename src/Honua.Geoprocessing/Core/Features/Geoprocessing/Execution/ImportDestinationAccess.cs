@@ -42,14 +42,14 @@ internal static class ImportDestinationAccess
 
         var snapshot = await metadataProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var principal = JobSecurityContextCapture.Restore(destination.Submitter);
-        foreach (var layerId in LayersReloadedBy(snapshot, destination))
+        foreach (var layer in LayersReloadedBy(snapshot, destination))
         {
             var denied = await CatalogLayerWriteAccess.FindDeniedOperationAsync(
                 new LayerWriteRequest
                 {
                     Services = destination.Services,
                     Principal = principal,
-                    LayerId = layerId,
+                    Layer = layer,
                     Operations = ReplaceOperations
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -64,7 +64,7 @@ internal static class ImportDestinationAccess
 
     // Every layer published from a table the import can write, or from one of that table's
     // geometry-family views. The importer matches the schema name without regard to case.
-    internal static IEnumerable<int> LayersReloadedBy(MetadataV2GraphSnapshot snapshot, ImportDestination destination)
+    internal static IEnumerable<BoundLayer> LayersReloadedBy(MetadataV2GraphSnapshot snapshot, ImportDestination destination)
     {
         var relations = ImportedTableNames.Candidates(destination.TableName)
             .SelectMany(GeometryFamilyViewNames.BoundRelations)
@@ -72,7 +72,6 @@ internal static class ImportDestinationAccess
         return CatalogLayerWriteAccess.BoundLayers(snapshot)
             .Where(layer => string.Equals(layer.Schema, destination.Schema, StringComparison.OrdinalIgnoreCase)
                 && relations.Contains(layer.Table))
-            .Select(static layer => layer.LayerId)
             .Distinct();
     }
 }

@@ -64,7 +64,7 @@ internal static partial class FeatureChangeEventEnrichment
             // Geodesy invariant: never emit geometry coordinates without CRS metadata.
             // Prefer the SRID written into the WKB; otherwise fall back to the layer
             // SRID provided by the caller (gRPC/WFS mutation paths whose default
-            // WKBWriter does not embed SRID). The envelope is retained for
+            // GeometryWkbWriter does not embed SRID). The envelope is retained for
             // broadcast-time bbox filter evaluation, which compares against the
             // subscription bbox already projected into the layer's storage CRS.
             var srid = geometry.SRID > 0

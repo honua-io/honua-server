@@ -34,19 +34,20 @@ internal sealed record SupportTelemetryHealthPayload
     public string? PlatformLockDigest { get; init; }
 }
 
+// Names, addresses and message text stay on the server: every string here is defined in code or generated.
 internal sealed record SupportTelemetryErrorPayload
 {
     [JsonPropertyName("timestamp")]
     public DateTimeOffset? Timestamp { get; init; }
 
-    [JsonPropertyName("message")]
-    public string? Message { get; init; }
+    [JsonPropertyName("errorType")]
+    public string? ErrorType { get; init; }
 
     [JsonPropertyName("correlationId")]
     public string? CorrelationId { get; init; }
 
-    [JsonPropertyName("path")]
-    public string? Path { get; init; }
+    [JsonPropertyName("routeTemplate")]
+    public string? RouteTemplate { get; init; }
 
     [JsonPropertyName("statusCode")]
     public int? StatusCode { get; init; }
@@ -96,9 +97,6 @@ internal sealed record SupportTelemetryOpsFindingPayload
     [JsonPropertyName("severity")]
     public string? Severity { get; init; }
 
-    [JsonPropertyName("summary")]
-    public string? Summary { get; init; }
-
     [JsonPropertyName("recommendedAction")]
     public string? RecommendedAction { get; init; }
 
@@ -108,6 +106,11 @@ internal sealed record SupportTelemetryOpsFindingPayload
 
 internal sealed record SupportTelemetrySnapshotPayload
 {
+    public const string CurrentContractVersion = "support-telemetry.v1";
+
+    [JsonPropertyName("contractVersion")]
+    public string ContractVersion { get; } = CurrentContractVersion;
+
     [JsonPropertyName("instanceId")]
     public string? InstanceId { get; init; }
 

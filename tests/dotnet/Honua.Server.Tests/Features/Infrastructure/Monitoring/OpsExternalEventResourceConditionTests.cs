@@ -16,7 +16,7 @@ public sealed class OpsExternalEventResourceConditionTests
     private const string OtherCertificate = "arn:aws:acm:eu-north-1:123456789012:certificate/two";
     private const string Database = "arn:aws:rds:eu-north-1:123456789012:db:honua";
     private const string LowStorage = """{"EventCategories":["low storage"]}""";
-    private static readonly DateTimeOffset Start = new(2026, 11, 14, 0, 0, 0, TimeSpan.Zero);
+    internal static readonly DateTimeOffset Start = new(2026, 11, 14, 0, 0, 0, TimeSpan.Zero);
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
@@ -176,16 +176,16 @@ public sealed class OpsExternalEventResourceConditionTests
             .Should().ContainSingle().Which.Severity.Should().Be(OpsFindingSeverity.Info);
     }
 
-    private sealed record EventReport(string Source, string Type, string Detail)
+    internal sealed record EventReport(string Source, string Type, string Detail)
     {
         public string Resource { get; init; } = "arn:aws:ecs:eu-north-1:123456789012:service/stack/server";
 
         public TimeSpan After { get; init; }
     }
 
-    private static EventReport Report(string source, string type, string detail) => new(source, type, detail);
+    internal static EventReport Report(string source, string type, string detail) => new(source, type, detail);
 
-    private static IReadOnlyList<OpsFinding> Findings(DateTimeOffset now, params EventReport[] reports)
+    internal static IReadOnlyList<OpsFinding> Findings(DateTimeOffset now, params EventReport[] reports)
         => OpsExternalEventMapper.MapRecent(
             reports.Select((report, index) => OpsExternalEventMapper.Parse(
                 $$"""

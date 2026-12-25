@@ -15,10 +15,16 @@ internal static class EnvelopeWkb
     private const int GeometryHeaderSize = 1 + 4 + 4;
     private const int PolygonSize = GeometryHeaderSize + 4 + (RingPointCount * 2 * sizeof(double));
 
-    public static byte[] Polygon(BoundingBox envelope)
+    internal enum Winding
+    {
+        CounterClockwise,
+        Clockwise
+    }
+
+    public static byte[] Polygon(BoundingBox envelope, Winding winding = Winding.CounterClockwise)
     {
         var wkb = new byte[PolygonSize];
-        WritePolygon(wkb, envelope);
+        WritePolygon(wkb, envelope, winding);
         return wkb;
     }
 
@@ -31,16 +37,19 @@ internal static class EnvelopeWkb
         return wkb;
     }
 
-    private static void WritePolygon(Span<byte> polygon, BoundingBox envelope)
+    private static void WritePolygon(Span<byte> polygon, BoundingBox envelope, Winding winding = Winding.CounterClockwise)
     {
         WriteHeader(polygon, WkbPolygon, count: 1);
         BinaryPrimitives.WriteUInt32LittleEndian(polygon[GeometryHeaderSize..], RingPointCount);
+        var upperLeft = (X: envelope.MinX, Y: envelope.MaxY);
+        var lowerRight = (X: envelope.MaxX, Y: envelope.MinY);
+        var (second, fourth) = winding == Winding.Clockwise ? (upperLeft, lowerRight) : (lowerRight, upperLeft);
         ReadOnlySpan<double> ring =
         [
             envelope.MinX, envelope.MinY,
-            envelope.MaxX, envelope.MinY,
+            second.X, second.Y,
             envelope.MaxX, envelope.MaxY,
-            envelope.MinX, envelope.MaxY,
+            fourth.X, fourth.Y,
             envelope.MinX, envelope.MinY
         ];
         var ordinates = polygon[(GeometryHeaderSize + 4)..];

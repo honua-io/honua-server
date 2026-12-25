@@ -324,6 +324,7 @@ jobs:
 
     - name: Generate final summary
       if: always()
+      shell: bash
       run: |
         echo "=== WFS 2.0 CITE Conformance Test Summary ==="
         echo "GitHub Run: ${{ github.run_number }}"
@@ -333,7 +334,7 @@ jobs:
         # List all available result artifacts
         echo ""
         echo "Available Test Artifacts:"
-        find all-cite-results -type f -name "*.md" -o -name "*.xml" -o -name "*.log" | head -20
+        { find all-cite-results -type f -name "*.md" -o -name "*.xml" -o -name "*.log" || true; } | head -20
 
         case "${{ needs.wfs20-cite-conformance.result }}" in
           "success")

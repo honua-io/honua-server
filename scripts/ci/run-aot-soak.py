@@ -134,7 +134,7 @@ def _worker_loop(
     routes = build_routes(cfg)
     recorded: list[RequestSample] = []
     index = worker_id % len(routes)
-    while time.monotonic() < deadline:
+    while not recorded or time.monotonic() < deadline:
         recorded.append(execute_request(cfg, routes[index]))
         index = (index + 1) % len(routes)
     return recorded

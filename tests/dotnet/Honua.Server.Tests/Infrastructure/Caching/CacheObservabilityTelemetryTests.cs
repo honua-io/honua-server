@@ -95,7 +95,7 @@ public sealed class CacheObservabilityTelemetryTests
         variantListener.Values.Should().Contain(1);
         variantListener.Values.Should().Contain(2);
 
-        var snapshot = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true });
+        var snapshot = tracker.GetSnapshot(default);
         snapshot.KeyVariants.Should().ContainSingle(item =>
             item.CacheClass == "Tile"
             && item.LogicalKey == "/tiles/{layerId}/{z}/{x}/{y}.mvt"
@@ -113,7 +113,7 @@ public sealed class CacheObservabilityTelemetryTests
         tracker.RecordPurge(new CachePurgeEvent("tags", "failed", "edit"));
         tracker.RecordSecurityViolation(new CacheSecurityViolationInput("credentialed-shared-cacheable", "/rest/services/private/FeatureServer/0"));
 
-        var snapshot = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true, ReliabilityInFailureHoldOff = true });
+        var snapshot = tracker.GetSnapshot(new SharedCacheRuntimeContext { ReliabilityInFailureHoldOff = true });
         snapshot.Purges.WildcardPurgesLastHour.Should().Be(1);
         snapshot.Purges.FailedPurgesLastHour.Should().Be(1);
         snapshot.Purges.ReliabilityInFailureHoldOff.Should().BeTrue();
@@ -122,7 +122,7 @@ public sealed class CacheObservabilityTelemetryTests
         securityListener.Values.Should().Contain(1);
 
         clock.Advance(TimeSpan.FromHours(2));
-        var expired = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true });
+        var expired = tracker.GetSnapshot(default);
         expired.Purges.TotalPurgesLastHour.Should().Be(0);
         expired.SecurityViolations.Should().BeEmpty();
     }

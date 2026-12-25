@@ -470,5 +470,8 @@ public sealed class GeoServerImportServiceStyleApplyTests
             MigrationRelationshipApplyRequest[] requests,
             CancellationToken cancellationToken = default)
             => Task.FromResult(Array.Empty<MigrationRelationshipApplyOutcome>());
+
+        public Task<MigrationTableColumn[]?> ReadTableColumnsAsync(string connectionString, MigrationTableName table, CancellationToken cancellationToken = default)
+            => Task.FromResult<MigrationTableColumn[]?>(null);
     }
 }

@@ -145,6 +145,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             ? Math.Min(cappedLimit, MaxAccumulatedFeatures)
             : MaxAccumulatedFeatures;
 
+        var pageOrder = ResolvePageOrder(query, context.Resource);
         string? objectIdFieldName = null;
         var exceededTransferLimit = false;
         var pageOffset = baseOffset;
@@ -161,7 +162,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             }
 
             var pageSize = Math.Min(remaining, DefaultPageSize);
-            var pageQuery = query with { Offset = pageOffset, Limit = pageSize };
+            var pageQuery = query with { OrderBy = pageOrder, Offset = pageOffset, Limit = pageSize };
             var url = GeoServicesRestQueryParameters.BuildFeatureQueryUrl(
                 context.ServiceLocation.ServiceUrl,
                 context.GeoServicesLayerId,
@@ -487,6 +488,13 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
 
     private static MetadataV2GeometryType ResolveDeclaredGeometryType(MetadataV2Object resource)
         => resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None;
+
+    // The upstream service promises no order of its own, so its pages could repeat or skip rows. Distinct
+    // rows carry no object id to order by.
+    private static ImmutableArray<OrderByClause>? ResolvePageOrder(FeatureQuery query, MetadataV2Object resource)
+        => query.OrderBy is not { IsDefaultOrEmpty: false } && !query.Distinct && ResolveObjectIdFieldName(wireField: null, resource) is { } objectId
+            ? [new OrderByClause(objectId, ascending: true)]
+            : query.OrderBy;
 
     private static string? ResolveObjectIdFieldName(string? wireField, MetadataV2Object resource)
     {

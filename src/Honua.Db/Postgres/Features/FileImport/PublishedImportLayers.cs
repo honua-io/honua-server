@@ -14,6 +14,9 @@ internal static class PublishedImportLayers
 {
     internal sealed record Table(string MetadataSchema, string Schema, string Name);
 
+    // ServiceName is null when the import will not be published.
+    internal sealed record IntendedPublication(Table Table, string? ServiceName);
+
     internal enum Binding
     {
         Table,
@@ -32,13 +35,9 @@ internal static class PublishedImportLayers
     {
         var layersTable = SchemaSearchPath.QualifyTable("layers", table.MetadataSchema);
         var layers = new List<Layer>();
-        await using (var exists = new NpgsqlCommand("SELECT to_regclass(@layers) IS NOT NULL", transaction.Connection, transaction))
+        if (!await HasLayerCatalogAsync(transaction.Connection!, table, cancellationToken).ConfigureAwait(false))
         {
-            exists.Parameters.AddWithValue("@layers", layersTable);
-            if (await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
-            {
-                return layers;
-            }
+            return layers;
         }
 
         await using var command = new NpgsqlCommand($"""
@@ -62,18 +61,55 @@ internal static class PublishedImportLayers
         return layers;
     }
 
+    // An import that will be published to a service is refused while a layer outside that service reads the
+    // table, directly or through a geometry-family view: the import would change what that layer serves.
+    public static async Task ThrowIfPublishedByAnotherServiceAsync(
+        NpgsqlTransaction transaction, IntendedPublication publication, CancellationToken cancellationToken)
+    {
+        var (table, publishingServiceName) = publication;
+        if (publishingServiceName is null || !await HasLayerCatalogAsync(transaction.Connection!, table, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await using var command = new NpgsqlCommand($"""
+            SELECT layer.layer_name
+            FROM {SchemaSearchPath.QualifyTable("layers", table.MetadataSchema)} layer
+            WHERE layer.table_schema = @schema
+              AND layer.table_name = ANY(@tables)
+              AND layer.source_connection_id IS NULL
+              AND COALESCE(layer.storage_options ->> 'managedStore', 'false') <> 'true'
+              AND NOT EXISTS (
+                  SELECT 1 FROM {SchemaSearchPath.QualifyTable("service_layers", table.MetadataSchema)} link
+                  WHERE link.layer_id = layer.layer_id AND link.service_name = @serviceName)
+            ORDER BY layer.layer_name
+            LIMIT 1;
+            """, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("@schema", table.Schema);
+        command.Parameters.AddWithValue("@tables", BoundTables(table.Name));
+        command.Parameters.AddWithValue("@serviceName", publishingServiceName);
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string layerName)
+        {
+            throw new ImportTargetPublishedElsewhereException(layerName);
+        }
+    }
+
+    private static async Task<bool> HasLayerCatalogAsync(
+        NpgsqlConnection connection, Table table, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT to_regclass(@layers) IS NOT NULL", connection);
+        command.Parameters.AddWithValue("@layers", SchemaSearchPath.QualifyTable("layers", table.MetadataSchema));
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+    }
+
     public static async Task<List<string>> ReadManagedLayerNamesAsync(
         NpgsqlConnection connection, Table table, CancellationToken cancellationToken)
     {
         var layersTable = SchemaSearchPath.QualifyTable("layers", table.MetadataSchema);
         var names = new List<string>();
-        await using (var exists = new NpgsqlCommand("SELECT to_regclass(@layers) IS NOT NULL", connection))
+        if (!await HasLayerCatalogAsync(connection, table, cancellationToken).ConfigureAwait(false))
         {
-            exists.Parameters.AddWithValue("@layers", layersTable);
-            if (await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
-            {
-                return names;
-            }
+            return names;
         }
 
         await using var command = new NpgsqlCommand($"""

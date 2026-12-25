@@ -178,7 +178,7 @@ public sealed class FileImportGeometryWave3Tests
         polygon.SRID = 4326;
         var feature = new Feature(polygon, new AttributesTable());
 
-        var result = InvokeCreateWkb(service, feature, targetSrid: 4326);
+        var result = ImportedGeometry.CreateWkb(service, feature, targetSrid: 4326);
 
         result.Skipped.Should().BeFalse();
         result.Wkb.Should().NotBeNullOrEmpty();
@@ -193,7 +193,7 @@ public sealed class FileImportGeometryWave3Tests
         var point = factory.CreatePoint(new CoordinateM(10, 20, double.PositiveInfinity));
         var feature = new Feature(point, new AttributesTable());
 
-        var result = InvokeCreateWkb(service, feature, targetSrid: 4326);
+        var result = ImportedGeometry.CreateWkb(service, feature, targetSrid: 4326);
 
         result.Skipped.Should().BeTrue();
         result.Wkb.Should().BeNull();
@@ -215,7 +215,7 @@ public sealed class FileImportGeometryWave3Tests
         ]);
         var feature = new Feature(polygon, new AttributesTable());
 
-        var result = InvokeCreateWkb(service, feature, targetSrid: 3857);
+        var result = ImportedGeometry.CreateWkb(service, feature, targetSrid: 3857);
 
         result.Skipped.Should().BeFalse();
         var written = new WKBReader().Read(result.Wkb!);
@@ -295,24 +295,5 @@ public sealed class FileImportGeometryWave3Tests
             "ReadImportFeatures",
             BindingFlags.Instance | BindingFlags.NonPublic);
         return (IAsyncEnumerable<IFeature>)method!.Invoke(service, [context!, CancellationToken.None])!;
-    }
-
-    private static (byte[]? Wkb, bool Skipped) InvokeCreateWkb(
-        StreamingFileImportService service,
-        IFeature feature,
-        int targetSrid)
-    {
-        var tallyType = typeof(StreamingFileImportService).GetNestedType(
-            "GeometryRepairTally",
-            BindingFlags.NonPublic);
-        var tally = Activator.CreateInstance(tallyType!, nonPublic: true);
-        var method = typeof(StreamingFileImportService).GetMethod(
-            "CreateWkb",
-            BindingFlags.Instance | BindingFlags.NonPublic);
-        var raw = method!.Invoke(service, [feature, new WKBWriter(), tally!, targetSrid]);
-        var type = raw!.GetType();
-        return (
-            (byte[]?)type.GetProperty("Wkb")!.GetValue(raw),
-            (bool)type.GetProperty("Skipped")!.GetValue(raw)!);
     }
 }

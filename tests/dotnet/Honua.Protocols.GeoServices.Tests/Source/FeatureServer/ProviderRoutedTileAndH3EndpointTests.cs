@@ -312,11 +312,11 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
 
             var graphProvider = BuildGraphProvider();
             var styleProjection = Substitute.For<IOgcStyleProjection>();
-            styleProjection.GetStylesheetAsync(
-                    Arg.Any<string>(), OgcStyleEncoding.GlStyle, Arg.Any<CancellationToken>())
+            styleProjection.GetAssociatedStylesheetAsync(
+                    Arg.Any<string>(), Arg.Any<string>(), OgcStyleEncoding.GlStyle, Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {
-                    var styleId = (string)call[0];
+                    var styleId = (string)call[1];
                     var json = JsonSerializer.Serialize(new
                     {
                         version = 8,

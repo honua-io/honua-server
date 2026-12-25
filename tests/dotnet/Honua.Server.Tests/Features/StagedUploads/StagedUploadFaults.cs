@@ -52,7 +52,7 @@ internal abstract class DelegatingContentStore(IStagedContentStore inner) : ISta
         Guid sessionId, IReadOnlyList<StagedUploadPart> parts, CancellationToken cancellationToken = default)
         => inner.AssembleAsync(sessionId, parts, cancellationToken);
 
-    public Task<Stream> OpenReadAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
+    public virtual Task<Stream> OpenReadAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
         => inner.OpenReadAsync(sessionId, storageKey, cancellationToken);
 
     public virtual Task DeleteAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
@@ -94,6 +94,23 @@ internal sealed class FailingSessionDeletes(IStagedContentStore inner, Guid fail
         => sessionId == failingSessionId
             ? throw new InvalidOperationException("The store refused this session.")
             : base.DeleteAllAsync(sessionId, cancellationToken);
+}
+
+internal sealed class ReadFault
+{
+    public Func<Stream, Stream> Apply { get; set; } = content => content;
+}
+
+internal sealed class FaultyReads(IStagedContentStore inner, ReadFault fault) : DelegatingContentStore(inner)
+{
+    public override async Task<Stream> OpenReadAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
+        => fault.Apply(await base.OpenReadAsync(sessionId, storageKey, cancellationToken));
+}
+
+internal sealed class BrokenStream : MemoryStream
+{
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        => ValueTask.FromException<int>(new IOException("the disk failed"));
 }
 
 internal sealed class StorageOutage

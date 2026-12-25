@@ -112,7 +112,6 @@ public sealed partial class PublishedOperationToolTests
     [InlineData("admin.layer.display.set", """{"storageLayerId":7}""")]
     [InlineData("admin.layer.fields.set", """{"storageLayerId":7}""")]
     [InlineData("admin.services.layer-metadata.set", """{"serviceName":"roads","serviceLayerIndex":0}""")]
-    [InlineData("admin.services.timeinfo.set", """{"serviceName":"roads"}""")]
     public Task Invoke_MetadataViewMutatingTool_BackedByMapper_FilesDurableProposal(
         string operationId,
         string arguments)

@@ -13,6 +13,7 @@ using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Internal;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
 using Honua.Infrastructure.Authentication;
@@ -246,6 +247,14 @@ internal sealed partial class ODataStreamingQueryHandler(
                     return applyTopError;
                 }
 
+                if (RequestedSort.ExceedsMaxTerms(orderby))
+                {
+                    return ODataUtilityService.CreateODataError(
+                        context,
+                        "InvalidQueryOption",
+                        RequestedSort.TooManyTermsMessage("$orderby"));
+                }
+
                 var resolvedLayerId = layerId;
                 if (!resolvedLayerId.HasValue)
                 {
@@ -380,17 +389,17 @@ internal sealed partial class ODataStreamingQueryHandler(
                 return layerError;
             }
 
-            var (layerValidation, storageLayerId) = streamingLayer;
+            var (layerValidation, storageLayerId, publicLayerId) = streamingLayer;
 
-            // A delta token records the storage layer id, so compare after the route id is resolved.
-            if (deltaLayerId.HasValue && deltaLayerId.Value != storageLayerId)
+            // A delta token records the public layer number, so compare after the route id is resolved.
+            if (deltaLayerId.HasValue && deltaLayerId.Value != publicLayerId)
             {
                 return ODataUtilityService.CreateODataError(
                     context,
                     "InvalidQueryOption",
                     "$deltatoken does not match the requested layer.");
             }
-            var publicLayerId = storageLayerId;
+
             var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
                 context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
             var featureReader = await (_featureProviderResolver
@@ -415,11 +424,9 @@ internal sealed partial class ODataStreamingQueryHandler(
                 Format = format,
                 Count = countValue
             };
-            var effectiveFilter = ODataKeysetPaging.ApplyCursor(
-                deltaSince.HasValue
-                    ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaDefinition.UpperBoundTimestamp)
-                    : filter,
-                pageCursor.AfterObjectId);
+            var effectiveFilter = deltaSince.HasValue
+                ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaDefinition.UpperBoundTimestamp)
+                : filter;
 
             var requestActivity = Activity.Current;
             requestActivity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OData);
@@ -487,6 +494,8 @@ internal sealed partial class ODataStreamingQueryHandler(
             {
                 return ODataUtilityService.CreateODataError(context, "InvalidQuery", queryError);
             }
+
+            featureQuery = featureQuery with { AfterFeatureId = pageCursor.AfterObjectId };
 
             // Determine if we should use streaming. Base the decision on the originally
             // requested $top, not the server page-size-clamped pagination.Limit:
@@ -733,8 +742,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 return layerError;
             }
 
-            var (layerValidation, storageLayerId) = streamingLayer;
-            var publicLayerId = storageLayerId;
+            var (layerValidation, storageLayerId, publicLayerId) = streamingLayer;
             var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
                 context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
             var featureReader = await (_featureProviderResolver
@@ -994,7 +1002,8 @@ internal sealed partial class ODataStreamingQueryHandler(
 
     private readonly record struct StreamingLayer(
         LayerValidationHelpers.MetadataV2ValidationResult Validation,
-        int StorageLayerId);
+        int StorageLayerId,
+        int PublicLayerId);
 
     private static async Task<(StreamingLayer Layer, IResult? Error)> ValidateStreamingLayerAsync(
         HttpContext context,
@@ -1025,6 +1034,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 StatusCodes.Status500InternalServerError));
         }
 
-        return (new StreamingLayer(validation, storageLayerId.Value), null);
+        var publicLayerId = SharedLayerName.PublicNumber(validation.Snapshot, validation.Publication!, layerId);
+        return (new StreamingLayer(validation, storageLayerId.Value, publicLayerId), null);
     }
 }

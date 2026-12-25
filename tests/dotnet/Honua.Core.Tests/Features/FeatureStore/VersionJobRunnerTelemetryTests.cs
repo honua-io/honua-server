@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -26,20 +27,11 @@ public sealed class VersionJobRunnerTelemetryTests
             new InMemoryVersionJobStore(),
             NullLogger<VersionJobRunner>.Instance);
 
-        var jobActivityStopped = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var jobListener = new ActivityListener
-        {
-            ShouldListenTo = static source => source.Name == "Honua",
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activity =>
-            {
-                if (activity.OperationName.StartsWith("VersionJob.", StringComparison.Ordinal))
-                {
-                    jobActivityStopped.TrySetResult(activity);
-                }
-            },
-        };
-        ActivitySource.AddActivityListener(jobListener);
+        var versionId = Guid.NewGuid();
+        var unrelatedVersionId = Guid.NewGuid();
+        using var jobSpans = new VersionJobSpans();
+        await runner.StartPostAsync("svc", unrelatedVersionId);
+        await jobSpans.StoppedAsync(unrelatedVersionId);
 
         using var callerSource = new ActivitySource("Test.VersionJobRunner.Caller");
         using var callerListener = new ActivityListener
@@ -57,16 +49,47 @@ public sealed class VersionJobRunnerTelemetryTests
 
             // Simulate the HTTP request completing (and its activity ending) while the
             // fire-and-forget job keeps running in the background.
-            await runner.StartPostAsync("svc", Guid.NewGuid());
+            await runner.StartPostAsync("svc", versionId);
         }
 
-        var jobActivity = await jobActivityStopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var jobActivity = await jobSpans.StoppedAsync(versionId);
 
         jobActivity.Parent.Should().BeNull(
             "the job runs after the caller's request activity ends and must not be an implicit child of it");
         jobActivity.ParentSpanId.Should().NotBe(callerContext.SpanId);
         jobActivity.Links.Should().ContainSingle(link =>
             link.Context.TraceId == callerContext.TraceId && link.Context.SpanId == callerContext.SpanId);
+    }
+
+    private sealed class VersionJobSpans : IDisposable
+    {
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<Activity>> _stoppedByVersion = new();
+        private readonly ActivityListener _listener;
+
+        public VersionJobSpans()
+        {
+            _listener = new ActivityListener
+            {
+                ShouldListenTo = static source => source.Name == "Honua",
+                Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                ActivityStopped = activity =>
+                {
+                    if (activity.GetTagItem("honua.version.id") is string versionId)
+                    {
+                        Stopped(versionId).TrySetResult(activity);
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(_listener);
+        }
+
+        public Task<Activity> StoppedAsync(Guid versionId) =>
+            Stopped(versionId.ToString()).Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        public void Dispose() => _listener.Dispose();
+
+        private TaskCompletionSource<Activity> Stopped(string versionId) =>
+            _stoppedByVersion.GetOrAdd(versionId, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
     }
 
     private sealed class FakeVersionManager : IVersionManager
@@ -113,6 +136,9 @@ public sealed class VersionJobRunnerTelemetryTests
 
         public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default)
             => Task.FromResult(new VersionPostResult(Posted: true, AppliedChanges: 3, ServerGeneration: 1, BlockedByConflicts: false));
+
+        public Task<VersionPostResult> PostRowsAsync(VersionPostRowsRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
 
         public Task<VersionDifferencesResult> GetDifferencesAsync(
             VersionDifferencesRequest request, CancellationToken cancellationToken = default)

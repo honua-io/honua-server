@@ -7,6 +7,7 @@ using System.Text;
 using Honua.Core.Features.Federation.Abstractions;
 using Honua.Core.Features.Federation.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Geometries;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
@@ -167,7 +168,7 @@ internal abstract class HttpGeoJsonFederatedSourceConnector : IFederatedSourceCo
             return ImmutableArray<CoreFeature>.Empty;
         }
 
-        var wkbWriter = new WKBWriter();
+        var wkbWriter = new GeometryWkbWriter();
         var builder = ImmutableArray.CreateBuilder<CoreFeature>(collection.Count);
         var ordinal = 0;
 

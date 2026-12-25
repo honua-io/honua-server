@@ -4,11 +4,15 @@
 using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Db.Postgres.Features.Migration;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Import;
@@ -77,6 +81,20 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
         }
     }
 
+    [IntegrationTheory]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    [InlineData(0)]
+    [InlineData(int.MaxValue)]
+    public async Task Start_WithTimeoutOutOfRange_ReturnsBadRequest(int seconds)
+    {
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/admin/import/ogc-wfs/start",
+            new { ServiceUrl = "https://example.com/wfs", DryRun = true, RequestTimeoutSeconds = seconds });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("requestTimeoutSeconds must be");
+    }
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
     public async Task Start_WithMissingServiceUrl_ReturnsBadRequest()
@@ -129,6 +147,7 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
     [IntegrationTheory]
     [InlineData(ImportTableOwnershipException.Code)]
     [InlineData(WfsTargetTableTakenException.Code)]
+    [InlineData(WfsPublishedContractException.Code)]
     [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
     public async Task Import_PartialImportWithTargetConflict_ReturnsConflict(string errorCode)
     {
@@ -152,6 +171,51 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict, payload);
         payload.Should().Contain(errorCode);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    public async Task Import_PublishedLayerNotRefreshed_ReturnsServerError()
+    {
+        var service = Substitute.For<IOgcWfsImportService>();
+        service.ImportFeaturesAsync(Arg.Any<OgcWfsImportRequest>(), Arg.Any<CancellationToken>())
+            .Returns(BuildResult(new WfsResultSpec { Planned = 1, Imported = 1, ErrorCode = ImportFailureCodes.PublishedLayerNotRefreshed }));
+        await using var fixture = new WebAppFixture().ReplaceService<IOgcWfsImportService>(service);
+        await fixture.InitializeAsync();
+
+        using var response = await fixture.Client.PostAsJsonAsync(
+            "/api/v1/admin/import/ogc-wfs/start",
+            new { ServiceUrl = "https://example.com/wfs", ApplyMode = true, OverwriteExisting = true, TargetSchema = "honua_data" });
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    public async Task ServerImporter_RefreshesTheLayersOfTheTableItReplaced()
+        => (await RefreshRoadsAsync(() => [])).Should().BeTrue();
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    public async Task ServerImporter_FailedRefresh_IsReportedToTheImport()
+        => (await RefreshRoadsAsync(() => throw new InvalidOperationException("refresh failed"))).Should().BeFalse();
+
+    private static async Task<bool> RefreshRoadsAsync(Func<IReadOnlyList<MaterializedFeatureRefreshResult>> refresh)
+    {
+        var publishing = Substitute.For<ILayerPublishingService>();
+        publishing.RefreshMaterializedFeaturesForSourceTableAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => refresh());
+        await using var fixture = new WebAppFixture().ReplaceService<ILayerPublishingService>(publishing);
+        await fixture.InitializeAsync();
+        using var scope = fixture.Services.CreateScope();
+        var importer = (OgcWfsImportService)scope.ServiceProvider.GetRequiredService<IOgcWfsImportService>();
+
+        var refreshed = await importer.RefreshPublishedLayers!(new("honua_data", "wfs_roads"));
+
+        await publishing.Received(1).RefreshMaterializedFeaturesForSourceTableAsync(
+            Arg.Any<string>(), "honua_data", "wfs_roads", Arg.Any<CancellationToken>());
+        return refreshed;
     }
 
     private sealed record WfsResultSpec

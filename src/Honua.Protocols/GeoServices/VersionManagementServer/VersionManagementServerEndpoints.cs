@@ -650,8 +650,8 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionJobRunner jobRunner,
         CancellationToken cancellationToken)
     {
-        var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
+        var (gate, service, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
+            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -685,7 +685,7 @@ public static partial class VersionManagementServerEndpoints
         // job handle. The synchronous path stays the default for small/fast versions.
         if (ParseAsyncRequested(values!))
         {
-            var job = await jobRunner.StartReconcileAsync(serviceId, versionId, policy, detection, cancellationToken)
+            var job = await jobRunner.StartReconcileAsync(service!.Metadata.Id, versionId, policy, detection, cancellationToken)
                 .ConfigureAwait(false);
             return AcceptedJob(context, serviceId, versionGuid, job);
         }
@@ -944,8 +944,8 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionJobRunner jobRunner,
         CancellationToken cancellationToken)
     {
-        var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
+        var (gate, service, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
+            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -956,6 +956,13 @@ public static partial class VersionManagementServerEndpoints
             return StandardErrorHelpers.CreateForbidden(context, AgentFeatureWriteApprovalRequiredException.DefaultMessage);
         }
 
+        var (partialPost, rowsError) = await ParsePostRowsAsync(
+            service!, new RowsParseInput(versionId, values!), new ContextToken(context, cancellationToken)).ConfigureAwait(false);
+        if (rowsError is not null)
+        {
+            return rowsError;
+        }
+
         var editSessionBlock = await EnsureNoBlockingEditSessionAsync(
             versionId, versionManager, new ContextToken(context, cancellationToken)).ConfigureAwait(false);
         if (editSessionBlock is not null)
@@ -963,36 +970,15 @@ public static partial class VersionManagementServerEndpoints
             return editSessionBlock;
         }
 
+        var target = new PostTarget(service!.Metadata.Id, versionId, partialPost);
         // Async fast path: start a durable, pollable post job under the version lock.
         if (ParseAsyncRequested(values!))
         {
-            var job = await jobRunner.StartPostAsync(serviceId, versionId, cancellationToken).ConfigureAwait(false);
+            var job = await StartPostJobAsync(jobRunner, target, new ContextToken(context, cancellationToken)).ConfigureAwait(false);
             return AcceptedJob(context, serviceId, versionGuid, job);
         }
 
-        try
-        {
-            var result = await versionManager.PostAsync(versionId, cancellationToken).ConfigureAwait(false);
-            var response = new PostResponse
-            {
-                Success = result.Posted,
-                AppliedChanges = result.AppliedChanges,
-                ServerGeneration = result.ServerGeneration,
-                BlockedByConflicts = result.BlockedByConflicts,
-            };
-
-            await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(context).ConfigureAwait(false);
-            return Results.Json(response, VersionManagementJsonContext.Default.PostResponse,
-                contentType: "application/json");
-        }
-        catch (AgentFeatureWriteApprovalRequiredException ex)
-        {
-            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
-        }
-        catch (VersionLockedException ex)
-        {
-            return InProgress(context, ex);
-        }
+        return await ExecutePostAsync(versionManager, target, new ContextToken(context, cancellationToken)).ConfigureAwait(false);
     }
 
     private static async Task<IResult> HandleJobStatus(
@@ -1170,15 +1156,13 @@ public static partial class VersionManagementServerEndpoints
 
     private static async Task<MetadataV2Service?> FindServiceAsync(string serviceId, ContextToken call)
     {
-        if (call.Context.RequestServices.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
-        {
-            return null;
-        }
-
-        var snapshot = await graphProvider.GetCurrentAsync(call.CancellationToken).ConfigureAwait(false);
-        return snapshot.Graph.Services.FirstOrDefault(service =>
-            string.Equals(service.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(service.EffectivePublicName, serviceId, StringComparison.OrdinalIgnoreCase));
+        var validation = await FeatureServerResourceValidationHelpers.ValidateServiceV2Async(
+            call.Context.RequestServices.GetRequiredService<IResourceValidator>(),
+            serviceId,
+            call.Context,
+            logger: null,
+            call.CancellationToken).ConfigureAwait(false);
+        return validation.IsValid ? validation.Service : null;
     }
 
     private static async Task<VersionConflictInfo[]> RedactConflictsAsync(

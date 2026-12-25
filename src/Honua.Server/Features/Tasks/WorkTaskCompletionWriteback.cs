@@ -90,7 +90,7 @@ internal sealed class WorkTaskCompletionWriteback(
             Updates = [new EditFeature
             {
                 ObjectId = feature.Id,
-                Attributes = feature.Attributes.SetItems(mapped),
+                Attributes = mapped,
                 UpdateMode = EditUpdateMode.Partial,
                 PreserveOmittedGeometry = true,
                 PreserveOmittedMaskedAttributes = true,

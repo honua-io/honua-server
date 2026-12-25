@@ -336,10 +336,9 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests(PostgresFix
         // shared seed advisory lock to keep parallel [Collection("Database")] tests off
         // the 40P01 deadlock path.
         const string sql = """
-            DELETE FROM honua.layer_fields
+            DELETE FROM honua.layers
             WHERE layer_id IN (
                 SELECT layer_id FROM honua.service_layers WHERE service_name = @serviceName);
-            DELETE FROM honua.service_layers WHERE service_name = @serviceName;
             DELETE FROM honua.services WHERE service_name = @serviceName;
             """;
         await fixture.ApplyGlobalSeedSqlAsync(sql, command =>

@@ -10,11 +10,11 @@ using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
 using Microsoft.Extensions.DependencyInjection;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using SkiaSharp;
 
 namespace Honua.Protocols.Ogc.Classic;
@@ -266,7 +266,7 @@ internal static partial class OgcClassicRasterSupport
     private static byte[] CreateEnvelopeWkb(Envelope envelope)
     {
         var geometry = new GeometryFactory().ToGeometry(envelope);
-        return new WKBWriter().Write(geometry);
+        return new GeometryWkbWriter().Write(geometry);
     }
 
     private static byte[]? ResampleMercatorToGeographicPng(

@@ -20,7 +20,6 @@ using Honua.TestKit.Extensions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.Server.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -32,7 +31,7 @@ namespace Honua.Server.Tests.Features.Admin;
 [Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.ApprovalManagement)]
-public sealed class AgenticOpsLoopDeadLetterE2eTests(DatabaseFixtureAdapter database) : IAsyncLifetime
+public sealed class AgenticOpsLoopDeadLetterE2eTests : IAsyncLifetime
 {
     private const int SeededDeadLetters = 2;
     private const string FindingRule = "alert-dispatch-backlog";
@@ -46,9 +45,9 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests(DatabaseFixtureAdapter data
 
     public async Task InitializeAsync()
     {
-        await database.DataSource.ClearJobSubstrateAsync();
-
-        _fixture = HumanApprovalHttpClient.Configure(new WebAppFixture().WithProductionJobSubstrate(), _identity)
+        // Each case counts every alert dispatch and pending proposal in the database.
+        _fixture = HumanApprovalHttpClient.Configure(
+                new WebAppFixture().WithProductionJobSubstrate().UsePrivateDatabase(), _identity)
             .ConfigureWebHost(builder =>
             {
                 // Host settings are visible to Program before ConfigureAppConfiguration runs.
@@ -82,7 +81,6 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests(DatabaseFixtureAdapter data
             });
 
         await _fixture.InitializeAsync();
-        await ClearAlertStateAsync(_fixture);
         _dispatchHealth.Refresh = cancellationToken => _fixture
             .GetService<IAlertDispatchStore>()
             .GetBacklogAsync(cancellationToken);
@@ -100,8 +98,6 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests(DatabaseFixtureAdapter data
         {
             await _fixture.DisposeAsync();
         }
-
-        await database.DataSource.ClearJobSubstrateAsync();
     }
 
     [IntegrationTest]
@@ -263,16 +259,6 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests(DatabaseFixtureAdapter data
         }
 
         await MarkSeededDispatchesDeadLetterAsync(fixture, eventIds);
-    }
-
-    private static async Task ClearAlertStateAsync(WebAppFixture fixture)
-    {
-        var dataSource = fixture.GetService<NpgsqlDataSource>();
-        await using var connection = await dataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(
-            "TRUNCATE TABLE honua.alert_event_lifecycle, honua.alert_dispatch, honua.alert_events CASCADE",
-            connection);
-        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task MarkSeededDispatchesDeadLetterAsync(WebAppFixture fixture, HashSet<long> eventIds)

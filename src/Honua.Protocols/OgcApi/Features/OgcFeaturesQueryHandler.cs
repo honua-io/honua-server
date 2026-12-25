@@ -5,8 +5,10 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Buffers;
+using System.IO.Pipelines;
 using System.Linq;
 using System.Text.Json;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Caching;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -109,9 +111,32 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             OgcFeaturesLog.ItemsRequested(_logger, collectionId, limit, offset);
 
-            var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
+            var registeredQuery = await TryPrepareRegisteredQueryAsync(layerValidation, context, cancellationToken)
                 .ConfigureAwait(false);
-            var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, callerResource, publication.FieldAliases);
+            var cursorParse = ParseCursorParameter(request.Query);
+            var cursor = cursorParse.Cursor;
+            var parameters = new OgcFeaturesQueryParameters
+            {
+                Request = request,
+                FieldAliases = publication.FieldAliases,
+                Filter = filter,
+                Limit = limit,
+                Offset = offset,
+                Cursor = cursor,
+                Bbox = bbox,
+                Datetime = datetime,
+                Ids = ids,
+                Properties = properties,
+                Sortby = sortby,
+                Crs = crs,
+                F = f
+            };
+            var input = registeredQuery is null
+                ? await OgcFeaturesQueryInput.ResolveAsync(parameters, resource, cancellationToken).ConfigureAwait(false)
+                : OgcFeaturesQueryInput.FromRegisteredQuery(parameters, registeredQuery);
+            var callerResource = input.CallerResource;
+            var exposedFields = input.ExposedFields;
+            var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, callerResource, exposedFields);
             if (validationError is not null)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
@@ -122,13 +147,17 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return OgcCommonUtilities.CreateFormatError(context, formatError);
             }
 
-            var cursorParse = ParseCursorParameter(request.Query);
-            if (!cursorParse.IsValid) return StandardErrorHelpers.CreateBadRequest(context, cursorParse.Error ?? "Invalid cursor parameter.");
-            var cursor = cursorParse.Cursor;
-            var exposedFields = OgcExposedFieldMapping.For(callerResource, publication.FieldAliases);
-            var queryAdapterResult = await _queryParameterAdapter.ConvertAsync(
-                new OgcFeaturesQueryParameters { Request = request, FieldAliases = publication.FieldAliases, Filter = filter, Limit = limit, Offset = offset, Cursor = cursor, Bbox = bbox, Datetime = datetime, Ids = ids, Properties = properties, Sortby = sortby, Crs = crs, F = f },
-                resource, cancellationToken);
+            if (!cursorParse.IsValid)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, cursorParse.Error ?? "Invalid cursor parameter.");
+            }
+
+            var sortBinding = !string.IsNullOrWhiteSpace(sortby) && _providerQueryRouter is not null &&
+                service is not null && ShouldRouteProviderReader(publication)
+                ? snapshot.ResolveStorageBinding(publication)
+                : null;
+            var queryAdapterResult = await input.ConvertAsync(_queryParameterAdapter, sortBinding, cancellationToken)
+                .ConfigureAwait(false);
             if (!queryAdapterResult.IsSuccess || queryAdapterResult.Query == null)
             {
                 return StandardErrorHelpers.CreateBadRequest(
@@ -146,27 +175,13 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     unifiedQueryValidation.ErrorMessage ?? "Invalid query parameters.");
             }
 
-            var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource);
-            if (cursor.HasValue && resource.FindPrimaryIdField() is { } cursorIdField)
-            {
-                unifiedQuery = unifiedQuery with
-                {
-                    OrderBy = ImmutableArray.Create(new OrderByClause(
-                        cursorIdField.Name,
-                        ascending: true,
-                        cursorIdField.Type))
-                };
-            }
-
+            var unifiedQuery = OrderForCursor(
+                _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource), cursor, resource);
             var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource);
-            var featureReader = await ResolveReaderAsync(
-                snapshot,
-                service,
-                resource,
-                publication,
-                layerId,
-                FeatureProviderReadOperation.Query,
-                cancellationToken).ConfigureAwait(false);
+            var featureReader = registeredQuery is null
+                ? await ResolveReaderAsync(snapshot, service, resource, publication, layerId,
+                    FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false)
+                : await registeredQuery.ResolveReaderAsync(cancellationToken).ConfigureAwait(false);
             var resolvedStreamingFeatureStore = featureReader as IStreamingFeatureStore;
             var streamingFeatureStore = resolvedStreamingFeatureStore ?? _streamingFeatureStore;
 
@@ -207,15 +222,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var cacheTtl = !useStreaming && cacheableFormat && !adHocSpatial
                 ? GetItemsCacheTtl(context)
                 : TimeSpan.Zero;
-            var canCache = cacheTtl > TimeSpan.Zero;
-
-            var cacheKey = canCache
-                ? ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request)
-                : null;
-
-            if (canCache && cacheKey != null)
+            string? cacheKey = null;
+            string? cacheBaseUrl = null;
+            if (cacheTtl > TimeSpan.Zero)
             {
-                cacheKey = await _responseCache.BindKeyAsync(cacheKey, cancellationToken);
+                // A configuration reload during the feature read must not change the links
+                // rendered under a key already bound to the previous public URL.
+                cacheBaseUrl = BaseUrlResolver.GetBaseUrl(request);
+                cacheKey = await _responseCache.BindKeyAsync(
+                    ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request, cacheBaseUrl),
+                    cancellationToken);
                 var cached = await _responseCache.GetAsync<CachedResponse>(cacheKey, cancellationToken);
                 if (cached != null)
                 {
@@ -230,11 +246,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             if (hasCompatibleStreamingStore && string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
             {
-                var csvSchema = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
-                var csvFieldNames = ResolveCsvFieldNames(csvSchema, projectedProperties);
+                var csvFieldNames = ResolveExposedCsvFieldNames(callerResource, projectedProperties, exposedFields);
                 return CreateStreamingCsvResult(streamingFeatureStore, new CsvStreamQuery(resource, layerId, query)
                 {
                     FieldNames = csvFieldNames,
+                    ExposedFields = exposedFields,
                     AxisOrder = outputAxisOrder,
                     ProjectedProperties = projectedProperties,
                     CrsUri = outputCrsUri,
@@ -242,21 +258,17 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 }, cancellationToken);
             }
 
+            QueryResult<Feature>? preflightResult = null;
             if (useStreaming)
             {
-                // Pre-flight snapshot count used as numberMatched in streaming responses.
-                // This value is subject to a TOCTOU race: concurrent inserts or deletes
-                // between this COUNT and the stream open can make it stale. Per OGC API
-                // Features Part 1 §7.7, numberMatched is OPTIONAL and may be omitted when
-                // an exact count cannot be guaranteed. Here it is provided as an advisory
-                // snapshot estimate rather than an authoritative exact count (BH4-008).
-                // Clients performing paginated ingestion should treat numberMatched as
-                // informational. Pagination correctness is derived from the cursor-paging
-                // probe (limit+1 rows) below, not from this pre-flight count.
-                var snapshotCount = await featureReader.CountAsync(layerId, query, cancellationToken);
+                var countRequest = new StreamingCountRequest(featureReader, layerId, query);
+                var preflight = await countRequest.ReadAsync(context.Response,
+                    cacheableFormat ? resolvedStreamingFeatureStore as ICountedFeatureStreamReader : null,
+                    cancellationToken).ConfigureAwait(false);
+                var snapshotCount = preflight.Total;
 
                 // Avoid streaming for small result sets even when the requested limit is large.
-                if (snapshotCount > StreamingThreshold)
+                if (preflight.Buffered is null && snapshotCount > StreamingThreshold)
                 {
                     // hasMoreResults is NOT derived from snapshotCount here because there is
                     // a TOCTOU race between the COUNT query and the subsequent stream: concurrent
@@ -280,7 +292,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                             hiddenFields,
                             layerId,
                             query,
-                            cursor.HasValue ? null : snapshotCount, // advisory snapshot estimate; see comment above
+                            cursor.HasValue ? null : snapshotCount,
                             outputCrsUri,
                             outputAxisOrder,
                             streamGmlSchemaUrl,
@@ -312,22 +324,26 @@ internal sealed partial class OgcFeaturesQueryHandler(
                         effectiveOffset,
                         _maxOffset,
                         _ogcFeaturesOptions.IncludeFeatureLinks,
-                        cursor.HasValue ? null : snapshotCount, // advisory snapshot estimate; see comment above
+                        cursor.HasValue ? null : snapshotCount,
                         outputCrsUri,
                         cancellationToken)
                     {
+                        CountedPage = preflight.Page,
                         Publication = publication,
                         CanUseKeysetCursor = canUseKeysetCursor,
                         AfterCursor = cursor
                     };
                 }
+
+                preflightResult = preflight.Buffered;
             }
 
             var useNativeGeoJson = string.Equals(outputFormat, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase) ||
                                    string.Equals(outputFormat, MediaTypes.Json, StringComparison.OrdinalIgnoreCase);
+            var baseUrl = cacheBaseUrl ?? BaseUrlResolver.GetBaseUrl(context);
             var includeFeatureLinks = _ogcFeaturesOptions.IncludeFeatureLinks;
             var linkTemplate = includeFeatureLinks
-                ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat))
+                ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), baseUrl)
                 : null;
             QueryResult<GmlFeature>? gmlResult = null;
             QueryResult<Feature>? featureResult = null;
@@ -348,7 +364,12 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var canUseRawPointGeoJsonFastPath = canUseRawGeoJsonFastPath &&
                                                 CanUseRawPointGeoJsonFastPath(resource, query);
 
-            if (canUseRawPointGeoJsonFastPath &&
+            var hasExactTotal = preflightResult.HasValue;
+            if (preflightResult is { } exactPage)
+            {
+                featureResult = exactPage;
+            }
+            else if (canUseRawPointGeoJsonFastPath &&
                 featureReader is IPagedRawGeoServicesFeatureStore rawPointFeatureStore)
             {
                 pagedRawPointResult = await rawPointFeatureStore.QueryGeoServicesRawPointPageAsync(
@@ -368,23 +389,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else if (omitExactNumberMatched && useNativeGeoJson && featureReader is IPagedGeoJsonFeatureStore pagedGeoJsonFeatureStore)
             {
                 pagedEncodedResult = await pagedGeoJsonFeatureStore.QueryGeoJsonPageAsync(layerId, query, cancellationToken);
-                features = pagedEncodedResult.Value.Items
-                    .Select(feature =>
-                    {
-                        ImmutableArray<Link>? links = linkTemplate?.Build(
-                            OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                        return ToOgcFeature(feature, new OgcFeatureProjection
-                        {
-                            Resource = resource,
-                            AxisOrder = outputAxisOrder,
-                            GeometryServices = _geometryServices,
-                            ProjectedProperties = projectedProperties,
-                            Links = links,
-                            Schema = featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false),
-                            ExposedFields = exposedFields
-                        });
-                    })
-                    .ToArray();
             }
             else if (omitExactNumberMatched && featureReader is IPagedFeatureReader pagedFeatureReader)
             {
@@ -393,7 +397,17 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else if (useNativeGeoJson && featureReader is IGeoJsonFeatureStore geoJsonFeatureStore)
             {
                 encodedResult = await geoJsonFeatureStore.QueryGeoJsonAsync(layerId, query, cancellationToken);
-                features = encodedResult.Value.Items
+            }
+            else
+            {
+                featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
+                hasExactTotal = IsExactEmptyPage(featureReader, query, featureResult.Value);
+            }
+
+            var encodedItems = pagedEncodedResult?.Items ?? encodedResult?.Items;
+            if (encodedItems.HasValue)
+            {
+                features = encodedItems.Value
                     .Select(feature =>
                     {
                         ImmutableArray<Link>? links = linkTemplate?.Build(
@@ -410,10 +424,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
                         });
                     })
                     .ToArray();
-            }
-            else
-            {
-                featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
             }
 
             var featureItems = pagedFeatureResult?.Items ?? featureResult?.Items;
@@ -455,13 +465,13 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 queryHasMoreResults = gmlResult.Value.HasMoreResults;
             }
 
-            // SQL Server, Oracle, Redshift, and Snowflake report the page length as TotalCount.
+            // Some readers report the page length as TotalCount.
             // numberMatched must be the match count or be omitted, never the page size.
             if (cursor.HasValue)
             {
                 queryTotalCount = null;
             }
-            else if (queryTotalCount is long reportedTotal
+            else if (!hasExactTotal && queryTotalCount is long reportedTotal
                 && IsPageSizedTotal(reportedTotal, numberReturned, queryHasMoreResults, effectiveOffset))
             {
                 queryTotalCount = omitExactNumberMatched
@@ -472,19 +482,18 @@ internal sealed partial class OgcFeaturesQueryHandler(
             OgcFeaturesLog.ItemsQueryCompleted(_logger, collectionId, numberReturned, queryTotalCount, stopwatch.Elapsed.TotalMilliseconds);
             HonuaTelemetry.SetSuccess(featureActivity, numberReturned);
 
-            var baseUrl = BaseUrlResolver.GetBaseUrl(context);
             var collectionSegment = Uri.EscapeDataString(collectionId);
             var basePath = $"{baseUrl}/ogc/features/collections/{collectionSegment}/items";
 
             var lastObjectId = canUseKeysetCursor
                 ? ResolveLastObjectId(new ItemsLastObjectIdSource { RawPoints = pagedRawPointResult, RawGeoJson = pagedRawResult, PagedEncoded = pagedEncodedResult, PagedFeatures = pagedFeatureResult, Encoded = encodedResult, Features = featureResult, Gml = gmlResult })
                 : null;
-            var links = BuildResponseItemsLinks(context, new ItemsLinkTarget(request, collectionId, new ItemsLinkFormat(basePath, outputFormat)),
+            var links = BuildResponseItemsLinks(context, new ItemsLinkTarget(request, collectionId, new ItemsLinkFormat(basePath, outputFormat)) { BaseUrl = baseUrl },
                 new ItemsPagingState { Limit = effectiveLimit, Offset = effectiveOffset, MaxOffset = _maxOffset, HasMoreResults = queryHasMoreResults, NextCursor = lastObjectId, AfterCursor = cursor });
 
             context.Response.Headers["Content-Crs"] = FormatContentCrs(outputCrsUri);
 
-            var cacheTarget = new CollectionCacheTarget(outputFormat, canCache ? cacheKey : null, cacheTtl);
+            var cacheTarget = new CollectionCacheTarget(outputFormat, cacheKey, cacheTtl);
 
             if (pagedRawPointResult.HasValue)
             {
@@ -532,7 +541,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             if (string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
             {
                 var fieldNames = ResolveExposedCsvFieldNames(callerResource, projectedProperties, exposedFields);
-                var csv = OgcResponseFormatter.BuildCsvResponse(features, fieldNames, resource.FindPrimaryIdField()?.Name);
+                var csv = OgcResponseFormatter.BuildCsvResponse(features, fieldNames, exposedFields.ExposedIdentifierName(resource));
                 return Results.Text(csv, MediaTypes.Csv);
             }
 
@@ -623,7 +632,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
             // still returns 404 before those parameter errors.
             var parameterError = OgcCommonUtilities.ValidateQueryParameters(
                 request, OgcFeaturesUtilities.AllowedQueryParameters.Item);
-            string? boundItemCacheKey = null;
+            string? cacheKey = null;
+            string? cacheBaseUrl = null;
             if (parameterError is null
                 && OgcCommonUtilities.TryGetOutputFormat(f, context, isFeatureContent: true, out var earlyFormat, out _)
                 && (string.Equals(earlyFormat, MediaTypes.Json, StringComparison.OrdinalIgnoreCase)
@@ -644,22 +654,22 @@ internal sealed partial class OgcFeaturesQueryHandler(
                         cancellationToken).ConfigureAwait(false);
                     if (earlyCrs.IsSuccess)
                     {
-                        var earlyKey = await _responseCache.BindKeyAsync(
-                            ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request),
+                        cacheBaseUrl = BaseUrlResolver.GetBaseUrl(request);
+                        cacheKey = await _responseCache.BindKeyAsync(
+                            ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request, cacheBaseUrl),
                             cancellationToken).ConfigureAwait(false);
-                        var earlyCached = await _responseCache.GetAsync<CachedResponse>(earlyKey, cancellationToken)
+                        var earlyCached = await _responseCache.GetAsync<CachedResponse>(cacheKey, cancellationToken)
                             .ConfigureAwait(false);
                         if (earlyCached != null)
                         {
                             context.Response.Headers["Content-Crs"] = FormatContentCrs(earlyCrs.Definition.Uri);
                             return ResponseCacheUtilities.CreateResultFromCachedResponse(context, earlyCached, _etagService);
                         }
-
-                        boundItemCacheKey = earlyKey;
                     }
                 }
             }
 
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var featureReader = await ResolveReaderAsync(
                 snapshot,
                 service,
@@ -668,8 +678,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 layerId,
                 FeatureProviderReadOperation.Query,
                 cancellationToken).ConfigureAwait(false);
-
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var resolvedFeature = await OgcFeatureIdentifierResolver.ResolveAsync(
                 featureReader,
                 _queryProcessor,
@@ -720,13 +728,12 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 canCache = false;
             }
 
-            var cacheKey = boundItemCacheKey ?? (canCache
-                ? ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request)
-                : null);
-
-            if (canCache && cacheKey != null && boundItemCacheKey == null)
+            if (canCache && cacheKey is null)
             {
-                cacheKey = await _responseCache.BindKeyAsync(cacheKey, cancellationToken);
+                cacheBaseUrl = BaseUrlResolver.GetBaseUrl(request);
+                cacheKey = await _responseCache.BindKeyAsync(
+                    ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request, cacheBaseUrl),
+                    cancellationToken);
                 var cached = await _responseCache.GetAsync<CachedResponse>(cacheKey, cancellationToken);
                 if (cached != null)
                 {
@@ -802,9 +809,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var ogcFeature = BuildSingleItemOgcFeature(new SingleItemOgcFeatureInput
             {
                 ResponseFeature = responseFeature,
-                Request = request,
-                CollectionId = collectionId,
-                OutputFormat = outputFormat,
+                LinkTemplate = _ogcFeaturesOptions.IncludeFeatureLinks
+                    ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl)
+                    : null,
                 Resource = resource,
                 AxisOrder = crsDefinition.AxisOrder,
                 ExposedFields = exposedFields
@@ -909,6 +916,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
     }
 
     private static string FormatContentCrs(string crsUri) => $"<{crsUri}>";
+
+    private ValueTask<FeatureProviderQueryRouter.RegisteredQuery?> TryPrepareRegisteredQueryAsync(
+        LayerValidationHelpers.MetadataV2ValidationResult validation, HttpContext context, CancellationToken cancellationToken)
+        => _providerQueryRouter is not null && _queryParameterAdapter is OgcFeaturesQueryParameterAdapter
+            && validation.ToServiceLayer() is { } layer && ShouldRouteProviderReader(layer.Publication)
+            && context.RequestServices.GetService<IFieldMaskSource>() is IRegisteredLayerMaskSource masks
+                ? _providerQueryRouter.TryPrepareRegisteredQueryAsync(layer, masks, cancellationToken)
+                : default;
 
     private async Task<IFeatureReader> ResolveReaderAsync(
         MetadataV2GraphSnapshot snapshot,
@@ -1218,101 +1233,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
         return false;
     }
 
-    // Cursor-paging overload: the caller passes a stream of limit+1 rows (maxFeatures+1 from
-    // the provider), and a delegate that produces the final links once hasMoreResults is known.
-    // Links are written at the end of the JSON body so hasMoreResults can be deferred until
-    // after the stream has been consumed.
-    private static async Task StreamFeatureCollectionAsync(
-        HttpContext context,
-        IAsyncEnumerable<Feature> features,
-        MetadataV2Object resource,
-        string collectionId,
-        AxisOrder axisOrder,
-        OgcFeaturesGeometryServices geometryServices,
-        ImmutableHashSet<string>? projectedProperties,
-        string outputFormat,
-        int maxFeatures,
-        Func<bool, long?, ImmutableArray<Link>> buildLinks,
-        bool includeFeatureLinks,
-        long? numberMatched,
-        CancellationToken cancellationToken)
-    {
-        // Do not commit a FeatureCollection prefix until source admission succeeds.
-        await using var enumerator = features.GetAsyncEnumerator(cancellationToken);
-        var hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
-
-        using var writer = new Utf8JsonWriter(context.Response.BodyWriter, new JsonWriterOptions
-        {
-            Indented = false,
-            SkipValidation = true
-        });
-
-        writer.WriteStartObject();
-        writer.WriteString("type", "FeatureCollection");
-        writer.WriteStartArray("features");
-
-        var numberReturned = 0;
-        var hasMoreResults = false;
-        long? lastObjectId = null;
-        var featuresSinceFlush = 0;
-        GeoJsonFeatureBaseBuilder.PreparedSchema? featureSchema = null;
-        var linkTemplate = includeFeatureLinks
-            ? OgcFeatureLinkTemplate.Create(context.Request, new(collectionId, outputFormat))
-            : null;
-        while (hasFeature)
-        {
-            var feature = enumerator.Current;
-            if (numberReturned >= maxFeatures)
-            {
-                // The limit+1 probe row exists: there is a next page.
-                hasMoreResults = true;
-                break;
-            }
-
-            lastObjectId = feature.Id;
-            ImmutableArray<Link>? featureLinks = linkTemplate?.Build(
-                OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-            var ogcFeature = ToOgcFeature(feature, new OgcFeatureProjection
-            {
-                Resource = resource,
-                AxisOrder = axisOrder,
-                GeometryServices = geometryServices,
-                ProjectedProperties = projectedProperties,
-                Links = featureLinks,
-                Schema = featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)
-            });
-            JsonSerializer.Serialize(writer, ogcFeature, OgcJsonContext.Default.GeoJsonFeature);
-
-            numberReturned++;
-            if (++featuresSinceFlush >= StreamingFlushInterval)
-            {
-                await writer.FlushAsync(cancellationToken);
-                await context.Response.BodyWriter.FlushAsync(cancellationToken);
-                featuresSinceFlush = 0;
-            }
-
-            hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
-        }
-
-        writer.WriteEndArray();
-        if (numberMatched.HasValue)
-        {
-            writer.WriteNumber("numberMatched", numberMatched.Value);
-        }
-        writer.WriteNumber("numberReturned", numberReturned);
-        writer.WritePropertyName("links");
-        var links = buildLinks(hasMoreResults, lastObjectId);
-        JsonSerializer.Serialize(writer, links, OgcJsonContext.Default.ImmutableArrayLink);
-
-        writer.WriteString("timeStamp", OgcTimestampFormatter.Format(DateTimeOffset.UtcNow));
-        writer.WriteEndObject();
-
-        await writer.FlushAsync(cancellationToken);
-        // Flush the pipe as well as the JSON writer. The server owns HTTP framing and
-        // completes the response after the result and surrounding middleware finish.
-        await context.Response.BodyWriter.FlushAsync(cancellationToken);
-    }
-
     private static void AppendLinkHeaders(HttpContext context, ImmutableArray<Link> links)
     {
         foreach (var link in links.Where(link => !string.IsNullOrEmpty(link.Href)))
@@ -1324,8 +1244,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
     // Cursor-paging streaming result for JSON (GeoJSON / application/json) responses.
     // The query is issued with Limit = effectiveLimit + 1; the extra row determines
     // hasMoreResults without relying on the stale pre-flight COUNT.
-    private sealed class StreamingItemsResult : IResult
+    internal sealed class StreamingItemsResult : IResult
     {
+        internal ICountedFeaturePage? CountedPage { get; init; }
+
         private readonly IStreamingFeatureStore _streamingFeatureStore;
         private readonly MetadataV2Object _resource;
         private readonly int _storageLayerId;
@@ -1398,28 +1320,128 @@ internal sealed partial class OgcFeaturesQueryHandler(
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 httpContext.RequestAborted,
                 _requestCancellationToken);
-            var stream = _streamingFeatureStore.StreamFeaturesAsync(
-                _storageLayerId,
-                _query,
-                linkedCts.Token);
+            var cancellationToken = linkedCts.Token;
 
-            var target = new ItemsLinkTarget(httpContext.Request, _collectionId, new ItemsLinkFormat(_streamBasePath, _outputFormat));
-            await StreamFeatureCollectionAsync(
-                httpContext,
-                stream,
-                _resource,
-                _collectionId,
-                _axisOrder,
-                _geometryServices,
-                _projectedProperties,
-                _outputFormat,
-                _effectiveLimit,
-                (hasMore, lastObjectId) => BuildItemsLinks(
-                    target,
-                    hasMore ? CreateMoreResultsPagingState(lastObjectId) : CreateFinalPagePagingState()),
-                _includeFeatureLinks,
-                _numberMatched,
-                linkedCts.Token);
+            using var writer = new Utf8JsonWriter(httpContext.Response.BodyWriter, new JsonWriterOptions { SkipValidation = true });
+            if (await WriteFeaturesAsync(httpContext, writer, cancellationToken).ConfigureAwait(false) is not { } page)
+            {
+                return;
+            }
+
+            // The limit+1 probe can leave the source reader open. Release it before building
+            // links and waiting for the client to drain the final response bytes.
+            writer.WriteEndArray();
+            if (_numberMatched is long matched)
+            {
+                writer.WriteNumber("numberMatched", matched);
+            }
+            writer.WriteNumber("numberReturned", page.NumberReturned);
+            writer.WritePropertyName("links");
+            var links = BuildItemsLinks(
+                new ItemsLinkTarget(httpContext.Request, _collectionId, new ItemsLinkFormat(_streamBasePath, _outputFormat)),
+                page.HasMoreResults ? CreateMoreResultsPagingState(page.LastObjectId) : CreateFinalPagePagingState());
+            JsonSerializer.Serialize(writer, links, OgcJsonContext.Default.ImmutableArrayLink);
+            writer.WriteString("timeStamp", OgcTimestampFormatter.Format(DateTimeOffset.UtcNow));
+            writer.WriteEndObject();
+            await FlushAsync(httpContext, writer, cancellationToken).ConfigureAwait(false);
+        }
+
+        [RequiresPublishedLayerScope]
+        private async Task<(int NumberReturned, bool HasMoreResults, long? LastObjectId)?> WriteFeaturesAsync(
+            HttpContext context, Utf8JsonWriter writer, CancellationToken cancellationToken)
+        {
+            await using var page = CountedPage;
+            var stream = page?.StreamWithProbeAsync(cancellationToken)
+                ?? _streamingFeatureStore.StreamFeaturesAsync(_storageLayerId, _query, cancellationToken);
+            await using var enumerator = stream.GetAsyncEnumerator(cancellationToken);
+            // Do not commit a FeatureCollection prefix until source admission succeeds.
+            var hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
+            WriteCollectionHeader(writer);
+            if (!hasFeature)
+            {
+                return (0, false, null);
+            }
+
+            var prepared = PrepareFeatureWrite(context.Request);
+            var numberReturned = 0;
+            long? lastObjectId = null;
+            while (hasFeature && numberReturned < _effectiveLimit)
+            {
+                var feature = enumerator.Current;
+                WriteStreamedFeature(writer, feature, prepared);
+                lastObjectId = feature.Id;
+                numberReturned++;
+                // At the page limit, probe for a next row and release the reader before the final flush.
+                if (numberReturned < _effectiveLimit && numberReturned % StreamingFlushInterval == 0 &&
+                    (await FlushAsync(context, writer, cancellationToken).ConfigureAwait(false)).IsCompleted)
+                {
+                    return null;
+                }
+                hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
+            }
+            return (numberReturned, hasFeature, lastObjectId);
+        }
+
+        private static void WriteStreamedFeature(
+            Utf8JsonWriter writer,
+            Feature row,
+            (DirectFeaturePayloadContext Payload, DirectFeatureWritePlan? Plan) prepared)
+        {
+            if (prepared.Plan is { } plan && !HasNonFiniteAttribute(row))
+            {
+                WriteDirectFeature(writer, row, plan);
+                return;
+            }
+
+            var feature = MaterializeDirectFallbackFeature(row, prepared.Payload);
+            JsonSerializer.Serialize(writer, feature, OgcJsonContext.Default.GeoJsonFeature);
+        }
+
+        private (DirectFeaturePayloadContext Payload, DirectFeatureWritePlan? Plan) PrepareFeatureWrite(HttpRequest request)
+        {
+            var payload = CreatePayloadContext(request);
+            var plan = CanUseDirectFeatureWrite(_outputFormat, payload.LinkTemplate)
+                ? BuildDirectFeatureWritePlan(payload)
+                : null;
+            return (payload, plan);
+        }
+
+        // The buffered writer converts non-finite numbers to null. Preserve the stream
+        // serializer's rejection of visible values after applying the usual field mask.
+        private static bool HasNonFiniteAttribute(Feature feature)
+        {
+            foreach (var attribute in feature.Attributes)
+            {
+                if (attribute.Value is double d && !double.IsFinite(d) ||
+                    attribute.Value is float f && !float.IsFinite(f))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private DirectFeaturePayloadContext CreatePayloadContext(HttpRequest request) => new()
+        {
+            Resource = _resource,
+            AxisOrder = _axisOrder,
+            GeometryServices = _geometryServices,
+            ProjectedProperties = _projectedProperties,
+            IdFormat = FeatureIdFormat.StringOrInteger,
+            LinkTemplate = _includeFeatureLinks
+                ? OgcFeatureLinkTemplate.Create(request, new(_collectionId, _outputFormat))
+                : null,
+            Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(_resource, includeAdditionalAttributes: false)
+        };
+
+        private static async ValueTask<FlushResult> FlushAsync(
+            HttpContext context, Utf8JsonWriter writer, CancellationToken cancellationToken)
+        {
+            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            var result = await context.Response.BodyWriter.FlushAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
         }
 
         private ItemsPagingState CreatePreStreamPagingState() => new()

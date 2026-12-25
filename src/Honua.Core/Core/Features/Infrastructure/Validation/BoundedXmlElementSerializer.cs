@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 
 namespace Honua.Core.Features.Infrastructure.Validation;
 
@@ -28,9 +29,10 @@ public static class BoundedXmlElementSerializer
         using var buffer = new BoundedStringWriter(maxCharacters);
         using (var writer = XmlWriter.Create(buffer, FragmentSettings))
         {
+            var enclosing = new EnclosingNamespaces(XmlPrefixScope.Of(container));
             foreach (var node in container.Nodes())
             {
-                WriteNode(writer, node);
+                WriteNode(writer, node, enclosing);
             }
         }
 
@@ -46,18 +48,25 @@ public static class BoundedXmlElementSerializer
         using var buffer = new BoundedStringWriter(maxCharacters);
         using (var writer = XmlWriter.Create(buffer, FragmentSettings))
         {
-            WriteElement(writer, element, ancestorNamespaces);
+            WriteElement(writer, element, new EnclosingNamespaces(EnclosingScope(element), ancestorNamespaces));
         }
 
         return buffer.ToString();
     }
 
-    private static void WriteNode(XmlWriter writer, XNode node)
+    private static XmlPrefixScope EnclosingScope(XElement element)
+        => element.Parent is { } parent ? XmlPrefixScope.Of(parent) : XmlPrefixScope.Outermost;
+
+    private readonly record struct EnclosingNamespaces(
+        XmlPrefixScope Scope,
+        Dictionary<string, string>? DeclareOnElement = null);
+
+    private static void WriteNode(XmlWriter writer, XNode node, EnclosingNamespaces enclosing)
     {
         switch (node)
         {
             case XElement childElement:
-                WriteElement(writer, childElement, extraNamespaces: null);
+                WriteElement(writer, childElement, enclosing);
                 break;
             case XCData cdata:
                 writer.WriteCData(cdata.Value);
@@ -68,23 +77,21 @@ public static class BoundedXmlElementSerializer
         }
     }
 
-    private static void WriteElement(
-        XmlWriter writer,
-        XElement element,
-        Dictionary<string, string>? extraNamespaces)
+    private static void WriteElement(XmlWriter writer, XElement element, EnclosingNamespaces enclosing)
     {
-        var ns = element.Name.NamespaceName;
+        var scope = enclosing.Scope.Enter(element);
+        var ns = element.Name.NamespaceUri();
         var prefix = string.IsNullOrEmpty(ns)
             ? string.Empty
-            : element.GetPrefixOfNamespace(element.Name.Namespace) ?? string.Empty;
+            : scope.PrefixOf(ns) ?? string.Empty;
 
         writer.WriteStartElement(prefix, element.Name.LocalName, ns);
-        WriteNamespaceAttributes(writer, element, new ElementWriteContext(prefix, ns, extraNamespaces));
-        WriteValueAttributes(writer, element);
+        WriteNamespaceAttributes(writer, element, new ElementWriteContext(prefix, ns, enclosing.DeclareOnElement));
+        WriteValueAttributes(writer, element, scope);
 
         foreach (var child in element.Nodes())
         {
-            WriteNode(writer, child);
+            WriteNode(writer, child, new EnclosingNamespaces(scope));
         }
 
         writer.WriteEndElement();
@@ -117,12 +124,12 @@ public static class BoundedXmlElementSerializer
         HashSet<string>? declaredPrefixes = null;
         foreach (var attribute in element.Attributes())
         {
-            if (!attribute.IsNamespaceDeclaration)
+            if (!attribute.DeclaresNamespace())
             {
                 continue;
             }
 
-            var declaredPrefix = attribute.Name.NamespaceName.Length == 0 ? string.Empty : attribute.Name.LocalName;
+            var declaredPrefix = attribute.DeclaredPrefix();
             declaredPrefixes ??= new HashSet<string>(StringComparer.Ordinal);
             declaredPrefixes.Add(declaredPrefix);
 
@@ -168,23 +175,23 @@ public static class BoundedXmlElementSerializer
         }
     }
 
-    private static void WriteValueAttributes(XmlWriter writer, XElement element)
+    private static void WriteValueAttributes(XmlWriter writer, XElement element, XmlPrefixScope scope)
     {
         foreach (var attribute in element.Attributes())
         {
-            if (attribute.IsNamespaceDeclaration)
+            if (attribute.DeclaresNamespace())
             {
                 continue;
             }
 
-            var attrNs = attribute.Name.NamespaceName;
+            var attrNs = attribute.Name.NamespaceUri();
             if (string.IsNullOrEmpty(attrNs))
             {
                 writer.WriteAttributeString(attribute.Name.LocalName, attribute.Value);
                 continue;
             }
 
-            var attrPrefix = element.GetPrefixOfNamespace(attribute.Name.Namespace);
+            var attrPrefix = scope.PrefixOf(attrNs);
             writer.WriteAttributeString(attrPrefix, attribute.Name.LocalName, attrNs, attribute.Value);
         }
     }
@@ -198,7 +205,7 @@ public static class BoundedXmlElementSerializer
         }
 
         var referenced = new Dictionary<string, string>(StringComparer.Ordinal);
-        CollectReferencedPrefixes(element, new PrefixCollectionState(ancestorMap, referenced));
+        CollectReferencedPrefixes(element, new PrefixCollectionState(ancestorMap, referenced, EnclosingScope(element)));
         return referenced.Count == 0 ? null : referenced;
     }
 
@@ -209,12 +216,12 @@ public static class BoundedXmlElementSerializer
         {
             foreach (var attribute in ancestor.Attributes())
             {
-                if (!attribute.IsNamespaceDeclaration)
+                if (!attribute.DeclaresNamespace())
                 {
                     continue;
                 }
 
-                var prefix = attribute.Name.NamespaceName.Length == 0 ? string.Empty : attribute.Name.LocalName;
+                var prefix = attribute.DeclaredPrefix();
                 map ??= new Dictionary<string, string>(StringComparer.Ordinal);
                 map.TryAdd(prefix, attribute.Value);
             }
@@ -223,42 +230,37 @@ public static class BoundedXmlElementSerializer
         return map;
     }
 
-    private static void CollectReferencedPrefixes(
-        XElement root,
-        PrefixCollectionState state)
+    private static void CollectReferencedPrefixes(XElement element, PrefixCollectionState enclosing)
     {
-        foreach (var current in root.DescendantsAndSelf())
+        var state = enclosing with { Scope = enclosing.Scope.Enter(element) };
+        TryRecordNamespace(element.Name.NamespaceUri(), state);
+        foreach (var attribute in element.Attributes().Where(static attribute => !attribute.DeclaresNamespace()))
         {
-            TryRecordNamespace(current, current.Name.Namespace, state);
-            foreach (var attribute in current.Attributes())
-            {
-                if (!attribute.IsNamespaceDeclaration)
-                {
-                    TryRecordNamespace(current, attribute.Name.Namespace, state);
-                    ScanQNamePrefixes(attribute.Value, state);
-                }
-            }
+            TryRecordNamespace(attribute.Name.NamespaceUri(), state);
+            ScanQNamePrefixes(attribute.Value, state);
+        }
 
-            foreach (var textNode in current.Nodes().OfType<XText>())
-            {
-                ScanQNamePrefixes(textNode.Value, state);
-            }
+        foreach (var textNode in element.Nodes().OfType<XText>())
+        {
+            ScanQNamePrefixes(textNode.Value, state);
+        }
+
+        foreach (var child in element.Elements())
+        {
+            CollectReferencedPrefixes(child, state);
         }
     }
 
-    private static void TryRecordNamespace(
-        XElement element,
-        XNamespace ns,
-        PrefixCollectionState state)
+    private static void TryRecordNamespace(string namespaceUri, PrefixCollectionState state)
     {
-        if (string.IsNullOrEmpty(ns.NamespaceName))
+        if (namespaceUri.Length == 0)
         {
             return;
         }
 
-        var prefix = element.GetPrefixOfNamespace(ns) ?? string.Empty;
+        var prefix = state.Scope.PrefixOf(namespaceUri) ?? string.Empty;
         if (state.AncestorMap.TryGetValue(prefix, out var uri)
-            && string.Equals(uri, ns.NamespaceName, StringComparison.Ordinal))
+            && string.Equals(uri, namespaceUri, StringComparison.Ordinal))
         {
             state.Referenced.TryAdd(prefix, uri);
         }
@@ -293,7 +295,8 @@ public static class BoundedXmlElementSerializer
 
     private readonly record struct PrefixCollectionState(
         Dictionary<string, string> AncestorMap,
-        Dictionary<string, string> Referenced);
+        Dictionary<string, string> Referenced,
+        XmlPrefixScope Scope);
 
     private static bool IsNcNameChar(char ch)
         => char.IsLetterOrDigit(ch) || ch is '_' or '-' or '.';

@@ -285,6 +285,12 @@ internal static partial class GeoservicesImportEndpoints
             return;
         }
 
+        if (MigrationTimeoutValidation.Validate(request.RequestTimeoutSeconds, "RequestTimeoutSeconds") is { } timeoutError)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(request.TargetSchema) &&
             !ImportValidationHelpers.IsValidSchemaName(request.TargetSchema))
         {

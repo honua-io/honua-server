@@ -279,49 +279,35 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
 
         var stored = await fieldConfigurationStore.UpdateFieldConfigurationsAsync(
                 storageLayerId,
-                savedResource is null ? updates : CompleteUpdates(savedResource, updates),
+                savedResource is null ? updates : CompleteUpdates(savedResource, updates, legacyConfigurations),
                 cancellationToken)
             .ConfigureAwait(false);
         return new AdminLayerFieldApplyResult(false, null, stored) { SavedResource = savedResource };
     }
 
     // The field store gets every setting of a saved field, so a setting it held that the graph never served
-    // cannot stand in for the field after its last graph setting is cleared.
+    // cannot stand in for the field after its last graph setting is cleared. A domain the save left alone and the store
+    // never held stays out of it, so the store shows which domains were saved rather than published by the source.
     private static LayerFieldConfigurationUpdate[] CompleteUpdates(
         MetadataV2Object savedResource,
-        IReadOnlyList<LayerFieldConfigurationUpdate> updates)
+        IReadOnlyList<LayerFieldConfigurationUpdate> updates,
+        IReadOnlyList<LayerFieldConfiguration> stored)
     {
         var savedFields = SchemaFieldsByName(savedResource);
         return updates
             .Select(update => savedFields.TryGetValue(update.Name, out var saved)
                 ? new LayerFieldConfigurationUpdate(update.Name, saved.Alias, saved.Domain, saved.Hidden)
+                {
+                    KeepsDomain = update.KeepsDomain && stored.ForField(update.Name)?.Domain is null,
+                }
                 : update)
             .ToArray();
     }
 
-    // A graph projected from the V1 catalog carries no alias, domain or visibility settings, so the field store's settings
-    // stand in for the fields the graph has not configured, both when read and when saved. Configured graph fields always win:
-    // they are what the protocols serve, and a published domain or source alias is recorded only there.
     private static MetadataV2Object CarryLegacyConfigurations(
         MetadataV2Object resource,
         IReadOnlyList<LayerFieldConfiguration> legacyConfigurations)
-    {
-        if (legacyConfigurations.Count == 0)
-        {
-            return resource;
-        }
-
-        var legacyMap = legacyConfigurations.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
-        var fields = resource.SchemaFields
-            .Select(field => IsUnconfigured(field) && legacyMap.TryGetValue(field.Name, out var legacy)
-                ? field with { Alias = legacy.Alias, Domain = legacy.Domain, Hidden = legacy.Hidden }
-                : field)
-            .ToArray();
-        return resource with { SchemaFields = fields };
-    }
-
-    private static bool IsUnconfigured(MetadataV2Field field)
-        => field.Alias is null && field.Domain is null && !field.Hidden;
+        => resource with { SchemaFields = resource.SchemaFields.WithStoredSettings(legacyConfigurations) };
 
     private static MetadataV2Object ApplyFieldConfigurationUpdates(
         MetadataV2Object resource,

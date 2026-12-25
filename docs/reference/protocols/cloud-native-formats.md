@@ -207,6 +207,8 @@ The Zarr reader (`ZarrMetadataExtractor`/`ZarrSubsetReader`) reads both **Zarr v
 
 CF packing is applied on read: an array with `scale_factor` and/or `add_offset` is served as `float64` physical values (`stored * scale_factor + add_offset`) by every read path, its stored fill value becomes NaN, and its schema, pixel type and statistics describe the physical values. A factor that is not a finite number, or a zero `scale_factor`, rejects the store.
 
+For a store without Honua root attributes, the scan reads the axes from the CF coordinate variables. A time axis is usable only when its steps are even and ascending and its `calendar` is `standard`, `gregorian` or `proleptic_gregorian`. The scan gives any other time axis, such as one with a step per month, no time extent, and requests for a time on it are refused. Refresh a store that was registered before to apply this rule. Point reads accept longitudes from -180 to 180 and from 0 to 360, whichever range the store uses.
+
 ### Zarr metadata, chunk integrity, and compatibility
 
 The [executable Zarr support contract](zarr-support.md) publishes supported dtype,

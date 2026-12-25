@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Configuration;
+using Honua.Core.Geometries;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
@@ -48,7 +49,7 @@ internal sealed class LayerSimplifyExecutor : LayerSourcedFeatureExecutor
 
             NtsGeometry simplified = preserveTopology
                 ? TopologyPreservingSimplifier.Simplify(geometry, tolerance)
-                : DouglasPeuckerSimplifier.Simplify(geometry, tolerance);
+                : LineSimplification.Simplify(geometry, tolerance, new LineSimplificationBudget(long.MaxValue, cancellationToken));
 
             if (simplified is null || simplified.IsEmpty)
             {

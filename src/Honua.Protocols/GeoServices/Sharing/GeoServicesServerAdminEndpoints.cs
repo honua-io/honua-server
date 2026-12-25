@@ -206,7 +206,7 @@ public static class GeoServicesServerAdminEndpoints
             extensions.Add(Extension("WMSServer", string.Empty, new JsonObject()));
         }
 
-        if (protocols.Contains(ServiceProtocols.Wcs) || protocols.Contains(ServiceProtocols.ImageServer))
+        if (protocols.Contains(ServiceProtocols.Wcs))
         {
             extensions.Add(Extension("WCSServer", string.Empty, new JsonObject()));
         }

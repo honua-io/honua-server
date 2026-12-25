@@ -67,11 +67,12 @@ internal sealed partial class PostgresSceneJobLedger(
         """;
 
     private const string ReserveCapacitySql = """
-        INSERT INTO honua.scene_job_ledger (job_id, dataset_id, source_kind, source_bytes, lease_expires_at)
-        VALUES (@job_id, @dataset_id, @source_kind, @source_bytes, clock_timestamp() + @lease)
+        INSERT INTO honua.scene_job_ledger (job_id, dataset_id, source_kind, source_bytes, source_reference, lease_expires_at)
+        VALUES (@job_id, @dataset_id, @source_kind, @source_bytes, @source_reference, clock_timestamp() + @lease)
         ON CONFLICT (job_id) DO UPDATE
         SET source_kind = EXCLUDED.source_kind,
             source_bytes = EXCLUDED.source_bytes,
+            source_reference = EXCLUDED.source_reference,
             lease_expires_at = EXCLUDED.lease_expires_at
         WHERE scene_job_ledger.closed_at IS NULL
         """;
@@ -207,6 +208,7 @@ internal sealed partial class PostgresSceneJobLedger(
             new NpgsqlParameter("dataset_id", reservation.DatasetId),
             new NpgsqlParameter("source_kind", reservation.SourceKind.ToWireValue()),
             new NpgsqlParameter("source_bytes", reservation.SourceBytes),
+            new NpgsqlParameter("source_reference", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)reservation.SourceReference ?? DBNull.Value },
             new NpgsqlParameter("lease", limits.JobLease));
         if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0)
         {

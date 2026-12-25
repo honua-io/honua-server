@@ -21,11 +21,12 @@ from cases import as_variant  # noqa: E402
 from test_scenarios import scenario_by_id  # noqa: E402
 
 ANSWER_KEY = {"layers": {
-    "points_50k": {"count": 50250, "amountSum": 900, "rank3Count": 7, "enabledCount": 8, "nullConditionCount": 9,
+    "points_50k": {"count": 50250, "idsSha256": "50k", "amountSum": 900, "rank3Count": 7, "enabledCount": 8, "nullConditionCount": 9,
                    "groups": [{}] * 6 + [{"count": 6, "amountSum": 60}]},
     "points_100k": {"count": 100500, "idsSha256": "all", "first1000IdsSha256": "first"},
-    "points_filtered": {"count": 600}},
-    "queries": {"group3InView": {"idsSha256": "view"}}}
+    "points_900": {"count": 900}, "points_filtered": {"count": 600}},
+    "queries": {"group3InView": {"idsSha256": "view"},
+                "largeAmounts": {"count": 300, "idsSha256": "large", "matchingIds": [5, 6]}}}
 
 DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE = {
     "saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250, "loadedAmountSum": 900,
@@ -82,6 +83,37 @@ class AlternativeOutcomeTests(unittest.TestCase):
             {**complete, "rowCount": 1000, "distinctIdCount": 1000, "idsSha256": "first", "reportedPartial": True}, [
                 ("distinctIdCount", 1), ("rowCount", 0), ("idsSha256", "all"), ("errorKind", "other"),
                 ("reportedPartial", False), ("invalidRowCount", 999)]))
+
+    def test_a_capped_first_page_is_never_the_whole_layer(self):
+        asked_by_page = {"faultWasArmed": True, "cappedReplyCount": 0, "typedError": False, "rowCount": 50250,
+                         "distinctIdCount": 50250, "idsSha256": "50k"}
+        went_on = {**asked_by_page, "cappedReplyCount": 51}
+        for complete in (asked_by_page, went_on):
+            self.assert_outcomes("R18", OutcomeExpectation({}, complete, [
+                ("faultWasArmed", False), ("cappedReplyCount", 201), ("cappedReplyCount", -1), ("typedError", True),
+                ("rowCount", 1000), ("rowCount", 50249), ("distinctIdCount", 1000), ("idsSha256", "some")]))
+        raised = {**went_on, "cappedReplyCount": 1, "typedError": True, "rowCount": 0, "distinctIdCount": 0,
+                  "idsSha256": hashlib.sha256(b"").hexdigest()}
+        self.assert_outcomes("R18", OutcomeExpectation({}, raised, [
+            ("faultWasArmed", False), ("cappedReplyCount", 0), ("cappedReplyCount", 201), ("typedError", False),
+            ("rowCount", 1000), ("distinctIdCount", 1000), ("idsSha256", "some")]))
+        first_page_as_the_layer = {**went_on, "cappedReplyCount": 1, "rowCount": 1000, "distinctIdCount": 1000, "idsSha256": "some"}
+        self.assertTrue(failures(scenario_by_id("R18"), ScenarioRun({}, first_page_as_the_layer, ANSWER_KEY)))
+
+    def test_a_process_runs_on_the_rows_its_layer_shows(self):
+        filtered = {"rowCount": 300, "idsSha256": "large", "selectedIds": [5, 6]}
+        self.assert_outcomes("R19", OutcomeExpectation({}, filtered, [
+            ("rowCount", 600), ("rowCount", 1000), ("idsSha256", "all"), ("selectedIds", [1, 2, 5, 6]), ("selectedIds", [])]))
+
+    def test_a_process_without_a_layer_is_refused(self):
+        refused = {"controlRowCount": 900, "refusal": "typed-error", "rowCount": 0, "acceptedRunCount": 1}
+        by_the_language = {**refused, "refusal": "argument-error"}
+        for naming, accepted in (("none", refused), ("none", by_the_language), ("unknown", refused)):
+            self.assert_outcomes("R20", OutcomeExpectation({"naming": naming}, accepted, [
+                ("controlRowCount", 0), ("refusal", "none"), ("rowCount", 900), ("acceptedRunCount", 0), ("acceptedRunCount", 2)]))
+        self.assertTrue(failures(scenario_by_id("R20"), ScenarioRun({"naming": "unknown"}, by_the_language, ANSWER_KEY)))
+        guessed = {"controlRowCount": 900, "refusal": "none", "rowCount": 900, "acceptedRunCount": 2}
+        self.assertTrue(failures(scenario_by_id("R20"), ScenarioRun({"naming": "none"}, guessed, ANSWER_KEY)))
 
     def test_a_collection_in_a_user_interface(self):
         collection = as_variant(scenario_by_id("R01"), scenario_by_id("R01")["variants"][0])
@@ -143,6 +175,13 @@ class AlternativeOutcomeTests(unittest.TestCase):
         self.assertTrue(failures(
             scenario_by_id("U02"), ScenarioRun({}, {**partial, "largeDrawnCount": 0, "loadedRowCount": 0}, ANSWER_KEY)))
 
+    def test_a_mounted_map_keeps_its_filter(self):
+        kept = {"defaultDrawnCount": 600, "filteredViewIdsSha256": "view", "unmatchedCount": 0}
+        for filter_set in ("at-mount", "after-mount"):
+            self.assert_outcomes("U04", OutcomeExpectation({"filterSet": filter_set}, kept, [
+                ("defaultDrawnCount", 0), ("defaultDrawnCount", 1000), ("filteredViewIdsSha256", "every category"),
+                ("unmatchedCount", 1)]))
+
     def test_live_updates(self):
         complete = {"distinctChangeCount": 100, "unknownChangeCount": 0, "changesAfterReconnectCount": 10,
                     "gapNoticeCount": 0, "reconnectAttemptCount": 6, "reconnectDelays": [0, 0.5, 0.9, 0.8, 1.7, 1.6]}
@@ -194,6 +233,12 @@ class AlternativeOutcomeTests(unittest.TestCase):
         self.assert_outcomes("W07", OutcomeExpectation({}, recovered, [
             ("backgroundRunCount", 0), ("backgroundRunCount", 999999), ("refusedConnectionCount", 0),
             ("refusedConnectionCount", 999999), ("unauthorizedReplyCount", 0), ("unauthorizedReplyCount", 2)]))
+
+    def test_a_second_save_that_met_no_dropped_reply_proves_nothing(self):
+        saved = {"saveRequestCount": 1, "sentFields": ["status"], "savedStatus": "closed", "createdRowCount": 1,
+                 "queuedCreateCount": 0, "droppedReplyCount": 1}
+        self.assert_outcomes("U03", OutcomeExpectation({}, saved, [
+            ("createdRowCount", 2), ("queuedCreateCount", 1), ("droppedReplyCount", 0), ("droppedReplyCount", 2)]))
 
     def test_a_retry_that_met_no_refusal_proves_nothing(self):
         ordered = {"finalStatus": "second", "pendingCount": 0, "refusedEditCount": 1}

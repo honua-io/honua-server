@@ -1124,6 +1124,7 @@ jobs:
           TAGS: ${{ steps.meta.outputs.tags }}
           CANDIDATE_SHA: ${{ needs.select-candidate.outputs.sha }}
           RELEASE_VERSION: ${{ needs.select-candidate.outputs.version }}
+        shell: bash
         run: |
           tags="$(printf '%s\n' "$TAGS" | python3 scripts/ci/immutable-container-tags.py --sha "$CANDIDATE_SHA" --release-version "$RELEASE_VERSION")"
           { echo 'tags<<IMMUTABLE_TAGS'; printf '%s\n' "$tags"; echo IMMUTABLE_TAGS; } >> "$GITHUB_OUTPUT"
@@ -1327,6 +1328,7 @@ jobs:
         env:
           CANDIDATE_SHA: ${{ needs.select-candidate.outputs.sha }}
           SERVER_IMAGE: ${{ needs.manifest-aot.outputs.image }}
+        shell: bash
         run: |
           docker buildx imagetools inspect "$SERVER_IMAGE" --format '{{json .Manifest}}' \
             | jq -e --arg sha "$CANDIDATE_SHA" '.annotations["org.opencontainers.image.revision"] == $sha'
@@ -1415,6 +1417,7 @@ jobs:
       - name: Verify executor digest is anonymously pullable
         env:
           EXECUTOR_DIGEST: ${{ steps.executor.outputs.digest }}
+        shell: bash
         run: |
           token=$(curl -fsS 'https://ghcr.io/token?service=ghcr.io&scope=repository:honua-io/honua-server:pull' | jq -er '.token')
           curl -fsS -H "Authorization: Bearer $token" \
@@ -1460,6 +1463,7 @@ jobs:
           SERVER_IMAGE: ${{ needs.manifest-aot.outputs.image }}
           EXECUTOR_IMAGE: ghcr.io/honua-io/honua-server@${{ steps.executor.outputs.digest }}
           PLATFORM_VERSION: ${{ needs.select-candidate.outputs.version }}
+        shell: bash
         run: |
           python3 scripts/docker/package_quickstart.py --server-image "$SERVER_IMAGE" \
             --executor-image "$EXECUTOR_IMAGE" --worker-image "$SERVER_IMAGE" \

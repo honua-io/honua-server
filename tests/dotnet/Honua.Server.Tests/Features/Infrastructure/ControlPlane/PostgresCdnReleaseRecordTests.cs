@@ -32,7 +32,7 @@ public sealed class PostgresCdnReleaseRecordTests : IAsyncLifetime
         var record = new PostgresCdnReleaseRecord(_postgres.DataSource);
 
         var announcements = await Task.WhenAll(
-            Enumerable.Range(0, 12).Select(_ => record.TryRecordChangeAsync("sha256:new", CancellationToken.None)));
+            Enumerable.Range(0, 12).Select(_ => record.TryRecordChangeAsync("sha256:new", Accepted, CancellationToken.None)));
 
         announcements.Count(announced => announced).Should().Be(1);
     }
@@ -43,13 +43,30 @@ public sealed class PostgresCdnReleaseRecordTests : IAsyncLifetime
     {
         var record = new PostgresCdnReleaseRecord(_postgres.DataSource);
 
-        var first = await record.TryRecordChangeAsync("sha256:a", CancellationToken.None);
-        var restart = await record.TryRecordChangeAsync("sha256:a", CancellationToken.None);
-        var nextRelease = await record.TryRecordChangeAsync("sha256:b", CancellationToken.None);
-        var rollback = await record.TryRecordChangeAsync("sha256:a", CancellationToken.None);
+        var first = await record.TryRecordChangeAsync("sha256:a", Accepted, CancellationToken.None);
+        var restart = await record.TryRecordChangeAsync("sha256:a", Accepted, CancellationToken.None);
+        var nextRelease = await record.TryRecordChangeAsync("sha256:b", Accepted, CancellationToken.None);
+        var rollback = await record.TryRecordChangeAsync("sha256:a", Accepted, CancellationToken.None);
 
         (first, restart, nextRelease, rollback).Should().Be((true, false, true, true));
     }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task TryRecordChangeAsync_TheCdnRefusesTheFirstPurge_TheNextTaskTriesAgain()
+    {
+        var record = new PostgresCdnReleaseRecord(_postgres.DataSource);
+        var purges = 0;
+        Task<bool> RefuseOnce(CancellationToken cancellationToken) => Task.FromResult(Interlocked.Increment(ref purges) > 1);
+
+        var refused = await record.TryRecordChangeAsync("sha256:new", RefuseOnce, CancellationToken.None);
+        var nextTask = await record.TryRecordChangeAsync("sha256:new", RefuseOnce, CancellationToken.None);
+        var laterTask = await record.TryRecordChangeAsync("sha256:new", RefuseOnce, CancellationToken.None);
+
+        (refused, nextTask, laterTask, purges).Should().Be((false, true, false, 2));
+    }
+
+    private static Task<bool> Accepted(CancellationToken cancellationToken) => Task.FromResult(true);
 
     private async Task ExecuteAsync(string sql)
     {
