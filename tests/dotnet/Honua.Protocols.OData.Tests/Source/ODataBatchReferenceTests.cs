@@ -18,15 +18,22 @@ public sealed class ODataBatchReferenceTests(ODataProHost host) : IClassFixture<
 {
     private const string Renamed = "Renamed by reference";
 
-    [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [IntegrationTest]
     [Operation(Operations.ODataBatch)]
     [Endpoint("POST /odata/$batch")]
-    public async Task Batch_PatchOfTheEntityAnEarlierReadReturned_IsPerformed(bool asJson)
+    public Task JsonBatch_PatchOfTheEntityAnEarlierReadReturned_IsPerformed()
+        => AssertRenamedByReferenceAsync(JsonBatch);
+
+    [IntegrationTest]
+    [Operation(Operations.ODataBatch)]
+    [Endpoint("POST /odata/$batch")]
+    public Task MultipartBatch_PatchOfTheEntityAnEarlierReadReturned_IsPerformed()
+        => AssertRenamedByReferenceAsync(MultipartBatch);
+
+    private async Task AssertRenamedByReferenceAsync(Func<long, StringContent> createBatch)
     {
         var objectId = await host.Fixture.InsertFeatureAsync(0, "Before reference");
-        using var content = asJson ? JsonBatch(objectId) : MultipartBatch(objectId);
+        using var content = createBatch(objectId);
 
         using var response = await host.Fixture.Client.PostAsync("/odata/$batch", content);
 
