@@ -64,19 +64,21 @@ internal static partial class AdminApiFailureReason
 
     // Admin API refusals are sentences of words, numbers, ids and single-quoted names. Addresses, paths, connection
     // settings and most database messages need other characters. The lookahead refuses the SQL, ports, credential values
-    // and argument exception texts that can be written with these. It knows shapes only: a short secret, a bare host name or a
-    // database message in plain words passes.
+    // and runtime argument texts that can be written with these. It knows shapes only: a short secret, a bare host name
+    // or a database message in plain words passes.
     [GeneratedRegex(
         """
         \A
         (?! .* (?: \d: | \bselect\b.*\bfrom\b | \bdelete\s+from\b | \binsert\s+into\b | \bupdate\b.*\bset\b
-                | \b(?:for|drop)\s+table\b | \bport\s+\d | \(Parameter\s
+                | \b(?:for|create|alter|drop|truncate)\s+table\b | \bport\s+\d
+                | \bvalue\s+cannot\s+be\s+(?:null|an\s+empty|the\s+empty)\b
+                | \bwas\s+out\s+of\s+(?:the\s+)?range\b | \bdoes\s+not\s+fall\s+within\s+the\s+expected\s+range\b
                 | \b(?:key|token|secret|credential|password)s?\b
                   (?: :?(?:\s+\p{L}+){0,2}:?\s*(?<!\p{L})' | \s+[\p{L}\d-]{12,} ) ) )
         (?: \(?
             (?> [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}
               | \p{L}[\p{L}'’-]{0,39}\d{0,3}
-              | '[\p{L}\p{N}\ _-]{1,128}'
+              | '[\p{L}\p{N}\ _*-]{1,128}'
               | \d{1,12}(?:\.\d{1,6})?%? )
             (?:\(s\))? \)? [.,;:!?]* (?: \ + | \z )
         )+ \z

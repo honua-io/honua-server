@@ -43,8 +43,16 @@ public sealed class AdminApiFailureReasonTests
     [InlineData("The catalog was updated concurrently. Retry the request.")]
     [InlineData("Primary key must be an integer column.")]
     [InlineData("API key not found, expired, or revoked")]
+    [InlineData("An RLS policy for role '*', service '*', layer '*', attribute 'category', claim 'category' already exists.")]
+    [InlineData("A field-mask policy for role '*', service '*', layer '*', attribute 'description' already exists.")]
     public void FailureEnvelopeMessage_IsShown(string message)
         => Assert.Equal($"{StatusLine}: {message}", DescribeAnswer(ApiResponse<object>.Failure(message)));
+
+    [UnitTheory]
+    [InlineData("GlobalIdField must reference a declared UUID field.")]
+    [InlineData("Exactly one of ReleasePackageId or ReleasePackage is required.")]
+    public void RefusalWithAParameterSuffix_IsShownWithoutTheSuffix(string refusal)
+        => Assert.Equal($"{StatusLine}: {refusal}", DescribeAnswer(ApiResponse<object>.Failure(new ArgumentException(refusal, "patch").Message)));
 
     [UnitTest]
     public void MessageOfAnAnswerThatIsNotAFailure_KeepsTheStatusLine()
@@ -76,7 +84,15 @@ public sealed class AdminApiFailureReasonTests
     [InlineData("The source https://app:opaque-value@files.example/a?token=opaque-value was refused.")]
     [InlineData("Npgsql.PostgresException: 42P01: relation does not exist")]
     [InlineData("first line\nsecond line")]
+    [InlineData("create table parcels failed")]
+    [InlineData("alter table parcels failed")]
+    [InlineData("truncate table parcels failed")]
     [InlineData("Value cannot be null. (Parameter 'graph')")]
+    [InlineData("The value cannot be an empty string. (Parameter 'name')")]
+    [InlineData("The value cannot be an empty string or composed entirely of whitespace. (Parameter 'name')")]
+    [InlineData("Specified argument was out of the range of valid values. (Parameter 'index')")]
+    [InlineData("Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')")]
+    [InlineData("Value does not fall within the expected range.")]
     public void TextThatIsNotAPlainSentence_KeepsTheStatusLine(string text)
     {
         Assert.Equal($"{StatusLine}.", Describe(Approved, text));
