@@ -58,29 +58,29 @@ public sealed class ManagedPagePlanIntegrationTests(PostgresFixture fixture)
         }
     }
 
-    private Task SeedReplacedLayerAsync(string schema) => fixture.ExecuteAsync($"""
-        CREATE TABLE {schema}.features (
+    private Task SeedReplacedLayerAsync(string schema) => fixture.ExecuteAsync($$"""
+        CREATE TABLE {{schema}}.features (
             objectid bigserial PRIMARY KEY,
             layer_id int NOT NULL,
-            attributes jsonb NOT NULL DEFAULT '{{}}'::jsonb
+            attributes jsonb NOT NULL DEFAULT '{}'::jsonb
         );
-        CREATE INDEX idx_features_layer_id ON {schema}.features (layer_id);
-        CREATE INDEX idx_features_layer_objectid ON {schema}.features (layer_id, objectid);
-        INSERT INTO {schema}.features (layer_id, attributes)
+        CREATE INDEX idx_features_layer_id ON {{schema}}.features (layer_id);
+        CREATE INDEX idx_features_layer_objectid ON {{schema}}.features (layer_id, objectid);
+        INSERT INTO {{schema}}.features (layer_id, attributes)
             SELECT 1, jsonb_build_object('name', 'other-' || g)
             FROM generate_series(1, 500) g;
-        INSERT INTO {schema}.features (layer_id, attributes)
-            SELECT {TargetLayerId}, jsonb_build_object('name', 'row-' || g)
+        INSERT INTO {{schema}}.features (layer_id, attributes)
+            SELECT {{TargetLayerId}}, jsonb_build_object('name', 'row-' || g)
             FROM generate_series(1, 1000) g;
-        DELETE FROM {schema}.features WHERE layer_id = {TargetLayerId};
-        INSERT INTO {schema}.features (layer_id, attributes)
-            SELECT {TargetLayerId}, jsonb_build_object('name', 'row-' || g)
+        DELETE FROM {{schema}}.features WHERE layer_id = {{TargetLayerId}};
+        INSERT INTO {{schema}}.features (layer_id, attributes)
+            SELECT {{TargetLayerId}}, jsonb_build_object('name', 'row-' || g)
             FROM generate_series(1, 1000) g;
-        DELETE FROM {schema}.features WHERE layer_id = {TargetLayerId};
-        INSERT INTO {schema}.features (layer_id, attributes)
-            SELECT {TargetLayerId}, jsonb_build_object('name', 'row-' || g)
+        DELETE FROM {{schema}}.features WHERE layer_id = {{TargetLayerId}};
+        INSERT INTO {{schema}}.features (layer_id, attributes)
+            SELECT {{TargetLayerId}}, jsonb_build_object('name', 'row-' || g)
             FROM generate_series(1, 1000) g;
-        ANALYZE {schema}.features;
+        ANALYZE {{schema}}.features;
         """);
 
     private static CachedPlanReadRequest BuildPageRequest(NpgsqlConnection connection, string schema) => new()
