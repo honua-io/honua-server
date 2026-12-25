@@ -37,6 +37,37 @@ public sealed partial class JobExecutionServiceTests
             Arg.Any<IJobExecutionContext>(), Arg.Any<CancellationToken>());
     }
 
+    [UnitTest]
+    public async Task ClaimLoop_TaskOfASupersededDeployment_ClaimsNothing()
+    {
+        var deployment = Substitute.For<ITaskDeploymentProbe>();
+        var polled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        deployment.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            polled.TrySetResult();
+            return TaskDeploymentState.Superseded;
+        });
+        var queue = Substitute.For<IJobQueue>();
+        queue.TryClaimAsync(default!, default!, default!, default).ReturnsForAnyArgs(_ =>
+        {
+            polled.TrySetResult();
+            return (string?)null;
+        });
+        var executor = Substitute.For<IJobExecutor>();
+        executor.Kind.Returns(ExecutionJobKind.Geoprocessing);
+        using var service = new JobExecutionService(queue, Substitute.For<IExecutionJobStore>(), [executor],
+            new ExecutionJobCancellationTokens(), [], null, NullLogger<JobExecutionService>.Instance)
+        {
+            DeploymentProbe = deployment
+        };
+
+        await service.StartAsync(CancellationToken.None);
+        await polled.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await service.StopAsync(CancellationToken.None);
+
+        await queue.DidNotReceiveWithAnyArgs().TryClaimAsync(default!, default!, default!, default);
+    }
+
     private static IExecutionJobStore CreateStatefulJobStore(
         Func<ExecutionJobRecord> read, Action<ExecutionJobRecord> write)
     {
