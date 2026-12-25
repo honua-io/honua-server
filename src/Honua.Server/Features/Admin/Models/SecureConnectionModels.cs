@@ -188,7 +188,7 @@ public sealed class UpdateSecureConnectionRequest
     [StringLength(255, MinimumLength = 1)]
     public string? Host { get; init; }
 
-    [Range(1, 65535)]
+    [Range(0, 65535)]
     public int? Port { get; init; }
 
     [StringLength(64, MinimumLength = 1)]
