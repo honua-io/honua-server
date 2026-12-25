@@ -50,15 +50,7 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
     [UnitTest]
     public async Task AlignToInputSridAsync_NonFastPathPair_UsesCoordinateTransformService()
     {
-        var transforms = Substitute.For<ICoordinateTransformService>();
-        transforms.TransformPointsAsync(
-                Arg.Any<double[]>(), Arg.Any<double[]>(), 4326, 26904, Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                call.ArgAt<double[]>(0)[0] = 617_000;
-                call.ArgAt<double[]>(1)[0] = 2_355_000;
-                return ValueTask.FromResult(true);
-            });
+        ICoordinateTransformService transforms = new FixedCoordinateTransformService();
         await using var services = new ServiceCollection()
             .AddSingleton(transforms)
             .BuildServiceProvider();
@@ -220,5 +212,21 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
                 Parameters = parameters,
             },
         };
+    }
+
+    private sealed class FixedCoordinateTransformService : ICoordinateTransformService
+    {
+        public ValueTask<(double MinX, double MinY, double MaxX, double MaxY)?> TransformExtentAsync(
+            double minX, double minY, double maxX, double maxY,
+            int fromSrid, int toSrid,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<(double MinX, double MinY, double MaxX, double MaxY)?>(null);
+
+        public ValueTask<(double X, double Y)?> TransformPointAsync(
+            double x, double y,
+            int fromSrid, int toSrid,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<(double X, double Y)?>(
+                fromSrid == 4326 && toSrid == 26904 ? (617_000, 2_355_000) : null);
     }
 }
