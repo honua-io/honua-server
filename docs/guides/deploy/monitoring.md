@@ -151,7 +151,7 @@ Slo__Availability__RollingWindowSeconds=300
 The server does not compute platform availability, burn rate, or error budget from its in-process
 reservoir. Instead, `slo.nodeLocalRetainedTail` names that reservoir honestly as `replica-local`, marks
 `isPlatformSli: false`, and exposes its configured capacity, retained population, samples overwritten
-since reset, actual oldest/newest retained ages, HTTP-5xx-only success ratio, and reset behavior. A
+since reset, actual oldest/newest retained ages, a success ratio that counts only server errors (5xx, in-band ones included), and reset behavior. A
 rolling replacement resets that diagnostic on one replica; it never changes the platform verdict.
 
 ### Read-only ops credential
