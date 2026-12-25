@@ -249,9 +249,9 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTheory]
-    [InlineData("event_date eq null", new long[] { 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 })]
-    [InlineData("event_date ne null", new long[] { 1, 2, 3, 5 })]
-    [InlineData("not(event_date eq null)", new long[] { 1, 2, 3, 5 })]
+    [InlineData("event_date eq null", new long[] { 5 })]
+    [InlineData("event_date ne null", new long[] { 1, 2, 3, 4 })]
+    [InlineData("not(event_date eq null)", new long[] { 1, 2, 3, 4 })]
     [Operation(Operations.Query)]
     [Endpoint("GET /odata/Features({layerId})")]
     public async Task ODataFilter_NullDateField_SelectsRowsByWhetherTheDateIsSet(string filterExpression, long[] expectedIds)

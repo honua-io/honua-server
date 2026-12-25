@@ -212,7 +212,7 @@ public sealed class ODataServerPagingEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Pagination)]
-    [Endpoint("GET /odata/Features({layerId})?$filter=...&$top=3")]
+    [Endpoint("GET /odata/Features({layerId})?$filter=...")]
     public async Task NextLink_WithFilter_KeepsTheFilterOnEveryPage()
     {
         var filter = Uri.EscapeDataString("state ne 'California'");

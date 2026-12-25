@@ -211,11 +211,7 @@ public sealed class OgcTilesCrsTests : IAsyncLifetime
         var spatial = collection!.Extent!.Spatial;
         spatial.Should().NotBeNull();
         spatial!.Crs.Should().Be("http://www.opengis.net/def/crs/OGC/1.3/CRS84");
-        var bbox = spatial.BoundingBox.Should().ContainSingle().Subject;
-        bbox[0].Should().BeInRange(-180, 180);
-        bbox[1].Should().BeInRange(-90, 90);
-        bbox[2].Should().BeInRange(-180, 180);
-        bbox[3].Should().BeInRange(-90, 90);
+        spatial.BoundingBox.Should().ContainSingle().Which.Should().Equal(-123, 37, -122, 38);
     }
 
     [IntegrationTest]

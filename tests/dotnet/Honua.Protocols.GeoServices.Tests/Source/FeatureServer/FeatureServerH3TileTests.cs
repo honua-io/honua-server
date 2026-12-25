@@ -3,21 +3,32 @@
 
 using System.Net;
 using FluentAssertions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
+public sealed class LicensedH3AppFixture : IAsyncLifetime
+{
+    public WebAppFixture App { get; } = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
+
+    public Task InitializeAsync() => App.InitializeAsync();
+
+    public Task DisposeAsync() => App.DisposeAsync();
+}
+
 [Protocol(TestProtocols.FeatureServer)]
 [Collection("Database")]
-public sealed class FeatureServerH3TileTests : IClassFixture<WebAppFixture>
+public sealed class FeatureServerH3TileTests : IClassFixture<LicensedH3AppFixture>
 {
     private readonly WebAppFixture _fixture;
 
-    public FeatureServerH3TileTests(WebAppFixture fixture)
+    public FeatureServerH3TileTests(LicensedH3AppFixture fixture)
     {
-        _fixture = fixture;
+        _fixture = fixture.App;
     }
 
     [IntegrationTest]

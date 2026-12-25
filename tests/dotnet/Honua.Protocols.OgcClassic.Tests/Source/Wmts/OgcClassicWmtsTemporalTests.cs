@@ -138,14 +138,16 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         var url =
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0" +
             $"&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=default&TILEMATRIXSET=WebMercatorQuad" +
-            "&TILEMATRIX=0&TILEROW=0&TILECOL=0&FORMAT=image/png&I=128&J=128&INFOFORMAT=application/json";
+            "&TILEMATRIX=0&TILEROW=0&TILECOL=0&FORMAT=image/png&I=41&J=99&INFOFORMAT=application/json";
         var baseline = await _fixture.Client.GetAsync(url);
         baseline.StatusCode.Should().Be(HttpStatusCode.OK);
-        var expected = await baseline.Content.ReadAsByteArrayAsync();
+        var expected = await baseline.Content.ReadAsStringAsync();
+        ReadFeatures(expected).Should().NotBeEmpty();
 
         var response = await _fixture.Client.GetAsync(url + "&time=2024-06-15T12:00:00Z");
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        (await response.Content.ReadAsByteArrayAsync()).Should().Equal(expected);
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        content.Should().Be(expected);
     }
 
     [IntegrationTest]
@@ -185,11 +187,13 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Wmts)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMTS")]
-    public async Task Wmts_GetFeatureInfo_TimeAwareLayer_WithTimeCurrent_ReturnsFeatures()
+    public async Task Wmts_GetFeatureInfo_TimeAwareLayer_WithTimeCurrent_ReturnsOnlyTheLatestFeature()
     {
         // GetFeatureInfo must accept the same tokens GetCapabilities
-        // advertises. With "current" resolved to the layer's max timestamp,
-        // the seeded 2023 features remain in the temporal window.
+        // advertises. "current" is the single latest instant of the layer, so
+        // the older features under the same pixel are left out.
+        const long latestId = 9001;
+        await InsertFeatureAsync(latestId, "2023-03-01T00:00:00Z");
         await ConfigureLayerAsTimeAwareAsync();
 
         var url =
@@ -203,7 +207,8 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        AssertFeaturesFound(content);
+        ReadFeatures(content).Select(static feature => feature.GetProperty("properties").GetProperty("objectid").GetInt64())
+            .Should().Equal(latestId);
     }
 
     [IntegrationTest]
@@ -230,10 +235,7 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
 
-        // Empty FeatureInfo response: the WMTS handler emits the JSON envelope
-        // only when at least one feature matches; an empty match yields a bare
-        // empty body.
-        content.Should().NotContain("\"features\":[{");
+        ReadFeatures(content).Should().BeEmpty();
     }
 
     [IntegrationTest]
@@ -259,14 +261,30 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
 
-        AssertFeaturesFound(content);
+        ReadFeatures(content).Should().NotBeEmpty();
     }
 
-    private static void AssertFeaturesFound(string content)
+    private static JsonElement[] ReadFeatures(string content)
     {
-        using var json = JsonDocument.Parse(content);
-        json.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
-        json.RootElement.GetProperty("features").GetArrayLength().Should().BePositive();
+        var collection = JsonElement.Parse(content);
+        collection.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        return [.. collection.GetProperty("features").EnumerateArray()];
+    }
+
+    private async Task InsertFeatureAsync(long objectId, string timestamp)
+    {
+        var schema = _fixture.CurrentSchema ?? throw new InvalidOperationException("Schema was not initialized.");
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO features (objectid, layer_id, geometry, attributes)
+            VALUES (@objectId, @layerId, ST_SetSRID(ST_MakePoint(-122.5, 37.5), 4326),
+                jsonb_build_object('objectid', @objectId, 'timestamp', @timestamp))
+            """;
+        command.Parameters.AddWithValue("objectId", objectId);
+        command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
+        command.Parameters.AddWithValue("timestamp", timestamp);
+        await command.ExecuteNonQueryAsync();
     }
 
     [IntegrationTest]
