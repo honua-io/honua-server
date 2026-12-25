@@ -153,7 +153,7 @@ public sealed class OgcProcessesJobListTests
         var nextLink = doc.RootElement.GetProperty("links").EnumerateArray()
             .Single(link => link.GetProperty("rel").GetString() == "next");
         nextLink.GetProperty("href").GetString()
-            .Should().Be("https://example.com/ogc/processes/jobs?limit=1&cursor=cur%2B1%2F2");
+            .Should().Be("https://localhost/ogc/processes/jobs?limit=1&cursor=cur%2B1%2F2");
     }
 
     private static ExecutionJobRecord CreateJob(string id, ExecutionJobKind kind, ExecutionJobStatus status)
