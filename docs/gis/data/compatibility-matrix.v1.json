@@ -1,7 +1,7 @@
 {
   "schema": "honua.compatibility-matrix/v1",
   "generator": "scripts/client-compat/compatibility_matrix.py",
-  "asOf": "2026-12-24T15:08:11Z",
+  "asOf": "2026-12-24T20:32:14Z",
   "freshnessDays": 14,
   "sources": [
     {
@@ -9,6 +9,12 @@
       "runId": 51606850203,
       "url": "https://github.com/honua-io/honua-server/actions/runs/51606850203",
       "headSha": "803cdabc892a1dd9d72e10a1905b0348ec11d91a"
+    },
+    {
+      "workflow": "ci.yml",
+      "runId": 51654005141,
+      "url": "https://github.com/honua-io/honua-server/actions/runs/51654005141",
+      "headSha": "43fb672af4249fa5dfa7c8d4fcc2e67fc09fbff6"
     }
   ],
   "implementations": [
@@ -1362,9 +1368,27 @@
     {
       "family": "OData",
       "resource": "OData v4",
-      "status": "unproven",
-      "provenBy": [],
-      "cells": {}
+      "status": "proven",
+      "provenBy": [
+        "OData Client for .NET"
+      ],
+      "cells": {
+        "odata-client": {
+          "clientLane": "cli",
+          "runDate": "2026-12-24T20:32:14Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "8.4.3.0"
+          ],
+          "passed": 11,
+          "failed": 0,
+          "skipped": 1,
+          "protocols": [
+            "odata"
+          ],
+          "state": "proven"
+        }
+      }
     }
   ]
 }

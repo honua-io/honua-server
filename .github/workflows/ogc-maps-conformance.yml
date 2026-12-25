@@ -127,6 +127,7 @@ jobs:
       - name: Parse results
         id: parse-results
         if: always() && inputs.server_image == ''
+        shell: bash
         run: |
           if [[ ! -f ogc-maps-results/ogc-maps-summary.md ]]; then
             echo "results_available=false" >> "$GITHUB_OUTPUT"
