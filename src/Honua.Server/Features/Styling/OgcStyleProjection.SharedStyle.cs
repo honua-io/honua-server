@@ -63,9 +63,15 @@ internal sealed partial class OgcStyleProjection
         => document.ExpectedVersion is { } expected
             ? _styleService.UpdateMapLibreStyleIfVersionAsync(
                 resource,
-                new ConditionalLayerStyle { LayerId = document.LayerId, MapLibreStyle = document.MapLibreStyle, ExpectedVersion = expected },
+                new ConditionalLayerStyle
+                {
+                    LayerId = document.LayerId,
+                    MapLibreStyle = document.MapLibreStyle,
+                    ExpectedVersion = expected,
+                    DrawingInfo = document.DrawingInfo,
+                },
                 cancellationToken)
-            : _styleService.UpdateStyleAsync(resource, document.LayerId, document.MapLibreStyle, drawingInfo: null, cancellationToken: cancellationToken);
+            : _styleService.UpdateStyleAsync(resource, document.LayerId, document.MapLibreStyle, document.DrawingInfo, cancellationToken: cancellationToken);
 
     private static OgcStyleUpdateResult StaleWrite() =>
         new(OgcStyleUpdateStatus.PreconditionFailed, "The style changed while it was being saved. Reload it and review the current impact before saving.");
@@ -83,6 +89,8 @@ internal sealed partial class OgcStyleProjection
         public required JsonElement MapLibreStyle { get; init; }
 
         public int? ExpectedVersion { get; init; }
+
+        public JsonElement? DrawingInfo { get; init; }
     }
 
     private sealed record CatalogStyleDocument

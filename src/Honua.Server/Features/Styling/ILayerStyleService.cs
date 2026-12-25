@@ -43,6 +43,8 @@ internal sealed record ConditionalLayerStyle
     public required JsonElement MapLibreStyle { get; init; }
 
     public required int ExpectedVersion { get; init; }
+
+    public JsonElement? DrawingInfo { get; init; }
 }
 
 internal sealed record LayerStyleSnapshot(

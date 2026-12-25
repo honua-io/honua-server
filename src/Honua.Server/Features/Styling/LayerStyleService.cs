@@ -115,6 +115,23 @@ internal sealed class LayerStyleService : ILayerStyleService
 
         if (hasMapLibre)
         {
+            if (hasDrawingInfo)
+            {
+                var preMerged = new PreMergedStyleStore
+                {
+                    Resource = resource,
+                    StyleLayer = styleLayer,
+                    MapLibreJson = mapLibreStyle!.Value.GetRawText(),
+                    DrawingInfoJson = drawingInfo!.Value.GetRawText(),
+                    RevisedBy = revisedBy,
+                    ChangeSummary = changeSummary,
+                };
+                return await PersistPreMergedStyleAsync(
+                    preMerged,
+                    (layer, json, info) => _styleCatalog.SetStyleAsync(layer, json, info, revisedBy, changeSummary, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
             var request = new MapLibreStyleStore
             {
                 Resource = resource,
@@ -134,13 +151,53 @@ internal sealed class LayerStyleService : ILayerStyleService
             return new LayerStyleUpdateResult(LayerStyleUpdateStatus.Invalid, null, rendererProblem);
         }
 
-        var drawingInfoJson = drawingInfo.Value.GetRawText();
+        return await SaveMergedDrawingInfoAsync(
+            new DrawingInfoMergeSave
+            {
+                Resource = resource,
+                StyleLayer = styleLayer,
+                DrawingInfo = drawingInfo.Value,
+                RevisedBy = revisedBy,
+                ChangeSummary = changeSummary,
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
 
-        var conversion = GeoServicesToMapLibreConverter.Convert(drawingInfo.Value, styleLayer);
-        var mapLibreJson = conversion.MapLibreStyleJson;
+    private sealed record DrawingInfoMergeSave
+    {
+        public required MetadataV2Object Resource { get; init; }
+
+        public required StyleLayerDescriptor StyleLayer { get; init; }
+
+        public required JsonElement DrawingInfo { get; init; }
+
+        public string? RevisedBy { get; init; }
+
+        public string? ChangeSummary { get; init; }
+    }
+
+    private async Task<LayerStyleUpdateResult> SaveMergedDrawingInfoAsync(
+        DrawingInfoMergeSave request,
+        CancellationToken cancellationToken)
+    {
+        var (resource, styleLayer, drawingInfo) = (request.Resource, request.StyleLayer, request.DrawingInfo);
+        var drawingInfoJson = drawingInfo.GetRawText();
+        var conversion = GeoServicesToMapLibreConverter.Convert(drawingInfo, styleLayer);
+        var existing = await _styleCatalog.GetLayerStyleAsync(styleLayer.Id, cancellationToken).ConfigureAwait(false);
+        var merged = DrawingInfoStyleMerger.Merge(new DrawingInfoStyleMergeRequest
+        {
+            ExistingMapLibreStyleJson = existing?.MapLibreStyleJson,
+            ConvertedMapLibreStyleJson = conversion.MapLibreStyleJson,
+            DrawingInfo = drawingInfo,
+            Layer = styleLayer,
+        });
+        var mapLibreJson = merged.MapLibreStyleJson;
+        var unsupported = merged.Warnings.Count == 0
+            ? conversion.Unsupported
+            : [.. conversion.Unsupported, .. merged.Warnings];
 
         var saved = await _styleCatalog
-            .SetStyleAsync(styleLayer.Id, mapLibreJson, drawingInfoJson, revisedBy, changeSummary, cancellationToken)
+            .SetStyleAsync(styleLayer.Id, mapLibreJson, drawingInfoJson, request.RevisedBy, request.ChangeSummary, cancellationToken)
             .ConfigureAwait(false);
         if (saved == null)
         {
@@ -153,15 +210,15 @@ internal sealed class LayerStyleService : ILayerStyleService
             resource,
             mapLibreJson,
             drawingInfoJson,
-            revisedBy,
-            changeSummary,
+            request.RevisedBy,
+            request.ChangeSummary,
             cancellationToken).ConfigureAwait(false);
 
         return new LayerStyleUpdateResult(
             LayerStyleUpdateStatus.Updated,
             BuildSnapshot(await ReadSavedStyleAsync(saved, cancellationToken).ConfigureAwait(false), mapLibreJson, drawingInfoJson),
             null,
-            conversion.Unsupported);
+            unsupported);
     }
 
     public async Task<LayerStyleUpdateResult> UpdateMapLibreStyleIfVersionAsync(
@@ -170,24 +227,90 @@ internal sealed class LayerStyleService : ILayerStyleService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(update);
-        var request = new MapLibreStyleStore
+        var styleLayer = await ResolveStyleLayerAsync(resource, update.LayerId, cancellationToken).ConfigureAwait(false);
+        LayerStyleUpdateResult result;
+        if (update.DrawingInfo is { ValueKind: not JsonValueKind.Null } drawingInfo)
         {
-            Resource = resource,
-            StyleLayer = await ResolveStyleLayerAsync(resource, update.LayerId, cancellationToken).ConfigureAwait(false),
-            MapLibreStyle = update.MapLibreStyle
-        };
-        var result = await StoreMapLibreStyleAsync(
-            request,
-            (layer, normalized) => _styleCatalog.SetStyleIfVersionAsync(
-                layer,
-                new ConditionalStyleWrite { MapLibreStyleJson = normalized, ExpectedVersion = update.ExpectedVersion },
-                cancellationToken),
-            cancellationToken).ConfigureAwait(false);
+            var preMerged = new PreMergedStyleStore
+            {
+                Resource = resource,
+                StyleLayer = styleLayer,
+                MapLibreJson = update.MapLibreStyle.GetRawText(),
+                DrawingInfoJson = drawingInfo.GetRawText(),
+            };
+            result = await PersistPreMergedStyleAsync(
+                preMerged,
+                (layer, json, info) => _styleCatalog.SetStyleIfVersionAsync(
+                    layer,
+                    new ConditionalStyleWrite { MapLibreStyleJson = json, DrawingInfoJson = info, ExpectedVersion = update.ExpectedVersion },
+                    cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var request = new MapLibreStyleStore
+            {
+                Resource = resource,
+                StyleLayer = styleLayer,
+                MapLibreStyle = update.MapLibreStyle
+            };
+            result = await StoreMapLibreStyleAsync(
+                request,
+                (layer, normalized) => _styleCatalog.SetStyleIfVersionAsync(
+                    layer,
+                    new ConditionalStyleWrite { MapLibreStyleJson = normalized, ExpectedVersion = update.ExpectedVersion },
+                    cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
 
         // The precondition was checked against a version that has since moved on; nothing was stored.
         return result.Status == LayerStyleUpdateStatus.NotFound
             ? new LayerStyleUpdateResult(LayerStyleUpdateStatus.PreconditionFailed, null, null)
             : result;
+    }
+
+    private async Task<LayerStyleUpdateResult> PersistPreMergedStyleAsync(
+        PreMergedStyleStore request,
+        Func<int, string, string, Task<LayerStyleDefinition?>> store,
+        CancellationToken cancellationToken)
+    {
+        var updated = await store(request.StyleLayer.Id, request.MapLibreJson, request.DrawingInfoJson).ConfigureAwait(false);
+        if (updated == null)
+        {
+            return new LayerStyleUpdateResult(LayerStyleUpdateStatus.NotFound, null, null);
+        }
+
+        var generated = MapLibreToGeoServicesConverter.ConvertWithDowngrades(request.MapLibreJson, request.StyleLayer);
+        await RetireSavedPresentationAsync(request.Resource, request.StyleLayer.Id).ConfigureAwait(false);
+        await SyncIndependentStyleCatalogAsync(
+            request.StyleLayer.Id,
+            request.Resource,
+            request.MapLibreJson,
+            request.DrawingInfoJson,
+            request.RevisedBy,
+            request.ChangeSummary,
+            cancellationToken).ConfigureAwait(false);
+
+        return new LayerStyleUpdateResult(
+            LayerStyleUpdateStatus.Updated,
+            BuildSnapshot(await ReadSavedStyleAsync(updated, cancellationToken).ConfigureAwait(false), request.MapLibreJson, request.DrawingInfoJson),
+            null,
+            generated.Downgrades);
+    }
+
+    private sealed record PreMergedStyleStore
+    {
+        public required MetadataV2Object Resource { get; init; }
+
+        public required StyleLayerDescriptor StyleLayer { get; init; }
+
+        public required string MapLibreJson { get; init; }
+
+        public required string DrawingInfoJson { get; init; }
+
+        public string? RevisedBy { get; init; }
+
+        public string? ChangeSummary { get; init; }
     }
 
     private async Task<LayerStyleUpdateResult> StoreMapLibreStyleAsync(

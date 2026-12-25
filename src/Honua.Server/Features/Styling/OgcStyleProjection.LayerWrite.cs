@@ -82,6 +82,20 @@ internal sealed partial class OgcStyleProjection
     private static OgcStyleUpdateResult LayerNotFound() =>
         new(OgcStyleUpdateStatus.NotFound, "The layer no longer exists.");
 
+    private static string[]? FormatUnsupportedWarnings(
+        IReadOnlyList<UnsupportedSymbolizerInfo> conversion,
+        IReadOnlyList<UnsupportedSymbolizerInfo> merge)
+    {
+        if (conversion.Count == 0 && merge.Count == 0)
+        {
+            return null;
+        }
+
+        return conversion.Concat(merge)
+            .Select(u => $"{u.Code} ({u.SymbolizerType}): {u.Guidance}")
+            .ToArray();
+    }
+
     private static string[]? CombineWarnings(
         string[]? first,
         IReadOnlyList<UnsupportedSymbolizerInfo>? second)
