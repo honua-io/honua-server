@@ -34,7 +34,7 @@ internal sealed partial class ODataBatchHandler
         var updateRequests = new Dictionary<int, List<(string requestId, long objectId, Feature feature, bool geometryChanged)>>();
         var deleteRequests = new Dictionary<int, List<(string requestId, long objectId, Feature existingFeature)>>();
         // PATCH snapshot and If-Match preconditions re-validated inside the deferred
-        // ApplyEditsAsync transaction: the parse-time ValidatePreconditionsAsync check
+        // ApplyEditsAsync transaction: the parse-time DescribeFailedPrecondition check
         // above runs against a read snapshot, so a concurrent commit between that check
         // and the batch write would otherwise be silently overwritten (TOCTOU).
         var preconditionsByLayer = new Dictionary<int, List<FeatureEditPrecondition>>();

@@ -174,8 +174,8 @@ internal sealed partial class ODataCrudService
             }
 
             var attributesResult = resource.ValidateAttributesV2(
-                payload.Attributes,
-                ValidationExtensions.AttributeValidationMode.Json);
+                ODataExactNumbers.Read(payload.Attributes, resource),
+                ValidationExtensions.AttributeValidationMode.Strict);
             if (!attributesResult.IsValid)
             {
                 return ODataCrudResult<Dictionary<string, object?>>.BadRequest(attributesResult.ErrorMessage ?? "Invalid attributes.");
@@ -342,14 +342,15 @@ internal sealed partial class ODataCrudService
             var mergedAttributes = replace
                 ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, object?>(existingFeatureValue.Attributes, StringComparer.OrdinalIgnoreCase);
-            var submittedAttributes = UpdateEchoes.Omit(resource, payload.Attributes, existingFeatureValue.Attributes);
+            var submittedAttributes = UpdateEchoes.Omit(
+                resource, ODataExactNumbers.Read(payload.Attributes, resource), existingFeatureValue.Attributes);
             if (submittedAttributes.Count > 0)
             {
                 var attributesResult = resource.ValidateUpdateV2(
                     new AttributeUpdate(
                         submittedAttributes,
                         replace ? mergedAttributes : existingFeatureValue.Attributes),
-                    ValidationExtensions.AttributeValidationMode.Json);
+                    ValidationExtensions.AttributeValidationMode.Strict);
                 if (!attributesResult.IsValid)
                 {
                     return ODataCrudResult<Dictionary<string, object?>>.BadRequest(

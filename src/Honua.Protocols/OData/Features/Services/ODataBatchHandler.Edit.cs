@@ -162,15 +162,16 @@ internal sealed partial class ODataBatchHandler
             ? new Dictionary<string, object?>(existing.Value.Attributes, StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
+        var exactAttributes = ODataExactNumbers.Read(payload.Attributes, layer.Resource);
         var submittedAttributes = existing.HasValue
-            ? UpdateEchoes.Omit(layer.Resource, payload.Attributes, existing.Value.Attributes)
-            : payload.Attributes;
+            ? UpdateEchoes.Omit(layer.Resource, exactAttributes, existing.Value.Attributes)
+            : exactAttributes;
         if (submittedAttributes.Count > 0)
         {
             var attributesResult = existing.HasValue || objectId.HasValue
                 ? _mutationValidator.ValidateUpdate(layer.Resource,
-                    new AttributeUpdate(submittedAttributes, existing?.Attributes ?? ImmutableDictionary<string, object?>.Empty), ValidationExtensions.AttributeValidationMode.Json)
-                : _mutationValidator.ValidateAttributes(layer.Resource, submittedAttributes, ValidationExtensions.AttributeValidationMode.Json);
+                    new AttributeUpdate(submittedAttributes, existing?.Attributes ?? ImmutableDictionary<string, object?>.Empty), ValidationExtensions.AttributeValidationMode.Strict)
+                : _mutationValidator.ValidateAttributes(layer.Resource, submittedAttributes, ValidationExtensions.AttributeValidationMode.Strict);
             if (!attributesResult.IsValid)
             {
                 throw new ArgumentException(attributesResult.ErrorMessage ?? "Invalid attributes.");

@@ -24,6 +24,8 @@ public sealed class ODataExactNumberTests : IClassFixture<ODataProHost>
     {
         _fixture = host.Fixture;
         _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "budget", Type = MetadataV2FieldType.Decimal, Nullable = true });
+        _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "parcel_no", Type = MetadataV2FieldType.BigInteger, Nullable = true });
+        _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "observed_at", Type = MetadataV2FieldType.TimestampOffset, Nullable = true });
     }
 
     [IntegrationTheory]
@@ -64,13 +66,44 @@ public sealed class ODataExactNumberTests : IClassFixture<ODataProHost>
         read.GetProperty("body").GetProperty("value")[0].GetProperty("budget").GetRawText().Should().Be(ExactValue);
     }
 
+    [IntegrationTheory]
+    [InlineData("9007199254740993")]
+    [InlineData("9007199254740993.0")]
+    [InlineData("9.007199254740993E15")]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /odata/Layers({layerId})/Features")]
+    public async Task Write_Int64AsAJsonNumber_IsStoredExactly(string number)
+    {
+        var marker = $"Exact {number}";
+
+        using var response = await PostAsync("/odata/Layers(0)/Features", $$"""{"name":"{{marker}}","parcel_no":{{number}}}""");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        (await _fixture.Client.GetStringAsync(ReadPath(marker))).Should().Contain("\"parcel_no\":9007199254740993");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /odata/Layers({layerId})/Features")]
+    public async Task Write_NumberForATimestampWithOffset_IsRefused()
+    {
+        using var response = await PostAsync("/odata/Layers(0)/Features", """{"name":"Number as time","observed_at":5}""");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
     private static string ReadPath(string name) => $"/odata/Layers(0)/Features?$filter=name eq '{name}'";
 
     private async Task<string> PostBatchAsync(string body)
     {
-        using var content = new StringContent(body, Encoding.UTF8, "application/json");
-        using var response = await _fixture.Client.PostAsync("/odata/$batch", content);
+        using var response = await PostAsync("/odata/$batch", body);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         return await response.Content.ReadAsStringAsync();
+    }
+
+    private async Task<HttpResponseMessage> PostAsync(string path, string body)
+    {
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+        return await _fixture.Client.PostAsync(path, content);
     }
 }
