@@ -689,27 +689,48 @@ internal sealed partial class PostgreSqlLayerPublishingService
         AllowDisabledFallback
     }
 
+    private readonly record struct FeatureServiceLookup
+    {
+        public required string ServiceName { get; init; }
+
+        public int? LayerId { get; init; }
+
+        public required FeatureServiceResolutionMode Mode { get; init; }
+    }
+
     private static MetadataV2Service? ResolveUniquePublishedFeatureService(
         MetadataV2Graph graph,
         string serviceName,
         int? layerId)
         => ResolveUniqueFeatureService(
-            graph, serviceName, layerId, FeatureServiceResolutionMode.RequireFeatureServerEnabled);
+            graph,
+            new FeatureServiceLookup
+            {
+                ServiceName = serviceName,
+                LayerId = layerId,
+                Mode = FeatureServiceResolutionMode.RequireFeatureServerEnabled
+            });
 
     private static MetadataV2Service? ResolveUniqueFeatureServiceForAdminRead(
         MetadataV2Graph graph,
         string serviceName,
         int? layerId)
         => ResolveUniqueFeatureService(
-            graph, serviceName, layerId, FeatureServiceResolutionMode.AllowDisabledFallback);
+            graph,
+            new FeatureServiceLookup
+            {
+                ServiceName = serviceName,
+                LayerId = layerId,
+                Mode = FeatureServiceResolutionMode.AllowDisabledFallback
+            });
 
     private static MetadataV2Service? ResolveUniqueFeatureService(
         MetadataV2Graph graph,
-        string serviceName,
-        int? layerId,
-        FeatureServiceResolutionMode mode)
+        FeatureServiceLookup lookup)
     {
-        var requireFeatureServerEnabled = mode == FeatureServiceResolutionMode.RequireFeatureServerEnabled;
+        var serviceName = lookup.ServiceName;
+        var layerId = lookup.LayerId;
+        var requireFeatureServerEnabled = lookup.Mode == FeatureServiceResolutionMode.RequireFeatureServerEnabled;
         var matchingServices = graph.Services
             .Where(candidate =>
                 string.Equals(candidate.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) ||
