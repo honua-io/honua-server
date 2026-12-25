@@ -15,13 +15,13 @@ namespace Honua.Server.Features.Infrastructure.Caching;
 // Queue acknowledgment follows every consumer. A failed purge therefore remains retryable.
 internal sealed partial class DeploymentSettledCdnConsumer(
     JobStoreDatabase database, IAwsEcsClient ecs, CdnInvalidationService cdn,
-    IDeployTargetRegistry targets) : IOpsExternalEventConsumer
+    PurgeableEcsServices purgeable) : IOpsExternalEventConsumer
 {
     public async Task HandleAsync(OpsExternalEvent externalEvent, CancellationToken cancellationToken)
     {
         var deployment = Parse(externalEvent.Body);
-        if (deployment is null ||
-            !IsConfiguredTarget(deployment, await targets.ListAsync(cancellationToken).ConfigureAwait(false)))
+        if (deployment is null || !cdn.CdnConfigured ||
+            !await IsServedByThisServerAsync(deployment, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
@@ -144,4 +144,6 @@ internal sealed partial class DeploymentSettledCdnConsumer(
 
     private sealed record PurgeRecord(string TaskDefinition, string EventId);
 }
+
+internal sealed record PurgeableEcsServices(IDeployTargetRegistry Targets, IEcsServingTask ServingTask);
 #endif

@@ -49,20 +49,38 @@ schema changes and journal entries, then the next attempt runs the pending scrip
 again. An optional backup hook runs once, before the first attempt. Cancellation
 stops further attempts. Any other database error, or a third deadlock, fails the run.
 
-### In-flight geoprocessing jobs
+### In-flight jobs
 
-During an ECS traffic shift, removing a task from the ALB does not cancel its GP
-job. On graceful host shutdown the worker stops claiming new jobs, keeps its
-heartbeat and ownership, and waits for its current execution to publish its
-result and terminal state. Configure the host shutdown timeout and ECS stop
-timeout to cover the admitted job duration. If that deadline expires while the
-worker can still finish cleanup, the job fails with `Worker drain deadline expired.`;
-partial artifact references are removed and the job is not retried by the replacement
-worker. The host waits up to five additional seconds for terminal cleanup before
-releasing its store and queue resources. Reserve that cleanup budget in the task's
-stop timeout. A forced kill uses the separate crash-recovery path and is not an
-exactly-once execution guarantee. Long jobs should use a worker independent of the
-serving task.
+Let long imports, exports and rebuilds finish before you start an upgrade, or
+start them after it. An upgrade can end a job that needs more than two more hours.
+
+On ECS, a serving task that runs a job asks ECS for task protection, so autoscaling
+does not stop it. The task renews the protection every ten minutes for as long as the
+job runs. During a rolling update:
+
+1. Once the new deployment has a running task, the old tasks claim no more jobs,
+   normally within a minute. Queued jobs wait for the new tasks. If the new
+   deployment fails, the old tasks claim jobs again.
+2. Running jobs continue on the old tasks. When a task's last job ends, the task gives
+   up its protection and ECS stops it. A clear that fails is repeated every minute.
+3. Two hours after the replacement was seen, the protection has run out whatever the
+   job's maximum duration. ECS then stops the old task. The update waits for old tasks
+   until then; CloudFormation fails an update that takes longer than three hours.
+
+A stopping task claims no new jobs, keeps its heartbeat and ownership, and waits for
+its running jobs until the host shutdown timeout ends. A job still running then goes
+back to the queue. A task of the same image runs it again from the start. A task of
+another image fails it with `Worker drain deadline expired.` instead of running it
+again, because a deploy must not repeat work on a different release: submit it again
+after the upgrade. Partial artifact references are removed. The host waits up to five
+more seconds for this cleanup, so reserve them in the task's stop timeout. A forced kill
+uses the separate crash-recovery path and is not an exactly-once execution guarantee.
+Run jobs that take many hours on a worker independent of the serving task.
+
+The task role needs `ecs:UpdateTaskProtection`, and `ecs:DescribeTasks` and
+`ecs:DescribeServices` on its own service to see that it is being replaced. Without
+the last two, a task keeps claiming jobs during an update, and its protection ends two
+hours after it started its first running job, during autoscaling as well.
 
 On Lambda + Batch, changing the serving alias leaves the original Batch worker
 running. A replacement controller uses the persisted provider identity and

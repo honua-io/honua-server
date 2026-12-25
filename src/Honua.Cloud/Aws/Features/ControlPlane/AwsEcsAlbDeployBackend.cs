@@ -201,6 +201,11 @@ internal interface IAwsEcsClient
         CancellationToken cancellationToken = default)
         => System.Threading.Tasks.Task.FromException<AwsEcsStoppedTask>(new NotSupportedException(
             "ECS task describe is not available on this client."));
+
+    // The deployment that started the task, or null when ECS does not list the task yet.
+    Task<string?> DescribeTaskDeploymentAsync(EcsTaskAddress task, CancellationToken cancellationToken = default)
+        => System.Threading.Tasks.Task.FromException<string?>(new NotSupportedException(
+            "ECS task describe is not available on this client."));
 }
 
 // The provider stop reason is omitted so an operator message cannot carry it.
