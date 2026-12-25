@@ -79,6 +79,7 @@ public sealed class SortTermLimitTests(EditableLayerRoundTrip roundTrip)
     [IntegrationTest]
     [Protocol(TestProtocols.Grpc)]
     [Operation(Operations.Query)]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/QueryFeatures")]
     public async Task GrpcSort_BeyondTheTermLimit_IsRefusedWithTheLimit()
     {
         var refusal = await FluentActions.Awaiting(() => QueryOverGrpcAsync(RequestedSort.MaxTerms + 1)).Should().ThrowAsync<RpcException>();
@@ -90,6 +91,7 @@ public sealed class SortTermLimitTests(EditableLayerRoundTrip roundTrip)
     [IntegrationTest]
     [Protocol(TestProtocols.Grpc)]
     [Operation(Operations.Query)]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/QueryFeatures")]
     public async Task GrpcSort_AtTheTermLimit_IsAnswered()
         => (await QueryOverGrpcAsync(RequestedSort.MaxTerms)).Should().NotBeNull();
 
