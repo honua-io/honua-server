@@ -18,40 +18,54 @@ internal static class MigrationHttpContentReader
         TimeSpan? idleTimeout = null)
     {
         ThrowIfDeclaredLengthExceeds(response, maxBytes);
-        var rawStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        var stream = idleTimeout is { } limit && limit > TimeSpan.Zero && limit != Timeout.InfiniteTimeSpan
-            ? new IdleTimeoutReadStream(rawStream, limit)
-            : rawStream;
+        var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var options = new ContentReadOptions(maxBytes, response.Content.Headers.ContentType?.CharSet);
         await using (stream.ConfigureAwait(false))
         {
-            using var buffered = new MemoryStream();
-            var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
-            try
+            if (idleTimeout is { } limit && limit > TimeSpan.Zero && limit != Timeout.InfiniteTimeSpan)
             {
-                int read;
-                while ((read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
-                {
-                    if (buffered.Length + read > maxBytes)
-                    {
-                        throw new HttpRequestException(
-                            $"Migration source response exceeded the {maxBytes}-byte limit.");
-                    }
-
-                    buffered.Write(buffer, 0, read);
-                }
-            }
-            catch (IOException ex)
-            {
-                // Importers report a failed source request as HttpRequestException; a body that stops early is one too.
-                throw new HttpRequestException("The migration source closed the connection before the response was complete.", ex);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
+                await using var timed = new IdleTimeoutReadStream(stream, limit);
+                return await ReadStringCoreAsync(timed, options, cancellationToken).ConfigureAwait(false);
             }
 
-            return DecodeString(buffered, response.Content.Headers.ContentType?.CharSet);
+            return await ReadStringCoreAsync(stream, options, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private readonly record struct ContentReadOptions(long MaxBytes, string? CharSet);
+
+    private static async Task<string> ReadStringCoreAsync(
+        Stream stream,
+        ContentReadOptions options,
+        CancellationToken cancellationToken)
+    {
+        using var buffered = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            int read;
+            while ((read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                if (buffered.Length + read > options.MaxBytes)
+                {
+                    throw new HttpRequestException(
+                        $"Migration source response exceeded the {options.MaxBytes}-byte limit.");
+                }
+
+                buffered.Write(buffer, 0, read);
+            }
+        }
+        catch (IOException ex)
+        {
+            // Importers report a failed source request as HttpRequestException; a body that stops early is one too.
+            throw new HttpRequestException("The migration source closed the connection before the response was complete.", ex);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        return DecodeString(buffered, options.CharSet);
     }
 
     private static void ThrowIfDeclaredLengthExceeds(HttpResponseMessage response, long maxBytes)

@@ -410,14 +410,12 @@ internal sealed partial class GeoServicesRestClient
                     ct),
                 cancellationToken).ConfigureAwait(false);
 
-            var attachmentStream = timeoutSeconds > 0
-                ? new IdleTimeoutReadStream(content.Content, TimeSpan.FromSeconds(timeoutSeconds))
-                : content.Content;
             return new GeoServicesAttachmentDownload(
-                attachmentStream,
+                content.Content,
                 content.Info.ContentType ?? "application/octet-stream",
                 content.Info.Size,
-                sourceHttpClient);
+                sourceHttpClient,
+                timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null);
         }
         catch
         {
@@ -898,9 +896,13 @@ internal sealed class GeoServicesAttachmentDownload : IAsyncDisposable, IDisposa
         Stream content,
         string contentType,
         long? contentLength,
-        IDisposable owner)
+        IDisposable owner,
+        TimeSpan? idleTimeout = null)
     {
-        Content = content ?? throw new ArgumentNullException(nameof(content));
+        ArgumentNullException.ThrowIfNull(content);
+        Content = idleTimeout is { } limit && limit > TimeSpan.Zero
+            ? new IdleTimeoutReadStream(content, limit)
+            : content;
         ContentType = string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType;
         ContentLength = contentLength;
         _owner = owner ?? throw new ArgumentNullException(nameof(owner));
