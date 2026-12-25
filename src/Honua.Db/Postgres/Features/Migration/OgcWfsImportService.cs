@@ -557,7 +557,14 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         response.EnsureSuccessStatusCode();
 
         var payload = await MigrationHttpContentReader
-            .ReadStringWithLimitAsync(response, MigrationHttpContentReader.DefaultMaxResponseBytes, cancellationToken, idleTimeout)
+            .ReadStringWithLimitAsync(
+                response,
+                new MigrationContentReadLimits
+                {
+                    MaxBytes = MigrationHttpContentReader.DefaultMaxResponseBytes,
+                    IdleTimeout = idleTimeout
+                },
+                cancellationToken)
             .ConfigureAwait(false);
         try
         {

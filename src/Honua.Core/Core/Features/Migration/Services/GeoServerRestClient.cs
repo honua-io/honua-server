@@ -905,9 +905,12 @@ internal sealed partial class GeoServerRestClient
         return await MigrationHttpContentReader
             .ReadStringWithLimitAsync(
                 response,
-                MigrationHttpContentReader.DefaultMaxResponseBytes,
-                cancellationToken,
-                _requestTimeout.Value)
+                new MigrationContentReadLimits
+                {
+                    MaxBytes = MigrationHttpContentReader.DefaultMaxResponseBytes,
+                    IdleTimeout = _requestTimeout.Value
+                },
+                cancellationToken)
             .ConfigureAwait(false);
     }
 

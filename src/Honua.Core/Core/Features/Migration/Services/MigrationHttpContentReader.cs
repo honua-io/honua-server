@@ -6,23 +6,37 @@ using System.Text;
 
 namespace Honua.Core.Features.Migration.Services;
 
+internal readonly struct MigrationContentReadLimits
+{
+    public required long MaxBytes { get; init; }
+    public TimeSpan? IdleTimeout { get; init; }
+}
+
 // Responses come from operator-supplied sources, so an unbounded read of one large document could exhaust memory.
 internal static class MigrationHttpContentReader
 {
     public const long DefaultMaxResponseBytes = 64L * 1024 * 1024;
 
-    public static async Task<string> ReadStringWithLimitAsync(
+    public static Task<string> ReadStringWithLimitAsync(
         HttpResponseMessage response,
         long maxBytes,
-        CancellationToken cancellationToken,
-        TimeSpan? idleTimeout = null)
+        CancellationToken cancellationToken)
+        => ReadStringWithLimitAsync(
+            response,
+            new MigrationContentReadLimits { MaxBytes = maxBytes },
+            cancellationToken);
+
+    public static async Task<string> ReadStringWithLimitAsync(
+        HttpResponseMessage response,
+        MigrationContentReadLimits limits,
+        CancellationToken cancellationToken)
     {
-        ThrowIfDeclaredLengthExceeds(response, maxBytes);
+        ThrowIfDeclaredLengthExceeds(response, limits.MaxBytes);
         var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        var options = new ContentReadOptions(maxBytes, response.Content.Headers.ContentType?.CharSet);
+        var options = new ContentReadOptions(limits.MaxBytes, response.Content.Headers.ContentType?.CharSet);
         await using (stream.ConfigureAwait(false))
         {
-            if (idleTimeout is { } limit && limit > TimeSpan.Zero && limit != Timeout.InfiniteTimeSpan)
+            if (limits.IdleTimeout is { } limit && limit > TimeSpan.Zero && limit != Timeout.InfiniteTimeSpan)
             {
                 await using var timed = new IdleTimeoutReadStream(stream, limit);
                 return await ReadStringCoreAsync(timed, options, cancellationToken).ConfigureAwait(false);

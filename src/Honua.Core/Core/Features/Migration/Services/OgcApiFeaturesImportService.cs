@@ -805,9 +805,12 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             var payload = await MigrationHttpContentReader
                 .ReadStringWithLimitAsync(
                     response,
-                    MigrationHttpContentReader.DefaultMaxResponseBytes,
-                    cancellationToken,
-                    httpClient.Timeout == Timeout.InfiniteTimeSpan ? null : httpClient.Timeout)
+                    new MigrationContentReadLimits
+                    {
+                        MaxBytes = MigrationHttpContentReader.DefaultMaxResponseBytes,
+                        IdleTimeout = httpClient.Timeout == Timeout.InfiniteTimeSpan ? null : httpClient.Timeout
+                    },
+                    cancellationToken)
                 .ConfigureAwait(false);
             return JsonDocument.Parse(payload);
         }

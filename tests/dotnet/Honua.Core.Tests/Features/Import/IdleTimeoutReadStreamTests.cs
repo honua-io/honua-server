@@ -54,33 +54,42 @@ public sealed class IdleTimeoutReadStreamTests
 
         var act = async () => await MigrationHttpContentReader.ReadStringWithLimitAsync(
             response,
-            MigrationHttpContentReader.DefaultMaxResponseBytes,
-            CancellationToken.None,
-            TimeSpan.FromMilliseconds(150));
+            new MigrationContentReadLimits
+            {
+                MaxBytes = MigrationHttpContentReader.DefaultMaxResponseBytes,
+                IdleTimeout = TimeSpan.FromMilliseconds(150)
+            },
+            CancellationToken.None);
 
         var thrown = await act.Should().ThrowAsync<HttpRequestException>();
         thrown.Which.InnerException.Should().BeOfType<TimeoutException>();
     }
 
+    private enum StreamEndBehavior
+    {
+        Complete,
+        Stall
+    }
+
     private sealed class ScriptedStream : Stream
     {
         private readonly IReadOnlyList<byte[]> _chunks;
-        private readonly bool _stallAtEnd;
+        private readonly StreamEndBehavior _endBehavior;
         private readonly TimeSpan? _delayBetweenChunks;
         private int _index;
 
-        private ScriptedStream(IReadOnlyList<byte[]> chunks, bool stallAtEnd, TimeSpan? delayBetweenChunks)
+        private ScriptedStream(IReadOnlyList<byte[]> chunks, StreamEndBehavior endBehavior, TimeSpan? delayBetweenChunks)
         {
             _chunks = chunks;
-            _stallAtEnd = stallAtEnd;
+            _endBehavior = endBehavior;
             _delayBetweenChunks = delayBetweenChunks;
         }
 
         public static ScriptedStream Stalling(IReadOnlyList<byte[]> chunks)
-            => new(chunks, stallAtEnd: true, delayBetweenChunks: null);
+            => new(chunks, StreamEndBehavior.Stall, delayBetweenChunks: null);
 
         public static ScriptedStream Finite(IReadOnlyList<byte[]> chunks, TimeSpan delayBetweenChunks)
-            => new(chunks, stallAtEnd: false, delayBetweenChunks: delayBetweenChunks);
+            => new(chunks, StreamEndBehavior.Complete, delayBetweenChunks: delayBetweenChunks);
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -107,7 +116,7 @@ public sealed class IdleTimeoutReadStreamTests
                 return chunk.Length;
             }
 
-            if (_stallAtEnd)
+            if (_endBehavior == StreamEndBehavior.Stall)
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
             }
