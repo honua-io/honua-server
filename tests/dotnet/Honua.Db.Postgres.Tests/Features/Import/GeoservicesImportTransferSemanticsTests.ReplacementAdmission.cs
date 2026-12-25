@@ -6,6 +6,7 @@ using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Db.Postgres.Features.Migration;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Npgsql;
@@ -80,7 +81,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
         }
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task ImportLayerAsync_FirstImportWhoseLastObjectIdWindowIsEmpty_CreatesNoTable()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferLastWindow");
@@ -100,7 +101,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
         }
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task ImportLayerAsync_NewRowsAreCheckedForPublication_WhileReadersStillHaveTheEarlierRows()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferReaders");
@@ -128,7 +129,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
         }
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task ImportLayerAsync_LayersOfAReplacedTableAreNotRefreshed_ReportsTheCommittedRowsAsFailed()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferNotRefreshed");

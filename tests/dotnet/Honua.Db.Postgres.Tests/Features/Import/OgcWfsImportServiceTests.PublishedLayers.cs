@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -81,7 +82,7 @@ public sealed partial class OgcWfsImportServiceTests
         }
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task ImportFeaturesAsync_LayerOfAnotherDatabaseReadsATableWithTheSameName_ReplacesTheRows()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("wfs_other_database");
@@ -104,7 +105,7 @@ public sealed partial class OgcWfsImportServiceTests
         }
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task ImportFeaturesAsync_LaterTypeIsCommittedButNotRefreshed_ReportsThatOverAnEarlierRefusal()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("wfs_failure_order");
