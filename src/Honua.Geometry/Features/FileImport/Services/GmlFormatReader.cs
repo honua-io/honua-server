@@ -10,6 +10,7 @@ using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.FileImport.Services;
@@ -79,7 +80,7 @@ internal static partial class GmlFormatReader
     }
 
     private static bool RequiresAxisSwap(string srsName, int srid)
-        => UsesAuthorityAxisOrder(srsName) && GeographicSridClassifier.IsGeographicSrid(srid);
+        => UsesAuthorityAxisOrder(srsName) && EpsgAxisOrderCatalog.ResolveAxisOrder(srid) == AxisOrder.NorthEast;
 
     private static bool UsesAuthorityAxisOrder(string srsName)
     {

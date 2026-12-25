@@ -2,95 +2,66 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
-using System.Text.Json;
+using System.Globalization;
 using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Infrastructure.Crs;
 
+// The axis order EPSG defines for every geographic CRS and for every projected CRS whose first axis is the
+// northing. scripts/geoparquet/generate-epsg-axis-order.py writes the embedded list.
 public static class EpsgAxisOrderCatalog
 {
-    // Officially northing-first projected EPSG CRSs not covered by the embedded GeoParquet
-    // PROJJSON subset (Polish CS92, SWEREF99 TM, DHDN 3-degree Gauss-Kruger zones 2-5).
-    private static readonly FrozenSet<int> _additionalNorthingFirstEpsgSrids = new[]
-    {
-        2180,
-        3006,
-        31466,
-        31467,
-        31468,
-        31469,
-    }.ToFrozenSet();
+    private const string ResourceName = "Honua.Core.Features.Infrastructure.Crs.Resources.epsg-axis-order.txt";
+    private const string LatitudeFirst = "latitude-first";
+    private const string LongitudeFirst = "longitude-first";
+    private const string NorthingFirst = "northing-first";
 
-    private static readonly Lazy<FrozenDictionary<int, AxisOrder>> _catalogEpsgAxisOrders =
-        new(BuildCatalogEpsgAxisOrders, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<FrozenDictionary<int, string>> _axes =
+        new(ReadAxes, LazyThreadSafetyMode.ExecutionAndPublication);
 
+    // Null for a projected CRS that starts with the easting, and for an unknown code.
     public static AxisOrder? ResolveOfficialEpsgAxisOrder(int epsgCode)
-    {
-        if (_catalogEpsgAxisOrders.Value.TryGetValue(epsgCode, out var axisOrder))
+        => _axes.Value.GetValueOrDefault(epsgCode) switch
         {
-            return axisOrder;
-        }
+            null => null,
+            LongitudeFirst => AxisOrder.EastNorth,
+            _ => AxisOrder.NorthEast
+        };
 
-        return _additionalNorthingFirstEpsgSrids.Contains(epsgCode)
-            ? AxisOrder.NorthEast
-            : null;
-    }
+    public static AxisOrder ResolveAxisOrder(int epsgCode)
+        => ResolveOfficialEpsgAxisOrder(epsgCode) ?? AxisOrder.EastNorth;
 
-    private static FrozenDictionary<int, AxisOrder> BuildCatalogEpsgAxisOrders()
+    public static bool IsGeographic(int epsgCode)
+        => _axes.Value.GetValueOrDefault(epsgCode) is LatitudeFirst or LongitudeFirst;
+
+    private static FrozenDictionary<int, string> ReadAxes()
     {
-        var map = new Dictionary<int, AxisOrder>();
-        foreach (var srid in GeoParquetProjJsonCatalog.SupportedSrids)
+        using var stream = typeof(EpsgAxisOrderCatalog).Assembly.GetManifestResourceStream(ResourceName)
+            ?? throw new InvalidOperationException($"Embedded EPSG axis order list '{ResourceName}' was not found.");
+        using var reader = new StreamReader(stream);
+        var axes = new Dictionary<int, string>();
+        while (reader.ReadLine() is { } line)
         {
-            if (GeoParquetProjJsonCatalog.TryGetProjJson(srid, out var projJson) &&
-                ParseProjJsonAxisOrder(projJson) is { } axisOrder)
+            var separator = line.IndexOf(' ', StringComparison.Ordinal);
+            var order = line[..separator] switch
             {
-                map[srid] = axisOrder;
+                LatitudeFirst => LatitudeFirst,
+                LongitudeFirst => LongitudeFirst,
+                NorthingFirst => NorthingFirst,
+                var unknown => throw new InvalidOperationException($"Unknown EPSG axis order '{unknown}'.")
+            };
+            foreach (var range in line[(separator + 1)..].Split(','))
+            {
+                var bounds = range.Split('-');
+                var first = int.Parse(bounds[0], CultureInfo.InvariantCulture);
+                var last = int.Parse(bounds[^1], CultureInfo.InvariantCulture);
+                for (var code = first; code <= last; code++)
+                {
+                    axes[code] = order;
+                }
             }
         }
 
-        return map.ToFrozenDictionary();
+        return axes.ToFrozenDictionary();
     }
-
-    private static AxisOrder? ParseProjJsonAxisOrder(string projJson)
-    {
-        using var document = JsonDocument.Parse(projJson);
-        if (!document.RootElement.TryGetProperty("coordinate_system", out var coordinateSystem) ||
-            !coordinateSystem.TryGetProperty("axis", out var axes) ||
-            axes.ValueKind != JsonValueKind.Array ||
-            axes.GetArrayLength() < 2)
-        {
-            return null;
-        }
-
-        var first = axes[0].TryGetProperty("direction", out var firstDir) ? firstDir.GetString() : null;
-        var second = axes[1].TryGetProperty("direction", out var secondDir) ? secondDir.GetString() : null;
-        if (string.IsNullOrEmpty(first) || string.IsNullOrEmpty(second))
-        {
-            return null;
-        }
-
-        if (IsEastWest(first) && IsNorthSouth(second))
-        {
-            return AxisOrder.EastNorth;
-        }
-
-        if (IsNorthSouth(first) && IsEastWest(second))
-        {
-            return AxisOrder.NorthEast;
-        }
-
-        return null;
-    }
-
-    private static bool IsEastWest(string direction)
-        => direction.Equals("east", StringComparison.OrdinalIgnoreCase) ||
-           direction.Equals("west", StringComparison.OrdinalIgnoreCase) ||
-           direction.Equals("easting", StringComparison.OrdinalIgnoreCase) ||
-           direction.Equals("westing", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsNorthSouth(string direction)
-        => direction.Equals("north", StringComparison.OrdinalIgnoreCase) ||
-           direction.Equals("south", StringComparison.OrdinalIgnoreCase) ||
-           direction.Equals("northing", StringComparison.OrdinalIgnoreCase) ||
-           direction.Equals("southing", StringComparison.OrdinalIgnoreCase);
 }
