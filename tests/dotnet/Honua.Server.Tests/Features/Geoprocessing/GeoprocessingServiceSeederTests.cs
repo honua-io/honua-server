@@ -31,6 +31,8 @@ public sealed class GeoprocessingServiceSeederTests
         gp.Status.Lifecycle.Should().Be(MetadataV2LifecycleStatus.Active);
         MetadataV2ServiceProtocols.IsProtocolEnabled(gp, MetadataV2ServiceProtocols.GPServer)
             .Should().BeTrue();
+        MetadataV2ServiceProtocols.IsProtocolEnabled(gp, MetadataV2ServiceProtocols.OgcApiProcesses)
+            .Should().BeTrue();
     }
 
     [UnitTest]

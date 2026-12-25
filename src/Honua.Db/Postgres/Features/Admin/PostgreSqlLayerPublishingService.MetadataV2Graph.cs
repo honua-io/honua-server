@@ -683,11 +683,33 @@ internal sealed partial class PostgreSqlLayerPublishingService
         };
     }
 
+    private enum FeatureServiceResolutionMode
+    {
+        RequireFeatureServerEnabled,
+        AllowDisabledFallback
+    }
+
     private static MetadataV2Service? ResolveUniquePublishedFeatureService(
         MetadataV2Graph graph,
         string serviceName,
         int? layerId)
+        => ResolveUniqueFeatureService(
+            graph, serviceName, layerId, FeatureServiceResolutionMode.RequireFeatureServerEnabled);
+
+    private static MetadataV2Service? ResolveUniqueFeatureServiceForAdminRead(
+        MetadataV2Graph graph,
+        string serviceName,
+        int? layerId)
+        => ResolveUniqueFeatureService(
+            graph, serviceName, layerId, FeatureServiceResolutionMode.AllowDisabledFallback);
+
+    private static MetadataV2Service? ResolveUniqueFeatureService(
+        MetadataV2Graph graph,
+        string serviceName,
+        int? layerId,
+        FeatureServiceResolutionMode mode)
     {
+        var requireFeatureServerEnabled = mode == FeatureServiceResolutionMode.RequireFeatureServerEnabled;
         var matchingServices = graph.Services
             .Where(candidate =>
                 string.Equals(candidate.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) ||
@@ -697,14 +719,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
             string.Equals(candidate.Metadata.Id, serviceName, StringComparison.Ordinal));
         if (exactIdService is not null)
         {
+            var protocolEnabled = MetadataV2ServiceProtocols.IsProtocolEnabled(
+                exactIdService,
+                MetadataV2ServiceProtocols.FeatureServer);
             if (!IsFeatureServerService(graph, exactIdService) ||
-                !MetadataV2ServiceProtocols.IsProtocolEnabled(
-                    exactIdService,
-                    MetadataV2ServiceProtocols.FeatureServer))
+                (!protocolEnabled && (requireFeatureServerEnabled || matchingServices.Length > 1)))
             {
                 throw new LayerPublishingException(
                     LayerPublishingErrorKind.Conflict,
-                    $"Service '{serviceName}' does not resolve to one unique Esri FeatureServer service.",
+                    $"Service '{serviceName}' does not resolve to one unique GeoServices REST FeatureServer service.",
                     layerId);
             }
 
@@ -720,10 +743,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 candidate,
                 MetadataV2ServiceProtocols.FeatureServer))
             .ToArray();
-        // Protocol-disabled compatibility candidates can retain FeatureServer-shaped
-        // publications. Exclude them from name-based resolution even when none remain,
-        // so graph mutation and governance hydration match runtime routing.
-        matchingFeatureServices = protocolEnabledServices;
+        // Prefer candidates with FeatureServer enabled so runtime routing and mutation paths stay aligned.
+        // Admin layer listing/governance hydration may fall back to the sole matching FeatureServer-typed
+        // service even after the FeatureServer protocol is toggled off.
+        if (protocolEnabledServices.Length > 0 || requireFeatureServerEnabled)
+        {
+            matchingFeatureServices = protocolEnabledServices;
+        }
 
         MetadataV2Service? service = null;
         if (matchingFeatureServices.Length > 1)
@@ -745,7 +771,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Conflict,
-                $"Service '{serviceName}' does not resolve to one unique Esri FeatureServer service.",
+                $"Service '{serviceName}' does not resolve to one unique GeoServices REST FeatureServer service.",
                 layerId);
         }
 

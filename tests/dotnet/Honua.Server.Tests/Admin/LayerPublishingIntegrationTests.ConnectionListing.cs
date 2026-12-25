@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
@@ -155,6 +156,31 @@ public sealed partial class LayerPublishingIntegrationTests
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
         body.Should().Contain("does not resolve to one unique");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin)]
+    [Operation(Operations.Query)]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/protocols")]
+    [Endpoint("GET /api/v1/admin/connections/{id}/layers")]
+    public async Task ListConnectionLayers_FeatureServerDisabled_ReturnsOkWithLayers()
+    {
+        await UseServerFeatureStoreConnectionAsync();
+        _layerId = await PublishConnectionListingLayerAsync("source");
+
+        using var update = await _client.PutAsJsonAsync(
+            $"/api/v1/admin/services/{_serviceName}/protocols",
+            new { enabledProtocols = new[] { ServiceProtocols.OgcFeatures } });
+        var updateBody = await update.Content.ReadAsStringAsync();
+        update.StatusCode.Should().Be(HttpStatusCode.OK, updateBody);
+
+        using var response = await _client.GetAsync(
+            $"/api/v1/admin/connections/{_connectionId}/layers/?serviceName={_serviceName}&page=1&pageSize=10");
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var page = JsonSerializer.Deserialize<ApiResponse<PublishedLayerPage>>(body, _jsonOptions)!.Data!;
+        page.Total.Should().Be(1);
+        page.Items.Should().ContainSingle().Which.StorageLayerId.Should().Be(_layerId);
     }
 
     private static MetadataV2Service CreateListingFeatureService(string id, string name)
