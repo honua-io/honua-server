@@ -271,22 +271,34 @@ public sealed class InMemoryFilterEvaluatorTests
     }
 
     [UnitTheory]
-    [InlineData(-1, "{\"population\":-1}", true)]
-    [InlineData(-1, "{\"population\":2}", false)]
-    [InlineData(-1.5, "{\"population\":-1.5}", true)]
-    public void Evaluate_AndValidate_NegatedNumericLiteral_MatchesOnlyTargetValue(
-        double expected, string propertiesJson, bool shouldMatch)
+    [InlineData(-1, "{\"population\":-1}")]
+    [InlineData(-1.5, "{\"population\":-1.5}")]
+    public void Evaluate_AndValidate_NegatedNumericLiteral_MatchesTargetValue(double expected, string propertiesJson)
+    {
+        var expression = BuildNegatedEquality(expected);
+
+        InMemoryFilterEvaluator.TryValidateStreamingExpression(expression, out var error).Should().BeTrue(error);
+        InMemoryFilterEvaluator.Evaluate(expression, CreateProperties(propertiesJson)).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void Evaluate_AndValidate_NegatedNumericLiteral_DoesNotMatchDifferentValue()
+    {
+        var expression = BuildNegatedEquality(-1);
+
+        InMemoryFilterEvaluator.TryValidateStreamingExpression(expression, out var error).Should().BeTrue(error);
+        InMemoryFilterEvaluator.Evaluate(expression, CreateProperties("{\"population\":2}")).Should().BeFalse();
+    }
+
+    private static BinaryExpression BuildNegatedEquality(double expected)
     {
         FilterExpression literal = expected % 1 == 0
             ? new Literal((long)-expected, LiteralType.Number)
             : new Literal(-expected, LiteralType.Number);
-        var expression = new BinaryExpression(
+        return new BinaryExpression(
             new PropertyReference("population"),
             BinaryOperator.Equal,
             new UnaryExpression(UnaryOperator.Negate, literal));
-
-        InMemoryFilterEvaluator.TryValidateStreamingExpression(expression, out var error).Should().BeTrue(error);
-        InMemoryFilterEvaluator.Evaluate(expression, CreateProperties(propertiesJson)).Should().Be(shouldMatch);
     }
 
     [UnitTest]

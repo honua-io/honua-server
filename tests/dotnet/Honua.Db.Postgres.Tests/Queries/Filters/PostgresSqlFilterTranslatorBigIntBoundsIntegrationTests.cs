@@ -43,32 +43,8 @@ public sealed class PostgresSqlFilterTranslatorBigIntBoundsIntegrationTests(Post
         var schema = await fixture.CreateIsolatedSchemaAsync("BigIntBounds");
         try
         {
-            await fixture.ExecuteAsync($"""
-                CREATE TABLE {schema}.features (
-                    objectid bigint PRIMARY KEY,
-                    number bigint NOT NULL,
-                    geom geometry(Point, 4326)
-                );
-                INSERT INTO {schema}.features VALUES
-                    (1, -9223372036854775808, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
-                    (2, -9223372036854775807, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
-                    (3, 9223372036854775806, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
-                    (4, 9223372036854775807, ST_SetSRID(ST_MakePoint(0, 0), 4326));
-                """);
-
-            var context = FilterTranslationContext.FromColumns(
-                [
-                    new FilterTranslationContext.ContextField("objectid", MetadataV2FieldType.BigInteger, IsGeometry: false, IsPrimaryKey: true),
-                    new FilterTranslationContext.ContextField("number", MetadataV2FieldType.BigInteger, IsGeometry: false, IsPrimaryKey: false),
-                    new FilterTranslationContext.ContextField("geom", MetadataV2FieldType.Geometry, IsGeometry: true, IsPrimaryKey: false)
-                ],
-                primaryKeyName: "objectid",
-                geometryColumnName: "geom",
-                wkid: 4326,
-                geometryType: GeometryType.Point,
-                resourceName: "numbers",
-                isGeographic: true);
-            var fragment = new PostgresSqlFilterTranslator(geometryColumn: "geom").Translate(filter, context);
+            await SeedBigIntTableAsync(schema);
+            var fragment = new PostgresSqlFilterTranslator(geometryColumn: "geom").Translate(filter, CreateBigIntContext());
 
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
             await using var command = connection.CreateCommand();
@@ -92,4 +68,30 @@ public sealed class PostgresSqlFilterTranslatorBigIntBoundsIntegrationTests(Post
             await fixture.DropSchemaAsync(schema);
         }
     }
+
+    private Task SeedBigIntTableAsync(string schema) => fixture.ExecuteAsync($"""
+        CREATE TABLE {schema}.features (
+            objectid bigint PRIMARY KEY,
+            number bigint NOT NULL,
+            geom geometry(Point, 4326)
+        );
+        INSERT INTO {schema}.features VALUES
+            (1, -9223372036854775808, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
+            (2, -9223372036854775807, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
+            (3, 9223372036854775806, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
+            (4, 9223372036854775807, ST_SetSRID(ST_MakePoint(0, 0), 4326));
+        """);
+
+    private static FilterTranslationContext CreateBigIntContext() => FilterTranslationContext.FromColumns(
+        [
+            new FilterTranslationContext.ContextField("objectid", MetadataV2FieldType.BigInteger, IsGeometry: false, IsPrimaryKey: true),
+            new FilterTranslationContext.ContextField("number", MetadataV2FieldType.BigInteger, IsGeometry: false, IsPrimaryKey: false),
+            new FilterTranslationContext.ContextField("geom", MetadataV2FieldType.Geometry, IsGeometry: true, IsPrimaryKey: false)
+        ],
+        primaryKeyName: "objectid",
+        geometryColumnName: "geom",
+        wkid: 4326,
+        geometryType: GeometryType.Point,
+        resourceName: "numbers",
+        isGeographic: true);
 }

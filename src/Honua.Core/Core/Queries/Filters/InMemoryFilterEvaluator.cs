@@ -206,12 +206,12 @@ public static class InMemoryFilterEvaluator
             PropertyReference prop => ResolveProperty(prop.PropertyName, props),
             Literal lit => ResolveLiteral(lit),
             UnaryExpression { Operator: UnaryOperator.Negate } unary
-                when TryResolveNegatedNumericLiteral(unary, out var value) => value,
+                when ResolveNegatedNumericLiteral(unary) is { } value => value,
             _ => null
         };
     }
 
-    private static bool TryResolveNegatedNumericLiteral(UnaryExpression unary, out object? value)
+    private static object? ResolveNegatedNumericLiteral(UnaryExpression unary)
     {
         var negate = false;
         FilterExpression current = unary;
@@ -223,19 +223,11 @@ public static class InMemoryFilterEvaluator
 
         if (current is not Literal { Type: LiteralType.Number, Value: not null } literal)
         {
-            value = null;
-            return false;
+            return null;
         }
 
         var resolved = ResolveLiteral(literal);
-        if (!negate)
-        {
-            value = resolved;
-            return true;
-        }
-
-        value = NegateNumeric(resolved);
-        return value is not null;
+        return negate ? NegateNumeric(resolved) : resolved;
     }
 
     private static object? NegateNumeric(object? value) => value switch
@@ -539,7 +531,7 @@ public static class InMemoryFilterEvaluator
                 error = null;
                 return true;
             case UnaryExpression { Operator: UnaryOperator.Negate } unary
-                when TryResolveNegatedNumericLiteral(unary, out _):
+                when ResolveNegatedNumericLiteral(unary) is not null:
                 error = null;
                 return true;
             case FunctionCall:

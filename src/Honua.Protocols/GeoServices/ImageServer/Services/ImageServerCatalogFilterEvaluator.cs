@@ -96,13 +96,13 @@ internal sealed class ImageServerCatalogFilterEvaluator
             PropertyReference property => ResolveProperty(property.PropertyName, item),
             Literal literal => literal.Value,
             UnaryExpression { Operator: UnaryOperator.Negate } unary
-                when TryResolveNegatedNumericLiteral(unary, out var value) => value,
+                when ResolveNegatedNumericLiteral(unary) is { } value => value,
             _ => throw new ImageServerCatalogFilterException(
                 $"Unsupported expression in raster catalog WHERE clause: {expression.GetType().Name}.")
         };
     }
 
-    private static bool TryResolveNegatedNumericLiteral(UnaryExpression unary, out object? value)
+    private static object? ResolveNegatedNumericLiteral(UnaryExpression unary)
     {
         var negate = false;
         FilterExpression current = unary;
@@ -114,18 +114,10 @@ internal sealed class ImageServerCatalogFilterEvaluator
 
         if (current is not Literal { Type: LiteralType.Number, Value: not null } literal)
         {
-            value = null;
-            return false;
+            return null;
         }
 
-        if (!negate)
-        {
-            value = literal.Value;
-            return true;
-        }
-
-        value = NegateNumeric(literal.Value);
-        return value is not null;
+        return negate ? NegateNumeric(literal.Value) : literal.Value;
     }
 
     private static object? NegateNumeric(object value) => value switch

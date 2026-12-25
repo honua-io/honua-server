@@ -1265,21 +1265,9 @@ public sealed class GeoServicesSqlParser
             }
 
             var text = _source[_start.._current];
-            if (!text.Contains('.') && !text.Contains('e', StringComparison.OrdinalIgnoreCase))
+            if (TryAddIntegerToken(text))
             {
-                if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue))
-                {
-                    AddToken(TokenType.Number, longValue);
-                    return;
-                }
-
-                // Preserve exact whole numbers outside Int64 range so comparisons against bigint do not round to double.
-                if (_parseNumber is null
-                    && decimal.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decimalValue))
-                {
-                    AddToken(TokenType.Number, decimalValue);
-                    return;
-                }
+                return;
             }
 
             if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleValue))
@@ -1295,6 +1283,30 @@ public sealed class GeoServicesSqlParser
             }
 
             throw new ArgumentException($"Invalid numeric literal '{text}'.");
+        }
+
+        private bool TryAddIntegerToken(string text)
+        {
+            if (text.Contains('.') || text.Contains('e', StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue))
+            {
+                AddToken(TokenType.Number, longValue);
+                return true;
+            }
+
+            // Preserve exact whole numbers outside Int64 range so comparisons against bigint do not round to double.
+            if (_parseNumber is null
+                && decimal.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decimalValue))
+            {
+                AddToken(TokenType.Number, decimalValue);
+                return true;
+            }
+
+            return false;
         }
 
         private char Advance() => _source[_current++];
