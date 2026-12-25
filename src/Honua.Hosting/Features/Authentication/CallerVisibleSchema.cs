@@ -37,6 +37,22 @@ internal static class CallerVisibleSchema
         }
     }
 
+    public static async Task<IReadOnlySet<string>> ReadableResourceIdsAsync(
+        HttpContext context, IEnumerable<MetadataV2Object> resources, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(resources);
+        var readable = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var resource in resources)
+        {
+            if (await HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false) is not null)
+            {
+                readable.Add(resource.Metadata.Id);
+            }
+        }
+
+        return readable;
+    }
+
     private static async Task<MetadataV2Object> HideCallerMasksAsync(
         HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
     {

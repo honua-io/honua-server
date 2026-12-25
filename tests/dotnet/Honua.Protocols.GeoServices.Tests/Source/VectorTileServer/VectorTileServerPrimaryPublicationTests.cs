@@ -1,10 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -30,6 +33,9 @@ public sealed class VectorTileServerPrimaryPublicationTests :
     private const int MixedVectorStorageId = 62;
     private const int RestrictedOpenStorageId = 63;
     private const int RestrictedPrivateStorageId = 64;
+    private const string RefusedResourceId = "res-refused";
+    private const string RefusedUnstyledResourceId = "res-refused-unstyled";
+    private const string RefusedUnstyledSecondResourceId = "res-refused-unstyled-second";
 
     private readonly Fixture _fixture;
 
@@ -67,7 +73,7 @@ public sealed class VectorTileServerPrimaryPublicationTests :
         var styleName = await GetRootStyleNameAsync(client, "vts-restricted");
         var tile = await GetTileAsync(client, "vts-restricted");
 
-        styleName.Should().Be("restricted-open-layer-style");
+        styleName.Should().Be("res-restricted-open-style");
         tile.Should().Equal(TileBytes(RestrictedOpenStorageId));
     }
 
@@ -137,6 +143,67 @@ public sealed class VectorTileServerPrimaryPublicationTests :
             client,
             "/rest/services/vts-empty/VectorTileServer/tile/1/0/0.pbf",
             HttpStatusCode.NotFound);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/styles/{**resourcePath}")]
+    public async Task VectorTileServer_ServiceWithOneRefusedLayer_StyleAndTileCarryTheOtherLayer()
+    {
+        using var client = _fixture.App.CreateAdminClient();
+
+        var styleName = await GetRootStyleNameAsync(client, "vts-one-refused");
+        var tile = await GetTileAsync(client, "vts-one-refused");
+
+        styleName.Should().Be("res-mixed-feature-style");
+        tile.Should().Equal(TileBytes(MixedFeatureStorageId));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
+    public async Task VectorTileServer_ServiceWithOnlyARefusedLayer_AnswersForbidden()
+    {
+        using var client = _fixture.App.CreateAdminClient();
+
+        await AssertProblemErrorAsync(
+            client, "/rest/services/vts-all-refused/VectorTileServer/tile/1/0/0.pbf", HttpStatusCode.Forbidden);
+        (await GetErrorCodeAsync(client, "/rest/services/vts-all-refused/VectorTileServer/resources/styles/root.json"))
+            .Should().Be(403);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/styles/{**resourcePath}")]
+    public async Task VectorTileServer_ServiceWithTwoReadableLayersAndOneRefused_StyleAndTileCarryTheReadableLayers()
+    {
+        using var client = _fixture.App.CreateAdminClient();
+
+        var sourceLayers = await GetStyleSourceLayersAsync(client, "vts-two-of-three");
+        var tile = await GetTileAsync(client, "vts-two-of-three");
+
+        sourceLayers.Should().Equal("mixed-feature-layer", "mixed-vector-layer");
+        tile.Should().Equal(
+            NamedLayerBytes("mixed-feature-layer", MixedFeatureStorageId).Concat(NamedLayerBytes("mixed-vector-layer", MixedVectorStorageId)).ToArray());
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/styles/{**resourcePath}")]
+    [InlineData("vts-refused-unstyled")]
+    [InlineData("vts-refused-unstyled-pair")]
+    public async Task VectorTileServer_RefusedLayersWithoutASavedStyle_StyleAnswersForbidden(string serviceName)
+    {
+        using var client = _fixture.App.CreateAdminClient();
+
+        using var response = await client.GetAsync($"/rest/services/{serviceName}/VectorTileServer/resources/styles/root.json");
+
+        var content = await response.Content.ReadAsStringAsync();
+        content.Should().NotContain("unstyled-layer").And.NotContain("unstyled-second-layer");
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(403);
     }
 
     private static async Task AssertProblemErrorAsync(HttpClient client, string path, HttpStatusCode expectedStatus)
@@ -221,11 +288,16 @@ public sealed class VectorTileServerPrimaryPublicationTests :
             }
 
             var styleProjection = Substitute.For<IOgcStyleProjection>();
-            styleProjection.GetStylesheetAsync(
-                    Arg.Any<string>(), OgcStyleEncoding.GlStyle, Arg.Any<CancellationToken>())
+            styleProjection.GetAssociatedStylesheetAsync(
+                    Arg.Any<string>(), Arg.Any<string>(), OgcStyleEncoding.GlStyle, Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {
-                    var styleId = (string)call[0];
+                    var styleId = (string)call[1];
+                    if (((string)call[0]).StartsWith(RefusedUnstyledResourceId, StringComparison.Ordinal))
+                    {
+                        return null;
+                    }
+
                     var json = JsonSerializer.Serialize(new
                     {
                         version = 8,
@@ -247,6 +319,7 @@ public sealed class VectorTileServerPrimaryPublicationTests :
                 })
                 .ReplaceService<ITileProvider>(tileProvider)
                 .ReplaceService<IOgcStyleProjection>(styleProjection)
+                .ReplaceService<IFieldMaskSource>(new RefusingFieldMaskSource())
                 .ConfigureServices(services =>
                 {
                     services.RemoveAll<IMetadataV2GraphProvider>();
@@ -258,12 +331,44 @@ public sealed class VectorTileServerPrimaryPublicationTests :
 
         public Task DisposeAsync() => App.DisposeAsync();
 
+        private static TestMetadataV2GraphBuilder AddRefusedLayerServices(TestMetadataV2GraphBuilder graph, AccessPolicy openPolicy)
+            => graph
+                .AddResource(RefusedResourceId, "refused-layer", accessPolicy: openPolicy)
+                .AddStorageBinding("binding-refused", RefusedResourceId, "features", storageLayerId: MixedVectorStorageId)
+                .AddService("svc-vts-one-refused", "vts-one-refused", protocols: [ServiceProtocols.VectorTileServer], accessPolicy: openPolicy)
+                .AddPublication(
+                    "pub-one-refused-open", "svc-vts-one-refused", "res-mixed-feature",
+                    layerIndex: 0)
+                .AddPublication(
+                    "pub-one-refused", "svc-vts-one-refused", RefusedResourceId,
+                    layerIndex: 1, publicationType: MetadataV2LayerType.EsriVectorTileLayer)
+                .AddService("svc-vts-all-refused", "vts-all-refused", protocols: [ServiceProtocols.VectorTileServer], accessPolicy: openPolicy)
+                .AddPublication(
+                    "pub-all-refused", "svc-vts-all-refused", RefusedResourceId,
+                    layerIndex: 0)
+                .AddService("svc-vts-two-of-three", "vts-two-of-three", protocols: [ServiceProtocols.VectorTileServer], accessPolicy: openPolicy)
+                .AddPublication("pub-three-feature", "svc-vts-two-of-three", "res-mixed-feature", layerIndex: 0)
+                .AddPublication("pub-three-refused", "svc-vts-two-of-three", RefusedResourceId, layerIndex: 1)
+                .AddPublication("pub-three-vector", "svc-vts-two-of-three", "res-mixed-vector", layerIndex: 2);
+
+        private static TestMetadataV2GraphBuilder AddRefusedUnstyledServices(TestMetadataV2GraphBuilder graph, AccessPolicy openPolicy)
+            => graph
+                .AddResource(RefusedUnstyledResourceId, "unstyled-layer", accessPolicy: openPolicy)
+                .AddStorageBinding("binding-unstyled", RefusedUnstyledResourceId, "features", storageLayerId: MixedFeatureStorageId)
+                .AddResource(RefusedUnstyledSecondResourceId, "unstyled-second-layer", accessPolicy: openPolicy)
+                .AddStorageBinding("binding-unstyled-second", RefusedUnstyledSecondResourceId, "features", storageLayerId: MixedVectorStorageId)
+                .AddService("svc-vts-refused-unstyled", "vts-refused-unstyled", protocols: [ServiceProtocols.VectorTileServer], accessPolicy: openPolicy)
+                .AddPublication("pub-unstyled-only", "svc-vts-refused-unstyled", RefusedUnstyledResourceId, layerIndex: 0)
+                .AddService("svc-vts-refused-unstyled-pair", "vts-refused-unstyled-pair", protocols: [ServiceProtocols.VectorTileServer], accessPolicy: openPolicy)
+                .AddPublication("pub-unstyled-first", "svc-vts-refused-unstyled-pair", RefusedUnstyledResourceId, layerIndex: 0)
+                .AddPublication("pub-unstyled-second", "svc-vts-refused-unstyled-pair", RefusedUnstyledSecondResourceId, layerIndex: 1);
+
         private static TestMetadataV2GraphProvider BuildGraphProvider()
         {
             var openPolicy = new AccessPolicy { AllowAnonymous = true };
             var privatePolicy = new AccessPolicy { AllowAnonymous = false };
 
-            return new TestMetadataV2GraphBuilder()
+            return AddRefusedUnstyledServices(AddRefusedLayerServices(new TestMetadataV2GraphBuilder(), openPolicy), openPolicy)
                 .AddResource("res-mixed-feature", "mixed-feature-layer", accessPolicy: openPolicy)
                 .AddStorageBinding("binding-mixed-feature", "res-mixed-feature", "features", storageLayerId: MixedFeatureStorageId)
                 .AddResource("res-mixed-vector", "mixed-vector-layer", accessPolicy: openPolicy)
@@ -295,5 +400,13 @@ public sealed class VectorTileServerPrimaryPublicationTests :
                 .AddService("svc-vts-empty", "vts-empty", protocols: [ServiceProtocols.VectorTileServer], accessPolicy: openPolicy)
                 .BuildProvider();
         }
+    }
+
+    private sealed class RefusingFieldMaskSource : IFieldMaskSource
+    {
+        public Task<ImmutableArray<string>> ResolveAsync(MetadataV2Object resource, CancellationToken cancellationToken = default)
+            => resource.Metadata.Id.StartsWith(RefusedResourceId, StringComparison.Ordinal)
+                ? throw new ResourceAccessDeniedException()
+                : Task.FromResult(ImmutableArray<string>.Empty);
     }
 }
