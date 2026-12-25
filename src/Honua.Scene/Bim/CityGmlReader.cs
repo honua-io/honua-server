@@ -245,38 +245,23 @@ public static class CityGmlReader
     private static List<CityGmlBoundarySurface> ReadBuildingSurfaces(XElement element, string buildingId)
     {
         var surfaces = new List<CityGmlBoundarySurface>();
-        // Collect boundary surfaces and openings owned by THIS building only — stop the walk
-        // at any nested Building/BuildingPart so a part's surfaces are not double-counted.
         var ownedElements = DescendantsUntilNestedBuilding(element).ToList();
-        var boundarySurfaceElements = ownedElements
-            .Where(e => IsBoundarySurfaceType(e.Name.LocalName))
-            .ToList();
-        var selectedBoundaryLod = SelectHighestLod(boundarySurfaceElements, element);
-        var context = new SurfaceReadContext
+        var boundarySurfaces = ownedElements.Where(e => IsBoundarySurfaceType(e.Name.LocalName)).ToList();
+        var selectedLod = SelectHighestLod(boundarySurfaces, element);
+        var context = new SurfaceReadContext { BuildingRoot = element, TargetLod = selectedLod, Sink = surfaces };
+        foreach (var surfaceElement in boundarySurfaces
+                     .Where(s => selectedLod is not { } target || GetElementLod(s, element) is not { } lod || lod == target))
         {
-            BuildingRoot = element,
-            TargetLod = selectedBoundaryLod,
-            Sink = surfaces
-        };
-        foreach (var surfaceElement in boundarySurfaceElements)
-        {
-            if (selectedBoundaryLod is { } targetLod && GetElementLod(surfaceElement, element) is { } surfaceLod && surfaceLod != targetLod)
-            {
-                continue;
-            }
-
             ReadBoundarySurface(surfaceElement, context);
         }
 
-        // Preserve Window/Door openings under bldg:opening as distinct surfaces instead of
-        // folding them into the enclosing wall or dropping them.
+        // Preserve Window/Door openings separately and fall back to highest-LOD solids when needed.
         var openingContext = context with { TargetLod = null };
         foreach (var openingElement in ownedElements.Where(e => IsOpeningType(e.Name.LocalName)))
         {
             ReadBoundarySurface(openingElement, openingContext);
         }
 
-        // Fall back to the highest-LOD solid when the building has no boundary surfaces.
         if (surfaces.Count == 0)
         {
             ReadHighestLodSolids(ownedElements, buildingId, openingContext);
