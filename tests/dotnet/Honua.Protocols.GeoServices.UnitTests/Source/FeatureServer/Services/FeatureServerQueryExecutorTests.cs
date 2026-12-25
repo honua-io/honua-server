@@ -572,6 +572,40 @@ public sealed partial class FeatureServerQueryExecutorTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
+    public async Task StreamQueryAsync_GeoJsonFalseCase_AlwaysEmitsExceededTransferLimit()
+    {
+        var featureReader = Substitute.For<IFeatureReader>();
+        var streamingStore = Substitute.For<IStreamingFeatureStore>();
+        streamingStore.StreamFeaturesAsync(7, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => (IAsyncEnumerable<Feature>)StreamFeatures([CreateFeature(1, "alpha")]));
+
+        var sut = CreateSut(featureReader, streamingStore);
+        var context = CreateHttpContext();
+        var service = CreateService();
+        var resource = CreateResource();
+        var publication = CreatePublication(service, resource);
+
+        await sut.StreamQueryAsync(
+            service,
+            resource,
+            publication,
+            7,
+            new FeatureQuery { Limit = 5 },
+            new QueryParameters { F = "geojson", ReturnGeometry = false },
+            outputSrid: null,
+            context: context,
+            cancellationToken: CancellationToken.None);
+
+        var json = await ReadResponseAsync(context);
+        using var document = JsonDocument.Parse(json);
+        document.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
+        document.RootElement.TryGetProperty("exceededTransferLimit", out var exceeded).Should().BeTrue();
+        exceeded.ValueKind.Should().Be(JsonValueKind.False);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
     public async Task StreamQueryAsync_WithLowercaseObjectId_DoesNotEmitCaseVariantAlias()
     {
         var featureReader = Substitute.For<IFeatureReader>();
