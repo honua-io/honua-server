@@ -99,18 +99,7 @@ internal sealed partial class FeatureQueryBuilder
 
         sql.Length = source + From.Length;
         sql.Append(CultureInfo.InvariantCulture,
-            "(WITH __honua_is_large AS MATERIALIZED (" +
-            $"SELECT count(*) >= {GeodesicIndexMinRows} AS large " +
-            $"FROM (SELECT 1 FROM {predicateAndFrom} LIMIT {GeodesicIndexMinRows}) AS __honua_size), " +
-            "__honua_probe AS MATERIALIZED (" +
-            $"SELECT {distanceBound} AS max_d FROM (" +
-            $"SELECT {DatabaseSchema.GeometryColumn} FROM {predicateAndFrom} AND (SELECT large FROM __honua_is_large) " +
-            $"ORDER BY {indexGeographyOperand} <-> {filterGeometry} " +
-            $"FETCH FIRST ({rowCount}) ROWS WITH TIES) AS __honua_knn) " +
-            $"SELECT * FROM {predicateAndFrom} AND (SELECT large FROM __honua_is_large) " +
-            $"AND ST_DWithin({indexGeographyOperand}, {filterGeometry}, (SELECT max_d FROM __honua_probe)) " +
-            "UNION ALL " +
-            $"SELECT * FROM {predicateAndFrom} AND NOT (SELECT large FROM __honua_is_large)) AS nearest_rows");
+            $"(WITH __honua_is_large AS MATERIALIZED (SELECT count(*) >= {GeodesicIndexMinRows} AS large FROM (SELECT 1 FROM {predicateAndFrom} LIMIT {GeodesicIndexMinRows}) AS __honua_size), __honua_probe AS MATERIALIZED (SELECT {distanceBound} AS max_d FROM (SELECT {DatabaseSchema.GeometryColumn} FROM {predicateAndFrom} AND (SELECT large FROM __honua_is_large) ORDER BY {indexGeographyOperand} <-> {filterGeometry} FETCH FIRST ({rowCount}) ROWS WITH TIES) AS __honua_knn) SELECT * FROM {predicateAndFrom} AND (SELECT large FROM __honua_is_large) AND ST_DWithin({indexGeographyOperand}, {filterGeometry}, (SELECT max_d FROM __honua_probe)) UNION ALL SELECT * FROM {predicateAndFrom} AND NOT (SELECT large FROM __honua_is_large)) AS nearest_rows");
         return true;
     }
 
