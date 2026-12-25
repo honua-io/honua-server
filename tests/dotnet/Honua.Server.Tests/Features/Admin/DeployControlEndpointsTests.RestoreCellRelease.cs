@@ -20,15 +20,17 @@ public sealed partial class DeployControlEndpointsTests
 {
     private const string FailedRestoreId = "restore-failed-at-submission";
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(WorkflowOperationStatus.Failed)]
+    [InlineData(WorkflowOperationStatus.ManualInterventionRequired)]
     [Endpoint("POST /api/v1/admin/deploy/operations")]
     [Endpoint("GET /api/v1/admin/deploy/operations/{operationId}/approval-review/{action}")]
     [Endpoint("POST /api/v1/admin/deploy/operations/{operationId}/release-cell")]
-    public async Task ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission()
+    public async Task ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission(WorkflowOperationStatus status)
     {
         var store = new InMemoryWorkflowOperationStore();
         await store.TryCreateAsync(CellOwner(FailedRestoreId));
-        await store.TryCreateAsync(FailedRestore(FailedRestoreId));
+        await store.TryCreateAsync(FailedRestore(FailedRestoreId) with { Status = status });
         using var identityProvider = AdminAuthEndpointsTests.CreateStubFactory();
         var fixture = CreateRestoreFencedFixture(store, identityProvider);
 

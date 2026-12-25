@@ -582,8 +582,21 @@ or modified, and the restore's deployment, if it has one, has finished. Then a p
 deploy approval authority approves the `release-cell` action on the failed restore operation
 (Admin API operation `releaseRestoreCell`), with the approval review opened from an interactive
 Console session. API keys and MCP tokens cannot release a cell. The approval is recorded on the
-restore, and the next deploy or restore clears the cell. A restore that has not failed, or whose
-deployment is still running, cannot be released.
+restore, and the next deploy or restore clears the cell. A restore that has not failed or ended in
+manual intervention, or whose deployment is still running, cannot be released.
+
+The executor saves the host that the connection secret names before it points the secret at the
+restored database. If the change cannot be confirmed, or the deployment of the prior image fails or
+is rolled back, the executor points the secret back at the original database and then marks the
+restore `Failed`. Tasks that started while the secret named the restored database keep using it, so
+replace them. When the provider does not answer, the executor repeats the step for up to 30 minutes.
+
+The restore ends in `ManualInterventionRequired`, and the cell stays closed, when the secret cannot
+be put back, when it names a database that the restore did not select, or when the deployment of the
+prior image itself needs manual intervention. If the prior image was deployed but the final check
+fails, the restore is `Failed` and the secret keeps naming the restored database, because the running
+image uses it. In every case `currentPhase` on the operation names the step that failed and the
+database that the secret names.
 
 Restore progress is recorded durably. After a restart, the executor resumes a known
 RDS restore or deployment from its checkpoint. If interruption leaves the provider
