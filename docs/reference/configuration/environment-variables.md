@@ -401,7 +401,15 @@ These request limits are fixed. Unless a limit says otherwise, a request over it
 
 ### ImageServer training areas
 
-Merging the areas of one class in `computeClassStatistics` may add at most 100,000 vertices where segments cross, and all classes of a request at most 400,000. One class may count `Limits__Geometry__MaxOverlayCandidatePairs` pairs of segments that could cross, and all classes four times that; both are a quarter for callers that are not signed in. All areas together may have at most 100,000 vertices. In one class, the number of areas times the sum of its areas and 15 for each hole may be at most 450,000,000; the holes are those of the areas, and one for each two vertices that merging adds. A class of one area is not merged and does not count. If a request with many areas, such as those of an image segmentation, is refused, send fewer classes per request or fewer areas per class.
+Merging the areas of one class in `computeClassStatistics` may add at most 100,000 vertices where segments cross, and all classes of a request at most 400,000. One class may count `Limits__Geometry__MaxOverlayCandidatePairs` pairs of segments that could cross, and all classes four times that; both are a quarter for callers that are not signed in. All areas together may have at most 100,000 vertices. A class of one area is not merged and does not count. A request over a limit returns a 400 error.
+
+For each class, the number of areas is multiplied by the sum of its areas and 15 for each hole that merging them can leave. All classes of a request together may come to at most 450,000,000. These holes are counted:
+
+- the holes of the areas
+- one for each two vertices that merging adds
+- one for each segment by which the different segments of the areas outnumber their different corners, because areas with matching corners can close a gap between them
+
+If a request with many areas, such as those of an image segmentation, is refused, send fewer areas per class or fewer classes per request.
 
 ### Import limits
 

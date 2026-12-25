@@ -125,10 +125,24 @@ public sealed class ImageServerTrainingAreaLimitTests
     [Operation(Operations.Query)]
     public async Task ComputeAsync_AreasThatLeaveManyHolesBesideManyAreas_AnswersBadRequestNamingTheLimit()
     {
-        var beside = SeparateAreas(19_500).Select(static area => new Envelope(area.MinX + 1_000, area.MaxX + 1_000, area.MinY, area.MaxY));
+        var areas = Class([.. Strips(CrossingStripsWithinTheLimit), .. SeparateAreas(19_500).Select(BesideTheOthers)]);
 
-        (await RefusalAsync([Class([.. Strips(CrossingStripsWithinTheLimit), .. beside])]))
+        (await RefusalAsync([areas])).Should().Contain("more than 450000000 comparisons of their areas and holes");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputeAsync_AreasWithMatchingCornersThatCloseManyGaps_AnswersBadRequestNamingTheLimit()
+        => (await RefusalAsync([Class([.. AreasClosingGaps(9_000), .. SeparateAreas(10_000).Select(ToJson)])]))
             .Should().Contain("more than 450000000 comparisons of their areas and holes");
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputeAsync_ClassesOverTheTotalOfAreaComparisons_AnswersBadRequestNamingTheTotal()
+    {
+        var oneClass = Class([.. Strips(45), .. SeparateAreas(1_500).Select(BesideTheOthers)]);
+
+        (await RefusalAsync([.. Enumerable.Repeat(oneClass, 12)])).Should().Contain("more than 450000000 comparisons of their areas and holes");
     }
 
     [UnitTest]
@@ -136,12 +150,14 @@ public sealed class ImageServerTrainingAreaLimitTests
     public void CheckInProcess_AsManySeparateAreasAsTheVerticesAllow_IsAccepted()
     {
         const int verticesOfOneArea = 5;
-        var areas = SeparateAreas((int)GeometryServiceOverlayBudget.MaxVerticesPerRequest / verticesOfOneArea);
-        var check = () => new GeometryServiceOverlayBudget(2_000_000)
-            .CheckInProcess([.. areas.Select(static area => new GeometryFactory().ToGeometry(area))]);
 
-        check.Should().NotThrow();
+        AssertAccepted(SeparateAreas((int)GeometryServiceOverlayBudget.MaxVerticesPerRequest / verticesOfOneArea));
     }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void CheckInProcess_ThousandsOfAdjoiningAreas_AreAccepted()
+        => AssertAccepted([.. Enumerable.Range(0, 2_000).Select(static i => new Envelope(i % 40, (i % 40) + 1, i / 40, (i / 40) + 1))]);
 
     [UnitTest]
     [Operation(Operations.Query)]
@@ -209,8 +225,9 @@ public sealed class ImageServerTrainingAreaLimitTests
     private static string[] ClassesOfCrossingStrips(int count)
         => [.. Enumerable.Repeat(Class(Strips(CrossingStripsOfOneOfMany)), count)];
 
-    private static string Class(IEnumerable<Envelope> areas)
-        => $$"""{"geometries":[{{string.Join(',', areas.Select(ToJson))}}]}""";
+    private static string Class(IEnumerable<Envelope> areas) => Class(areas.Select(ToJson));
+
+    private static string Class(IEnumerable<string> areas) => $$"""{"geometries":[{{string.Join(',', areas)}}]}""";
 
     private static string ToJson(Envelope area)
         => string.Create(
@@ -228,6 +245,32 @@ public sealed class ImageServerTrainingAreaLimitTests
             return string.Create(CultureInfo.InvariantCulture, $"[{x + (radius * Math.Cos(angle)):R},{y + (radius * Math.Sin(angle)):R}]");
         });
         return $$"""{"rings":[[{{string.Join(',', ring)}}]]}""";
+    }
+
+    // A plate with notches in its upper edge, and a strip on it with a corner at both ends of every notch.
+    private static string[] AreasClosingGaps(int count)
+    {
+        const int below = -10_000;
+        var ends = Enumerable.Range(0, count).SelectMany(static i => new[] { (X: 3 * i, Y: below), (X: (3 * i) + 2, Y: below) }).ToArray();
+        var notches = Enumerable.Range(0, count).SelectMany(static i => new[] { (X: 3 * i, Y: below), (X: (3 * i) + 1, Y: below - 1), (X: (3 * i) + 2, Y: below) });
+        return
+        [
+            Polygon([.. notches, (3 * count, below - 2), (0, below - 2), (0, below)]),
+            Polygon([.. ends, (3 * count, below + 1), (0, below + 1), (0, below)])
+        ];
+    }
+
+    private static string Polygon((int X, int Y)[] ring)
+        => $$"""{"rings":[[{{string.Join(',', ring.Select(static at => $"[{at.X},{at.Y}]"))}}]]}""";
+
+    private static Envelope BesideTheOthers(Envelope area) => new(area.MinX + 1_000, area.MaxX + 1_000, area.MinY, area.MaxY);
+
+    private static void AssertAccepted(Envelope[] areas)
+    {
+        var check = () => new GeometryServiceOverlayBudget(2_000_000)
+            .CheckInProcess([.. areas.Select(static area => new GeometryFactory().ToGeometry(area))]);
+
+        check.Should().NotThrow();
     }
 
     private static Envelope[] SeparateAreas(int count)

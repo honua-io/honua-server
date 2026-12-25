@@ -43,7 +43,7 @@ internal sealed class GeometryServiceOverlayBudget
     // An overlay compares the areas with each other, and looks for the area around each hole of its
     // result among all areas, one by one. Finding the area of a hole takes as long as this many
     // comparisons of two areas.
-    internal const long MaxAreaComparisons = 450_000_000;
+    internal const long MaxAreaComparisonsPerRequest = 450_000_000;
     private const int ComparisonsPerHole = 15;
 
     private static readonly long _defaultPerOperation = new GeometryLimits().MaxOverlayCandidatePairs;
@@ -52,6 +52,7 @@ internal sealed class GeometryServiceOverlayBudget
     private long _remainingPairs;
     private long _remainingVertices = MaxVerticesPerRequest;
     private long _remainingAddedVertices = MaxAddedVerticesPerRequest;
+    private long _remainingAreaComparisons = MaxAreaComparisonsPerRequest;
 
     internal GeometryServiceOverlayBudget(long perOperation, CancellationToken cancellationToken = default)
     {
@@ -100,7 +101,7 @@ internal sealed class GeometryServiceOverlayBudget
         TakePairs(OverlayCandidatePairs.Count(inputs, PerOperation));
         var added = OverlayCandidatePairs.CountAddedVertices(inputs, MaxAddedVertices);
         TakeAddedVertices(added);
-        EnsureAreaComparisons(inputs, added);
+        TakeAreaComparisons(inputs, added);
     }
 
     public void CheckBuffer(byte[] inputWkb, double distance)
@@ -183,16 +184,14 @@ internal sealed class GeometryServiceOverlayBudget
         }
     }
 
-    private static void EnsureAreaComparisons(Geometry[] inputs, long addedVertices)
+    private void TakeAreaComparisons(Geometry[] inputs, long addedVertices)
     {
-        // A crossing adds a vertex to both of its segments and can close at most one hole.
-        const int verticesPerCrossing = 2;
         var areas = inputs.SelectMany(PolygonExtracter.GetPolygons).Cast<Polygon>().ToArray();
-        var holes = areas.Sum(static area => (long)area.NumInteriorRings) + (addedVertices / verticesPerCrossing);
-        if (areas.Length * (areas.Length + (holes * ComparisonsPerHole)) > MaxAreaComparisons)
+        _remainingAreaComparisons -= areas.Length * (areas.Length + (JoinedAreaHoles.CountAtMost(areas, addedVertices) * ComparisonsPerHole));
+        if (_remainingAreaComparisons < 0)
         {
             throw new GeometryServiceLimitException(
-                $"Joining the geometries takes more than {MaxAreaComparisons} comparisons of their areas and holes. Send fewer areas per class.");
+                $"Joining the geometries of this request takes more than {MaxAreaComparisonsPerRequest} comparisons of their areas and holes in total. Send fewer areas per class or fewer classes.");
         }
     }
 }
