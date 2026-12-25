@@ -203,12 +203,13 @@ public sealed class ODataCloudNativeRegressionTests
             CancellationToken.None);
 
         captured.Should().NotBeNull();
-        captured!.Limit.Should().BeNull();
-        captured.OutStatistics.Should().NotBeNull();
-        captured.OutStatistics!.Value.Should().HaveCount(2);
-        captured.OutStatistics.Value[0].StatisticType.Should().Be(StatisticType.Sum);
-        captured.OutStatistics.Value[0].OnStatisticField.Should().Be("amount");
-        captured.OutStatistics.Value[1].StatisticType.Should().Be(StatisticType.Count);
+        var query = captured!.Value;
+        query.Limit.Should().BeNull();
+        query.OutStatistics.Should().NotBeNull();
+        query.OutStatistics!.Value.Should().HaveCount(2);
+        query.OutStatistics.Value[0].StatisticType.Should().Be(StatisticType.Sum);
+        query.OutStatistics.Value[0].OnStatisticField.Should().Be("amount");
+        query.OutStatistics.Value[1].StatisticType.Should().Be(StatisticType.Count);
         var row = result.Value.Should().ContainSingle().Subject.Should().BeAssignableTo<IDictionary<string, object?>>().Subject;
         row["s"].Should().Be(25000.0);
         row["n"].Should().Be(12500L);
