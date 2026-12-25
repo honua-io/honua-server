@@ -176,6 +176,32 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
     }
 
     [IntegrationTest]
+    public async Task BuildMvtTileQuery_CustomGridAndRowStoresAnObjectIdAttribute_KeepsTheRowIdentifierUnderThatKey()
+    {
+        await _fixture.ExecuteAsync(
+            $"UPDATE {_schema}.features SET attributes = attributes || jsonb_build_object('objectid', -1)");
+        var grid = new GridGeometry
+        {
+            Id = "custom-crs84",
+            Srid = 4326,
+            IsGeographic = true,
+            TopLeftX = -180,
+            TopLeftY = 90,
+            TileWidth = 256,
+            TileHeight = 256,
+            Levels = [new GridLevel(0, 279541132.0143589, 0.703125, 2, 1)]
+        };
+        var limits = new TileLimits { MaxTileSize = long.MaxValue, MaxFeaturesPerTile = 1000 };
+
+        var tile = await ExecuteScalarAsync(CreateQueryBuilder().BuildMvtTileQuery(
+            1, 0, 0, 0, new FeatureQuery { SpatialReferenceSrid = 4326 }, Options, limits, gridGeometry: grid));
+
+        var features = MvtTileDecoder.Decode(tile!).Layer("layer").Features.ToList();
+        features.Should().HaveCount(16 + 2);
+        features.Select(feature => feature.Attributes["objectid"]).Should().OnlyHaveUniqueItems().And.NotContain(-1L);
+    }
+
+    [IntegrationTest]
     public async Task GetMvtTile_DenserThanTheFeatureCapWithLowIdsInOneCorner_CoversTheWholeTile()
     {
         await _fixture.ExecuteAsync($"""
