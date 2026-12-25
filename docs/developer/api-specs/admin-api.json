@@ -43917,7 +43917,7 @@
       },
       "ObservabilityOpsDatabase": {
         "type": "object",
-        "description": "Database connection-pool plus cache/error utilization.",
+        "description": "Database connection-pool plus cache/error utilization of the server process that answers, not of the whole cluster.",
         "required": [
           "hasConnectionPoolData",
           "activeConnections",
@@ -43927,6 +43927,17 @@
           "errorRate"
         ],
         "properties": {
+          "replicaId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Identifier of the server process these figures describe, as used by the ops-health history."
+          },
+          "clusterReplicaCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "description": "Number of server processes seen recently, or null when it could not be read. When above 1, the figures cover one of them."
+          },
           "connectionPoolUtilization": {
             "type": "number",
             "format": "double",

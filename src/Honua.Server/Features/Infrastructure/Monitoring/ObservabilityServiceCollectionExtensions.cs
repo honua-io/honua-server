@@ -89,6 +89,7 @@ internal static class ObservabilityServiceCollectionExtensions
             new(sp.GetRequiredService<IComposeExecutorClient>(), sp.GetRequiredService<IOptions<ComposeExecutorOptions>>().Value),
             sp.GetRequiredService<IOptionsMonitor<ControlPlaneOptions>>(), sp.GetRequiredService<TimeProvider>(),
             sp.GetService<ILogger<ManagedComposeObserver>>()));
+        services.AddScoped<OpsGpQueueReader>();
         services.AddScoped<IOpsHealthSnapshotService, OpsHealthSnapshotService>();
         // Singleton: the scoped engine must still report a store source's last successful collection
         // after a failed read in a later scope.
