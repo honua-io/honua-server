@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Migration.Abstractions;
+using Honua.Db.Postgres.Features.FileImport;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Migration;
@@ -23,8 +24,10 @@ internal sealed partial class PostgresMigrationCatalogWriter
             };
         }
 
-        var targetIdent = $"\"{request.TargetSchema}\".\"{request.TargetTable}\"";
-        var existingCount = await CountRowsAsync(connection, targetIdent, cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken).ConfigureAwait(false);
+        var existingCount = await CountRowsAsync(
+            new FeatureCopyTarget(connection, transaction, TargetIdentifier(request)), cancellationToken).ConfigureAwait(false);
         Log.FeatureCopyAlreadyApplied(_logger, request.TargetSchema, request.TargetTable, existingCount);
         return new MigrationFeatureCopyOutcome
         {

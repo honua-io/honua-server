@@ -85,6 +85,14 @@ public interface ILayerPublishingService
         CancellationToken cancellationToken = default)
         => Task.FromResult<string?>(null);
 
+    // How the service publishes a cataloged layer, and the layer's access policy. Enabled describes the layer itself
+    // when the service does not publish it. Null when the layer does not exist.
+    Task<PublishedLayerAccess?> FindLayerAccessAsync(
+        string connectionString,
+        PublishedLayerReference layer,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<PublishedLayerAccess?>(null);
+
     Task<PublishedLayerSummary?> LinkExistingLayerToServiceAsync(
         string connectionString,
         int layerId,

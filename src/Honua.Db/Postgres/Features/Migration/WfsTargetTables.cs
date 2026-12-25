@@ -23,8 +23,8 @@ internal sealed class WfsTargetTables(Uri serviceUri, string schema, IReadOnlyDi
 
     private static readonly HashSet<string> NonIdentifyingParameters = new(StringComparer.OrdinalIgnoreCase)
     {
-        "service", "version", "request", "typename", "typenames", "outputformat", "count", "maxfeatures", "startindex",
-        "token", "access_token", "apikey", "api_key", "key", "authkey", "sig", "signature",
+        "service", "version", "acceptversions", "acceptformats", "sections", "updatesequence", "request", "typename", "typenames",
+        "outputformat", "resulttype", "count", "maxfeatures", "startindex",
     };
 
     public string Schema { get; } = schema;
@@ -63,7 +63,8 @@ internal sealed class WfsTargetTables(Uri serviceUri, string schema, IReadOnlyDi
         {
             Warning = (unmatchedMove is null ? string.Empty : $"{unmatchedMove} ")
                 + $"Table '{name}' holds a feature type from another source, so this one is imported into '{separate}'. If the same service "
-                + "moved to a new address, import again with movedFromServiceUrl set to its earlier address and overwriteExisting=true.",
+                + "moved to a new address or renamed the prefix of the type, import again with movedFromServiceUrl set to its earlier address, "
+                + "which is the current one when only the prefix changed, and overwriteExisting=true.",
         };
 
         WfsTargetTable Target(string table) => new(Schema, table, new ImportSourceScope(table, featureType, signature))
@@ -91,9 +92,32 @@ internal sealed class WfsTargetTables(Uri serviceUri, string schema, IReadOnlyDi
             return null;
         }
 
-        var signature = OgcApiFeaturesSourceScope.Encode(SourceKeyAt(FormerServiceUri, featureType), FeatureTypeScope);
-        return recorded.FirstOrDefault(scope => scope.Signature == signature);
+        return recorded.FirstOrDefault(scope => WasFilledFrom(scope, FormerServiceUri, featureType))
+            ?? FindRenamedType(FormerServiceUri, featureType, recorded);
     }
+
+    // The prefix of a type name is an alias that a service can change. A recorded type counts as renamed only when it is
+    // the one recorded type, and the requested type the one published type, with that local name.
+    private ImportSourceScope? FindRenamedType(Uri address, string featureType, IReadOnlyList<ImportSourceScope> recorded)
+    {
+        var localName = LocalNameOf(featureType);
+        if (namesByFeatureType.Keys.Count(published => LocalNameOf(published) == localName) != 1)
+        {
+            return null;
+        }
+
+        var candidates = recorded
+            .Where(scope => LocalNameOf(scope.Collection) == localName
+                && WasFilledFrom(scope, address, scope.Collection))
+            .Take(2)
+            .ToArray();
+        return candidates.Length == 1 ? candidates[0] : null;
+    }
+
+    private static string LocalNameOf(string featureType) => featureType[(featureType.LastIndexOf(':') + 1)..];
+
+    private static bool WasFilledFrom(ImportSourceScope scope, Uri address, string featureType)
+        => scope.Signature == OgcApiFeaturesSourceScope.Encode(SourceKeyAt(address, featureType), FeatureTypeScope);
 
     private static string DescribeMove(ImportSourceScope moved, ImportSourceScope? own)
     {
@@ -113,7 +137,7 @@ internal sealed class WfsTargetTables(Uri serviceUri, string schema, IReadOnlyDi
             .Split('&', StringSplitOptions.RemoveEmptyEntries)
             .Select(static part => part.Split('=', 2))
             .Select(static pair => (Name: Uri.UnescapeDataString(pair[0]).ToLowerInvariant(), Value: pair.Length > 1 ? Uri.UnescapeDataString(pair[1]) : string.Empty))
-            .Where(static pair => !NonIdentifyingParameters.Contains(pair.Name))
+            .Where(static pair => !NonIdentifyingParameters.Contains(pair.Name) && !SourceCredentialParameters.IsCredential(pair.Name))
             .OrderBy(static pair => pair.Name, StringComparer.Ordinal)
             .ThenBy(static pair => pair.Value, StringComparer.Ordinal)
             .Select(static pair => $"{Uri.EscapeDataString(pair.Name)}={Uri.EscapeDataString(pair.Value)}"));

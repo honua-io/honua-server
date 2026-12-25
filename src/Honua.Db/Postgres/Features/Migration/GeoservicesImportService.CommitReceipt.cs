@@ -78,15 +78,21 @@ internal sealed partial class GeoservicesImportService
         };
     }
 
-    private async Task PrepareImportCommitAsync(ImportCommitReceiptContext context, GeoservicesLayerInfo layerInfo, CancellationToken cancellationToken)
+    // Runs before the loaded table replaces an existing one, because the swap blocks readers until the commit.
+    private async Task IndexAndAnalyzeAsync(
+        (NpgsqlConnection Connection, string Schema, string Name) loaded, GeoservicesLayerInfo layerInfo, CancellationToken cancellationToken)
     {
         // Nonspatial source tables have no geometry column to index.
         if (!string.IsNullOrEmpty(layerInfo.GeometryType))
         {
-            await CreateSpatialIndexAsync(context.Connection, context.Schema, context.Request.TableName, cancellationToken);
+            await CreateSpatialIndexAsync(loaded.Connection, loaded.Schema, loaded.Name, cancellationToken);
         }
 
-        await AnalyzeTableAsync(context.Connection, context.Schema, context.Request.TableName, cancellationToken);
+        await AnalyzeTableAsync(loaded.Connection, loaded.Schema, loaded.Name, cancellationToken);
+    }
+
+    private async Task PrepareImportCommitAsync(ImportCommitReceiptContext context, CancellationToken cancellationToken)
+    {
         await RecordImportCommitAsync(context, cancellationToken);
         await JoinCommitAsync(context.Request.CommitParticipant, new ImportCommitScope
         {

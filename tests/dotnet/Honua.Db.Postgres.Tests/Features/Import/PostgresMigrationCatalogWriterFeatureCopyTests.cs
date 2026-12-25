@@ -7,6 +7,7 @@ using Honua.Db.Postgres.Features.Migration;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Xunit;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
@@ -142,6 +143,74 @@ public sealed class PostgresMigrationCatalogWriterFeatureCopyTests(PostgresFixtu
         }
     }
 
+    [IntegrationTest]
+    public async Task DiscardFeatureCopyAsync_AfterTheSourceIsCorrected_LetsTheNextCopyReadItAgain()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyDiscard");
+        try
+        {
+            await ExecuteAsync(schemaName, $"CREATE TABLE {schemaName}.us_roads (road_name TEXT); INSERT INTO {schemaName}.us_roads VALUES ('Route 66');");
+            await CopyAsync(schemaName, "us_roads", "roads");
+            await ExecuteAsync(schemaName, $"ALTER TABLE {schemaName}.us_roads ADD COLUMN gid SERIAL PRIMARY KEY;");
+
+            await _writer.DiscardFeatureCopyAsync(fixture.ConnectionString, CopyRequest(schemaName, "us_roads", "roads"));
+            var again = await CopyAsync(schemaName, "us_roads", "roads");
+
+            again.Status.Should().Be(MigrationFeatureCopyStatus.Copied);
+            (await PrimaryKeyColumnsAsync(schemaName, "roads")).Should().Be("gid");
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task DiscardFeatureCopyAsync_TableNotCopiedFromTheSource_KeepsTheTable()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyDiscardOther");
+        try
+        {
+            await ExecuteAsync(schemaName, $"CREATE TABLE {schemaName}.roads (road_name TEXT); INSERT INTO {schemaName}.roads VALUES ('Route 66');");
+
+            await _writer.DiscardFeatureCopyAsync(fixture.ConnectionString, CopyRequest(schemaName, "us_roads", "roads"));
+
+            (await ScalarAsync(schemaName, $"SELECT road_name FROM {schemaName}.roads;")).Should().Be("Route 66");
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task CopyFeatureDataAsync_CopyOutlastingTheServingTimeouts_Completes()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopySlowSource");
+        try
+        {
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.wells (gid INT NOT NULL);
+                INSERT INTO {schemaName}.wells VALUES (1);
+                CREATE VIEW {schemaName}.slow_wells AS SELECT gid FROM {schemaName}.wells WHERE pg_sleep(2.5) IS NOT NULL;
+                """);
+            var serving = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
+            {
+                Options = "-c statement_timeout=1000",
+                CommandTimeout = 1
+            };
+
+            var outcome = await _writer.CopyFeatureDataAsync(
+                serving.ConnectionString, CopyRequest(schemaName, "slow_wells", "wells_copy"));
+
+            outcome.Should().BeEquivalentTo(new MigrationFeatureCopyOutcome { Status = MigrationFeatureCopyStatus.Copied, RowCount = 1 });
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
     private Task CreateGidKeyedParcelsAsync(string schemaName)
         => ExecuteAsync(schemaName, $"""
             CREATE TABLE {schemaName}.parcels (
@@ -173,13 +242,15 @@ public sealed class PostgresMigrationCatalogWriterFeatureCopyTests(PostgresFixtu
             """);
 
     private Task<MigrationFeatureCopyOutcome> CopyAsync(string schemaName, string sourceTable, string targetTable)
-        => _writer.CopyFeatureDataAsync(fixture.ConnectionString, new MigrationFeatureCopyRequest
-        {
-            SourceSchema = schemaName,
-            SourceTable = sourceTable,
-            TargetSchema = schemaName,
-            TargetTable = targetTable
-        });
+        => _writer.CopyFeatureDataAsync(fixture.ConnectionString, CopyRequest(schemaName, sourceTable, targetTable));
+
+    private static MigrationFeatureCopyRequest CopyRequest(string schemaName, string sourceTable, string targetTable) => new()
+    {
+        SourceSchema = schemaName,
+        SourceTable = sourceTable,
+        TargetSchema = schemaName,
+        TargetTable = targetTable
+    };
 
     private async Task DropAsync(string schemaName)
     {

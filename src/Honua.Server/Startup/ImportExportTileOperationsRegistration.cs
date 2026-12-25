@@ -89,6 +89,9 @@ internal static class ImportExportTileOperationsRegistration
             sp.GetRequiredService<ILogger<GeoServerImportJobManager>>(),
             sp.GetService<IExecutionJobStore>(), sp.GetService<IJobQueue>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, GeoServerImportJobExecutor>());
+        services.AddSingleton<ImportRunTerminalCallback>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobTerminalCallback, ImportRunTerminalCallback>(
+            static provider => provider.GetRequiredService<ImportRunTerminalCallback>()));
         services.AddSingleton(TileCachePackageImportJobs.Create);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, TileCachePackageImportJobExecutor>());
 
