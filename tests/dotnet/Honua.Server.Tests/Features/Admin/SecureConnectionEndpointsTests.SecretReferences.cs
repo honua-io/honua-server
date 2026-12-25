@@ -116,6 +116,93 @@ public partial class SecureConnectionEndpointsTests
         result.Message.Should().Be(ConnectionFailureDescriptions.Message(ConnectionFailureReason.CredentialsUnreadable));
     }
 
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/connections/{id}")]
+    public async Task UpdateConnection_SecretReferenceWithStoredPort_PortZeroRemovesStoredPort()
+    {
+        await InitializeDefaultApplicationAsync();
+        var created = await _registry.CreateConnectionAsync(DataConnection.CreateWithSecretReference(
+            name: $"secret-port-clear-{Guid.NewGuid():N}",
+            host: DataConnection.SecretReferenceMetadataPlaceholder,
+            port: 5433,
+            databaseName: DataConnection.SecretReferenceMetadataPlaceholder,
+            username: DataConnection.SecretReferenceMetadataPlaceholder,
+            secretRef: "env:HONUA_TEST_UNSET_CONNECTION",
+            secretType: "environment",
+            createdBy: "test-user"));
+
+        using (var keepPort = UpdateJson(new UpdateSecureConnectionRequest { Description = "keep port" }))
+        using (var keptResponse = await _client.PutAsync($"/api/v1/admin/connections/{created.ConnectionId}", keepPort))
+        {
+            keptResponse.StatusCode.Should().Be(HttpStatusCode.OK, await keptResponse.Content.ReadAsStringAsync());
+            (await _registry.GetConnectionAsync(created.ConnectionId))!.Port.Should().Be(5433);
+        }
+
+        using var clearPort = UpdateJson(new UpdateSecureConnectionRequest { Port = 0 });
+        using var response = await _client.PutAsync($"/api/v1/admin/connections/{created.ConnectionId}", clearPort);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var summary = JsonSerializer.Deserialize<ApiResponse<SecureConnectionSummary>>(body, _jsonOptions)!.Data!;
+        summary.Port.Should().Be(0);
+        (await _registry.GetConnectionAsync(created.ConnectionId))!.Port.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/connections/{id}")]
+    public async Task UpdateConnection_ManagedConnectionWithPortZero_ReturnsBadRequest()
+    {
+        await InitializeDefaultApplicationAsync();
+        var created = await _registry.CreateConnectionAsync(DataConnection.CreateWithEncryptedCredentials(
+            name: $"managed-port-zero-{Guid.NewGuid():N}",
+            host: "localhost",
+            port: 5432,
+            databaseName: "testdb",
+            username: "testuser",
+            encryptedConnectionString: [1, 2, 3, 4, 5],
+            encryptionKeyVersion: 1,
+            createdBy: "test-user"));
+
+        using var content = UpdateJson(new UpdateSecureConnectionRequest { Port = 0, Password = "new-password" });
+        using var response = await _client.PutAsync($"/api/v1/admin/connections/{created.ConnectionId}", content);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("Port must be between 1 and 65535");
+        (await _registry.GetConnectionAsync(created.ConnectionId))!.Port.Should().Be(5432);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/connections/{id}")]
+    public async Task UpdateConnection_SecretReferenceConvertingToManagedWithPortZero_ReturnsBadRequest()
+    {
+        await InitializeDefaultApplicationAsync();
+        var created = await _registry.CreateConnectionAsync(DataConnection.CreateWithSecretReference(
+            name: $"secret-convert-port-zero-{Guid.NewGuid():N}",
+            host: "localhost",
+            port: 5433,
+            databaseName: "testdb",
+            username: "testuser",
+            secretRef: "env:HONUA_TEST_UNSET_CONNECTION",
+            secretType: "environment",
+            createdBy: "test-user"));
+
+        using var content = UpdateJson(new UpdateSecureConnectionRequest { Port = 0, Password = "new-password" });
+        using var response = await _client.PutAsync($"/api/v1/admin/connections/{created.ConnectionId}", content);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("Port must be between 1 and 65535");
+        var stored = (await _registry.GetConnectionAsync(created.ConnectionId))!;
+        stored.Port.Should().Be(5433);
+        stored.SecretRef.Should().Be("env:HONUA_TEST_UNSET_CONNECTION");
+    }
+
+    private static StringContent UpdateJson(UpdateSecureConnectionRequest request) => new(
+        JsonSerializer.Serialize(request, _jsonOptions),
+        Encoding.UTF8,
+        "application/json");
+
     private static WebAppFixture SecretFixture(CapturingConnectionDriver driver, Action<IRequestSecretReferenceResolver> configureSecrets)
     {
         var secrets = Substitute.For<IRequestSecretReferenceResolver>();
