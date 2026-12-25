@@ -131,6 +131,71 @@ public sealed class PostgresMetadataV2GraphCacheTests(PostgresFixture fixture, I
     }
 
     [IntegrationTest]
+    public async Task GenerationKeyedProvider_WhenMetadataIsLoadedBySql_PicksUpChangeAndRefusesStaleWrite()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresMetadataV2GraphCacheTests));
+        try
+        {
+            await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, schema);
+            await CoreMigrationTestFixture.ApplyConfigurationGenerationAsync(fixture, schema);
+            var connectionProvider = new TestConnectionProvider(fixture.DataSource, schema);
+            var cache = new MetadataV2GraphSnapshotCache(
+                Options.Create(new CacheOptions { MetadataGraphCacheEnabled = true, MetadataGraphTtlSeconds = 3600 }));
+            var store = new PostgresMetadataV2GraphStore(
+                connectionProvider, Environment, FixtureBypassDatabaseSchemaGuard.Instance, schema, cache);
+            await using var services = new ServiceCollection()
+                .AddTransient(_ => new PostgresMetadataV2GraphStore(
+                    connectionProvider, Environment, FixtureBypassDatabaseSchemaGuard.Instance, schema, cache))
+                .BuildServiceProvider();
+            var polled = new PolledGeneration(fixture.DataSource, schema);
+            var provider = new CachingMetadataV2GraphProvider(store, cache, new MetadataV2GraphCacheConfiguration
+            {
+                Environment = Environment,
+                LoadScopeFactory = services.GetRequiredService<IServiceScopeFactory>(),
+                ResolveLoader = static scope => scope.GetRequiredService<PostgresMetadataV2GraphStore>(),
+                GenerationSource = polled,
+            });
+
+            var initial = await store.SaveAsync(BuildGraph(revision: 1, serviceCount: 1), expectedEtag: null);
+            await polled.PollAsync();
+            (await provider.GetCurrentAsync()).FindService("Service 1").Should().BeNull();
+
+            var sqlJson = System.Text.Json.JsonSerializer.Serialize(
+                BuildGraph(revision: 1, serviceCount: 2), MetadataV2JsonContext.Default.MetadataV2Graph);
+            await ExecuteSqlMetadataUpdateAsync(schema, sqlJson, "\"sql-loaded\"");
+
+            var staleSave = () => store.SaveAsync(BuildGraph(revision: 2, serviceCount: 1), expectedEtag: initial.Etag);
+            await staleSave.Should().ThrowAsync<MetadataV2GraphConcurrencyException>();
+
+            await polled.PollAsync();
+            (await provider.GetCurrentAsync()).FindService("Service 1").Should()
+                .NotBeNull("SQL-loaded metadata must survive stale writers and appear on the next generation poll");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private async Task ExecuteSqlMetadataUpdateAsync(string schema, string documentJson, string etag)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            UPDATE "{schema}".metadata_v2_snapshots
+            SET document = @doc::jsonb, etag = @etag, generated_at = NOW()
+            WHERE environment = @env AND revision = 1;
+            UPDATE "{schema}".metadata_v2_current
+            SET etag = @etag, activated_at = NOW()
+            WHERE environment = @env;
+            """;
+        command.Parameters.AddWithValue("doc", documentJson);
+        command.Parameters.AddWithValue("etag", etag);
+        command.Parameters.AddWithValue("env", Environment);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    [IntegrationTest]
     public async Task CachedProvider_IsFasterThanPerCallStoreReads()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresMetadataV2GraphCacheTests));
