@@ -84,6 +84,10 @@ internal sealed partial class HonuaFeatureService
         // the RLS-enforced reader and fails closed when hidden.
         var visible = await EnsureEditTargetsVisibleAsync(edit, batch, call.Context.CancellationToken)
             .ConfigureAwait(false);
+        if (visible.MissingRows.Count > 0)
+        {
+            edit = edit with { InvalidRows = [.. edit.InvalidRows, .. visible.MissingRows] };
+        }
         var invalidRows = edit.InvalidRows.Concat(StoredSubtypeViolations(edit, visible.Batch, visible.Stored)).ToList();
         var rules = WithInvalidRows(ApplyEditRules(call, visible.Batch, visible.Stored), invalidRows);
         requestBatch = CalculatedEventBatch(requestBatch, rules.Batch);
@@ -139,11 +143,12 @@ internal sealed partial class HonuaFeatureService
         {
             Creates = WithRowsRestored(owner.Batch.Creates, batch.Creates, RejectedRows(invalid, FeatureEditOperationKind.Create)),
             Updates = WithRowsRestored(owner.Batch.Updates, batch.Updates, RejectedRows(invalid, FeatureEditOperationKind.Update)),
+            Deletes = WithRowsRestored(owner.Batch.Deletes, batch.Deletes, RejectedRows(invalid, FeatureEditOperationKind.Delete)),
         };
     }
 
-    private static ImmutableArray<Feature> WithRowsRestored(
-        ImmutableArray<Feature> kept, ImmutableArray<Feature> all, HashSet<int> restored)
+    private static ImmutableArray<T> WithRowsRestored<T>(
+        ImmutableArray<T> kept, ImmutableArray<T> all, HashSet<int> restored)
     {
         if (restored.Count == 0)
         {

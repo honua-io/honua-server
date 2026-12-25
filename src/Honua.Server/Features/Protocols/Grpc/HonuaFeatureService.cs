@@ -613,13 +613,22 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                 .ConfigureAwait(false);
             if (existing is null)
             {
-                throw new RpcException(new Status(
-                    StatusCode.NotFound,
-                    $"Feature with objectid {objectId} was not found."));
+                if (edit.Call.Request.RollbackOnFailure)
+                {
+                    throw new RpcException(new Status(
+                        StatusCode.NotFound,
+                        $"Feature with objectid {objectId} was not found."));
+                }
+
+                continue;
             }
 
             storedById[objectId] = existing.Value;
         }
+
+        var missingRows = edit.Call.Request.RollbackOnFailure
+            ? []
+            : FindMissingTargetRejections(editBatch, edit.InvalidUpdates, storedById);
 
         var mergedUpdates = ImmutableArray.CreateBuilder<Feature>(editBatch.Updates.Length);
         var preconditions = ImmutableArray.CreateBuilder<FeatureEditPrecondition>();
@@ -668,7 +677,37 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                 // Count is not known up front, so this builder cannot use MoveToImmutable.
                 Preconditions = preconditions.ToImmutable()
             },
-            storedById);
+            storedById)
+        {
+            MissingRows = missingRows,
+        };
+    }
+
+    private static List<FeatureEditHookRejection> FindMissingTargetRejections(
+        FeatureEditBatch editBatch,
+        HashSet<int> invalidUpdates,
+        IReadOnlyDictionary<long, Feature> storedById)
+    {
+        var missing = new List<FeatureEditHookRejection>();
+        for (var index = 0; index < editBatch.Updates.Length; index++)
+        {
+            var objectId = editBatch.Updates[index].Id;
+            if (!invalidUpdates.Contains(index) && !storedById.ContainsKey(objectId))
+            {
+                missing.Add(new(FeatureEditOperationKind.Update, index, $"Feature with objectid {objectId} was not found."));
+            }
+        }
+
+        for (var index = 0; index < editBatch.Deletes.Length; index++)
+        {
+            var objectId = editBatch.Deletes[index];
+            if (!storedById.ContainsKey(objectId))
+            {
+                missing.Add(new(FeatureEditOperationKind.Delete, index, $"Feature with objectid {objectId} was not found."));
+            }
+        }
+
+        return missing;
     }
 
     // Omitted geometry keeps the stored geometry because there is no protobuf signal for clearing it, and omitted attributes are merged from the locked row.

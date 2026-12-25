@@ -867,7 +867,8 @@ public sealed partial class GrpcFeatureServiceTests
         var request = new Proto.ApplyEditsRequest
         {
             ServiceId = "test",
-            LayerId = 0
+            LayerId = 0,
+            RollbackOnFailure = true
         };
         request.Deletes.Add(999);
 
@@ -894,7 +895,8 @@ public sealed partial class GrpcFeatureServiceTests
         var request = new Proto.ApplyEditsRequest
         {
             ServiceId = "test",
-            LayerId = 0
+            LayerId = 0,
+            RollbackOnFailure = true
         };
         request.Updates.Add(new Proto.Feature
         {
@@ -909,6 +911,103 @@ public sealed partial class GrpcFeatureServiceTests
         _featureWriter.ReceivedCalls()
             .Should()
             .NotContain(call => call.GetMethodInfo().Name == nameof(IFeatureWriter.ApplyEditsAsync));
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    [Operation(Operations.ApplyEdits)]
+    public async Task ApplyEdits_WithoutRollback_DeletesExistingAndReportsMissingUpdate()
+    {
+        _featureReader
+            .GetAsync(0, 1, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<Feature?>(Feature.Create(1, geometry: null)));
+        _featureReader
+            .GetAsync(0, 999, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<Feature?>(null));
+
+        FeatureEditBatch? captured = null;
+        _featureWriter
+            .ApplyEditsAsync(default, default, default)
+            .ReturnsForAnyArgs(call =>
+            {
+                captured = call.ArgAt<FeatureEditBatch>(1);
+                return Task.FromResult(FeatureEditResult.Success(
+                    createdCount: 0,
+                    updatedCount: 0,
+                    deletedCount: 1,
+                    deleteResults: ImmutableArray.Create(EditOperationResult.Success(1))));
+            });
+
+        var request = new Proto.ApplyEditsRequest
+        {
+            ServiceId = "test",
+            LayerId = 0,
+            RollbackOnFailure = false
+        };
+        request.Updates.Add(new Proto.Feature
+        {
+            Id = 999,
+            Attributes = { ["name"] = new Proto.AttributeValue { StringValue = "missing row" } }
+        });
+        request.Deletes.Add(1);
+
+        var response = await _sut.ApplyEdits(request, CreateCallContext());
+
+        captured.Should().NotBeNull();
+        captured!.Value.Updates.Should().BeEmpty();
+        captured.Value.Deletes.Should().Equal(1);
+        response.UpdateResults.Should().ContainSingle();
+        response.UpdateResults[0].Success.Should().BeFalse();
+        response.UpdateResults[0].ObjectId.Should().Be(999);
+        response.UpdateResults[0].Error.Message.Should().Contain("999").And.Contain("not found");
+        response.DeleteResults.Should().ContainSingle();
+        response.DeleteResults[0].Success.Should().BeTrue();
+        response.DeleteResults[0].ObjectId.Should().Be(1);
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    [Operation(Operations.ApplyEdits)]
+    public async Task ApplyEdits_WithoutRollback_ReportsMissingDeleteAndAppliesExistingDelete()
+    {
+        _featureReader
+            .GetAsync(0, 1, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<Feature?>(Feature.Create(1, geometry: null)));
+        _featureReader
+            .GetAsync(0, 999, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<Feature?>(null));
+
+        FeatureEditBatch? captured = null;
+        _featureWriter
+            .ApplyEditsAsync(default, default, default)
+            .ReturnsForAnyArgs(call =>
+            {
+                captured = call.ArgAt<FeatureEditBatch>(1);
+                return Task.FromResult(FeatureEditResult.Success(
+                    createdCount: 0,
+                    updatedCount: 0,
+                    deletedCount: 1,
+                    deleteResults: ImmutableArray.Create(EditOperationResult.Success(1))));
+            });
+
+        var request = new Proto.ApplyEditsRequest
+        {
+            ServiceId = "test",
+            LayerId = 0,
+            RollbackOnFailure = false,
+            Deletes = { 999, 1 }
+        };
+
+        var response = await _sut.ApplyEdits(request, CreateCallContext());
+
+        captured.Should().NotBeNull();
+        captured!.Value.Deletes.Should().Equal(1);
+        response.DeleteResults.Should().HaveCount(2);
+        response.DeleteResults[0].Success.Should().BeFalse();
+        response.DeleteResults[0].ObjectId.Should().Be(999);
+        response.DeleteResults[0].Error.Message.Should().Contain("999").And.Contain("not found");
+        response.DeleteResults[1].Success.Should().BeTrue();
+        response.DeleteResults[1].ObjectId.Should().Be(1);
     }
 
     [UnitTest]
