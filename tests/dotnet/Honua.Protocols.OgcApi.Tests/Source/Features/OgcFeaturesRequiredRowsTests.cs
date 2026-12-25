@@ -176,6 +176,23 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /ogc/features/query")]
+    public async Task PostQuery_PolygonTooLongForAnAddress_SelectsByIt()
+    {
+        var circle = string.Join(',', Enumerable.Range(0, 1001).Select(step => FormattableString.Invariant(
+            $"{10 + Math.Cos(step % 1000 * Math.PI / 500):F9} {10 + Math.Sin(step % 1000 * Math.PI / 500):F9}")));
+        var body = $$"""{"collections":["1"],"filter":"S_INTERSECTS(geom, POLYGON(({{circle}})))"}""";
+
+        using var response = await PostQueryAsync("/ogc/features/query", body);
+
+        body.Length.Should().BeGreaterThan(20_000);
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var page = JsonDocument.Parse(content);
+        Names(page.RootElement).Should().Equal("inside");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /ogc/features/query")]
     public async Task PostQuery_WithATrailingSlash_AnswersAsWithoutIt()
     {
         using var response = await PostQueryAsync("/ogc/features/query/", """{"collections":["1"],"filter":"name = 'inside'"}""");
