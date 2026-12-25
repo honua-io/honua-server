@@ -58,7 +58,7 @@ internal sealed class SupportTelemetrySnapshotCollector(
     private string ResolveInstanceId(SupportTelemetryPushOptions options) =>
         !string.IsNullOrWhiteSpace(options.InstanceId)
             ? options.InstanceId.Trim()
-            : sources.InstanceIdentity.InstanceId;
+            : SupportTelemetryIdentifiers.InstanceId(sources.InstanceIdentity);
 
     private static async Task<SupportTelemetryHealthPayload> CollectHealthAsync(
         IServiceProvider sp,

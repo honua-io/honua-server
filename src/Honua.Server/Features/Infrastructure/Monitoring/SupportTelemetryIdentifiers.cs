@@ -3,6 +3,7 @@
 
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Infrastructure.Hosting;
 using Honua.Server.Features.Admin.Services;
 
 namespace Honua.Server.Features.Infrastructure.Monitoring;
@@ -10,6 +11,12 @@ namespace Honua.Server.Features.Infrastructure.Monitoring;
 // An identifier in any other form than the server generates may hold text somebody chose, so it is not sent.
 internal static partial class SupportTelemetryIdentifiers
 {
+    // Any other source can be a host name, which often holds a private address.
+    internal static string InstanceId(IServerInstanceIdentity identity)
+        => identity.Source is ServerInstanceIdentitySources.Configuration or ServerInstanceIdentitySources.AwsEcsTask
+            ? identity.InstanceId
+            : OpsFindingId.Create("instance", identity.InstanceId);
+
     // A client can choose its own correlation id, and a batch request appends the client's part id after a colon.
     internal static string? CorrelationId(string correlationId)
     {
