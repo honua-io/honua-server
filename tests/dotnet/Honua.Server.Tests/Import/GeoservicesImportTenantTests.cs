@@ -92,4 +92,44 @@ public sealed class GeoservicesImportTenantTests
         }
     }
 
+    // An import that does not publish has no target to name its tenant.
+    [UnitTest]
+    public async Task ExecuteAndRecover_ImportThatDoesNotPublish_RunAsTheTenantThatSubmittedIt()
+    {
+        var tenants = new List<string?>();
+        var importer = Substitute.For<IGeoservicesImportService>();
+        importer.ImportLayerAsync(default!, default, default)
+            .ReturnsForAnyArgs(GeoservicesImportResult.CreateFailure("parcels", "https://8.8.8.8", 0, "stop here"));
+        await using var services = new ServiceCollection()
+            .AddDistributedMemoryCache()
+            .AddScoped<RequestTenantContext>()
+            .AddScoped<ITenantContext>(scope => scope.GetRequiredService<RequestTenantContext>())
+            .AddScoped(scope =>
+            {
+                tenants.Add(scope.GetRequiredService<ITenantContext>().TenantId);
+                return importer;
+            })
+            .BuildServiceProvider();
+        var records = ImportExecutionTestJobs.Create();
+        var jobs = new GeoservicesImportJobManager(
+            new UniversalProgressStore(), NullLogger<GeoservicesImportJobManager>.Instance, records, Substitute.For<IJobQueue>());
+        var worker = new GeoservicesImportJobExecutor(
+            services.GetRequiredService<IServiceScopeFactory>(), jobs, NullLogger<GeoservicesImportJobExecutor>.Instance);
+        var request = new GeoservicesImportRequest
+        {
+            JobId = "import-only",
+            TenantId = "owner",
+            ServiceUrl = "https://8.8.8.8/rest/services/Survey/Parcels/FeatureServer",
+            LayerId = 0,
+            TableName = "parcels",
+            AutoPublish = false
+        };
+        await jobs.SubmitAsync(request, GeoservicesImportProgress.CreateInitial(request.JobId, request.ServiceUrl, 0, request.TableName));
+        var record = (await records.GetAsync(request.JobId))!;
+
+        await worker.RecoverOutcomeAsync(record, Substitute.For<IJobExecutionContext>(), CancellationToken.None);
+        await worker.ExecuteAsync(record, Substitute.For<IJobExecutionContext>(), CancellationToken.None);
+
+        tenants.Should().Equal("owner", "owner");
+    }
 }
