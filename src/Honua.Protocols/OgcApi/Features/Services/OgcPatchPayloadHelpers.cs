@@ -6,7 +6,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Infrastructure.Helpers;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Protocols.Ogc.Api.Features.Services;
 
