@@ -6,8 +6,7 @@ using System.Globalization;
 
 namespace Honua.Core.Features.Import.Domain;
 
-// Walks the directory at the end of a zip file without keeping it. ZipArchive builds an object for every entry
-// before any entry can be counted, so an archive is held to its limits here before it is opened.
+// Counts the entries and bytes of the directory at the end of a zip file without keeping them.
 internal static class ZipDirectoryLimits
 {
     // Names, extra fields and comments included; a usual entry takes about 150 bytes.

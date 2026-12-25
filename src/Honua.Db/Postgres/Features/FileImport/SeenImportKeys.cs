@@ -8,11 +8,9 @@ using System.Text;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
-// The keys seen so far in one file. Each is kept as 128 bits of its SHA-256 digest, so a key costs the same memory
-// whatever its length and two different keys are never taken for the same one.
+// The keys seen so far in one file, each kept as 128 bits of its SHA-256 digest.
 internal sealed class SeenImportKeys(int maxKeys = SeenImportKeys.MaxKeys)
 {
-    // About 340 MB of digests.
     internal const int MaxKeys = 10_000_000;
 
     private readonly HashSet<KeyDigest> _digests = [];
@@ -29,7 +27,7 @@ internal sealed class SeenImportKeys(int maxKeys = SeenImportKeys.MaxKeys)
             ? true
             : throw new InvalidDataException(string.Create(
                 CultureInfo.InvariantCulture,
-                $"The file has more than {maxKeys:N0} rows, the most an import with a key field accepts. Split the file and import the parts one after another."));
+                $"The file has more than {maxKeys:N0} different values in its key field, the most one import accepts. Split the file and import the parts one after another."));
     }
 
     private readonly record struct KeyDigest(ulong High, ulong Low)

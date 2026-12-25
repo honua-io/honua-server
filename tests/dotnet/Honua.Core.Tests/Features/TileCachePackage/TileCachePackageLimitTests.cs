@@ -20,7 +20,7 @@ public sealed class TileCachePackageLimitTests
     [UnitTest]
     public async Task ReadTilesAsync_PackageOverTileLimit_IsRefusedBeforeTheFirstTile()
     {
-        using var package = CompactPackage(bundles: 611);
+        using var package = CompactPackage(Enumerable.Repeat(BundleOfOneByteTiles(), 611));
         var reader = new GeoServicesTileCachePackageReader();
         var descriptor = await reader.ReadDescriptorAsync(package);
         await using var tiles = reader.ReadTilesAsync(package, descriptor, 0, 0).GetAsyncEnumerator();
@@ -31,9 +31,23 @@ public sealed class TileCachePackageLimitTests
     }
 
     [UnitTest]
+    public async Task ReadTilesAsync_BundleIndexesOverDecompressedLimit_IsRefusedBeforeTheFirstTile()
+    {
+        var bundles = (int)(GeoServicesTileCachePackageReader.MaxDecompressedBytes / BundleDataStart) + 1;
+        using var package = CompactPackage([BundleOfOneByteTiles(), .. Enumerable.Repeat(new byte[BundleDataStart], bundles)]);
+        var reader = new GeoServicesTileCachePackageReader();
+        var descriptor = await reader.ReadDescriptorAsync(package);
+        await using var tiles = reader.ReadTilesAsync(package, descriptor, 0, 0).GetAsyncEnumerator();
+
+        var readFirst = async () => await tiles.MoveNextAsync();
+
+        await readFirst.Should().ThrowAsync<InvalidDataException>().WithMessage("*decompressed limit*");
+    }
+
+    [UnitTest]
     public async Task ReadTilesAsync_PackageWithFullBundles_ReadsEveryTile()
     {
-        using var package = CompactPackage(bundles: 2);
+        using var package = CompactPackage(Enumerable.Repeat(BundleOfOneByteTiles(), 2));
         var reader = new GeoServicesTileCachePackageReader();
         var descriptor = await reader.ReadDescriptorAsync(package);
         var read = 0;
@@ -81,7 +95,7 @@ public sealed class TileCachePackageLimitTests
         (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore).Should().BeLessThan(allocationAllowance);
     }
 
-    private static MemoryStream CompactPackage(int bundles)
+    private static MemoryStream CompactPackage(IEnumerable<byte[]> bundles)
     {
         var package = new MemoryStream();
         using (var archive = new ZipArchive(package, ZipArchiveMode.Create, leaveOpen: true))
@@ -98,8 +112,7 @@ public sealed class TileCachePackageLimitTests
                   }
                 }
                 """));
-            var bundle = BundleOfOneByteTiles();
-            for (var index = 0; index < bundles; index++)
+            foreach (var (index, bundle) in bundles.Index())
             {
                 Write(archive, $"tile/L00/R0000C{index * 128:x4}.bundle", bundle);
             }

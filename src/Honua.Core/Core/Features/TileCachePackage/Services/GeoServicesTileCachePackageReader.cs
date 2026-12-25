@@ -45,6 +45,9 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
         public DecompressionBudget(long remaining) => Remaining = remaining;
     }
 
+    private static InvalidDataException DecompressedLimitExceeded()
+        => new($"Tile-cache package exceeds the {MaxDecompressedBytes}-byte decompressed limit.");
+
     public bool CanRead(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName))
@@ -86,7 +89,7 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
         ValidateArchiveEntryCount(archive, MaxArchiveEntries);
         var budget = new DecompressionBudget(MaxDecompressedBytes);
         var bundles = new BundleSelection(archive, descriptor, (minZoom, maxZoom));
-        EnsureTileCount(CountTiles(bundles, cancellationToken));
+        EnsureTileCount(CountTiles(bundles, new DecompressionBudget(MaxDecompressedBytes), cancellationToken));
 
         IEnumerable<TileCachePackageTile> tiles = descriptor.StorageFormat switch
         {
@@ -427,8 +430,7 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
             tileBytes += entry.Size;
             if (tileBytes > budget.Remaining)
             {
-                throw new InvalidDataException(
-                    $"Tile-cache package exceeds the {MaxDecompressedBytes}-byte decompressed limit.");
+                throw DecompressedLimitExceeded();
             }
         }
 
@@ -657,8 +659,7 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
 
         if (declaredLength > budget.Remaining)
         {
-            throw new InvalidDataException(
-                $"Tile-cache package exceeds the {MaxDecompressedBytes}-byte decompressed limit.");
+            throw DecompressedLimitExceeded();
         }
 
         var hardCap = declaredLength > 0

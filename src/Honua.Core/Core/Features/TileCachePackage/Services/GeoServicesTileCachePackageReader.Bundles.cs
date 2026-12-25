@@ -56,7 +56,8 @@ public sealed partial class GeoServicesTileCachePackageReader
     }
 
     // Exploded packages hold one archive entry for each tile, so the entry limit already covers them.
-    private static IEnumerable<int> CountTiles(BundleSelection selection, CancellationToken cancellationToken)
+    private static IEnumerable<int> CountTiles(
+        BundleSelection selection, DecompressionBudget budget, CancellationToken cancellationToken)
     {
         if (selection.Descriptor.StorageFormat != TileCacheStorageFormat.CompactV2)
         {
@@ -67,8 +68,14 @@ public sealed partial class GeoServicesTileCachePackageReader
         foreach (var bundle in FindBundles(selection))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (budget.Remaining < head.Length)
+            {
+                throw DecompressedLimitExceeded();
+            }
+
             using var stream = bundle.Entry.Open();
             var read = stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+            budget.Remaining -= read;
             yield return read < head.Length ? 0 : CountIndexedTiles(head.AsSpan(CompactV2HeaderSize));
         }
     }

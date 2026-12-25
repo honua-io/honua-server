@@ -6,8 +6,7 @@ using System.Globalization;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
-// SQLite parses every table definition of a database before it runs the first statement. The definitions are
-// measured here from the pages of the schema table, whose tree starts at page 1, before the file is opened.
+// Adds up the table definitions of a GeoPackage from the pages of its schema table, whose tree starts at page 1.
 internal static class GeoPackageSchemaSize
 {
     // A GeoPackage of 1,000 layers with spatial indexes holds about 4 MB of definitions.
@@ -32,18 +31,12 @@ internal static class GeoPackageSchemaSize
 
         var page = new byte[pageSize];
         var schemaBytes = 0L;
-        var visited = new HashSet<uint>();
-        var pending = new Stack<uint>([1u]);
-        while (pending.TryPop(out var pageNumber))
+        var pending = new PendingPages(file.Length / pageSize);
+        pending.Add(1);
+        while (pending.Take() is { } pageNumber)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var pageStart = (pageNumber - 1L) * pageSize;
-            if (pageNumber == 0 || pageStart + pageSize > file.Length || !visited.Add(pageNumber))
-            {
-                continue;
-            }
-
-            file.Position = pageStart;
+            file.Position = (pageNumber - 1L) * pageSize;
             await file.ReadExactlyAsync(page, cancellationToken);
             schemaBytes += MeasurePage(page, pageNumber == 1 ? DatabaseHeaderLength : 0, pending);
             if (schemaBytes > MaxSchemaBytes)
@@ -69,7 +62,7 @@ internal static class GeoPackageSchemaSize
     }
 
     // Returns the bytes of the definitions on a leaf page and queues the children of an interior page.
-    private static long MeasurePage(ReadOnlySpan<byte> page, int headerStart, Stack<uint> pending)
+    private static long MeasurePage(ReadOnlySpan<byte> page, int headerStart, PendingPages pending)
     {
         var header = page[headerStart..];
         var cellCount = BinaryPrimitives.ReadUInt16BigEndian(header[3..]);
@@ -91,7 +84,7 @@ internal static class GeoPackageSchemaSize
 
             if (isInterior)
             {
-                pending.Push(BinaryPrimitives.ReadUInt32BigEndian(page[cellStart..]));
+                pending.Add(BinaryPrimitives.ReadUInt32BigEndian(page[cellStart..]));
             }
             else
             {
@@ -101,26 +94,43 @@ internal static class GeoPackageSchemaSize
 
         if (isInterior)
         {
-            pending.Push(BinaryPrimitives.ReadUInt32BigEndian(header[8..]));
+            pending.Add(BinaryPrimitives.ReadUInt32BigEndian(header[8..]));
         }
 
         return definitionBytes;
     }
 
-    // Big-endian groups of seven bits; no definition needs more than the first five.
-    private static long ReadVariableLengthInteger(ReadOnlySpan<byte> data)
+    // Big-endian groups of seven bits, of which SQLite keeps the low 32 bits.
+    private static uint ReadVariableLengthInteger(ReadOnlySpan<byte> data)
     {
-        const int MaxGroups = 5;
-        var value = 0L;
-        for (var index = 0; index < Math.Min(MaxGroups, data.Length); index++)
+        const int maxGroups = 9;
+        var value = 0u;
+        foreach (var group in data[..Math.Min(maxGroups, data.Length)])
         {
-            value = (value << 7) | (uint)(data[index] & 0x7f);
-            if ((data[index] & 0x80) == 0)
+            value = (value << 7) | (group & 0x7fu);
+            if ((group & 0x80) == 0)
             {
                 break;
             }
         }
 
         return value;
+    }
+
+    // Gives each page of the file once, however many cells point to it.
+    private sealed class PendingPages(long pageCount)
+    {
+        private readonly HashSet<uint> _added = [];
+        private readonly Stack<uint> _pages = new();
+
+        public void Add(uint pageNumber)
+        {
+            if (pageNumber != 0 && pageNumber <= pageCount && _added.Add(pageNumber))
+            {
+                _pages.Push(pageNumber);
+            }
+        }
+
+        public uint? Take() => _pages.TryPop(out var pageNumber) ? pageNumber : null;
     }
 }
