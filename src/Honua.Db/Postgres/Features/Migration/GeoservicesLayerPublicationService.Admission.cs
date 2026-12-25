@@ -61,7 +61,7 @@ internal sealed partial class GeoservicesLayerPublicationService
         {
             await RefuseUnpublishableAsync(staged.Layer, publishRequest =>
                 _layerPublishingService!.RequireImportedTableCanBePublishedAsync(scope, publishRequest, cancellationToken)).ConfigureAwait(false);
-            problems = await ImportReplacementContract.DescribeSridChangesAsync(transaction, replacement, cancellationToken).ConfigureAwait(false);
+            problems = await ImportReplacementContract.DescribeProblemsOfRepublishedLayersAsync(transaction, replacement, cancellationToken).ConfigureAwait(false);
         }
         else
         {

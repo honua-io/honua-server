@@ -34,6 +34,8 @@ internal static class PublishedImportLayers
         public string? GeometryType { get; init; }
 
         public string? KeyColumn { get; init; }
+
+        public string? GeometryColumn { get; init; }
     }
 
     // True for a catalog row "layer" that serves the rows of @tables in @schema of this database.
@@ -62,7 +64,8 @@ internal static class PublishedImportLayers
         await using var command = new NpgsqlCommand($"""
             SELECT layer_name, COALESCE(NULLIF(storage_srid, 0), NULLIF(srid, 0), @defaultSrid), table_name = @table,
                    table_name, COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @defaultSrid),
-                   NULLIF(geometry_type, ''), NULLIF(primary_key_column, ''), layer_id
+                   NULLIF(geometry_type, ''), NULLIF(primary_key_column, ''), layer_id,
+                   NULLIF(geometry_column, '')
             FROM {layersTable} layer
             WHERE {ReadsTheTable}
             ORDER BY layer_name;
@@ -80,7 +83,8 @@ internal static class PublishedImportLayers
                 SourceTable = reader.GetString(3),
                 ServedSrid = reader.GetInt32(4),
                 GeometryType = reader.IsDBNull(5) ? null : reader.GetString(5),
-                KeyColumn = reader.IsDBNull(6) ? null : reader.GetString(6)
+                KeyColumn = reader.IsDBNull(6) ? null : reader.GetString(6),
+                GeometryColumn = reader.IsDBNull(8) ? null : reader.GetString(8)
             });
         }
 

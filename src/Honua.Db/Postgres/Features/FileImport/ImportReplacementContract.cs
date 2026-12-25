@@ -54,13 +54,17 @@ internal static class ImportReplacementContract
         }
     }
 
-    // Publishing a table again rewrites the fields of its layers, but not the coordinate system they read it in.
-    internal static async Task<IReadOnlyList<string>> DescribeSridChangesAsync(
+    // Publishing a table again rewrites the fields of its layers, but not the geometry column they read or the
+    // coordinate system they read it in.
+    internal static async Task<IReadOnlyList<string>> DescribeProblemsOfRepublishedLayersAsync(
         NpgsqlTransaction transaction, Replacement replacement, CancellationToken cancellationToken)
     {
         var layers = await PublishedImportLayers.ReadAsync(transaction, replacement.Live, cancellationToken).ConfigureAwait(false);
         var stagedType = await ReadGeometryTypeAsync(transaction, replacement.Live.Schema, replacement.StagingTable).ConfigureAwait(false);
-        return stagedType is null ? [] : [.. DescribeOtherSrids(layers, replacement.Srid)];
+        return stagedType is null
+            ? [.. layers.Where(layer => layer.GeometryColumn is not null)
+                .Select(layer => $"layer '{layer.Name}' serves geometry, but the new rows have none")]
+            : [.. DescribeOtherSrids(layers, replacement.Srid)];
     }
 
     private static IEnumerable<string> DescribeOtherSrids(List<PublishedImportLayers.Layer> layers, int srid)

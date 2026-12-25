@@ -48,6 +48,28 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
         result.ErrorMessage.Should().Contain("coordinate system changes from EPSG:4326 to EPSG:3857");
     }
 
+    [IntegrationTheory]
+    [MemberData(nameof(EitherPublication))]
+    public async Task ImportLayerAsync_ReplacementWithoutGeometry_KeepsTheRows(string publication)
+    {
+        await using var published = await PublishEditedParcelsAsync();
+        using var source = new EditedSourceHandler(ParcelsSource(), (_, response) =>
+        {
+            response.Remove("geometryType");
+            foreach (var feature in Features(response))
+            {
+                feature!.AsObject().Remove("geometry");
+            }
+        });
+
+        var result = await CreateService(published.Store, published.Request.TargetSchema!, false, handler: source)
+            .ImportLayerAsync(published.Request with { OverwriteExisting = true, AutoPublish = publication == "republished" });
+
+        (await ReadParcelStatusAsync(published)).Should().Be("edited here");
+        result.DataCommitted.Should().BeFalse();
+        result.ErrorCode.Should().Be("import.publication_refused");
+    }
+
     [IntegrationTest]
     public async Task ImportLayerAsync_GlobalIdFieldThatHoldsNoGuids_IsPublishedAsAnOrdinaryField()
     {
