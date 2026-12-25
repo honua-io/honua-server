@@ -191,7 +191,14 @@ public sealed partial class SharedLayerNumberRequestTests : IAsyncLifetime
                 Services = scope.ServiceProvider,
                 Principal = new ClaimsPrincipal(new ClaimsIdentity(
                     [new Claim(ClaimTypes.NameIdentifier, Reader), new Claim(ClaimTypes.Name, Reader), new Claim(ClaimTypes.Role, Reader)], "Test")),
-                LayerId = 0,
+                Layer = new BoundLayer
+                {
+                    Schema = "public",
+                    Table = "features",
+                    DatasetId = Features,
+                    LayerId = 0,
+                    StorageType = MetadataV2StorageType.RelationalTable,
+                },
                 Operations = [AuthorizationOperation.Insert],
             },
             CancellationToken.None);
