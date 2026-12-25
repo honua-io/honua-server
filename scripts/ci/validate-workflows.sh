@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
+python3 scripts/ci/check-workflow-pipes.py
+python3 scripts/ci/check-workflow-pipes.test.py
+
 if [[ "$(uname -s)/$(uname -m)" != Linux/x86_64 ]]; then
   echo 'Workflow validation requires Linux x86_64 (the PR fast-stage runner).' >&2
   exit 2

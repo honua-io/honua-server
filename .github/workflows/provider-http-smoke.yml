@@ -77,12 +77,13 @@ jobs:
 
       - name: Surface pass/fail/skip counts in summary
         if: always()
+        shell: bash
         run: |
           trx="./artifacts/test-results/ProviderSmoke.trx"
           if [[ -f "$trx" ]]; then
-            passed=$(grep -o 'outcome="Passed"' "$trx" | wc -l)
-            failed=$(grep -o 'outcome="Failed"' "$trx" | wc -l)
-            skipped=$(grep -o 'outcome="NotExecuted"' "$trx" | wc -l)
+            passed=$({ grep -o 'outcome="Passed"' "$trx" || true; } | wc -l)
+            failed=$({ grep -o 'outcome="Failed"' "$trx" || true; } | wc -l)
+            skipped=$({ grep -o 'outcome="NotExecuted"' "$trx" || true; } | wc -l)
             {
               echo "### Provider Smoke Suite (DuckDB/MySql/SqlServer)"
               echo "- Passed: ${passed}"
@@ -141,12 +142,13 @@ jobs:
 
       - name: Surface pass/fail/skip counts in summary
         if: always()
+        shell: bash
         run: |
           trx="./artifacts/test-results/OracleRealDb.trx"
           if [[ -f "$trx" ]]; then
-            passed=$(grep -o 'outcome="Passed"' "$trx" | wc -l)
-            failed=$(grep -o 'outcome="Failed"' "$trx" | wc -l)
-            skipped=$(grep -o 'outcome="NotExecuted"' "$trx" | wc -l)
+            passed=$({ grep -o 'outcome="Passed"' "$trx" || true; } | wc -l)
+            failed=$({ grep -o 'outcome="Failed"' "$trx" || true; } | wc -l)
+            skipped=$({ grep -o 'outcome="NotExecuted"' "$trx" || true; } | wc -l)
             {
               echo "### Oracle Real-Database Lane"
               echo "- Passed: ${passed}"

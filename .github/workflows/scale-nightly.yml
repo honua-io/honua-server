@@ -203,6 +203,7 @@ jobs:
         run: dotnet build tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj --no-restore --configuration Release
 
       - name: Check disk space for the uploaded parts and their joined copy
+        shell: bash
         run: |
           available_gib=$(df --output=avail -BG "${RUNNER_TEMP}" | tail -1 | tr -dc '0-9')
           echo "${available_gib} GiB available"
