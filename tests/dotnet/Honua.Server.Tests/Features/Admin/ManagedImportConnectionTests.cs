@@ -242,7 +242,7 @@ public sealed class ManagedImportConnectionTests
         var registry = new InMemorySecureConnectionRegistry();
         var oldConnectionString = ConnectionString.Replace(Password, "old-password", StringComparison.Ordinal);
         var newConnectionString = ConnectionString.Replace(Password, "new-password", StringComparison.Ordinal);
-        using var oldTask = ResolverServices(encryption, oldConnectionString, registry);
+        using var oldTask = ResolverServices(new(encryption, oldConnectionString, registry));
         await ManagedImportConnection.EnsureAsync(oldTask, CancellationToken.None);
 
         var newBuilder = new Npgsql.NpgsqlConnectionStringBuilder(newConnectionString)
@@ -253,7 +253,7 @@ public sealed class ManagedImportConnectionTests
             SearchPath = "honua,public",
         };
         using var newDataSource = Npgsql.NpgsqlDataSource.Create(newBuilder.ConnectionString);
-        using var newTask = ResolverServices(encryption, newConnectionString, registry, newDataSource);
+        using var newTask = ResolverServices(new(encryption, newConnectionString, registry, newDataSource));
         var resolver = newTask.GetRequiredService<ISecureConnectionResolver>();
 
         var resolvedById = await resolver.ResolveConnectionStringAsync(ManagedImportConnection.Id);
@@ -277,8 +277,8 @@ public sealed class ManagedImportConnectionTests
             new Npgsql.NpgsqlConnectionStringBuilder(newConnectionString) { PersistSecurityInfo = true }.ConnectionString);
         using var oldDataSource = Npgsql.NpgsqlDataSource.Create(
             new Npgsql.NpgsqlConnectionStringBuilder(oldConnectionString) { PersistSecurityInfo = true }.ConnectionString);
-        using var newTask = ResolverServices(encryption, newConnectionString, registry, newDataSource);
-        using var oldTask = ResolverServices(encryption, oldConnectionString, registry, oldDataSource);
+        using var newTask = ResolverServices(new(encryption, newConnectionString, registry, newDataSource));
+        using var oldTask = ResolverServices(new(encryption, oldConnectionString, registry, oldDataSource));
 
         await ManagedImportConnection.EnsureAsync(newTask, CancellationToken.None);
         await ManagedImportConnection.EnsureAsync(oldTask, CancellationToken.None);
@@ -318,7 +318,7 @@ public sealed class ManagedImportConnectionTests
         await registry.CreateConnectionAsync(userConnection);
 
         var rotatedServerString = ConnectionString.Replace(Password, "new-server-password", StringComparison.Ordinal);
-        using var services = ResolverServices(encryption, rotatedServerString, registry);
+        using var services = ResolverServices(new(encryption, rotatedServerString, registry));
         var resolver = services.GetRequiredService<ISecureConnectionResolver>();
 
         var resolved = await resolver.ResolveConnectionStringAsync(userId);
@@ -338,7 +338,7 @@ public sealed class ManagedImportConnectionTests
         await registry.CreateConnectionAsync(other);
 
         var serverConnectionString = ConnectionString.Replace(Password, "new-server-password", StringComparison.Ordinal);
-        using var services = ResolverServices(encryption, serverConnectionString, registry);
+        using var services = ResolverServices(new(encryption, serverConnectionString, registry));
         var resolver = services.GetRequiredService<ISecureConnectionResolver>();
 
         var resolved = await resolver.ResolveConnectionStringAsync(ManagedImportConnection.Id);
@@ -354,14 +354,14 @@ public sealed class ManagedImportConnectionTests
         var registry = new InMemorySecureConnectionRegistry();
         var oldConnectionString = ConnectionString.Replace(Password, "old-password", StringComparison.Ordinal);
         var newConnectionString = ConnectionString.Replace(Password, "new-password", StringComparison.Ordinal);
-        using var oldTask = ResolverServices(encryption, oldConnectionString, registry);
+        using var oldTask = ResolverServices(new(encryption, oldConnectionString, registry));
         await ManagedImportConnection.EnsureAsync(oldTask, CancellationToken.None);
         var builtIn = await registry.GetConnectionAsync(ManagedImportConnection.Id);
         Assert.NotNull(builtIn);
         builtIn!.IsActive = false;
         await registry.UpdateConnectionAsync(builtIn);
 
-        using var newTask = ResolverServices(encryption, newConnectionString, registry);
+        using var newTask = ResolverServices(new(encryption, newConnectionString, registry));
         var resolver = newTask.GetRequiredService<ISecureConnectionResolver>();
 
         await Assert.ThrowsAsync<DataConnectionInactiveException>(() =>
@@ -370,26 +370,28 @@ public sealed class ManagedImportConnectionTests
         Assert.False((await registry.GetConnectionAsync(ManagedImportConnection.Id))!.IsActive);
     }
 
-    private static ServiceProvider ResolverServices(
-        RememberingEncryption encryption,
-        string connectionString,
-        ISecureConnectionRegistry registry,
-        Npgsql.NpgsqlDataSource? dataSource = null)
+    private sealed record ResolverServiceOptions(
+        RememberingEncryption Encryption,
+        string ConnectionString,
+        ISecureConnectionRegistry Registry,
+        Npgsql.NpgsqlDataSource? DataSource = null);
+
+    private static ServiceProvider ResolverServices(ResolverServiceOptions options)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ConnectionStrings:DefaultConnection"] = connectionString
+            ["ConnectionStrings:DefaultConnection"] = options.ConnectionString
         }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddSecureConnectionServices(configuration);
         services.AddEnhancedAdminServices();
-        services.AddSingleton<IConnectionEncryptionService>(encryption);
-        services.AddSingleton(registry);
-        if (dataSource is not null)
+        services.AddSingleton<IConnectionEncryptionService>(options.Encryption);
+        services.AddSingleton(options.Registry);
+        if (options.DataSource is not null)
         {
-            services.AddSingleton(dataSource);
+            services.AddSingleton(options.DataSource);
         }
 
         return services.BuildServiceProvider();

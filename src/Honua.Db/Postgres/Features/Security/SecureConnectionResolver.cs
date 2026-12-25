@@ -306,38 +306,41 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
             }
         }
 
-        string connectionString;
-        if (connection.ConnectionStringEncrypted != null)
-        {
-            var encryptionService = _encryptionService ?? throw new InvalidOperationException(
-                "The saved-connection encryption provider is not configured.");
-            connectionString = await encryptionService.DecryptConnectionStringAsync(
-                connection.ConnectionId,
-                connection.ConnectionStringEncrypted,
-                connection.EncryptionKeyVersion);
-
-            _logConnectionStringDecrypted(_logger, connection.Name, null);
-        }
-        else if (!string.IsNullOrWhiteSpace(connection.SecretRef))
-        {
-            // The stored reference originated in a request, so it is resolved under the operator
-            // policy as a whole-string reference.
-            var resolved = await _secretResolver.ResolveDataConnectionSecretAsync(connection.SecretRef, cancellationToken);
-            connectionString = StoredSslModeApplier.Apply(connection, resolved);
-
-            _logConnectionStringResolvedFromSecret(_logger, connection.Name, null);
-        }
-        else
-        {
-            throw new InvalidOperationException($"Connection '{connection.Name}' has neither encrypted credentials nor secret reference");
-        }
-
+        var connectionString = await ReadStoredConnectionStringAsync(connection, cancellationToken)
+            .ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw new InvalidOperationException($"Resolved connection string for '{connection.Name}' is null or empty");
         }
 
         return connectionString;
+    }
+
+    private async Task<string> ReadStoredConnectionStringAsync(DataConnection connection, CancellationToken cancellationToken)
+    {
+        if (connection.ConnectionStringEncrypted != null)
+        {
+            var encryptionService = _encryptionService ?? throw new InvalidOperationException(
+                "The saved-connection encryption provider is not configured.");
+            var decrypted = await encryptionService.DecryptConnectionStringAsync(
+                connection.ConnectionId,
+                connection.ConnectionStringEncrypted,
+                connection.EncryptionKeyVersion);
+            _logConnectionStringDecrypted(_logger, connection.Name, null);
+            return decrypted;
+        }
+
+        if (!string.IsNullOrWhiteSpace(connection.SecretRef))
+        {
+            // The stored reference originated in a request, so it is resolved under the operator
+            // policy as a whole-string reference.
+            var resolved = await _secretResolver.ResolveDataConnectionSecretAsync(connection.SecretRef, cancellationToken);
+            var applied = StoredSslModeApplier.Apply(connection, resolved);
+            _logConnectionStringResolvedFromSecret(_logger, connection.Name, null);
+            return applied;
+        }
+
+        throw new InvalidOperationException($"Connection '{connection.Name}' has neither encrypted credentials nor secret reference");
     }
 
     private async Task<string?> TryResolveManagedImportConnectionStringAsync(
