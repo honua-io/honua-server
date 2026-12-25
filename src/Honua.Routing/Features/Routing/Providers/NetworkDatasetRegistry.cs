@@ -36,41 +36,38 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(datasetId);
 
-        // Try the registry table first. When it is absent (plain-PostGIS images that
-        // skip the routing migration, or pre-migration databases) or has no matching
-        // row, fall back to the built-in default for the "default" id so routing
-        // keeps working unchanged.
-        var fromRegistry = await TryResolveFromRegistryAsync(datasetId, cancellationToken).ConfigureAwait(false);
-        if (fromRegistry is not null)
-        {
-            return fromRegistry;
-        }
-
-        return string.Equals(datasetId, NetworkDataset.DefaultId, StringComparison.OrdinalIgnoreCase)
+        // Without a registry table (a plain-PostGIS image that skips the routing migration) or
+        // without a row, the "default" id keeps answering from the built-in topology. A row that
+        // is not active takes its network out of service, the default one included.
+        var isDefault = string.Equals(datasetId, NetworkDataset.DefaultId, StringComparison.OrdinalIgnoreCase);
+        var registration = await FindRegistrationAsync(
+            isDefault ? NetworkDataset.DefaultId : datasetId, cancellationToken).ConfigureAwait(false);
+        return registration is null && isDefault
             ? NetworkDataset.Default
-            : null;
+            : registration?.ActiveDataset;
     }
 
-    private async Task<NetworkDataset?> TryResolveFromRegistryAsync(
+    private sealed record Registration(NetworkDataset? ActiveDataset);
+
+    private async Task<Registration?> FindRegistrationAsync(
         string datasetId,
         CancellationToken cancellationToken)
     {
-        // Guarded by to_regclass so a missing registry table degrades to the default
-        // path instead of throwing. Reads only the active dataset row.
         const string sql = """
-            SELECT id, name, edge_table, vertex_table, srid, travel_profiles::text
+            SELECT id, name, edge_table, vertex_table, srid, travel_profiles::text, status = 'active'
             FROM honua.network_datasets
-            WHERE id = @id AND status = 'active'
+            WHERE id = @id
             LIMIT 1;
             """;
 
+        var registryExists = false;
         try
         {
             await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
 
             // Cheap existence probe avoids a hard failure when the registry table has
             // not been provisioned (e.g. plain-PostGIS image without pgRouting).
-            var registryExists = await session.QuerySingleOrDefaultAsync(
+            registryExists = await session.QuerySingleOrDefaultAsync(
                     "SELECT to_regclass('honua.network_datasets') IS NOT NULL;",
                     static row => !row.IsNull(0) && row.GetFieldValue<bool>(0),
                     parameters: null,
@@ -81,24 +78,16 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
                 return null;
             }
 
-            var dataset = await session.QuerySingleOrDefaultAsync(
+            var registration = await session.QuerySingleOrDefaultAsync(
                     sql,
-                    static row => new NetworkDataset(
-                        row.GetFieldValue<string>(0),
-                        row.GetFieldValue<string>(1),
-                        row.GetFieldValue<string>(2),
-                        row.GetFieldValue<string>(3),
-                        row.GetFieldValue<int>(4))
-                    {
-                        TravelProfiles = ParseTravelProfiles(row.GetFieldValue<string>(5)),
-                    },
+                    static row => new Registration(row.GetFieldValue<bool>(6) ? ReadDataset(row) : null),
                     new Dictionary<string, object?> { ["id"] = datasetId },
                     cancellationToken)
                 .ConfigureAwait(false);
 
-            if (dataset is null)
+            if (registration?.ActiveDataset is not { } dataset)
             {
-                return null;
+                return registration;
             }
 
             // Reject a registry row whose table names are not safe identifiers
@@ -108,24 +97,33 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
             var numericCostColumns = await ReadNumericCostColumnsAsync(
                     session, new CostColumnLookup(dataset.EdgeTable, dataset.TravelProfiles), cancellationToken)
                 .ConfigureAwait(false);
-            return dataset with { TravelProfiles = FilterProfilesByColumns(dataset.TravelProfiles, numericCostColumns) };
+            return new Registration(
+                dataset with { TravelProfiles = FilterProfilesByColumns(dataset.TravelProfiles, numericCostColumns) });
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not InvalidOperationException)
         {
-            if (!string.Equals(datasetId, NetworkDataset.DefaultId, StringComparison.OrdinalIgnoreCase))
+            // A registry that cannot be read must not appear as 'dataset not found', and a registered
+            // default network may be out of service. Only a default network with no known registry falls back.
+            if (registryExists || !string.Equals(datasetId, NetworkDataset.DefaultId, StringComparison.Ordinal))
             {
-                // A transient DB failure for a non-default dataset must not silently appear as
-                // 'dataset not found'. Rethrow so the caller can surface a retriable error
-                // instead of a permanent 404.
                 Log.TransientRegistryFailure(_logger, datasetId, ex);
                 throw;
             }
 
-            // Default dataset: swallow exceptions so routing falls through to the built-in
-            // default topology unchanged (plain-PostGIS images without the registry table).
             return null;
         }
     }
+
+    private static NetworkDataset ReadDataset(IDatabaseRow row)
+        => new(
+            row.GetFieldValue<string>(0),
+            row.GetFieldValue<string>(1),
+            row.GetFieldValue<string>(2),
+            row.GetFieldValue<string>(3),
+            row.GetFieldValue<int>(4))
+        {
+            TravelProfiles = ParseTravelProfiles(row.GetFieldValue<string>(5)),
+        };
 
     internal static List<RoutingTravelProfile> ParseTravelProfiles(string json)
     {
