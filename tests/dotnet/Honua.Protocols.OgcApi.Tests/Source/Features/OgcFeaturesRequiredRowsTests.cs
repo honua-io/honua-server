@@ -66,13 +66,13 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData("json", "")]
-    [InlineData("gml", "")]
-    [InlineData("gml", "&properties=name")]
-    [InlineData("csv", "")]
-    [InlineData("csv", "&properties=name")]
+    [InlineData("json", "", "\"id\":50")]
+    [InlineData("gml", "", "gml:id=\"feature_50\"")]
+    [InlineData("gml", "&properties=name", "gml:id=\"feature_50\"")]
+    [InlineData("csv", "", "50")]
+    [InlineData("csv", "&properties=name", "inside")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task GetItems_PastTheOffsetLimit_ContinuesFromTheLastPublishedIdentifier(string format, string selection)
+    public async Task GetItems_PastTheOffsetLimit_ContinuesFromTheLastPublishedIdentifier(string format, string selection, string firstPage)
     {
         var bodies = new List<string>();
         var next = $"/ogc/features/collections/1/items?f={format}&limit=1{selection}";
@@ -84,6 +84,7 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
             next = NextFromHeader(response) ?? (format == "json" ? Next([], bodies[^1]) : null);
         }
 
+        bodies[0].Should().Contain(firstPage);
         string[] names = ["inside", "outside", "no geometry", "no date", "two shapes"];
         names.Select(name => bodies.Count(body => body.Contains(name, StringComparison.Ordinal))).Should().AllBeEquivalentTo(1);
         bodies.Should().HaveCount(names.Length);
