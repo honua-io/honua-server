@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
@@ -30,7 +29,7 @@ public sealed partial class ImportJobExecutorTests
             request,
             GeoServerImportProgress.CreateInitial(request.JobId!, request.GeoServerRestUrl, request.TargetHonuaUrl),
             CancellationToken.None);
-        IJobTerminalCallback callback = new ImportRunTerminalCallback(
+        var callback = new ImportRunTerminalCallback(
             provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<ImportRunTerminalCallback>.Instance);
 
         await callback.OnTerminalAsync((await jobs.GetAsync(request.JobId!))! with { Status = ended }, CancellationToken.None);
