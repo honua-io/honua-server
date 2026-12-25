@@ -57,7 +57,7 @@ public sealed class ODataExactNumberTests : IClassFixture<ODataProHost>
     {
         var answer = await PostBatchAsync($$"""
             {"requests":[
-              {"id":"1","atomicityGroup":"g","method":"POST","url":"Layers(0)/Features","body":{"name":"Exact batch","budget":{{ExactValue}}}},
+              {"id":"1","atomicityGroup":"g","method":"POST","url":"Layers(0)/Features","body":{"name":"Exact batch","budget":{{ExactValue}} } },
               {"id":"2","method":"GET","url":"{{ReadPath("Exact batch")}}"}]}
             """);
 

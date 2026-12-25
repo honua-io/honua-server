@@ -84,7 +84,7 @@ public sealed class ODataGuardedWriteTests : IClassFixture<ODataProHost>
         var objectId = await _fixture.InsertFeatureAsync(0, "Kept");
 
         var answer = await PostJsonBatchAsync(
-            $$"""{"id":"1","atomicityGroup":{{atomicityGroup}},"method":"PATCH","url":"Features(0,{{objectId}})","body":{"@odata.etag":"{{StaleETag}}","name":"Lost update"}}""");
+            $$"""{"id":"1","atomicityGroup":{{atomicityGroup}},"method":"PATCH","url":"Features(0,{{objectId}})","body":{"@odata.etag":"{{StaleETag}}","name":"Lost update"} }""");
 
         answer.Should().Contain("\"status\":412");
         (await ReadNameAsync(objectId)).Should().Be("Kept");
@@ -112,7 +112,7 @@ public sealed class ODataGuardedWriteTests : IClassFixture<ODataProHost>
         var objectId = await _fixture.InsertFeatureAsync(0, "Kept");
 
         var answer = await PostJsonBatchAsync(
-            $$"""{"id":"1","atomicityGroup":"group","method":"PUT","url":"Features(0,{{objectId}})","body":{"population":5}}""");
+            $$"""{"id":"1","atomicityGroup":"group","method":"PUT","url":"Features(0,{{objectId}})","body":{"population":5} }""");
 
         answer.Should().Contain("\"status\":400").And.Contain("name");
         (await ReadNameAsync(objectId)).Should().Be("Kept");

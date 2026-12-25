@@ -39,7 +39,7 @@ public sealed class ODataBatchReferenceTests(ODataProHost host) : IClassFixture<
         => new($$"""
             {"requests":[
               {"id":"1","method":"GET","url":"/odata/Features(0,{{objectId}})"},
-              {"id":"2","dependsOn":["1"],"method":"PATCH","url":"$1","body":{"name":"{{Renamed}}"}}]}
+              {"id":"2","dependsOn":["1"],"method":"PATCH","url":"$1","body":{"name":"{{Renamed}}"} }]}
             """, Encoding.UTF8, "application/json");
 
     private static StringContent MultipartBatch(long objectId)
