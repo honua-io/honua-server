@@ -408,6 +408,18 @@ These limits follow the named settings:
 - **gRPC message size after decompression:** `Grpc__MaxReceiveMessageSize` (16 MB) with a credential, and `Limits__Query__MaxReadOnlyPayloadSize` (1 MB) without one. The call ends with `RESOURCE_EXHAUSTED`.
 - **Edits without a credential:** the request body is at most `Limits__Query__MaxReadOnlyPayloadSize` (1 MB) on FeatureServer `applyEdits`, `addFeatures`, `updateFeatures` and `deleteFeatures`, GPServer `submitJob`, and every gRPC edit and plan call. HTTP routes answer with status 413, GeoServices routes with an error body that has code 413, and gRPC with `RESOURCE_EXHAUSTED`, or with HTTP status 413 if the request declares its length.
 
+### ImageServer training areas
+
+Merging the areas of one class in `computeClassStatistics` may add at most 100,000 vertices where segments cross, and all classes of a request at most 400,000. One class may count `Limits__Geometry__MaxOverlayCandidatePairs` pairs of segments that could cross, and all classes four times that; both are a quarter for callers that are not signed in. All areas together may have at most 100,000 vertices. The areas of a request may cross or touch themselves in at most 5,000 places in total; places where two areas meet do not count. A class of one area is not merged and does not count. A request over a limit returns a 400 error.
+
+For each class, the number of areas is multiplied by the sum of its areas and 15 for each hole that merging them can leave. All classes of a request together may come to at most 450,000,000. These holes are counted:
+
+- the holes of the areas
+- one for each two vertices that merging adds
+- one for each segment by which the different segments of the areas outnumber their different corners, because areas with matching corners can close a gap between them; flat areas, which enclose nothing, do not lower this count
+
+If a request with many areas, such as those of an image segmentation, is refused, send fewer areas per class or fewer classes per request.
+
 ### Import limits
 
 These limits apply to every file import. A refused file ends the import with an error that names the limit. A rejected row is listed in the import report, and the other rows are imported. A limit without a setting is fixed.
