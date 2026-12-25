@@ -8,6 +8,8 @@ using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Shared.Services;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Helpers;
 using Microsoft.Net.Http.Headers;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -26,6 +28,13 @@ internal static class ImportRejectedRowsDownload
 
     public static async Task HandleAsync(HttpContext context)
     {
+        if (!AdminDataReadAuthority.CoversEveryLayer(context))
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, AdminDataReadAuthority.RefusalMessage, StatusCodes.Status403Forbidden)
+                .ConfigureAwait(false);
+            return;
+        }
+
         if (await ImportReportEndpoints.RequireStoreAsync(context).ConfigureAwait(false) is not { } store
             || await ImportReportEndpoints.FindVisibleReportAsync(context, store).ConfigureAwait(false) is not { } report)
         {

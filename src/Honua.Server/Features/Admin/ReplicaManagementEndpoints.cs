@@ -58,6 +58,7 @@ internal static class ReplicaManagementEndpoints
         _ = group.MapGet("/{replicaId}/conflicts/{conflictId}", HandleGetConflict)
             .WithName("GetAdminReplicaConflict")
             .WithSummary("Get base/client/server detail for a single conflict")
+            .WithDescription("Requires full administrator access, because the detail carries the feature's rows")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
 
         _ = group.MapPost("/{replicaId}/conflicts/{conflictId}/resolve", HandleResolveConflict)
@@ -257,6 +258,11 @@ internal static class ReplicaManagementEndpoints
         [FromServices] IReplicaConflictRepository conflictRepository,
         CancellationToken cancellationToken)
     {
+        if (AdminDataReadAuthority.RequireEveryLayer(context) is { } refused)
+        {
+            return refused;
+        }
+
         var (replica, problem) = await ResolveReplicaAsync(
             serviceId, replicaId, context, resourceValidator, replicaRepository, conflictRepository, cancellationToken)
             .ConfigureAwait(false);

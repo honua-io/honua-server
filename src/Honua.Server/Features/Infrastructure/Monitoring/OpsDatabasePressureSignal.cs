@@ -89,6 +89,8 @@ internal sealed class OpsFindingsExtendedSignals
 
     public ILayerSourceDriftProbe? LayerSourceDriftProbe { get; init; }
 
+    public IUniversalProgressStore? JobProgress { get; init; }
+
     public OpsFindingsCollectionLedger? CollectionLedger { get; init; }
 
     public TimeProvider? TimeProvider { get; init; }

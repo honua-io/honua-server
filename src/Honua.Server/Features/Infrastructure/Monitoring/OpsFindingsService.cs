@@ -58,6 +58,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
     private readonly IOpsHealthRollupStore? _rollupStore;
     private readonly IOpsExternalEventStore? _externalEventStore;
     private readonly OpsFindingsCollectionLedger _collectionLedger;
+    private readonly IUniversalProgressStore? _jobProgress;
     private readonly TimeProvider _clock;
     private readonly IManagedComposeObserver? _managedComposeObserver;
     private readonly OpsSelfChecks? _selfChecks;
@@ -97,6 +98,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         _layerSourceDriftProbe = extendedSignals?.LayerSourceDriftProbe;
         _rollupStore = extendedSignals?.RollupStore;
         _externalEventStore = extendedSignals?.ExternalEventStore;
+        _jobProgress = extendedSignals?.JobProgress;
         _collectionLedger = extendedSignals?.CollectionLedger ?? new OpsFindingsCollectionLedger();
         _clock = extendedSignals?.TimeProvider ?? TimeProvider.System;
     }

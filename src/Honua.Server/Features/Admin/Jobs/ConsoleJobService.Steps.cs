@@ -78,7 +78,7 @@ internal sealed partial class ConsoleJobService
             TotalCount = tail.TotalCount,
             Truncated = tail.TotalCount > entries.Length,
             DroppedCount = tail.DroppedCount,
-            Steps = steps
+            Steps = IncludesFileLinks(context.User) ? steps : WithoutFileLinks(steps)
         };
     }
 

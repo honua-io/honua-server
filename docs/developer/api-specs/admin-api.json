@@ -3275,7 +3275,7 @@
           "Import"
         ],
         "summary": "List Active Import Jobs (Compatibility Route)",
-        "description": "Compatibility route for clients using the plural imports resource name. Returns the active background import jobs.",
+        "description": "Compatibility route for clients using the plural imports resource name. Returns the active background import jobs. The link to the source file is part of a full administrator's view, and messages quote source values there; other callers get the error code and the number of warnings.",
         "operationId": "getCompatibilityActiveImportJobs",
         "responses": {
           "200": {
@@ -3328,7 +3328,7 @@
           "Import"
         ],
         "summary": "Get Import Job Status (Compatibility Route)",
-        "description": "Compatibility route for clients using the plural imports resource name. Returns progress and result metadata for one background import job.",
+        "description": "Compatibility route for clients using the plural imports resource name. Returns progress and result metadata for one background import job. The link to the source file is part of a full administrator's view, and messages quote source values there; other callers get the error code and the number of warnings.",
         "operationId": "getCompatibilityImportJobStatus",
         "parameters": [
           {
@@ -3487,7 +3487,7 @@
           "Import"
         ],
         "summary": "List Active Import Jobs",
-        "description": "Returns the active background import jobs.",
+        "description": "Returns the active background import jobs. The link to the source file is part of a full administrator's view, and messages quote source values there; other callers get the error code and the number of warnings.",
         "operationId": "getActiveImportJobs",
         "responses": {
           "200": {
@@ -3540,7 +3540,7 @@
           "Import"
         ],
         "summary": "Get Import Job Status",
-        "description": "Returns progress and result metadata for one background import job.",
+        "description": "Returns progress and result metadata for one background import job. The link to the source file is part of a full administrator's view, and messages quote source values there; other callers get the error code and the number of warnings.",
         "operationId": "getImportJobStatus",
         "parameters": [
           {
@@ -4751,7 +4751,7 @@
           "Jobs"
         ],
         "summary": "List Console Jobs",
-        "description": "List durable execution jobs for Console job viewers. Results are ordered by createdAt descending, use opaque cursor pagination, and are returned as a plain JSON DTO with Cache-Control: no-store.",
+        "description": "List durable execution jobs for Console job viewers. Results are ordered by createdAt descending, use opaque cursor pagination, and are returned as a plain JSON DTO with Cache-Control: no-store. Import job messages quote source values for a full administrator; other callers get the number of warnings and a general failure message.",
         "operationId": "listConsoleJobs",
         "parameters": [
           {
@@ -4970,7 +4970,7 @@
           "Jobs"
         ],
         "summary": "Get Console Job Detail",
-        "description": "Get durable execution job detail for a Console job viewer. Returns X-Correlation-Id when the job has a correlation id.",
+        "description": "Get durable execution job detail for a Console job viewer. Returns X-Correlation-Id when the job has a correlation id. Import job messages quote source values for a full administrator; other callers get the number of warnings and a general failure message.",
         "operationId": "getConsoleJob",
         "parameters": [
           {
@@ -5095,7 +5095,7 @@
           "Jobs"
         ],
         "summary": "Get Console Job Artifacts",
-        "description": "Page artifact references for a durable job and expose safe provider links when available.",
+        "description": "Page artifact references for a durable job and expose safe provider links when available. Direct file links are part of a full administrator's view.",
         "operationId": "getConsoleJobArtifacts",
         "parameters": [
           {
@@ -12231,7 +12231,7 @@
           "Jobs"
         ],
         "summary": "Get Console Job Steps",
-        "description": "Returns the sanitized per-step glass-box (command and timeline) for a durable execution job. Responses are sent with no-store caching and carry X-Correlation-Id when the job has a correlation id.",
+        "description": "Returns the sanitized per-step glass-box (command and timeline) for a durable execution job. Responses are sent with no-store caching and carry X-Correlation-Id when the job has a correlation id. Direct file links are part of a full administrator's view.",
         "operationId": "getConsoleJobSteps",
         "parameters": [
           {
@@ -13302,7 +13302,7 @@
           "Operations"
         ],
         "summary": "Stream Alert Notifications",
-        "description": "WebSocket endpoint that streams alert-notification envelopes as JSON text frames for the lifetime of the connection. The request must be a WebSocket upgrade; a plain HTTP GET is rejected with 400. The socket is closed when the client disconnects or an admin disconnects the subscription.",
+        "description": "WebSocket endpoint that streams alert-notification envelopes as JSON text frames for the lifetime of the connection. The request must be a WebSocket upgrade; a plain HTTP GET is rejected with 400. The socket is closed when the client disconnects or an admin disconnects the subscription. The feature snapshot of an alert is part of a full administrator's view.",
         "operationId": "streamOperationsAlerts",
         "parameters": [
           {
@@ -13386,7 +13386,7 @@
           "Operations"
         ],
         "summary": "List Active Operations",
-        "description": "Returns every tracked operation currently in `Queued` or `Processing` state, optionally narrowed to one operation type. Each entry is the concrete progress record for its operation type, normalized to also carry lowercase `operationId` and numeric `type` keys for generic clients. Envelope property names on this legacy surface are PascalCase.",
+        "description": "Returns every tracked operation currently in `Queued` or `Processing` state, optionally narrowed to one operation type. Each entry is the concrete progress record for its operation type, normalized to also carry lowercase `operationId` and numeric `type` keys for generic clients. Envelope property names on this legacy surface are PascalCase. Direct file links are part of a full administrator's view. Import messages quote source values for a full administrator; other callers get the error code and the number of warnings.",
         "operationId": "listActiveOperations",
         "parameters": [
           {
@@ -13431,7 +13431,7 @@
           "Operations"
         ],
         "summary": "Get Operations By Type",
-        "description": "Returns the tracked operations of one operation type. Entries are the concrete progress records, normalized to also carry lowercase `operationId` and numeric `type` keys. Envelope property names on this legacy surface are PascalCase.",
+        "description": "Returns the tracked operations of one operation type. Entries are the concrete progress records, normalized to also carry lowercase `operationId` and numeric `type` keys. Envelope property names on this legacy surface are PascalCase. Direct file links are part of a full administrator's view. Import messages quote source values for a full administrator; other callers get the error code and the number of warnings.",
         "operationId": "getOperationsByType",
         "parameters": [
           {
@@ -13476,7 +13476,7 @@
           "Operations"
         ],
         "summary": "Get Operation Status",
-        "description": "Returns the progress record for any tracked operation, whatever its type (upload, import, ingest, external import, tile cache, export, print, raster import, geoprocessing, publishing, orchestration, deployment, temporal corrective). The payload is the concrete progress record and therefore carries type-specific fields; property names on this legacy surface are PascalCase and the operation identifier is emitted under its type-specific name (for example `UploadId` for uploads, `OperationId` for geoprocessing).",
+        "description": "Returns the progress record for any tracked operation, whatever its type (upload, import, ingest, external import, tile cache, export, print, raster import, geoprocessing, publishing, orchestration, deployment, temporal corrective). The payload is the concrete progress record and therefore carries type-specific fields; property names on this legacy surface are PascalCase and the operation identifier is emitted under its type-specific name (for example `UploadId` for uploads, `OperationId` for geoprocessing). Direct file links are part of a full administrator's view. Import messages quote source values for a full administrator; other callers get the error code and the number of warnings.",
         "operationId": "getOperationStatus",
         "parameters": [
           {
@@ -14361,7 +14361,7 @@
           "Feature Events"
         ],
         "summary": "Replay feature-change events",
-        "description": "Replays stored feature-change events by cursor and/or time window so downstream consumers can recover missed changes. Paging is cursor-based: pass the returned `NextCursor` back as `cursor` while `HasMore` is true. Note that this payload uses PascalCase property names.",
+        "description": "Replays stored feature-change events by cursor and/or time window so downstream consumers can recover missed changes. Paging is cursor-based: pass the returned `NextCursor` back as `cursor` while `HasMore` is true. A full administrator receives every change. Any other key receives the changes of the layers its `read:` grants cover, with their row filters and field masks applied, so a page can hold fewer events than `limit` while `HasMore` is true; a key with no readable layer gets 403. Note that this payload uses PascalCase property names.",
         "operationId": "replayFeatureChangeEvents",
         "parameters": [
           {
@@ -15825,7 +15825,7 @@
           "Services"
         ],
         "summary": "Get Replica Conflict",
-        "description": "Returns a single conflict with its base, client, and server feature states plus the computed geometry/field-level differences.",
+        "description": "Returns a single conflict with its base, client, and server feature states plus the computed geometry/field-level differences. Requires full administrator access, because the detail carries the feature's rows.",
         "operationId": "getServiceReplicaConflict",
         "parameters": [
           {
@@ -23458,7 +23458,7 @@
           "Tile Operations"
         ],
         "summary": "List Tile Operation Jobs",
-        "description": "Lists tile operation jobs. By default only active (queued/processing) jobs are returned; pass `activeOnly=false` to include completed, failed, and cancelled jobs. Response property names are camelCase.",
+        "description": "Lists tile operation jobs. By default only active (queued/processing) jobs are returned; pass `activeOnly=false` to include completed, failed, and cancelled jobs. Response property names are camelCase. Direct file links are part of a full administrator's view.",
         "operationId": "listTileOperationJobs",
         "parameters": [
           {
@@ -23553,7 +23553,7 @@
           "Tile Operations"
         ],
         "summary": "Get Tile Operation Job Status",
-        "description": "Returns progress and status details for a tile operation job. Response property names are camelCase and `status` is the numeric `OperationStatus` value.",
+        "description": "Returns progress and status details for a tile operation job. Response property names are camelCase and `status` is the numeric `OperationStatus` value. Direct file links are part of a full administrator's view.",
         "operationId": "getTileOperationJob",
         "parameters": [
           {
@@ -24801,7 +24801,7 @@
           "Jobs"
         ],
         "summary": "Get Console Job Diagnostics",
-        "description": "Returns the authorized honua.job-diagnostics/v1 projection, including release provenance, lifecycle, attempts, worker liveness, sanitized failures and steps, bounded events, artifact availability, and explicit missing or truncated evidence. Unknown and unreadable jobs both return 404. Responses use Cache-Control: no-store.",
+        "description": "Returns the authorized honua.job-diagnostics/v1 projection, including release provenance, lifecycle, attempts, worker liveness, sanitized failures and steps, bounded events, artifact availability, and explicit missing or truncated evidence. Unknown and unreadable jobs both return 404. Responses use Cache-Control: no-store. Direct file links are part of a full administrator's view. Import job messages quote source values for a full administrator; other callers get the number of warnings and a general failure message.",
         "operationId": "getConsoleJobDiagnostics",
         "parameters": [
           {
@@ -27544,7 +27544,7 @@
           "Import"
         ],
         "summary": "List Import Reports for a Dataset",
-        "description": "Returns the newest saved import reports for one Dataset (at most 20), newest first. `table` matches the table name given at import or the stored table name.",
+        "description": "Returns the newest saved import reports for one Dataset (at most 20), newest first. `table` matches the table name given at import or the stored table name. Messages quote source values for a full administrator; other callers get the error code and the number of warnings.",
         "operationId": "listImportReports",
         "parameters": [
           {
@@ -27606,7 +27606,7 @@
           "Import"
         ],
         "summary": "Get an Import Report",
-        "description": "Returns one saved import report. A background import's report id is its job id.",
+        "description": "Returns one saved import report. A background import's report id is its job id. Messages quote source values for a full administrator; other callers get the error code and the number of warnings.",
         "operationId": "getImportReport",
         "parameters": [
           {
@@ -27660,7 +27660,7 @@
           "Import"
         ],
         "summary": "List Import Report Rows",
-        "description": "Pages through the source rows an import rejected or repaired, in source order.",
+        "description": "Pages through the source rows an import rejected or repaired, in source order. Reasons quote source values, and feature ids are included, for a full administrator; other callers get a fixed sentence for each category.",
         "operationId": "listImportReportRows",
         "parameters": [
           {
@@ -27750,7 +27750,7 @@
           "Import"
         ],
         "summary": "Download Rejected Rows",
-        "description": "Streams the rejected source rows with `_honua_row`, `_honua_reason` and `_honua_field` added: CSV for CSV sources, GeoJSON otherwise. In CSV, a value a spreadsheet would run as a formula starts with an apostrophe, which a CSV import removes again. The `X-Honua-Rejected-Rows-Truncated: true` header marks an incomplete download: rows beyond the listing limits, or rows whose source data could not be kept.",
+        "description": "Streams the rejected source rows with `_honua_row`, `_honua_reason` and `_honua_field` added: CSV for CSV sources, GeoJSON otherwise. In CSV, a value a spreadsheet would run as a formula starts with an apostrophe, which a CSV import removes again. The `X-Honua-Rejected-Rows-Truncated: true` header marks an incomplete download: rows beyond the listing limits, or rows whose source data could not be kept. Requires full administrator access, because the file carries the source rows.",
         "operationId": "downloadImportRejectedRows",
         "parameters": [
           {
@@ -27857,7 +27857,7 @@
           "Import"
         ],
         "summary": "List Imports Needing Attention",
-        "description": "Lists imports that failed or left rejected or repaired rows, that nobody acknowledged and that no later clean import to the same Dataset superseded (at most 200, newest first).",
+        "description": "Lists imports that failed or left rejected or repaired rows, that nobody acknowledged and that no later clean import to the same Dataset superseded (at most 200, newest first). The summary quotes the failure message for a full administrator; other callers get a general one.",
         "operationId": "listImportsNeedingAttention",
         "parameters": [],
         "responses": {
