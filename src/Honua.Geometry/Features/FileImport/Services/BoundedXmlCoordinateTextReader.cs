@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text;
 using System.Xml;
 
@@ -11,8 +12,6 @@ internal static class BoundedXmlCoordinateTextReader
     internal const int MaxXmlDepth = 64;
     internal const long MaxDocumentCharacters = 256L * 1024 * 1024;
     internal const int MaxCoordinateStringLength = 16 * 1024 * 1024;
-    internal const int MaxCoordinateVertices = 100_000;
-    internal const int MaxPolygonRings = 1_000;
 
     internal static XmlReaderSettings CreateReaderSettings()
         => new()
@@ -31,24 +30,6 @@ internal static class BoundedXmlCoordinateTextReader
         if (reader.Depth > MaxXmlDepth)
         {
             throw new InvalidDataException($"{formatLabel} XML nesting depth exceeds the maximum of {MaxXmlDepth}.");
-        }
-    }
-
-    internal static void EnsureCoordinateLength(string text, string formatLabel)
-    {
-        if (text.Length > MaxCoordinateStringLength)
-        {
-            throw new InvalidDataException(
-                $"{formatLabel} coordinate text exceeds the maximum length of {MaxCoordinateStringLength:N0} characters.");
-        }
-    }
-
-    internal static void EnsureVertexCount(int vertexCount, string formatLabel)
-    {
-        if (vertexCount > MaxCoordinateVertices)
-        {
-            throw new InvalidDataException(
-                $"{formatLabel} geometry vertex count ({vertexCount:N0}) exceeds the maximum of {MaxCoordinateVertices:N0}.");
         }
     }
 
@@ -103,7 +84,7 @@ internal static class BoundedXmlCoordinateTextReader
         builder.Append(chunk);
     }
 
-    internal static async Task<string> ReadElementTextAsync(
+    internal static async Task<string> ReadCoordinateTextAsync(
         XmlReader reader,
         string formatLabel,
         CancellationToken cancellationToken)
@@ -127,7 +108,15 @@ internal static class BoundedXmlCoordinateTextReader
 
             if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace)
             {
-                AppendBoundedText(builder, reader.Value, formatLabel);
+                var chunk = reader.Value;
+                if (chunk.Length > MaxCoordinateStringLength - builder.Length)
+                {
+                    throw new UnreadableGeometryException(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"a coordinate list is longer than the import limit ({MaxCoordinateStringLength:N0} characters)"));
+                }
+
+                builder.Append(chunk);
             }
         }
 

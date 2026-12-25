@@ -381,12 +381,6 @@ internal static partial class KmlFormatReader
                 }
                 else if (reader.LocalName == "innerBoundaryIs")
                 {
-                    if (innerRings.Count >= BoundedXmlCoordinateTextReader.MaxPolygonRings)
-                    {
-                        throw new InvalidDataException(
-                            $"KML polygon interior ring count exceeds the maximum of {BoundedXmlCoordinateTextReader.MaxPolygonRings:N0}.");
-                    }
-
                     var ring = await ParseBoundaryAsync(context, "innerBoundaryIs");
                     if (ring != null)
                         innerRings.Add(ring);
@@ -402,6 +396,7 @@ internal static partial class KmlFormatReader
     private static async Task<LinearRing?> ParseBoundaryAsync(KmlParseContext context, string boundaryName)
     {
         var reader = context.Reader;
+        context.Budget.AddRing();
         if (reader.IsEmptyElement)
         {
             return null;
@@ -434,7 +429,8 @@ internal static partial class KmlFormatReader
 
     private static async Task<Coordinate[]> ReadCoordinatesAsync(KmlParseContext context)
     {
-        var text = await BoundedXmlCoordinateTextReader.ReadElementTextAsync(context.Reader, FormatLabel, context.CancellationToken);
+        var text = await BoundedXmlCoordinateTextReader.ReadCoordinateTextAsync(context.Reader, FormatLabel, context.CancellationToken);
+        context.Budget.EnsureRoomForVertices(BoundedXmlCoordinateTextReader.CountSpacedTuples(text));
         var coordinates = ParseCoordinates(text);
         context.Budget.AddVertices(coordinates.Length);
         return coordinates;
@@ -455,8 +451,6 @@ internal static partial class KmlFormatReader
 
     private static Coordinate[] ParseCoordinates(string coordsString)
     {
-        BoundedXmlCoordinateTextReader.EnsureCoordinateLength(coordsString, FormatLabel);
-        BoundedXmlCoordinateTextReader.EnsureVertexCount(BoundedXmlCoordinateTextReader.CountSpacedTuples(coordsString), FormatLabel);
         var parts = CommaSpacing().Replace(coordsString.Trim(), ",").Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
         return parts
             .Select(part => ParseCoordinateTuple(part)

@@ -476,7 +476,7 @@ internal static partial class GmlFormatReader
                 (reader.LocalName == query.PrimaryTag || reader.LocalName == "coordinates"))
             {
                 var posDimension = ParseSrsDimension(reader.GetAttribute("srsDimension") ?? reader.GetAttribute("dimension")) ?? srs.SrsDimension;
-                var coords = await BoundedXmlCoordinateTextReader.ReadElementTextAsync(reader, FormatLabel, cancellationToken);
+                var coords = await BoundedXmlCoordinateTextReader.ReadCoordinateTextAsync(reader, FormatLabel, cancellationToken);
                 return new GmlCoordinatePayload(coords, posDimension, srs);
             }
         }
@@ -491,6 +491,7 @@ internal static partial class GmlFormatReader
         var reader = context.Reader;
         var payload = await ReadGeometryCoordinatesAsync(reader, new GmlCoordinateQuery(context.InheritedSrs, "pos"), cancellationToken)
             ?? throw new UnreadableGeometryException("the Point has no position");
+        EnsureRoomForPositions(context.Budget, payload.Text);
         context.Budget.AddVertices(1);
         var coordinate = ParsePos(payload.Text, payload.Dimension)
             ?? throw new UnreadableGeometryException("the position is not a list of numbers");
@@ -532,6 +533,7 @@ internal static partial class GmlFormatReader
         GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
+        context.Budget.AddRing();
         var (coordinates, elementSrs) = await ReadLinePositionsAsync(context, cancellationToken);
         coordinates = EnsureClosedRing(coordinates);
         if (coordinates.Length < 4)
@@ -590,12 +592,6 @@ internal static partial class GmlFormatReader
             }
             else if (reader.LocalName is "innerBoundaryIs" or "interior")
             {
-                if (innerRings.Count >= BoundedXmlCoordinateTextReader.MaxPolygonRings)
-                {
-                    throw new InvalidDataException(
-                        $"GML polygon interior ring count exceeds the maximum of {BoundedXmlCoordinateTextReader.MaxPolygonRings:N0}.");
-                }
-
                 innerRings.Add(await ParseRingMemberAsync(context with { InheritedSrs = srs }, cancellationToken));
             }
             else if (reader.LocalName == "LinearRing")
@@ -952,6 +948,10 @@ internal static partial class GmlFormatReader
         return new Coordinate(x, y);
     }
 
+    // Every position has at most three tokens.
+    private static void EnsureRoomForPositions(XmlFeatureBudget budget, string text)
+        => budget.EnsureRoomForVertices(BoundedXmlCoordinateTextReader.CountTokens(text) / MaxPositionOrdinates);
+
     private static Coordinate[] ParsePosList(string text, int? srsDimension = null)
     {
         var trimmed = text.Trim();
@@ -985,8 +985,6 @@ internal static partial class GmlFormatReader
 
     private static Coordinate[] ParseGml2Coordinates(string text)
     {
-        BoundedXmlCoordinateTextReader.EnsureCoordinateLength(text, FormatLabel);
-        BoundedXmlCoordinateTextReader.EnsureVertexCount(BoundedXmlCoordinateTextReader.CountTokens(text), FormatLabel);
         var tuples = text.Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
 
         return tuples
@@ -1032,8 +1030,6 @@ internal static partial class GmlFormatReader
 
     private static Coordinate[] ParseGml3PosList(string text, int? srsDimension = null)
     {
-        BoundedXmlCoordinateTextReader.EnsureCoordinateLength(text, FormatLabel);
-        BoundedXmlCoordinateTextReader.EnsureVertexCount(BoundedXmlCoordinateTextReader.CountTokens(text) / MaxPositionOrdinates, FormatLabel);
         var parts = text.Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
         var is3D = srsDimension switch
         {
@@ -1043,7 +1039,6 @@ internal static partial class GmlFormatReader
         };
 
         var stride = is3D ? 3 : 2;
-        BoundedXmlCoordinateTextReader.EnsureVertexCount(parts.Length / stride, FormatLabel);
         if (parts.Length % stride != 0)
         {
             throw new UnreadableGeometryException($"the posList has {parts.Length} values, not a whole number of {stride}-value positions");

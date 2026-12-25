@@ -14,16 +14,33 @@ internal sealed class XmlFeatureBudget(ImportLimits limits, string formatLabel)
 
     private readonly long _maxCharacters = limits.MaxSingleFeatureBytes / sizeof(char);
     private long _vertices;
+    private long _rings;
     private long _characters;
 
     public void AddVertices(int count)
     {
+        EnsureRoomForVertices(count);
         _vertices += count;
-        if (limits.MaxVertices > 0 && _vertices > limits.MaxVertices)
+    }
+
+    public void EnsureRoomForVertices(int count)
+    {
+        if (limits.MaxVertices > 0 && _vertices + count > limits.MaxVertices)
         {
             throw new UnreadableGeometryException(string.Create(
                 CultureInfo.InvariantCulture,
                 $"the geometry has more vertices than the import limit ({limits.MaxVertices:N0})"));
+        }
+    }
+
+    public void AddRing()
+    {
+        _rings++;
+        if (limits.MaxRings > 0 && _rings > limits.MaxRings)
+        {
+            throw new UnreadableGeometryException(string.Create(
+                CultureInfo.InvariantCulture,
+                $"the geometry has more rings than the import limit ({limits.MaxRings:N0})"));
         }
     }
 
