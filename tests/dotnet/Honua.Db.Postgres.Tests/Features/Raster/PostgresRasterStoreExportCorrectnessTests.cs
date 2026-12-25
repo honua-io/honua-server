@@ -123,7 +123,10 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 "whole-cell-trim",
                 new RasterGrid(
                     $"'8BUI'::text, 0, {noData}",
-                    "ARRAY[[0,1,2,3],[4,5,6,7],[8,9,10,11],[12,13,14,15]]::double precision[][]") { Side = 4 });
+                    "ARRAY[[0,1,2,3],[4,5,6,7],[8,9,10,11],[12,13,14,15]]::double precision[][]")
+                {
+                    Side = 4
+                });
 
             var exported = await CreateStore(schemaName).ExportImageAsync(
                 LayerId,
