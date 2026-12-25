@@ -24,7 +24,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
-public sealed class ReplicaConflictReviewEndpointTests : IAsyncLifetime
+public sealed partial class ReplicaConflictReviewEndpointTests : IAsyncLifetime
 {
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
 
