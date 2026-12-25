@@ -35,7 +35,12 @@ public sealed class McpListJobsToolTests
                 Items =
                 [
                     Job("gp-running-1", ExecutionJobStatus.Running, "Executing"),
-                    Job("gp-queued-1", ExecutionJobStatus.Queued, "Queued")
+                    Job("gp-queued-1", ExecutionJobStatus.Queued, "Queued"),
+                    Job("gp-failed-1", ExecutionJobStatus.Failed, "Failed") with
+                    {
+                        ErrorMessage = "The input layer has no geometry; password=hunter2",
+                        Audit = new OperationAuditInfo { CorrelationId = "corr-failed-1" },
+                    }
                 ],
                 NextCursor = "cursor-2"
             });
@@ -46,12 +51,15 @@ public sealed class McpListJobsToolTests
         var result = response.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeFalse();
         var structured = result.GetProperty("structuredContent");
-        structured.GetProperty("jobCount").GetInt32().Should().Be(2);
+        structured.GetProperty("jobCount").GetInt32().Should().Be(3);
         structured.GetProperty("nextCursor").GetString().Should().Be("cursor-2");
         var jobs = structured.GetProperty("jobs").EnumerateArray().ToArray();
         jobs[0].GetProperty("jobId").GetString().Should().Be("gp-running-1");
         jobs[0].GetProperty("status").GetString().Should().Be(nameof(ExecutionJobStatus.Running));
         jobs[0].GetProperty("phase").GetString().Should().Be("Executing");
+        jobs[0].TryGetProperty("errorMessage", out _).Should().BeFalse();
+        jobs[2].GetProperty("errorMessage").GetString().Should().StartWith("The input layer has no geometry").And.NotContain("hunter2");
+        jobs[2].GetProperty("correlationId").GetString().Should().Be("corr-failed-1");
     }
 
     [UnitTest]
