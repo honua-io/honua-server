@@ -1135,6 +1135,13 @@ internal static partial class FeatureServerEndpoints
                 [conflictHandlingError!]);
         }
 
+        if (!TryParseExpectedServerGen(values, out var expectedServerGen, out var expectedServerGenError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid expectedServerGen parameter",
+                [expectedServerGenError!]);
+        }
+
         var changeTracker = context.RequestServices.GetRequiredService<IChangeTracker>();
 
         SynchronizeReplicaConflict[]? conflicts = null;
@@ -1195,7 +1202,7 @@ internal static partial class FeatureServerEndpoints
                 }
 
                 uploadStore = context.RequestServices.GetRequiredService<DistributedReplicaUploadIdempotencyStore>();
-                uploadFingerprint = ComputeReplicaUploadFingerprint(syncDirection, rollbackOnFailure, lastWriteWins, editsJson!);
+                uploadFingerprint = ComputeReplicaUploadFingerprint(syncDirection, rollbackOnFailure, lastWriteWins, editsJson!, expectedServerGen);
                 keylessUpload = explicitUploadKey is null;
                 // The replica's stored service id, not the route value: service lookup is case-insensitive,
                 // so path casing must not fork the key.
@@ -1291,7 +1298,10 @@ internal static partial class FeatureServerEndpoints
                         LayerEdits: layerEdits,
                         LastWriteWins: lastWriteWins,
                         SyncOperationId: context.TraceIdentifier,
-                        RollbackOnFailure: rollbackOnFailure);
+                        RollbackOnFailure: rollbackOnFailure)
+                    {
+                        ExpectedMaxGeneration = expectedServerGen
+                    };
                     var layerReceipts = await ReplicaUploadLayerReceipts.LoadAsync(
                         uploadStore!,
                         new ReplicaUploadLayerReceiptScope(uploadScope!.Value, replica.UploadBaseGeneration, uploadRequest),
@@ -1570,12 +1580,14 @@ internal static partial class FeatureServerEndpoints
         string syncDirection,
         bool rollbackOnFailure,
         bool lastWriteWins,
-        string editsJson)
+        string editsJson,
+        long? expectedServerGen = null)
     {
         var material = string.Concat(
             syncDirection.Trim().ToLowerInvariant(), "\n",
             rollbackOnFailure ? "rollback" : "best-effort", "\n",
             lastWriteWins ? "lastWriteWins" : "manualReview", "\n",
+            expectedServerGen is { } gen ? $"expectedServerGen:{gen.ToString(CultureInfo.InvariantCulture)}\n" : string.Empty,
             editsJson);
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(material)));
     }
@@ -1601,6 +1613,30 @@ internal static partial class FeatureServerEndpoints
         => store is not null && scope is { } heldScope && reservationToken is not null
             ? store.ReleaseAsync(heldScope, reservationToken)
             : Task.CompletedTask;
+
+    private static bool TryParseExpectedServerGen(
+        IReadOnlyDictionary<string, StringValues> values,
+        out long? expectedServerGen,
+        out string? error)
+    {
+        expectedServerGen = null;
+        error = null;
+
+        var raw = GetValueString(values, "expectedServerGen");
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return true;
+        }
+
+        if (!long.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) || parsed < 0)
+        {
+            error = "expectedServerGen must be a non-negative integer.";
+            return false;
+        }
+
+        expectedServerGen = parsed;
+        return true;
+    }
 
     // An unrecognized conflictHandling value is a bad request, not a silent last-write-wins, so a misspelled manual review is not committed.
     private static bool TryParseConflictHandling(
