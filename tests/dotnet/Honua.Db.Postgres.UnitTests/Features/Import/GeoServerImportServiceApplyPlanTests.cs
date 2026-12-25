@@ -80,7 +80,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var fixture = LoadFixture("MixedCatalog");
         var publisher = new RecordingLayerPublishingService();
 
-        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher)
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, new RecordingMigrationCatalogWriter())
             .ImportConfigurationAsync(new GeoServerImportRequest
             {
                 GeoServerRestUrl = fixture.ServiceUrl,
@@ -116,7 +116,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
     {
         var fixture = LoadFixture("MixedCatalog");
         var publisher = new RecordingLayerPublishingService();
-        var service = CreateService(new FixtureHttpHandler(fixture.Responses), publisher);
+        var service = CreateService(new FixtureHttpHandler(fixture.Responses), publisher, new RecordingMigrationCatalogWriter());
         var request = new GeoServerImportRequest
         {
             GeoServerRestUrl = fixture.ServiceUrl,
@@ -146,7 +146,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var publisher = new RecordingLayerPublishingService();
         publisher.SeedExistingLayer("public", "roads", 240);
 
-        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher)
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, new RecordingMigrationCatalogWriter())
             .ImportConfigurationAsync(new GeoServerImportRequest
             {
                 GeoServerRestUrl = fixture.ServiceUrl,
@@ -180,7 +180,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var publisher = new RecordingLayerPublishingService { LinkRefusal = "Set another id; 3 is free." };
         publisher.SeedExistingLayer("public", "roads", 240);
 
-        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher)
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, new RecordingMigrationCatalogWriter())
             .ImportConfigurationAsync(new GeoServerImportRequest
             {
                 GeoServerRestUrl = fixture.ServiceUrl,
@@ -204,7 +204,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
             FailNextPublish = true
         };
 
-        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher)
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, new RecordingMigrationCatalogWriter())
             .ImportConfigurationAsync(new GeoServerImportRequest
             {
                 GeoServerRestUrl = fixture.ServiceUrl,
@@ -742,5 +742,8 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
             MigrationRelationshipApplyRequest[] requests,
             CancellationToken cancellationToken = default)
             => Task.FromResult(Array.Empty<MigrationRelationshipApplyOutcome>());
+
+        public Task<MigrationTableColumn[]?> ReadTableColumnsAsync(string connectionString, MigrationTableName table, CancellationToken cancellationToken = default)
+            => Task.FromResult<MigrationTableColumn[]?>(null);
     }
 }
