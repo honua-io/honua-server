@@ -157,23 +157,10 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             });
         }
 
-        var csvOptions = BuildCsvOptions(httpContext, validated);
-
         ImportResult importResult;
-        using (var dataStream = new MemoryStream(Encoding.UTF8.GetBytes(validated.Data), writable: false))
+        using (var dataStream = OpenData(validated))
         {
-            var importRequest = AttributeRequester(httpContext, new ImportRequest
-            {
-                FileStream = dataStream,
-                FileName = $"{validated.DatasetName}.{validated.Format}",
-                TableName = validated.DatasetName,
-                SourceKind = "mcp-inline",
-                SourceSrid = validated.SourceSrid ?? (validated.AddressColumn is not null ? GeocodedSourceSrid : null),
-                TargetSrid = validated.TargetSrid,
-                LoadMode = loadMode,
-                CsvOptions = csvOptions
-            });
-
+            var importRequest = AttributeRequester(httpContext, BuildImportRequest(httpContext, new(validated, loadMode), dataStream));
             importResult = await importService.ImportFileAsync(importRequest, cancellationToken).ConfigureAwait(false);
         }
 
@@ -204,7 +191,8 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
         var validated = ValidateArguments(argument);
         var loadMode = ResolveLoadMode(argument.LoadMode);
         await AuthorizeLoadModeAsync(httpContext, loadMode, cancellationToken).ConfigureAwait(false);
-        _ = EnsureAddressGeocodingAvailable(httpContext, validated);
+        McpApprovedToolCall.EnsureWithinProposalLimit(McpApprovedToolCall.CanonicalArguments(arguments));
+        await EnsureImportCanSucceedAsync(httpContext, new(validated, loadMode), cancellationToken).ConfigureAwait(false);
         return await McpApprovedToolCall.ProposeAsync(
             httpContext,
             new McpToolCallProposal
@@ -214,6 +202,44 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
                 NextStep = "Read the proposal until it is Succeeded; its resourceIds name the imported table for honua_publish_service.",
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private sealed record InlineImport(ValidatedIngestArguments Arguments, ImportLoadMode LoadMode);
+
+    // A person is asked only about data the import can read and a target that takes it.
+    private static async Task EnsureImportCanSucceedAsync(
+        HttpContext httpContext, InlineImport import, CancellationToken cancellationToken)
+    {
+        using var dataStream = OpenData(import.Arguments);
+        var request = BuildImportRequest(httpContext, import, dataStream);
+        if (httpContext.RequestServices.GetService<IFileImportService>() is not { } importService)
+        {
+            throw new GeoprocessingPreconditionFailedException("The dataset import service is unavailable, so the import cannot be proposed.");
+        }
+
+        if (await importService.CheckImportAsync(request, cancellationToken).ConfigureAwait(false) is { } refusal)
+        {
+            throw new GeoprocessingValidationException($"No proposal was filed: {refusal.ErrorMessage}");
+        }
+    }
+
+    private static MemoryStream OpenData(ValidatedIngestArguments validated)
+        => new(Encoding.UTF8.GetBytes(validated.Data), writable: false);
+
+    private static ImportRequest BuildImportRequest(HttpContext httpContext, InlineImport import, Stream data)
+    {
+        var validated = import.Arguments;
+        return new ImportRequest
+        {
+            FileStream = data,
+            FileName = $"{validated.DatasetName}.{validated.Format}",
+            TableName = validated.DatasetName,
+            SourceKind = "mcp-inline",
+            SourceSrid = validated.SourceSrid ?? (validated.AddressColumn is not null ? GeocodedSourceSrid : null),
+            TargetSrid = validated.TargetSrid,
+            LoadMode = import.LoadMode,
+            CsvOptions = BuildCsvOptions(httpContext, validated),
+        };
     }
 
     private static ImportRequest AttributeRequester(HttpContext httpContext, ImportRequest request)

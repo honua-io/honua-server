@@ -69,11 +69,10 @@ public sealed class ContentPublicationService : IContentPublicationService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task<ContentPublicationDetail> PublishAsync(
-        PublishContentRequest request,
-        string actor,
-        string? correlationId,
-        CancellationToken cancellationToken = default)
+    public Task EnsureCanPublishAsync(PublishContentRequest request, CancellationToken cancellationToken = default)
+        => ClaimableSlugAsync(request, cancellationToken);
+
+    private async Task<string> ClaimableSlugAsync(PublishContentRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateKind(request.Kind);
@@ -90,6 +89,16 @@ public sealed class ContentPublicationService : IContentPublicationService
         }
 
         await ValidateDependenciesAsync(request.Dependencies, cancellationToken).ConfigureAwait(false);
+        return slug;
+    }
+
+    public async Task<ContentPublicationDetail> PublishAsync(
+        PublishContentRequest request,
+        string actor,
+        string? correlationId,
+        CancellationToken cancellationToken = default)
+    {
+        var slug = await ClaimableSlugAsync(request, cancellationToken).ConfigureAwait(false);
 
         var now = _timeProvider.GetUtcNow();
         var publicationId = Guid.NewGuid().ToString("D");
