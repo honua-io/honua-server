@@ -68,7 +68,7 @@ public sealed class ManagedPagePlanIntegrationTests(PostgresFixture fixture)
         CREATE INDEX idx_features_layer_objectid ON {{schema}}.features (layer_id, objectid);
         INSERT INTO {{schema}}.features (layer_id, attributes)
             SELECT 1, jsonb_build_object('name', 'other-' || g)
-            FROM generate_series(1, 500) g;
+            FROM generate_series(1, 5000) g;
         INSERT INTO {{schema}}.features (layer_id, attributes)
             SELECT {{TargetLayerId}}, jsonb_build_object('name', 'row-' || g)
             FROM generate_series(1, 1000) g;
