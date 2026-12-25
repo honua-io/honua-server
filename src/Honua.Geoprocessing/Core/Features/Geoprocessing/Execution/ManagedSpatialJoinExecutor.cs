@@ -13,10 +13,13 @@ namespace Honua.Geoprocessing.Execution;
 
 // Inline feature collections are the inputs so the dispatcher can construct this handler in a deploy that has no Postgres.
 internal sealed class ManagedSpatialJoinExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "analytics.spatial-join-managed";
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     protected override string ProcessId => HandledProcessId;
 
@@ -32,7 +35,7 @@ internal sealed class ManagedSpatialJoinExecutor(
         var opts = _options.CurrentValue;
         var joinFeatures = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "join", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        OverlayExecutorSupport.AlignToInputSrid(joinFeatures, source);
+        await OverlayExecutorSupport.AlignToInputSridAsync(joinFeatures, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
 
         LayerComputationBudget.EnsureTopologyWork(
             LayerComputationBudget.CountVertices(source) + LayerComputationBudget.CountVertices(joinFeatures),

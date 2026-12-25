@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.TestKit.Attributes;
@@ -312,5 +313,16 @@ public sealed class BoundedGeometryAndFilterHardeningTests
         BinaryPrimitives.WriteDoubleLittleEndian(point[13..21], 0.0);
         stream.Write(point);
         return stream.ToArray();
+    }
+
+    [UnitTheory]
+    [InlineData("objectid")]
+    [InlineData("object_id")]
+    public void FilterFieldSchema_ObjectIdAlias_ResolvesAsBigInteger(string fieldName)
+    {
+        var schema = FilterFieldSchema.From(new MetadataV2Object());
+
+        schema.TryGetFieldType(fieldName, out var fieldType).Should().BeTrue();
+        fieldType.Should().Be(MetadataV2FieldType.BigInteger);
     }
 }

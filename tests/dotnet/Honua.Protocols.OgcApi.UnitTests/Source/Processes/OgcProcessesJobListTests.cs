@@ -93,6 +93,69 @@ public sealed class OgcProcessesJobListTests
         jobIds.Should().Equal("job-gp-succeeded", "job-gp-failed");
     }
 
+    [UnitTest]
+    [Operation(Operations.JobStatus)]
+    [Endpoint("GET /ogc/processes/jobs")]
+    public async Task GetJobList_ForwardsCursorAndEmitsNextLink()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "operator")], "test"));
+        var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
+        authorization.EvaluateAsync(principal, Arg.Any<OperatorAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(AccessDecision.Allowed()));
+        var approvals = Substitute.For<IOperatorApprovalEvaluator>();
+        approvals.Evaluate(principal, Arg.Any<OperatorAuthorizationRequest>())
+            .Returns(ApprovalRequirement.NotRequired());
+
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton(new OperatorApprovalGate(authorization, approvals, NullLogger<OperatorApprovalGate>.Instance))
+            .BuildServiceProvider();
+
+        GeoprocessingJobListFilter? capturedFilter = null;
+        var job = CreateJob("job-page-1", ExecutionJobKind.Geoprocessing, ExecutionJobStatus.Succeeded);
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.ListJobsAsync(Arg.Any<GeoprocessingJobListFilter>(), principal, Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                capturedFilter = call.Arg<GeoprocessingJobListFilter>();
+                return Task.FromResult(new GeoprocessingJobListPage
+                {
+                    Items = [job],
+                    NextCursor = "cur+1/2",
+                });
+            });
+
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = principal,
+        };
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("example.com");
+        context.Request.QueryString = new QueryString("?cursor=cur-0");
+        context.Response.Body = new MemoryStream();
+
+        var result = await JobEndpoints.GetJobList(
+            context,
+            NullLogger<OgcProcessesEndpointsLog>.Instance,
+            Options.Create(new OgcProcessesOptions()),
+            jobService,
+            limit: 1);
+        await result.ExecuteAsync(context);
+
+        capturedFilter.Should().NotBeNull();
+        capturedFilter!.Limit.Should().Be(1);
+        capturedFilter.Cursor.Should().Be("cur-0");
+
+        context.Response.Body.Position = 0;
+        using var doc = await JsonDocument.ParseAsync(context.Response.Body);
+        var nextLink = doc.RootElement.GetProperty("links").EnumerateArray()
+            .Single(link => link.GetProperty("rel").GetString() == "next");
+        nextLink.GetProperty("href").GetString()
+            .Should().Be("https://example.com/ogc/processes/jobs?limit=1&cursor=cur%2B1%2F2");
+    }
+
     private static ExecutionJobRecord CreateJob(string id, ExecutionJobKind kind, ExecutionJobStatus status)
     {
         var now = DateTimeOffset.UtcNow;

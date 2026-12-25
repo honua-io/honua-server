@@ -8,10 +8,13 @@ using NetTopologySuite.Features;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class OverlayEraseExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "overlay.erase";
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     protected override string ProcessId => HandledProcessId;
 
@@ -24,7 +27,7 @@ internal sealed class OverlayEraseExecutor(
         var opts = _options.CurrentValue;
         var eraseLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "erase", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        OverlayExecutorSupport.AlignToInputSrid(eraseLayer, source);
+        await OverlayExecutorSupport.AlignToInputSridAsync(eraseLayer, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
         var eraseGeometry = OverlayExecutorSupport.UnionGeometry(eraseLayer);
 
         var output = new List<IFeature>(source.Count);
