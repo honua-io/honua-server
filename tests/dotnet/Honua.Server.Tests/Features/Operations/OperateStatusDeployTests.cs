@@ -15,7 +15,7 @@ using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Honua.Server.Tests.Features.OperateStatus;
+namespace Honua.Server.Tests.Features.OperationsToolset;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
