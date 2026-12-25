@@ -100,6 +100,9 @@ public sealed class GeoServerCuratedImportIntegrationTests : IAsyncLifetime
                 element.GetProperty("name").GetString() == GeoServerFixture.CuratedLayerName);
 
         layer.GetProperty("dataStoreName").GetString().Should().Be(GeoServerFixture.CuratedDataStoreName);
+        var featureType = layer.GetProperty("featureType");
+        featureType.GetProperty("attributeNames").GetArrayLength().Should().BePositive();
+        featureType.GetProperty("computedAttributeNames").GetArrayLength().Should().Be(0);
         layer.GetProperty("defaultStyle").GetString().Should().Be(GeoServerFixture.CuratedQualifiedDefaultStyleName);
         layer.GetProperty("alternativeStyles").EnumerateArray()
             .Select(element => element.GetString())

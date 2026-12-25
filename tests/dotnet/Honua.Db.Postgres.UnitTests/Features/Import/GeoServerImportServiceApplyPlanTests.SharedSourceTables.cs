@@ -46,6 +46,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         teamLayer["layer"]!["name"] = "roads";
         responses.Remove(soilsPath);
         responses["/geoserver/rest/workspaces/team-b/layers/roads.json"] = teamLayer.ToJsonString();
+        responses["/geoserver/rest/workspaces/team-b/datastores/pg-b/featuretypes/roads.json"] = """{ "featureType": { "name": "roads", "attributes": { "attribute": { "name": "geom" } } } }""";
         responses["/geoserver/rest/workspaces/team-b/layers.json"] = """{"layers":{"layer":[{"name":"roads"}]}}""";
         var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.Copied };
         var service = CreateService(new FixtureHttpHandler(responses), new RecordingLayerPublishingService(), catalogWriter);
@@ -113,6 +114,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         second["layer"]!["name"] = "roads_night";
         second["layer"]!["nativeName"] = "roads";
         responses[$"{layersPath}/roads_night.json"] = second.ToJsonString();
+        responses["/geoserver/rest/workspaces/ops/datastores/pg/featuretypes/roads_night.json"] = """{ "featureType": { "name": "roads_night", "attributes": { "attribute": { "name": "geom" } } } }""";
         responses[$"{layersPath}.json"] = """{"layers":{"layer":[{"name":"roads"},{"name":"roads_night"}]}}""";
         return fixture with { Responses = responses };
     }

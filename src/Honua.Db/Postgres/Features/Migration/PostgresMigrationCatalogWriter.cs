@@ -234,7 +234,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         await using (var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
         {
             await using (var createCmd = new NpgsqlCommand(
-                $"CREATE TABLE {targetIdent} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING IDENTITY INCLUDING INDEXES);"
+                $"CREATE TABLE {targetIdent} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING IDENTITY INCLUDING INDEXES INCLUDING COMMENTS);"
                     + ImportTableOwnership.MarkSql(request.TargetSchema, request.TargetTable),
                 connection,
                 transaction))
