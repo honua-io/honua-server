@@ -237,8 +237,9 @@ internal static class WebAppFixturePostgresWiringMixin
 
         // Replace the Postgres-backed Metadata v2 provider with an in-memory fixture so
         // endpoints read the seeded snapshot without a migrated snapshot row being
-        // present in the test database.
-        WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services);
+        // present in the test database. Fall back to the fixture schema for background
+        // job scopes where the HTTP test-schema header is absent, matching ISchemaContext.
+        WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services, wiring.CurrentSchema);
         ApplyUserConfigurations(services, wiring);
     }
 

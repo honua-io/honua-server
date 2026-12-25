@@ -172,6 +172,8 @@ internal sealed record PrintJob(
 {
     public WorkCaller? Submitter { get; init; }
 
+    public string? TemporaryFileOwnerKey { get; init; }
+
     public FairShareLease? QueueSlot { get; init; }
 }
 

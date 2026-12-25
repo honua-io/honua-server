@@ -39,14 +39,18 @@ internal static class WebAppFixtureMetadataV2Mixin
         }
         """;
 
-    internal static void RegisterDefaultMetadataV2Graph(IServiceCollection services)
+    internal static void RegisterDefaultMetadataV2Graph(
+        IServiceCollection services,
+        Func<string?>? fallbackSchemaAccessor = null)
     {
         services.RemoveAll<IMetadataV2GraphProvider>();
         services.RemoveAll<IMetadataV2GraphStore>();
         services.AddSingleton(_ =>
             new Honua.TestKit.Infrastructure.TestMetadataV2GraphProvider(
                 BuildDefaultTestGraph(),
-                ambientSchemaAccessor: static () => SchemaContext.AmbientCurrentSchema));
+                ambientSchemaAccessor: fallbackSchemaAccessor is null
+                    ? static () => SchemaContext.AmbientCurrentSchema
+                    : () => SchemaContext.AmbientCurrentSchema ?? fallbackSchemaAccessor()));
         services.AddSingleton<IMetadataV2GraphProvider>(sp =>
             sp.GetRequiredService<Honua.TestKit.Infrastructure.TestMetadataV2GraphProvider>());
         services.AddSingleton<IMetadataV2GraphStore>(sp =>
