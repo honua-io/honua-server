@@ -498,7 +498,7 @@ internal sealed partial class FeatureServerEditsHandler(
             scope.RecordException(ex);
             return StandardErrorHelpers.CreateFromException(httpContext, ex);
         }
-        catch (ResourceAccessDeniedException ex)
+        catch (Exception ex) when (ex is ResourceAccessDeniedException or ServiceUnavailableException)
         {
             FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
             scope.RecordException(ex);

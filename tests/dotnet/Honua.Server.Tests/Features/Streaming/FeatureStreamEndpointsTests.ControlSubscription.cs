@@ -52,6 +52,27 @@ public sealed partial class FeatureStreamEndpointsTests
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/streaming/features")]
+    public async Task WebSocket_FirstReplayFails_SubscriptionIsNeverSwept()
+    {
+        var log = new FakeFeatureChangeEventStore();
+        log.Append(LayerChange(layerId: 0, objectId: 1));
+        var requested = log.Append(LayerChange(layerId: 0, objectId: 2)).Cursor;
+        var store = new FailingReplayChangeStore(log, failAt: requested);
+        await using var fixture = CreateSweepFixture(store, sweepInterval: "00:00:00.050");
+        await fixture.InitializeAsync();
+        store.Sessions = fixture.GetService<FeatureStreamSessionManager>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var socket = await ConnectAsync(fixture, "", timeout.Token);
+
+        await SendWebSocketJsonAsync(socket,
+            $$"""{"type":"subscribe","subscriptionId":"resumed","layerId":0,"cursor":"features:{{requested}}"}""",
+            timeout.Token);
+
+        (await store.SweptAtEnd.WaitAsync(timeout.Token)).Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/streaming/features")]
     public async Task WebSocket_ChangeMissedByTheBroadcast_IsSentOnceAfterALaterLiveChange()
     {
         var log = new FakeFeatureChangeEventStore();

@@ -67,8 +67,8 @@ internal static partial class FeatureStreamEndpoints
                              "WebSocket: send Upgrade header. SSE: send Accept: text/event-stream. " +
                              "Query params: cursor (resume from cursor), clientLabel, serviceId, " +
                              "layerIds/layers (comma-separated layer filter), bbox (WGS84; requires exactly one layer), filter, filter-lang, " +
-                             "A WebSocket without a layer or service starts with no subscription; send a subscribe frame. " +
-                             "mode (delta = change-only, default; snapshot = snapshot-then-delta, requires an explicit layer scope).")
+                             "mode (delta = change-only, default; snapshot = snapshot-then-delta, requires an explicit layer scope). " +
+                             "A WebSocket without a layer or service starts with no subscription; send a subscribe frame.")
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .AllowAnonymous();

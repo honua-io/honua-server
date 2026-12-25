@@ -3,6 +3,7 @@
 
 using System.Security.Cryptography;
 using System.Text;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 
 namespace Honua.Core.Features.Edit.Receipts;
@@ -102,7 +103,7 @@ public sealed class IdempotencyPayloadStore(
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
             onStoreUnavailable(storeFailure);
-            return true;
+            throw new ServiceUnavailableException("The idempotency key could not be reserved, so nothing was written.", storeFailure);
         }
     }
 

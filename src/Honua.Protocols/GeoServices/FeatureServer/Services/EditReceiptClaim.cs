@@ -10,7 +10,7 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 
 // The answer of a keyed request is committed in the transaction of its edits. Recorded separately, a
 // lost acknowledgement or a restart in between would let a retry apply the edits again.
-// A writer that cannot do this keeps the key reserved for the whole dedupe window instead.
+// For a writer that cannot do this, the key is reserved for the whole dedupe window right before the commit.
 internal sealed class EditReceiptClaim(IdempotencyPayloadStore payloads, IdempotencyReservation reservation)
 {
     public required string RequestFingerprint { get; init; }
@@ -28,9 +28,7 @@ internal sealed class EditReceiptClaim(IdempotencyPayloadStore payloads, Idempot
     {
         if (!writer.SupportsDurableReceipts)
         {
-            return await HoldAsync(cancellationToken).ConfigureAwait(false)
-                ? await writer.ApplyEditsAsync(edit.LayerId, edit.Batch, cancellationToken).ConfigureAwait(false)
-                : FeatureEditResult.Rollback();
+            return await ApplyHoldingKeyAsync(writer, edit, cancellationToken).ConfigureAwait(false);
         }
 
         var application = await writer.ApplyEditsAsync(
@@ -55,9 +53,7 @@ internal sealed class EditReceiptClaim(IdempotencyPayloadStore payloads, Idempot
     {
         if (!transaction.SupportsDurableReceipts)
         {
-            return await HoldAsync(cancellationToken).ConfigureAwait(false)
-                ? await transaction.CommitAsync(cancellationToken).ConfigureAwait(false)
-                : FeatureWriterTransactionCommitOutcome.SupersededByExistingReceipt;
+            return await CommitHoldingKeyAsync(transaction, cancellationToken).ConfigureAwait(false);
         }
 
         return await transaction.CommitAsync(
@@ -68,6 +64,72 @@ internal sealed class EditReceiptClaim(IdempotencyPayloadStore payloads, Idempot
                 Payload = answer
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    [RequiresPublishedLayerScope]
+    private async Task<FeatureEditResult> ApplyHoldingKeyAsync(
+        IFeatureWriter writer,
+        KeyedEdit edit,
+        CancellationToken cancellationToken)
+    {
+        var begun = await FreeKeyOnFailureAsync(() => TryBeginAsync(writer, cancellationToken)).ConfigureAwait(false);
+        if (begun is not { } transaction)
+        {
+            return await FreeKeyOnFailureAsync(() => HoldAsync(cancellationToken)).ConfigureAwait(false)
+                ? await writer.ApplyEditsAsync(edit.LayerId, edit.Batch, cancellationToken).ConfigureAwait(false)
+                : FeatureEditResult.Rollback();
+        }
+
+        await using (transaction.ConfigureAwait(false))
+        {
+            var staged = await FreeKeyOnFailureAsync(
+                () => transaction.ApplyEditsAsync(edit.LayerId, edit.Batch, cancellationToken)).ConfigureAwait(false);
+            if (!staged.MayHaveCommitted)
+            {
+                return staged;
+            }
+
+            return await CommitHoldingKeyAsync(transaction, cancellationToken).ConfigureAwait(false) switch
+            {
+                FeatureWriterTransactionCommitOutcome.Committed => staged,
+                FeatureWriterTransactionCommitOutcome.SupersededByExistingReceipt => FeatureEditResult.Rollback(),
+                _ => staged.WithUnknownCommitOutcome("The commit outcome is unknown.")
+            };
+        }
+    }
+
+    private static async Task<IFeatureWriterTransaction?> TryBeginAsync(IFeatureWriter writer, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await writer.BeginTransactionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    // The commit is not cancelled: once the key is held, only its outcome tells whether a retry may write.
+    private async Task<FeatureWriterTransactionCommitOutcome> CommitHoldingKeyAsync(
+        IFeatureWriterTransaction transaction,
+        CancellationToken cancellationToken)
+        => await FreeKeyOnFailureAsync(() => HoldAsync(cancellationToken)).ConfigureAwait(false)
+            ? await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false)
+            : FeatureWriterTransactionCommitOutcome.SupersededByExistingReceipt;
+
+    // For steps that run before anything can be committed.
+    private async Task<T> FreeKeyOnFailureAsync<T>(Func<Task<T>> step)
+    {
+        try
+        {
+            return await step().ConfigureAwait(false);
+        }
+        catch
+        {
+            await payloads.ReleaseAsync(reservation, OnStoreUnavailable).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private async Task<bool> HoldAsync(CancellationToken cancellationToken)

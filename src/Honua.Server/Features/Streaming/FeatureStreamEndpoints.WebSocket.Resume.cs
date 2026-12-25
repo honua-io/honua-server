@@ -188,15 +188,9 @@ internal static partial class FeatureStreamEndpoints
     // before it. The sweep after activation covers a change that was broadcast just before it.
     private static async Task StartLiveDeliveryAsync(
         ControlSubscriptionReplay replay,
-        long? sentThrough,
+        long cursor,
         CancellationToken cancellationToken)
     {
-        if (sentThrough is not { } cursor)
-        {
-            replay.Activate();
-            return;
-        }
-
         try
         {
             long previousCursor;

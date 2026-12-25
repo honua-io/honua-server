@@ -226,6 +226,16 @@ public readonly record struct FeatureEditResult
             WasRolledBack = false
         };
 
+    public FeatureEditResult WithUnknownCommitOutcome(string message)
+        => FailureWithUnknownCommitOutcome(
+            MarkUnknown(CreateResults, message), MarkUnknown(UpdateResults, message), MarkUnknown(DeleteResults, message));
+
+    private static ImmutableArray<EditOperationResult> MarkUnknown(ImmutableArray<EditOperationResult> results, string message)
+        => results.IsDefaultOrEmpty ? ImmutableArray<EditOperationResult>.Empty
+            : [.. results.Select(result => result.IsSuccess
+                ? EditOperationResult.FailureWithUnknownCommitOutcome(message, objectId: result.ObjectId)
+                : result)];
+
     private static ImmutableArray<EditOperationResult> DiscardOperationEvidence(ImmutableArray<EditOperationResult> results)
         => results.IsDefaultOrEmpty ? ImmutableArray<EditOperationResult>.Empty
             : results.Select(result => result with { OperationEvidence = default }).ToImmutableArray();

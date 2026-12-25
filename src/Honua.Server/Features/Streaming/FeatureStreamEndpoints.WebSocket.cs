@@ -939,12 +939,10 @@ internal static partial class FeatureStreamEndpoints
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                deps.SessionManager.TryUnpauseSubscription(session.SessionId, subscriptionId);
                 return;
             }
             catch (WebSocketException)
             {
-                deps.SessionManager.TryUnpauseSubscription(session.SessionId, subscriptionId);
                 return;
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -1002,7 +1000,11 @@ internal static partial class FeatureStreamEndpoints
         }
         finally
         {
-            await StartLiveDeliveryAsync(replay, currentCursor, cancellationToken).ConfigureAwait(false);
+            // Without a position the sweep would start at the beginning of the change log, so the subscription stays paused.
+            if (currentCursor is { } sentThrough)
+            {
+                await StartLiveDeliveryAsync(replay, sentThrough, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 

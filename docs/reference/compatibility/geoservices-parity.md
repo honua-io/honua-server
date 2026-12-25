@@ -191,11 +191,15 @@ Contract details:
 - On managed layers the response is committed in the same transaction as the edit, so a retry
   gets it for the whole window, also after a server restart, a lost commit acknowledgement or
   on another server. A layer stored in an external database cannot do this: its key stays
-  reserved for the whole window until the response is recorded. If the server stops in
-  between, a retry keeps receiving `409`; query the layer to see whether the edit was applied
-  before you send it with a new key.
+  reserved for the whole window until the response is recorded. If the outcome is not known,
+  for example because the server stopped in between, a retry keeps receiving `409`; query the
+  layer to see whether the edit was applied before you send it with a new key. An edit that
+  failed before its commit frees the key. If the key cannot be reserved, the edit is refused
+  with `503` and nothing is written.
 - A service-level `applyEdits` with `rollbackOnFailure=false` commits each layer separately.
-  A retry returns the recorded result of each layer that committed and applies the others.
+  A retry returns the recorded response, including the layers that failed. If the server
+  stopped before it recorded that response, a retry returns the result of each layer that
+  committed and applies the others.
 - The store is in the system database when one is configured (durable and atomic across
   replicas) and falls back to an in-process window otherwise. While an edit is executing, its key is
   *reserved*: a second request carrying the same key while the first is still in flight is
