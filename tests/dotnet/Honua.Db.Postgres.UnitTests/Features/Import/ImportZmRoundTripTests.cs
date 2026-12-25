@@ -254,10 +254,10 @@ public sealed class ImportZmRoundTripTests
     [InlineData("""{"x":1,"y":2,"m":null}""")]
     [InlineData("""{"x":1,"y":2,"m":"NaN"}""")]
     [InlineData("""{"x":1,"y":2}""")]
-    public void ConvertEsriGeometryToEwkb_PointWithEmptyMeasure_StoresNaNMeasure(string json)
+    public void ConvertGsrGeometryToEwkb_PointWithEmptyMeasure_StoresNaNMeasure(string json)
     {
         using var document = JsonDocument.Parse(json);
-        var ewkb = GeoservicesImportService.ConvertEsriGeometryToEwkb(
+        var ewkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
             document.RootElement, new GeoservicesImportService.GeometryDimensions(HasZ: false, HasM: true), srid: 4326);
 
         ewkb.Should().NotBeNull();
@@ -270,10 +270,10 @@ public sealed class ImportZmRoundTripTests
     }
 
     [Fact]
-    public void ConvertEsriGeometryToEwkb_LineAndPolygonWithMixedEmptyMeasures_PreserveMeasureDimensions()
+    public void ConvertGsrGeometryToEwkb_LineAndPolygonWithMixedEmptyMeasures_PreserveMeasureDimensions()
     {
         using var lineDoc = JsonDocument.Parse("""{"paths":[[[0,0,10],[1,1,null],[2,2,"NaN"],[3,3]]]}""");
-        var lineEwkb = GeoservicesImportService.ConvertEsriGeometryToEwkb(
+        var lineEwkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
             lineDoc.RootElement, new GeoservicesImportService.GeometryDimensions(HasZ: false, HasM: true), srid: 4326);
         lineEwkb.Should().NotBeNull();
         var line = (MultiLineString)new WKBReader().Read(lineEwkb!);
@@ -284,7 +284,7 @@ public sealed class ImportZmRoundTripTests
         double.IsNaN(lineCoords[3].M).Should().BeTrue();
 
         using var polyDoc = JsonDocument.Parse("""{"rings":[[[0,0,5],[0,1,null],[1,1,"NaN"],[1,0],[0,0,5]]]}""");
-        var polyEwkb = GeoservicesImportService.ConvertEsriGeometryToEwkb(
+        var polyEwkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
             polyDoc.RootElement, new GeoservicesImportService.GeometryDimensions(HasZ: false, HasM: true), srid: 4326);
         polyEwkb.Should().NotBeNull();
         var polygon = (MultiPolygon)new WKBReader().Read(polyEwkb!);
@@ -299,10 +299,10 @@ public sealed class ImportZmRoundTripTests
     [InlineData("""{"x":1,"y":2,"z":null,"m":5}""", true)]
     [InlineData("""{"paths":[[[0,0,10],[1,1,null]]]}""", false)]
     [InlineData("""{"rings":[[[0,0,10],[0,1,"NaN"],[1,1,10],[1,0,10],[0,0,10]]]}""", false)]
-    public void ConvertEsriGeometryToEwkb_EmptyElevation_ThrowsWithReason(string json, bool hasM)
+    public void ConvertGsrGeometryToEwkb_EmptyElevation_ThrowsWithReason(string json, bool hasM)
     {
         using var document = JsonDocument.Parse(json);
-        var act = () => GeoservicesImportService.ConvertEsriGeometryToEwkb(
+        var act = () => GeoservicesImportService.ConvertGsrGeometryToEwkb(
             document.RootElement, new GeoservicesImportService.GeometryDimensions(HasZ: true, HasM: hasM), srid: 4326);
 
         act.Should().Throw<InvalidDataException>()

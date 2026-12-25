@@ -300,7 +300,7 @@ internal sealed partial class GeoservicesImportService
         }
 
         var higherDimension = HasHigherDimensionCoordinates(feature.Geometry.Value);
-        var ewkb = ConvertEsriGeometryToEwkb(
+        var ewkb = ConvertGsrGeometryToEwkb(
             feature.Geometry.Value, new GeometryDimensions(shape.Layer.HasZ, shape.Layer.HasM), shape.TargetSrid);
         if (ewkb is null)
         {

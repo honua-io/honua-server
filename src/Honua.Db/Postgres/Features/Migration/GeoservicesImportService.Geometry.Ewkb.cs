@@ -4,6 +4,7 @@
 using System.Text.Json;
 using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
+using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
@@ -14,15 +15,15 @@ internal sealed partial class GeoservicesImportService
 
     internal readonly record struct GeometryDimensions(bool HasZ, bool HasM);
 
-    // Converts an Esri JSON geometry to SRID-embedded EWKB matching the layer's Z/M dimensions.
+    // Converts a GeoServices JSON geometry to SRID-embedded EWKB matching the layer's Z/M dimensions.
     // Missing, null, or "NaN" M ordinates are stored as IEEE NaN; missing, null, or "NaN" Z
     // ordinates throw InvalidDataException so the caller can refuse the feature with a reason.
-    internal static byte[]? ConvertEsriGeometryToEwkb(
+    internal static byte[]? ConvertGsrGeometryToEwkb(
         JsonElement geometry,
         GeometryDimensions dimensions,
         int srid)
     {
-        var ntsGeometry = ReadEsriGeometryToNts(geometry, dimensions, srid);
+        var ntsGeometry = ReadGsrGeometryToNts(geometry, dimensions, srid);
         if (ntsGeometry is null)
         {
             return null;
@@ -36,7 +37,7 @@ internal sealed partial class GeoservicesImportService
         }.Write(ntsGeometry);
     }
 
-    private static Geometry? ReadEsriGeometryToNts(
+    private static NtsGeometry? ReadGsrGeometryToNts(
         JsonElement geometry,
         GeometryDimensions dimensions,
         int srid)

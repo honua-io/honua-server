@@ -13,6 +13,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.ObjectPool;
 using NetTopologySuite.Geometries;
+using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Server.Tests.Admin;
 
@@ -100,7 +101,7 @@ public sealed partial class LayerPublishingIntegrationTests
         reader.GetString(reader.GetOrdinal("bufferGeometry")).Should().Contain("Polygon");
     }
 
-    private static Geometry CreateEmptyMeasureGeometry(string geometryKind)
+    private static NtsGeometry CreateEmptyMeasureGeometry(string geometryKind)
     {
         var factory = new GeometryFactory(new PrecisionModel(), 4326);
         return geometryKind switch
