@@ -690,6 +690,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             var paramIndex = 8;
 
             var tileEnvelopeForFilter = tileEnvelopeWithBuffer;
+            var wrapAntimeridian = false;
             if (query.HasValue && query.Value.SpatialReferenceSrid.HasValue)
             {
                 var layerSrid = query.Value.SpatialReferenceSrid.Value;
@@ -702,6 +703,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                     geometryForTile = selection is null
                         ? DatumTransformSql.CachedTransformExpression(geometryOperand, layerSrid, targetTileSrid)
                         : DatumTransformSql.BuildTransformExpression(geometryOperand, targetTileSrid, selection, layerSrid);
+                    wrapAntimeridian = MvtTileFilterSql.WrapsAntimeridian(layerSrid, targetTileSrid);
                     (filterGeometryOperand, tileEnvelopeForFilter) = MvtTileFilterSql.ResolveTileFilter(
                         new MvtTileFilterContext { LayerSrid = layerSrid, TargetTileSrid = targetTileSrid, IsGeographicTile = isGeographicTile, Zoom = z, IsCustomGrid = false },
                         new MvtTileEnvelopeTransform { BufferedEnvelope = tileEnvelopeWithBuffer, TileWidth = tileWidth, LayerSrid = layerSrid, TargetTileSrid = targetTileSrid, Selection = selection },
@@ -763,6 +765,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                     FilterGeometryOperand = filterGeometryOperand,
                     IndexedGeometry = geometryStorageType == CoreGeometryStorageType.Geometry ? geometryOperand : null,
                     TileEnvelopeForFilter = tileEnvelopeForFilter,
+                    WrapAntimeridian = wrapAntimeridian,
                     AttributesSelect = attributesSelect,
                     TileBounds = tileBounds,
                     Query = query,
@@ -840,9 +843,11 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                 : DatumTransformSql.CachedTransformExpressionForRuntimeSrid(geometryOperand, targetTileSrid);
             string filterGeometryOperand;
             string tileEnvelopeForFilter;
+            var wrapAntimeridian = false;
             if (query.HasValue && query.Value.SpatialReferenceSrid is { } layerSrid && layerSrid != targetTileSrid)
             {
                 filterGeometryOperand = geometryOperand;
+                wrapAntimeridian = MvtTileFilterSql.WrapsAntimeridian(layerSrid, targetTileSrid);
                 tileEnvelopeForFilter = selection is null
                     ? $"ST_Transform({tileEnvelopeWithBuffer}, {layerSrid})"
                     : DatumTransformSql.BuildTransformExpression(
@@ -902,6 +907,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                     FilterGeometryOperand = filterGeometryOperand,
                     IndexedGeometry = geometryStorageType == CoreGeometryStorageType.Geometry ? geometryOperand : null,
                     TileEnvelopeForFilter = tileEnvelopeForFilter,
+                    WrapAntimeridian = wrapAntimeridian,
                     AttributesSelect = attributesSelect,
                     TileBounds = tileBounds,
                     Query = query,

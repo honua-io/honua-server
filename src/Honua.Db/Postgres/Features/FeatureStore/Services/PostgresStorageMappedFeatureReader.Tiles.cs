@@ -241,6 +241,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         internal required string EnvelopeForFilter { get; init; }
         internal required string Geometry { get; init; }
         internal required string FilterGeometry { get; init; }
+        internal bool WrapAntimeridian { get; init; }
         internal required string GeometryForTile { get; init; }
         internal required string OriginalGeometryForTile { get; init; }
     }
@@ -285,6 +286,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             EnvelopeForFilter = envelopeForFilter,
             Geometry = geometry,
             FilterGeometry = filterGeometry,
+            WrapAntimeridian = _storageSrid != spec.TargetSrid && MvtTileFilterSql.WrapsAntimeridian(_storageSrid, spec.TargetSrid),
             GeometryForTile = geometryForTile,
             OriginalGeometryForTile = originalGeometryForTile
         };
@@ -531,7 +533,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         TileGeometryExpressions geom)
     {
         var filterEnvelopeSql = $"(SELECT {geom.EnvelopeForFilter})";
-        var intersects = $"{geom.FilterGeometry} && {filterEnvelopeSql} AND ST_Intersects({geom.FilterGeometry}, {filterEnvelopeSql})";
+        var intersects = geom.WrapAntimeridian
+            ? MvtTileFilterSql.BuildWrappedTileIntersectsClause(geom.FilterGeometry, filterEnvelopeSql)
+            : MvtTileFilterSql.BuildTileIntersectsClause(geom.FilterGeometry, filterEnvelopeSql);
         var finite = FiniteGeometrySql.IsFinite(geom.Geometry);
         // Keep the native GiST predicate visible. When filtering in the tile CRS, CASE
         // prevents PostgreSQL from evaluating either transform on a non-finite row.
