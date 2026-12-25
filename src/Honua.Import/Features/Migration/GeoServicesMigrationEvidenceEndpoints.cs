@@ -249,7 +249,7 @@ internal static partial class GeoServicesMigrationEvidenceEndpoints
             return;
         }
 
-        if (!IsKnownParityClassification(request.Parity.Classification))
+        if (FindParityClassification(request.Parity.Classification) is not { } classification)
         {
             await AdminResponseWriter.WriteErrorAsync(
                 context,
@@ -258,6 +258,7 @@ internal static partial class GeoServicesMigrationEvidenceEndpoints
             return;
         }
 
+        var parity = request.Parity with { Classification = classification };
         var store = context.RequestServices.GetRequiredService<IGeoServicesMigrationEvidenceStore>();
         var manifest = await store.GetManifestAsync(runId, context.RequestAborted).ConfigureAwait(false);
         if (manifest is null)
@@ -271,7 +272,7 @@ internal static partial class GeoServicesMigrationEvidenceEndpoints
 
         try
         {
-            await store.SaveParityAsync(runId, request.Parity, context.RequestAborted)
+            await store.SaveParityAsync(runId, parity, context.RequestAborted)
                 .ConfigureAwait(false);
         }
         catch (InvalidOperationException)
@@ -283,7 +284,7 @@ internal static partial class GeoServicesMigrationEvidenceEndpoints
             return;
         }
 
-        await Results.Json(request.Parity, ImportJsonContext.Default.GeoServicesMigrationParityArtifact)
+        await Results.Json(parity, ImportJsonContext.Default.GeoServicesMigrationParityArtifact)
             .ExecuteAsync(context).ConfigureAwait(false);
     }
 
@@ -336,10 +337,15 @@ internal static partial class GeoServicesMigrationEvidenceEndpoints
     private static bool IsKnownStatus(string status)
         => KnownStatuses.Any(known => string.Equals(status, known, StringComparison.OrdinalIgnoreCase));
 
-    private static bool IsKnownParityClassification(string classification)
-        => string.Equals(classification, GeoServicesMigrationParityClassifications.Pass, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(classification, GeoServicesMigrationParityClassifications.Warn, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(classification, GeoServicesMigrationParityClassifications.Fail, StringComparison.OrdinalIgnoreCase);
+    private static readonly string[] ParityClassifications =
+    [
+        GeoServicesMigrationParityClassifications.Pass,
+        GeoServicesMigrationParityClassifications.Warn,
+        GeoServicesMigrationParityClassifications.Fail
+    ];
+
+    private static string? FindParityClassification(string classification)
+        => ParityClassifications.FirstOrDefault(known => string.Equals(classification, known, StringComparison.OrdinalIgnoreCase));
 
     private static bool TryParseInt(
         Microsoft.Extensions.Primitives.StringValues values,

@@ -15,7 +15,6 @@ internal sealed partial class SharedCacheObservabilityTracker(TimeProvider? time
     private static readonly TimeSpan VariantWindow = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan PurgeWindow = TimeSpan.FromHours(1);
     private static readonly TimeSpan SecurityWindow = TimeSpan.FromHours(1);
-    private static readonly TimeSpan TtlMismatchWindow = TimeSpan.FromMinutes(30);
 
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private readonly Lock _gate = new();
@@ -23,7 +22,6 @@ internal sealed partial class SharedCacheObservabilityTracker(TimeProvider? time
     private readonly Dictionary<string, OutcomeRing> _outcomesByClass = new(StringComparer.Ordinal);
     private readonly Dictionary<string, VariantBucket> _variantsByKey = new(StringComparer.Ordinal);
     private readonly Queue<TimestampedPurge> _purges = new(MaxPurgeEvents);
-    private readonly Dictionary<string, CacheTtlMismatchObservation> _ttlMismatches = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SecurityViolationBucket> _securityViolations = new(StringComparer.Ordinal);
     private DateTimeOffset? _lastAccessChangeAt;
 
@@ -102,27 +100,6 @@ internal sealed partial class SharedCacheObservabilityTracker(TimeProvider? time
         }
     }
 
-    internal void RecordTtlMismatch(string cacheClass, TimeSpan inProcessTtl, TimeSpan cdnTtl)
-    {
-        if (inProcessTtl <= cdnTtl)
-        {
-            return;
-        }
-
-        var normalizedClass = string.IsNullOrWhiteSpace(cacheClass) ? "unclassified" : cacheClass;
-        var now = _clock.GetUtcNow();
-        lock (_gate)
-        {
-            _ttlMismatches[normalizedClass] = new CacheTtlMismatchObservation
-            {
-                CacheClass = normalizedClass,
-                InProcessTtl = inProcessTtl,
-                CdnTtl = cdnTtl,
-                ObservedAt = now,
-            };
-        }
-    }
-
     internal void RecordAccessChange(DateTimeOffset? changedAt = null)
     {
         var timestamp = changedAt ?? _clock.GetUtcNow();
@@ -172,10 +149,8 @@ internal sealed partial class SharedCacheObservabilityTracker(TimeProvider? time
                 CapturedAt = now,
                 RouteClasses = CollectRouteClassesLocked(now),
                 KeyVariants = CollectVariantsLocked(now),
-                RuntimeTtlMismatches = CollectTtlMismatchesLocked(now),
                 SecurityViolations = CollectSecurityViolationsLocked(now),
                 Purges = CollectPurgesLocked(now, runtime),
-                CdnConfigured = runtime.CdnConfigured,
             };
         }
     }
@@ -211,21 +186,6 @@ internal sealed partial class SharedCacheObservabilityTracker(TimeProvider? time
             if (bucket.LastSeenAt >= cutoff && bucket.Variants.Count > 0)
             {
                 result.Add(new CacheKeyVariantObservation(bucket.CacheClass, bucket.LogicalKey, bucket.Variants.Count));
-            }
-        }
-
-        return result;
-    }
-
-    private List<CacheTtlMismatchObservation> CollectTtlMismatchesLocked(DateTimeOffset now)
-    {
-        var cutoff = now - TtlMismatchWindow;
-        var result = new List<CacheTtlMismatchObservation>();
-        foreach (var item in _ttlMismatches.Values)
-        {
-            if (item.ObservedAt >= cutoff)
-            {
-                result.Add(item);
             }
         }
 

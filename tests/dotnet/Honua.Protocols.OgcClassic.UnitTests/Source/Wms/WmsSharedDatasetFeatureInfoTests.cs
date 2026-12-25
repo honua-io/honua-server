@@ -25,8 +25,8 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 [Operation(Operations.Wms)]
 public sealed class WmsSharedDatasetFeatureInfoTests
 {
-    private const string OpenLayer = "test-service:parcels_open";
-    private const string ClosedLayer = "test-service:parcels_closed";
+    internal const string OpenLayer = "test-service:parcels_open";
+    internal const string ClosedLayer = "test-service:parcels_closed";
 
     [UnitTest]
     [InterfaceOperation(TestProtocols.Wms13, "GetFeatureInfo")]
@@ -86,7 +86,7 @@ public sealed class WmsSharedDatasetFeatureInfoTests
         => WmsCqlAndHtmlTests.BuildWmsServices(
             CreateTwoLayerService(), CreateFilterEchoingReader(), Substitute.For<ISqlFilterTranslator>());
 
-    private static (MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot) CreateTwoLayerService()
+    internal static (MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot) CreateTwoLayerService()
     {
         var resource = WmsCqlAndHtmlTests.CreateResource();
         var service = new MetadataV2Service

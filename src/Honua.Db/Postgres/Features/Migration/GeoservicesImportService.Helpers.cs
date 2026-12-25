@@ -58,7 +58,9 @@ internal sealed partial class GeoservicesImportService
     }
 
     private static string GetServiceDisplayName(JsonElement serviceRoot, string serviceKey)
-        => GetOptionalStringProperty(serviceRoot, "serviceDescription") ?? serviceKey;
+        => GetOptionalStringProperty(serviceRoot, "serviceDescription") is { } description && !string.IsNullOrWhiteSpace(description)
+            ? description
+            : serviceKey;
 
     private static string GetServiceKey(string normalizedUrl)
         => ExtractServiceName(normalizedUrl);
@@ -138,7 +140,8 @@ internal sealed partial class GeoservicesImportService
 
     private static bool TryGetSpatialReference(JsonElement element, out JsonElement spatialReference)
     {
-        if (element.TryGetProperty("spatialReference", out spatialReference) &&
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty("spatialReference", out spatialReference) &&
             spatialReference.ValueKind == JsonValueKind.Object)
         {
             return true;
@@ -269,4 +272,12 @@ internal sealed partial class GeoservicesImportService
         MigrationFidelityClassificationRecord[] FidelityClassifications,
         string[] Warnings,
         string[] MissingArtifacts);
+
+    private static string? DescribeBatchRules(GeoservicesLayerInfo layerInfo)
+    {
+        var names = (layerInfo.AttributeRules ?? []).Where(static rule => rule.Batch).Select(static rule => $"'{rule.Name}'").ToArray();
+        return names.Length == 0
+            ? null
+            : $"Attribute rules with the batch flag were stored but are not applied: {string.Join(", ", names)}. They do not run on each edit, and Honua has no batch run for them yet.";
+    }
 }

@@ -31,7 +31,7 @@ internal sealed partial class PostgresObservationStore
 
     // The shared Postgres visitor owns the full arithmetic/function/temporal/spatial
     // translation. This adapter only resolves sensing properties and associations.
-    private sealed class SensingFilterVisitor(SensingTables tables, bool rawJsonProperties = false) : PostgresSqlFilterTranslator
+    private sealed partial class SensingFilterVisitor(SensingTables tables, bool rawJsonProperties = false) : PostgresSqlFilterTranslator
     {
         private string _alias = "d";
         private int _scopeIndex;
@@ -48,10 +48,12 @@ internal sealed partial class PostgresObservationStore
             return Resolve(reference.Set, reference.Path, reference.Alias, 0, rawJson);
         }
 
-        protected override string TranslateProperty(PropertyReference property, FilterTranslationContext context) =>
-            _typedReferences.TryGetValue(property.PropertyName, out var typed) ? typed : _outerReferences.TryGetValue(property.PropertyName, out var outer)
-                ? Resolve(outer.Set, outer.Path, outer.Alias, 0)
-                : Resolve(context.ResourceName, property.PropertyName, _alias, 0);
+        protected override string TranslateProperty(PropertyReference property, FilterTranslationContext context)
+        {
+            if (_typedReferences.TryGetValue(property.PropertyName, out var typed)) return typed;
+            if (!rawJsonProperties && IsInterval(property, context)) throw IntervalNeedsComparison();
+            return ResolveReference(property, context);
+        }
 
         private static string JsonScalar(string json, LiteralType? type) => type switch
         {
@@ -64,6 +66,7 @@ internal sealed partial class PostgresObservationStore
         {
             if (depth > SensorThingsRelationships.MaxRelationshipDepth) throw new SensorThingsValidationException("Navigation filter exceeds maximum depth.");
             if (name is "id" or "@iot.id") return alias + ".id";
+            if (IntervalBoundSql(set, name, alias) is { } bound) return bound;
             if (set == "Datastreams" && name is "phenomenonTime" or "resultTime")
             {
                 var start = name == "phenomenonTime" ? "o.phenomenon_time" : "o.result_time";
@@ -219,6 +222,8 @@ internal sealed partial class PostgresObservationStore
                 var value = ResolveReference(property, context, true);
                 return $"({value}) IS {(unary.Operator == UnaryOperator.IsNotNull ? "NOT " : string.Empty)}NULL";
             }
+            if (unary.Operator is UnaryOperator.IsNull or UnaryOperator.IsNotNull && unary.Operand is PropertyReference interval && IsInterval(interval, context))
+                return $"({IntervalPresenceSql(interval, context)}) IS {(unary.Operator == UnaryOperator.IsNotNull ? "NOT " : string.Empty)}NULL";
             return base.TranslateUnary(unary, context);
         }
 
@@ -226,6 +231,7 @@ internal sealed partial class PostgresObservationStore
         {
             if (binary.Operator is not (BinaryOperator.And or BinaryOperator.Or or BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Modulo or BinaryOperator.Div or BinaryOperator.Power)
                 && WrapCollectionPredicate(binary, context) is { } collection) return collection;
+            if (IsInterval(binary.Left, context) || IsInterval(binary.Right, context)) return TranslateIntervalComparison(binary, context);
             if (binary.Left is PropertyReference left && binary.Right is PropertyReference right
                 && binary.Operator is BinaryOperator.Equal or BinaryOperator.NotEqual or BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual or BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual
                 && (IsJsonProperty(Reference(left, context).Set, Reference(left, context).Path)

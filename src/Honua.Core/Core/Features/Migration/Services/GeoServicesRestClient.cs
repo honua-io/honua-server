@@ -3,8 +3,6 @@
 
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Import.Domain;
@@ -112,7 +110,9 @@ internal sealed partial class GeoServicesRestClient
         return new GeoservicesServiceInfo
         {
             ServiceUrl = normalizedUrl,
-            ServiceName = serviceResponse.ServiceDescription ?? ExtractServiceName(normalizedUrl),
+            ServiceName = string.IsNullOrWhiteSpace(serviceResponse.ServiceDescription)
+                ? ExtractServiceName(normalizedUrl)
+                : serviceResponse.ServiceDescription,
             Description = serviceResponse.Description,
             SpatialReferenceWkid = AdvertisedOrNull(serviceResponse.SpatialReference?.Wkid),
             MaxRecordCount = AdvertisedOrNull(serviceResponse.MaxRecordCount),
@@ -157,15 +157,15 @@ internal sealed partial class GeoServicesRestClient
                 credentials).ConfigureAwait(false);
             featureCount = checked((int)count);
         }
-        // Best-effort enrichment only: a failed count query still surfaces the rest of the
-        // layer metadata. Cancellation must propagate rather than be swallowed as a
+        // Best-effort enrichment only: a failed or timed-out count query still surfaces the rest of the
+        // layer metadata. Cancellation by the caller must propagate rather than be swallowed as a
         // "count unavailable" result.
         catch (InvalidOperationException ex)
             when (ex.Message.StartsWith("ArcGIS response error", StringComparison.Ordinal))
         {
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             Log.FeatureCountFailed(_logger, layerId, ex);
         }
@@ -210,6 +210,7 @@ internal sealed partial class GeoServicesRestClient
             // carried via SubtypesTruncated into fidelity evaluation.
             Subtypes = subtypeResult.Subtypes,
             SubtypesTruncated = subtypeResult.Truncated,
+            SubtypesUnsupportedDetail = subtypeResult.UnsupportedDetail,
             // Persisted through publish so calculation/constraint/validation rules survive
             // to the served FeatureServer surface and fire on applyEdits. An over-cap rule
             // set is carried via AttributeRulesTruncated into fidelity evaluation.
@@ -391,7 +392,7 @@ internal sealed partial class GeoServicesRestClient
         // The attachment stream outlives this call, so the per-call source client is handed to the
         // download wrapper instead of being disposed here.
         var effectiveCredentials = await PrepareCredentialsAsync(
-            new TokenMintTarget(normalizedUrl, timeoutSeconds),
+            new TokenMintTarget(normalizedUrl, timeoutSeconds, maxRetries),
             credentials,
             cancellationToken).ConfigureAwait(false);
         var sourceHttpClient = CreateSourceHttpClient(effectiveCredentials);
@@ -512,8 +513,7 @@ internal sealed partial class GeoServicesRestClient
             return;
         }
 
-        var encoded = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{credentials.Username}:{credentials.Password}"));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", encoded);
+        request.Headers.Authorization = BasicAuthenticationHeader.Create(credentials.Username, credentials.Password);
     }
 
     private static void EnsureSecretPermittedFor(HttpRequestMessage request, GeoservicesCredentialDescriptor? credentials)

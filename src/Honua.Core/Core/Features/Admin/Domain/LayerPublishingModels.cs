@@ -252,6 +252,18 @@ public sealed class TablePublishValidationCheck
     public string? Actual { get; init; }
 }
 
+// What an import may not change on a layer that already exists.
+public sealed record PublishedLayerAccess
+{
+    public required bool Enabled { get; init; }
+
+    public AccessPolicy? AccessPolicy { get; init; }
+
+    public bool IsPublishedOnlyByOtherServices { get; init; }
+}
+
+public sealed record PublishedLayerReference(int LayerId, string ServiceName);
+
 public sealed class PublishedLayerSummary
 {
     public required int StorageLayerId { get; init; }

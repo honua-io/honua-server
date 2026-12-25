@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Admin;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Metadata;
@@ -381,8 +382,9 @@ public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixtur
             schemaConfiguration: schemaConfiguration);
     }
 
-    private LayerPublishRequest ParcelsRequest(IReadOnlyList<string>? fields = null, string? publicName = null) => new()
+    private LayerPublishRequest ParcelsRequest(IReadOnlyList<string>? fields = null, string? publicName = null, AccessPolicy? policy = null) => new()
     {
+        AccessPolicy = policy,
         Fields = fields ?? [],
         Schema = _schema,
         Table = "parcels",

@@ -61,6 +61,12 @@ internal sealed partial class GeoServerImportService
             missingArtifacts.Add("style-content");
         }
 
+        if (serviceInfo.SecurityRulesUnavailable)
+        {
+            completenessWarnings.Add("GeoServer access rules could not be read. Layers are held for manual review until they can.");
+            missingArtifacts.Add("security-rules");
+        }
+
         var completeness = MigrationInventoryHelpers.BuildCompleteness(
             completenessWarnings.Count == 0 ? "complete" : "partial",
             completenessWarnings,

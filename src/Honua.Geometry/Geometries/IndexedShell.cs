@@ -1,13 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Chain;
 using NetTopologySuite.Index.IntervalRTree;
 using NetTopologySuite.Operation.RelateNG;
 
-namespace Honua.Protocols.GeoServices;
+namespace Honua.Core.Geometries;
 
 // A ring that many other rings and points are tested against. Each index is built on first use.
 internal sealed class IndexedShell(Polygon polygon)

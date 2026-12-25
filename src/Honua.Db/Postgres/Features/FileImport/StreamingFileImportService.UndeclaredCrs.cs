@@ -104,7 +104,7 @@ internal sealed partial class StreamingFileImportService
     private static bool CanDefaultUndeclaredCrs(SupportedFileFormat format)
         => format is SupportedFileFormat.Csv or SupportedFileFormat.Wkt or SupportedFileFormat.Gml;
 
-    private static async Task<UndeclaredCrsDecision> DecideUndeclaredCrsAsync(
+    private async Task<UndeclaredCrsDecision> DecideUndeclaredCrsAsync(
         UndeclaredCrsSource source, CancellationToken cancellationToken)
     {
         CoordinateScan scan;
@@ -143,15 +143,15 @@ internal sealed partial class StreamingFileImportService
         };
     }
 
-    private static IAsyncEnumerable<IFeature> ReadUndeclaredCrsSource(
+    private IAsyncEnumerable<IFeature> ReadUndeclaredCrsSource(
         UndeclaredCrsSource source, CancellationToken cancellationToken)
         => source.Format switch
         {
             SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(
                 source.Stream, delimiterOverride: null, diagnostics: null,
-                source.CsvOptions is null ? null : source.CsvOptions with { AddressGeocoder = null }, cancellationToken),
-            SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(source.Stream, cancellationToken),
-            _ => GmlFormatReader.ReadStreamingAsync(source.Stream, cancellationToken)
+                LimitedCsvOptions(source.CsvOptions) with { AddressGeocoder = null }, cancellationToken),
+            SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(source.Stream, WktOptionsFor(diagnostics: null), cancellationToken),
+            _ => GmlFormatReader.ReadStreamingAsync(source.Stream, _limits, cancellationToken)
         };
 
     private sealed class CoordinateScan
