@@ -83,8 +83,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFlatGeobufFe
         sql.Append(CultureInfo.InvariantCulture, $"{_primaryKeyColumn}::bigint AS {ValidateAndQuoteIdentifier(_encodedPrimaryIdName)}");
         sql.Append(CultureInfo.InvariantCulture, $", {geometryExpression} AS {ValidateAndQuoteIdentifier(FeatureQueryEncoding.GeometryColumn)}");
         AppendEncodedBinaryAttributeColumns(sql, query);
-        sql.Append(CultureInfo.InvariantCulture, $" FROM {BuildFeatureSource(query, sql)}");
-        AppendFilter(sql, query);
+        AppendFilteredSource(sql, query, () => BuildPageColumns(sql, query).Columns);
         AppendOrderBy(sql, query);
         AppendPagination(sql, query);
         sql.Append(CultureInfo.InvariantCulture, ") q");

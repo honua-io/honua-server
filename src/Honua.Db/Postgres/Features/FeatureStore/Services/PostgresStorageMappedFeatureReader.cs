@@ -282,8 +282,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var objectIdExpression = query.ReturnPublicObjectIds && !string.IsNullOrWhiteSpace(query.PublicIdAttributeName)
             ? ResolveColumnExpression(query.PublicIdAttributeName, sql)
             : _primaryKeyColumn;
-        sql.Append(CultureInfo.InvariantCulture, $"SELECT {objectIdExpression}::bigint FROM {BuildFeatureSource(query, sql)}");
-        AppendFilter(sql, query);
+        var selectedId = ReadsNearestRowsByIndex(query) ? NearestObjectIdColumn : objectIdExpression;
+        sql.Append(CultureInfo.InvariantCulture, $"SELECT {selectedId}::bigint");
+        AppendFilteredSource(sql, query, () => [_primaryKeyColumn, $"{objectIdExpression} AS {NearestObjectIdColumn}"]);
         AppendOrderBy(sql, query);
         AppendPagination(sql, query);
 
@@ -724,8 +725,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
         else
         {
-            sql.Append(CultureInfo.InvariantCulture, $" FROM {BuildFeatureSource(query, sql)}");
-            AppendFilter(sql, query);
+            AppendFilteredSource(sql, query, () =>
+                [.. BuildPageColumns(sql, query).Columns, ValidateAndQuoteIdentifier(_mapping.AttributesColumn!)]);
             AppendOrderBy(sql, query);
             if (projection == FeatureSelectProjection.ManagedSnapshot)
             {
@@ -1638,6 +1639,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         if (IsNearestNeighborQuery(query))
         {
             yield return (BuildNearestNeighborOrderExpression(query, sql), string.Empty);
+            yield return (_primaryKeyColumn, string.Empty);
             yield break;
         }
 
@@ -1687,25 +1689,27 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private static void AppendPagination(SqlBuilder sql, FeatureQuery query, bool probeLimit = false)
     {
-        var isNearestNeighbor = IsNearestNeighborQuery(query);
-        var limit = isNearestNeighbor
-            ? query.ResolveNearestNeighborRowLimit()
-            : query.Limit;
-
-        if (limit.HasValue)
+        if (ResolveRowLimit(query, probeLimit) is { } limit)
         {
-            // A nearest-neighbour page needs the probe row only when its count reaches past the page.
-            var probe = probeLimit && (!isNearestNeighbor || query.NearestNeighborCountExceedsLimit());
-            var effectiveLimit = probe
-                ? checked(limit.Value + 1)
-                : limit.Value;
-            sql.Append(CultureInfo.InvariantCulture, $" LIMIT {sql.AddParameter(effectiveLimit)}");
+            sql.Append(CultureInfo.InvariantCulture, $" LIMIT {sql.AddParameter(limit)}");
         }
 
         if (query.Offset.HasValue)
         {
             sql.Append(CultureInfo.InvariantCulture, $" OFFSET {sql.AddParameter(query.Offset.Value)}");
         }
+    }
+
+    private static int? ResolveRowLimit(FeatureQuery query, bool probeLimit)
+    {
+        var isNearestNeighbor = IsNearestNeighborQuery(query);
+        var limit = isNearestNeighbor
+            ? query.ResolveNearestNeighborRowLimit()
+            : query.Limit;
+
+        // A nearest-neighbour page needs the probe row only when its count reaches past the page.
+        var probe = probeLimit && (!isNearestNeighbor || query.NearestNeighborCountExceedsLimit());
+        return probe ? checked(limit + 1) : limit;
     }
 
     private string ParseWhereClause(string whereClause, SqlBuilder sql)

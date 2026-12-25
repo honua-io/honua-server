@@ -101,6 +101,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return;
         }
 
+        if (ReadsNearestRowsByIndex(query))
+        {
+            AppendNearestPage(sql, query, (page, innerOrder));
+            AppendPageOrder(sql, page);
+            return;
+        }
+
         // All user, layer, branch and security filters must precede pagination.
         var source = BuildFeatureSource(query, sql);
         var conditions = BuildFilterConditions(sql, query);
