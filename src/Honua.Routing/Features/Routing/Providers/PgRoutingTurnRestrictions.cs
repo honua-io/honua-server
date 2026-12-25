@@ -39,6 +39,11 @@ internal static class PgRoutingTurnRestrictions
             return null;
         }
 
+        return BuildRestrictionsQuery(dataset);
+    }
+
+    private static string BuildRestrictionsQuery(NetworkDataset dataset)
+    {
         var escapedDatasetId = dataset.Id.Replace("'", "''", StringComparison.Ordinal);
         return $"""
             SELECT ARRAY[fe.gid, te.gid]::bigint[] AS path,

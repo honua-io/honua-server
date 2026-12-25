@@ -321,10 +321,16 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             // the rest of the route.
             var steps = new List<RouteStep>();
             var totalCost = 0.0;
-            var legQuery = new RouteLegQuery(edgesSql, restrictionsSql);
             for (var i = 0; i < vertexIds.Length - 1; i++)
             {
-                var leg = await SolveDijkstraLegAsync(session, legQuery, vertexIds[i], vertexIds[i + 1], cancellationToken)
+                var legQuery = new RouteLegQuery
+                {
+                    EdgesSql = edgesSql,
+                    RestrictionsSql = restrictionsSql,
+                    SourceVertex = vertexIds[i],
+                    TargetVertex = vertexIds[i + 1],
+                };
+                var leg = await SolveDijkstraLegAsync(session, legQuery, cancellationToken)
                     .ConfigureAwait(false);
                 if (leg is null)
                 {
@@ -1189,18 +1195,22 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             : null;
     }
 
-    private readonly record struct RouteLegQuery(string EdgesSql, string? RestrictionsSql);
+    private readonly record struct RouteLegQuery
+    {
+        public required string EdgesSql { get; init; }
+        public string? RestrictionsSql { get; init; }
+        public required long SourceVertex { get; init; }
+        public required long TargetVertex { get; init; }
+    }
 
     private static async Task<(IReadOnlyList<RouteStep> Steps, double Cost)?> SolveDijkstraLegAsync(
         IDatabaseSession session,
         RouteLegQuery query,
-        long sourceVertex,
-        long targetVertex,
         CancellationToken cancellationToken)
     {
         // Same snapped vertex: there is no edge to traverse. pgRouting returns no
         // row for start = end, which callers must not treat as "no route".
-        if (sourceVertex == targetVertex)
+        if (query.SourceVertex == query.TargetVertex)
         {
             return ([], 0);
         }
@@ -1222,8 +1232,8 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                            },
                            new Dictionary<string, object?>
                            {
-                               ["source"] = sourceVertex,
-                               ["target"] = targetVertex,
+                               ["source"] = query.SourceVertex,
+                               ["target"] = query.TargetVertex,
                            },
                            cancellationToken).ConfigureAwait(false))
         {
