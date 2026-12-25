@@ -405,8 +405,8 @@ These limits apply to every file import. A refused file ends the import with an 
 | Applies to | Limit | Over the limit | Setting |
 | --- | --- | --- | --- |
 | CSV header, or attributes of one feature | 10,000 columns | File refused | |
-| Vertices in the geometry of one row | 100,000; a GeoJSON, CSV, WKT, KML, GML or GPX geometry is counted while it is read | Row rejected; a FlatGeobuf, file geodatabase or GeoServices JSON file is refused | `Import__Limits__MaxVertices` |
-| Rings in the geometry of one row | 1,000 | Row rejected; a FlatGeobuf, file geodatabase or GeoServices JSON file is refused | `Import__Limits__MaxRings` |
+| Vertices in the geometry of one row | 100,000; a GeoJSON, CSV, WKT, KML, GML or GPX geometry is counted while it is read | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxVertices` |
+| Rings in the geometry of one row | 1,000 | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxRings` |
 | Text of one KML or GML coordinate list | 16,777,216 characters | Row rejected | |
 | Attributes of one KML, GML or GPX feature | 64 MiB, at two bytes per character | File refused | `Import__Limits__MaxSingleFeatureBytes` |
 | Invalid geometry of one row that needs repair | 10,000 places where its boundary crosses itself, and 20,000,000 segment comparisons to find them | Row rejected | |
