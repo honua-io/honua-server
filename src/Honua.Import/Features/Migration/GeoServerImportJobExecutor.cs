@@ -314,5 +314,6 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
 
         [LoggerMessage(7974, LogLevel.Warning, "GeoServer import job {JobId} rejected due to unsafe GeoServer URL {GeoServerUrl}")]
         public static partial void JobRejectedUnsafeServiceUrl(ILogger logger, string jobId, string geoServerUrl);
+
     }
 }
