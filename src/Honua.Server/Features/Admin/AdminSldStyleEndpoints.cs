@@ -155,6 +155,14 @@ internal static class AdminSldStyleEndpoints
                 update.ErrorMessage ?? "Converted SLD style failed MapLibre validation.");
         }
 
+        if (update.Status == LayerStyleUpdateStatus.PreconditionFailed)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context,
+                StatusCodes.Status412PreconditionFailed,
+                update.ErrorMessage ?? "The layer's saved drawing settings changed while the style was being saved. Reload the layer and try again.");
+        }
+
         if (update.Status == LayerStyleUpdateStatus.NotFound || update.Style == null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(

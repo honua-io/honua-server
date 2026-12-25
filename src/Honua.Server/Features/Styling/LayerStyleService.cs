@@ -16,6 +16,9 @@ namespace Honua.Server.Features.Styling;
 
 internal sealed class LayerStyleService : ILayerStyleService
 {
+    private const string SavedPresentationChangedMessage =
+        "The layer's saved drawing settings changed while the style was being saved. Reload the layer and try again.";
+
     private readonly ILayerStyleCatalog _styleCatalog;
     private readonly ILogger<LayerStyleService> _logger;
     private readonly IMetadataV2GraphProvider? _metadataV2GraphProvider;
@@ -134,6 +137,14 @@ internal sealed class LayerStyleService : ILayerStyleService
             return new LayerStyleUpdateResult(LayerStyleUpdateStatus.Invalid, null, rendererProblem);
         }
 
+        if (await SavedPresentationChangedAsync(resource, styleLayer.Id, cancellationToken).ConfigureAwait(false))
+        {
+            return new LayerStyleUpdateResult(
+                LayerStyleUpdateStatus.PreconditionFailed,
+                null,
+                SavedPresentationChangedMessage);
+        }
+
         var drawingInfoJson = drawingInfo.Value.GetRawText();
 
         var conversion = GeoServicesToMapLibreConverter.Convert(drawingInfo.Value, styleLayer);
@@ -201,6 +212,14 @@ internal sealed class LayerStyleService : ILayerStyleService
             return new LayerStyleUpdateResult(LayerStyleUpdateStatus.Invalid, null, error);
         }
 
+        if (await SavedPresentationChangedAsync(resource, styleLayer.Id, cancellationToken).ConfigureAwait(false))
+        {
+            return new LayerStyleUpdateResult(
+                LayerStyleUpdateStatus.PreconditionFailed,
+                null,
+                SavedPresentationChangedMessage);
+        }
+
         var updated = await store(styleLayer.Id, normalized).ConfigureAwait(false);
         if (updated == null)
         {
@@ -242,7 +261,32 @@ internal sealed class LayerStyleService : ILayerStyleService
 
     // Every renderer and style document prefers a layer's saved presentation (the Console drawingInfo
     // override) to its stored style, so a newer style write retires the override; otherwise the
-    // style just written would never show.
+    // style just written would never show. Only remove it when it still matches what the caller saw.
+    private async Task<bool> SavedPresentationChangedAsync(
+        MetadataV2Object expectedResource,
+        int storageLayerId,
+        CancellationToken cancellationToken)
+    {
+        if (_graphStore is null)
+        {
+            return false;
+        }
+
+        var current = await _graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var target = AdminLayerConfigurationTargets.Resolve(current, storageLayerId);
+        return !target.IsAmbiguous
+            && target.Resource is not null
+            && !SavedPresentationMatches(expectedResource, target.Resource);
+    }
+
+    private static bool SavedPresentationMatches(MetadataV2Object expected, MetadataV2Object current)
+    {
+        var hadExpected = RasterMapRenderingPipeline.TryGetSavedDrawingInfo(expected, out var expectedDrawingInfo);
+        var hasCurrent = RasterMapRenderingPipeline.TryGetSavedDrawingInfo(current, out var currentDrawingInfo);
+        return hadExpected == hasCurrent
+            && (!hadExpected || JsonElement.DeepEquals(expectedDrawingInfo, currentDrawingInfo));
+    }
+
     private async Task RetireSavedPresentationAsync(MetadataV2Object resource, int storageLayerId)
     {
         if (_graphStore is null || !RasterMapRenderingPipeline.TryGetSavedDrawingInfo(resource, out _))
@@ -250,9 +294,13 @@ internal sealed class LayerStyleService : ILayerStyleService
             return;
         }
 
-        // The style write has committed; a cancelled request must not leave the override in front of it.
+        // The style write has committed; a cancelled request must not leave the old override in front of it,
+        // while drawing settings saved after the caller read the layer must never be removed.
         var target = await AdminLayerConfigurationTargets.WriteAsync(
-                _graphStore, storageLayerId, WithoutSavedPresentation, CancellationToken.None)
+                _graphStore,
+                storageLayerId,
+                current => SavedPresentationMatches(resource, current) ? WithoutSavedPresentation(current) : current,
+                CancellationToken.None)
             .ConfigureAwait(false);
         if (target.IsAmbiguous || target.Resource is null)
         {

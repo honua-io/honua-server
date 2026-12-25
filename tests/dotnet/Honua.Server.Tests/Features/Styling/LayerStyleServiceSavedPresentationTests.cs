@@ -50,12 +50,105 @@ public sealed class LayerStyleServiceSavedPresentationTests
         store.SaveCount.Should().Be(0);
     }
 
-    private static LayerStyleService Service(IMetadataV2GraphStore store)
+    [UnitTest]
+    public async Task UpdateStyle_DrawingInfoSavedAfterRead_RefusesWithPreconditionFailedAndKeepsIt()
     {
+        var store = new RecordingGraphStore(Snapshot(OtherExtensions()));
+        var staleResource = (await store.GetCurrentAsync()).Graph.Resources.Single();
+        var concurrent = UpdatedPresentationSnapshot(255, 0, 0);
+        await store.SaveAsync(concurrent.Graph, expectedEtag: "etag-1");
+        var savesBefore = store.SaveCount;
+        var catalog = Substitute.For<ILayerStyleCatalog>();
+
+        var result = await Service(store, catalog).UpdateStyleAsync(
+            staleResource, StorageLayerId, mapLibreStyle: null, drawingInfo: NewDrawingInfo());
+
+        result.Status.Should().Be(LayerStyleUpdateStatus.PreconditionFailed);
+        store.SaveCount.Should().Be(savesBefore);
+        (await store.GetCurrentAsync()).Graph.Resources.Single().Extensions.Should().ContainKey(SavedKey);
+        await catalog.DidNotReceiveWithAnyArgs().SetStyleAsync(default, default!, default!, default, default, default);
+    }
+
+    [UnitTest]
+    public async Task UpdateStyle_DrawingInfoReplacedAfterRead_RefusesWithPreconditionFailedAndKeepsNewSettings()
+    {
+        var store = new RecordingGraphStore(Snapshot(SavedPresentationExtensions()));
+        var staleResource = (await store.GetCurrentAsync()).Graph.Resources.Single();
+        var concurrent = UpdatedPresentationSnapshot(10, 20, 200);
+        await store.SaveAsync(concurrent.Graph, expectedEtag: "etag-1");
+        var savesBefore = store.SaveCount;
+        var catalog = Substitute.For<ILayerStyleCatalog>();
+
+        var result = await Service(store, catalog).UpdateStyleAsync(
+            staleResource, StorageLayerId, mapLibreStyle: ValidMapLibreStyle(), drawingInfo: null);
+
+        result.Status.Should().Be(LayerStyleUpdateStatus.PreconditionFailed);
+        store.SaveCount.Should().Be(savesBefore);
+        var stored = (await store.GetCurrentAsync()).Graph.Resources.Single().Extensions[SavedKey];
+        stored.GetProperty("renderer").GetProperty("symbol").GetProperty("color")[2].GetInt32().Should().Be(200);
+        await catalog.DidNotReceiveWithAnyArgs().SetMapLibreStyleAsync(default, default!, default, default, default);
+    }
+
+    [UnitTest]
+    public async Task UpdateStyle_DrawingInfoReplacedDuringCatalogWrite_DoesNotRemoveNewSettings()
+    {
+        var store = new RecordingGraphStore(Snapshot(SavedPresentationExtensions()));
+        var resource = (await store.GetCurrentAsync()).Graph.Resources.Single();
         var catalog = Substitute.For<ILayerStyleCatalog>();
         catalog.SetStyleAsync(default, default!, default!, default, default, default)
-            .ReturnsForAnyArgs(new LayerStyleDefinition { LayerId = StorageLayerId, StyleVersion = 1 });
+            .ReturnsForAnyArgs(async _ =>
+            {
+                await store.SaveAsync(UpdatedPresentationSnapshot(10, 20, 200).Graph, expectedEtag: "etag-1");
+                return new LayerStyleDefinition { LayerId = StorageLayerId, StyleVersion = 2 };
+            });
+
+        var result = await Service(store, catalog).UpdateStyleAsync(
+            resource, StorageLayerId, mapLibreStyle: null, drawingInfo: NewDrawingInfo());
+
+        result.Status.Should().Be(LayerStyleUpdateStatus.Updated);
+        store.SaveCount.Should().Be(1);
+        var stored = (await store.GetCurrentAsync()).Graph.Resources.Single().Extensions[SavedKey];
+        stored.GetProperty("renderer").GetProperty("symbol").GetProperty("color")[2].GetInt32().Should().Be(200);
+    }
+
+    [UnitTest]
+    public async Task UpdateStyle_DrawingInfoWithDifferentFormatting_StillRetiresMatchingOverride()
+    {
+        var store = new RecordingGraphStore(Snapshot(SavedPresentationExtensions()));
+        var resource = (await store.GetCurrentAsync()).Graph.Resources.Single();
+        var reformatted = OtherExtensions();
+        reformatted[SavedKey] = JsonElement.Parse("""{ "renderer": { "symbol": { "size": 10, "color": [240, 170, 0, 255], "type": "esriSMS" }, "type": "simple" } }""");
+        await store.SaveAsync(Snapshot(reformatted).Graph, expectedEtag: "etag-1");
+
+        var result = await Service(store).UpdateStyleAsync(
+            resource, StorageLayerId, mapLibreStyle: null, drawingInfo: NewDrawingInfo());
+
+        result.Status.Should().Be(LayerStyleUpdateStatus.Updated);
+        (await store.GetCurrentAsync()).Graph.Resources.Single().Extensions.Should().NotContainKey(SavedKey);
+    }
+
+    private static LayerStyleService Service(IMetadataV2GraphStore store, ILayerStyleCatalog? catalog = null)
+    {
+        if (catalog is null)
+        {
+            catalog = Substitute.For<ILayerStyleCatalog>();
+            catalog.SetStyleAsync(default, default!, default!, default, default, default)
+                .ReturnsForAnyArgs(new LayerStyleDefinition { LayerId = StorageLayerId, StyleVersion = 1 });
+        }
+
         return new LayerStyleService(catalog, NullLogger<LayerStyleService>.Instance, graphStore: store);
+    }
+
+    private static JsonElement ValidMapLibreStyle()
+        => JsonElement.Parse(
+            $$$"""{"version":8,"sources":{},"layers":[{"id":"p","type":"circle","source":"{{{StyleDefaults.GetSourceId(StorageLayerId)}}}","source-layer":"{{{StyleDefaults.SourceLayerName}}}","paint":{"circle-color":"#123456"}}]}""");
+
+    private static MetadataV2GraphSnapshot UpdatedPresentationSnapshot(int r, int g, int b)
+    {
+        var extensions = OtherExtensions();
+        extensions[SavedKey] = JsonElement.Parse(
+            $$$"""{"renderer":{"type":"simple","symbol":{"type":"esriSMS","color":[{{{r}}},{{{g}}},{{{b}}},255],"size":10}}}""");
+        return Snapshot(extensions);
     }
 
     private static JsonElement NewDrawingInfo()
