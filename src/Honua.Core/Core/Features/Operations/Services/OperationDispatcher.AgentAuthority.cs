@@ -76,7 +76,7 @@ public sealed partial class OperationDispatcher
                 return null;
             }
 
-            var denied = await RecordAgentDenialAsync(
+            var denied = await RecordDenialAsync(
                     envelope with
                     {
                         Status = OperationHandleStatus.Denied,
@@ -97,7 +97,7 @@ public sealed partial class OperationDispatcher
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return await PersistFailureAsync(
-                    envelope,
+                    new(envelope, invocationContext),
                     $"Operation actuation failed ({ex.GetType().Name}).",
                     cancellationToken)
                 .ConfigureAwait(false);
