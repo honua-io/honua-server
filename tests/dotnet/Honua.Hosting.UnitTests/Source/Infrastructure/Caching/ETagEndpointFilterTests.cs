@@ -5,6 +5,8 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
@@ -94,6 +96,40 @@ public sealed class ETagEndpointFilterTests
         await conditionalResult.ExecuteAsync(conditionalContext);
 
         Assert.Equal((int)HttpStatusCode.NotModified, conditionalContext.Response.StatusCode);
+    }
+
+    [UnitTheory]
+    [InlineData("/rest/services/demo/FeatureServer/0/query")]
+    [InlineData("/ogc/services/demo/wms")]
+    [Operation(Operations.Cache)]
+    public async Task ErrorInTheBody_IsSentInFullEveryTime(string path)
+    {
+        var jsonOptions = Options.Create(new JsonOptions());
+        jsonOptions.Value.SerializerOptions.TypeInfoResolver = new DefaultJsonTypeInfoResolver();
+        var filter = new ETagEndpointFilter(NullLogger<ETagEndpointFilter>.Instance, jsonOptions);
+        using var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(jsonOptions)
+            .AddSingleton<IETagService>(new ETagService())
+            .BuildServiceProvider();
+
+        var ifNoneMatch = string.Empty;
+        for (var request = 0; request < 2; request++)
+        {
+            var context = new DefaultHttpContext { RequestServices = services };
+            context.Request.Method = HttpMethods.Get;
+            context.Request.Path = path;
+            context.Request.Headers.IfNoneMatch = ifNoneMatch;
+            var answer = Assert.IsAssignableFrom<IResult>(await filter.InvokeAsync(
+                new DefaultEndpointFilterInvocationContext(context),
+                _ => ValueTask.FromResult<object?>(StandardErrorResponseFormatter.FormatError(
+                    context, new StandardErrorResponse(503, "Unavailable", "Try again")))));
+            await answer.ExecuteAsync(context);
+
+            Assert.Equal((int)HttpStatusCode.OK, context.Response.StatusCode);
+            Assert.Equal(503, ServedOutcome.ErrorCode(context));
+            ifNoneMatch = context.Response.Headers.ETag.ToString();
+        }
     }
 
     private sealed record Payload(string Name);

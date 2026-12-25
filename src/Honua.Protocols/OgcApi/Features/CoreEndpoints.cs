@@ -5,7 +5,9 @@ using System.Collections.Immutable;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Protocols.Ogc.Api.Features.Services;
 using Honua.Protocols.Ogc.Common;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Honua.Infrastructure.SharedCaching;
 
@@ -94,6 +96,7 @@ internal static class CoreEndpoints
             .CacheOutput("OgcOpenApi")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<object>(200, MediaTypes.OpenApi)
+            .Produces<string>(200, MediaTypes.Html)
             .Produces(404);
 
         // OGC clients commonly expect the API definition at /ogc/features/api
@@ -107,6 +110,7 @@ internal static class CoreEndpoints
             .CacheOutput("OgcOpenApi")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<object>(200, MediaTypes.OpenApi)
+            .Produces<string>(200, MediaTypes.Html)
             .Produces(404);
     }
 
@@ -146,14 +150,11 @@ internal static class CoreEndpoints
         var serveApiDocs = configuration.GetValue(
             "ServeApiDocs",
             configuration.GetValue("HONUA_SERVE_API_DOCS", false));
-        if (serveApiDocs)
-        {
-            links.Add(Link.Create(
-                href: $"{baseUrl}/docs",
-                rel: RelationTypes.ServiceDoc,
-                type: MediaTypes.Html,
-                title: "API documentation"));
-        }
+        links.Add(Link.Create(
+            href: serveApiDocs ? $"{baseUrl}/docs" : $"{basePath}/api?f=html",
+            rel: RelationTypes.ServiceDoc,
+            type: MediaTypes.Html,
+            title: "API documentation"));
 
         // Conformance declaration
         links.Add(Link.Create(
@@ -279,12 +280,16 @@ internal static class CoreEndpoints
           "paths": {}
         }
         """;
-        return await OgcCoreMetadataUtilities.GetOpenApiSpecAsync(
+        var asPage = string.Equals(f, "html", StringComparison.OrdinalIgnoreCase);
+        var definition = await OgcCoreMetadataUtilities.GetOpenApiSpecAsync(
             context,
-            f,
+            asPage ? "json" : f,
             environment,
             OgcFeaturesUtilities.AllowedQueryParameters.OpenApi,
             "openapi.json",
             fallbackSpec);
+        return asPage && definition is ContentHttpResult { ResponseContent: { } json }
+            ? Results.Text(ApiDefinitionPage.Build(json), MediaTypes.Html)
+            : definition;
     }
 }

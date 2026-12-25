@@ -35,10 +35,11 @@ public static class OperationScopeMapping
                 OperationClass.Seed => OperatorOperation.Create,
                 OperationClass.Geoprocess => OperatorOperation.ExecuteMutatingProcess,
                 OperationClass.ServicePublish => OperatorOperation.Publish,
+                OperationClass.AdminConfigChange => ResolveOpsAction(gateway.ExecutionPayload),
                 _ => default,
             };
 
-            return gateway.Kind != OperationClass.AdminConfigChange;
+            return gateway.Kind != OperationClass.AdminConfigChange || operation != default;
         }
 
         operation = request.OperationId switch
@@ -69,6 +70,35 @@ public static class OperationScopeMapping
             _ => ResolveUnlistedOperation(request.OperationId),
         };
         return operation != default;
+    }
+
+    // The payload names the action that runs, so it decides the scope; the request's own label for it does not.
+    private static OperatorOperation ResolveOpsAction(string? executionPayload)
+        => ReadAction(executionPayload) is "alerts.redrive_dead_letters" or "alerts.pause_channel"
+            or "db.tune_bounded_admission" or "compose.restart_service"
+                ? OperatorOperation.Publish
+                : default;
+
+    private static string? ReadAction(string? executionPayload)
+    {
+        if (string.IsNullOrWhiteSpace(executionPayload))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(executionPayload);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("action", out var action)
+                && action.ValueKind == JsonValueKind.String
+                    ? action.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     // Layer configuration landed with the display/spatial tools. Dataset inspection is the

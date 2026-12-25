@@ -23,6 +23,17 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 [Protocol(TestProtocols.SensorThings)]
 public sealed class SensorThingsBoundaryMatrixTests
 {
+    [UnitTheory]
+    [InlineData(100, null)]
+    [InlineData(101, "$orderby accepts at most 100 sort terms.")]
+    public void TranslateOrderBy_AroundTheSortTermLimit_RefusesOnlyTheLongerList(int terms, string? error)
+    {
+        var translation = StaFilterTranslator.TranslateOrderBy(
+            StaEntitySchema.For("Things"), string.Join(',', Enumerable.Repeat("name", terms)));
+
+        Assert.Equal(error, translation.Error);
+    }
+
     private sealed class RequestSpec
     {
         public required string Method { get; init; }

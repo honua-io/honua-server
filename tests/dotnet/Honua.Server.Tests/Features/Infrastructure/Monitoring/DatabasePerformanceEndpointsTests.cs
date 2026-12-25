@@ -248,12 +248,13 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
         var minSamples = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<OpsFindingsOptions>>().CurrentValue.ServingLatencyMinSampleCount;
         var expectedErrorRate = windowAfterRequests >= minSamples
             ? (double)windowAfterErrors / windowAfterRequests
-            : 0.0;
+            : (double?)null;
 
         var directHealthMetrics = metricsCollector.GetHealthMetrics();
         directHealthMetrics.TotalQueries.Should().Be(expectedTotalRequests);
         directHealthMetrics.TotalErrors.Should().Be(expectedServerErrors);
-        directHealthMetrics.ErrorRate.Should().BeApproximately(expectedErrorRate, 0.000001);
+        double? directErrorRate = directHealthMetrics.ErrorRate;
+        directErrorRate.Should().Be(expectedErrorRate);
 
         using var adminClient = _fixture.CreateAdminClient();
         var response = await adminClient.GetAsync("/monitoring/health/production");
@@ -263,7 +264,52 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
         var metrics = document.RootElement.GetProperty("metrics");
         metrics.GetProperty("totalQueries").GetInt64().Should().Be(expectedTotalRequests);
         metrics.GetProperty("totalErrors").GetInt64().Should().Be(expectedServerErrors);
-        metrics.GetProperty("errorRate").GetDouble().Should().BeApproximately(expectedErrorRate, 0.000001);
+        var errorRate = metrics.GetProperty("errorRate");
+        (errorRate.ValueKind == JsonValueKind.Null ? (double?)null : errorRate.GetDouble()).Should().Be(expectedErrorRate);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Performance)]
+    [Endpoint("GET /monitoring/health/production")]
+    [Endpoint("GET /monitoring/metrics/database-resilience")]
+    [Endpoint("GET /api/v1/admin/observability/ops-health")]
+    public async Task ErrorRate_IsNullUntilEnoughRequestsWereServedAndThenANumber()
+    {
+        using var adminClient = _fixture.CreateAdminClient();
+        HonuaTelemetry.ConfigureServingLatency(TimeSpan.FromMinutes(5), 4096);
+
+        foreach (var rate in await ReadErrorRatesAsync(adminClient))
+        {
+            rate.ValueKind.Should().Be(JsonValueKind.Null);
+        }
+
+        for (var request = 0; request < new OpsFindingsOptions().ServingLatencyMinSampleCount; request++)
+        {
+            HonuaTelemetry.RecordServingLatencySample("ogc-api", StatusCodes.Status200OK, 12);
+        }
+
+        var measured = await ReadErrorRatesAsync(adminClient);
+        measured.Select(rate => rate.ToString()).Should().Equal("0", "0", "0.00%", "0");
+    }
+
+    private static async Task<JsonElement[]> ReadErrorRatesAsync(HttpClient client)
+    {
+        var production = await ReadJsonAsync(client, "/monitoring/health/production");
+        var resilience = (await ReadJsonAsync(client, "/monitoring/metrics/database-resilience")).GetProperty("resilience");
+        var opsHealth = await ReadJsonAsync(client, "/api/v1/admin/observability/ops-health");
+        return
+        [
+            production.GetProperty("metrics").GetProperty("errorRate"),
+            resilience.GetProperty("errorRate"),
+            resilience.GetProperty("errorRatePercentage"),
+            opsHealth.GetProperty("database").GetProperty("errorRate"),
+        ];
+    }
+
+    private static async Task<JsonElement> ReadJsonAsync(HttpClient client, string path)
+    {
+        using var document = JsonDocument.Parse(await client.GetStringAsync(path));
+        return document.RootElement.Clone();
     }
 
     [IntegrationTest]

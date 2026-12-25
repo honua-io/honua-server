@@ -189,9 +189,15 @@ internal sealed partial class OgcFeaturesQueryHandler
         var optimized = _queryProcessor.OptimizeQuery(unified, resource);
         var validation = _queryProcessor.ValidateQuery(optimized, resource);
         return validation.IsValid
-            ? (_queryProcessor.ToFeatureQuery(optimized, resource), null)
+            ? (WithoutUndatedRows(_queryProcessor.ToFeatureQuery(optimized, resource)), null)
             : (null, StandardErrorHelpers.CreateBadRequest(context, validation.ErrorMessage ?? "Invalid query parameters."));
     }
+
+    // Items must include features without a date; figures describe the selected time only.
+    private static FeatureQuery WithoutUndatedRows(FeatureQuery query)
+        => query.TemporalFilter is { } dated
+            ? query with { TemporalFilter = dated with { IncludeUndated = false } }
+            : query;
 
     private static string? QueryValue(HttpContext context, string name)
         => context.Request.Query.TryGetValue(name, out var value) ? value.ToString() : null;

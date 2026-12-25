@@ -4,8 +4,11 @@
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Rasters.Warp;
 using Honua.Core.Features.Tiles;
+using SpecResampling = Honua.Core.Features.Raster.Rendering.RasterResampling;
+using WarpResampling = Honua.Core.Features.Rasters.Warp.RasterResampling;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
@@ -30,16 +33,18 @@ internal sealed partial class CogTileResolver
             return LogTileNotFound(serve);
         }
 
-        if (serve.Request.RenderSpec is { IsDefault: false })
+        if (FindRenderError(serve) is { } renderError)
         {
-            return new CogStandaloneTileOutcome { SupportFailure = CogSupportMatrix.RenderParametersOnWarpedTile, ObjectETag = serve.Pinned.ETag };
+            return new CogStandaloneTileOutcome { RenderError = renderError, ObjectETag = serve.Pinned.ETag };
         }
 
         // A map is composed from several tiles, so the ground outside the file has to stay transparent.
         var outputFormat = serve.Request is { IsForComposition: true, OutputFormat: CogTileOutputFormat.Jpeg }
             ? CogTileOutputFormat.Png
             : serve.Request.OutputFormat;
-        var support = CogSupportMatrix.EvaluateForWarpedServe(serve.Pinned.Metadata, outputFormat);
+        var support = serve.Request.HasRenderParameters
+            ? CogSupportMatrix.EvaluateForWarpedRender(serve.Pinned.Metadata)
+            : CogSupportMatrix.EvaluateForWarpedServe(serve.Pinned.Metadata, outputFormat);
         if (!support.IsSupported)
         {
             // The extent of a source without usable georeferencing is not a place on the map.
@@ -89,7 +94,7 @@ internal sealed partial class CogTileResolver
         }
 
         return result.Block is { } block
-            && CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, (output.Format, output.Extent)) is { } encoded
+            && EncodeWarpedBlock(serve, block, (output.Format, output.Extent)) is { } encoded
             ? new CogStandaloneTileOutcome
             {
                 Tile = new RasterResult { Data = encoded.Data, ContentType = encoded.ContentType, Width = block.Width, Height = block.Height, Srid = output.Extent.Srid },
@@ -97,6 +102,37 @@ internal sealed partial class CogTileResolver
             }
             : LogTileNotFound(serve) with { ReadFailed = result.ReadFailed || result.Block is not null };
     }
+
+    private static (byte[] Data, string ContentType)? EncodeWarpedBlock(
+        PinnedServeRequest serve,
+        RasterBlock block,
+        (CogTileOutputFormat Format, RasterExtent Extent) output)
+        => serve.Request.RenderSpec is { IsDefault: false } spec
+            ? CogRenderedTileEncoder.Encode(CogRenderedTileEncoder.AtStoredPrecision(block), serve.Pinned.Metadata, (spec, output.Format))
+            : CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, output);
+
+    private static RasterRenderError? FindRenderError(PinnedServeRequest serve)
+    {
+        if (serve.Request.RenderSpec is not { IsDefault: false } spec)
+        {
+            return null;
+        }
+
+        var metadata = serve.Pinned.Metadata;
+        return serve.Request.OutputFormat is CogTileOutputFormat.Png or CogTileOutputFormat.Jpeg or CogTileOutputFormat.WebP
+            ? RasterRenderRules.Validate(spec, new RasterSourceBands(metadata.BandCount, CogSampleReader.SampleType(metadata)))
+                ?? CogRenderedTileEncoder.FindColourModelError(spec, metadata)
+            : new RasterRenderError(
+                RasterRenderErrorCodes.UnsupportedParameter,
+                "Render parameters draw an image; request png, jpg or webp, or drop them to receive the sample values.");
+    }
+
+    // A stored tile is drawn as it is, so blending between pixels and the file's mask need the warped reader.
+    private bool NeedsWarpedRender(PinnedServeRequest serve, CogTileSource source)
+        => _warpedReader is not null
+            && serve.Request.RenderSpec is { IsDefault: false } spec
+            && (source.Overview.Mask is not null
+                || (source.Quadrant is not null && spec.Resampling == SpecResampling.Bilinear));
 
     private static CogStandaloneTileOutcome DescribeWarpedRefusal(PinnedServeRequest serve, CogSupportEvaluation support)
     {
@@ -154,10 +190,16 @@ internal sealed partial class CogTileResolver
                 TileCol = serve.Request.Tile.X,
             },
             TileSize = tileSize,
-            Resampling = Honua.Core.Features.Rasters.Warp.RasterResampling.Bilinear,
+            BandIndexes = serve.Request.RenderSpec is { } spec ? CogRenderedTileEncoder.SelectBands(spec).BandNumbers : null,
+            NoDataOverride = serve.Request.RenderSpec?.NoData,
+            RequireEveryBand = serve.Request.RenderSpec?.Expression is not null,
+            Resampling = ResolveResampling(serve.Request.RenderSpec),
         },
         AdmitAsync = (estimate, token) => AdmitEstimateAsync(serve.Request, estimate, token),
     };
+
+    private static WarpResampling ResolveResampling(RasterRenderSpec? spec)
+        => spec is { IsDefault: false, Resampling: SpecResampling.Nearest } ? WarpResampling.Nearest : WarpResampling.Bilinear;
 
     private CogStandaloneTileOutcome LogTileNotFound(PinnedServeRequest serve)
     {

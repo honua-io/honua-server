@@ -23,6 +23,7 @@ internal static class FederationLocalRefinement
         {
             if (!TryGetTimestamp(feature, startProp, out var rowStart))
             {
+                builder.AddRange(MatchUndated(feature, filter));
                 continue;
             }
 
@@ -48,6 +49,13 @@ internal static class FederationLocalRefinement
 
         return builder.ToImmutable();
     }
+
+    private static ImmutableArray<Feature> MatchUndated(Feature feature, in TemporalFilter filter)
+        => filter.IncludeUndated && !EndsBefore(feature, filter) ? [feature] : [];
+
+    private static bool EndsBefore(Feature feature, in TemporalFilter filter)
+        => !string.IsNullOrEmpty(filter.EndPropertyName) && filter.Start is { } start
+            && TryGetTimestamp(feature, filter.EndPropertyName, out var rowEnd) && rowEnd < start;
 
     public static ImmutableArray<Feature> ApplyOrderBy(ImmutableArray<Feature> features, ImmutableArray<OrderByClause> orderBy)
     {

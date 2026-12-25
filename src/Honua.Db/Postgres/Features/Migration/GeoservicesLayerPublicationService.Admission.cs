@@ -4,6 +4,7 @@
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Db.Postgres.Features.FileImport;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Migration;
@@ -15,6 +16,9 @@ internal sealed partial class GeoservicesLayerPublicationService
     {
         public bool SupportsAttachments { get; init; }
     }
+
+    // New rows that have not replaced the target table yet.
+    internal sealed record StagedLayer(IntendedLayer Layer, PublishedImportLayers.Table Target, string StagingTable);
 
     public void RequirePublisher(GeoservicesImportRequest request)
     {
@@ -38,19 +42,84 @@ internal sealed partial class GeoservicesLayerPublicationService
         => RefuseUnpublishableAsync(layer, publishRequest =>
             _layerPublishingService!.RequireImportCanBePublishedAsync(connectionString, publishRequest, cancellationToken));
 
-    public Task RequireReplacedRowsCanBePublishedAsync(NpgsqlTransaction transaction, IntendedLayer layer, CancellationToken cancellationToken)
-        => RefuseUnpublishableAsync(layer, publishRequest =>
-            _layerPublishingService!.RequireImportedTableCanBePublishedAsync(
-                new ImportCommitScope
-                {
-                    Transaction = transaction,
-                    Schema = layer.Schema,
-                    PhysicalTable = layer.Request.TableName,
-                    FeatureCount = 0,
-                    ReplacesExistingTable = true
-                },
-                publishRequest,
-                cancellationToken));
+    public async Task RequireReplacedRowsCanBeServedAsync(NpgsqlTransaction transaction, StagedLayer staged, CancellationToken cancellationToken)
+    {
+        var scope = new ImportCommitScope
+        {
+            Transaction = transaction,
+            Schema = staged.Target.Schema,
+            PhysicalTable = staged.Target.Name,
+            StagingTable = staged.StagingTable,
+            FeatureCount = 0,
+            ReplacesExistingTable = true
+        };
+        var (request, _, source) = staged.Layer;
+        var replacement = new ImportReplacementContract.Replacement(
+            staged.Target, staged.StagingTable, GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, source));
+        IReadOnlyList<string> problems;
+        if (request.AutoPublish)
+        {
+            await RefuseUnpublishableAsync(staged.Layer, publishRequest =>
+                _layerPublishingService!.RequireImportedTableCanBePublishedAsync(scope, publishRequest, cancellationToken)).ConfigureAwait(false);
+            problems = await ImportReplacementContract.DescribeProblemsOfRepublishedLayersAsync(transaction, replacement, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            problems = await DescribeBrokenLayersAsync(scope, replacement, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new GeoservicesImportAbortedException(
+                $"The layers published from table '{request.TableName}' cannot serve the new rows, so the existing table was kept: "
+                + string.Join("; ", problems))
+            {
+                ErrorCode = ImportValidationErrorCodes.PublicationRefused
+            };
+        }
+    }
+
+    private async Task<IReadOnlyList<string>> DescribeBrokenLayersAsync(
+        ImportCommitScope scope, ImportReplacementContract.Replacement replacement, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (_layerPublishingService is not null)
+            {
+                await _layerPublishingService.RequirePublishedLayersAccessibleAsync(scope, cancellationToken).ConfigureAwait(false);
+            }
+
+            return await ImportReplacementContract.DescribeProblemsAsync(
+                (NpgsqlTransaction)scope.Transaction, replacement, cancellationToken).ConfigureAwait(false);
+        }
+        catch (LayerPublishingException ex)
+        {
+            return [ex.Message];
+        }
+    }
+
+    // An import that does not publish still replaced the rows that layers published earlier read. Those rows are
+    // committed, so cancelling the import does not stop the refresh.
+    public async Task RefreshLayersOfReplacedTableAsync(ReplacedTable replaced)
+    {
+        if (_layerPublishingService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await RefreshReplacedTableAsync(replaced, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.LayersNotRefreshed(_logger, replaced.Table, ex);
+            throw new GeoservicesImportAbortedException(ImportFailureCodes.PublishedLayerNotRefreshedMessage)
+            {
+                ErrorCode = ImportFailureCodes.PublishedLayerNotRefreshed
+            };
+        }
+    }
 
     private static async Task RefuseUnpublishableAsync(IntendedLayer layer, Func<LayerPublishRequest, Task> admit)
     {

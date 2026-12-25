@@ -10,6 +10,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Db.Postgres.Features.Admin;
 using Honua.Infrastructure.Caching;
@@ -24,6 +25,8 @@ internal static partial class LayerPublishJobWork
 {
     internal const string SafeFailureMessage = "Layer publish failed.";
     internal static readonly TimeSpan ProgressRetention = TimeSpan.FromDays(1);
+
+    private static string UnexpectedFailure(Exception exception) => FailureText.Unexpected("Layer publish failed", exception);
 
     internal static async Task RunInProcessAsync(
         IServiceScopeFactory scopeFactory,
@@ -48,7 +51,7 @@ internal static partial class LayerPublishJobWork
         {
             Log.InProcessFaulted(logger, jobId, exception);
             await TryWriteTerminalAsync(
-                logger, progressStore, jobId, OperationStatus.Failed, null, SafeFailureMessage)
+                logger, progressStore, jobId, OperationStatus.Failed, null, UnexpectedFailure(exception))
                 .ConfigureAwait(false);
         }
     }
@@ -123,8 +126,8 @@ internal static partial class LayerPublishJobWork
         {
             Log.PublishFaulted(logger, jobId, exception);
             await WriteTerminalAsync(
-                progressStore, jobId, OperationStatus.Failed, null, SafeFailureMessage).ConfigureAwait(false);
-            return NonRetryable(SafeFailureMessage);
+                progressStore, jobId, OperationStatus.Failed, null, UnexpectedFailure(exception)).ConfigureAwait(false);
+            return NonRetryable(UnexpectedFailure(exception));
         }
 
         await WritePhaseAsync(progressStore, jobId, OperationStatus.Processing, "Materializing", null)
@@ -175,9 +178,9 @@ internal static partial class LayerPublishJobWork
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             Log.PublishFaulted(logger, jobId, exception);
-            await WriteTerminalAsync(progressStore, jobId, OperationStatus.Failed, null, SafeFailureMessage)
+            await WriteTerminalAsync(progressStore, jobId, OperationStatus.Failed, null, UnexpectedFailure(exception))
                 .ConfigureAwait(false);
-            return NonRetryable(SafeFailureMessage);
+            return NonRetryable(UnexpectedFailure(exception));
         }
 
         var receipt = BuildReceiptData(summary, observedProgress.LastSnapshot);

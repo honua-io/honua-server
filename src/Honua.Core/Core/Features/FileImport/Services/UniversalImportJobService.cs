@@ -9,6 +9,7 @@ using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
+using Honua.Core.Features.Import.Reports;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Monitoring;
@@ -272,15 +273,15 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             using var scope = _scopeFactory.CreateScope();
             if (request.UsesObjectStore)
             {
-                var materialized = await ImportObjectStoreMaterializer.MaterializeAsync(
-                    new ImportObjectStoreMaterializer.Source
-                    {
-                        Request = request,
-                        Reader = scope.ServiceProvider.GetRequiredService<IImportObjectStoreReader>(),
-                        Connections = scope.ServiceProvider.GetRequiredService<IObjectStorageConnectionResolver>(),
-                        CloudStorage = scope.ServiceProvider.GetService<ICloudFileStorage>(),
-                    },
-                    cancellationToken).ConfigureAwait(false);
+                var source = new ImportObjectStoreMaterializer.Source
+                {
+                    Request = request,
+                    Reader = scope.ServiceProvider.GetRequiredService<IImportObjectStoreReader>(),
+                    Connections = scope.ServiceProvider.GetRequiredService<IObjectStorageConnectionResolver>(),
+                    CloudStorage = scope.ServiceProvider.GetService<ICloudFileStorage>(),
+                };
+                var materialized = await new ImportSourceRead(scope.ServiceProvider, request with { ReportId = jobId })
+                    .RunAsync(() => ImportObjectStoreMaterializer.MaterializeAsync(source, cancellationToken)).ConfigureAwait(false);
                 request = materialized.Request;
                 if (materialized.DisposeStream)
                 {

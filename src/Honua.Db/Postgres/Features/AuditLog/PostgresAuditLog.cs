@@ -73,7 +73,7 @@ internal sealed class PostgresAuditLog : IAuditLog
         {
             // Intentionally broad: audit-write failures must NOT block the audited action; we log
             // and continue. (The IAuditLog contract documents this best-effort policy.)
-            AuditLogPostgresLog.RecordFailed(_logger, auditEvent.Action, ex);
+            AuditLogPostgresLog.EventDropped(_logger, auditEvent, ex);
             return null;
         }
     }
@@ -108,8 +108,8 @@ internal sealed class PostgresAuditLog : IAuditLog
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Connection or transport failure: retrying event by event would wait out the
-            // connect timeout once per event and log each, so the batch is reported once.
-            AuditLogPostgresLog.BatchDropped(_logger, auditEvents.Count, ex);
+            // connect timeout once per event, so the cause is reported once and each event without it.
+            AuditLogPostgresLog.BatchDropped(_logger, auditEvents, ex);
             return;
         }
 
@@ -361,25 +361,4 @@ internal sealed class PostgresAuditLog : IAuditLog
 
         return false;
     }
-}
-
-internal static partial class AuditLogPostgresLog
-{
-    [LoggerMessage(
-        EventId = 7301,
-        Level = LogLevel.Error,
-        Message = "Failed to persist audit event for action '{Action}'. Event has been dropped.")]
-    public static partial void RecordFailed(ILogger logger, string action, Exception exception);
-
-    [LoggerMessage(
-        EventId = 7304,
-        Level = LogLevel.Warning,
-        Message = "Failed to persist a batch of {Count} audit events together; retrying each event on its own.")]
-    public static partial void BatchRecordFailed(ILogger logger, int count, Exception exception);
-
-    [LoggerMessage(
-        EventId = 7305,
-        Level = LogLevel.Error,
-        Message = "Failed to reach the audit store for a batch of {Count} audit events. The batch has been dropped.")]
-    public static partial void BatchDropped(ILogger logger, int count, Exception exception);
 }

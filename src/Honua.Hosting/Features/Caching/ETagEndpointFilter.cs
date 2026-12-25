@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Text.Json;
+using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
 
@@ -46,7 +47,10 @@ internal sealed partial class ETagEndpointFilter : IEndpointFilter
         // Handle IResult responses
         if (result is IResult iResult)
         {
-            return await HandleIResultWithETag(httpContext, iResult, etagService);
+            // A client that holds an ETag for an error would get 304 while the error lasts, and the error would not be counted.
+            return iResult is ErrorEnvelopeResult
+                ? iResult
+                : await HandleIResultWithETag(httpContext, iResult, etagService);
         }
 
         // Handle direct object responses

@@ -25,7 +25,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
 [Collection("HonuaTelemetry")]
 [Trait("Tier", "Fast")]
-public sealed class ServingObservabilityContractTests
+public sealed partial class ServingObservabilityContractTests
 {
     [Fact]
     public async Task GeoServicesError_ExportsInBandTrueForDashboardQueries()

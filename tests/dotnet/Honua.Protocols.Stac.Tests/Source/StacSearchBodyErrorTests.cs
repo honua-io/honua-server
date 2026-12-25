@@ -30,6 +30,8 @@ public sealed class StacSearchBodyErrorTests : IAsyncLifetime
     [InlineData("""{"datetime":5}""", "Search member 'datetime' must be a string.")]
     [InlineData("""{"collections":["141"],"limit":5,"sortby":"x"}""", "Search member 'sortby' must be an array of objects with field and direction.")]
     [InlineData("""{"filter-lang":7}""", "Search member 'filter-lang' must be a string.")]
+    [InlineData("""{"collections":["141"],"query":{"cloud_cover":{"lt":10}}}""", "Unknown search member 'query'.")]
+    [InlineData("""{"colections":["141"]}""", "Unknown search member 'colections'.")]
     [InlineData("not json", "The search request body is not valid JSON.")]
     public async Task SearchPost_WithMistypedBody_ReturnsProblemNamingTheMember(string body, string expectedDetail)
     {

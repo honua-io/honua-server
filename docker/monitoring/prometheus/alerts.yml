@@ -82,3 +82,61 @@ groups:
           summary: "Elevated raster execution admission rejections"
           description: "Raster execution admission rejections for {{ $labels.placement }}/{{ $labels.admission }} exceeded 0.1/s for 10 minutes."
           runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#quick-triage"
+
+      - alert: HonuaRasterQueueStale
+        # A local job that no worker serves is failed after about 17 minutes, which empties the queue
+        # again, so the local threshold has to pass well before that.
+        expr: >-
+          max(raster_execution_queue_age{placement="local"}) by (placement) > 300
+          or
+          max(raster_execution_queue_age{placement="batch"}) by (placement) > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Raster jobs are waiting too long for a worker"
+          description: "The oldest waiting {{ $labels.placement }} raster job has been ready for {{ $value | humanizeDuration }}."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts"
+
+      - alert: HonuaRasterArtifactBytesAbnormal
+        # Compares output size per execution, so a busier day alone does not fire it. Without
+        # earlier executions there is no baseline and no alert.
+        expr: |
+          (
+            sum(increase(raster_artifact_size_bytes_sum[1h])) by (placement)
+              / sum(increase(raster_artifact_size_bytes_count[1h])) by (placement)
+          ) > 1073741824
+          and
+          (
+            sum(increase(raster_artifact_size_bytes_sum[1h])) by (placement)
+              / sum(increase(raster_artifact_size_bytes_count[1h])) by (placement)
+          ) > 10 * (
+            sum(increase(raster_artifact_size_bytes_sum[6d] offset 1h)) by (placement)
+              / sum(increase(raster_artifact_size_bytes_count[6d] offset 1h)) by (placement)
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Raster outputs are far larger than usual"
+          description: "{{ $labels.placement }} raster executions of the last hour published {{ $value | humanize1024 }}B each on average, more than ten times the average of the previous days."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts"
+
+      - alert: HonuaRasterScratchLow
+        expr: min(raster_worker_scratch_available_ratio) by (instance) < 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A raster worker is running out of scratch space"
+          description: "Raster worker {{ $labels.instance }} has {{ $value | humanizePercentage }} of its scratch volume left."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts"
+
+      - alert: HonuaRasterScratchExhausted
+        expr: sum(increase(raster_execution_failures_total{failure_class="scratch-capacity"}[15m])) by (placement) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Raster jobs failed because scratch space ran out"
+          description: "{{ $labels.placement }} raster executions failed on a full scratch volume in the last 15 minutes."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts"

@@ -11,6 +11,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Protocols.GeoServices;
@@ -733,6 +734,12 @@ internal static partial class FeatureServerEndpoints
             if (string.IsNullOrWhiteSpace(orderByFieldsStr))
             {
                 error = "topFilter.orderByFields is required and must be a non-empty comma-separated string.";
+                return false;
+            }
+
+            if (RequestedSort.ExceedsMaxTerms(orderByFieldsStr))
+            {
+                error = RequestedSort.TooManyTermsMessage("topFilter.orderByFields");
                 return false;
             }
 

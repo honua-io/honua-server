@@ -35,6 +35,9 @@ public sealed class UnavailableOperationProposalStore : IOperationProposalStore
     public Task<IReadOnlyList<OperationProposal>> ListActiveAsync(OperationClass? kind = null, CancellationToken cancellationToken = default)
         => Task.FromException<IReadOnlyList<OperationProposal>>(Unavailable());
 
+    public Task<IReadOnlyList<OperationProposal>> ListEndedAsync(EndedProposalQuery query, CancellationToken cancellationToken = default)
+        => Task.FromException<IReadOnlyList<OperationProposal>>(Unavailable());
+
     public Task<bool> TryAcquireLeaseAsync(string operationId, string ownerId, TimeSpan leaseDuration, CancellationToken cancellationToken = default)
         => Task.FromException<bool>(Unavailable());
 

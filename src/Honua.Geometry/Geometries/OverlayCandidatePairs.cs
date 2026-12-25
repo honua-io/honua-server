@@ -44,6 +44,16 @@ public static class OverlayCandidatePairs
         return CountWith(new CrossingCounter(limit), BuildChains(LinesOf(inputs)));
     }
 
+    // Returns the vertices an overlay adds to its inputs: one on each segment that another segment meets
+    // away from its ends. Past the limit it returns a number past the limit. The caller bounds the work
+    // with Count first.
+    public static long CountAddedVertices(IReadOnlyList<Geometry> inputs, long limit)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+
+        return CountWith(new AddedVertexCounter(limit), BuildChains(LinesOf(inputs)));
+    }
+
     // The same count over lines given as coordinates, such as the curves a buffer is about to node.
     public static long CountLines(IEnumerable<Coordinate[]> lines, long limit)
     {
@@ -138,6 +148,17 @@ public static class OverlayCandidatePairs
         public override void Overlap(LineSegment seg1, LineSegment seg2) => Total++;
 
         protected override void CountChainPair() => Total++;
+    }
+
+    private sealed class AddedVertexCounter(long limit) : Counter(limit)
+    {
+        private readonly RobustLineIntersector _intersector = new();
+
+        public override void Overlap(LineSegment seg1, LineSegment seg2)
+        {
+            _intersector.ComputeIntersection(seg1.P0, seg1.P1, seg2.P0, seg2.P1);
+            Total += (_intersector.IsInteriorIntersection(0) ? 1 : 0) + (_intersector.IsInteriorIntersection(1) ? 1 : 0);
+        }
     }
 
     private sealed class CrossingCounter(long limit) : Counter(limit)

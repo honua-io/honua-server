@@ -77,7 +77,7 @@ internal static class ProductionMonitoringEndpoints
         group.MapGet("/metrics/database-resilience", GetDatabaseResilienceMetrics)
             .WithName("GetDatabaseResilienceMetrics")
             .WithSummary("Gets database resilience metrics")
-            .WithDescription("Returns database circuit breaker and connection metrics");
+            .WithDescription("Returns database circuit breaker and connection metrics. The error rate is null until enough requests were served to measure it; 0 means that none failed.");
     }
 
     private static IResult GetProductionHealth(
@@ -323,7 +323,7 @@ internal static class ProductionMonitoringEndpoints
                     ConnectionFailures = totalFailures,
                     QueryFailures = healthMetrics.TotalErrors,
                     ErrorRate = healthMetrics.ErrorRate,
-                    ErrorRatePercentage = FormatPercentage(healthMetrics.ErrorRate)
+                    ErrorRatePercentage = healthMetrics.ErrorRate is { } errorRate ? FormatPercentage(errorRate) : null
                 },
                 Alerts = GetDatabaseAlerts(hasPoolUtilization, poolUtilization, healthMetrics.ErrorRate),
                 Timestamp = DateTimeOffset.UtcNow
@@ -343,7 +343,7 @@ internal static class ProductionMonitoringEndpoints
         }
     }
 
-    private static List<string> GetDatabaseAlerts(bool hasPoolUtilization, double poolUtilization, double errorRate)
+    private static List<string> GetDatabaseAlerts(bool hasPoolUtilization, double poolUtilization, double? errorRate)
     {
         var alerts = new List<string>();
 
@@ -761,8 +761,10 @@ internal sealed class DatabaseResilienceStatus
     public required long QueryFailures { get; set; }
 
     [JsonPropertyName("errorRate")]
-    public required double ErrorRate { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? ErrorRate { get; set; }
 
     [JsonPropertyName("errorRatePercentage")]
-    public required string ErrorRatePercentage { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required string? ErrorRatePercentage { get; set; }
 }

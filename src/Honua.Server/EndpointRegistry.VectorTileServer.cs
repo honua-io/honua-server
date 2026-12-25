@@ -17,6 +17,5 @@ public static partial class EndpointRegistry
         new("GET", "/rest/services/{serviceId}/VectorTileServer/resources/sprites/{spriteResource}"),
         new("GET", "/rest/services/{serviceId}/VectorTileServer/resources/fonts/{fontstack}/{range}.pbf"),
         new("GET", "/rest/services/{serviceId}/VectorTileServer/tilemap/{z}/{y}/{x}/{dimension}/{dimension2}"),
-        new("GET", "/rest/services/{serviceId}/VectorTileServer/tilemap"),
     ];
 }

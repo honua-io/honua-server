@@ -63,6 +63,30 @@ public sealed class McpOperatorReadServiceTests
     }
 
     [UnitTest]
+    public async Task ListImportsAsync_FailedImport_GivesItsErrorCodeAndCorrelationId()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>()).Returns(new ExecutionJobPage
+        {
+            Items = [ImportJob(new ImportJobFixture { Id = "job-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed }) with
+            {
+                ErrorCode = "object_forbidden",
+                Audit = new OperationAuditInfo { TenantId = "tenant-a", CorrelationId = "corr-a" },
+            }],
+        });
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddSingleton(jobStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
+
+        var result = await service.ListImportsAsync(AdminPrincipal, new McpListImportsArgument(), CancellationToken.None);
+
+        result.GetProperty("imports")[0].GetProperty("errorCode").GetString().Should().Be("object_forbidden");
+        result.GetProperty("imports")[0].GetProperty("correlationId").GetString().Should().Be("corr-a");
+    }
+
+    [UnitTest]
     public async Task GetImportReportAsync_PagesRejectedRowsAndHidesForeignTenant()
     {
         var reportStore = BuildSampleReportStore();
@@ -160,6 +184,58 @@ public sealed class McpOperatorReadServiceTests
 
         result.GetProperty("proposalCount").GetInt32().Should().Be(1);
         result.GetProperty("proposals")[0].GetProperty("proposalId").GetString().Should().Be("p-a");
+    }
+
+    [UnitTest]
+    public async Task ListProposalsAsync_EndedStatus_ListsEndedProposalsOfTheTenantWithTheirReason()
+    {
+        var proposalStore = Substitute.For<IOperationProposalStore>();
+        proposalStore.ListActiveAsync(Arg.Any<OperationClass?>(), Arg.Any<CancellationToken>()).Returns([]);
+        proposalStore.ListEndedAsync(
+                Arg.Is<EndedProposalQuery>(query => query.Status == OperationProposalStatus.Failed), Arg.Any<CancellationToken>())
+            .Returns(
+            [
+                Proposal("p-failed", "tenant-a", OperationProposalStatus.Failed) with { ResolutionReason = "The layer is in use." },
+                Proposal("p-foreign", "tenant-b", OperationProposalStatus.Failed),
+            ]);
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddSingleton(proposalStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
+
+        var result = await service.ListProposalsAsync(
+            AdminPrincipal, new McpListProposalsArgument { Status = "Failed" }, CancellationToken.None);
+
+        result.GetProperty("proposalCount").GetInt32().Should().Be(1);
+        result.GetProperty("truncated").GetBoolean().Should().BeFalse();
+        result.GetProperty("proposals")[0].GetProperty("proposalId").GetString().Should().Be("p-failed");
+        result.GetProperty("proposals")[0].GetProperty("resolutionReason").GetString().Should().Be("The layer is in use.");
+    }
+
+    [UnitTheory]
+    [InlineData(200)]
+    [InlineData(201)]
+    public async Task ListProposalsAsync_EndedStatus_SaysWhetherOlderProposalsWereLeftOut(int stored)
+    {
+        var proposalStore = Substitute.For<IOperationProposalStore>();
+        EndedProposalQuery? asked = null;
+        proposalStore.ListEndedAsync(Arg.Do<EndedProposalQuery>(query => asked = query), Arg.Any<CancellationToken>())
+            .Returns(call => Enumerable.Range(0, Math.Min(stored, call.Arg<EndedProposalQuery>().Limit))
+                .Select(index => Proposal($"p-{index}", "tenant-a", OperationProposalStatus.Failed)).ToArray());
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddSingleton(proposalStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
+
+        var result = await service.ListProposalsAsync(
+            AdminPrincipal, new McpListProposalsArgument { Status = "Failed", RequestedBy = " agent " }, CancellationToken.None);
+
+        result.GetProperty("proposalCount").GetInt32().Should().Be(200);
+        result.GetProperty("truncated").GetBoolean().Should().Be(stored > 200);
+        asked!.RequestedBy.Should().Be("agent");
+        asked.Owner.Should().Be(new ProposalOwnerScope("tenant-a"));
     }
 
     [UnitTest]

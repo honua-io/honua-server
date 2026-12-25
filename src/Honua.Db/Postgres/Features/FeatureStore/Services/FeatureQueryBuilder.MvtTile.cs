@@ -11,6 +11,12 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed partial class FeatureQueryBuilder
 {
+    // The tile carries the row's objectid as its own column, and a feature holds each key once. Removing a key
+    // copies the attributes even when the key is absent, so rows without it are passed on as they are.
+    private const string TileAttributes =
+        $"CASE WHEN {DatabaseSchema.AttributesColumn} ? '{DatabaseSchema.ObjectIdColumn}' " +
+        $"THEN {DatabaseSchema.AttributesColumn} - '{DatabaseSchema.ObjectIdColumn}'::text ELSE {DatabaseSchema.AttributesColumn} END";
+
     private readonly record struct MvtTileSqlSpec
     {
         internal required string TileEnvelope { get; init; }

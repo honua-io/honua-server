@@ -1525,11 +1525,89 @@
       "source": "src/Honua.Core/Core/Features/Infrastructure/Monitoring/FeatureGeometryOmissionMetrics.cs"
     },
     {
+      "instrument": "raster.artifact.cache.operations",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_artifact_cache_operations_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.artifact.io.bytes",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_artifact_io_bytes_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.artifact.io.duration",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_artifact_io_duration_bucket",
+        "raster_artifact_io_duration_count",
+        "raster_artifact_io_duration_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.artifact.io.requests",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_artifact_io_requests_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.artifact.size.bytes",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_artifact_size_bytes_bucket",
+        "raster_artifact_size_bytes_count",
+        "raster_artifact_size_bytes_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.execution.actual.bytes",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_execution_actual_bytes_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.execution.actual.cells",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_execution_actual_cells_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
       "instrument": "raster.execution.admission.rejections",
       "kind": "Counter",
-      "unit": "{rejection}",
+      "unit": null,
       "series": ["raster_execution_admission_rejections_total"],
-      "source": "src/Honua.Worker.Gdal/Execution/GdalRasterExecutionTelemetry.cs"
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.execution.estimated.bytes",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_execution_estimated_bytes_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.execution.estimated.cells",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_execution_estimated_cells_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.execution.failures",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_execution_failures_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
     },
     {
       "instrument": "raster.execution.phase.duration",
@@ -1540,7 +1618,43 @@
         "raster_execution_phase_duration_count",
         "raster_execution_phase_duration_sum"
       ],
-      "source": "src/Honua.Worker.Gdal/Execution/GdalRasterExecutionTelemetry.cs"
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.execution.queue.age",
+      "kind": "ObservableGauge",
+      "unit": null,
+      "series": ["raster_execution_queue_age"],
+      "source": "src/Honua.Jobs/Features/ControlPlane/RasterQueueAge.cs"
+    },
+    {
+      "instrument": "raster.worker.peak.rss",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_worker_peak_rss_bucket",
+        "raster_worker_peak_rss_count",
+        "raster_worker_peak_rss_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.worker.peak.scratch",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_worker_peak_scratch_bucket",
+        "raster_worker_peak_scratch_count",
+        "raster_worker_peak_scratch_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.worker.scratch.available.ratio",
+      "kind": "ObservableGauge",
+      "unit": null,
+      "series": ["raster_worker_scratch_available_ratio"],
+      "source": "src/Honua.Worker.Gdal/Execution/RasterWorkerMetricsService.cs"
     }
   ]
 }

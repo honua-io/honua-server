@@ -42,7 +42,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         (string ConnectionString, NpgsqlConnection Connection) catalog, LayerPublishRequest request, CancellationToken cancellationToken)
     {
         var (schema, table) = RequireSourceTable(request);
-        var layerId = await FindExistingLayerAsync(catalog.Connection, null, new SourceTableKey(null, schema, table), cancellationToken)
+        var layerId = await FindExistingLayerAsync(catalog.Connection, null, PublishedSourceKey(request, new(null, schema, table)), cancellationToken)
             .ConfigureAwait(false);
         return layerId is not null
             && (await ListPublishedLayersAsync(catalog.ConnectionString, NormalizeServiceName(request.ServiceName), cancellationToken)
@@ -54,14 +54,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(request);
-        var rows = new ImportedRows((NpgsqlTransaction)scope.Transaction, scope.Schema, scope.PhysicalTable)
+        var rows = new ImportedRows((NpgsqlTransaction)scope.Transaction, scope.Schema, scope.RowsTable)
         {
-            GeometryColumn = request.GeometryColumn
+            GeometryColumn = request.GeometryColumn,
+            PublishedTable = scope.PhysicalTable
         };
-        await RequireServableByLayersOfAsync(
-            rows, new(_schemaConfiguration.MetadataSchema, rows.Schema, rows.Table), cancellationToken).ConfigureAwait(false);
+        await RequirePublishedLayersAccessibleAsync(scope, cancellationToken).ConfigureAwait(false);
+        await RequireServableByLayersOfAsync(rows, PublishedTableOf(scope), cancellationToken).ConfigureAwait(false);
         if (await FindExistingLayerAsync(
-                rows.Connection, rows.Transaction, new SourceTableKey(null, rows.Schema, rows.Table), cancellationToken)
+                rows.Connection, rows.Transaction, PublishedSourceKey(request, new(null, scope.Schema, scope.PhysicalTable)), cancellationToken)
             .ConfigureAwait(false) is null)
         {
             await RequireNewLayerCanBePublishedAsync(rows, request, cancellationToken).ConfigureAwait(false);
@@ -74,18 +75,52 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
+    public async Task RequirePublishedLayersAccessibleAsync(ImportCommitScope scope, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var layers = await PublishedImportLayers.ReadAsync((NpgsqlTransaction)scope.Transaction, PublishedTableOf(scope), cancellationToken)
+            .ConfigureAwait(false);
+        if (layers.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await ValidateTenantAccessAsync(
+                    null, layers.Select(static layer => layer.Id).ToHashSet(), new LayerStorageScope(null), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.NotFound)
+        {
+            throw InvalidPublication("A layer that this request cannot refresh is published from this table.");
+        }
+    }
+
+    private PublishedImportLayers.Table PublishedTableOf(ImportCommitScope scope)
+        => new(_schemaConfiguration.MetadataSchema, scope.Schema, scope.PhysicalTable);
+
     // The rows can still be in a staging table that is about to replace the table the layers read.
     internal static async Task RequireServableByLayersOfAsync(
         ImportedRows rows, PublishedImportLayers.Table publishedTable, CancellationToken cancellationToken)
     {
-        var srids = await ReadPublishedSridsAsync(rows.Transaction, publishedTable, cancellationToken).ConfigureAwait(false);
-        await RequireServableAsGeographyAsync(rows, srids, cancellationToken).ConfigureAwait(false);
+        var layers = await PublishedImportLayers.ReadAsync(rows.Transaction, publishedTable, cancellationToken).ConfigureAwait(false);
+        var servedRows = rows with { PublishedTable = publishedTable.Name };
+        foreach (var layer in layers.DistinctBy(static layer => (layer.KeyColumn, layer.SourceTable)))
+        {
+            await RequireIdentifyingKeyAsync(servedRows, layer, cancellationToken).ConfigureAwait(false);
+        }
+
+        await RequireServableAsGeographyAsync(rows, [.. layers.Select(static layer => layer.ServedSrid).Distinct()], cancellationToken)
+            .ConfigureAwait(false);
     }
 
-    // The import holds its table exclusively, so every read of its rows stays on the import's own connection.
+    // Only the import's own transaction sees its rows, so every read of them stays on its connection.
     internal sealed record ImportedRows(NpgsqlTransaction Transaction, string Schema, string Table)
     {
         public string? GeometryColumn { get; init; }
+
+        public string? PublishedTable { get; init; }
 
         public NpgsqlConnection Connection => Transaction.Connection!;
     }
@@ -93,7 +128,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private async Task<TablePublishValidationResult> ValidateImportedRowsAsync(
         ImportedRows rows, LayerPublishRequest request, CancellationToken cancellationToken)
     {
-        await using var databases = new PublicationDatabases(rows.Connection) { EnclosingTransaction = rows.Transaction };
+        await using var databases = new PublicationDatabases(rows.Connection)
+        {
+            EnclosingTransaction = rows.Transaction,
+            PublishedTable = rows.PublishedTable
+        };
         return await ValidateTableForPublishCoreAsync(
                 rows.Connection.ConnectionString,
                 BuildValidationRequest(request, (rows.Schema, rows.Table), NormalizeServiceName(request.ServiceName)),
@@ -134,21 +173,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 extent,
                 cancellationToken)
             .ConfigureAwait(false);
-    }
-
-    private static async Task<int[]> ReadPublishedSridsAsync(
-        NpgsqlTransaction transaction, PublishedImportLayers.Table publishedTable, CancellationToken cancellationToken)
-    {
-        await using var command = new NpgsqlCommand($"""
-            SELECT COALESCE(
-                array_agg(DISTINCT COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @defaultSrid)), ARRAY[]::int[])
-            FROM {SchemaSearchPath.QualifyTable("layers", publishedTable.MetadataSchema)}
-            WHERE table_schema = @schema AND table_name = ANY(@tables) AND source_connection_id IS NULL;
-            """, transaction.Connection, transaction);
-        command.Parameters.AddWithValue("defaultSrid", DefaultPublishedSrid);
-        command.Parameters.AddWithValue("schema", publishedTable.Schema);
-        command.Parameters.AddWithValue("tables", PublishedImportLayers.BoundTables(publishedTable.Name));
-        return (int[])(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
     // The features table indexes each served geometry as geography, so rows it cannot index fail a publish or a refresh.

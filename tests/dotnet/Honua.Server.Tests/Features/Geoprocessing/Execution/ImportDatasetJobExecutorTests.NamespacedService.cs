@@ -129,7 +129,7 @@ public sealed partial class ImportDatasetJobExecutorTests
         }
     }
 
-    private async Task<int> PublishStagedSourceAsync(string? serviceNamespace)
+    private async Task<int> PublishStagedSourceAsync(string? serviceNamespace, string? geometryType = null)
     {
         using var job = JobSecurityScope.Begin(SubmitterOf("admin", OwningTenant));
         using var scope = _fixture.Services.CreateScope();
@@ -153,6 +153,7 @@ public sealed partial class ImportDatasetJobExecutorTests
                 LayerName = $"Layer {_tableName}",
                 GeometryColumn = "geometry",
                 PrimaryKey = "id",
+                GeometryType = geometryType,
                 Srid = 4326,
                 ServiceName = _serviceName,
                 ConnectionId = _connectionId,

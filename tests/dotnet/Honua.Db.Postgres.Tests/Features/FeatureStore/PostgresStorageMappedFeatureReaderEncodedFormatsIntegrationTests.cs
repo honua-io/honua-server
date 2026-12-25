@@ -316,6 +316,28 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     }
 
     [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1000)]
+    public async Task GetMvtTileAsync_TableWithItsOwnObjectIdColumn_ShowsThatColumnOnce(int featureLimit)
+    {
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities RENAME COLUMN objectid TO gid;
+            ALTER TABLE {_schema}.cities ADD COLUMN objectid bigint;
+            UPDATE {_schema}.cities SET objectid = 60 - 10 * gid;
+            """);
+
+        var reader = CreateReader(primaryKeyColumn: "gid",
+            additionalFields: [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger }]);
+        var tile = await reader.GetMvtTileAsync(
+            1, 0, 0, 0, new FeatureQuery { OutputSrid = 4326 },
+            new TileOptions { TileBuffer = 0, TileExtent = 4096 }, new TileLimits { MaxFeaturesPerTile = featureLimit });
+
+        MvtTileDecoder.Decode(tile!).Layer("layer").Features
+            .Select(feature => (feature.Attributes["name"], Convert.ToInt64(feature.Attributes["objectid"], CultureInfo.InvariantCulture)))
+            .Should().BeEquivalentTo([("Honolulu", 50L), ("Kahului", 40L)]);
+    }
+
+    [IntegrationTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task GetMvtTileAsync_TypedAttributes_PreservesTypesNullsAndFieldMask(bool useAttributes)

@@ -167,6 +167,9 @@ public readonly record struct TemporalFilter
     public DateTimeOffset? Start { get; init; }
 
     public DateTimeOffset? End { get; init; }
+
+    // Off for every protocol whose time parameter selects dated features only.
+    public bool IncludeUndated { get; init; }
 }
 
 public enum TemporalPropertyType
@@ -292,6 +295,9 @@ public readonly record struct OrderByClause
     public MetadataV2FieldType? FieldType { get; init; }
 
     public NullOrdering NullOrdering { get; init; }
+
+    // Orders text by code point instead of by the store's locale, so that pages of several sources can be merged.
+    public bool ByCodePoint { get; init; }
 
     [SetsRequiredMembers]
     public OrderByClause(string field, bool ascending = true, MetadataV2FieldType? fieldType = null)

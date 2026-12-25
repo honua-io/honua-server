@@ -7,7 +7,7 @@ namespace Honua.Core.Features.Raster.Rendering;
 
 internal static partial class RasterExpressionParser
 {
-    private static readonly Dictionary<string, int> FunctionArities = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly IReadOnlyDictionary<string, int> FunctionArities = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
     {
         ["abs"] = 1,
         ["sqrt"] = 1,

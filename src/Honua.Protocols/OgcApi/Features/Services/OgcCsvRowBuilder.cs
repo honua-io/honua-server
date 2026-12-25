@@ -138,20 +138,21 @@ internal sealed class OgcCsvRowBuilder : IDisposable
     }
 
     // Written through Utf8JsonWriter rather than a reflection-based JsonSerializer overload:
-    // the published image disables reflection-based serialization. Coordinates that do not
+    // the published image disables reflection-based serialization. Members that do not
     // parse fall back to the bare type name.
     private bool TryWriteGeometryJson(SimpleGeoJsonGeometry geometry)
     {
-        if (string.IsNullOrWhiteSpace(geometry.CoordinatesJson))
+        var membersJson = geometry.GeometriesJson ?? geometry.CoordinatesJson;
+        if (string.IsNullOrWhiteSpace(membersJson))
         {
-            WriteGeometryObject(geometry.Type, coordinates: null);
+            WriteGeometryObject(geometry.Type, members: null);
             return true;
         }
 
         try
         {
-            using var coordinatesDocument = JsonDocument.Parse(geometry.CoordinatesJson);
-            WriteGeometryObject(geometry.Type, coordinatesDocument.RootElement);
+            using var membersDocument = JsonDocument.Parse(membersJson);
+            WriteGeometryObject(geometry.Type, membersDocument.RootElement);
             return true;
         }
         catch (JsonException)
@@ -160,11 +161,11 @@ internal sealed class OgcCsvRowBuilder : IDisposable
         }
     }
 
-    private void WriteGeometryObject(string type, JsonElement? coordinates)
+    private void WriteGeometryObject(string type, JsonElement? members)
     {
         _geometryWriter.WriteStartObject();
         _geometryWriter.WriteString("type", type);
-        if (coordinates is { } element)
+        if (members is { } element)
         {
             var propertyName = string.Equals(type, "GeometryCollection", StringComparison.Ordinal)
                 ? "geometries"

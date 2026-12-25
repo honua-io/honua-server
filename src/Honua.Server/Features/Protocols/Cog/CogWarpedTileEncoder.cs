@@ -4,8 +4,8 @@
 using System.Buffers.Binary;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
-using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Core.Features.Rasters.Warp;
+using Honua.Infrastructure.Rendering;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
@@ -24,22 +24,10 @@ internal static class CogWarpedTileEncoder
             return CogTiffTileEncoder.Encode(samples, layout, output.Extent) is { } tiff ? (tiff, "image/tiff") : null;
         }
 
-        if (CogTileEncoder.DecodeToRgba8888(samples, layout, block.Mask) is not { } rgba)
-        {
-            return null;
-        }
-
-        return output.Format switch
-        {
-            CogTileOutputFormat.Png => (PngEncoder.Encode(rgba, block.Width, block.Height), "image/png"),
-            CogTileOutputFormat.Jpeg => WithContentType(CogTileDecoder.EncodeRgbaWithSkia(rgba, (block.Width, block.Height), output.Format), "image/jpeg"),
-            CogTileOutputFormat.WebP => WithContentType(CogTileDecoder.EncodeRgbaWithSkia(rgba, (block.Width, block.Height), output.Format), "image/webp"),
-            _ => null,
-        };
+        return CogTileEncoder.DecodeToRgba8888(samples, layout, block.Mask) is { } rgba
+            ? RasterTileImageEncoder.Encode(rgba, (block.Width, block.Height), output.Format)
+            : null;
     }
-
-    private static (byte[] Data, string ContentType)? WithContentType(byte[]? data, string contentType)
-        => data is null ? null : (data, contentType);
 
     private static CogMetadata DescribeBlock(RasterBlock block, CogMetadata source) => source with
     {

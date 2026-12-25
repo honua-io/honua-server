@@ -21,7 +21,7 @@ namespace Honua.Server.Tests.Features.Protocols.Stac;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Stac)]
-public sealed class StacSearchTests : IAsyncLifetime
+public sealed partial class StacSearchTests : IAsyncLifetime
 {
     private static readonly string[] NonNumericCollectionIds = ["sentinel-2-l2a"];
     private static readonly double[] ValidThreeDimensionalBbox = [100.0, 0.0, 0.0, 105.0, 1.0, 1.0];

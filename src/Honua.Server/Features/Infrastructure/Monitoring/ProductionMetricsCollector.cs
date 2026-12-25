@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics.Metrics;
+using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
@@ -103,7 +104,7 @@ internal sealed class ProductionMetricsCollector : IDisposable
     }
 
     // A handful of requests on an idle server (one 5xx in ten) says nothing about the error rate.
-    private static double CalculateWindowedErrorRate(long minRequests)
+    private static double? CalculateWindowedErrorRate(long minRequests)
     {
         var serving = HonuaTelemetry.GetServingLatencySnapshot();
         long windowRequests = 0;
@@ -117,8 +118,8 @@ internal sealed class ProductionMetricsCollector : IDisposable
         return WindowedErrorRate(windowRequests, windowErrors, minRequests);
     }
 
-    internal static double WindowedErrorRate(long requests, long errors, long minRequests)
-        => requests >= Math.Max(1, minRequests) ? (double)errors / requests : 0.0;
+    internal static double? WindowedErrorRate(long requests, long errors, long minRequests)
+        => requests >= Math.Max(1, minRequests) ? (double)errors / requests : null;
 
     private int GetUploadQueueDepth()
     {
@@ -185,7 +186,8 @@ public sealed class ProductionHealthMetrics
 
     public required long TotalErrors { get; set; }
 
-    public required double ErrorRate { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? ErrorRate { get; set; }
 
     public required int ActiveConnections { get; set; }
 
@@ -201,9 +203,11 @@ public sealed class ProductionHealthMetrics
     {
         return IsCacheHealthy() &&
                (!HasDatabaseConnectionPoolUtilization || DatabaseConnectionPoolUtilization <= 0.8) &&
-               ErrorRate <= 0.05 &&
+               !IsErrorRateHigh() &&
                MemoryPressureLevel != "critical";
     }
+
+    private bool IsErrorRateHigh() => ErrorRate > 0.05;
 
     public bool IsCacheHealthy() => !HasEnoughCacheLookups || CacheHitRatio >= 0.8;
 
@@ -221,7 +225,7 @@ public sealed class ProductionHealthMetrics
             alerts.Add($"High database connection pool utilization: {DatabaseConnectionPoolUtilization:P2}");
         }
 
-        if (ErrorRate > 0.05)
+        if (IsErrorRateHigh())
         {
             alerts.Add($"High error rate: {ErrorRate:P2}");
         }

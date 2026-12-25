@@ -443,7 +443,7 @@ public sealed class RoutingPgRoutingQueuedJobTests : IClassFixture<PgRoutingFixt
             var durable = (await jobStore.GetAsync(jobId))!;
             durable.Status.Should().Be(ExecutionJobStatus.Failed);
             durable.AttemptCount.Should().Be(retry.MaxAttempts);
-            durable.ErrorMessage.Should().Be("Job execution failed.");
+            durable.ErrorMessage.Should().StartWith("Job execution failed (");
             durable.CurrentPhase.Should().Be("Failed (abandoned)");
             durable.ArtifactReferences.Should().BeEmpty();
             AssertNoProviderLeak(durable.ErrorMessage);
