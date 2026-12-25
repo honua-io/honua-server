@@ -432,17 +432,33 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
         result.Should().Be(QueryExtentTransform.Within((-180d, -90d, 180d, 90d)));
     }
 
-    [UnitTheory]
-    [InlineData(0, 0, 50_000, 50_000, 10_000, 64)]
-    [InlineData(0, 0, 500_000, 500_000, 10_000, 64)]
-    [InlineData(500_000, -8_000_000, 8_000_000, 8_000_000, 10_000, 1024)]
-    [InlineData(-5, -5, 5, 5, 0.5, 64)]
-    [InlineData(-180, -90, 180, 90, 0.5, 720)]
-    public void ComputeRingSegmentsPerEdge_ScalesWithEdgeLength(
-        double minX, double minY, double maxX, double maxY, double maxStepSize, int expected)
+    private sealed class RingSegmentCase
     {
-        PostGisCoordinateTransformService.ComputeRingSegmentsPerEdge((minX, minY, maxX, maxY), maxStepSize)
-            .Should().Be(expected);
+        public double MinX { get; init; }
+        public double MinY { get; init; }
+        public double MaxX { get; init; }
+        public double MaxY { get; init; }
+        public double MaxStepSize { get; init; }
+        public int Expected { get; init; }
+    }
+
+    [UnitTest]
+    public void ComputeRingSegmentsPerEdge_ScalesWithEdgeLength()
+    {
+        RingSegmentCase[] cases =
+        [
+            new() { MinX = 0, MinY = 0, MaxX = 50_000, MaxY = 50_000, MaxStepSize = 10_000, Expected = 64 },
+            new() { MinX = 0, MinY = 0, MaxX = 500_000, MaxY = 500_000, MaxStepSize = 10_000, Expected = 64 },
+            new() { MinX = 500_000, MinY = -8_000_000, MaxX = 8_000_000, MaxY = 8_000_000, MaxStepSize = 10_000, Expected = 1024 },
+            new() { MinX = -5, MinY = -5, MaxX = 5, MaxY = 5, MaxStepSize = 0.5, Expected = 64 },
+            new() { MinX = -180, MinY = -90, MaxX = 180, MaxY = 90, MaxStepSize = 0.5, Expected = 720 },
+        ];
+
+        foreach (var item in cases)
+        {
+            PostGisCoordinateTransformService.ComputeRingSegmentsPerEdge((item.MinX, item.MinY, item.MaxX, item.MaxY), item.MaxStepSize)
+                .Should().Be(item.Expected);
+        }
     }
 
     private async Task<(double MinX, double MinY, double MaxX, double MaxY)> GetDensifiedReferenceExtentAsync(
