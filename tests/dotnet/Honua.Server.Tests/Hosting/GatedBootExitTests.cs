@@ -16,7 +16,7 @@ namespace Honua.Server.Tests.Hosting;
 [Protocol(TestProtocols.Infrastructure)]
 public sealed class GatedBootExitTests
 {
-    private const string PostgisImage = "postgis/postgis:18-3.6";
+    private const string PostgisImage = PostgresFixture.DefaultImage;
     private const string TestRunIdEnv = "HONUA_TEST_RUN_ID";
 
     private const string SeededJournalScript = "Honua.Server.Migrations.002_CreateAttachmentsTable.sql";

@@ -25,7 +25,7 @@ namespace Honua.Server.Tests.Seed;
 [Protocol(TestProtocols.Infrastructure)]
 public sealed class ClientCompatSeedMigratedDatabaseTests
 {
-    private const string PostgisImage = "postgis/postgis:16-3.4";
+    private const string PostgisImage = PostgresFixture.DefaultImage;
     private const string TestRunIdEnv = "HONUA_TEST_RUN_ID";
     private const string ServicePath = "/rest/services/test_service/FeatureServer/0";
     private const string ScratchPath = "/rest/services/test_service/FeatureServer/10";

@@ -10,6 +10,9 @@ export GP_PROOF_SOURCE_DIR
 GP_PROOF_SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export GP_PROOF_REPO_ROOT
 GP_PROOF_REPO_ROOT="$(git -C "$GP_PROOF_SOURCE_DIR" rev-parse --show-toplevel)"
+export HONUA_TEST_POSTGIS_IMAGE
+HONUA_TEST_POSTGIS_IMAGE="${HONUA_TEST_POSTGIS_IMAGE:-$(grep -oE 'postgis/postgis:[0-9]+(\.[0-9]+)*-[0-9]+(\.[0-9]+)*' "$GP_PROOF_REPO_ROOT/tests/dotnet/Honua.TestKit.Postgres/PostgresFixture.cs" | head -n 1)}"
+[[ -n "$HONUA_TEST_POSTGIS_IMAGE" ]] || { echo "Could not resolve PostgresFixture.DefaultImage" >&2; exit 1; }
 export GP_PROOF_CERT_DIR
 GP_PROOF_CERT_DIR="$(mktemp -d /tmp/honua-wfs-proof.XXXXXX)"
 project="gp-wfs-proof-$$"

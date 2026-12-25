@@ -1646,7 +1646,6 @@ jobs:
           set -euo pipefail
           docker pull "$HONUA_CANDIDATE_IMAGE"
           docker pull postgis/postgis:16-3.4 || echo "::warning::could not pre-pull postgis/postgis:16-3.4"
-          docker pull postgis/postgis:18-3.6 || echo "::warning::could not pre-pull postgis/postgis:18-3.6"
 
       - name: Run candidate image certification tests
         id: run-tests

@@ -29,6 +29,7 @@
 
   <ItemGroup>
     <Compile Include="../Shared/ProviderUnitSupport/ParcelsLayerFixture.cs" Link="Shared/ParcelsLayerFixture.cs" />
+    <Compile Include="../Shared/ProviderUnitSupport/PostgresDefaultImage.cs" Link="Shared/PostgresDefaultImage.cs" />
   </ItemGroup>
 
 </Project>

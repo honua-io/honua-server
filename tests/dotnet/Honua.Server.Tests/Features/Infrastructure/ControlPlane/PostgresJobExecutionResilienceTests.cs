@@ -201,7 +201,7 @@ public sealed class PostgresJobExecutionResilienceTests(PostgresJobExecutionResi
             // A fixed host port: the mapping of a dynamically published port can change across
             // a stop and start, which would leave the pool pointing at a dead port.
             _container = new PostgreSqlBuilder()
-                .WithImage("postgis/postgis:18-3.6")
+                .WithImage(PostgresFixture.DefaultImage)
                 .WithPortBinding(ReserveLoopbackPort(), 5432)
                 .Build();
             await _container.StartAsync();

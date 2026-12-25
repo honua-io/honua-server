@@ -3,6 +3,7 @@
 
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.Server.Startup;
+using Honua.TestKit;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using DotNet.Testcontainers.Containers;
@@ -12,7 +13,7 @@ namespace Honua.CloudIntegration.Tests;
 
 public sealed class LocalSubstratePostgresFixture : IAsyncLifetime
 {
-    private const string Image = "postgis/postgis:18-3.6";
+    private const string Image = PostgresFixture.DefaultImage;
 
     private PostgreSqlContainer? _container;
 
