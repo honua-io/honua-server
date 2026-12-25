@@ -147,7 +147,8 @@ public sealed partial class Wfs20CqlFilterTests
     public async Task GetCapabilities_AdvertisesCqlFilterOnGetFeatureAndMaxFilterLength()
     {
         var (handler, _) = CreateHandler(_ => { });
-        var context = CreateWfsHttpContext(CreateServiceProvider(), cqlFilter: null);
+        await using var services = CreateWfsHttpServices();
+        var context = CreateWfsHttpContext(services, cqlFilter: null);
 
         var capabilities = await handler.HandleGetCapabilitiesAsync(
             context, acceptVersions: null, requestedSections: null, baseUrl: "https://example.test/wfs");
