@@ -595,6 +595,8 @@ public sealed record ExecutionJobRecord : Honua.Core.Serialization.ExtensibleJso
 
     public string? ErrorMessage { get; init; }
 
+    public string? ErrorCode { get; init; }
+
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 
     public OperationAuditInfo Audit { get; init; } = new();

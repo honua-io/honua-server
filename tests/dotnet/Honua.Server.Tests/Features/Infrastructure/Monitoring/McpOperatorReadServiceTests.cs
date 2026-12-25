@@ -63,6 +63,30 @@ public sealed class McpOperatorReadServiceTests
     }
 
     [UnitTest]
+    public async Task ListImportsAsync_FailedImport_GivesItsErrorCodeAndCorrelationId()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>()).Returns(new ExecutionJobPage
+        {
+            Items = [ImportJob(new ImportJobFixture { Id = "job-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed }) with
+            {
+                ErrorCode = "object_forbidden",
+                Audit = new OperationAuditInfo { TenantId = "tenant-a", CorrelationId = "corr-a" },
+            }],
+        });
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddSingleton(jobStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
+
+        var result = await service.ListImportsAsync(AdminPrincipal, new McpListImportsArgument(), CancellationToken.None);
+
+        result.GetProperty("imports")[0].GetProperty("errorCode").GetString().Should().Be("object_forbidden");
+        result.GetProperty("imports")[0].GetProperty("correlationId").GetString().Should().Be("corr-a");
+    }
+
+    [UnitTest]
     public async Task GetImportReportAsync_PagesRejectedRowsAndHidesForeignTenant()
     {
         var reportStore = BuildSampleReportStore();

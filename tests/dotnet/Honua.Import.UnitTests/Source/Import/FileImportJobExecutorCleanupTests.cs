@@ -9,6 +9,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
+using Honua.Core.Features.Import.Reports;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
@@ -20,7 +21,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Import;
 
-public sealed class FileImportJobExecutorCleanupTests
+public sealed partial class FileImportJobExecutorCleanupTests
 {
     private const long SixGiB = 6L * 1024 * 1024 * 1024;
 
@@ -281,6 +282,10 @@ public sealed class FileImportJobExecutorCleanupTests
         public ImportRequest? Request { get; init; }
 
         public ILicenseOperationPolicy? LicensePolicy { get; init; }
+
+        public Exception? ReadFailure { get; init; }
+
+        public RecordingReportStore Reports { get; } = new();
     }
 
     private sealed class ExpiringLicense(CancellationToken expired) : ILicenseOperationPolicy
@@ -324,7 +329,7 @@ public sealed class FileImportJobExecutorCleanupTests
                 Parameters = parameters,
             },
         };
-        var scope = new ProbeScope(storage, importer);
+        var scope = new ProbeScope(execution);
         storage.Scope = scope;
         var executor = new FileImportJobExecutor(
             new SingleScopeFactory(scope),
@@ -425,13 +430,11 @@ public sealed class FileImportJobExecutorCleanupTests
 
     private sealed class ProbeScope : IServiceScope, IAsyncDisposable
     {
-        private readonly RecordingStorage _storage;
-        private readonly ScriptedImporter _importer;
+        private readonly Execution _execution;
 
-        public ProbeScope(RecordingStorage storage, ScriptedImporter importer)
+        public ProbeScope(Execution execution)
         {
-            _storage = storage;
-            _importer = importer;
+            _execution = execution;
             ServiceProvider = new ProbeProvider(this);
         }
 
@@ -453,12 +456,12 @@ public sealed class FileImportJobExecutorCleanupTests
             {
                 if (serviceType == typeof(IImportObjectStoreReader))
                 {
-                    return new BytesReader();
+                    return new BytesReader(scope._execution.ReadFailure);
                 }
 
                 if (serviceType == typeof(ICloudFileStorage))
                 {
-                    return scope._storage;
+                    return scope._execution.Storage;
                 }
 
                 if (serviceType == typeof(IObjectStorageConnectionResolver))
@@ -468,7 +471,9 @@ public sealed class FileImportJobExecutorCleanupTests
 
                 if (serviceType == typeof(IFileImportService))
                 {
-                    return scope._importer;
+                    return new ReportingFileImportService(
+                        scope._execution.Importer, new ImportRecordStores(scope._execution.Reports, Audit: null),
+                        NullLogger<ReportingFileImportService>.Instance);
                 }
 
                 return null;
@@ -476,13 +481,13 @@ public sealed class FileImportJobExecutorCleanupTests
         }
     }
 
-    private sealed class BytesReader : IImportObjectStoreReader
+    private sealed class BytesReader(Exception? failure) : IImportObjectStoreReader
     {
         public Task<ImportObjectHead> HeadAsync(ImportObjectLocation location, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 
         public Task<Stream> OpenReadAsync(ImportObjectLocation location, string etag, CancellationToken cancellationToken)
-            => Task.FromResult<Stream>(new MemoryStream([1, 2, 3, 4], writable: false));
+            => failure is null ? Task.FromResult<Stream>(new MemoryStream([1, 2, 3, 4], writable: false)) : Task.FromException<Stream>(failure);
     }
 
     private sealed class RecordingStorage : ICloudFileStorage

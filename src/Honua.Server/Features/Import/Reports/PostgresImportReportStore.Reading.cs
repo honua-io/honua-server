@@ -72,7 +72,11 @@ internal sealed partial class PostgresImportReportStore
             return new RejectedRows(rows, last);
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
-    private static async Task<IReadOnlyList<ImportReport>> ReadReportsAsync(NpgsqlCommand command, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<ImportReport>> ReadReportsAsync(NpgsqlCommand command, CancellationToken cancellationToken)
+        => await SettleAbandonedAsync(
+            command.Connection!, await ReadStoredReportsAsync(command, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+
+    private static async Task<List<ImportReport>> ReadStoredReportsAsync(NpgsqlCommand command, CancellationToken cancellationToken)
     {
         var reports = new List<ImportReport>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

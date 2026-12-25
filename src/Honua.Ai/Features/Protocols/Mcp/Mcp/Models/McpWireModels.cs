@@ -109,6 +109,10 @@ internal sealed class McpErrorData
     [JsonPropertyName("correlationId")]
     public string? CorrelationId { get; set; }
 
+    [JsonPropertyName("exceptionType")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExceptionType { get; set; }
+
     [JsonPropertyName("missingDependency")]
     public string? MissingDependency { get; set; }
 

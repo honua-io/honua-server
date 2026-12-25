@@ -11,6 +11,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Coordination;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Licensing.Abstractions;
 
 namespace Honua.ControlPlane;
@@ -26,6 +27,7 @@ internal sealed partial class JobExecutionService : BackgroundService
     private readonly ILicenseOperationPolicy? licensePolicy;
     private readonly PollWakeSignal<IJobQueue>? wake;
     private const string SafeExecutionFailureMessage = "Job execution failed.";
+    private const string UnexpectedExecutionOutcome = "Job execution failed";
     private const string DrainDeadlineFailureMessage = "Worker drain deadline expired.";
     private const string MaxDurationExceededFailureMessage =
         "The job was stopped and handed back after running past its maximum duration.";
@@ -817,7 +819,7 @@ internal sealed partial class JobExecutionService : BackgroundService
                     ? SafeExecutionFailureMessage
                     : result.ErrorMessage!;
 
-                await AbandonJobAsync(running, workerId, failureReason,
+                await AbandonJobAsync(running, workerId, new AttemptEnd(failureReason, result.ErrorCode),
                     CancellationToken.None, result.Warnings, allowRetry: result.IsRetryable).ConfigureAwait(false);
             }
         }
@@ -908,7 +910,8 @@ internal sealed partial class JobExecutionService : BackgroundService
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             Log.JobExecutionFailed(logger, operationId, ex);
             // Execution exception — route through retry policy.
-            await AbandonJobAsync(running, workerId, SafeExecutionFailureMessage, CancellationToken.None).ConfigureAwait(false);
+            await AbandonJobAsync(running, workerId, FailureText.Unexpected(UnexpectedExecutionOutcome, ex), CancellationToken.None)
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -1246,7 +1249,7 @@ internal sealed partial class JobExecutionService : BackgroundService
     private async Task AbandonJobAsync(
         ExecutionJobRecord job,
         string workerId,
-        string reason,
+        AttemptEnd end,
         CancellationToken cancellationToken,
         IReadOnlyList<string>? warnings = null,
         bool forceRequeue = false,
@@ -1254,6 +1257,8 @@ internal sealed partial class JobExecutionService : BackgroundService
         bool restoreClaimAttempt = false,
         bool allowRetry = true)
     {
+        var reason = end.Reason;
+
         // Re-read to capture progress and artifact updates made during execution.
         var current = await jobStore.GetAsync(job.OperationId, cancellationToken).ConfigureAwait(false) ?? job;
 
@@ -1391,6 +1396,7 @@ internal sealed partial class JobExecutionService : BackgroundService
                 CurrentPhase = $"Requeued: {reason}",
                 PercentComplete = null,
                 ErrorMessage = null,
+                ErrorCode = null,
                 ProviderOperationId = null,
                 RasterExecutionJson = null,
                 CompletedAt = null,
@@ -1457,6 +1463,7 @@ internal sealed partial class JobExecutionService : BackgroundService
                 // executor failure detail or the generic safe message for
                 // unexpected thrown exceptions. Never a raw exception string.
                 ErrorMessage = failureReason,
+                ErrorCode = outlivedMaxDuration ? null : end.Code,
                 Warnings = warnings ?? latestBeforeFail.Warnings,
                 CurrentPhase = allowRetry ? "Failed (abandoned)" : "Failed"
             };

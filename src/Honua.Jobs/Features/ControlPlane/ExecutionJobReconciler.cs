@@ -461,6 +461,7 @@ internal sealed partial class ExecutionJobReconciler(
             PercentComplete = null,
             CurrentPhase = $"Retrying (attempt {job.AttemptCount + 1}/{retryPolicy.MaxAttempts})",
             ErrorMessage = null,
+            ErrorCode = null,
             ArtifactReferences = retainedArtifacts,
             NextRetryAt = now.Add(delay)
         };

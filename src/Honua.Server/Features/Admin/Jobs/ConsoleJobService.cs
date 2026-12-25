@@ -478,6 +478,7 @@ internal sealed partial class ConsoleJobService(
             ProviderOperationId = null,
             CancellationRequestedAt = null,
             ErrorMessage = null,
+            ErrorCode = null,
             PercentComplete = null,
             NextRetryAt = retryDispatch.IsRemote ? now : null,
             Warnings = Array.Empty<string>(),
