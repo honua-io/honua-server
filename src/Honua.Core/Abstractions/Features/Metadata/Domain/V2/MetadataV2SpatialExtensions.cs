@@ -49,9 +49,6 @@ public static class MetadataV2SpatialExtensions
     public static bool HasGeodesicGeometry(this MetadataV2Object resource)
         => resource.FindPrimaryGeometryField()?.Type == MetadataV2FieldType.Geography;
 
-    public static bool MayLackGeometry(this MetadataV2Object resource)
-        => resource.FindPrimaryGeometryField() is not { Nullable: false };
-
     public static MetadataV2Field? FindPrimaryGeometryField(this MetadataV2Object resource)
     {
         ArgumentNullException.ThrowIfNull(resource);

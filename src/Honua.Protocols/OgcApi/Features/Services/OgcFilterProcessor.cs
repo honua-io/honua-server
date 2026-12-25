@@ -251,7 +251,7 @@ internal sealed partial class OgcFilterProcessor
                 return FilterProcessingResult.Failure(temporalResult.ErrorMessage!);
             }
 
-            var includeNullGeometry = bboxResult.SpatialFilter == null || resource.MayLackGeometry();
+            var includeNullGeometry = bboxResult.SpatialFilter == null;
 
             return FilterProcessingResult.Success(
                 combinedFilter,

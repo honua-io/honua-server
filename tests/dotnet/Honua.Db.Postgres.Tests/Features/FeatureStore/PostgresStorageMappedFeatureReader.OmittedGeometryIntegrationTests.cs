@@ -135,8 +135,10 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         AssertOmissionWarningLogged(logger, new GeometryOmissionReport(layerId, OmittedCount: 1, OutputSrid: 32604));
     }
 
-    [IntegrationTest]
-    public async Task Query_LongitudeBeyondTheAntimeridianIntoAProjectedCrs_ReturnsTheSamePlaceInRange()
+    [IntegrationTheory]
+    [InlineData(3857)]
+    [InlineData(3395)]
+    public async Task Query_LongitudeBeyondTheAntimeridianIntoAProjectedCrs_ReturnsTheSamePlaceInRange(int outputSrid)
     {
         await _fixture.ExecuteAsync($"""
             ALTER TABLE {_schema}.cities ALTER COLUMN geom TYPE geometry USING geom;
@@ -147,7 +149,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
                 (14, ST_GeomFromText('MULTILINESTRING((178 10, 180 10), (-180 10, -178 10))', 4326), 'cut');
             """);
         var reader = CreateOmissionReader(CreateEnabledOmissionLogger(), $"res-turned-{Guid.NewGuid():N}");
-        var query = new FeatureQuery { ObjectIds = [11L, 12L, 13L, 14L], OutputSrid = 32660 };
+        var query = new FeatureQuery { ObjectIds = [11L, 12L, 13L, 14L], OutputSrid = outputSrid };
 
         var encoded = (await reader.QueryAsync(1, query)).Items.ToDictionary(item => item.Id, item => new WKBReader().Read(item.Geometry!));
         var raw = await ((IPagedRawGeoServicesFeatureStore)reader).QueryGeoServicesRawPointPageAsync(1, query with { ObjectIds = [11L, 12L], Limit = 2 });

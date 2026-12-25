@@ -27,14 +27,14 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
 
     // Independently computed from the seeded geometries in tests/seed/server.yaml
     // (layer 0): 1 (-122.5, 37.5), 2 (-122.7, 37.7), 4 (-121.9, 37.3),
-    // 5 (-122.3, 37.8); objectid 3 has no geometry, so every bbox keeps it. Read-only cases share the
+    // 5 (-122.3, 37.8); objectid 3 has a null geometry. Read-only cases share the
     // seed; cases that mutate features or metadata use private fixtures.
-    private static readonly long[] AllSeededIds = [1, 2, 3, 4, 5];
+    private static readonly long[] AllGeometryBearingIds = [1, 2, 4, 5];
 
-    // -122.6,37.4,-122.0,37.9 keeps 1, 3 and 5 and drops 2 (x < -122.6) and
+    // -122.6,37.4,-122.0,37.9 keeps 1 and 5 and drops 2 (x < -122.6) and
     // 4 (x > -122.0), so a bbox that is parsed and then ignored fails.
     private const string ExcludingBbox = "-122.6,37.4,-122.0,37.9";
-    private static readonly long[] ExcludingBboxIds = [1, 3, 5];
+    private static readonly long[] ExcludingBboxIds = [1, 5];
     private static readonly long[] ExcludedByBboxIds = [2, 4];
 
     private static long[] FeatureIds(JsonElement collection) => collection
@@ -479,10 +479,11 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_WithValidBbox_ReturnsFilteredFeatures()
     {
-        // The worldwide bbox is the control: it must return every seeded feature.
+        // The worldwide bbox is the control: it must return every geometry-bearing
+        // seeded feature (and never the null-geometry objectid 3).
         using var worldwide = await GetItemsAsync("bbox=-180,-90,180,90");
         worldwide.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
-        FeatureIds(worldwide.RootElement).Should().Equal(AllSeededIds);
+        FeatureIds(worldwide.RootElement).Should().Equal(AllGeometryBearingIds);
 
         // The proof: a bbox that excludes geometry-bearing features by position. The
         // previous worldwide-only assertion passed on a bbox that was parsed and then
@@ -491,14 +492,12 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
         var ids = FeatureIds(restricted.RootElement);
         ids.Should().Equal(ExcludingBboxIds);
         ids.Should().NotContain(ExcludedByBboxIds);
-        ids.Should().Contain(3L, "a feature without geometry is part of every bbox selection");
+        ids.Should().NotContain(3L, "objectid 3 has no geometry and can never intersect a bbox");
         restricted.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(ExcludingBboxIds.Length);
 
         // The coordinates that survive really are inside the requested envelope.
         foreach (var coordinates in restricted.RootElement.GetProperty("features").EnumerateArray()
-                     .Select(feature => feature.GetProperty("geometry"))
-                     .Where(geometry => geometry.ValueKind != JsonValueKind.Null)
-                     .Select(geometry => geometry.GetProperty("coordinates")))
+                     .Select(feature => feature.GetProperty("geometry").GetProperty("coordinates")))
         {
             coordinates[0].GetDouble().Should().BeInRange(-122.6, -122.0);
             coordinates[1].GetDouble().Should().BeInRange(37.4, 37.9);
@@ -533,7 +532,7 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
         // rejecting the request, so 3D-aware OGC/ArcGIS clients are not refused.
         using var worldwide = await GetItemsAsync("bbox=-180,-90,-10,180,90,10");
         worldwide.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
-        FeatureIds(worldwide.RootElement).Should().Equal(AllSeededIds);
+        FeatureIds(worldwide.RootElement).Should().Equal(AllGeometryBearingIds);
 
         // "uses the horizontal extent" is now asserted rather than asserted-by-name:
         // the same horizontal envelope that excludes 2 and 4 in 2D must exclude them
@@ -591,29 +590,49 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
         // Crosses the antimeridian (minX > maxX): the envelope is x >= 170 OR x <= -50,
         // which covers every seeded point (all near x = -122).
         using var wide = await GetItemsAsync("bbox=170,-90,-50,90");
-        FeatureIds(wide.RootElement).Should().Equal(AllSeededIds);
+        FeatureIds(wide.RootElement).Should().Equal(AllGeometryBearingIds);
 
         // Narrow the eastern bound to -122.4 so the wrapped envelope becomes
-        // x >= 170 OR x <= -122.4: that keeps 1 (-122.5), 2 (-122.7) and 3 (no geometry) and drops
+        // x >= 170 OR x <= -122.4: that keeps 1 (-122.5) and 2 (-122.7) and drops
         // 5 (-122.3) and 4 (-121.9). NotBeEmpty alone did not prove the bound was
         // applied at all.
         using var narrow = await GetItemsAsync("bbox=170,-90,-122.4,90");
-        FeatureIds(narrow.RootElement).Should().Equal(1L, 2L, 3L);
+        FeatureIds(narrow.RootElement).Should().Equal(1L, 2L);
     }
 
     [IntegrationTest]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task GetItems_WithBbox_IncludesFeaturesWithoutGeometry()
+    public async Task GetItems_WithBbox_ExcludesNullGeometryFeatures()
     {
         await InitializePrivateFixtureAsync();
+
+        // Arrange - insert a feature without geometry and query with a bbox filter
+        // OGC API Features Part 1, Section 7.15.4: when bbox is provided, only features
+        // with a spatial geometry that intersects the bounding box shall be in the result set.
         var name = $"Null Geometry {Guid.NewGuid():N}";
         await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, name);
+        var bbox = "-180,-90,180,90";
 
-        using var page = await GetItemsAsync($"bbox=0,0,1,1&limit=1000&name={Uri.EscapeDataString(name)}");
+        // Act
+        var response = await _fixture.Client.GetAsync($"/ogc/features/collections/{TestCollectionId}/items?bbox={bbox}");
 
-        page.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle()
-            .Which.GetProperty("geometry").ValueKind.Should().Be(JsonValueKind.Null);
-        page.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(1);
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var content = await response.Content.ReadAsStringAsync();
+        var json = JsonDocument.Parse(content);
+        var features = json.RootElement.GetProperty("features").EnumerateArray();
+
+        features.Any(feature =>
+        {
+            if (!feature.TryGetProperty("properties", out var props))
+            {
+                return false;
+            }
+
+            return props.TryGetProperty("name", out var nameProp)
+                && string.Equals(nameProp.GetString(), name, StringComparison.Ordinal);
+        }).Should().BeFalse();
     }
 
     #endregion

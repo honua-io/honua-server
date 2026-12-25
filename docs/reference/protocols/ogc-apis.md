@@ -77,15 +77,11 @@ unadvertised until they are certified. Full operator tables:
 
 > Open `https://server.example.com/ogc/features/collections/roads/items?filter=S_INTERSECTS(geometry,POINT(-122.4%2037.8))&limit=10` in a browser.
 
-### Features without a geometry or a date
+### Features without a date
 
-`bbox` and `datetime` also select features that have no geometry or no date, as OGC API Features
-Part 1 requires. `numberMatched` counts them. A `filter` follows CQL2 instead: a feature without a value
-does not match a comparison with it. To leave such features out, use a spatial or temporal
-predicate in `filter`.
-
-If every feature has a geometry, declare the column `NOT NULL` before you publish the table. Honua
-then skips the search for features without one, which keeps `bbox` queries on large tables fastest.
+`datetime` also selects features that have no date, as OGC API Features Part 1 requires.
+`numberMatched` counts them. A `filter` follows CQL2 instead: a feature without a value does not
+match a comparison with it. To leave such features out, use a temporal predicate in `filter`.
 
 ### Paging and CSV links
 

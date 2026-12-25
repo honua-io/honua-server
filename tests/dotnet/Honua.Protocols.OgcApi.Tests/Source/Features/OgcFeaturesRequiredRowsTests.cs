@@ -50,8 +50,6 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
     [IntegrationTheory]
-    [InlineData("bbox=0,0,20,20", "inside", "no geometry", "no date", "two shapes")]
-    [InlineData("bbox=170,0,20,20", "inside", "no geometry", "no date", "two shapes")]
     [InlineData("datetime=2025-01-01T00:00:00Z/2025-02-01T00:00:00Z", "inside", "no geometry", "no date")]
     [InlineData("datetime=2025-01-10T00:00:00Z", "inside", "no date")]
     [InlineData("datetime=../2025-02-01T00:00:00Z", "inside", "no geometry", "no date")]
@@ -59,7 +57,7 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
     [InlineData("bbox=0,0,20,20&name=no date", "no date")]
     [InlineData("filter=S_INTERSECTS(geom, BBOX(0,0,20,20))", "inside", "no date", "two shapes")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task GetItems_SelectedByPlaceOrTime_KeepsFeaturesWithoutOne(string selection, params string[] expected)
+    public async Task GetItems_SelectedByTime_KeepsFeaturesWithoutADate(string selection, params string[] expected)
     {
         using var page = JsonDocument.Parse(await _fixture.Client.GetStringAsync($"{Items}&limit=100&{selection}"));
 
@@ -67,29 +65,17 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
         page.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(expected.Length);
     }
 
-    [IntegrationTest]
-    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task GetItems_BboxPagedOneByOne_CountsAndReturnsTheSameFeatures()
-    {
-        var names = new List<string>();
-        var next = Items + "&limit=1&bbox=0,0,20,20";
-        while (next is not null && names.Count < 10)
-        {
-            next = Next(names, await _fixture.Client.GetStringAsync(next));
-        }
-
-        names.Should().BeEquivalentTo("inside", "no geometry", "no date", "two shapes");
-    }
-
     [IntegrationTheory]
-    [InlineData("json")]
-    [InlineData("gml")]
-    [InlineData("csv")]
+    [InlineData("json", "")]
+    [InlineData("gml", "")]
+    [InlineData("gml", "&properties=name")]
+    [InlineData("csv", "")]
+    [InlineData("csv", "&properties=name")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task GetItems_PastTheOffsetLimit_ContinuesFromTheLastPublishedIdentifier(string format)
+    public async Task GetItems_PastTheOffsetLimit_ContinuesFromTheLastPublishedIdentifier(string format, string selection)
     {
         var bodies = new List<string>();
-        var next = $"/ogc/features/collections/1/items?f={format}&limit=1";
+        var next = $"/ogc/features/collections/1/items?f={format}&limit=1{selection}";
         while (next is not null && bodies.Count < 10)
         {
             using var response = await _fixture.Client.GetAsync(next);
@@ -101,6 +87,7 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
         string[] names = ["inside", "outside", "no geometry", "no date", "two shapes"];
         names.Select(name => bodies.Count(body => body.Contains(name, StringComparison.Ordinal))).Should().AllBeEquivalentTo(1);
         bodies.Should().HaveCount(names.Length);
+        bodies.Any(body => body.Contains("objectid", StringComparison.Ordinal)).Should().Be(selection.Length == 0);
     }
 
     [IntegrationTest]
@@ -185,6 +172,28 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
             .Should().Contain("http://www.opengis.net/def/crs/OGC/0/CRS84h");
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         response.Headers.GetValues("Content-Crs").Should().Equal("<http://www.opengis.net/def/crs/OGC/0/CRS84h>");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /ogc/features/query")]
+    public async Task PostQuery_WithATrailingSlash_AnswersAsWithoutIt()
+    {
+        using var response = await PostQueryAsync("/ogc/features/query/", """{"collections":["1"],"filter":"name = 'inside'"}""");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/aggregate")]
+    public async Task Aggregate_SelectedByTime_LeavesOutFeaturesWithoutADate()
+    {
+        using var response = await PostQueryAsync(
+            "/ogc/features/collections/1/aggregate?datetime=2025-01-10T00:00:00Z", """{"figures":{"total":{"kind":"count"}}}""");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var figures = JsonDocument.Parse(content);
+        figures.RootElement.GetProperty("figures").GetProperty("total").GetProperty("value").GetInt64().Should().Be(1);
     }
 
     private Task<HttpResponseMessage> PostQueryAsync(string address, string body)

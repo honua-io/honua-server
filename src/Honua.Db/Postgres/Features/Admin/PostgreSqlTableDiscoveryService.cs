@@ -530,8 +530,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
 
     private const string PostGisTableLookupSql = """
         SELECT candidate.schema, candidate.table_name, candidate.geometry_column,
-               candidate.geometry_type, candidate.srid, candidate.is_geography,
-               coalesce(attribute.attnotnull, false) AS is_geometry_required
+               candidate.geometry_type, candidate.srid, candidate.is_geography
         FROM (
             SELECT
                 f_table_schema as schema,
@@ -585,7 +584,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
         var discoverySchemas = CommittedSinkSchemaGate.DiscoverySchemas(
             _schemaConfiguration, _schemaContext?.CurrentSchema, schema);
 
-        (string Schema, string Table, string GeometryColumn, string GeometryType, int Srid, bool IsGeography, bool IsGeometryRequired) found;
+        (string Schema, string Table, string GeometryColumn, string GeometryType, int Srid, bool IsGeography) found;
 
         await using (var command = new NpgsqlCommand(PostGisTableLookupSql, connection, transaction))
         {
@@ -602,8 +601,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
                 return null;
             }
 
-            found = (reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-                reader.GetInt32(4), reader.GetBoolean(5), reader.GetBoolean(6));
+            found = (reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetInt32(4), reader.GetBoolean(5));
         }
 
         return new TableInfo
@@ -614,7 +612,6 @@ internal sealed class PostgreSqlTableDiscoveryService(
             GeometryType = found.GeometryType,
             Srid = found.Srid,
             IsGeography = found.IsGeography,
-            IsGeometryRequired = found.IsGeometryRequired,
             EstimatedRows = await GetEstimatedRowCountAsync(connection, found.Schema, found.Table, cancellationToken, transaction),
             Columns = await GetTableColumnsAsync(connection, found.Schema, found.Table, cancellationToken, transaction)
         };

@@ -318,7 +318,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return selectedColumns.FirstOrDefault(c => IsDefaultPrimaryKeyName(c.Name))?.Name;
     }
 
-    private static bool IsDefaultPrimaryKeyName(string name)
+    internal static bool IsDefaultPrimaryKeyName(string name)
     {
         return name.Equals("id", StringComparison.OrdinalIgnoreCase)
                || name.Equals("objectid", StringComparison.OrdinalIgnoreCase)
@@ -327,8 +327,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private readonly record struct PublishedGeometryField(string Name, MetadataV2FieldType FieldType)
     {
-        public bool IsNullable { get; init; } = true;
-
         public static PublishedGeometryField? Planar(string? column)
             => string.IsNullOrWhiteSpace(column)
                 ? null
@@ -342,11 +340,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     tableInfo.IsGeography
                     && string.Equals(column, tableInfo.GeometryColumn, StringComparison.OrdinalIgnoreCase)
                         ? MetadataV2FieldType.Geography
-                        : MetadataV2FieldType.Geometry)
-                {
-                    IsNullable = !tableInfo.IsGeometryRequired
-                        || !string.Equals(column, tableInfo.GeometryColumn, StringComparison.OrdinalIgnoreCase)
-                };
+                        : MetadataV2FieldType.Geometry);
     }
 
     private static List<LayerFieldInsert> BuildLayerFields(
@@ -394,7 +388,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 spatial.Name,
                 spatial.FieldType,
                 null,
-                spatial.IsNullable,
+                true,
                 spatial.FieldType == MetadataV2FieldType.Geography ? "Geography" : "Geometry"));
         }
 

@@ -39,7 +39,7 @@ Accepted on `GET /stac/search` as query parameters and on `POST /stac/search` as
 | `ids` | Comma-separated item ids in GET; a JSON string array in POST. |
 | `intersects` | GeoJSON geometry filter. |
 | `fields` | Include/exclude field selection (fields extension). Names that no item has are ignored. |
-| `sortby` | Sort expressions (sort extension). A search over several collections orders text by character code, so all collections share one order. |
+| `sortby` | Sort expressions (sort extension). A search over several collections orders text by character code, so all collections share one order. An ordinary index cannot serve that order. For large collections, add one on the sorted column: `CREATE INDEX CONCURRENTLY ON gis.scenes (platform COLLATE "C")`. |
 | `filter`, `filter-lang`, `filter-crs` | CQL2 filtering (filter extension). `id` compares as text with `=`, `<>`, `IN` and `NOT IN`. |
 
 A `POST` body member that is not named in this table returns `400` and is named in the error.

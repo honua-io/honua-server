@@ -191,12 +191,12 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var projectedProperties = query.OutFields?.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
             query = EnsureGmlOutFields(WidenOutFieldsForComputed(query, exposedFields), callerResource, outputFormat);
             var hiddenFields = GetHiddenFields(resource);
-            if (!string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) &&
-                query.OutFields is { } storageFields && resource.FindPrimaryIdField() is { } identifier &&
+            if (query.OutFields is { } storageFields && resource.FindPrimaryIdField() is { } identifier &&
                 !storageFields.Contains(identifier.Name, StringComparer.OrdinalIgnoreCase))
             {
-                // Fetch identity for the top-level ID without expanding the requested response properties.
+                // Fetch identity for the top-level ID and the next link without expanding the requested response properties.
                 query = query with { OutFields = storageFields.Add(identifier.Name) };
+                hiddenFields = hiddenFields.Add(identifier.Name);
             }
             var outputAxisOrder = unifiedQuery.OutputCrs?.AxisOrder ?? AxisOrder.EastNorth;
             var outputCrsUri = unifiedQuery.OutputCrs?.Uri ?? "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
