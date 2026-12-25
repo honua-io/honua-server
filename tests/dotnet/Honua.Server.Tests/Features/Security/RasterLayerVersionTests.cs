@@ -11,7 +11,7 @@ using Honua.TestKit.Constants;
 namespace Honua.Server.Tests.Features.Security;
 
 // Version management covers feature layers only. Each request is first made while the service has a feature layer, where
-// it succeeds.
+// it succeeds. The service answers to its name and to its metadata id.
 [Collection("Database")]
 [Protocol(TestProtocols.FeatureServer)]
 [Operation(Operations.Update)]
@@ -19,7 +19,7 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
 {
     private const int RasterLayer = 0;
     private const int FeatureLayer = 1;
-    private const string Versions = "/rest/services/" + RasterCatalogFixture.RasterService + "/VersionManagementServer";
+    private static readonly string[] _addresses = [RasterCatalogFixture.RasterServiceName, RasterCatalogFixture.RasterService];
 
     private static readonly AccessPolicy _policy = new() { AllowAnonymous = true, AllowedWriteRoles = [RasterCatalogFixture.Editor] };
 
@@ -34,8 +34,26 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
     };
 
     private HttpClient _client = null!;
+    private string _service = RasterCatalogFixture.RasterService;
 
-    public static TheoryData<string> Requests => [.. _requests.Keys];
+    public static TheoryData<string> Addresses => [.. _addresses];
+
+    public static TheoryData<string, string> Requests
+    {
+        get
+        {
+            var data = new TheoryData<string, string>();
+            foreach (var address in _addresses)
+            {
+                foreach (var name in _requests.Keys)
+                {
+                    data.Add(address, name);
+                }
+            }
+
+            return data;
+        }
+    }
 
     public async Task InitializeAsync()
     {
@@ -54,8 +72,9 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/post")]
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/reconcile")]
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/restoreRows")]
-    public async Task VersionEdit_ServiceWithoutAFeatureLayer_IsRefused(string name)
+    public async Task VersionEdit_ServiceWithoutAFeatureLayer_IsRefused(string address, string name)
     {
+        _service = address;
         var (operation, form) = _requests[name];
         var version = await CreateEditedVersionAsync();
         var stored = await fixture.StoredAsync();
@@ -65,10 +84,32 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
         await ExpectRefusalAsync(await CreateEditedVersionAsync(), target => SendToVersionAsync(target, operation, form(RasterLayer)));
     }
 
-    [IntegrationTest]
-    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
-    public async Task ResolveConflicts_ServiceWithoutAFeatureLayer_IsRefused()
+    [IntegrationTheory]
+    [InlineData(RasterCatalogFixture.RasterServiceName, "false")]
+    [InlineData(RasterCatalogFixture.RasterServiceName, "true")]
+    [InlineData(RasterCatalogFixture.RasterService, "false")]
+    [InlineData(RasterCatalogFixture.RasterService, "true")]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/reconcile")]
+    public async Task Reconcile_ServiceWithoutAFeatureLayer_IsRefused(string address, string inAJob)
     {
+        _service = address;
+        var accepted = await SendToVersionAsync(await CreateEditedVersionAsync(), "reconcile", [("async", inAJob)]);
+        accepted.Should().NotContain("\"error\"");
+
+        await ExpectRefusalAsync(await CreateEditedVersionAsync(), async version =>
+        {
+            var refused = await SendToVersionAsync(version, "reconcile", [("async", inAJob)]);
+            refused.Should().Contain("no feature layers");
+            return refused;
+        });
+    }
+
+    [IntegrationTheory]
+    [MemberData(nameof(Addresses))]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
+    public async Task ResolveConflicts_ServiceWithoutAFeatureLayer_IsRefused(string address)
+    {
+        _service = address;
         var resolved = await ResolveAsync(await CreateConflictedVersionAsync(), FeatureLayer);
         resolved.Should().Contain("\"remaining\":0");
 
@@ -79,16 +120,22 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
         (await ResolveAsync(version, FeatureLayer)).Should().Contain("\"resolved\":1", "the conflict was still there");
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [MemberData(nameof(Addresses))]
     [Operation(Operations.Create)]
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/create")]
-    public async Task CreateVersion_ServiceWithoutAFeatureLayer_IsRefused()
-        => await ExpectRefusalAsync(string.Empty, _ => CreateVersionAsync());
+    public async Task CreateVersion_ServiceWithoutAFeatureLayer_IsRefused(string address)
+    {
+        _service = address;
+        await ExpectRefusalAsync(string.Empty, _ => CreateVersionAsync());
+    }
 
     [IntegrationTest]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task EditInAVersion_RasterLayer_IsRefused()
         => await ExpectRefusalAsync(await CreateEditedVersionAsync(), version => EditAsync(RasterCatalogFixture.RasterService, "OTHER", version));
+
+    private string VersionsUrl => $"/rest/services/{_service}/VersionManagementServer";
 
     private static string Rows(int layer) => $$"""[{"layerId":{{layer}},"objectIds":[1]}]""";
 
@@ -135,7 +182,7 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
     }
 
     private Task<string> CreateVersionAsync()
-        => PostFormAsync($"{Versions}/create", ("versionName", $"edits-{Guid.NewGuid():N}"), ("accessPermission", "private"));
+        => PostFormAsync($"{VersionsUrl}/create", ("versionName", $"edits-{Guid.NewGuid():N}"), ("accessPermission", "private"));
 
     private Task<string> ResolveAsync(string version, int layer)
         => SendToVersionAsync(version, "resolveConflicts",
@@ -147,7 +194,7 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
 
     private async Task<string> SendToVersionAsync(string version, string operation, (string Key, string Value)[] form)
     {
-        var answer = await PostFormAsync($"{Versions}/versions/{version}/{operation}", form);
+        var answer = await PostFormAsync($"{VersionsUrl}/versions/{version}/{operation}", form);
         using var json = JsonDocument.Parse(answer);
         return json.RootElement.TryGetProperty("statusUrl", out var status) ? await WaitForJobAsync(status.GetString()!) : answer;
     }

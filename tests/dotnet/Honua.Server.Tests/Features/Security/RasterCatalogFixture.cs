@@ -28,6 +28,7 @@ public sealed class RasterCatalogFixture : IAsyncLifetime
     public const string Editor = "layer-editor";
     public const string FeatureService = "feature-service";
     public const string RasterService = "image-service";
+    public const string RasterServiceName = "images";
     public const string FeatureDataset = "feature-dataset";
     public const string RasterDataset = "raster-dataset";
     private const string Referer = "https://raster-catalog.example/";
@@ -113,7 +114,7 @@ public sealed class RasterCatalogFixture : IAsyncLifetime
             SELECT 1;
             """);
 
-    // Every service and layer has every protocol, declares editing and has the given access policy.
+    // Every service and layer has every protocol, declares editing and has the given access policy. Each service has its own name.
     public void PublishForEditing(AccessPolicy policy, CatalogOrder order = CatalogOrder.FeaturesFirst)
         => App.MutateV2Graph(current => InOrder(order, _catalog! with
         {
@@ -123,6 +124,7 @@ public sealed class RasterCatalogFixture : IAsyncLifetime
             [
                 .. _catalog.Services.Select(service => service with
                 {
+                    Metadata = service.Metadata.Id == RasterService ? service.Metadata with { Name = RasterServiceName } : service.Metadata,
                     AccessPolicy = policy,
                     Protocols = ServiceProtocols.All,
                     Options = new Dictionary<string, JsonElement> { ["capabilities"] = JsonSerializer.SerializeToElement(_editing) },
