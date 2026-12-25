@@ -19,7 +19,7 @@ Import layers from GeoServer REST API.
 | Status | preview |
 | Surface maturity | 5 preview |
 | Registry entries | 5 |
-| Proving tests | 18 |
+| Proving tests | 20 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

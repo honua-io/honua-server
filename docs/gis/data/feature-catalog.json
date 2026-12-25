@@ -2578,7 +2578,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.PromoteDeployOperation_WhenParkedInReconciling_ForcesCutover",
-        "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission"
+        "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission",
+        "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.ReleaseRestoreCell_RestoreRequiresManualIntervention_HumanReleaseReopensDeployAdmission"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -4865,6 +4866,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.AdminServerErrorLogTests.AdminRequestThatCannotBeAnswered_LogsTheCauseUnderTheCorrelationIdOfTheAnswer",
         "Honua.Server.Tests.Features.Admin.OpsIncidentEndpointsTests.GetIncident_AbsentEpisode_ReturnsNotFound",
         "Honua.Server.Tests.Features.Admin.OpsIncidentEndpointsTests.GetIncident_DatabaseFailure_ReturnsUnavailableWithoutExceptionDetails",
         "Honua.Server.Tests.Features.Admin.OpsIncidentEndpointsTests.GetIncident_IncompleteEvidence_PreservesRecordedUnknownAndExplicitUncertainty",
@@ -4966,7 +4968,8 @@
         "Honua.Server.Tests.Features.Admin.ObservabilityEndpointsTests.GetTelemetryStatus_WhenOtlpMisconfigured_ProbeStateReflectsExporterMisconfigured",
         "Honua.Server.Tests.Features.Admin.ObservabilityEndpointsTests.GetTelemetryStatus_WhenOtlpNotConfigured_ReturnsRealtimeCapabilityAndNormalState",
         "Honua.Server.Tests.Features.Admin.ObservabilityEndpointsTests.GetTelemetryStatus_WhenTracingDisabled_ReturnsDisabledStatus",
-        "Honua.Server.Tests.Infrastructure.Monitoring.RecentErrorsEndpointTests.TelemetryStatusEndpoint_ReturnsStatusPayload"
+        "Honua.Server.Tests.Infrastructure.Monitoring.RecentErrorsEndpointTests.TelemetryStatusEndpoint_ReturnsStatusPayload",
+        "Honua.Server.Tests.Infrastructure.Monitoring.RecentErrorsEndpointTests.UnhandledEndpointException_IsRecordedWithItsRouteTemplate"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.GetTelemetryStatus_WithoutAuth_Returns401"
@@ -8141,7 +8144,10 @@
         "Honua.Server.Tests.Features.OperateStatus.OperateStatusEndpointsTests.GetStatus_WithOpsReadKey_IsAuthorized",
         "Honua.Server.Tests.Features.OperateStatus.OperateStatusEndpointsTests.GetStatus_WithoutAuth_IsUnauthorized",
         "Honua.Server.Tests.Features.OperateStatus.OperateStatusEndpointsTests.OpsReadKey_CanReadStatusAndFindings",
-        "Honua.Server.Tests.Features.OperateStatus.OperateStatusEndpointsTests.OpsReadKey_IsNarrowerThanAdminRead_DeniedNonOpsAdminSurface"
+        "Honua.Server.Tests.Features.OperateStatus.OperateStatusEndpointsTests.OpsReadKey_IsNarrowerThanAdminRead_DeniedNonOpsAdminSurface",
+        "Honua.Server.Tests.Features.OperationsToolset.OperateStatusDeployTests.GetStatus_DeployStillRunning_KeepsTheLastFinishedOutcome",
+        "Honua.Server.Tests.Features.OperationsToolset.OperateStatusDeployTests.GetStatus_NoDeploys_ReportsNoOutcome",
+        "Honua.Server.Tests.Features.OperationsToolset.OperateStatusDeployTests.GetStatus_ParkedDeploy_IsCountedUntilALaterDeployOfTheTarget"
       ],
       "security_tests": [],
       "proof_ledger_surface": "operate-status",
@@ -9053,6 +9059,7 @@
         "Honua.Server.Tests.Features.Geoprocessing.GeoprocessingOutputStoreReadinessEndpointTests.ReadinessProbe_AttestationMarkerRemoved_FailsClosedAndLivenessUnaffected",
         "Honua.Server.Tests.Features.Geoprocessing.GeoprocessingOutputStoreReadinessEndpointTests.ReadinessProbe_DevelopmentTopology_AttestationMarkerRemoved_FailsClosed",
         "Honua.Server.Tests.Features.Infrastructure.Hosting.ServerInstanceHeaderIntegrationTests.LivenessProbe_CarriesInstanceHeader_AndKeepsPlainTextBody",
+        "Honua.Server.Tests.Features.Infrastructure.Resilience.HealthProbesDuringDatabaseOutageTests.ProductionHost_WhenDatabaseIsUnavailable_StaysLiveAndReportsNotReady",
         "Honua.Server.Tests.Features.Security.HostValidationMiddlewareTests.HealthRequest_WithForgedHostHeader_AllowsRequest",
         "Honua.Server.Tests.HealthEndpointTests.LivenessEndpoint_MultipleRequests_AllSucceed",
         "Honua.Server.Tests.HealthEndpointTests.LivenessEndpoint_ReturnsHealthy",
@@ -9127,6 +9134,7 @@
         "Honua.Server.Tests.Features.Geoprocessing.GeoprocessingOutputStoreReadinessEndpointTests.ReadinessProbe_DevelopmentTopology_AttestationMarkerRemoved_FailsClosed",
         "Honua.Server.Tests.Features.Infrastructure.Hosting.ServerInstanceHeaderIntegrationTests.ReadinessProbe_CarriesInstanceHeader",
         "Honua.Server.Tests.Features.Infrastructure.Resilience.ConcurrentMigrationRecoveryIntegrationTests.DatabaseRecovery_TwoDegradedReplicasRecoverConcurrently_BothTransitionToReadyWithSingleApply",
+        "Honua.Server.Tests.Features.Infrastructure.Resilience.HealthProbesDuringDatabaseOutageTests.ProductionHost_WhenDatabaseIsUnavailable_StaysLiveAndReportsNotReady",
         "Honua.Server.Tests.Features.Security.SecurityComplianceTests.HTTPS_Redirection_ShouldBeEnforced",
         "Honua.Server.Tests.Features.Security.SecurityComplianceTests.SecurityHeaders_ShouldBePresent",
         "Honua.Server.Tests.HealthEndpointTests.ReadinessEndpoint_ReturnsReady",
@@ -9479,6 +9487,7 @@
         "Honua.ProviderSmoke.Tests.SqlServerProviderSmokeTests.OData_Features_ReturnsAllSeededFeatures",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.CreateFeature_OnEveryProtocol_IsAddressableByItsPublicId",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.EditableCopyWithStaleKeyAttributes_ServesEveryFeatureByItsStoreKey",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.NextLink_SourceTableWithSeparateObjectIdColumn_ReachesEveryRowOnce",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ODataApply_NaNOrHugeNumeric_ReturnsDefinedAggregates",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.UpdateFeature_EchoingUnchangedReadOnlyFields_IsAppliedOnEveryProtocol",
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.OData_QueryFeatures_ShouldReturnODataFormat",
@@ -9529,6 +9538,8 @@
         "Honua.Server.Tests.Features.Security.PublishedLayerNumberTests.Rows_StorageNumberOfADatasetWithDifferentLayers_AreRefusedUntilALayerIsNamed",
         "Honua.Server.Tests.Features.Security.PublishedLayerNumberTests.StorageNumber_AnotherLayerBecomesPrimary_EveryProtocolFollowsWithoutAKeptResponse",
         "Honua.Server.Tests.Features.Security.PublishedLayerNumberTests.StorageNumber_CallerMayReadOnlyTheOtherLayer_IsRefusedAfterThePrimaryLayerWasServed",
+        "Honua.Server.Tests.Features.Security.PublishedLayerODataNumberTests.DeltaLink_DatasetPublishedWithAndWithoutAFilter_ReturnsTheChangedRowOfTheLayer",
+        "Honua.Server.Tests.Features.Security.PublishedLayerODataNumberTests.LayerNumber_DatasetPublishedWithAndWithoutAFilter_IsTheOneThatLeadsToTheLayer",
         "Honua.Server.Tests.Features.Security.PublishedLayerReadTests.ODataExpand_LayersPublishedTwice_FiltersRelatedRows",
         "Honua.Server.Tests.Features.Security.PublishedLayerReadTests.ODataExpand_RelatedDatasetHasNoPrimaryLayer_AsksWhichLayerIsMeant",
         "Honua.Server.Tests.Features.Security.PublishedLayerScopeMatrixTests.Layer_CallerMayReadOnlyTheOtherLayer_IsRefusedAndTheOtherLayerIsServed",
@@ -9686,7 +9697,8 @@
         "Honua.Server.Tests.Features.Infrastructure.LayerEnablementIntegrationTests.DisabledLayer_ReturnsNotFoundAcrossProtocols",
         "Honua.Server.Tests.Features.Protocols.MetadataCrosswalkProtocolAgreementTests.GeoServicesAndOData_DescribeTheLayerFromTheCrosswalk",
         "Honua.Server.Tests.Features.Protocols.OData.ODataEndpointTests.Layer_ById_ReturnsLayer",
-        "Honua.Server.Tests.Features.Protocols.OData.ODataLayersExpandTests.Layer_WithExpandFeatures_IsRefusedLikeTheCollection"
+        "Honua.Server.Tests.Features.Protocols.OData.ODataLayersExpandTests.Layer_WithExpandFeatures_IsRefusedLikeTheCollection",
+        "Honua.Server.Tests.Features.Security.PublishedLayerODataNumberTests.LayerEntity_DatasetPublishedWithAndWithoutAFilter_HasTheNumberThatLeadsToTheLayer"
       ],
       "security_tests": [],
       "proof_ledger_surface": "odata-v4",
@@ -10150,6 +10162,7 @@
         "Honua.ProviderSmoke.Tests.SqlServerProviderSmokeTests.OgcFeatures_Items_ReturnsAllSeededFeatures",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.BackgroundImport_CompletionReceipt_PublishesWithoutDiscoveringPhysicalIdentifiers",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeactivatedConnection_PublicProtocolsAnswerServiceUnavailable",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.NorthingFirstCrs_FeatureItems_WriteTheNorthingFirst",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.OgcFeaturesInsert_OnLayerPublishedOverSourceTable_IsRefusedAndNeverPersisted",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.OgcFeaturesInsert_OnSourceBackedLayerDeclaringCreate_IsRefusedAsUnserviceable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.OgcGml_TextWithControlCharacter_IsWellFormedWithTheCharacterReplaced",
@@ -10201,6 +10214,7 @@
         "Honua.Server.Tests.Features.Caching.OgcResponseCacheLinkTests.GetItems_EquivalentQueryWithDifferentSelf_RequiresItsOwnETag",
         "Honua.Server.Tests.Features.Caching.OgcResponseCacheLinkTests.GetItems_PublicOriginChangesDuringRead_BindsLinksAndETagToLookupOrigin",
         "Honua.Server.Tests.Features.CloudDemo.CloudDemoEndpointsTests.StoryCollection_AfterReset_ReturnsSeededOgcFeatures",
+        "Honua.Server.Tests.Features.Infrastructure.Monitoring.FeatureExportErrorLogTests.CsvExport_ThatCannotRead_LogsTheCauseOnceAndKeepsItFromTheClient",
         "Honua.Server.Tests.Features.Infrastructure.PostgresCachedPlanAutoHealEndpointTests.QueryOgcFeatures_AfterAlterTableOnBackingTable_AutoHealsAndReturnsHttp200",
         "Honua.Server.Tests.Features.ProtocolParity.ProtocolErrorEnvelopeTests.Error_SameClientErrorOnEveryProtocol_AnswersItsStatusInAnErrorDocument",
         "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
@@ -10712,6 +10726,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.OgcCollectionMap_RowInsertedAfterPublish_IsDrawn",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.OgcCollectionMap_SourceTableDroppedAfterPublish_ReportsTheMissingSource",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_MapViewsOfEverySize_DrawTheFeatureInItsPlace",
         "Honua.Server.Tests.Features.Infrastructure.Rendering.StyledVectorMapRenderTests.GetCollectionMap_Datetime_FiltersVectorFeatures",
         "Honua.Server.Tests.Features.Infrastructure.Rendering.StyledVectorMapRenderTests.GetCollectionMap_OutputCrs_TransformsBboxAndReportsRenderedCrs",
         "Honua.Server.Tests.Features.Infrastructure.Rendering.StyledVectorMapRenderTests.GetCollectionMap_TransparentAndBgcolor_AreRendered",
@@ -11356,6 +11371,9 @@
       "protocol": "nested-standard",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.NorthingFirstCrs_WmsBox_StartsWithTheNorthing",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_FeatureInfoOnTheWorldView_FindsTheFeatureAndNothingFarFromIt",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_MapViewsOfEverySize_DrawTheFeatureInItsPlace",
         "Honua.Server.Tests.Features.Admin.AdminDiscoveryCapabilitiesMetadataTests.UpdateServiceDiscovery_WritesCapabilitiesMetadataAndRecordsHistory",
         "Honua.Server.Tests.Features.Admin.AdminDiscoveryMetadataEndpointsTests.UpdateLayer_RoundTripsThroughProtocolAndPreservesOtherMetadata",
         "Honua.Server.Tests.Features.Admin.AdminDiscoveryMetadataEndpointsTests.UpdateService_UnrelatedProtocolEditPreservesDiscovery",
@@ -11373,6 +11391,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogCapabilitiesMetadataTests.GetCapabilities_PartialFolderMetadata_InheritsGlobalContactAndStatements",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogCapabilitiesMetadataTests.WmsCapabilities_DescribedByLink_UsesEffectiveMetadata",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogCapabilitiesMetadataTests.WmsCapabilities_MetadataLinkAndCrs_UseCatalogAndRequestedRoute",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogCapabilitiesMetadataTests.WmsCapabilities_RequestLimits_AreDeclaredInTheOnlyVersionThatHasThem",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogCapabilitiesMetadataTests.WmsCapabilities_UntitledLayerWithoutMetadataLink_KeepsOwnNameAndOmitsMetadataUrl",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsLayerBoundsTests.Wms_GetMap_DuplicateLayers_QueriesFeatureReaderOnce",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsLayerBoundsTests.Wms_GetMap_LayersOverCap_ReturnsInvalidParameterValue",
@@ -12181,6 +12200,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ServiceDescription_GetAndPost_StatesTheItemLimits",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceInfoTests.GeometryServerInfo_ReturnsServiceDescriptor"
       ],
       "security_tests": [],
@@ -12196,7 +12216,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Area_GetMissingParameters_Returns400"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Area_GetMissingParameters_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.GeodeticOperation_GetAndPost_MatchesTheEllipsoid"
       ],
       "security_tests": [],
       "proof_ledger_surface": "geometry-service",
@@ -12211,6 +12232,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.Overlay_GetAndPost_ReturnsTheCalculatedShape",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.AutoComplete_GetMissingPolylines_Returns400"
       ],
       "security_tests": [],
@@ -12227,6 +12249,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerDeepProbeIntegrationTests.Buffer_ExcessiveDistanceOutsideProjectionDomain_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.GeodeticOperation_GetAndPost_MatchesTheEllipsoid",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceBufferTests.Buffer_DocumentedCommaSeparatedPointShorthand_ReturnsPolygon",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceBufferTests.Buffer_GetMissingParameters_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceBufferTests.Buffer_GetWithQueryString_ReturnsPolygon",
@@ -12247,7 +12270,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Clip_GetMissingParameters_Returns400"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Clip_GetMissingParameters_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.Overlay_GetAndPost_ReturnsTheCalculatedShape"
       ],
       "security_tests": [],
       "proof_ledger_surface": "geometry-service",
@@ -12262,6 +12286,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceMeasureAnalysisTests.ConvexHull_GetMissingParameters_Returns400"
       ],
       "security_tests": [],
@@ -12277,6 +12302,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.Overlay_GetAndPost_ReturnsTheCalculatedShape",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Cut_GetMissingCutter_Returns400"
       ],
       "security_tests": [],
@@ -12292,6 +12318,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceGeneratedVertexLimitTests.Densify_GetAboveTheVertexLimit_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceMeasureAnalysisTests.Densify_GetMissingMaxSegmentLength_Returns400"
       ],
@@ -12309,7 +12336,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Difference_GetMissingParameters_Returns400",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Difference_GetWithValidParameters_ReturnsGeometry"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Difference_GetWithValidParameters_ReturnsGeometry",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.Overlay_GetAndPost_ReturnsTheCalculatedShape"
       ],
       "security_tests": [],
       "proof_ledger_surface": "geometry-service",
@@ -12340,6 +12368,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.GeodeticOperation_GetAndPost_MatchesTheEllipsoid",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.FindTransformations_GetMissingOutSR_Returns400"
       ],
       "security_tests": [],
@@ -12370,6 +12399,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceMeasureAnalysisTests.Generalize_GetMissingMaxDeviation_Returns400"
       ],
       "security_tests": [],
@@ -12386,7 +12416,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_GetMissingParameters_Returns400",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_GetWithValidParameters_ReturnsGeometry"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_GetWithValidParameters_ReturnsGeometry",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.Overlay_GetAndPost_ReturnsTheCalculatedShape"
       ],
       "security_tests": [],
       "proof_ledger_surface": "geometry-service",
@@ -12401,6 +12432,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceMeasureAnalysisTests.LabelPoints_GetMissingParameters_Returns400"
       ],
       "security_tests": [],
@@ -12416,7 +12448,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Length_GetMissingParameters_Returns400"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Length_GetMissingParameters_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.GeodeticOperation_GetAndPost_MatchesTheEllipsoid"
       ],
       "security_tests": [],
       "proof_ledger_surface": "geometry-service",
@@ -12431,6 +12464,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Offset_GetMissingOffsetDistance_Returns400"
       ],
       "security_tests": [],
@@ -12446,6 +12480,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.GeodeticOperation_GetAndPost_MatchesTheEllipsoid",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceProjectTests.Project_GetMissingParameters_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceProjectTests.Project_GetWithQueryString_ReturnsProjectedGeometry",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSecurityTests.Project_GetHostileSpatialReferenceInjection_Returns400"
@@ -12465,6 +12500,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.Overlay_GetAndPost_ReturnsTheCalculatedShape",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceMeasureAnalysisTests.Relation_GetMissingRelation_Returns400"
       ],
       "security_tests": [],
@@ -12480,6 +12516,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.Overlay_GetAndPost_ReturnsTheCalculatedShape",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Reshape_GetMissingReshaper_Returns400"
       ],
       "security_tests": [],
@@ -12495,6 +12532,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSimplifyTests.Simplify_GetMissingParameters_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSimplifyTests.Simplify_GetWithQueryString_ReturnsGeometry"
       ],
@@ -12526,6 +12564,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.TrimExtend_GetMissingTrimLine_Returns400"
       ],
       "security_tests": [],
@@ -12542,7 +12581,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Union_GetMissingParameters_Returns400",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Union_GetWithValidParameters_ReturnsGeometry"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Union_GetWithValidParameters_ReturnsGeometry",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.Overlay_GetAndPost_ReturnsTheCalculatedShape"
       ],
       "security_tests": [],
       "proof_ledger_surface": "geometry-service",
@@ -12966,7 +13006,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.BandIds_ZeroBasedOnStatisticsHistogramsAndExportImage_AddressTheSameBand",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeHistograms_Get_WithEnvelope_ReturnsHistograms",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeHistograms_Get_WithoutGeometry_ReturnsBadRequest"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeHistograms_Get_WithoutGeometry_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerHistogramBinEdgesTests.ConstantHistograms_SoapAndRest_PreserveSqlCentersCountsAndNoData"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -13032,7 +13073,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ConfJson_ReturnsServiceDescriptor_InGeoServicesRuntimeCompatibleShape"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ConfJson_ReturnsServiceDescriptor_InGeoServicesRuntimeCompatibleShape",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterDescription_ByLayerAndService_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -13408,7 +13450,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryBoundary_GetAndPost_ReturnsShapeAndArea"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryBoundary_GetAndPost_ReturnsShapeAndArea",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -13454,7 +13497,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.Slices_GetAndPost_NonMultidimensionalLayer_ReturnEmptySlices",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.Slices_NonExistentLayer_ReturnsNotFound"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.Slices_NonExistentLayer_ReturnsNotFound",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerMultidimensionalSoapTests.PersistedCoverage_SoapPropertySetsPreserveSqlAndRestSemantics"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -13594,7 +13638,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemKeyProperties_ByServiceName_ReturnsSelectedRasterProperties"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemKeyProperties_ByServiceName_ReturnsSelectedRasterProperties",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterDescription_ByLayerAndService_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -13975,6 +14020,7 @@
         "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsTwoTaskTests.SettingsSavedOnTaskA_ApplyToProtocolRoutesOnTaskB",
         "Honua.Server.Tests.Features.Caching.GeoServicesIndentedJsonCacheTests.Metadata_PjsonIsIndented_AndTheCompactDocumentStaysCompact",
         "Honua.Server.Tests.Features.FeatureStore.SourceBackedLayerEditRefusalTests.Metadata_LayerServedFromSourceTable_DoesNotAdvertiseEditing",
+        "Honua.Server.Tests.Features.Infrastructure.Monitoring.ClientDisconnectLogTests.ServiceMetadataWhoseClientLeft_IsNotLoggedAsAnError",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesCatalogGeocodeServerTests.Catalogs_PublicLocatorAndRestrictedFeatures_ExposeOnlyLocatorToAnonymousCaller",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_AdminAndRoleControlsAgreeWithServiceAndLayerHandoffs",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_DeniedDirectory_UsesSoapFaultWithRestStatus",
@@ -14024,6 +14070,7 @@
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.FeatureServerEndpoint_OidcEnabled_RequiresAuthByDefault",
         "Honua.Server.Tests.Infrastructure.Middleware.SecurityHeadersMiddlewareTests.SecurityHeaders_FeatureServerEndpoint_AppliesSecurityHeaders",
         "Honua.Server.Tests.LimitsEnforcementTests.ServiceMetadata_ExposesConfiguredLimits",
+        "Honua.Server.Tests.ProductionMode.ProductionModeFindingsTests.DefaultsBehindACdn_AfterServingEveryKindOfResponse_HaveNoOpenFinding",
         "Honua.Server.Tests.Seed.AdminSampleSeedFeatureServerTests.FeatureServerMetadata_WithAdminSampleSeed_ListsPreviewLayers",
         "Honua.Server.Tests.Seed.AdminSampleSeedFixtureTests.AdminSampleSeed_DeclaresPreviewableFeatureServerFixture"
       ],
@@ -14098,6 +14145,7 @@
       "proving_tests": [
         "Honua.Server.Tests.FeatureServerEndpointTests.ServiceQueryFeatures_GetWithLayerId_ReturnsFilteredFeatures",
         "Honua.Server.Tests.FeatureServerEndpointTests.ServiceQueryFeatures_GetWithMalformedLayersDelimiter_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Infrastructure.Monitoring.ClientDisconnectLogTests.ReadWhoseClientLeft_IsNotLoggedAsAnError",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.RestCatalog_AdminAndRoleOperationHandoffsAgreeWithCatalogVisibility",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAdmissionErrorTests.Query_WhenAdmissionUnavailable_Preserves503ErrorAndRetryAfter",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBindingTests.HandleServiceQueryLayerAsync_ValidatedStorageLayer_DoesNotReloadBinding",
@@ -14283,7 +14331,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceValidateSql_MissingSql_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceValidateSql_NonExistentService_ReturnsNotFound",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceValidateSql_OrderByType_ReturnsIsValid",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceValidateSql_StatementType_ReturnsIsValid"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceValidateSql_StatementType_ReturnsIsValid",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
@@ -14470,6 +14519,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAnalyticsHiddenFieldTests.GenerateRenderer_VisibleUniqueValueField_StillClassifies",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerWhereConditionTests.GenerateRenderer_WhereIsNotACondition_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerWrongKindJsonParameterTests.GenerateRenderer_NonObjectClassificationDef_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Security.PublishedLayerReadTests.GenerateRenderer_LayerPublishedTwice_ClassifiesThePublishedRows",
         "Honua.Server.Tests.Features.Security.StyleSuggestionSecurityTests.GenerateRenderer_Anonymous_RequiresAuthentication",
         "Honua.Server.Tests.Features.Security.StyleSuggestionSecurityTests.GenerateRenderer_LayerOutsideService_ReturnsNotFound",
@@ -14578,6 +14628,8 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWithTemporalColumn_DrivesTimeFilteringConsistentlyAcrossProtocols",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.QueryOutSrWithRowsOutsideTheGeographicRange_ServesThoseRowsWithoutGeometry",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.QuerySourceLayer_PublishedColumnDroppedAtTheSource_NamesTheLayerAndColumnInEachProtocol",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Query_EnvelopeReachingPastTheWorld_ReturnsTheFeaturesInside",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Query_EnvelopeThatIsNoAreaOfTheWorld_IsRefused",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReadLayerWithOneNonFiniteRow_EveryFormat_ServesThatFeatureWithoutGeometry",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReplaceImport_ColumnNewInReplacementFile_IsPublishedOnBoundLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReplaceImport_DifferentTargetCrsUnderPublishedLayer_IsRefusedAndLayerKeepsServing",
@@ -14842,6 +14894,7 @@
         "Honua.Server.Tests.Infrastructure.Authentication.ScopedJobCallbackAuthenticationTests.CurrentCapability_ReadsProtectedData_AndCannotReachAnotherLayerOrService",
         "Honua.Server.Tests.Infrastructure.Authentication.ScopedJobCallbackAuthenticationTests.InvalidCapability_IsRejectedBeforeDataAndNeverFallsBackToAdmin",
         "Honua.Server.Tests.LimitsEnforcementTests.QueryGet_NoRecordCount_UsesDefaultLimit",
+        "Honua.Server.Tests.ProductionMode.ProductionModeFindingsTests.DefaultsBehindACdn_AfterServingEveryKindOfResponse_HaveNoOpenFinding",
         "Honua.Server.Tests.Seed.AdminSampleSeedFeatureServerTests.FeatureServerGeoJsonQuery_WithProjectedAdminRoute_ReturnsWgs84Coordinates",
         "Honua.Server.Tests.Seed.AdminSampleSeedFixtureTests.AdminSampleSeed_DeclaresPreviewableFeatureServerFixture",
         "Honua.Server.Tests.Seed.ClientCompatSeedMigratedDatabaseTests.ClientCompatSeed_OnServerMigratedDatabase_ServesTheTenFixtureNamesAndAcceptsScratchLayerWrites",
@@ -14945,7 +14998,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryAttachmentsMaskedFieldTests.QueryAttachments_DefinitionExpressionNamingMaskedField_ReadsAsUnknownField",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryAttachmentsMaskedFieldTests.QueryAttachments_RefusedLayerWithDefinitionExpression_ReturnsForbidden",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryAttachmentsMaskedFieldTests.QueryAttachments_RefusedLayerWithoutDefinitionExpression_ReturnsForbidden",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerWhereConditionTests.QueryAttachments_DefinitionExpressionIsNotACondition_IsRefusedAsInvalid"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerWhereConditionTests.QueryAttachments_DefinitionExpressionIsNotACondition_IsRefusedAsInvalid",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
@@ -14972,6 +15026,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBinsTests.QueryBins_MissingBin_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBinsTests.QueryBins_WronglyTypedBinMember_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBinsTests.QueryBins_WronglyTypedOutStatisticsMember_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Security.GaSecurityFieldMaskMatrixTests.MaskedField_FeatureServerAnalytics_ReadsAsUnknownField",
         "Honua.Server.Tests.Features.Security.PublishedLayerReadTests.QueryBins_LayerPublishedTwice_CountsTheRowsOfThePublishedLayer"
       ],
@@ -15010,6 +15065,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsTests.QueryDateBins_WronglyTypedOutStatisticsMember_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsTests.QueryDateBins_YearCalendarBin_ReturnsExactBucketCounts",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ProviderRoutedTileAndH3EndpointTests.QueryDateBins_SourceBackedLayer_UsesBindingScopedFeatureReader",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Security.GaSecurityFieldMaskMatrixTests.MaskedField_FeatureServerAnalytics_ReadsAsUnknownField"
       ],
       "security_tests": [
@@ -15065,6 +15121,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerExceptionMappingTests.QueryRelatedRecords_WhenServiceThrowsKnownInvalidQueryInvalidOperation_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerExceptionMappingTests.QueryRelatedRecords_WhenServiceThrowsUnexpectedInvalidOperation_ReturnsInternalServerError",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerWhereConditionTests.QueryRelatedRecords_WhereIsNotACondition_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerOptionalProjectionTests.RelatedQuery_WithoutProjector_PreservesSourceCoordinatesAndAttributeOnlyRequests",
         "Honua.Server.Tests.Features.Security.MaskedFieldDisclosureTests.QueryRelatedRecords_ListsNoMaskedRelatedField",
         "Honua.Server.Tests.Features.Security.MaskedFieldDisclosureTests.QueryRelatedRecords_RelationshipKeyedOnMaskedField_ReadsAsUnknownRelationship",
@@ -15144,6 +15201,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerTopFeaturesRankingTests.QueryTopFeatures_GroupByFieldInOtherCase_RanksWithinEachGroup",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerTopFeaturesRankingTests.QueryTopFeatures_OrderByField_RanksByFieldTypeThenObjectId",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerTopFeaturesTemporalTests.QueryTopFeatures_TemporalAttributes_ReturnCalendarDateAndEpochTimestamp",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Security.GaSecurityFieldMaskMatrixTests.MaskedField_FeatureServerAnalytics_ReadsAsUnknownField"
       ],
       "security_tests": [],
@@ -15229,6 +15287,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryHiddenFieldTests.ValidateSql_HiddenField_IsInvalidLikeAnUndeclaredField",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerWhereConditionTests.ValidateSql_TextFieldAsAWhere_IsInvalid",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerWhereConditionTests.ValidateSql_TextFieldAsAnExpression_IsValid",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Security.MaskedFieldDisclosureTests.ValidateSql_MaskedField_ReadsAsAnUndeclaredField"
       ],
       "security_tests": [],
@@ -15594,6 +15653,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.Colormap_WithColormapRenderingRule_ReturnsResolvedStops"
       ],
       "security_tests": [],
@@ -15610,7 +15670,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeCacheInfo_GetAndPost_ReturnsDynamicCacheInfo"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeCacheInfo_GetAndPost_ReturnsDynamicCacheInfo",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15625,7 +15686,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15640,7 +15702,9 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerSoapParityTests.ComputeHistogramsAoi_MatchesRestComputeHistograms"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15656,7 +15720,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputePixelLocation_GetAndPost_UsesRasterGeoTransform"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputePixelLocation_GetAndPost_UsesRasterGeoTransform",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15702,7 +15767,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ServiceRoutes_AliasedPublication_BindHandlersToResolvedPublicationNotLayerIndex"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15733,7 +15799,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ExportImageByService_ResolvesBothRoutesWithExportAuthorization"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ExportImageByService_ResolvesBothRoutesWithExportAuthorization",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRawPixelExportTests.RestExportImage_RawFormatWithNativePixelType_ReturnsFixturePixelBlock"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15796,7 +15863,9 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.Histograms_GetAndPost_ReturnPerBandHistograms"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.Histograms_GetAndPost_ReturnPerBandHistograms",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerSoapParityTests.HistogramsSoap_MatchRestHistograms"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15862,7 +15931,9 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ServiceRoutes_AliasedPublication_BindHandlersToResolvedPublicationNotLayerIndex"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ServiceRoutes_AliasedPublication_BindHandlersToResolvedPublicationNotLayerIndex",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerSoapParityTests.KeyPropertiesSoap_MatchesRestKeyProperties"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15926,7 +15997,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerSoapParityTests.MultidimensionalInfoAndSupportsTime_MatchRest"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15956,7 +16028,9 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerSoapParityTests.CatalogSoapOperations_MatchRestQuery"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15972,7 +16046,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryBoundary_GetAndPost_ReturnsShapeAndArea"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryBoundary_GetAndPost_ReturnsShapeAndArea",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -15987,6 +16062,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.RasterAttributeTable_GetAndPost_ReturnSchemaWithNoRows"
       ],
       "security_tests": [],
@@ -16002,6 +16078,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.RasterFunctionInfos_GetAndPost_ListSupportedFunctions"
       ],
       "security_tests": [],
@@ -16017,7 +16094,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerMultidimensionalSoapTests.PersistedCoverage_SoapPropertySetsPreserveSqlAndRestSemantics"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -16032,6 +16110,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.Statistics_GetAndPost_ReturnPerBandStatistics"
       ],
       "security_tests": [],
@@ -16082,7 +16161,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemImage_ExistingRaster_ReturnsSelectedRasterPixels"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemImage_ExistingRaster_ReturnsSelectedRasterPixels",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterItemPicture_ByService_DrawsOnlyTheRequestedRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -16112,7 +16192,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemInfo_ExistingRaster_ReturnsCanonicalMetadata"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemInfo_ExistingRaster_ReturnsCanonicalMetadata",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterDescription_ByLayerAndService_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -16127,7 +16208,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemHistograms_ExistingRaster_ReturnsBandHistograms"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemHistograms_ExistingRaster_ReturnsBandHistograms",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterDescription_ByLayerAndService_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -16172,7 +16254,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemThumbnail_ExistingRaster_RendersLockedRasterImage"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetRasterItemThumbnail_ExistingRaster_RendersLockedRasterImage",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterItemPicture_ByService_DrawsOnlyTheRequestedRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -16263,9 +16346,8 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetCapabilities_NonTimeAwareLayer_DoesNotAdvertiseTimeDimension",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetCapabilities_TimeAwareLayer_AdvertisesTimeDimension",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetFeatureInfo_NonTimeAwareLayer_WithTime_IgnoresTime",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetMap_CiteAutosLayer_WithCsvTimeInstants_BypassesGenericParser",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetMap_CiteAutosLayer_WithTimeCurrent_BypassesGenericParser",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetMap_CiteAutosMixedWithRegularLayer_RejectsUnparseableTime",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetMap_DeclaredTimeDimension_AnswersInstantsWithTheNearestValueAndRefusesUndeclaredCurrent",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetMap_InstantWithinRowInterval_RendersWithoutNearestSubstitution",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetMap_InvalidEndTimeField_WithTime_IgnoresTimeAndReturnsImage",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsTemporalTests.Wms_GetMap_InvalidLayer_WithBlankExceptions_ReturnsHttp200Image",
@@ -16428,6 +16510,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_FeatureInfoOnTheWorldView_FindsTheFeatureAndNothingFarFromIt",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_ZoomedOutRenders_DrawTheFeature",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WmtsGetTile_RowInsertedAfterPublish_IsDrawn",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WmtsGetTile_RowInsertedAfterTileWasServed_IsDrawn",
@@ -16543,7 +16626,8 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.OgcClassicWmtsTests.Wmts_Restful_GetTile_WithMalformedAdditionalQueryEncoding_DoesNotReturnServerError",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.OgcClassicWmtsTests.Wmts_Restful_GetTile_WithMalformedEncodedPathSegment_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.OgcClassicWmtsTests.Wmts_Restful_GetTile_WithMalformedPercentEncoding_ReturnsBadRequest",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsGetTileParameterValidationTests.Restful_PathWithUnexpectedSegmentCount_ReturnsNotFound"
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsGetTileParameterValidationTests.Restful_PathWithUnexpectedSegmentCount_ReturnsNotFound",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsJsonFeatureInfoTests.GetFeatureInfo_Json_ReturnsNativeClientGeoJson"
       ],
       "security_tests": [],
       "proof_ledger_surface": "map-server",
@@ -16559,7 +16643,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_AllLayersAndTables_ReturnsLayerMetadata",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_AllLayersAndTables_WithInvalidIdentifier_ReturnsBadRequest"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_AllLayersAndTables_WithInvalidIdentifier_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_LayerMetadataPost_ReturnsIdenticalCompleteGetDocument"
       ],
       "security_tests": [],
       "proof_ledger_surface": "map-server",
@@ -16733,6 +16818,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Find_SourceTableChangedAfterPublish_SearchesTheLiveRows",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.RestCatalog_AdminAndRoleOperationHandoffsAgreeWithCatalogVisibility",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerFindConformanceTests.Find_WithUnknownFieldInLayerDefs_ReturnsBadRequestInsteadOfSkippingLayer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerFindConformanceTests.Find_WithValidLayerDefs_ReturnsMatchingFeatures",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerFindMaskedFieldTests.Find_SearchFieldsNamingMaskedField_FindsNothingLikeAnUnknownField",
@@ -16796,6 +16882,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_ServiceGenerateRenderer_WithLayer_ReturnsSimpleRenderer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_ServiceGenerateRenderer_WithoutLayer_ReturnsBadRequest"
       ],
@@ -16863,6 +16950,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportTilesJobEndpointTests.ExportTiles_CompactV2_SubmitStatusCancelResult",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportTilesJobResultTests.ExportTilesJob_CancelledOrFinished_ReportsItsStateAndDeliversOnlyTheFinishedPackage",
         "Honua.Server.Tests.Features.Tiles.TileExportDurableRecoveryTests.ArtifactExpiry_AfterSuccess_ProducesStableNotFound",
         "Honua.Server.Tests.Features.Tiles.TileExportDurableRecoveryTests.Execution_EmitsJobTransitionMetricsCarryingJobIdentifiers",
         "Honua.Server.Tests.Features.Tiles.TileExportDurableRecoveryTests.Retry_WithFreshKey_ReusesCompletedPackageCheckpoint",
@@ -16883,6 +16971,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportTilesJobEndpointTests.ExportTiles_CompactV2_SubmitStatusCancelResult",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportTilesJobResultTests.ExportTilesJob_CancelledOrFinished_ReportsItsStateAndDeliversOnlyTheFinishedPackage",
         "Honua.Server.Tests.Features.Tiles.TileExportDurableRecoveryTests.ArtifactExpiry_AfterSuccess_ProducesStableNotFound",
         "Honua.Server.Tests.Features.Tiles.TileExportDurableRecoveryTests.GetResult_ObsoletePublicationWatermarkOnDifferentReplica_RequiresResubmission",
         "Honua.Server.Tests.Features.Tiles.TileExportDurableRecoveryTests.Submit_OnOneReplica_StatusAndResult_ConvergeOnAnother",
@@ -16930,6 +17019,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerDynamicLayerLimitTests.DynamicLayers_OverTheLayerLimit_AreRefused",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerDynamicLayerLimitTests.DynamicLayers_WithinTheLimit_AreAccepted",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_AfterCachedValidRequest_InvalidSizeReturnsBadRequest",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_GetAndPost_DrawsTheLayerInTheRequestedSize",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_ReturnsLegendLayers",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_WithDynamicLayerSimpleRenderer_ReturnsRequestSwatch",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_WithInvalidIdentifier_ReturnsBadRequest",
@@ -16954,6 +17044,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_ServiceQuery_GetWithLayerDefs_ExcludesFeatures",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_ServiceQuery_GetWithLayerId_ReturnsFeatures",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_ServiceQuery_WithMalformedLayersDelimiter_ReturnsBadRequest"
@@ -16990,7 +17081,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_QueryLegends_ReturnsLegendLayers"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_GetAndPost_DrawsTheLayerInTheRequestedSize"
       ],
       "security_tests": [],
       "proof_ledger_surface": "map-server",
@@ -17075,6 +17166,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_GenerateRenderer_ReturnsSimpleRenderer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_GenerateRenderer_WithClassBreaksDef_ReturnsClassBreaksRenderer",
         "Honua.Server.Tests.Features.Security.PublishedLayerReadTests.GenerateRenderer_LayerPublishedTwice_ClassifiesThePublishedRows"
@@ -17118,6 +17210,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_QueryAttachments_ReturnsAttachmentGroups",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_QueryAttachments_WithoutObjectIds_ReturnsBadRequest"
       ],
@@ -17154,6 +17247,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.FeatureResource_StoredObjectId_ReturnsThatRow",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_FeatureResource_ReturnsSingleFeature",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_FeatureResource_WithUnknownObjectId_ReturnsNotFound"
       ],
@@ -17409,10 +17503,15 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.VectorTileRootStyle_CatalogStyleNamedLikeTheLayer_ServesTheStyleSavedForTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.VectorTileRootStyle_PublishedLayersWithSavedStyles_ServesEverySavedStyle",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerEndpointTests.Issue5534_DefaultStyleSource_ReferencesTheServiceDescriptor",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerEndpointTests.VectorTileServer_StyleResource_RootJson_ReturnsGlStyle",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerEndpointTests.VectorTileServer_StyleResource_SpriteOrGlyph_ReturnsNotFound",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerGenerationAddressedTileTests.AdvertisedTileUrls_AfterAnEdit_MoveToTheNewGeneration",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_RefusedLayersWithoutASavedStyle_StyleAnswersForbidden",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_ServiceWithOneRefusedLayer_StyleAndTileCarryTheOtherLayer",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_ServiceWithTwoReadableLayersAndOneRefused_StyleAndTileCarryTheReadableLayers",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_TwoLayerService_TileAndStyleCarryEveryLayer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerResourceSharedCacheTests.PublicService_AnonymousRequest_IsSharedWithACdnLifetime",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerResourceSharedCacheTests.SecuredService_AnonymousStyleRequest_IsRefusedAndNeverShared",
@@ -17447,6 +17546,9 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_AnonymousCallerOnPrivateService_AnswersAuthenticationRequired",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_AnonymousCallerWithoutAccessToVectorTileLayer_StyleAndTileUseSameAccessiblePublication",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_AuthenticatedCallerWithAccessToEveryLayer_StyleAndTileCarryEveryLayer",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_ServiceWithOneRefusedLayer_StyleAndTileCarryTheOtherLayer",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_ServiceWithOnlyARefusedLayer_AnswersForbidden",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_ServiceWithTwoReadableLayersAndOneRefused_StyleAndTileCarryTheReadableLayers",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_SignedInCallerOnServiceWithoutLayersTile_AnswersNotFoundProblem",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_SignedInCallerOnServiceWithoutLayers_AnswersNotFound",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_TwoLayerService_TileAndStyleCarryEveryLayer",
@@ -17567,6 +17669,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementMissingOpsEndpointTests.Alter_Description_IsReturnedWithTheUnchangedName",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerAuthorizationTests.VersionVisibility_PrivateVersionOfAnotherOwner_IsNotDisclosed",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.VersionInfo_ReturnsSingleVersion",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.VersionNames_BareAndQualifiedCreateInputs_ReturnSameQualifiedIdentityAcrossResponses"
@@ -17605,6 +17708,10 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.MountedGeoServicesUrlTests.VersionJob_ExternalMount_ReturnsReachablePollingUrl",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementJobAddressTests.Job_OfAnotherService_IsNotFound",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementJobAddressTests.Job_StartedThroughOneAddress_IsFoundThroughTheOther",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementJobAddressTests.Job_StoredWithTheServiceName_IsFoundThroughBothAddresses",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementMissingOpsEndpointTests.JobStatus_CleanReconcile_SucceedsAndAllowsPosting",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerAuthorizationTests.JobStatus_PrivateVersionOfAnotherOwner_AnswersLikeAnUnknownJob",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.JobStatus_UnknownJob_ReturnsNotFound"
       ],
@@ -17867,7 +17974,8 @@
         "Honua.Server.Tests.Features.Protocols.Scene.SceneTilesetEndpointTests.GetTileset_FromBrowserOrigin_ExposesETagAndAcceptRanges",
         "Honua.Server.Tests.Features.Protocols.Scene.SceneTilesetEndpointTests.GetTileset_RepeatedRequests_ReturnDeterministicETag",
         "Honua.Server.Tests.Features.Protocols.Scene.SceneTilesetEndpointTests.GetTileset_UnknownScene_Returns404",
-        "Honua.Server.Tests.Features.Protocols.Scene.SceneTilesetEndpointTests.GetTileset_WithMatchingIfNoneMatch_ReturnsNotModified"
+        "Honua.Server.Tests.Features.Protocols.Scene.SceneTilesetEndpointTests.GetTileset_WithMatchingIfNoneMatch_ReturnsNotModified",
+        "Honua.Server.Tests.ProductionMode.ProductionModeFindingsTests.DefaultsBehindACdn_AfterServingEveryKindOfResponse_HaveNoOpenFinding"
       ],
       "security_tests": [],
       "proof_ledger_surface": "scenes-3dtiles",
@@ -18507,6 +18615,10 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.UnitlessDatastream_RoundTripsMandatoryNullUnitMembersAndSupportsNullFilter",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsExpansionPagingTests.ExpandObservations_OfBusyDatastreams_LeadsToEveryObservation",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIntervalFilterTests.DatastreamFilter_OnAComputedTime_ComparesTheBoundsOfTheInterval",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIntervalFilterTests.DatastreamOrder_ByAComputedTime_StillWorks",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIntervalFilterTests.Interval_InAnExpressionThatNeedsOneInstant_IsRefused",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsPagingEndpointsTests.Datastreams_NextLink_RetainsObservationExpansion",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsPagingEndpointsTests.Datastreams_ZeroTop_ReturnsTotalCountWithoutContinuation",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsPagingEndpointsTests.EntitySets_ExactLastPage_HasNoContinuation",
@@ -18731,6 +18843,9 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.DeepInsert_AllEightEntitiesHaveReadableCollectionsSingletonsAndLinks",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.MandatoryTable23Functions_ExecuteAgainstTypedCatalogTimeResultAndGeometry",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsMapRectangleTests.GeoIntersects_WithAMapRectangle_ReturnsExactlyTheSensorsInsideIt",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsMapRectangleTests.GeoIntersects_WithAPointOrLinePastThe180thMeridian_ReturnsTheSensorsOnIt",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsMapRectangleTests.GeoIntersects_WithAViewPastThe180thMeridian_ReturnsTheSensorsOnBothSides",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsSta10ConformanceTests.Sta10CiteConformance_QueryPriorityNullPropertyAndGeometryOrderBy"
       ],
       "security_tests": [],
@@ -18796,6 +18911,9 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.SharedQueryExpressions_HandleTypedJsonNavigationFunctionsSpatialPredicatesAndOrderParameters",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.TypedResults_PreserveJsonKindsAndMixedCollectionFilters_AndPatchClearsIntervalEnd",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsFeatureGateTests.StaObservations_WhenFeatureDisabled_Returns404",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIntervalFilterTests.Interval_InAnExpressionThatNeedsOneInstant_IsRefused",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIntervalFilterTests.ObservationFilter_OnAnInterval_ComparesItsBounds",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIntervalFilterTests.ObservationFilter_OnTheTimeOfItsDatastream_ReadsThatIntervalOncePerDatastream",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsPagingEndpointsTests.EntitySets_ExactLastPage_HasNoContinuation",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsPagingEndpointsTests.Observations_EmptyFilteredResult_HasZeroCountAndNoContinuation",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsPagingEndpointsTests.Observations_FilteredCount_IgnoresSkipAndTop",
@@ -19026,6 +19144,8 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.SharedQueryExpressions_HandleTypedJsonNavigationFunctionsSpatialPredicatesAndOrderParameters",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.SpatialComparisonAcrossCollections_UsesEachOriginalGeometryScope",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsFeatureGateTests.StaThings_WhenFeatureDisabled_Returns404",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIntervalFilterTests.ThingFilter_OnTheTimeOfItsDatastreams_ComparesTheBoundsOfTheInterval",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsMapRectangleTests.GeoIntersects_ThroughANavigation_ReadsTheRectangleTheSameWay",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsOpenReadOptInTests.Read_AnonymousWhenOpenReadsEnabled_ReturnsOk",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsPagingEndpointsTests.EntitySets_ExactLastPage_HasNoContinuation",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsPagingEndpointsTests.Things_ZeroTop_ReturnsTotalCountWithoutContinuation",
@@ -19057,6 +19177,8 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.AnonymousWritesAreDeniedOnLiteralAndCatchAllRoutes_BeforeValidationOrMutation",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.ComplexPropertyPathsProjectionReferencesAndUnsupportedOptions_UseCoreResourceSemantics",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.SlashExpansionsMergeCommonPrefixes_AndNestedUnsupportedOptionsRetain501",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsExpansionPagingTests.ExpandOneThing_WithEmptyCollectionsAfterTheCut_GivesThemNoLink",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsExpansionPagingTests.ExpandOneThing_WithMoreRelatedEntitiesThanOneAnswerHolds_LinksToTheRest",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsQueryOptionsTests.Things_SelectOnASingleEntity_ReturnsOnlyTheSelectedMembers",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadEndpointsTests.Things_ById_ReturnsEntityEnvelope",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Delete_ReferencedThingSensorOrObservedProperty_ConflictsAndKeepsRows"
@@ -19737,6 +19859,7 @@
         "Honua.Server.Tests.Features.Protocols.Tiles.VectorTileHiddenFieldTests.TileJson_DoesNotListHiddenField",
         "Honua.Server.Tests.Features.Security.MaskedFieldDisclosureTests.TileJson_ListsNoMaskedField",
         "Honua.Server.Tests.Features.Security.PublishedLayerNumberTests.TileJson_AnotherLayerBecomesPrimary_DescribesThatLayer",
+        "Honua.Server.Tests.Features.Security.PublishedLayerNumberTests.TileJson_DatasetPublishedWithAndWithoutAFilter_NamesTheTilesOfTheLayer",
         "Honua.Server.Tests.Features.Styling.OgcStylesEndpointTests.GetStylesheet_OwnedTileSource_AdvertisesTileRouteZoomRange"
       ],
       "security_tests": [],
@@ -19817,7 +19940,8 @@
         "Honua.Server.Tests.Features.Security.PublishedLayerTileTests.CachedTile_OnePublicationHasAFilter_EachPublicationGetsItsOwnRows",
         "Honua.Server.Tests.Features.Security.PublishedLayerTileTests.LayerTile_LayerPublishedTwice_HoldsTheRowsOfThePublishedLayer",
         "Honua.Server.Tests.Features.Security.PublishedLayerTileTests.SeededTile_EveryPublicationHasAFilter_SaysThatNothingWasStored",
-        "Honua.Server.Tests.Features.Security.PublishedLayerTileTests.SeededTile_OnePublicationHasAFilter_EachPublicationGetsItsOwnRows"
+        "Honua.Server.Tests.Features.Security.PublishedLayerTileTests.SeededTile_OnePublicationHasAFilter_EachPublicationGetsItsOwnRows",
+        "Honua.Server.Tests.ProductionMode.ProductionModeFindingsTests.DefaultsBehindACdn_AfterServingEveryKindOfResponse_HaveNoOpenFinding"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.PublicLayerSharedCacheTests.SecuredLayer_AnonymousRequest_IsNeverShared"
@@ -19857,6 +19981,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeactivatedConnection_PublicProtocolsAnswerServiceUnavailable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.GetFeature_LayerPublishedOverAView_ReturnsTheViewsRows",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.NorthingFirstCrs_WfsFeaturesAndFilters_UseTheNorthingFirst",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PointZLayer_EveryReader_CarriesTheHeight",
@@ -19987,6 +20112,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20MultiTypeReadBoundTests.GetFeature_ResourceIdsAllNamingOneType_CountsOnlyThatType",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20MultiTypeReadBoundTests.GetFeature_UnqualifiedResourceId_KeepsMultiTypeQualifierRule",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20NorthingFirstAxisOrderTests.GetFeature_FilterInNorthingFirstCrs_MatchesInEachVersionsAxisOrder",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20NorthingFirstAxisOrderTests.GetFeature_Wfs10FilterInGeographicCrs_ReadsTheLongitudeFirst",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20NorthingFirstAxisOrderTests.Transaction_InsertInNorthingFirstCrs_ReadsBackIdenticalPositionAndMatchesBbox",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20NumberMatchedPolicyTests.Wfs_GetFeature_GeoJsonOutput_WithUnknownNumberMatchedPolicy_OmitsNumberMatched",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20NumberMatchedPolicyTests.Wfs_GetFeature_ResultTypeHits_WithUnknownNumberMatchedPolicy_StillReturnsExactCount",
@@ -20832,6 +20958,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsControlInformationTests.Patch_WithTheWholeEntityThatWasRead_ChangesOnlyTheEditedProperty",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.ConcurrentObservationResultAndDatastreamTypePatches_SerializeValidationWithoutDeadlock",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.EveryEntity_SupportsCreatePatchReadAndDelete",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.ObservationReparentAndDatastreamTypePatch_RejectIncompatibleExistingResultsAtomically",
@@ -20901,6 +21028,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsControlInformationTests.Patch_WithTheWholeEntityThatWasRead_ChangesOnlyTheEditedProperty",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.ConcurrentObservationResultAndDatastreamTypePatches_SerializeValidationWithoutDeadlock",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.DatastreamExtents_UseValidatedRelationsFullIntervalsAndActualFeatureBounds",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.EveryEntity_SupportsCreatePatchReadAndDelete",
@@ -20954,6 +21082,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsControlInformationTests.Patch_WithAMemberThatThingsDoNotHave_IsRefused",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsControlInformationTests.Patch_WithTheWholeEntityThatWasRead_ChangesOnlyTheEditedProperty",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.AnonymousWritesAreDeniedOnLiteralAndCatchAllRoutes_BeforeValidationOrMutation",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.ConcurrentLocationEncodingPatchAndThingBinding_CannotCommitDuplicateCurrentEncodings",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.EveryEntity_SupportsCreatePatchReadAndDelete",
@@ -22058,7 +22188,8 @@
         "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.CreateDeployOperation_WithSubmitImmediately_ReturnsSubmittedStatus",
         "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.CreateDeployOperation_WithUnsafeIdempotencyKey_ReturnsSafeRoundTrippableOperationId",
         "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.DeployOperation_LifecycleEndpoints_RoundTrip",
-        "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission"
+        "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission",
+        "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.ReleaseRestoreCell_RestoreRequiresManualIntervention_HumanReleaseReopensDeployAdmission"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.PostDeployOperations_WithoutAuth_Returns401"
@@ -22092,7 +22223,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission"
+        "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission",
+        "Honua.Server.Tests.Features.Admin.DeployControlEndpointsTests.ReleaseRestoreCell_RestoreRequiresManualIntervention_HumanReleaseReopensDeployAdmission"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -22311,6 +22443,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.DuplicateReadPolicyTests.CreatePolicy_ThatExists_AnswersABadRequestThatSaysSo",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.AgentAdministrator_CannotCreateOrDeleteFieldMaskPolicies",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.CreatePolicy_OnTheObjectIdField_IsRefusedAndSaysWhy",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.FieldMaskPolicyEndpoints_RejectAnonymousCallers",
@@ -22318,6 +22451,7 @@
         "Honua.Server.Tests.Features.Admin.ReadPolicyCdnInvalidationTests.ReadPolicyChange_WithACdn_InvalidatesEverythingAndReportsTheOutcome",
         "Honua.Server.Tests.Features.Admin.ReadPolicyEnforceabilityHttpTests.CreateFieldMaskPolicy_OverHttp_OnEnforcingLayer_IsCreated",
         "Honua.Server.Tests.Features.Admin.ReadPolicyEnforceabilityHttpTests.CreateFieldMaskPolicy_OverHttp_WildcardCoveringLayerWithoutEnforcement_Returns400AndStoresNothing",
+        "Honua.Server.Tests.Features.Admin.ReadPolicyStoreFailureTests.CreatePolicy_StoreFails_AnswersAServerErrorWithoutTheStoreText",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RoutedPolicyCollision_AdminOnlyFirstResource_DoesNotOverrideAuthorizedResourcePolicy",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RowPolicyAndFieldMask_OnAPublishedView_WithholdItsRowsAndColumn"
       ],
@@ -22619,6 +22753,7 @@
         "Honua.Server.Tests.Import.GeoServerImportEndpointTests.Discover_WithInvalidUrl_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoServerImportEndpointTests.Discover_WithMissingGeoServerUrl_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoServerImportEndpointTests.Discover_WithValidUrl_ReturnsServiceInfo",
+        "Honua.Server.Tests.Import.GeoServerImportEndpointTests.ImportRequest_WithTimeoutOutOfRange_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoServerLiveImportIntegrationTests.Discover_LiveGeoServerHarness_ReturnsDiscoveredResources"
       ],
       "security_tests": [],
@@ -22635,6 +22770,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Import.GeoServerImportEndpointTests.CancelJob_AfterDequeueBeforeRequestRead_PreservesCancelledWithoutImporting",
+        "Honua.Server.Tests.Import.GeoServerImportEndpointTests.CancelJob_NoWorkerRunsTheImport_EndsItsMigrationRun",
         "Honua.Server.Tests.Import.GeoServerImportEndpointTests.CancelJob_RejectsStaleWorkerProgressAndTerminalWrites",
         "Honua.Server.Tests.Import.GeoServerImportEndpointTests.CancelJob_WithQueuedJob_ReturnsCancelled"
       ],
@@ -22689,6 +22825,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Import.GeoServicesMigrationEvidenceEndpointTests.RecordParity_AfterManifest_PersistsParityAndPromotesListStatus",
+        "Honua.Server.Tests.Import.GeoServicesMigrationEvidenceEndpointTests.RecordParity_ClassificationInAnotherCase_StoresTheDocumentedValue",
         "Honua.Server.Tests.Import.GeoServicesMigrationEvidenceEndpointTests.RecordParity_WithoutManifest_ReturnsConflict"
       ],
       "security_tests": [],
@@ -22750,6 +22887,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Import.GeoservicesFirstRootImportTests.Start_ImportIntoTheRootFolder_PublishesUnderThePlannedIdentity",
         "Honua.Server.Tests.Import.GeoservicesImportAuthorizationTests.Import_AnonymousRequest_ReturnsUnauthorized",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.BackgroundWorker_WithUnsafeStoredServiceUrl_FailsJobBeforeImport",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_OwnershipConflict_IsAcceptedThenReportsStableTerminalFailure",
@@ -22766,6 +22904,7 @@
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithPrivateNetworkUrl_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithPrivateTokenUrl_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithSecretReferenceToken_DoesNotPersistPlaintextSecrets_AndWorkerReceivesResolvedValue",
+        "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithTimeoutOutOfRange_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithUnresolvableHost_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithValidRequest_ReturnsAccepted",
         "Honua.Server.Tests.Import.GeoservicesImportFolderEndpointTests.Start_FolderSelection_PersistsServerPlannedIdentityAndResolvedScope",
@@ -22933,6 +23072,7 @@
         "Honua.Server.Tests.Import.OgcWfsImportEndpointTests.Start_WithMissingServiceUrl_ReturnsBadRequest",
         "Honua.Server.Tests.Import.OgcWfsImportEndpointTests.Start_WithMovedFromServiceUrlButNoOverwrite_ReturnsBadRequest",
         "Honua.Server.Tests.Import.OgcWfsImportEndpointTests.Start_WithRelativeMovedFromServiceUrl_ReturnsBadRequest",
+        "Honua.Server.Tests.Import.OgcWfsImportEndpointTests.Start_WithTimeoutOutOfRange_ReturnsBadRequest",
         "Honua.Server.Tests.Import.OgcWfsPublishedLayerRefreshTests.ImportFeaturesAsync_OverwriteOfAPublishedTable_ServesTheNewRows"
       ],
       "security_tests": [],
@@ -23774,6 +23914,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.AdminServerErrorLogTests.AdminRequestThatCannotBeAnswered_LogsTheCauseUnderTheCorrelationIdOfTheAnswer",
         "Honua.Server.Tests.Features.Admin.MetadataReleaseEndpointsTests.Prevalidate_WithCoveringDataScript_ReturnsWarningReport",
         "Honua.Server.Tests.Features.Admin.MetadataReleaseEndpointsTests.Prevalidate_WithInlinePackage_ReturnsBlockedCompatibilityReport",
         "Honua.Server.Tests.Features.Admin.MetadataReleaseEndpointsTests.Prevalidate_WithInvalidRequestShape_ReturnsBadRequest",
@@ -24340,6 +24481,7 @@
         "Honua.Server.Tests.Features.Admin.OperationsProgressEndpointsTests.CancelOperation_WhenRemoteQueuedRetryAwaitingResubmission_CancelsLocallyWithoutCallingBackend",
         "Honua.Server.Tests.Features.Admin.PersistedExportProgressTests.ReadOperation_InvalidExportRecord_ReturnsSafeRecordProblem",
         "Honua.Server.Tests.Import.GeoServerImportEndpointTests.CancelJob_AfterDequeueBeforeRequestRead_PreservesCancelledWithoutImporting",
+        "Honua.Server.Tests.Import.GeoServerImportEndpointTests.CancelJob_NoWorkerRunsTheImport_EndsItsMigrationRun",
         "Honua.Server.Tests.Import.GeoServerImportUniversalCancelTests.QueuedImport_CancelledBeforeClaim_ReadsCancelled"
       ],
       "security_tests": [],
@@ -24421,15 +24563,15 @@
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.Gateway_RequiresApprovalTier_PersistsProposalAndNotifies",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ReadOnlyScopedKey_ApproveNamesMissingGrant",
         "Honua.Server.Tests.Features.Console.Publications.McpPublishMapIntegrationTests.ToolsCall_PublishMap_AgentProposalApprovedByHuman_PublishesAndServesRoute",
-        "Honua.Server.Tests.Features.Console.Publications.McpPublishMapIntegrationTests.ToolsCall_PublishMap_MissingPublishedServiceDependency_FailsReplayWithActionableReason",
+        "Honua.Server.Tests.Features.Console.Publications.McpPublishMapIntegrationTests.ToolsCall_PublishMap_MissingPublishedServiceDependency_IsRefusedBeforeAnyoneIsAsked",
         "Honua.Server.Tests.Features.Console.Publications.McpPublishMapIntegrationTests.ToolsCall_PublishMap_PrivateVisibility_AllowsApprovingOwnerAndRefusesOthers",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.AgentAnalysis_ProposedApprovedRunPublished_IsReadableAsLayer",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsRequireTheirOwnApprovalForAgentImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedByAPersonWhosePublishesNeedApproval_PublishesTheLayerOnOneApproval",
-        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedAndCopiesNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentWhoseCeilingExcludesPublish_IsRefusedBeforeAnyImport",
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_IsForSignedInUsers",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishService_ApprovedProposal_ReportsTheServiceAndLayerToTheAgent",
         "Honua.Server.Tests.Features.OperationsToolset.FolderOperationIntegrationTests.ApproveFolderProposal_AuthorityAndCatalogChange_PreservesAuthorizationRefusal",
         "Honua.Server.Tests.Features.OperationsToolset.FolderOperationIntegrationTests.ApproveFolderProposal_CatalogChangesDuringMembershipCheck_ReportsConflict",
@@ -24467,8 +24609,8 @@
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsRequireTheirOwnApprovalForAgentImports_ApprovingTheToolCallImportsNothing",
-        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedAndCopiesNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentWhoseCeilingExcludesPublish_IsRefusedBeforeAnyImport",
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_IsForSignedInUsers",
         "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.IngestDataset_UnderProductionDefaults_ApprovedAgentKeyImportSucceeds",
         "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.PublishService_UnderProductionDefaults_ApprovedLayerIsQueryable"
       ],
@@ -24616,9 +24758,11 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.DuplicateReadPolicyTests.CreatePolicy_ThatExists_AnswersABadRequestThatSaysSo",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.CreateRowPolicy_AgentKey_IsRefusedAndStoresNothing",
         "Honua.Server.Tests.Features.Admin.ReadPolicyCdnInvalidationTests.ReadPolicyChange_WithACdn_InvalidatesEverythingAndReportsTheOutcome",
         "Honua.Server.Tests.Features.Admin.ReadPolicyEnforceabilityHttpTests.CreateRlsPolicy_OverHttp_OnLayerWithoutEnforcement_Returns400AndStoresNothing",
+        "Honua.Server.Tests.Features.Admin.ReadPolicyStoreFailureTests.CreatePolicy_StoreFails_AnswersAServerErrorWithoutTheStoreText",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicyEndpoints_RejectAnonymousCallers",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicy_BlocksEditAndDeleteOfHiddenRow_OnDefaultObjectIdLayer",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicy_ConfiguredBoundaries_IntersectCallerClaims",
@@ -25687,11 +25831,15 @@
         "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.CreateVersion_WithMissingRequiredParameter_ReturnsValidationFailure",
         "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.SavePackage_AtTheNodeLimit_IsStored",
         "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.SavePackage_OverASizeLimit_IsRefusedAndNotStored",
+        "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.SavePackage_SameLongNameTwiceWithoutAnId_KeepsBothDrafts",
         "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.SavePackage_WithDottedPackageId_IsCreatedAtItsOwnRoute",
         "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.SavePackage_WithNonAsciiNameAndNoId_GetsAValidGeneratedId",
+        "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.SavePackage_WithTheIdOfAnExistingPackage_ReplacesItsDraft",
         "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.SavePackage_WithUnsafePackageId_IsRefusedAndNotStored",
+        "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.SavePackage_WithoutAnId_EndsTheIdWithAWholeGuid",
         "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.WorkflowExecutionFields_HttpSaveReloadAndPublish_PreserveRuntimeContract",
-        "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.WorkflowLifecycle_ValidatesDryRunsPublishesTargetsAndStampsJobProvenance"
+        "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageEndpointsTests.WorkflowLifecycle_ValidatesDryRunsPublishesTargetsAndStampsJobProvenance",
+        "Honua.Server.Tests.Features.WorkflowPackages.WorkflowPackageIdCollisionTests.SavePackage_GeneratedIdIsTaken_IsRefusedAndKeepsTheExistingDraft"
       ],
       "security_tests": [],
       "proof_ledger_surface": "console-content-rbac",
@@ -26222,6 +26370,7 @@
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_LiteralEscapedBackslashZeroSequenceInAnswer_IsAccepted",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedAssetOnlyASiblingLayerHides_IsWritten",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedAssetTheLayerHides_DoesNotWriteTheAsset",
+        "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedInspection_KeepsALongNumberInTheRowAndInTheChangeEvent",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedInspection_UpdatesFeatureOnlyForNewerObservation",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedResourceBecomesReadOnly_DoesNotWriteCompletion",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedUpdateRejectedByConstraintRule_DoesNotWriteCompletion",
@@ -26502,7 +26651,7 @@
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithoutOidc_IssuesBearerWithDurableMcpIdentity",
         "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.McpFromConsoleOrigin_PreflightAllowsAndResponseExposesSessionHeader",
         "Honua.Server.Tests.Features.Console.Publications.McpPublishMapIntegrationTests.ToolsCall_PublishMap_AgentProposalApprovedByHuman_PublishesAndServesRoute",
-        "Honua.Server.Tests.Features.Console.Publications.McpPublishMapIntegrationTests.ToolsCall_PublishMap_MissingPublishedServiceDependency_FailsReplayWithActionableReason",
+        "Honua.Server.Tests.Features.Console.Publications.McpPublishMapIntegrationTests.ToolsCall_PublishMap_MissingPublishedServiceDependency_IsRefusedBeforeAnyoneIsAsked",
         "Honua.Server.Tests.Features.Console.Publications.McpPublishMapIntegrationTests.ToolsCall_PublishMap_PrivateVisibility_AllowsApprovingOwnerAndRefusesOthers",
         "Honua.Server.Tests.Features.Infrastructure.MultiTenancy.TenantDenialContractMatrixTests.TenantDenial_McpNotification_SuppressesJsonRpcResponseWithoutHandlerSideEffects",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.AgentAnalysis_ProposedApprovedRunPublished_IsReadableAsLayer",
@@ -26511,10 +26660,12 @@
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_LargeApprovedProposal_StatusStaysSmallAndNamesTheTable",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsRequireTheirOwnApprovalForAgentImports_ApprovingTheToolCallImportsNothing",
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.ProposingCall_ThatCanOnlyFail_IsRefusedBeforeAnyoneIsAsked",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedByAPersonWhosePublishesNeedApproval_PublishesTheLayerOnOneApproval",
-        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedAndCopiesNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentWhoseCeilingExcludesPublish_IsRefusedBeforeAnyImport",
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ByAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedBeforeAnyoneIsAsked",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_InlineAnalysisArtifact_ReturnsProposalNotMaterializationRefusal",
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_IsForSignedInUsers",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishService_ApprovedProposal_ReportsTheServiceAndLayerToTheAgent",
         "Honua.Server.Tests.Features.OperationsToolset.OperatorJourneyMcpIntegrationTests.AdminKey_ConfiguresThroughMcp_AndNonAdminCreatesNoRow",
         "Honua.Server.Tests.Features.OperationsToolset.PublishInspectionMcpIntegrationTests.InspectionTool_AdminRuns_AndReaderIsRefused",
@@ -26679,8 +26830,9 @@
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsRequireTheirOwnApprovalForAgentImports_ApprovingTheToolCallImportsNothing",
-        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedAndCopiesNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentWhoseCeilingExcludesPublish_IsRefusedBeforeAnyImport",
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ByAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedBeforeAnyoneIsAsked",
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_IsForSignedInUsers",
         "Honua.Server.Tests.Features.OperationsToolset.OperatorJourneyMcpIntegrationTests.AdminKey_ConfiguresThroughMcp_AndNonAdminCreatesNoRow",
         "Honua.Server.Tests.Features.OperationsToolset.StagedImportMcpIntegrationTests.AgentProposal_ImportsOnlyAfterHumanApproval_AndNonAdminIsRefused",
         "Honua.Server.Tests.Features.OperationsToolset.StagedImportMcpIntegrationTests.Preview_ForbiddenSchemas_ReturnsFailedEnvelopeWithoutPreviewBinding",
@@ -26748,6 +26900,12 @@
         "Honua.Server.Tests.Features.Protocols.OData.ODataBatchLayerFilterEditTests.Batch_EditByANumberThatLeadsToNoOneLayer_SaysThatTheLayerIsNotNamed",
         "Honua.Server.Tests.Features.Protocols.OData.ODataBatchLayerFilterEditTests.Batch_EditOfARowOnlyASiblingLayerHides_IsApplied",
         "Honua.Server.Tests.Features.Protocols.OData.ODataBatchLayerFilterEditTests.Batch_EditOfARowTheLayerHides_IsNotFound",
+        "Honua.Server.Tests.Features.Protocols.OData.ODataBatchOwnAddressTests.ExecuteBatch_WithTheDotNetClientDefaults_ReturnsTheLayers",
+        "Honua.Server.Tests.Features.Protocols.OData.ODataBatchOwnAddressTests.JsonBatch_PartWithoutAUrlInAGroup_IsRefusedAndTheOthersRun",
+        "Honua.Server.Tests.Features.Protocols.OData.ODataBatchOwnAddressTests.JsonBatch_WriteNamedByTheOwnAddress_IsRun",
+        "Honua.Server.Tests.Features.Protocols.OData.ODataBatchOwnAddressTests.MultipartBatch_ChangeSetInEachUrlForm_CreatesTheFeature",
+        "Honua.Server.Tests.Features.Protocols.OData.ODataBatchOwnAddressTests.MultipartBatch_ReadInEachUrlForm_ReturnsTheFeature",
+        "Honua.Server.Tests.Features.Protocols.OData.ODataBatchOwnAddressTests.SaveChanges_WithTheDotNetClientInABatch_IsAccepted",
         "Honua.Server.Tests.Features.Protocols.OData.ODataBoundProviderEndpointTests.Batch_ConnectionBoundWrite_RejectsBeforeShadowMutation",
         "Honua.Server.Tests.Features.Protocols.OData.ODataChangesetEditionGateTests.MultipartBatch_ChangesetWrite_UnderCommunity_CreatesFeature",
         "Honua.Server.Tests.Features.Protocols.OData.ODataMultipartBatchOrderTests.JsonBatch_AtomicityGroupSplitByAnotherRequest_IsRefusedBeforeAnyPartRuns",
@@ -27362,6 +27520,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ServiceDescription_GetAndPost_StatesTheItemLimits",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MetadataPostTests.GeometryServer_Info_Post_ReturnsSameAsGet"
       ],
       "security_tests": [],
@@ -27471,6 +27630,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceMeasureAnalysisTests.ConvexHull_PostMultiplePoints_ReturnsHullPolygon"
       ],
       "security_tests": [],
@@ -27658,6 +27818,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceMeasureAnalysisTests.LabelPoints_PostPolygons_ReturnsInteriorPoints"
       ],
       "security_tests": [],
@@ -27800,6 +27961,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.ShapeEdit_GetAndPost_ReturnsTheCalculatedVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSimplifyTests.Simplify_MaintainsTopologicalValidity",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSimplifyTests.Simplify_MissingSR_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSimplifyTests.Simplify_ValidPolygon_ReturnsTopologicallyCorrectedGeometry"
@@ -27861,6 +28023,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Union_PostSelfCrossingRing_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Union_PostValidRequest_ReturnsSingleGeometry",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Union_SingleGeometry_ReturnsSameGeometry",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAnswerTests.Overlay_GetAndPost_ReturnsTheCalculatedShape",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Union_InputsThatCrossTooOften_Returns400BeforeTheOverlay"
       ],
       "security_tests": [],
@@ -28049,7 +28212,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeClassStatistics_Post_FormBody_ReturnsClassSignature"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeClassStatistics_Post_FormBody_ReturnsClassSignature",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -28064,7 +28228,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeHistograms_Post_WithGeometry_ReturnsHistograms"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeHistograms_Post_WithGeometry_ReturnsHistograms",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -28190,7 +28355,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetSamples_Post_WithPoint_ReturnsSample"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.GetSamples_Post_WithPoint_ReturnsSample",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.PixelRead_ByLayerAndServiceGetAndPost_ReturnsTheValueAtTheRequestedPoint"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -28205,6 +28371,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.Histograms_GetAndPost_ReturnPerBandHistograms"
       ],
       "security_tests": [],
@@ -28220,7 +28387,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.Identify_PostFormBody_ReturnsIdentifyResultOrNotFound"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.Identify_PostFormBody_ReturnsIdentifyResultOrNotFound",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.PixelRead_ByLayerAndServiceGetAndPost_ReturnsTheValueAtTheRequestedPoint"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -28298,7 +28466,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.MultidimensionalInfo_Post_NonMultidimensionalLayer_ReturnsEmptyVariables"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.MultidimensionalInfo_Post_NonMultidimensionalLayer_ReturnsEmptyVariables",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerMultidimensionalSoapTests.PersistedCoverage_SoapPropertySetsPreserveSqlAndRestSemantics"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -28329,7 +28498,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryCatalog_Post_FormBody_ReturnsFeatureCollection"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryCatalog_Post_FormBody_ReturnsFeatureCollection",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -28344,7 +28514,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryBoundary_GetAndPost_ReturnsShapeAndArea"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryBoundary_GetAndPost_ReturnsShapeAndArea",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -28359,6 +28530,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.RasterAttributeTable_GetAndPost_ReturnSchemaWithNoRows"
       ],
       "security_tests": [],
@@ -28374,6 +28546,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.RasterFunctionInfos_GetAndPost_ListSupportedFunctions"
       ],
       "security_tests": [],
@@ -28389,7 +28562,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.Slices_GetAndPost_NonMultidimensionalLayer_ReturnEmptySlices"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.Slices_GetAndPost_NonMultidimensionalLayer_ReturnEmptySlices",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerMultidimensionalSoapTests.PersistedCoverage_SoapPropertySetsPreserveSqlAndRestSemantics"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -28404,6 +28578,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.Statistics_GetAndPost_ReturnPerBandStatistics"
       ],
       "security_tests": [],
@@ -28532,6 +28707,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.CloudDemo.CloudDemoEndpointsTests.WritableFeatureGuard_PublicPathsWithoutWriteToken_RequireAuthorization",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAppendUpsertTests.ServiceAppend_NamedLayer_StoresTheFeatureOnce",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceAppend_InvalidService_ReturnsNotFound",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceAppend_MissingEdits_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceAppend_ValidRequest_ReturnsSuccess"
@@ -28721,7 +28897,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerServiceQueryTests.ServiceQueryDomains_Post_ReturnsDomains"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerServiceQueryTests.ServiceQueryDomains_Post_ReturnsDomains",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.GeoServicesWithheldFieldMetadataTests.QueryDomains_OmitsMaskedFieldDomains"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
@@ -28896,7 +29073,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceValidateSql_EsriSqlTypeWhereEnum_ReturnsIsValid",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceValidateSql_WhereType_ReturnsIsValid"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ServiceValidateSql_WhereType_ReturnsIsValid",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
@@ -29011,6 +29189,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.EditableCopyWithStaleKeyAttributes_ServesEveryFeatureByItsStoreKey",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.HonuaServer5407_ApplyEditsAttributeOnlyUpdateOnManagedLayerPreservesGeometry",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.LegacyImportedTable_PublishedBeforeLaterImport_PreservesSchemaAndEditableCopy",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PartialEdit_OfOneField_LeavesTheOtherNumbersAsStored",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedPolygonFamily_SingleAndMultipartEdits_StoreMultiPolygon",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_WithEditorTracking_ExposesEditFieldsInfoAndStampsUpdates",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishManagedCopy_FromUploadedData_WritesAndReadsTheSameRows",
@@ -29126,6 +29305,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.GeometryValidationTests.ApplyEdits_WithUnicodeAttributes_PreservesCharactersRoundTrip",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.GeometryValidationTests.ApplyEdits_WithValidPointGeometry_Succeeds",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.GeometryValidationTests.ApplyEdits_WithZCoordinates_Succeeds",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.FeatureServerGdbVersionFlowTests.ApplyEdits_PartialUpdateInVersion_LeavesTheOtherNumbersAsStored",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.FeatureServerGdbVersionFlowTests.GdbVersionFlow_EditQueryReconcilePost_IsolatesThenMerges",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerAuthorizationTests.FeatureEdits_ProtectedVersionOfAnotherOwner_AreDeniedAndWriteNothing",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFeatureLockEnforcementTests.Update_AndTheGeoServicesWriteForTheSameRow_AreBlockedByOneLease",
@@ -29188,6 +29368,12 @@
         "Honua.Server.Tests.Features.CloudDemo.CloudDemoEndpointsTests.WritableFeatureGuard_PublicPathsWithoutWriteToken_RequireAuthorization",
         "Honua.Server.Tests.Features.FeatureStore.SourceBackedLayerEditRefusalTests.Edit_ExistingRowOfLayerServedFromSourceTable_IsRefusedBeforeTargetsAreRead",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerCalculateBatchAtomicityTests.Calculate_LaterBatchFailure_RetryOfIncrementIncreasesStoredValuesOnce",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerCalculateIdentifierTargetTests.Calculate_GlobalIdField_IsRefusedAndChangesNoRow",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerCalculateIdentifierTargetTests.Calculate_ObjectIdConstantOverManyMatchedRows_IsRefusedAndChangesNoRow",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerCalculateIdentifierTargetTests.Calculate_ObjectIdFieldOutsideAForm_IsRefusedAndChangesNoRow",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerCalculateIdentifierTargetTests.Calculate_ObjectIdField_IsRefusedAndChangesNoRow",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerCalculateIdentifierTargetTests.Calculate_ObjectIdPublishedUnderAnotherName_IsRefusedAndChangesNoRow",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerCalculateIdentifierTargetTests.Calculate_OrdinaryField_ChangesOnlyTheMatchedRow",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.Calculate_ARowOnlyASiblingLayerHides_ChangesIt",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.Calculate_ARowTheLayerHides_LeavesIt",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.Calculate_Get_IsRefusedAndLeavesRowsUnchanged",
@@ -29263,6 +29449,7 @@
         "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_PostWithClassBreaksDef_ReturnsClassBreaksRenderer",
         "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_PostWithoutClassificationDef_ReturnsSimpleRenderer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAnalyticsHiddenFieldTests.GenerateRenderer_WhereNamesHiddenField_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Security.StyleSuggestionSecurityTests.GenerateRenderer_Anonymous_RequiresAuthentication",
         "Honua.Server.Tests.Features.Security.StyleSuggestionSecurityTests.GenerateRenderer_BodyExceedingLimit_Returns413",
         "Honua.Server.Tests.Features.Security.StyleSuggestionSecurityTests.GenerateRenderer_LayerOutsideService_ReturnsNotFound",
@@ -29363,7 +29550,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.AttachmentEndpointTests.QueryAttachments_WithPost_ReturnsAttachments"
+        "Honua.Server.Tests.AttachmentEndpointTests.QueryAttachments_WithPost_ReturnsAttachments",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
@@ -29380,7 +29568,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBinsTests.AutoIntervalBinCountOverLimit_ReturnsValidationError",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBinsTests.QueryBinsPost_ValidRequest_ReturnsBins",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBinsTests.SRV_DB_003_FixedBoundariesOverLimit_ReturnsValidationError"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBinsTests.SRV_DB_003_FixedBoundariesOverLimit_ReturnsValidationError",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
@@ -29461,7 +29650,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBinsPost_SecuredLayerAnonymous_IsDeniedWithoutBuckets",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsTests.QueryDateBinsPost_NonPositiveFixedInterval_ReturnsBadRequest",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsTests.QueryDateBinsPost_ValidRequest_ReturnsBins"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsTests.QueryDateBinsPost_ValidRequest_ReturnsBins",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBinsPost_SecuredLayerAnonymous_IsDeniedWithoutBuckets"
@@ -29530,6 +29720,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.QueryRelatedRecordsEndpointTests.QueryRelatedRecords_WithPostRequest_ReturnsRelatedFeatures",
         "Honua.Server.Tests.QueryRelatedRecordsEndpointTests.QueryRelatedRecords_WithUnsupportedContentType_ReturnsUnsupportedMediaType"
       ],
@@ -29546,7 +29737,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryTopFeaturesTests.QueryTopFeaturesPost_ValidRequest_ReturnsFeatures"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryTopFeaturesTests.QueryTopFeaturesPost_ValidRequest_ReturnsFeatures",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
@@ -29591,6 +29783,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.CreatedFeature_OnEveryWriteRoute_IsUpdatedAndDeletedByItsPublicId",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PartialEdit_OfOneField_LeavesTheOtherNumbersAsStored",
         "Honua.Server.Tests.FeatureServerEndpointTests.UpdateFeatures_WithAttributeOnlyPayload_PreservesExistingGeometryAndAttributes",
         "Honua.Server.Tests.FeatureServerEndpointTests.UpdateFeatures_WithFeaturePayload_ReturnsUpdateResults",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicy_BlocksEditAndDeleteOfHiddenRow_OnDefaultObjectIdLayer",
@@ -29616,7 +29809,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ValidateSql_PostSqlParameter_ReturnsIsValid",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ValidateSql_StatementType_ReturnsIsValid"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.ValidateSql_StatementType_ReturnsIsValid",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
@@ -29966,6 +30160,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.Colormap_WithColormapRenderingRule_ReturnsResolvedStops"
       ],
       "security_tests": [],
@@ -29982,7 +30177,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeCacheInfo_GetAndPost_ReturnsDynamicCacheInfo"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputeCacheInfo_GetAndPost_ReturnsDynamicCacheInfo",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -29997,7 +30193,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30012,7 +30209,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30028,7 +30226,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputePixelLocation_GetAndPost_UsesRasterGeoTransform"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ComputePixelLocation_GetAndPost_UsesRasterGeoTransform",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30043,7 +30242,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30089,7 +30289,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ExportImageByService_ResolvesBothRoutesWithExportAuthorization"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ExportImageByService_ResolvesBothRoutesWithExportAuthorization",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRawPixelExportTests.RestExportImage_RawFormatWithNativePixelType_ReturnsFixturePixelBlock"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30135,7 +30336,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.PixelRead_ByLayerAndServiceGetAndPost_ReturnsTheValueAtTheRequestedPoint"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30150,6 +30352,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.Histograms_GetAndPost_ReturnPerBandHistograms"
       ],
       "security_tests": [],
@@ -30165,7 +30368,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.PixelRead_ByLayerAndServiceGetAndPost_ReturnsTheValueAtTheRequestedPoint"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30198,7 +30402,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.KeyProperties_Post_ReturnsNonEmptyBandProperties"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.KeyProperties_Post_ReturnsNonEmptyBandProperties",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30213,7 +30418,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30243,7 +30449,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerMultidimensionalSoapTests.PersistedCoverage_SoapPropertySetsPreserveSqlAndRestSemantics"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30273,7 +30480,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30289,7 +30497,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryBoundary_GetAndPost_ReturnsShapeAndArea"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.QueryBoundary_GetAndPost_ReturnsShapeAndArea",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30304,6 +30513,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.RasterAttributeTable_GetAndPost_ReturnSchemaWithNoRows"
       ],
       "security_tests": [],
@@ -30319,6 +30529,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.RasterFunctionInfos_GetAndPost_ListSupportedFunctions"
       ],
       "security_tests": [],
@@ -30334,7 +30545,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerBasicTests.ServiceNameRoutes_DispatchToImageServerSurface",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerMultidimensionalSoapTests.PersistedCoverage_SoapPropertySetsPreserveSqlAndRestSemantics"
       ],
       "security_tests": [],
       "proof_ledger_surface": "image-server",
@@ -30349,6 +30561,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.RasterOperation_ByLayerAndServiceGetAndPost_DescribesTheStoredRaster",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerRasterMetadataTests.Statistics_GetAndPost_ReturnPerBandStatistics"
       ],
       "security_tests": [],
@@ -30447,6 +30660,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.FindPost_PartOfAValueWithoutContains_ReturnsNoResult",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerIdentifyEndpointTests.MapServer_Find_Post_ReturnsResponse",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerIdentifyEndpointTests.MapServer_Find_Post_WithUnsupportedContentType_ReturnsUnsupportedMediaType"
       ],
@@ -30479,6 +30694,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_ServiceGenerateRenderer_PostWithLayerId_ReturnsClassBreaksRenderer"
       ],
       "security_tests": [],
@@ -30544,7 +30760,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_Post_ReturnsLegendLayers"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_GetAndPost_DrawsTheLayerInTheRequestedSize"
       ],
       "security_tests": [],
       "proof_ledger_surface": "map-server",
@@ -30559,6 +30775,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_ServiceQuery_PostWithLayerId_ReturnsFeatures"
       ],
       "security_tests": [],
@@ -30574,6 +30791,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.GeoServicesWithheldFieldMetadataTests.QueryDomains_OmitsMaskedFieldDomains",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_QueryDomains_Post_ReturnsDomainsArray"
       ],
       "security_tests": [],
@@ -30589,7 +30807,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_QueryLegends_ReturnsLegendLayers"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_GetAndPost_DrawsTheLayerInTheRequestedSize"
       ],
       "security_tests": [],
       "proof_ledger_surface": "map-server",
@@ -30619,6 +30837,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_GenerateRenderer_PostWithoutClassificationDef_ReturnsSimpleRenderer"
       ],
       "security_tests": [],
@@ -30653,6 +30872,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.SeededLayerOperationTests.LayerOperation_GetAndPost_ReturnsTheSeededValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_QueryAttachments_Post_ReturnsAttachmentGroups"
       ],
       "security_tests": [],
@@ -30668,7 +30888,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_QueryRelatedRecords_Post_ReturnsRelatedRecordGroups"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_QueryRelatedRecords_Post_ReturnsRelatedRecordGroups",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerSpatialReferenceTests.MapRelatedQuery_DefaultReferenceIsMap_ExplicitAndFeatureServerRemainGeographic"
       ],
       "security_tests": [],
       "proof_ledger_surface": "map-server",
@@ -31002,6 +31223,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementMissingOpsEndpointTests.AccessPermission_InvalidValue_Returns400OnCreateAndAlter",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementMissingOpsEndpointTests.Alter_Description_IsReturnedWithTheUnchangedName",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerAuthorizationTests.LifecycleHandlers_NonOwnerWithServiceWriteAccess_AreDeniedAndMutateNothing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerAuthorizationTests.ManagementOnHiddenPrivateVersion_AnswersLikeAnUnknownGuid_VisibleVersionStaysForbidden",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.Alter_DuplicateVersionName_Returns409Conflict",
@@ -31057,10 +31279,12 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.MountedGeoServicesUrlTests.VersionJob_ExternalMount_ReturnsReachablePollingUrl",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementJobAddressTests.Job_StartedThroughOneAddress_IsFoundThroughTheOther",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementMissingOpsEndpointTests.Post_WithRowsOfAnUnknownLayer_IsForbidden",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementMissingOpsEndpointTests.Post_WithRows_PostsOnlyTheNamedRows",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementMissingOpsEndpointTests.RowOperation_InvalidRows_Returns400AndKeepsTheBranch",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementPostJobCallerTests.PostRowsJob_Started_RunsAsTheCallerThroughTheNamedLayer",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementPostRowsVisibilityTests.PostRows_ServiceAddressedByItsMetadataId_PostsOnlyRowsTheCallerSees",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerAuthorizationTests.LifecycleHandlers_NonOwnerWithServiceWriteAccess_AreDeniedAndMutateNothing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.Post_AfterReconcile_Succeeds",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerLayerRestrictionTests.PostRowsJob_LayerHidesARow_FailsAndTheRowStays",
@@ -31096,6 +31320,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.MountedGeoServicesUrlTests.VersionJob_ExternalMount_ReturnsReachablePollingUrl",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementJobAddressTests.Job_StartedThroughOneAddress_IsFoundThroughTheOther",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementMissingOpsEndpointTests.Reconcile_WithOwnEditSessionUnderResolvedOwner_DoesNotSelfLock",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerAuthorizationTests.LifecycleHandlers_NonOwnerWithServiceWriteAccess_AreDeniedAndMutateNothing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.Reconcile_Async_Returns202WithPollableJob",
@@ -31104,7 +31329,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.Reconcile_UnsupportedConflictDetection_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.Reconcile_WithPolicy_ReportsAutoResolvedCount",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.Reconcile_WithPost_CleanVersion_PostsInline",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerLayerRestrictionTests.ConflictReports_LayerHasAFilter_LeaveOutTheHiddenRow"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerLayerRestrictionTests.ConflictReports_LayerHasAFilter_LeaveOutTheHiddenRow",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerLayerRestrictionTests.ConflictRequests_ServiceAddressedByItsMetadataId_AnswerLikeThoseByName"
       ],
       "security_tests": [],
       "proof_ledger_surface": "version-management-server",
@@ -31121,6 +31347,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.FeatureServerGdbVersionFlowTests.ConflictFlow_InspectThenResolveTakeVersion_PostsVersionValue",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.ResolveConflicts_NoPendingConflicts_ReturnsCanPost",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerLayerRestrictionTests.ConflictRequests_ServiceAddressedByItsMetadataId_AnswerLikeThoseByName",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerLayerRestrictionTests.ResolveConflicts_AnotherLayerHasNoFilter_NumberMeansThePrimaryLayer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerLayerRestrictionTests.ResolveConflicts_LayerHidesTheRow_IsRefusedAndTheConflictStays",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerLayerRestrictionTests.ResolveConflicts_PrimaryLayerDoesNotAllowUpdates_NumberIsRefused",
@@ -31200,6 +31427,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementMissingOpsEndpointTests.StopEditing_OpenSession_LeavesNoSessionToPurge",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer.VersionManagementServerEndpointTests.StopEditing_AcknowledgesSession"
       ],
       "security_tests": [],
@@ -31938,6 +32166,8 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIngestEndpointsTests.PostDatastream_WithInlineRelatedEntities_CreatesQueryableDatastream",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIngestIdentityTests.PostDatastream_InlineComputedIdIsIgnored_AndAllocationsRemainDistinct",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIngestIdentityTests.PostDatastreams_FromConcurrentWriters_AllocateDistinctIdsForDatastreamsAndRelatedEntities",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsLinkedEntityTests.CreateDatastream_LinksTheThingWhoseIdWasSent",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsLinkedEntityTests.CreateDatastream_WithAnUnknownThingId_IsRefused",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Delete_ReferencedThingSensorOrObservedProperty_ConflictsAndKeepsRows",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.LocationlessObservation_ConformantProfileRejectsNullFeature_AndRelaxedModeKeepsIt",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Observation_TimeAndInvalidResultPatch_RollsBack_AndValidTimePatchSucceeds"
@@ -31988,7 +32218,9 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.EveryEntity_SupportsCreatePatchReadAndDelete",
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.History_OnlyNewestRecordChangesCurrentLocation_AndPatchUsesEffectiveEncoding"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.History_OnlyNewestRecordChangesCurrentLocation_AndPatchUsesEffectiveEncoding",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsLocationTests.CreateHistoricalLocation_WithTwoPlacesForTheThing_IsRefused",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsLocationTests.CreateHistoricalLocation_WithTwoRepresentationsForTheThing_MakesBothCurrent"
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
@@ -32005,7 +32237,9 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.AnonymousWritesAreDeniedOnLiteralAndCatchAllRoutes_BeforeValidationOrMutation",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.DeepInsert_AllEightEntitiesHaveReadableCollectionsSingletonsAndLinks",
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.Validation_RejectsMalformedGeometryAndWrongMeasurementType_AndAllowsExplicitNullGeometry"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.Validation_RejectsMalformedGeometryAndWrongMeasurementType_AndAllowsExplicitNullGeometry",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsLocationTests.CreateLocation_ForAThing_BecomesItsCurrentLocation",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsLocationTests.CreateLocation_WithANewThing_KeepsTheLocationsSentWithThatThing"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.AnonymousWritesAreDeniedOnLiteralAndCatchAllRoutes_BeforeValidationOrMutation"
@@ -32033,6 +32267,7 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIngestIdentityTests.PostObservation_AfterSeededRows_ContinuesTheIdSeriesInsteadOfReusingIt",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIngestIdentityTests.PostObservations_ConcurrentBulkEnvelopes_AllocateDistinctIdsAcrossBatches",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIngestIdentityTests.PostObservations_FromConcurrentWriters_AllocateDistinctIdsThatResolveToTheirOwnResult",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsLinkedEntityTests.CreateObservation_LinksTheDatastreamWhoseIdWasSent",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.LocationlessObservation_ConformantProfileRejectsNullFeature_AndRelaxedModeKeepsIt",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Observation_TimeAndInvalidResultPatch_RollsBack_AndValidTimePatchSucceeds",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Observations_DuplicateId_PatchAndDeleteConflictWithoutChangingRows",
@@ -32085,6 +32320,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.DeepInsert_AllEightEntitiesHaveReadableCollectionsSingletonsAndLinks",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.NestedInlineComputedIdentifier_IsIgnoredAndInverseParentIsBound",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsLinkedEntityTests.CreateThing_WithFetchedMembersOfItsCollections_LinksThem",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsLocationTests.CreateThing_WithTwoLocationsInOneEncoding_IsRefused",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsOpenReadOptInTests.Write_AnonymousWhenOpenReadsEnabled_StillReturnsUnauthorized",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Delete_ReferencedThingSensorOrObservedProperty_ConflictsAndKeepsRows",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.LocationlessObservation_ConformantProfileRejectsNullFeature_AndRelaxedModeKeepsIt"
@@ -32327,6 +32564,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20MaskedFieldSchemaTests.GetFeature_XmlMultiQuery_OmitsMaskedField",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20MutationScenarioTests.Transaction_InsertUpdateReplaceDelete_RoundTripsEachState",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20MutationScenarioTests.Transaction_InvalidInsertAndDelete_AreRejectedWithoutChangingStoredState",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20NorthingFirstAxisOrderTests.GetFeature_Wfs10PostedFilter_FindsTheFeatureInTheEastingFirstBox",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20NorthingFirstAxisOrderTests.Transaction_InsertInNorthingFirstCrs_ReadsBackIdenticalPositionAndMatchesBbox",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20WriteRoundTripTests.Transaction_InsertUpdateDelete_ReadsBackAndRecordsTheCatalogLayerId",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.WfsAuthorizationProofTests.Transaction_Anonymous_IsChallengedAndChangesNothing",
@@ -33102,6 +33340,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.VectorTileRootStyle_PublishedLayersWithSavedStyles_ServesEverySavedStyle",
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.PutLayerStyle_WithoutAuth_Returns401",
         "Honua.Server.Tests.Features.Admin.AdminLayerSharedLayerIndexTests.UpdateStyle_AmbiguousStorageHandle_ReturnsConflictWithoutChangingGraph",
         "Honua.Server.Tests.Features.Admin.CatalogSearchLiveGraphEndpointsTests.SearchCatalog_FolderScopeOverPersistedGraph_ReturnsAllFourGroups",
@@ -33434,10 +33673,12 @@
         "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateAccessPolicy_WithEmptyMetadataEtag_RejectsWithoutChangingGraph",
         "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateAccessPolicy_WithMatchingMetadataEtag_UpdatesPolicy",
         "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateAccessPolicy_WithStaleMetadataEtag_RejectsWithoutChangingGraph",
-        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateAccessPolicy_WithValidPayload_ReturnsUpdatedOrNotFound"
+        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateAccessPolicy_WithValidPayload_ReturnsUpdatedOrNotFound",
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_IsForSignedInUsers"
       ],
       "security_tests": [
-        "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.PutServiceAccessPolicy_WithoutAuth_Returns401"
+        "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.PutServiceAccessPolicy_WithoutAuth_Returns401",
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_IsForSignedInUsers"
       ],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
