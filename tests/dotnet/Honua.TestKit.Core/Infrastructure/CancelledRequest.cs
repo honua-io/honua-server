@@ -20,6 +20,9 @@ public static class CancelledRequest
     // The share of one processor above which a request counts as computing.
     private const double ComputingShare = 0.5;
 
+    // Other work of the test process can fill one sample. A computation that goes on fills them all.
+    private const int MostSamples = 4;
+
     public static async Task AssertStopsWorkAsync(Func<CancellationToken, Task> request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -34,7 +37,7 @@ public static class CancelledRequest
         await cancellation.CancelAsync();
         await Task.Delay(_timeToStop, CancellationToken.None);
 
-        (await ProcessorShareAsync()).Should().BeLessThan(ComputingShare, "a cancelled request must stop computing");
+        (await LowestProcessorShareAsync()).Should().BeLessThan(ComputingShare, "a cancelled request must stop computing");
         var act = () => running.WaitAsync(_timeToStop, CancellationToken.None);
         await act.Should().ThrowAsync<OperationCanceledException>("a cancelled request must not be answered");
     }
@@ -48,6 +51,17 @@ public static class CancelledRequest
             waited.Elapsed.Should().BeLessThan(_longestStart, "the request must be computing when it is cancelled");
             await Task.Delay(_sample, CancellationToken.None);
         }
+    }
+
+    private static async Task<double> LowestProcessorShareAsync()
+    {
+        var lowest = double.MaxValue;
+        for (var sample = 0; sample < MostSamples && lowest >= ComputingShare; sample++)
+        {
+            lowest = Math.Min(lowest, await ProcessorShareAsync());
+        }
+
+        return lowest;
     }
 
     private static async Task<double> ProcessorShareAsync()
