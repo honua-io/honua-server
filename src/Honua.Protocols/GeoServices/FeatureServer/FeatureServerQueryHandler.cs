@@ -2776,6 +2776,7 @@ internal sealed partial class FeatureServerQueryHandler(
         var sourceFields = resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
         var fields = new List<GeoServicesFieldInfo>();
         var fieldIndices = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var booleanFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         foreach (var group in groupByFields ?? ImmutableArray<string>.Empty)
         {
@@ -2785,7 +2786,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 Name = group,
                 Editable = false,
                 DefaultValue = null
-            });
+            }, source.Type);
         }
 
         var stringSumFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2817,7 +2818,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 Domain = null,
                 Length = statistic.StatisticType is StatisticType.Min or StatisticType.Max ? source.Length : null
             };
-            AddField(QueryFormatter.MapFieldInfo(output, string.Empty));
+            AddField(QueryFormatter.MapFieldInfo(output, string.Empty), type);
         }
 
         var dateFields = fields.Where(field => field.Type == "esriFieldTypeDate")
@@ -2827,6 +2828,7 @@ internal sealed partial class FeatureServerQueryHandler(
             var attributes = row.Where(pair => fieldIndices.ContainsKey(pair.Key))
                 .ToDictionary(pair => pair.Key, pair => ResolveStatisticsAttributeValue(pair, stringSumFields), StringComparer.OrdinalIgnoreCase);
             GeoServicesFieldConventions.CoerceDateAttributes(attributes, dateFields);
+            GeoServicesFieldConventions.CoerceBooleanAttributes(attributes, booleanFields);
             return new GeoServicesFeature { Attributes = attributes, IncludeGeometry = false };
         }).ToArray();
         return new QueryResponse { Fields = fields.ToArray(), Features = features, ExceededTransferLimit = exceededTransferLimit };
@@ -2834,7 +2836,7 @@ internal sealed partial class FeatureServerQueryHandler(
         MetadataV2Field SourceField(string name) => sourceFields.TryGetValue(name, out var field)
             ? field : new MetadataV2Field { Name = name, Type = MetadataV2FieldType.BigInteger };
 
-        void AddField(GeoServicesFieldInfo field)
+        void AddField(GeoServicesFieldInfo field, MetadataV2FieldType logicalType)
         {
             // Provider dictionaries retain the last column when an aggregate alias
             // collides with a group key or previous alias. Describe that same column once.
@@ -2847,6 +2849,8 @@ internal sealed partial class FeatureServerQueryHandler(
                 fieldIndices.Add(field.Name, fields.Count);
                 fields.Add(field);
             }
+            if (logicalType == MetadataV2FieldType.Boolean) booleanFields.Add(field.Name);
+            else booleanFields.Remove(field.Name);
         }
     }
 
