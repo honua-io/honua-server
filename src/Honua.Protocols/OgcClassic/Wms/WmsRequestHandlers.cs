@@ -479,10 +479,10 @@ internal static partial class WmsRequestHandlers
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        var (warnings, dimensionError) = ReadDeclaredDimensionValues(query, layers);
-        if (dimensionError is not null)
+        var (declaredWarnings, dimensionFault) = ReadDeclaredDimensionValues(query, layers);
+        if (dimensionFault is not null)
         {
-            return (null, [], CreateWmsServiceException(context, "InvalidDimensionValue", dimensionError));
+            return (null, [], CreateWmsServiceException(context, dimensionFault.Code, dimensionFault.Message));
         }
 
         WmsTemporalSelection?[]? temporalSelections = null;
@@ -515,7 +515,7 @@ internal static partial class WmsRequestHandlers
         // request containing only static layers into an InvalidDimensionValue.
         if (temporalSelections is null)
         {
-            return (null, [.. warnings], null);
+            return (null, declaredWarnings, null);
         }
 
         var timeParam = GetQueryValue(query, "TIME");
@@ -536,6 +536,7 @@ internal static partial class WmsRequestHandlers
                 parseError ?? "Invalid TIME parameter."));
         }
 
+        List<string> warnings = [.. declaredWarnings];
         var temporalFilters = new TemporalFilter?[layers.Length];
         for (var i = 0; i < layers.Length; i++)
         {
@@ -556,7 +557,7 @@ internal static partial class WmsRequestHandlers
             {
                 effectiveStart = defaultValue;
                 effectiveEnd = defaultValue;
-                warnings.Add(BuildWmsDefaultWarning("time", FormatWmsTimestamp(defaultValue)));
+                warnings.Add(BuildWmsDefaultWarning("TIME", FormatWmsTimestamp(defaultValue), "ISO8601"));
             }
 
             if (hasExplicitTime && effectiveStart is DateTimeOffset instant && effectiveEnd == instant)
@@ -578,7 +579,7 @@ internal static partial class WmsRequestHandlers
                 {
                     if (nearestValue != instant)
                     {
-                        warnings.Add(BuildWmsNearestWarning("time", FormatWmsTimestamp(nearestValue)));
+                        warnings.Add(BuildWmsNearestWarning("TIME", FormatWmsTimestamp(nearestValue), "ISO8601"));
                     }
 
                     effectiveStart = nearestValue;
@@ -1474,11 +1475,11 @@ internal static partial class WmsRequestHandlers
     private static string BuildWmsServiceExceptionReport(string code, string message, string? version)
         => WmsServiceExceptionReport.Build(code, message, version);
 
-    private static string BuildWmsDefaultWarning(string dimension, string value)
-        => $"99 Default value used: {dimension}={value}";
+    private static string BuildWmsDefaultWarning(string parameter, string value, string units)
+        => $"99 Default value used: {parameter}={value} {units}".TrimEnd();
 
-    private static string BuildWmsNearestWarning(string dimension, string value)
-        => $"99 Nearest value used: {dimension}={value}";
+    private static string BuildWmsNearestWarning(string parameter, string value, string units)
+        => $"99 Nearest value used: {parameter}={value} {units}".TrimEnd();
 
     private static string FormatWmsTimestamp(DateTimeOffset value)
         => TemporalExtentHelpers.FormatOgcTemporalValue(value);

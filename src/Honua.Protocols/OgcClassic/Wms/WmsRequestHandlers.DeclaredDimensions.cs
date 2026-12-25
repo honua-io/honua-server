@@ -8,9 +8,8 @@ namespace Honua.Protocols.Ogc.Classic.Wms;
 
 internal static partial class WmsRequestHandlers
 {
-    // A declared dimension is only advertised: the server has one map per layer, the one for the default value.
-    // Drawing that map for any other value would show the wrong data without a sign.
-    private static (List<string> Warnings, string? Error) ReadDeclaredDimensionValues(IQueryCollection query, WmsLayer[] layers)
+    // The server has one map per layer, the one for the default value of each declared dimension.
+    private static (string[] Warnings, WmsParameterFault? Fault) ReadDeclaredDimensionValues(IQueryCollection query, WmsLayer[] layers)
     {
         var warnings = new List<string>();
         foreach (var dimension in layers.SelectMany(static layer => OgcClassicDeclaredDimensions.ReadWmsDimensions(layer.Resource)))
@@ -19,20 +18,38 @@ internal static partial class WmsRequestHandlers
             var requested = GetQueryValue(query, parameter);
             if (string.IsNullOrWhiteSpace(requested))
             {
-                // A header holds printable ASCII only, and declared text can hold anything.
-                if (dimension.Default is { } defaultValue && $"{dimension.Name}{defaultValue}".All(static c => c is >= ' ' and <= '~'))
+                if (dimension.Default is not { } defaultValue)
                 {
-                    warnings.Add(BuildWmsDefaultWarning(dimension.Name, defaultValue));
+                    return ([], new("MissingDimensionValue", $"{parameter} is required, because the layer declares no default for it."));
                 }
+
+                warnings.Add(BuildWmsDefaultWarning(parameter, defaultValue, dimension.Units));
             }
             else if (!IsSameDimensionValue(requested, dimension.Default ?? dimension.Extent) && !AsksForAdvertisedCurrent(requested, dimension))
             {
-                return ([], $"No map is available for this {parameter} value.");
+                if (dimension is not { NearestValue: true, Default: { } nearestValue } || !CanBeRounded(requested, dimension))
+                {
+                    return ([], new("InvalidDimensionValue", $"No map is available for this {parameter} value."));
+                }
+
+                warnings.Add(BuildWmsNearestWarning(parameter, nearestValue, dimension.Units));
             }
         }
 
-        return (warnings, null);
+        // A header holds printable ASCII only, and declared text can hold anything.
+        return ([.. warnings.Where(static warning => warning.All(static c => c is >= ' ' and <= '~')).Distinct(StringComparer.Ordinal)], null);
     }
+
+    // Only a number or an instant has a nearest value. A list or a range has one for each of its values.
+    private static bool CanBeRounded(string requested, DeclaredWmsDimension dimension)
+    {
+        var values = requested.Split(',', '/');
+        return (values.Length == 1 || dimension.MultipleValues)
+               && Array.TrueForAll(values, value => IsNumber(value) || ReadInstant(value) is not null || AsksForAdvertisedCurrent(value, dimension));
+    }
+
+    private static bool IsNumber(string value)
+        => decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
 
     private static bool AsksForAdvertisedCurrent(string requested, DeclaredWmsDimension dimension)
         => dimension.Current is "1" or "true" && string.Equals(requested.Trim(), "current", StringComparison.OrdinalIgnoreCase);

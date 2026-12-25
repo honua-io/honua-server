@@ -302,11 +302,13 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData("current")]
-    [InlineData("2000-01-01T00:00:00Z,2000-01-01T00:00:30Z")]
+    [InlineData("2000-01-01T00:00:10Z", HttpStatusCode.OK)]
+    [InlineData("2000-01-01T00:00:00Z,2000-01-01T00:00:30Z", HttpStatusCode.OK)]
+    [InlineData("current", HttpStatusCode.BadRequest)]
     [Operation(Operations.Wms)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
-    public async Task Wms_GetMap_DeclaredTimeDimension_RefusesAValueTheLayerDoesNotShow(string time)
+    public async Task Wms_GetMap_DeclaredTimeDimension_AnswersInstantsWithTheNearestValueAndRefusesUndeclaredCurrent(
+        string time, HttpStatusCode expected)
     {
         _fixture.SetV2ResourceExtension(WebAppFixture.TestLayerId, "wms", DeclaredDimensionJson.WmsTime);
 
@@ -314,8 +316,15 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TIME={time}");
 
         var content = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
-        content.Should().Contain("code=\"InvalidDimensionValue\"");
+        response.StatusCode.Should().Be(expected, content);
+        if (expected == HttpStatusCode.OK)
+        {
+            response.Headers.GetValues("Warning").Should().Equal("99 Nearest value used: TIME=2000-01-01T00:00:30Z ISO8601");
+        }
+        else
+        {
+            content.Should().Contain("code=\"InvalidDimensionValue\"");
+        }
     }
 
     [IntegrationTest]

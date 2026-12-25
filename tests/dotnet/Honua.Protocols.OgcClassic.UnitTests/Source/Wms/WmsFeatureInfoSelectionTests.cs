@@ -116,6 +116,19 @@ public sealed class WmsFeatureInfoSelectionTests
         (await IdentifyAsync(Query("1.3.0", OpenLayer, ""), rows, "row")).Should().Equal("500");
     }
 
+    [UnitTest]
+    [InterfaceOperation(TestProtocols.Wms13, "GetFeatureInfo")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task GetFeatureInfo_ManyFeaturesWithoutDistinctIds_ReturnsAsManyAsAsked()
+    {
+        await using var services = CreateServices(PointsAtClick(150), static _ => 0);
+
+        var (_, _, body) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(services, Query("1.3.0", OpenLayer, "&FEATURE_COUNT=5"));
+
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(5);
+    }
+
     private static async Task<string?[]> IdentifyAsync(string query, Geometry[] rows, string member)
     {
         await using var services = CreateServices(rows);
@@ -139,7 +152,7 @@ public sealed class WmsFeatureInfoSelectionTests
         => new GeometryFactory().ToGeometry(new Envelope(centreX - halfWidth, centreX + halfWidth, ClickY - halfWidth, ClickY + halfWidth));
 
     // Answers in key order, as a source table does when the query names no order.
-    private static ServiceProvider CreateServices(Geometry[] rows)
+    private static ServiceProvider CreateServices(Geometry[] rows, Func<int, long>? idOfRow = null)
     {
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
@@ -151,9 +164,9 @@ public sealed class WmsFeatureInfoSelectionTests
                     .Select((geometry, index) => (geometry, index))
                     .Where(row => row.geometry.Intersects(box))
                     .Take(query.Limit ?? int.MaxValue)
-                    .Select(static row => new Feature
+                    .Select(row => new Feature
                     {
-                        Id = row.index,
+                        Id = idOfRow?.Invoke(row.index) ?? row.index,
                         Geometry = new WKBWriter().Write(row.geometry),
                         Attributes = ImmutableDictionary<string, object?>.Empty.Add("name", $"{row.index}")
                     })

@@ -133,8 +133,8 @@ Axis-order quirk: WMS 1.3.0 `BBOX` follows the CRS-defined axis order (lat,lon f
 
 WMS limits:
 
-- `GetMap` accepts 50 layers and 4096 x 4096 pixels unless the server is configured
-  otherwise. WMS 1.3.0 capabilities state the values in `LayerLimit`, `MaxWidth`
+- `GetMap` accepts at most 4096 x 4096 pixels, and 50 layers unless the server is
+  configured otherwise. WMS 1.3.0 capabilities state the values in `LayerLimit`, `MaxWidth`
   and `MaxHeight`.
 - `FEATURE_COUNT` defaults to 1. In WMS 1.3.0 it applies to each queried layer, and
   a value that is not positive counts as 1. In WMS 1.1.1 it applies to the whole
@@ -438,9 +438,15 @@ Rules to know:
   a time dimension computed from the data for that layer. Other layers in the
   same request are still filtered by `TIME`.
 - A declared WMS dimension describes the one state that the layer shows, which is
-  its `default`. A request for any other value is refused with
-  `InvalidDimensionValue`. A request that omits the dimension gets the default,
-  and the response has a `Warning: 99` header that names the value.
+  its `default`. A request that omits the dimension gets the default, and the
+  response has a `Warning: 99 Default value used` header that names the value.
+- With `"nearestValue": true`, a request for any other number or time also gets the
+  default, with a `Warning: 99 Nearest value used` header. A list or a range needs
+  `"multipleValues": true` as well. `current` needs a declared `"current": "1"`.
+- Any other value is refused with `InvalidDimensionValue`.
+- Give each WMS dimension a `default`. Without one, a request that omits the
+  dimension is refused with `MissingDimensionValue`, and the only value accepted is
+  the whole `extent`.
 - WMS 1.1.1 advertises a dimension named `elevation` with the units
   `EPSG:5703`. WMS 1.3.0 advertises the `units` you declare.
 - A WMTS layer with declared dimensions advertises those instead of a time

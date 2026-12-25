@@ -71,7 +71,8 @@ internal static partial class WmsRequestHandlers
         {
             // The candidates may leave out the nearest feature, but one under the pixel itself is as near as any.
             var (underPixel, _) = await QueryWithinAsync(HalfPixel).ConfigureAwait(false);
-            candidates = [.. underPixel.Concat(candidates).DistinctBy(static feature => feature.Id)];
+            var underPixelIds = underPixel.Select(static feature => feature.Id).ToHashSet();
+            candidates = [.. underPixel, .. candidates.Where(feature => !underPixelIds.Contains(feature.Id))];
         }
 
         return ([.. candidates.OrderBy(feature => target.Click.PixelsTo(feature.Geometry)).Take(target.Limit)], null);
