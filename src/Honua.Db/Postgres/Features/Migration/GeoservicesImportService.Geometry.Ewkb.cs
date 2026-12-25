@@ -13,7 +13,11 @@ internal sealed partial class GeoservicesImportService
     internal const string EmptyElevationRefusalMessage =
         "Feature geometry has an empty Z elevation ordinate (null, NaN, or missing), which is not supported.";
 
-    internal readonly record struct GeometryDimensions(bool HasZ, bool HasM);
+    internal readonly struct GeometryDimensions
+    {
+        public bool HasZ { get; init; }
+        public bool HasM { get; init; }
+    }
 
     // Converts a GeoServices JSON geometry to SRID-embedded EWKB matching the layer's Z/M dimensions.
     // Missing, null, or "NaN" M ordinates are stored as IEEE NaN; missing, null, or "NaN" Z
@@ -45,40 +49,7 @@ internal sealed partial class GeoservicesImportService
         try
         {
             var factory = new GeometryFactory(new PrecisionModel(), srid);
-
-            if (geometry.TryGetProperty("x", out var x) && geometry.TryGetProperty("y", out var y))
-            {
-                var coord = BuildPointCoordinate(geometry, x.GetDouble(), y.GetDouble(), dimensions);
-                return factory.CreatePoint(coord);
-            }
-
-            var hasRings = geometry.TryGetProperty("rings", out var rings);
-            var hasCurveRings = geometry.TryGetProperty("curveRings", out var curveRings);
-            if (hasRings || hasCurveRings)
-            {
-                return BuildMultiPolygon(factory, (hasRings ? rings : null, hasCurveRings ? curveRings : null), dimensions);
-            }
-
-            if (geometry.TryGetProperty("paths", out var paths))
-            {
-                var lines = ReadPathsArray(paths, dimensions);
-                return CreateMultiLineString(factory, lines, dimensions);
-            }
-
-            if (geometry.TryGetProperty("curvePaths", out var curvePaths))
-            {
-                var lines = ReadCurveParts(curvePaths, dimensions, minLength: 2);
-                return CreateMultiLineString(factory, lines, dimensions);
-            }
-
-            if (geometry.TryGetProperty("points", out var points))
-            {
-                var coords = ReadCoordinateArray(points, dimensions);
-                return factory.CreateMultiPointFromCoords(
-                    coords.Select(c => ToCoordinate(c, dimensions)).ToArray());
-            }
-
-            return null;
+            return ReadShape(geometry, factory, dimensions);
         }
         catch (InvalidDataException)
         {
@@ -92,12 +63,49 @@ internal sealed partial class GeoservicesImportService
         }
     }
 
-    private static Coordinate BuildPointCoordinate(
+    private static NtsGeometry? ReadShape(
         JsonElement geometry,
-        double x,
-        double y,
+        GeometryFactory factory,
         GeometryDimensions dimensions)
     {
+        if (geometry.TryGetProperty("x", out _) && geometry.TryGetProperty("y", out _))
+        {
+            return factory.CreatePoint(BuildPointCoordinate(geometry, dimensions));
+        }
+
+        var hasRings = geometry.TryGetProperty("rings", out var rings);
+        var hasCurveRings = geometry.TryGetProperty("curveRings", out var curveRings);
+        if (hasRings || hasCurveRings)
+        {
+            return BuildMultiPolygon(factory, (hasRings ? rings : null, hasCurveRings ? curveRings : null), dimensions);
+        }
+
+        if (geometry.TryGetProperty("paths", out var paths))
+        {
+            return CreateMultiLineString(factory, ReadPathsArray(paths, dimensions), dimensions);
+        }
+
+        if (geometry.TryGetProperty("curvePaths", out var curvePaths))
+        {
+            return CreateMultiLineString(factory, ReadCurveParts(curvePaths, dimensions, minLength: 2), dimensions);
+        }
+
+        if (geometry.TryGetProperty("points", out var points))
+        {
+            var coords = ReadCoordinateArray(points, dimensions);
+            return factory.CreateMultiPointFromCoords(
+                coords.Select(c => ToCoordinate(c, dimensions)).ToArray());
+        }
+
+        return null;
+    }
+
+    private static Coordinate BuildPointCoordinate(
+        JsonElement geometry,
+        GeometryDimensions dimensions)
+    {
+        var x = geometry.GetProperty("x").GetDouble();
+        var y = geometry.GetProperty("y").GetDouble();
         var z = dimensions.HasZ ? ReadRequiredElevationProperty(geometry) : double.NaN;
         var m = dimensions.HasM ? ReadOptionalMeasureProperty(geometry) : double.NaN;
         return (dimensions.HasZ, dimensions.HasM) switch

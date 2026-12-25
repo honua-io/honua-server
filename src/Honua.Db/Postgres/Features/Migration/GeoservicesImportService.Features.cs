@@ -301,7 +301,9 @@ internal sealed partial class GeoservicesImportService
 
         var higherDimension = HasHigherDimensionCoordinates(feature.Geometry.Value);
         var ewkb = ConvertGsrGeometryToEwkb(
-            feature.Geometry.Value, new GeometryDimensions(shape.Layer.HasZ, shape.Layer.HasM), shape.TargetSrid);
+            feature.Geometry.Value,
+            new GeometryDimensions { HasZ = shape.Layer.HasZ, HasM = shape.Layer.HasM },
+            shape.TargetSrid);
         if (ewkb is null)
         {
             Log.GeometryConversionFailed(_logger, shape.TableName);
