@@ -50,7 +50,10 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
         var title = McpApprovedToolCall.StringArgument(arguments, "title")
             ?? McpApprovedToolCall.StringArgument(arguments, "routeSlug")
             ?? "map";
-        return new(OperationClass.ServicePublish, $"Publish hosted map {ApprovalSummaryText.Quote(title)}.");
+        var visibility = McpApprovedToolCall.StringArgument(arguments, "visibility")
+            ?? new ContentPublicationPolicy().Visibility.ToString();
+        return new(OperationClass.ServicePublish,
+            $"Publish hosted map {ApprovalSummaryText.Quote(title)} with visibility {ApprovalSummaryText.Quote(visibility.Trim().ToLowerInvariant())}.");
     }
 
     public McpToolDescriptor Describe() => new()

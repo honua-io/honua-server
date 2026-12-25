@@ -116,7 +116,7 @@ internal static class ConfigurationSecretRedactor
             || lowered.Contains("account=", StringComparison.Ordinal);
     }
 
-    private static bool LooksLikeHighEntropySecret(string value)
+    internal static bool LooksLikeHighEntropySecret(string value)
     {
         // Conservative: a single long opaque token (no whitespace) drawn from a base64/hex/url-safe
         // charset with high per-character entropy. Long human-readable strings (which contain spaces

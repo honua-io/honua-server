@@ -22,6 +22,7 @@ public sealed class OperationApprovalDenialRecorderTests
     [InlineData(1, 0, "evidence_invalid/approve")]
     [InlineData(2, 0, "current_authority/approve")]
     [InlineData(3, 0, "second_approver_required/approve")]
+    [InlineData(7, 0, "not_shown_in_full/approve")]
     [InlineData(0, 1, "human_session_required/reject")]
     public async Task RecordAsync_PersistedDecision_JoinsOnlyAllowlistedDetails(
         int reason, int decision, string expectedCodes)
