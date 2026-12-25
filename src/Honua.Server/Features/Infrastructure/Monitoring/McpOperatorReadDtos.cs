@@ -22,7 +22,11 @@ internal sealed class McpImportSummaryDto
 
     public string? Phase { get; init; }
 
+    public string? ErrorCode { get; init; }
+
     public string? ErrorMessage { get; init; }
+
+    public string? CorrelationId { get; init; }
 
     public string? DefinitionId { get; init; }
 
