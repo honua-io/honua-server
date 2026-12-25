@@ -59,18 +59,12 @@ public sealed partial class LayerPublishingIntegrationTests
     private async Task ReplaceSeedTableWithEmptyMeasureAsync(string geometryKind)
     {
         var geometry = CreateEmptyMeasureGeometry(geometryKind);
-        var ewkb = new GeometryWkbWriter { EmbedsSrid = true, WritesM = true }.Write(geometry);
+        var ewkbHex = Convert.ToHexString(new GeometryWkbWriter { EmbedsSrid = true, WritesM = true }.Write(geometry));
 
         await _fixture.Postgres.ExecuteDdlUnderLockAsync(
-            $"ALTER TABLE public.{_tableName} ALTER COLUMN geom TYPE geometry({geometryKind},4326) USING NULL");
-        await using var connection = await _fixture.Postgres.GetConnectionAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            DELETE FROM public.{_tableName} WHERE id > (SELECT MIN(id) FROM public.{_tableName});
-            UPDATE public.{_tableName} SET geom = ST_GeomFromEWKB(@ewkb);
-            """;
-        command.Parameters.AddWithValue("ewkb", ewkb);
-        await command.ExecuteNonQueryAsync();
+            $"DELETE FROM public.{_tableName} WHERE id > (SELECT MIN(id) FROM public.{_tableName}); "
+            + $"ALTER TABLE public.{_tableName} ALTER COLUMN geom TYPE geometry({geometryKind},4326) "
+            + $"USING ST_GeomFromEWKB(decode('{ewkbHex}', 'hex'))");
     }
 
     private async Task AssertBufferAggregateSucceedsAsync()
