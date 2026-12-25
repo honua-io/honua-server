@@ -201,6 +201,10 @@ Current gaps, stated as fact. Protocol-level GeoServices REST parity detail live
   Datastream and its Thing/Sensor/ObservedProperty, and between an Observation
   and its Datastream. Related Datastream collections apply query options within
   the relationship, including counts and continuation links.
+- **SensorThings `geo.intersects` reads a polygon as map clients draw it**, with straight
+  edges in longitude and latitude. The OData endpoint follows great circles instead. To
+  cross the 180th meridian, continue the longitudes beyond it, such as 170 to 190 or
+  -190 to -170. A ring from 170 to -170 covers the long way round, through longitude 0.
 - **SensorThings query options are honoured or refused, never ignored.** `$filter`,
   `$orderby`, `$select`, `$top`, `$skip` and `$count` work on every entity set, and
   `$expand` works on Datastreams for `Thing`, `Sensor`, `ObservedProperty` and
