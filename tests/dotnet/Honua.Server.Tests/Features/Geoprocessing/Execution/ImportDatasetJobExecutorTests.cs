@@ -348,8 +348,9 @@ public sealed partial class ImportDatasetJobExecutorTests : IAsyncLifetime
     public async Task ExecuteAsync_ReplacementRowsOfSeveralGeometryTypes_KeepsTheRowsAlreadyInTheTable()
     {
         await StageMixedGeometrySourceAsync("Earlier point", "Earlier line");
-        (await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-mixed-first")))
-            .Status.Should().Be(ExecutionJobStatus.Failed, "one layer cannot serve several geometry types");
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-mixed-first"));
+        first.Status.Should().Be(ExecutionJobStatus.Failed, "one layer cannot serve several geometry types");
+        first.ErrorMessage.Should().Contain("The table already holds the new rows");
         (await ReadImportedNamesAsync()).Should().Equal(["Earlier point", "Earlier line"], "a first import keeps its table to publish by type");
         await StageMixedGeometrySourceAsync("Later point", "Later line");
 

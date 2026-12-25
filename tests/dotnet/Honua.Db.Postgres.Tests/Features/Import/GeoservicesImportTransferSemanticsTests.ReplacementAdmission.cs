@@ -2,6 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Import.Domain;
+using Honua.Db.Postgres.Features.Migration;
+using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
@@ -67,6 +74,84 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
 
             (await ReadCodesAsync(schemaName)).Should().Equal("AAA", "BBB");
             result.ErrorCode.Should().Be("import.source_incomplete");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ImportLayerAsync_FirstImportWhoseLastObjectIdWindowIsEmpty_CreatesNoTable()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferLastWindow");
+        try
+        {
+            var handler = new TransferFeatureServerHandler(["CCC", "DDD"]) { SupportsPagination = false, EmptyObjectIdWindow = 2 };
+
+            var result = await CreateService(handler, targetSchema: schemaName).ImportLayerAsync(BuildRequest(schemaName) with { BatchSize = 1 });
+
+            result.DataCommitted.Should().BeFalse("the source listed two features and returned one");
+            result.ErrorCode.Should().Be("import.source_incomplete");
+            (await ReadRelationsAsync(schemaName)).Should().BeEmpty();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ImportLayerAsync_NewRowsAreCheckedForPublication_WhileReadersStillHaveTheEarlierRows()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferReaders");
+        try
+        {
+            await SeedPriorTargetAsync(schemaName);
+            string[] readDuringTheCheck = [];
+            var publisher = new Mock<ILayerPublishingService>();
+            publisher.Setup(service => service.RequireImportedTableCanBePublishedAsync(
+                    It.IsAny<ImportCommitScope>(), It.IsAny<LayerPublishRequest>(), It.IsAny<CancellationToken>()))
+                .Callback(() => readDuringTheCheck = ReadCodes(schemaName, lockTimeout: "2s"))
+                .Returns(Task.CompletedTask);
+            var publication = new GeoservicesLayerPublicationService(
+                NullLogger<GeoservicesLayerPublicationService>.Instance, publisher.Object);
+
+            await CreateService(publication, new TransferFeatureServerHandler(["CCC", "DDD"]), (new FixtureConnectionProvider(fixture, null), schemaName))
+                .ImportLayerAsync(BuildRequest(schemaName) with { AutoPublish = true, ServiceName = "transfer" });
+
+            readDuringTheCheck.Should().Equal("AAA", "BBB");
+            (await ReadCodesAsync(schemaName)).Should().Equal("CCC", "DDD");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ImportLayerAsync_LayersOfAReplacedTableAreNotRefreshed_ReportsTheCommittedRowsAsFailed()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferNotRefreshed");
+        try
+        {
+            await SeedPriorTargetAsync(schemaName);
+            var publisher = new Mock<ILayerPublishingService>();
+            publisher.Setup(service => service.RequirePublishedLayersAccessibleAsync(It.IsAny<ImportCommitScope>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            publisher.Setup(service => service.RefreshMaterializedFeaturesForSourceTableAsync(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("refresh failed"));
+            var publication = new GeoservicesLayerPublicationService(
+                NullLogger<GeoservicesLayerPublicationService>.Instance, publisher.Object);
+
+            var result = await CreateService(publication, new TransferFeatureServerHandler(["CCC", "DDD"]), (new FixtureConnectionProvider(fixture, null), schemaName))
+                .ImportLayerAsync(BuildRequest(schemaName));
+
+            result.Success.Should().BeFalse();
+            result.DataCommitted.Should().BeTrue();
+            result.ErrorCode.Should().Be("import.published_layer_not_refreshed");
+            (await ReadCodesAsync(schemaName)).Should().Equal("CCC", "DDD");
         }
         finally
         {
