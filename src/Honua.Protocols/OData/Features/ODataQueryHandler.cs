@@ -290,12 +290,7 @@ internal sealed partial class ODataQueryHandler(
                 return layerValidation.ErrorResult!;
             }
 
-            var publicLayerId = ODataV2Lookups.ResolveStorageLayerId(
-                    layerValidation.Snapshot!,
-                    layerValidation.Publication,
-                    layerValidation.Resource!)
-                ?? layerValidation.Publication?.LayerIndex
-                ?? layerId;
+            var publicLayerId = SharedLayerName.PublicNumber(layerValidation.Snapshot, layerValidation.Publication!, layerId);
             var payload = ODataUtilityService.BuildLayerPayload(layerValidation.Resource!, publicLayerId, layerValidation.Publication);
             if (!string.IsNullOrWhiteSpace(select))
             {
@@ -487,7 +482,7 @@ internal sealed partial class ODataQueryHandler(
                 layerValidation.Snapshot!,
                 layerValidation.Publication,
                 resource);
-            var publicLayerId = storageLayerId ?? layerValidation.Publication?.LayerIndex ?? layerId;
+            var publicLayerId = SharedLayerName.PublicNumber(layerValidation.Snapshot, layerValidation.Publication!, layerId);
             if (!storageLayerId.HasValue)
             {
                 return ODataUtilityService.CreateODataError(
