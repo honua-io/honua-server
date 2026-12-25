@@ -28,6 +28,40 @@ public sealed class AgentAnalysisToLayerJourneyTests
         """;
 
     [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/access-policy")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    [SecurityTest]
+    public async Task PublishResult_IsForSignedInUsers()
+    {
+        await using var host = await AgentJourneyHost.StartAsync();
+        using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+        var mcp = new McpJsonRpcClient(agent);
+        var jobId = await RunApprovedBufferAsync(host, mcp);
+        var published = await PublishBufferAsync(host, mcp, jobId);
+
+        await host.AllowAnonymousReadsAsync(published.ServiceName);
+
+        var anonymous = await host.ReadLayerAnonymouslyAsync(published);
+        anonymous.Should().Contain("error").And.NotContain("rings");
+    }
+
+    private static async Task<PublishedLayer> PublishBufferAsync(
+        AgentJourneyHost host, McpJsonRpcClient mcp, string jobId)
+    {
+        var publish = await mcp.CallToolAsync("honua_publish_result", JsonElement.Parse(
+            $$"""{"sourceId":"{{jobId}}","layerName":"Buffer","serviceName":"open-{{Guid.NewGuid():N}}","connectionId":"{{host.CatalogConnection}}"}"""));
+        publish.GetProperty("summary").GetString().Should().Contain("requires sign-in");
+        var proposalId = publish.GetProperty("proposalId").GetString()!;
+        await host.ApproveCompletedAsync(proposalId);
+        var result = await mcp.ReadApprovedResourceIdsAsync(proposalId);
+        return new PublishedLayer(
+            result["serviceName"], int.Parse(result["serviceLayerIndex"], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [IntegrationTest]
     [Operation(Operations.ProcessExecution)]
     [Endpoint("POST /mcp")]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
