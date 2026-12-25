@@ -4,7 +4,9 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Models;
@@ -54,6 +56,7 @@ internal sealed partial class OgcFeaturesCrudHandler
         CancellationToken cancellationToken)
     {
         var publication = commit.LayerValidation.Publication!;
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         var editResult = await commit.Handler.ExecuteEditAsync(
             commit.Context,
             commit.LayerId,
