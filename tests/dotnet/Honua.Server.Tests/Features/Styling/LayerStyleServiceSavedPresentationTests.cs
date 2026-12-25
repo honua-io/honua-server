@@ -96,11 +96,7 @@ public sealed class LayerStyleServiceSavedPresentationTests
         var resource = (await store.GetCurrentAsync()).Graph.Resources.Single();
         var catalog = Substitute.For<ILayerStyleCatalog>();
         catalog.SetStyleAsync(default, default!, default!, default, default, default)
-            .ReturnsForAnyArgs<LayerStyleDefinition?>(async _ =>
-            {
-                await store.SaveAsync(UpdatedPresentationSnapshot(10, 20, 200).Graph, expectedEtag: "etag-1");
-                return new LayerStyleDefinition { LayerId = StorageLayerId, StyleVersion = 2 };
-            });
+            .ReturnsForAnyArgs(_ => ReplacePresentationDuringCatalogWriteAsync(store));
 
         var result = await Service(store, catalog).UpdateStyleAsync(
             resource, StorageLayerId, mapLibreStyle: null, drawingInfo: NewDrawingInfo());
@@ -137,6 +133,12 @@ public sealed class LayerStyleServiceSavedPresentationTests
         }
 
         return new LayerStyleService(catalog, NullLogger<LayerStyleService>.Instance, graphStore: store);
+    }
+
+    private static async Task<LayerStyleDefinition?> ReplacePresentationDuringCatalogWriteAsync(RecordingGraphStore store)
+    {
+        await store.SaveAsync(UpdatedPresentationSnapshot(10, 20, 200).Graph, expectedEtag: "etag-1");
+        return new LayerStyleDefinition { LayerId = StorageLayerId, StyleVersion = 2 };
     }
 
     private static JsonElement ValidMapLibreStyle()
