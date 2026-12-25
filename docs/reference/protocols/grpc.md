@@ -120,6 +120,11 @@ stamped into DateTime, Date, TimestampOffset, String, BigInteger and Double
 fields; a tracking field of any other type, such as a 32-bit Integer, is left
 empty.
 
+`geospatial.v1` edit messages have no signal to clear a feature's geometry to
+`null`: an absent or empty `geometry` field on an update leaves the stored
+geometry unchanged. To clear a geometry, use an HTTP edit protocol such as
+GeoServices `applyEdits` with `"geometry": null`.
+
 ## Related records and multi-layer service edits
 
 `QueryRelatedRecords` queries a declared relationship from a bounded set of

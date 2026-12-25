@@ -802,6 +802,52 @@ public sealed partial class GrpcFeatureServiceTests
     [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
     [Operation(Operations.ApplyEdits)]
+    public async Task ApplyEdits_EmptyGeometryMessage_KeepsStoredGeometry()
+    {
+        var storedGeometry = new byte[] { 1, 2, 3, 4 };
+        var stored = Feature.Create(
+            11,
+            storedGeometry,
+            ImmutableDictionary<string, object?>.Empty.Add("name", "original"));
+        _featureReader
+            .GetAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<Feature?>(stored));
+
+        FeatureEditBatch? captured = null;
+        _featureWriter
+            .ApplyEditsAsync(default, default, default)
+            .ReturnsForAnyArgs(call =>
+            {
+                captured = call.ArgAt<FeatureEditBatch>(1);
+                return Task.FromResult(FeatureEditResult.Success(
+                    createdCount: 0,
+                    updatedCount: 1,
+                    deletedCount: 0,
+                    updateResults: ImmutableArray.Create(EditOperationResult.Success(11))));
+            });
+
+        var request = new Proto.ApplyEditsRequest
+        {
+            ServiceId = "test",
+            LayerId = 0
+        };
+        request.Updates.Add(new Proto.Feature
+        {
+            Id = 11,
+            Geometry = new Proto.Geometry(),
+            Attributes = { ["name"] = new Proto.AttributeValue { StringValue = "renamed" } }
+        });
+
+        var response = await _sut.ApplyEdits(request, CreateCallContext());
+
+        response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeTrue();
+        captured.Should().NotBeNull();
+        captured!.Value.Updates.Should().ContainSingle().Subject.Geometry.Should().Equal(storedGeometry);
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    [Operation(Operations.ApplyEdits)]
     public async Task ApplyEdits_PartialUpdate_UsesTheFullRowTokenAsAPrecondition()
     {
         var stored = Feature.Create(
