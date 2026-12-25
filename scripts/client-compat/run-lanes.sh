@@ -32,7 +32,8 @@ run_lane() {
   else
     rm -f "${evidence}/lane.log"
   fi
-  docker compose -f "${compose_file}" down --remove-orphans --volumes
+  # Leftovers would give the next lane this lane's server and database.
+  docker compose -f "${compose_file}" down --remove-orphans --volumes || exit_code=1
   mkdir -p "${evidence_directory}"
   cp -R "${evidence}" "${evidence_directory}/evidence-client-compat-${lane}" || return 1
   return "${exit_code}"

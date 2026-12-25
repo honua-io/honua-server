@@ -17,6 +17,8 @@ lane="${*: -1}"
 if [[ " $* " == *" run --rm "* ]]; then
   echo '{"client_lane":"'"${lane}"'"}' > "artifacts/client-interop/${lane}/receipt.cert.json"
   [[ "${lane}" != "${FAILING_LANE:-}" ]]
+elif [[ " $* " == *" down "* ]]; then
+  [[ -z "${FAILING_DOWN:-}" ]]
 fi
 """
 
@@ -108,6 +110,10 @@ class RunLanesTests(unittest.TestCase):
         for lane in ("gdal", "owslib"):
             self.assertTrue((self.evidence / f"evidence-client-compat-{lane}/lane-exit-code.txt").exists())
 
+    def test_a_stack_that_cannot_be_removed_fails_the_job(self) -> None:
+        exit_code, _ = self.run_lanes("gdal", FAILING_DOWN="yes")
+        self.assertEqual(1, exit_code)
+
     def test_the_verdict_refuses_a_lane_without_evidence(self) -> None:
         self.run_lanes("gdal")
         self.assertNotEqual(0, self.stage("gdal,owslib").returncode)
@@ -119,6 +125,27 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('run-lanes.sh "$LANES" artifacts/client-lane-evidence', workflow)
         self.assertIn("path: artifacts/client-lane-evidence", workflow)
         self.assertIn("merge-multiple: true", workflow)
+
+    def test_a_file_moved_out_of_the_image_counts_as_a_change_to_the_image(self) -> None:
+        workflow = (ROOT / ".github/workflows/protocol-client-lanes.yml").read_text(encoding="utf-8")
+        command = next(line.split(" > ")[0].split() for line in workflow.splitlines() if "git diff --name-only" in line)
+        with tempfile.TemporaryDirectory() as repository:
+            def git(*arguments: str) -> str:
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                                       "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *arguments],
+                                      cwd=repository, capture_output=True, text=True, check=True).stdout
+
+            git("init", "--quiet")
+            source = Path(repository, "src/A.cs")
+            source.parent.mkdir()
+            source.write_text("class A { }\n" * 20, encoding="utf-8")
+            git("add", ".")
+            git("commit", "--quiet", "-m", "before")
+            Path(repository, "tests/dotnet").mkdir(parents=True)
+            git("mv", "src/A.cs", "tests/dotnet/A.cs")
+            git("commit", "--quiet", "-m", "after")
+            changed_files = git(*command[1:]).split()
+        self.assertEqual(["gdal"], client_lanes.pull_request_lanes(client_lanes.load_manifest(), ["gdal"], changed_files))
 
     def test_every_nightly_job_runs_one_lane(self) -> None:
         printed = subprocess.run(["python3", str(ROOT / "scripts/client-compat/client_lanes.py"), "matrix"],

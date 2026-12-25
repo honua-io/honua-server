@@ -42,6 +42,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Free runner disk for the client lane images
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - name: Set up Docker Buildx
         timeout-minutes: 3
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -89,7 +94,8 @@ jobs:
         uses: ./.github/actions/upload-ci-evidence
         with:
           kind: evidence
-          suffix: client-compat-job-${{ strategy.job-index }}
+          # Artifact names cannot hold the comma between two lanes.
+          suffix: client-compat-${{ contains(matrix.lanes, ',') && format('job-{0}', strategy.job-index) || matrix.lanes }}
           path: artifacts/client-lane-evidence
           tier: ${{ inputs.tier }}
 

@@ -47,7 +47,7 @@ jobs:
             --time-budget \
             --json artifacts/pr-gate/routing.json \
             --summary artifacts/pr-gate/protocol-client-lanes.md > /dev/null
-          git diff --name-only HEAD^1 HEAD > artifacts/pr-gate/changed-files.txt
+          git diff --name-only --no-renames HEAD^1 HEAD > artifacts/pr-gate/changed-files.txt
           routed="$(jq -c '[.client_lanes[].lane]' artifacts/pr-gate/routing.json)"
           lanes="$(python3 scripts/client-compat/client_lanes.py pull-request \
             --routed "${routed}" --changed-files artifacts/pr-gate/changed-files.txt)"
