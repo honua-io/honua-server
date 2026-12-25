@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.SharedCaching;
 using Microsoft.Extensions.DependencyInjection;
@@ -243,7 +244,9 @@ internal static partial class WmsRequestHandlers
 
     private static IResult CreateWmsAccessDeniedReport(HttpContext context, string message, int status)
     {
-        context.RequestServices.GetService<RecentErrorBuffer>()?.Record(context, status, "AccessDenied", message, includeClientErrors: true);
+        context.RequestServices.GetService<RecentErrorBuffer>()?.RecordOgcException(
+            context,
+            new StandardErrorResponse(status, "AccessDenied", message));
         var exceptionsValue = GetQueryValue(context.Request.Query, "EXCEPTIONS");
         var xmlExceptions = IsWmsImageExceptionFormat(exceptionsValue) ? null : exceptionsValue;
         var version = GetRequestedWmsVersion(context.Request.Query);

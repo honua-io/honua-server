@@ -12,6 +12,8 @@ internal sealed record StandardErrorResponse(
     IReadOnlyList<string>? AdditionalDetails = null,
     string? DebugInfo = null)
 {
+    public Type? ExceptionType { get; init; }
+
     public static StandardErrorResponse FromException(Exception exception, bool includeDebugDetails = false)
     {
         var result = ExceptionMapper.Map(exception, includeDebugDetails);
@@ -22,7 +24,10 @@ internal sealed record StandardErrorResponse(
             Detail: result.Detail,
             AdditionalDetails: result.Details,
             DebugInfo: result.DebugInfo
-        );
+        )
+        {
+            ExceptionType = exception.GetType()
+        };
     }
 
     public static StandardErrorResponse BadRequest(string detail, IReadOnlyList<string>? additionalDetails = null)

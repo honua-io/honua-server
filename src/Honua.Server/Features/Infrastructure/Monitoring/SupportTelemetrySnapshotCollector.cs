@@ -46,9 +46,9 @@ internal sealed class SupportTelemetrySnapshotCollector(
         return new SupportTelemetrySnapshotPayload
         {
             InstanceId = ResolveInstanceId(options),
-            InstanceUrl = string.IsNullOrWhiteSpace(options.InstanceUrl) ? null : options.InstanceUrl.Trim(),
+            InstanceUrl = SupportTelemetryIdentifiers.InstanceUrl(options.InstanceUrl),
             Health = health,
-            RecentErrors = CollectSanitizedErrors(options.EffectiveMaxRecentErrors),
+            RecentErrors = CollectErrors(options.EffectiveMaxRecentErrors),
             Metrics = CollectMetrics(sp),
             OpsFindings = findings.Findings,
             OpsFindingsStatus = findings.Status,
@@ -58,7 +58,7 @@ internal sealed class SupportTelemetrySnapshotCollector(
     private string ResolveInstanceId(SupportTelemetryPushOptions options) =>
         !string.IsNullOrWhiteSpace(options.InstanceId)
             ? options.InstanceId.Trim()
-            : sources.InstanceIdentity.InstanceId;
+            : SupportTelemetryIdentifiers.InstanceId(sources.InstanceIdentity);
 
     private static async Task<SupportTelemetryHealthPayload> CollectHealthAsync(
         IServiceProvider sp,
@@ -79,8 +79,10 @@ internal sealed class SupportTelemetrySnapshotCollector(
             MigrationStatus = migrationState is null
                 ? Unknown
                 : DeployPreflightProbe.GetMigrationStatusLabel(migrationState.Status),
-            ArtifactDigest = ServerArtifactMetadata.ResolveArtifactDigest(configuration, options.ArtifactDigest),
-            PlatformLockDigest = ServerArtifactMetadata.ResolvePlatformLockDigest(configuration, options.PlatformLockDigest),
+            ArtifactDigest = SupportTelemetryIdentifiers.Sha256Digest(
+                ServerArtifactMetadata.ResolveArtifactDigest(configuration, options.ArtifactDigest)),
+            PlatformLockDigest = SupportTelemetryIdentifiers.Sha256Digest(
+                ServerArtifactMetadata.ResolvePlatformLockDigest(configuration, options.PlatformLockDigest)),
         };
     }
 
@@ -142,7 +144,7 @@ internal sealed class SupportTelemetrySnapshotCollector(
         };
     }
 
-    private List<SupportTelemetryErrorPayload> CollectSanitizedErrors(int maxEntries)
+    private List<SupportTelemetryErrorPayload> CollectErrors(int maxEntries)
     {
         if (maxEntries <= 0)
         {
@@ -158,9 +160,9 @@ internal sealed class SupportTelemetrySnapshotCollector(
             results.Add(new SupportTelemetryErrorPayload
             {
                 Timestamp = entry.Timestamp,
-                Message = RecentErrorSanitizer.Sanitize(entry.Message),
-                CorrelationId = entry.CorrelationId,
-                Path = entry.Path,
+                ErrorType = entry.ErrorType,
+                CorrelationId = SupportTelemetryIdentifiers.CorrelationId(entry.CorrelationId),
+                RouteTemplate = entry.RouteTemplate,
                 StatusCode = entry.StatusCode,
             });
         }
@@ -209,10 +211,9 @@ internal sealed class SupportTelemetrySnapshotCollector(
 
     private static SupportTelemetryOpsFindingPayload MapFinding(OpsFinding finding) => new()
     {
-        FindingId = finding.Id,
+        FindingId = SupportTelemetryIdentifiers.FindingId(finding),
         Rule = finding.Rule,
         Severity = finding.Severity.ToString(),
-        Summary = RecentErrorSanitizer.Sanitize(finding.Title),
         RecommendedAction = finding.RecommendedAction?.Kind.ToString(),
         DetectedAt = finding.DetectedAt,
     };
