@@ -208,20 +208,14 @@ public sealed class OgcTilesCrsTests : IAsyncLifetime
         response.Be200Ok();
 
         var collection = await response.Content.ReadFromJsonAsync<CollectionInfo>();
-        collection.Should().NotBeNull();
-
-        if (collection!.Extent?.Spatial != null)
-        {
-            collection.Extent.Spatial.Crs.Should().Be("http://www.opengis.net/def/crs/OGC/1.3/CRS84");
-
-            var bbox = collection.Extent.Spatial.BoundingBox;
-            bbox.Should().NotBeEmpty();
-            // CRS84 lon range: -180..180, lat range: -90..90
-            bbox[0][0].Should().BeInRange(-180, 180); // minLon
-            bbox[0][1].Should().BeInRange(-90, 90);   // minLat
-            bbox[0][2].Should().BeInRange(-180, 180); // maxLon
-            bbox[0][3].Should().BeInRange(-90, 90);   // maxLat
-        }
+        var spatial = collection!.Extent!.Spatial;
+        spatial.Should().NotBeNull();
+        spatial!.Crs.Should().Be("http://www.opengis.net/def/crs/OGC/1.3/CRS84");
+        var bbox = spatial.BoundingBox.Should().ContainSingle().Subject;
+        bbox[0].Should().BeInRange(-180, 180);
+        bbox[1].Should().BeInRange(-90, 90);
+        bbox[2].Should().BeInRange(-180, 180);
+        bbox[3].Should().BeInRange(-90, 90);
     }
 
     [IntegrationTest]

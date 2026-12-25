@@ -195,7 +195,7 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         var url =
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0" +
             $"&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=default&FORMAT=image/png" +
-            "&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=128&J=128" +
+            "&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=41&J=99" +
             "&INFOFORMAT=application/json" +
             "&time=current";
 
@@ -203,6 +203,7 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        AssertFeaturesFound(content);
     }
 
     [IntegrationTest]
@@ -219,7 +220,7 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         var url =
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0" +
             $"&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=default&FORMAT=image/png" +
-            "&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=128&J=128" +
+            "&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=41&J=99" +
             "&INFOFORMAT=application/json" +
             "&time=" + Uri.EscapeDataString("2099-01-01T00:00:00Z/2099-12-31T23:59:59Z");
 
@@ -249,7 +250,7 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         var url =
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0" +
             $"&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=default&FORMAT=image/png" +
-            "&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=128&J=128" +
+            "&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=41&J=99" +
             "&INFOFORMAT=application/json" +
             "&time=" + Uri.EscapeDataString("2022-01-01T00:00:00Z/2024-01-01T00:00:00Z");
 
@@ -258,14 +259,14 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
 
-        // When at least one feature matches the click + time filter, the
-        // response carries the FeatureCollection envelope. The seeded layer
-        // has a global extent so the central pixel intersects features.
-        if (!string.IsNullOrWhiteSpace(content))
-        {
-            using var json = JsonDocument.Parse(content);
-            json.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
-        }
+        AssertFeaturesFound(content);
+    }
+
+    private static void AssertFeaturesFound(string content)
+    {
+        using var json = JsonDocument.Parse(content);
+        json.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        json.RootElement.GetProperty("features").GetArrayLength().Should().BePositive();
     }
 
     [IntegrationTest]

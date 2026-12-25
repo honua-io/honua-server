@@ -23,43 +23,17 @@ public sealed class FeatureServerH3TileTests : IClassFixture<WebAppFixture>
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /tiles/{layerId}/h3/{z}/{x}/{y}.mvt")]
-    public async Task H3Tile_ValidCoords_ReturnsOkOrCapabilityError()
+    public async Task H3Tile_WithoutTheDatabaseExtension_ReturnsNotImplementedProblem()
     {
-        var response = await _fixture.Client.GetAsync(
-            $"/tiles/{WebAppFixture.TestLayerId}/h3/5/16/11.mvt");
-
-        // Accept OK/NoContent (h3-pg available), 402 (edition gate), 501 (missing), or 503 (transient)
-        response.StatusCode.Should().BeOneOf(
-            HttpStatusCode.OK,
-            HttpStatusCode.NoContent,
-            HttpStatusCode.PaymentRequired,
-            HttpStatusCode.NotImplemented,
-            HttpStatusCode.ServiceUnavailable);
-
-        if (response.StatusCode == HttpStatusCode.OK)
+        foreach (var query in new[] { "", "?resolution=5" })
         {
-            response.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
-        }
-        else if (response.StatusCode != HttpStatusCode.NoContent)
-        {
+            var response = await _fixture.Client.GetAsync(
+                $"/tiles/{WebAppFixture.TestLayerId}/h3/5/16/11.mvt{query}");
+
+            response.StatusCode.Should().Be(HttpStatusCode.NotImplemented);
             response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+            (await response.Content.ReadAsStringAsync()).Should().Contain("h3-pg");
         }
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.GetTile)]
-    [Endpoint("GET /tiles/{layerId}/h3/{z}/{x}/{y}.mvt")]
-    public async Task H3Tile_WithExplicitResolution_ReturnsOkOrCapabilityError()
-    {
-        var response = await _fixture.Client.GetAsync(
-            $"/tiles/{WebAppFixture.TestLayerId}/h3/5/16/11.mvt?resolution=5");
-
-        response.StatusCode.Should().BeOneOf(
-            HttpStatusCode.OK,
-            HttpStatusCode.NoContent,
-            HttpStatusCode.PaymentRequired,
-            HttpStatusCode.NotImplemented,
-            HttpStatusCode.ServiceUnavailable);
     }
 
     [IntegrationTest]

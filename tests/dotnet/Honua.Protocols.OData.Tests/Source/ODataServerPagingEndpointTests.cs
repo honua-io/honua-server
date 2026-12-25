@@ -212,6 +212,19 @@ public sealed class ODataServerPagingEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Pagination)]
+    [Endpoint("GET /odata/Features({layerId})?$filter=...&$top=3")]
+    public async Task NextLink_WithFilter_KeepsTheFilterOnEveryPage()
+    {
+        var filter = Uri.EscapeDataString("state ne 'California'");
+
+        var pages = await FollowAsync($"/odata/Features({TestLayerId})?$filter={filter}&$orderby=ObjectId");
+
+        pages[0].NextLink.Should().Contain("$filter");
+        pages.SelectMany(page => page.Ids).Should().Equal([6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Pagination)]
     [Endpoint("GET /odata/Features({layerId})?$format=...")]
     public async Task NextLink_WithFormat_PreservesFormatInNextLink()
     {
