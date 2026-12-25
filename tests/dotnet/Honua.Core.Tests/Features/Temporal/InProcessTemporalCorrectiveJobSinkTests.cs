@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.MultiTenancy;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
 using Honua.Core.Features.Temporal.Services;
@@ -144,6 +145,24 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
 
         var completed = await WaitForStatusAsync(store, jobId, OperationStatus.Completed);
         completed.TenantId.Should().Be("tenant-b");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SubmitAsync_RunsTheWorkAsTheTenantThatSubmittedIt()
+    {
+        var store = new RecordingProgressStore();
+        string? tenantDuringWork = null;
+        var job = Job(3, _ =>
+        {
+            tenantDuringWork = BackgroundJobTenant.Current;
+            return Task.CompletedTask;
+        });
+
+        var (jobId, _) = await CreateSink(store).SubmitAsync(job with { TenantId = "owner" });
+
+        await WaitForStatusAsync(store, jobId, OperationStatus.Completed);
+        tenantDuringWork.Should().Be("owner");
     }
 
     private static TemporalCorrectiveJob Job(int layerId, Func<CancellationToken, Task> work)
