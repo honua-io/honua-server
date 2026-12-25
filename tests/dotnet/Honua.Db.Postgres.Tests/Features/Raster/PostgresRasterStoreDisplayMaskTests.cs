@@ -181,7 +181,7 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
             await using var command = connection.CreateCommand();
             command.CommandText = $"""
                 WITH src AS (SELECT {source} AS rast),
-                     png AS (SELECT ST_FromGDALRaster(ST_AsGDALRaster({displayExpr}, 'PNG')) AS rast)
+                     png AS (SELECT ST_FromGDALRaster(ST_AsGDALRaster({displayExpr}, 'PNG')) AS rast FROM src)
                 SELECT ST_BandPixelType(rast, 1), ST_NumBands(rast),
                        ST_Value(rast, 1, 1, 1), ST_Value(rast, 2, 1, 1), ST_Value(rast, 3, 1, 1)
                 FROM png
