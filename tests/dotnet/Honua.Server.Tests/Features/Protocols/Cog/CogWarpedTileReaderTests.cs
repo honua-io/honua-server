@@ -131,6 +131,42 @@ public sealed partial class CogWarpedTileReaderTests
         outcome.Failure.Message.Should().NotContain("private/path/no-overview.tif");
     }
 
+    // protects=missing data in one band never blends into a calculation; fails_when=a pixel stays valid because another band
+    // has data there; no_claim=reads that draw the bands side by side, where one valid band is enough.
+    [UnitTest]
+    public async Task ReadTileAsync_EveryBandRequired_KeepsNoDataOutOfInterpolation()
+    {
+        const byte noData = 7;
+        const byte valid = 200;
+        var (registration, _) = NewTiledRegistration(new TiledFixtureSpec { TilesPerAxis = 1, GapBytes = 0, Bucket = "test-bucket", Key = "two-bands.tif" });
+        var metadata = registration.Metadata!;
+        var data = new byte[metadata.TileWidth * metadata.TileHeight * 2];
+        for (var pixel = 0; pixel < data.Length / 2; pixel++)
+        {
+            data[pixel * 2] = pixel % metadata.TileWidth < metadata.TileWidth / 2 ? noData : valid;
+            data[(pixel * 2) + 1] = 100;
+        }
+
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 });
+        var twoBands = registration with
+        {
+            Metadata = metadata with
+            {
+                BandCount = 2,
+                NoData = "7",
+                OverviewLevels = [.. metadata.OverviewLevels.Select(level => level with { TileByteCounts = [data.Length] })],
+            },
+        };
+
+        var block = await ReadBlockAsync(
+            CreateWarpedReader(new InMemoryRangeReader(data), cache),
+            twoBands,
+            WebMercatorZ0Request() with { Resampling = RasterResampling.Bilinear, RequireEveryBand = true });
+
+        var visible = Enumerable.Range(0, block!.Mask.Length).Where(pixel => block.Mask[pixel] != 0).ToArray();
+        visible.Should().NotBeEmpty().And.OnlyContain(pixel => Math.Abs(block.Bands[0][pixel] - valid) < 1e-9);
+    }
+
     // Protects bounded concurrent fetching of disjoint coalesced byte ranges up to 4.
     // Fails when ranges are fetched sequentially or exceed MaxConcurrentRangeReads.
     // Does not measure real object-store latency.

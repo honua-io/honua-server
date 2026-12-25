@@ -254,10 +254,43 @@ public sealed class CogReprojectedLayerTests : IDisposable
         restored[1].TileWidth.Should().Be(128);
     }
 
-    // protects=render parameters are never silently ignored; fails_when=a reprojected tile is served without the requested
-    // rendering; no_claim=render parameters on tiles stored on the Web Mercator grid.
+    // protects=a reprojected tile is drawn as the render parameters ask; fails_when=bands, rescaling, nearest sampling or the
+    // transparent surroundings differ from the independent renderer's samples; no_claim=colours of an expression.
     [UnitTest]
-    public async Task ResolveStandaloneTileAsync_RenderParametersOnReprojectedTile_AreRefused()
+    public async Task ResolveStandaloneTileAsync_RenderParametersOnReprojectedTile_DrawTheReferenceSamples()
+    {
+        var reference = ReprojectedCogFixtures.ReadManifest().ReferenceTiles
+            .Single(static tile => tile is { TileMatrixSet: "WebMercatorQuad", Level: 12, Resampling: "nearest" });
+        var (samples, mask) = ReprojectedCogFixtures.ReadReference(reference);
+        var resolver = await CreateResolverAsync(ReprojectedCogFixtures.RgbUint16);
+
+        var outcome = await resolver.ResolveStandaloneTileAsync(new CogStandaloneTileRequest
+        {
+            Registration = (await _store.ListByLayerAsync(1))[0],
+            Tile = new TileIndex(reference.Level, reference.Col, reference.Row),
+            OutputFormat = CogTileOutputFormat.Png,
+            RenderSpec = new RasterRenderSpec { IsDefault = false, Bands = [3, 1, 1], Rescale = [new RasterRescaleRange(0, 65535)] },
+        });
+
+        using var bitmap = SKBitmap.Decode(outcome.Tile!.Value.Data);
+        var matching = Enumerable.Range(0, mask.Length).Count(i =>
+        {
+            var pixel = bitmap.GetPixel(i % bitmap.Width, i / bitmap.Width);
+            return mask[i] == 0
+                ? pixel.Alpha == 0
+                : (pixel.Red, pixel.Green, pixel.Blue, pixel.Alpha) == (Scale(samples[(i * 3) + 2]), Scale(samples[i * 3]), Scale(samples[i * 3]), 255);
+        });
+        matching.Should().BeGreaterThanOrEqualTo(mask.Length * 99 / 100);
+
+        static byte Scale(ushort value) => (byte)(value / 257);
+    }
+
+    // protects=requests that cannot be drawn are explained with a parameter error; fails_when=they look like a missing tile or
+    // an unreadable file; no_claim=parameters refused before the file is known.
+    [UnitTheory]
+    [InlineData(CogTileOutputFormat.Png, "rescale_required")]
+    [InlineData(CogTileOutputFormat.Tiff, "unsupported_parameter")]
+    public async Task ResolveStandaloneTileAsync_RenderParametersThatDoNotFitTheFile_ReturnTheParameterError(CogTileOutputFormat format, string code)
     {
         var resolver = await CreateResolverAsync(ReprojectedCogFixtures.RgbUint16);
         var tile = TileOverSource(12);
@@ -266,12 +299,12 @@ public sealed class CogReprojectedLayerTests : IDisposable
         {
             Registration = (await _store.ListByLayerAsync(1))[0],
             Tile = new TileIndex(tile.Level, tile.Col, tile.Row),
-            OutputFormat = CogTileOutputFormat.Png,
-            RenderSpec = new RasterRenderSpec { IsDefault = false, Rescale = [new RasterRescaleRange(0, 1000)] },
+            OutputFormat = format,
+            RenderSpec = new RasterRenderSpec { IsDefault = false, Bands = [1], ColormapName = "viridis" },
         });
 
         outcome.Tile.Should().BeNull();
-        outcome.SupportFailure!.Code.Should().Be("COG_WARPED_RENDER_UNSUPPORTED");
+        outcome.RenderError!.Code.Should().Be(code);
     }
 
     // protects=nodata does not darken 16-bit imagery; fails_when=a masked code widens the display stretch or is drawn;

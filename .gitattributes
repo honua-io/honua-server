@@ -43,3 +43,5 @@ docker/cloud/lambda/bootstrap.sh text eol=lf
 *.snk binary
 
 .github/workflows/*.lock.yml linguist-generated=true
+# Binary colour tables: a table without a NUL byte would otherwise be normalised as text.
+src/Honua.Core/Core/Features/Raster/Rendering/Colormaps/*.bin binary
