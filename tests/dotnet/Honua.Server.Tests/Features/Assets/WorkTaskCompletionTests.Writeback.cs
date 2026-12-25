@@ -45,6 +45,27 @@ public sealed partial class WorkTaskCompletionTests
         (await SummaryAsync(assetId)).Should().Be((4, 1L));
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/completion")]
+    public async Task Complete_MappedInspection_KeepsALongNumberInTheRowAndInTheChangeEvent()
+    {
+        const string longNumber = "123456789012345678901234";
+        await MapInspectionFieldsAsync();
+        var assetId = _assets[0].AssetId;
+        await AssetTestData.ExecuteAsync(_fixture,
+            $"UPDATE \"{_fixture.CurrentSchema}\".features SET attributes = attributes || jsonb_build_object('pin', {longNumber}::numeric) WHERE layer_id = {WebAppFixture.TestLayerId}");
+        var request = Completion(3, Later, 4);
+
+        var accepted = await CompleteAsync(await StartedInspectionAsync(assetId), request);
+
+        accepted.StatusCode.Should().Be(HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
+        (await ReadStoredMappedFeatureAsync(assetId)).Should().BeOfType<string>().Which.Should().Contain($"\"pin\": {longNumber}");
+        (await AssetTestData.ScalarAsync(_fixture,
+            $"SELECT event_payload::text FROM honua.feature_change_outbox WHERE request_id = '{request.CommandId!.Value:D}'"))
+            .Should().BeOfType<string>().Which.Should().Contain(longNumber);
+    }
+
     [IntegrationTheory]
     [InlineData("asset_inspections", "")]
     [InlineData("asset_summaries", "")]

@@ -247,7 +247,7 @@ internal sealed partial class FeatureDataAccess
                 .ConfigureAwait(false);
             if (precondition.HasValue)
             {
-                session.Preconditions![feature.Id] = precondition.Value with { ExpectedStateToken = FeatureStateToken.Compute(writtenFeature) };
+                session.Preconditions![feature.Id] = precondition.Value with { ExpectedStateToken = ComputeWrittenStateToken(writtenFeature) };
             }
 
             session.UpdateResults.Add(operationResult);
@@ -311,7 +311,7 @@ internal sealed partial class FeatureDataAccess
                 throw new ResourceNotFoundException($"Feature {feature.Id} not found");
             }
 
-            return PreserveOmittedAttributes(feature, checkedRow.Value);
+            return KeepOmittedAttributes(feature, checkedRow.Value);
         }
 
         if (!current.Feature.HasValue)
@@ -319,7 +319,7 @@ internal sealed partial class FeatureDataAccess
             throw new ResourceNotFoundException($"Feature {feature.Id} not found");
         }
 
-        return PreserveOmittedAttributes(feature, current.Feature.Value);
+        return KeepOmittedAttributes(feature, current.Feature.Value);
     }
 
     private async Task<bool> TryVersionedDeleteAsync(
@@ -396,32 +396,31 @@ internal sealed partial class FeatureDataAccess
         Guid versionId,
         long objectId,
         short operation,
-        byte[]? geometry,
-        ImmutableDictionary<string, object?>? attributes,
+        Feature? update,
         Honua.Core.Features.FeatureStore.Abstractions.GeometryStorageType geometryStorageType,
         int? layerSrid,
-        bool isDelete,
         OwnerEditGuard? ownerGuard,
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         CancellationToken cancellationToken)
     {
-        var geometryValueExpression = isDelete
+        var geometryValueExpression = update is null
             ? "NULL"
             : _geometryProcessor.GetGeometryWriteExpression(geometryStorageType, "$4", layerSrid);
         var geometrySelect = _geometryProcessor.GetGeometrySelectExpression(geometryStorageType, new FeatureQuery());
-        var attributesJson = isDelete
-            ? null
-            : SerializeToJsonString((attributes ?? ImmutableDictionary<string, object?>.Empty).ToDictionary(kvp => kvp.Key, kvp => kvp.Value));
+        var attributesJson = update is { } written
+            ? SerializeToJsonString(written.Attributes.ToDictionary(kvp => kvp.Key, kvp => kvp.Value))
+            : null;
+        var keptAttributes = KeptAttributesExpression(
+            "COALESCE((SELECT attributes FROM existing), (SELECT base_attrs FROM base))", 7);
 
         // The CTE resolves whether the version already shadows the row (overlay) and the current DEFAULT
         // base image, then INSERT ... ON CONFLICT upserts the overlay. base_* is captured from DEFAULT only
         // when no prior overlay row exists (first touch); the ON CONFLICT branch preserves the existing
         // base. The mutation is a no-op (0 rows) when neither an overlay row nor a DEFAULT row exists.
-        var baseOwner = OwnerMatchExpression(ownerGuard, "b.attributes", 7, 8);
-        var existingOwner = OwnerMatchExpression(ownerGuard, "existing.attributes", 7, 8);
+        var baseOwner = OwnerMatchExpression(ownerGuard, "b.attributes", 8, 9);
+        var existingOwner = OwnerMatchExpression(ownerGuard, "existing.attributes", 8, 9);
         var baseLock = ownerGuard is null ? string.Empty : " FOR UPDATE OF b";
-        var existingProjection = ownerGuard is null ? "1" : "attributes, operation";
         var existingLock = ownerGuard is null ? string.Empty : " FOR UPDATE";
         // An overlay shadows DEFAULT even when its owner differs or it is a tombstone.
         // Only an absent overlay permits admission against the base owner. Recheck the
@@ -429,7 +428,7 @@ internal sealed partial class FeatureDataAccess
         var admission = ownerGuard is null
             ? "WHERE EXISTS (SELECT 1 FROM base) OR EXISTS (SELECT 1 FROM existing)"
             : $"WHERE EXISTS (SELECT 1 FROM existing WHERE operation <> 3 AND {existingOwner}) OR (NOT EXISTS (SELECT 1 FROM existing) AND EXISTS (SELECT 1 FROM base))";
-        var conflictOwner = OwnerMatchExpression(ownerGuard, "current_edit.attributes", 7, 8);
+        var conflictOwner = OwnerMatchExpression(ownerGuard, "current_edit.attributes", 8, 9);
         var conflictAdmission = ownerGuard is null
             ? string.Empty
             : $"WHERE current_edit.operation <> 3 AND {conflictOwner}";
@@ -440,12 +439,12 @@ internal sealed partial class FeatureDataAccess
                 WHERE b.layer_id = $2 AND b.objectid = $3{(baseOwner is null ? string.Empty : " AND " + baseOwner)}{baseLock}
             ),
             existing AS (
-                SELECT {existingProjection} FROM {VersionEditsTableName}
+                SELECT attributes, operation FROM {VersionEditsTableName}
                 WHERE version_id = $1 AND layer_id = $2 AND objectid = $3{existingLock}
             )
             INSERT INTO {VersionEditsTableName} AS current_edit
                 (version_id, layer_id, objectid, operation, geometry, attributes, base_geometry, base_attributes)
-            SELECT $1, $2, $3, $5::smallint, {geometryValueExpression}, $6::jsonb,
+            SELECT $1, $2, $3, $5::smallint, {geometryValueExpression}, {keptAttributes} || $6::jsonb,
                    (SELECT base_geom FROM base), (SELECT base_attrs FROM base)
             {admission}
             ON CONFLICT (version_id, layer_id, objectid) DO UPDATE
@@ -464,9 +463,10 @@ internal sealed partial class FeatureDataAccess
         command.Parameters.AddWithValue(versionId);
         command.Parameters.AddWithValue(layerId);
         command.Parameters.AddWithValue(objectId);
-        command.Parameters.Add(new NpgsqlParameter { Value = geometry ?? (object)DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bytea });
+        command.Parameters.Add(new NpgsqlParameter { Value = update?.Geometry ?? (object)DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bytea });
         command.Parameters.AddWithValue((short)operation);
         command.Parameters.Add(new NpgsqlParameter { Value = (object?)attributesJson ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Jsonb });
+        command.Parameters.Add(KeptAttributeNames(update));
         AddOwnerGuardParameters(command, ownerGuard);
 
         try
@@ -477,7 +477,7 @@ internal sealed partial class FeatureDataAccess
                 return null;
             }
 
-            return ReadFeature(reader);
+            return ReadFeature(reader, _writtenRow);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {

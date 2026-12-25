@@ -42,15 +42,12 @@ public sealed class FeatureAttributePreservationTests
             ExplicitAttributeRemovals = ["code", "globalid", "description"]
         };
 
-        var preserved = FeatureDataAccess.PreserveOmittedAttributes(replacement, current);
+        var preserved = FeatureDataAccess.KeepOmittedAttributes(replacement, current);
 
         Assert.Equal("after", preserved.Attributes["name"]);
-        Assert.Equal("A", preserved.Attributes["code"]);
-        Assert.Equal("stable-id", preserved.Attributes["globalid"]);
-        Assert.False(preserved.Attributes.ContainsKey("description"));
-        Assert.False(preserved.Attributes.ContainsKey("undeclared"));
+        Assert.Single(preserved.Attributes);
+        Assert.Equal(["code", "globalid"], preserved.PreservedAttributeNames.Order(StringComparer.Ordinal));
         Assert.Null(preserved.Geometry);
-        Assert.Equal(3, preserved.Attributes.Count);
     }
 
     [UnitTheory]
@@ -77,15 +74,13 @@ public sealed class FeatureAttributePreservationTests
             ExplicitAttributeRemovals = ["removed"]
         };
 
-        var preserved = FeatureDataAccess.PreserveOmittedAttributes(update, current);
+        var preserved = FeatureDataAccess.KeepOmittedAttributes(update, current);
 
         Assert.Equal(42, preserved.Id);
         Assert.Equal("after", preserved.Attributes["name"]);
-        Assert.Equal("keep", preserved.Attributes["hidden"]);
         Assert.Null(preserved.Attributes["nullable"]);
-        Assert.False(preserved.Attributes.ContainsKey("removed"));
-        Assert.False(preserved.Attributes.ContainsKey(idField));
-        Assert.Equal(3, preserved.Attributes.Count);
+        Assert.Equal(2, preserved.Attributes.Count);
+        Assert.Equal(["hidden"], preserved.PreservedAttributeNames.ToArray());
         Assert.True(current.Attributes.ContainsKey(idField));
     }
 
@@ -119,11 +114,10 @@ public sealed class FeatureAttributePreservationTests
             .Add("ssn", "123-45-6789")
             .Add("globalid", "gid-1")
             .Add("notes", "drop-me"));
-        var merged = FeatureDataAccess.PreserveOmittedAttributes(prepared.Updates[0], current);
+        var merged = FeatureDataAccess.KeepOmittedAttributes(prepared.Updates[0], current);
         Assert.Equal("a", merged.Attributes["name"]);
-        Assert.Equal("123-45-6789", merged.Attributes["ssn"]);
-        Assert.Equal("gid-1", merged.Attributes["globalid"]);
-        Assert.False(merged.Attributes.ContainsKey("notes"));
+        Assert.Single(merged.Attributes);
+        Assert.Equal(["globalid", "ssn"], merged.PreservedAttributeNames.Order(StringComparer.Ordinal));
     }
 
     [UnitTest]
