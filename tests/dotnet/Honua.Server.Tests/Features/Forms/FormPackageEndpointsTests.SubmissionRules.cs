@@ -33,6 +33,36 @@ public sealed partial class FormPackageEndpointsTests
         visible.ValidationIssues.Should().ContainSingle(static issue => issue.Code == "requiredFieldMissing" && issue.FieldId == "details");
     }
 
+    [IntegrationTheory]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/forms/{formId}/submissions")]
+    [InlineData("text", "name", "regex", """{"pattern":"^[A-Z0-9]{2,6}-[A-Z0-9]{2,8}$"}""", "\"x\"", "\"AB12-CD34\"")]
+    [InlineData("text", "name", "minLength", """{"value":3}""", "\"ab\"", "\"abc\"")]
+    [InlineData("text", "name", "maxLength", """{"value":3}""", "\"abcd\"", "\"abc\"")]
+    [InlineData("integer", "population", "min", """{"value":5}""", "4", "5")]
+    [InlineData("integer", "population", "max", """{"value":5}""", "6", "5")]
+    public async Task SubmitForm_WithBlockingRule_RefusesAViolationAndAcceptsAMatch(
+        string fieldType, string targetField, string ruleType, string parameters, string violating, string passing)
+    {
+        var published = await PublishPackageAsync(CreateFieldPackage("Blocking rule", new FormFieldDefinition
+        {
+            FieldId = "answer",
+            Label = "Answer",
+            Type = fieldType,
+            TargetField = targetField,
+            SectionId = "main",
+            Validation = [new FormValidationRule { Type = ruleType, Parameters = Json(parameters) }]
+        }));
+
+        var refused = await SubmitAsync(published, Answers($"{ruleType}-refused", ("answer", violating)), HttpStatusCode.BadRequest);
+        var accepted = await SubmitAsync(published, Answers($"{ruleType}-accepted", ("answer", passing)), HttpStatusCode.OK);
+
+        refused.Status.Should().Be("rejected");
+        refused.TargetFeatureId.Should().BeNull();
+        refused.ValidationIssues.Should().ContainSingle(static issue => issue.Code == "fieldValidationRuleFailed" && issue.FieldId == "answer");
+        accepted.Status.Should().Be("accepted");
+    }
+
     private static FormPackageDocument CreateFieldPackage(string title, params FormFieldDefinition[] fields)
         => new()
         {

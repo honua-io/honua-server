@@ -311,7 +311,10 @@ public sealed partial class FormPackageValidator
             if (string.IsNullOrWhiteSpace(rule.Type))
             {
                 AddError(issues, "validationRuleTypeRequired", "Validation rule type is required.", field.FieldId);
+                continue;
             }
+
+            ValidatePublishedRule(field, rule, issues);
 
             if (string.Equals(rule.Type, "maxLength", StringComparison.OrdinalIgnoreCase) &&
                 layerField.Length is int maxLayerLength &&
@@ -646,6 +649,7 @@ public sealed partial class FormPackageValidator
             return;
         }
 
+        var ruleContext = new SubmissionRuleContext(answers, ReadSoftFieldIds(package), issues);
         foreach (var field in fields.Values)
         {
             if (IsAttachmentField(field) || xlsForm && (IsXlsLocation(field) || repeatIds.Contains(field.SectionId)))
@@ -671,20 +675,23 @@ public sealed partial class FormPackageValidator
                 continue;
             }
 
-            if (!hasValue)
-            {
-                continue;
-            }
-
-            if (!string.IsNullOrWhiteSpace(field.TargetField) &&
+            if (hasValue && !string.IsNullOrWhiteSpace(field.TargetField) &&
                 targetFields.TryGetValue(field.TargetField, out var layerField))
             {
-                ValidateSubmittedValueType(field, layerField, value, issues);
-                if (!xlsForm || !IsXlsMultipleChoice(field))
-                {
-                    ValidateSubmittedDomain(field, value, issues);
-                }
+                ValidateSubmittedAnswer((field, layerField), value, ruleContext);
             }
+        }
+    }
+
+    private static void ValidateSubmittedAnswer(
+        (FormFieldDefinition Field, MetadataV2Field Target) binding, JsonElement value, SubmissionRuleContext context)
+    {
+        var (field, target) = binding;
+        ValidateSubmittedValueType(field, target, value, context.Issues);
+        if (!FormXlsFormExpressions.IsEnabled(context.Answers.Package) || !IsXlsMultipleChoice(field))
+        {
+            ValidateSubmittedDomain(field, value, context.Issues);
+            ValidateSubmittedRules(field, value, context);
         }
     }
 
