@@ -101,7 +101,7 @@ public sealed class OperationFaultLogTests
     public async Task SubmitAsync_CallerCancelsDuringActuation_LogsNothing()
     {
         using var caller = new CancellationTokenSource();
-        _executor.SubmitAsync(default!, default!, default).ReturnsForAnyArgs(async _ =>
+        _executor.SubmitAsync(default!, default!, default).ReturnsForAnyArgs<Task<OperationHandle>>(async _ =>
         {
             await caller.CancelAsync();
             throw new OperationCanceledException(caller.Token);
