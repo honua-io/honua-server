@@ -5,13 +5,13 @@ namespace Honua.Db.Postgres.Features.Infrastructure.Transforms;
 
 // A longitude and latitude range in degrees. Longitudes may run past 180 so that a range over the antimeridian
 // stays in one piece.
-internal readonly record struct GeographicWindow(
+internal sealed record GeographicWindow(
     (double West, double East) Longitudes,
     (double South, double North) Latitudes)
 {
     private const double PoleLimit = 89.5;
 
-    internal static GeographicWindow World => new((-180, 180), (-90, 90));
+    internal static GeographicWindow World { get; } = new((-180, 180), (-90, 90));
 
     internal double West => Longitudes.West;
 

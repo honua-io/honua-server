@@ -5,13 +5,13 @@ using System.Xml.Linq;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Microsoft.Extensions.DependencyInjection;
-using NetTopologySuite.Geometries;
+using NtsEnvelope = NetTopologySuite.Geometries.Envelope;
 
 namespace Honua.Protocols.Ogc.Classic.Wcs20;
 
 internal sealed partial class Wcs20Handler
 {
-    private readonly record struct EnvelopeTransform(Envelope Envelope, int FromSrid, int ToSrid);
+    private readonly record struct EnvelopeTransform(NtsEnvelope Envelope, int FromSrid, int ToSrid);
 
     // Null when the extent has no known position in WGS84: native coordinates must not be labelled as WGS84.
     private static async Task<XElement?> BuildWcs10LonLatEnvelopeAsync(
@@ -32,7 +32,7 @@ internal sealed partial class Wcs20Handler
 
         var envelope = await TransformEnvelopeAsync(
             context,
-            new(new Envelope(extent.XMin, extent.XMax, extent.YMin, extent.YMax), srid.Value, 4326),
+            new(new NtsEnvelope(extent.XMin, extent.XMax, extent.YMin, extent.YMax), srid.Value, 4326),
             cancellationToken).ConfigureAwait(false);
         if (envelope is null)
         {
@@ -45,7 +45,7 @@ internal sealed partial class Wcs20Handler
             new XElement(Gml10 + "pos", FormatPosition(envelope.MaxX, envelope.MaxY)));
     }
 
-    private static async Task<Envelope?> TransformEnvelopeAsync(
+    private static async Task<NtsEnvelope?> TransformEnvelopeAsync(
         HttpContext context, EnvelopeTransform requested, CancellationToken cancellationToken)
     {
         var (envelope, fromSrid, toSrid) = requested;
@@ -62,11 +62,11 @@ internal sealed partial class Wcs20Handler
         var transformed = await transforms.TransformExtentAsync(
             envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
             fromSrid, toSrid, cancellationToken).ConfigureAwait(false);
-        return transformed is { } box ? new Envelope(box.MinX, box.MaxX, box.MinY, box.MaxY) : null;
+        return transformed is { } box ? new NtsEnvelope(box.MinX, box.MaxX, box.MinY, box.MaxY) : null;
     }
 
     // RESX and RESY are measured in the response CRS. Null when the box has no known position there.
-    private static async Task<Envelope?> ResolveWcs10SizeEnvelopeAsync(
+    private static async Task<NtsEnvelope?> ResolveWcs10SizeEnvelopeAsync(
         HttpContext context, EnvelopeTransform requested, CancellationToken cancellationToken)
     {
         var query = context.Request.Query;
