@@ -244,6 +244,28 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
     private Task<long> CountStoredAsync(string name)
         => _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, name);
 
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/append")]
+    public async Task ServiceAppend_NamedLayer_StoresTheFeatureOnce()
+    {
+        const string name = "service-append";
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["layerId"] = $"{WebAppFixture.TestLayerId}",
+            ["edits"] = JsonSerializer.Serialize(new[] { WithPoint(name) }),
+            ["f"] = "json",
+        });
+
+        using var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/append", form);
+
+        var answer = await response.ReadGeoServicesSuccessAsync();
+        answer.GetProperty("numFeaturesAppended").GetInt32().Should().Be(1);
+        answer.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0);
+        (await CountStoredAsync(name)).Should().Be(1);
+    }
+
     private void BindTestLayerToASourceConnection()
     {
         var snapshot = _fixture.GetCurrentV2GraphSnapshot();

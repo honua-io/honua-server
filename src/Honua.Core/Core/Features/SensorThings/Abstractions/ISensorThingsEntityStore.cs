@@ -91,7 +91,11 @@ public sealed record SensorThingsExpandedEntityQuery
     public int? MaxTotalEntities { get; init; }
 }
 
-public sealed record SensorThingsEntityPage(IReadOnlyList<JsonElement> Entities, long Count);
+public sealed record SensorThingsEntityPage(IReadOnlyList<JsonElement> Entities, long Count)
+{
+    // False when the store stopped at the row limit before it came to this parent.
+    public bool IsRead { get; init; } = true;
+}
 
 public sealed class SensorThingsValidationException : Exception
 {

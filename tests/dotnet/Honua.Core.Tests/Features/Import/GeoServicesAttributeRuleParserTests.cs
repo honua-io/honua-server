@@ -43,7 +43,6 @@ public sealed class GeoServicesAttributeRuleParserTests
         result.Rules.Should().NotBeNull();
         result.Rules!.Should().HaveCount(2);
 
-        // Deterministically ordered by name.
         var calc = result.Rules.Single(r => r.Name == "SetStatus");
         calc.Type.Should().Be(MetadataV2AttributeRuleType.Calculation);
         calc.FieldName.Should().Be("status");
@@ -53,6 +52,38 @@ public sealed class GeoServicesAttributeRuleParserTests
         constraint.Type.Should().Be(MetadataV2AttributeRuleType.Constraint);
         constraint.ErrorMessage.Should().Be("Quantity must be positive");
         constraint.TriggeringEvents.Should().ContainInOrder("insert");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("", "", "Length,Area")]
+    [InlineData("\"evaluationOrder\":2,", "\"evaluationOrder\":1,", "Area,Length")]
+    public void Parse_KeepsTheEvaluationOrderOfTheSource(string lengthOrder, string areaOrder, string expectedNames)
+    {
+        using var layer = JsonDocument.Parse($$"""
+            {"attributeRules":[
+              { {{lengthOrder}} "name":"Length","type":"calculation","fieldName":"len","scriptExpression":"$feature.x" },
+              { {{areaOrder}} "name":"Area","type":"calculation","fieldName":"area","scriptExpression":"$feature.len" }]}
+            """);
+
+        var result = GeoServicesAttributeRuleParser.Parse(layer.RootElement);
+
+        result.Rules!.Select(rule => rule.Name).Should().Equal(expectedNames.Split(','));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_BatchRule_IsKeptAsABatchRule()
+    {
+        using var layer = JsonDocument.Parse("""
+            {"attributeRules":[
+              {"name":"Checked","type":"validation","scriptExpression":"$feature.x > 0","batch":true},
+              {"name":"Inline","type":"validation","scriptExpression":"$feature.x > 0"}]}
+            """);
+
+        var result = GeoServicesAttributeRuleParser.Parse(layer.RootElement);
+
+        result.Rules!.Select(rule => rule.Batch).Should().Equal(true, false);
     }
 
     [Trait("Tier", "Fast")]

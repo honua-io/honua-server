@@ -337,10 +337,7 @@ public sealed partial class DeployWorkflowServiceTests
 
         await store.TryCreateAsync(operation);
 
-        var rolledBack = await service.RequestRollbackAsync(
-            operation.OperationId,
-            requestedBy: "bob",
-            reason: "Smoke test failed");
+        var rolledBack = await service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "bob", "Smoke test failed"));
 
         rolledBack.Should().NotBeNull();
         rolledBack!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
@@ -361,10 +358,7 @@ public sealed partial class DeployWorkflowServiceTests
         var staleReconcile = firstReconciler.ReconcileWorkflowOperationAsync(operation.OperationId);
         await backend.ObserveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        var accepted = await service.RequestRollbackAsync(
-            operation.OperationId,
-            requestedBy: "bob",
-            reason: "deterministic race");
+        var accepted = await service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "bob", "deterministic race"));
 
         accepted.Should().NotBeNull();
         accepted!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
@@ -397,9 +391,9 @@ public sealed partial class DeployWorkflowServiceTests
         var operation = CreateOperationRecord(status: WorkflowOperationStatus.Reconciling);
         await store.TryCreateAsync(operation);
 
-        var first = service.RequestRollbackAsync(operation.OperationId, "alice", "first");
+        var first = service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "alice", "first"));
         await backend.RollbackEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var duplicate = await service.RequestRollbackAsync(operation.OperationId, "bob", "duplicate");
+        var duplicate = await service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "bob", "duplicate"));
 
         duplicate!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         backend.RollbackCount.Should().Be(1);
@@ -419,13 +413,13 @@ public sealed partial class DeployWorkflowServiceTests
         await store.TryCreateAsync(operation);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.RequestRollbackAsync(operation.OperationId, "alice", "first"));
+            service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "alice", "first")));
 
         var retryable = await store.GetAsync(operation.OperationId);
         retryable!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         retryable.CurrentPhase.Should().Contain("retry is allowed");
 
-        var retried = await service.RequestRollbackAsync(operation.OperationId, "alice", "retry");
+        var retried = await service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "alice", "retry"));
 
         retried!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         backend.RollbackCount.Should().Be(2);
@@ -443,7 +437,7 @@ public sealed partial class DeployWorkflowServiceTests
         var operation = CreateOperationRecord(status: WorkflowOperationStatus.Reconciling);
         await store.TryCreateAsync(operation);
 
-        var firstAttempt = service.RequestRollbackAsync(operation.OperationId, "alice", "first");
+        var firstAttempt = service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "alice", "first"));
         await backend.RollbackEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var reconciler = CreateReconciler(store, backend);
@@ -455,7 +449,7 @@ public sealed partial class DeployWorkflowServiceTests
         retryable!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         retryable.CurrentPhase.Should().Contain("retry is allowed");
 
-        var retried = await service.RequestRollbackAsync(operation.OperationId, "alice", "retry");
+        var retried = await service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "alice", "retry"));
 
         retried!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         backend.RollbackCount.Should().Be(2);
@@ -473,7 +467,7 @@ public sealed partial class DeployWorkflowServiceTests
 
         var staleReconcile = reconciler.ReconcileWorkflowOperationAsync(operation.OperationId);
         await backend.ObserveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await service.RequestRollbackAsync(operation.OperationId, "bob", "race");
+        await service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "bob", "race"));
         backend.ReleaseStaleObserve();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => staleReconcile);

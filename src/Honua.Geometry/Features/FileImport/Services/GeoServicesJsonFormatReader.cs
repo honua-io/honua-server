@@ -123,7 +123,7 @@ internal static class GeoServicesJsonFormatReader
             {
                 geometry = ParseGeometry(geometryElement, context);
             }
-            catch (UnreadableGeometryException ex)
+            catch (Exception ex) when (ex is UnreadableGeometryException or RingNestingLimitException)
             {
                 return UnreadableSourceFeature.Unplaced(ex.Message);
             }
@@ -275,43 +275,14 @@ internal static class GeoServicesJsonFormatReader
             holes.Clear();
         }
 
-        var holeAssignments = new Dictionary<LinearRing, List<LinearRing>>();
-
-        foreach (var hole in holes)
+        var lookup = new ShellContainmentLookup(shells, factory, new RingCoverageTester(RingCoverageTester.DefaultWorkLimit));
+        var holesAreMarked = holes.Count > 0;
+        lookup.AssignHoles(holes);
+        // Equal rings share their holes.
+        var holeAssignments = new Dictionary<LinearRing, List<LinearRing>>(lookup.Assignments);
+        if (!holesAreMarked && shells.Count > 1)
         {
-            var holePolygon = factory.CreatePolygon(hole);
-            var assignedShell = FindSmallestCoveringShell(
-                shells,
-                factory,
-                shellPolygon => shellPolygon.Covers(holePolygon));
-
-            if (assignedShell == null)
-            {
-                var holePoint = holePolygon.InteriorPoint;
-                assignedShell = FindSmallestCoveringShell(
-                    shells,
-                    factory,
-                    shellPolygon => shellPolygon.Covers(holePoint));
-            }
-
-            if (assignedShell == null)
-            {
-                shells.Add(hole);
-                continue;
-            }
-
-            if (!holeAssignments.TryGetValue(assignedShell, out var assignedHoles))
-            {
-                assignedHoles = new List<LinearRing>();
-                holeAssignments[assignedShell] = assignedHoles;
-            }
-
-            assignedHoles.Add(hole);
-        }
-
-        if (holes.Count == 0 && shells.Count > 1)
-        {
-            AssignSameWindingHoles(shells, holeAssignments, factory);
+            AssignSameWindingHoles(shells, holeAssignments, lookup);
         }
 
         var polygons = shells.Select(shell =>
@@ -374,41 +345,15 @@ internal static class GeoServicesJsonFormatReader
     private static void AssignSameWindingHoles(
         List<LinearRing> shells,
         Dictionary<LinearRing, List<LinearRing>> holeAssignments,
-        GeometryFactory factory)
+        ShellContainmentLookup lookup)
     {
-        var parents = new Dictionary<LinearRing, LinearRing>();
-        foreach (var candidate in shells)
+        var parents = FindParents(shells, lookup);
+        var depths = NestingDepths(shells, parents);
+        var holes = new HashSet<LinearRing>();
+
+        // Alternate holes and islands by containment depth, independent of ring order.
+        foreach (var (candidate, parent) in parents.Where(pair => depths[pair.Key] % 2 == 1))
         {
-            var candidatePolygon = factory.CreatePolygon(candidate);
-            var parent = FindSmallestCoveringShell(
-                shells,
-                factory,
-                shellPolygon => shellPolygon.Area > candidatePolygon.Area &&
-                    (shellPolygon.Covers(candidatePolygon) || shellPolygon.Covers(candidatePolygon.InteriorPoint)),
-                exclude: candidate);
-            if (parent != null)
-            {
-                parents[candidate] = parent;
-            }
-        }
-
-        var holes = new List<LinearRing>();
-        foreach (var (candidate, parent) in parents)
-        {
-            var depth = 1;
-            var ancestor = parent;
-            while (parents.TryGetValue(ancestor, out var nextAncestor))
-            {
-                depth++;
-                ancestor = nextAncestor;
-            }
-
-            // Alternate holes and islands by containment depth, independent of ring order.
-            if (depth % 2 == 0)
-            {
-                continue;
-            }
-
             if (!holeAssignments.TryGetValue(parent, out var assignedHoles))
             {
                 assignedHoles = new List<LinearRing>();
@@ -422,31 +367,32 @@ internal static class GeoServicesJsonFormatReader
         shells.RemoveAll(holes.Contains);
     }
 
-    private static LinearRing? FindSmallestCoveringShell(
-        List<LinearRing> shells,
-        GeometryFactory factory,
-        Func<Polygon, bool> covers,
-        LinearRing? exclude = null)
+    private static Dictionary<LinearRing, LinearRing> FindParents(List<LinearRing> shells, ShellContainmentLookup lookup)
     {
-        LinearRing? smallestShell = null;
-        var smallestArea = double.PositiveInfinity;
-
-        foreach (var shell in shells)
+        var parents = new Dictionary<LinearRing, LinearRing>();
+        foreach (var candidate in shells)
         {
-            if (ReferenceEquals(shell, exclude))
+            if (lookup.FindSmallestLargerShellCovering(candidate) is { } parent)
             {
-                continue;
-            }
-
-            var shellPolygon = factory.CreatePolygon(shell);
-            if (shellPolygon.Area < smallestArea && covers(shellPolygon))
-            {
-                smallestShell = shell;
-                smallestArea = shellPolygon.Area;
+                parents[candidate] = parent;
             }
         }
 
-        return smallestShell;
+        return parents;
+    }
+
+    // A parent is always larger than its child, so it is measured first.
+    private static Dictionary<LinearRing, int> NestingDepths(
+        List<LinearRing> shells,
+        Dictionary<LinearRing, LinearRing> parents)
+    {
+        var depths = new Dictionary<LinearRing, int>();
+        foreach (var ring in shells.OrderByDescending(static ring => ring.Factory.CreatePolygon(ring).Area))
+        {
+            depths[ring] = parents.TryGetValue(ring, out var parent) ? depths[parent] + 1 : 0;
+        }
+
+        return depths;
     }
 
     private static LineString[] ReadPartsAsLineStrings(

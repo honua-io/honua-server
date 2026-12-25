@@ -90,14 +90,11 @@ internal static class SpatialReferenceHelpers
 
     private static CrsDefinition CreateEpsgDefinition(int srid)
     {
-        var isGeographic = SpatialReference.Create(srid).IsGeographic;
-        var axisOrder = EpsgAxisOrderCatalog.ResolveOfficialEpsgAxisOrder(srid)
-            ?? (isGeographic ? AxisOrder.NorthEast : AxisOrder.EastNorth);
         return new CrsDefinition(
             FormattableString.Invariant($"{CrsIdentifier.EpsgUriPrefix}{srid}"),
             srid,
-            axisOrder,
-            isGeographic);
+            EpsgAxisOrderCatalog.ResolveAxisOrder(srid),
+            EpsgAxisOrderCatalog.IsGeographic(srid));
     }
 
     private static bool TryParsePositiveInt(string value, out int parsed)

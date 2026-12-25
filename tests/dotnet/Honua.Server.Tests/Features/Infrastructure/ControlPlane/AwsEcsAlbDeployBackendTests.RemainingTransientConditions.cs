@@ -75,6 +75,38 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         CanaryShare(albClient).Should().Be(0);
     }
 
+    [UnitTheory]
+    [InlineData(1)]
+    [InlineData(50)]
+    [InlineData(999)]
+    public async Task CompleteProtectionAsync_TrafficReturnedByHandWithAnyStableWeight_RecommendsVerifiedRollback(int stableWeight)
+    {
+        var albClient = new StubAwsAlbClient { TargetHealth = HealthyTargets(2) };
+        await SetWeightsAsync(albClient, canaryWeight: 0, stableWeight);
+        var backend = CreateBackend(albClient, StableServiceRunning(PreviousTaskDefArn));
+
+        var outcome = await backend.CompleteProtectionAsync(
+            CreateOperation(currentRevision: PreviousTaskDefArn, parameters: StableServiceParameters()));
+
+        outcome.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        outcome.RollbackRecommended.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    public async Task CompleteProtectionAsync_TrafficNotReturnedToStable_IsRefused(int canaryWeight, int stableWeight)
+    {
+        var albClient = new StubAwsAlbClient { TargetHealth = HealthyTargets(2) };
+        await SetWeightsAsync(albClient, canaryWeight, stableWeight);
+        var backend = CreateBackend(albClient, StableServiceRunning(PreviousTaskDefArn));
+
+        var act = () => backend.CompleteProtectionAsync(
+            CreateOperation(currentRevision: PreviousTaskDefArn, parameters: StableServiceParameters()));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*must serve traffic*");
+    }
+
     [UnitTest]
     public async Task StartAsync_TaskDefinitionDeployStartingFromZeroTasks_LeavesTrafficOnStableUntilHealthy()
     {

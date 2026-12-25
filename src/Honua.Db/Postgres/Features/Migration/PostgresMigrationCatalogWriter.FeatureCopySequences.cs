@@ -49,7 +49,7 @@ internal sealed partial class PostgresMigrationCatalogWriter
             """;
         foreach (var column in await ReadColumnNamesAsync(target, identityColumnsSql, cancellationToken).ConfigureAwait(false))
         {
-            await using var advance = new NpgsqlCommand(NextValuePastCopiedRowsSql(target.Ident, column), target.Connection, target.Transaction);
+            await using var advance = CopyCommand(target, NextValuePastCopiedRowsSql(target.Ident, column));
             advance.Parameters.AddWithValue("@relation", target.Ident);
             advance.Parameters.AddWithValue("@column", column);
             await advance.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);

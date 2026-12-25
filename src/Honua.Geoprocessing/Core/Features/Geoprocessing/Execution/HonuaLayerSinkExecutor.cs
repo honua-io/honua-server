@@ -301,18 +301,18 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         // rather than trusting the caller-supplied text: two different (schema, table) pairs can
         // never be treated as the same target, and the same pair always resolves to the same bound
         // catalog layers for the lifetime of this check.
-        var existingLayerIds = CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, destination.Schema, destination.Table);
-        if (existingLayerIds.Count > 0)
+        var existingLayers = CatalogLayerWriteAccess.FindExistingLayers(snapshot, destination.Schema, destination.Table);
+        if (existingLayers.Count > 0)
         {
             var requiredOperations = RequiredOperations(destination.LoadMode);
-            foreach (var existingLayerId in existingLayerIds)
+            foreach (var existingLayer in existingLayers)
             {
                 var denied = await CatalogLayerWriteAccess.FindDeniedOperationAsync(
                     new LayerWriteRequest
                     {
                         Services = services,
                         Principal = principal,
-                        LayerId = existingLayerId,
+                        Layer = existingLayer,
                         Operations = requiredOperations
                     },
                     cancellationToken).ConfigureAwait(false);

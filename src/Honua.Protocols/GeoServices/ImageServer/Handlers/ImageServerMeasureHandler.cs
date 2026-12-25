@@ -145,7 +145,8 @@ internal sealed class ImageServerMeasureHandler
                     CalculateCentroid(
                         fromGeometry,
                         fromGeometry.Srid is int centroidSrid
-                            && await ResolveSridIsGeographicAsync(centroidSrid, cancellationToken).ConfigureAwait(false))), (string?)null),
+                            && await ResolveSridIsGeographicAsync(centroidSrid, cancellationToken).ConfigureAwait(false),
+                        new MensurationBudget(cancellationToken))), (string?)null),
                 _ => ((ImageServerMeasureResponse?)null, (string?)null)
             };
 
@@ -172,6 +173,11 @@ internal sealed class ImageServerMeasureHandler
         catch (ResourceAccessDeniedException ex)
         {
             return StandardErrorHelpers.CreateFromException(context, ex);
+        }
+        catch (MensurationLimitException ex)
+        {
+            ImageServerLog.InvalidMeasureParameters(_logger, layerId, ex.Message);
+            return StandardErrorHelpers.CreateBadRequest(context, ex.Message);
         }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
@@ -405,26 +411,21 @@ internal sealed class ImageServerMeasureHandler
     {
         var (rings, space) = await NormalizeRingsAsync(geometry, cancellationToken).ConfigureAwait(false);
 
+        var budget = new MensurationBudget(cancellationToken);
         double areaSquareMeters;
-        double perimeterMeters = 0d;
+        double perimeterMeters;
         if (space == MeasureSpace.Geodesic)
         {
-            areaSquareMeters = ImageServerMensurationMath.GeodesicPolygonAreaSquareMeters(rings);
-            foreach (var ring in rings)
-            {
-                perimeterMeters += GeodesicPerimeterMeters(ring);
-            }
+            areaSquareMeters = ImageServerMensurationMath.GeodesicPolygonAreaSquareMeters(rings, budget);
+            perimeterMeters = rings.Sum(GeodesicPerimeterMeters);
         }
         else
         {
             // Planar fallback: convert the CRS linear unit to meters (length scales by the
             // factor, area by its square).
             var metersPerUnit = await ResolveMetersPerUnitAsync(geometry.Srid, cancellationToken).ConfigureAwait(false);
-            areaSquareMeters = ImageServerMensurationMath.PlanarPolygonAreaSquareMeters(rings) * metersPerUnit * metersPerUnit;
-            foreach (var ring in rings)
-            {
-                perimeterMeters += PlanarPerimeterMeters(ring) * metersPerUnit;
-            }
+            areaSquareMeters = ImageServerMensurationMath.PlanarPolygonAreaSquareMeters(rings, budget) * metersPerUnit * metersPerUnit;
+            perimeterMeters = rings.Sum(PlanarPerimeterMeters) * metersPerUnit;
         }
 
         var (area, responseAreaUnit) = ConvertArea(areaSquareMeters, areaUnit);
@@ -517,7 +518,10 @@ internal sealed class ImageServerMeasureHandler
     private static bool IsSensorDependentOperation(string operation)
         => operation.ToLowerInvariant().Contains("3d", StringComparison.Ordinal);
 
-    private static MeasurePoint CalculateCentroid(MeasureGeometry geometry, bool sridIsGeographic)
+    private static MeasurePoint CalculateCentroid(
+        MeasureGeometry geometry,
+        bool sridIsGeographic,
+        MensurationBudget budget)
     {
         var sourceRings = geometry.Rings is { Count: > 0 } parsedRings
             ? parsedRings
@@ -537,18 +541,22 @@ internal sealed class ImageServerMeasureHandler
             convertedRings[r] = ToPlanarPoints(sourceRings[r]);
         }
 
-        var (centroidX, centroidY) = ComputeWeightedPolygonCentroid(convertedRings, unwrapLongitudes);
+        var (centroidX, centroidY) = ComputeWeightedPolygonCentroid(convertedRings, unwrapLongitudes, budget);
         return new MeasurePoint { X = centroidX, Y = centroidY, Srid = geometry.Srid };
     }
 
     private static (double X, double Y) ComputeWeightedPolygonCentroid(
         (double X, double Y)[][] convertedRings,
-        bool unwrapLongitudes)
+        bool unwrapLongitudes,
+        MensurationBudget budget)
     {
         var weightedX = 0d;
         var weightedY = 0d;
         var totalWeight = 0d;
         var exterior = convertedRings[0];
+        ImageServerMensurationMath.ExteriorRing exteriorRing = unwrapLongitudes
+            ? new ImageServerMensurationMath.GeographicExteriorRing(exterior)
+            : new ImageServerMensurationMath.PlanarExteriorRing(exterior);
         var (referenceLon, _) = unwrapLongitudes
             ? ImageServerMensurationMath.SignedAreaCentroid(exterior, unwrapLongitudes: true)
             : (0d, 0d);
@@ -558,7 +566,7 @@ internal sealed class ImageServerMeasureHandler
             var area = unwrapLongitudes
                 ? ImageServerMensurationMath.PlanarRingAreaSquareMetersUnwrapped(ring)
                 : ImageServerMensurationMath.PlanarRingAreaSquareMeters(ring);
-            var sign = r > 0 && ImageServerMensurationMath.IsInteriorHoleRing(ring, exterior, unwrapLongitudes)
+            var sign = r > 0 && exteriorRing.HasHole(ring, budget)
                 ? -1d
                 : 1d;
             var (rx, ry) = ImageServerMensurationMath.SignedAreaCentroid(ring, unwrapLongitudes);
@@ -678,39 +686,28 @@ internal sealed class ImageServerMeasureHandler
         return (point.X, point.Y, MeasureSpace.PlanarMeters);
     }
 
+    // Points holds the vertices of every ring in order, so one conversion covers the whole polygon.
     private async ValueTask<((double X, double Y)[][] Rings, MeasureSpace Space)> NormalizeRingsAsync(
         MeasureGeometry geometry,
         CancellationToken cancellationToken)
     {
-        var sourceRings = geometry.Rings is { Count: > 0 } parsedRings
-            ? parsedRings
-            : [geometry.Points];
-
-        var normalizedRings = new (double X, double Y)[sourceRings.Count][];
-        var space = MeasureSpace.PlanarMeters;
-        for (var i = 0; i < sourceRings.Count; i++)
+        var (vertices, space) = await NormalizeVerticesAsync(
+            geometry.Points, geometry.Srid, cancellationToken).ConfigureAwait(false);
+        if (geometry.Rings is not { Count: > 0 } sourceRings)
         {
-            var (coordinates, ringSpace) = await NormalizeSingleRingAsync(
-                sourceRings[i], geometry.Srid, cancellationToken).ConfigureAwait(false);
-            normalizedRings[i] = coordinates;
-            if (i == 0)
-            {
-                space = ringSpace;
-            }
-            else if (ringSpace != space)
-            {
-                // Keep every ring in the same coordinate space instead of mixing degrees and meters.
-                var planarRings = new (double X, double Y)[sourceRings.Count][];
-                for (var r = 0; r < sourceRings.Count; r++)
-                {
-                    planarRings[r] = ToPlanarPoints(sourceRings[r]);
-                }
-
-                return (planarRings, MeasureSpace.PlanarMeters);
-            }
+            return ([vertices], space);
         }
 
-        return (normalizedRings, space);
+        var rings = new (double X, double Y)[sourceRings.Count][];
+        var start = 0;
+        for (var i = 0; i < rings.Length; i++)
+        {
+            var end = start + sourceRings[i].Length;
+            rings[i] = vertices[start..end];
+            start = end;
+        }
+
+        return (rings, space);
     }
 
     private static (double X, double Y)[] ToPlanarPoints(MeasurePoint[] points)
@@ -724,7 +721,7 @@ internal sealed class ImageServerMeasureHandler
         return planar;
     }
 
-    private async ValueTask<((double X, double Y)[] Coordinates, MeasureSpace Space)> NormalizeSingleRingAsync(
+    private async ValueTask<((double X, double Y)[] Coordinates, MeasureSpace Space)> NormalizeVerticesAsync(
         MeasurePoint[] points,
         int? geometrySrid,
         CancellationToken cancellationToken)

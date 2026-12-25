@@ -78,6 +78,45 @@ public sealed class PostgreSqlTableDiscoveryServiceTests
     }
 
     [Fact]
+    public async Task DiscoverNonSpatialTableAsync_RoleReadsNoColumn_FindsNoTableUntilAColumnIsGranted()
+    {
+        var schema = await _fixture.CreateIsolatedSchemaAsync("table_privilege");
+        var role = $"reader_{Guid.NewGuid():N}";
+        try
+        {
+            await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+            await ExecuteAsync(connection, $"""
+                CREATE TABLE "{schema}".attributes (id integer PRIMARY KEY, name text);
+                CREATE ROLE {role};
+                GRANT USAGE ON SCHEMA "{schema}" TO {role};
+                """);
+            var service = new PostgreSqlTableDiscoveryService(NullLogger<PostgreSqlTableDiscoveryService>.Instance,
+                schemaConfiguration: new PostgresSchemaConfiguration("honua", schema, [schema, "public"]));
+
+            await ExecuteAsync(connection, $"SET ROLE {role}");
+            (await service.DiscoverNonSpatialTableAsync(connection, schema, "attributes")).Should().BeNull();
+
+            await ExecuteAsync(connection, $"RESET ROLE; GRANT SELECT (id) ON \"{schema}\".attributes TO {role}; SET ROLE {role}");
+            var table = await service.DiscoverNonSpatialTableAsync(connection, schema, "attributes");
+            await ExecuteAsync(connection, "RESET ROLE");
+
+            table!.Columns.Select(column => column.Name).Should().Equal("id");
+        }
+        finally
+        {
+            await _fixture.DropSchemaAsync(schema);
+            await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+            await ExecuteAsync(connection, $"DROP ROLE IF EXISTS {role}");
+        }
+    }
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    [Fact]
     public async Task DiscoverNonSpatialTableAsync_OnlyColumnMarkersIdentifyImportBookkeeping()
     {
         var schema = await _fixture.CreateIsolatedSchemaAsync("column_ownership");

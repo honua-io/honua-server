@@ -68,8 +68,7 @@ public sealed class FeatureServerNotImplementedOperationTests : IClassFixture<We
         sharedQuery.StatusCode.Should().Be(HttpStatusCode.OK);
         using (var document = JsonDocument.Parse(await sharedQuery.Content.ReadAsStringAsync()))
         {
-            document.RootElement.TryGetProperty("sharedTemplates", out var templates).Should().BeTrue();
-            templates.ValueKind.Should().Be(JsonValueKind.Array);
+            document.RootElement.GetProperty("sharedTemplates").GetArrayLength().Should().Be(0);
         }
 
         // htmlPopup: always type none until author content is supported.

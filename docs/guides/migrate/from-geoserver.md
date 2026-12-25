@@ -80,6 +80,8 @@ A repeated import does not refresh rows that an earlier import copied. To import
 
 To bring a held layer over, create a table or view in Honua's database that holds exactly what the layer serves, and publish it.
 
+When GeoServer does not return its access rules, the scan is partial and layers are held as manual-review items; give the import an account that can read the rules and run it again. A layer that already exists keeps its access policy and enabled state: when either differs from what the import would set, the layer is a manual-review item that names the difference. A layer that is already published by another service is held for review. When a copied table cannot be published, a copy made by that run is removed, and a copy from an earlier run is kept.
+
 ## 3. Apply the reviewed plan
 
 ```bash

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -47,6 +48,19 @@ internal sealed partial class FeatureDataAccess
             return new FeatureRowOrdinals(totalCountOrdinal, distanceOrdinal);
         }
     }
+
+    // Change events carry the written row, so its numbers must read exactly as stored.
+    private static readonly FeatureRowReadContext _writtenRow = new() { AttributesReader = FeatureAttributeReadContext.ExactNumbers };
+
+    // A state token hashes the row as ordinary reads return it, with numbers as Int64 or double.
+    private static string ComputeWrittenStateToken(Feature written)
+        => FeatureStateToken.Compute(written with
+        {
+            Attributes = written.Attributes.SetItems(written.Attributes
+                .Where(static attribute => attribute.Value is JsonElement { ValueKind: JsonValueKind.Number })
+                .Select(static attribute => KeyValuePair.Create(
+                    attribute.Key, JsonElementConverter.ConvertToScalar((JsonElement)attribute.Value!))))
+        });
 
     // Row readers are synchronous: the row is already buffered once ReadAsync returns, so a
     // per-row Task would only add an allocation. Loops over a result set pass one

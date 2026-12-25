@@ -341,12 +341,12 @@ internal static class CsvRecordSampler
     {
         var records = sample.Records;
         var header = records[0];
-        var headerFieldCount = CsvFormatReader.ParseCsvRecord(header, candidate).Count;
+        var headerFieldCount = CsvFieldScanner.CountFields(header, candidate);
         var matchingRows = 1;
 
         for (var i = 1; i < records.Count; i++)
         {
-            if (CsvFormatReader.ParseCsvRecord(records[i], candidate).Count == headerFieldCount)
+            if (CsvFieldScanner.CountFields(records[i], candidate) == headerFieldCount)
             {
                 matchingRows++;
             }

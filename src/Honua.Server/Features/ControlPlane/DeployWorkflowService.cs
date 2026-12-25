@@ -787,7 +787,7 @@ internal sealed partial class DeployWorkflowService
 
     private static WorkflowOperationRecord DeferTransientSubmission(
         WorkflowOperationRecord operation, DeployProviderTransientException failure)
-        => DeployWorkflowReconciler.WithTransientDeferral(operation, DateTimeOffset.UtcNow, failure.Message) with
+        => DeployWorkflowReconciler.WithTransientDeferral(operation, DateTimeOffset.UtcNow, failure) with
         {
             UpdatedAt = DateTimeOffset.UtcNow,
             CompletedAt = null
@@ -1040,34 +1040,23 @@ internal sealed partial class DeployWorkflowService
                     : $"{audit.Reason} | promote: {reason}"
         };
 
-    public async Task<WorkflowOperationRecord?> RequestRollbackAsync(
-        string operationId,
-        string? requestedBy,
-        string? reason,
-        bool? approvedMetadataReleaseIsDataAffecting = null,
-        bool? approvedMetadataReleaseRequiresApproval = null,
-        CancellationToken cancellationToken = default)
+    private async Task<RollbackAttempt> TryRequestRollbackAsync(RollbackRequest request, CancellationToken cancellationToken)
     {
-        EnsureDurableStoreConfigured();
-        await using var admission = RestoreAdmissionEnabled
-            ? await RestoreDeployAdmission.AcquireAsync(_workflowStore!, operationId, null, false, cancellationToken, _logger).ConfigureAwait(false)
-            : null;
-        if (admission is not null) cancellationToken = admission.Token;
-
+        var (operationId, requestedBy, reason) = (request.OperationId, request.RequestedBy, request.Reason);
         var operation = await _workflowStore!.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
         if (operation == null)
         {
-            return null;
+            return RollbackAttempt.Refused(null);
         }
 
         if (operation.Kind == WorkflowOperationKind.MetadataRelease)
         {
             EnsureMetadataReleaseRollbackApprovalStillMatches(
                 operation,
-                approvedMetadataReleaseIsDataAffecting,
-                approvedMetadataReleaseRequiresApproval);
-            return await RequestMetadataReleaseRollbackAsync(operation, requestedBy, reason, cancellationToken)
-                .ConfigureAwait(false);
+                request.ApprovedMetadataReleaseIsDataAffecting,
+                request.ApprovedMetadataReleaseRequiresApproval);
+            return RollbackAttempt.Accepted(
+                await RequestMetadataReleaseRollbackAsync(operation, requestedBy, reason, cancellationToken).ConfigureAwait(false));
         }
 
         if (operation.Kind != WorkflowOperationKind.Deploy || operation.Deploy == null)
@@ -1078,14 +1067,17 @@ internal sealed partial class DeployWorkflowService
         if (operation.Status == WorkflowOperationStatus.RollbackRequested &&
             !string.Equals(operation.CurrentPhase, RollbackSubmissionRetryablePhase, StringComparison.Ordinal))
         {
-            return operation;
+            return RollbackAttempt.Accepted(operation);
         }
 
-        if (operation.Status is WorkflowOperationStatus.RolledBack
-            or WorkflowOperationStatus.ManualInterventionRequired
-            or WorkflowOperationStatus.Failed)
+        if (operation.Status == WorkflowOperationStatus.RolledBack)
         {
-            return operation;
+            return RollbackAttempt.Accepted(operation);
+        }
+
+        if (operation.Status is WorkflowOperationStatus.ManualInterventionRequired or WorkflowOperationStatus.Failed)
+        {
+            return RollbackAttempt.Refused(operation);
         }
 
         WorkflowOperationRecord updated;
@@ -1150,7 +1142,7 @@ internal sealed partial class DeployWorkflowService
 
                 if (!await _workflowStore.TrySetAsync(rollbackClaim, cancellationToken: cancellationToken).ConfigureAwait(false))
                 {
-                    return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+                    return RollbackAttempt.LostRace;
                 }
 
                 // TrySetAsync increments the durable version. Carry that token into the provider-result
@@ -1175,26 +1167,28 @@ internal sealed partial class DeployWorkflowService
                             rollbackClaim,
                             observation.Message ?? $"Rollback backend returned unexpected status '{observation.Status}'.")
                         .ConfigureAwait(false);
-                    return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+                    return RollbackAttempt.Accepted(await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false));
                 }
 
                 updated = BuildConfirmedRollbackRecord(rollbackClaim, observation, operation.ProviderOperationId);
 
                 if (!await _workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
                 {
-                    return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+                    return RollbackAttempt.Accepted(await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false));
                 }
 
-                return updated;
+                return RollbackAttempt.Accepted(updated);
             }
         }
 
-        if (await _workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
+        if (!await _workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
-            return updated;
+            return RollbackAttempt.LostRace;
         }
 
-        return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+        return updated.Status == WorkflowOperationStatus.RolledBack
+            ? RollbackAttempt.Accepted(updated)
+            : RollbackAttempt.Refused(updated);
     }
 
     private static bool IsRollbackConfirmed(DeployObservation observation)

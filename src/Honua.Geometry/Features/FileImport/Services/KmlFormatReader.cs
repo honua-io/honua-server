@@ -27,6 +27,9 @@ internal static partial class KmlFormatReader
     private static partial Regex CommaSpacing();
 
     private const int MaxMultiGeometryDepth = 32;
+
+    // Longitude, latitude, altitude and whatever follows them.
+    private const int MaxTupleComponents = 4;
     private const string FormatLabel = "KML";
 
     private static readonly char[] _coordinateSeparators = { ' ', '\n', '\r', '\t' };
@@ -34,17 +37,24 @@ internal static partial class KmlFormatReader
     private readonly record struct KmlParseContext(
         XmlReader Reader,
         GeometryFactory Factory,
-        CancellationToken CancellationToken);
+        CancellationToken CancellationToken)
+    {
+        public required XmlFeatureBudget Budget { get; init; }
+    }
+
+    internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(Stream stream, CancellationToken cancellationToken)
+        => ReadStreamingAsync(stream, ImportLimits.Default, cancellationToken);
 
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
+        ImportLimits limits,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // Whitespace between inline elements in a name or description is part of the text.
         var settings = BoundedXmlCoordinateTextReader.CreateReaderSettings();
         settings.IgnoreWhitespace = false;
         using var reader = XmlReader.Create(stream, settings);
-        var context = new KmlParseContext(reader, new GeometryFactory(new PrecisionModel(), 4326), cancellationToken);
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
         var placemarkIndex = 0;
 
         while (await ReadDocumentNodeAsync(reader))
@@ -57,6 +67,7 @@ internal static partial class KmlFormatReader
                 continue;
             }
 
+            var context = new KmlParseContext(reader, factory, cancellationToken) { Budget = new XmlFeatureBudget(limits, FormatLabel) };
             yield return await TryReadPlacemarkAsync(context, placemarkIndex++);
         }
     }
@@ -133,41 +144,32 @@ internal static partial class KmlFormatReader
                 switch (reader.LocalName)
                 {
                     case "name":
-                        var name = await KmlElementText.ReadAsync(reader, context.CancellationToken);
-                        AddOrReplaceAttribute(attributes, "name", name);
+                        var name = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
+                        AddOrReplaceAttribute(context, attributes, ("name", name));
                         reuseCurrentNode = true;
                         break;
                     case "description":
-                        var desc = await KmlElementText.ReadAsync(reader, context.CancellationToken);
-                        AddOrReplaceAttribute(attributes, "description", desc);
+                        var desc = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
+                        AddOrReplaceAttribute(context, attributes, ("description", desc));
                         reuseCurrentNode = true;
                         break;
                     case "ExtendedData":
-                        await ParseExtendedDataAsync(reader, attributes, context.CancellationToken);
+                        await ParseExtendedDataAsync(context, attributes);
                         break;
                     case "Data":
-                        await ParseDataElementAsync(reader, attributes, context.CancellationToken);
+                        await ParseDataElementAsync(context, attributes);
                         break;
                     case "SimpleData":
                         var simpleDataName = reader.GetAttribute("name");
-                        var simpleDataValue = await KmlElementText.ReadAsync(reader, context.CancellationToken);
+                        var simpleDataValue = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
                         if (!string.IsNullOrWhiteSpace(simpleDataName))
                         {
-                            AddOrReplaceAttribute(attributes, simpleDataName, simpleDataValue);
+                            AddOrReplaceAttribute(context, attributes, (simpleDataName, simpleDataValue));
                         }
                         reuseCurrentNode = true;
                         break;
-                    case "Point":
-                        geometry = await ParsePointAsync(context);
-                        break;
-                    case "LineString":
-                        geometry = await ParseLineStringAsync(context);
-                        break;
-                    case "Polygon":
-                        geometry = await ParsePolygonAsync(context);
-                        break;
-                    case "MultiGeometry":
-                        geometry = await ParseMultiGeometryAsync(context, depth: 0);
+                    case "Point" or "LineString" or "Polygon" or "MultiGeometry":
+                        geometry = await ParseGeometryAsync(context);
                         break;
                 }
             }
@@ -176,11 +178,21 @@ internal static partial class KmlFormatReader
         return new Feature(geometry, attributes);
     }
 
-    private static async Task ParseExtendedDataAsync(
-        XmlReader reader,
-        AttributesTable attributes,
-        CancellationToken cancellationToken)
+    private static Task<NtsGeometry?> ParseGeometryAsync(KmlParseContext context)
     {
+        context.Budget.StartGeometry();
+        return context.Reader.LocalName switch
+        {
+            "Point" => ParsePointAsync(context),
+            "LineString" => ParseLineStringAsync(context),
+            "Polygon" => ParsePolygonAsync(context),
+            _ => ParseMultiGeometryAsync(context, depth: 0)
+        };
+    }
+
+    private static async Task ParseExtendedDataAsync(KmlParseContext context, AttributesTable attributes)
+    {
+        var reader = context.Reader;
         if (reader.IsEmptyElement)
         {
             return;
@@ -191,7 +203,7 @@ internal static partial class KmlFormatReader
         var reuseCurrentNode = false;
         while (reuseCurrentNode || await reader.ReadAsync())
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            context.CancellationToken.ThrowIfCancellationRequested();
             EnsureXmlDepth(reader);
             reuseCurrentNode = false;
 
@@ -203,15 +215,15 @@ internal static partial class KmlFormatReader
 
             if (reader.LocalName == "Data")
             {
-                await ParseDataElementAsync(reader, attributes, cancellationToken);
+                await ParseDataElementAsync(context, attributes);
             }
             else if (reader.LocalName == "SimpleData")
             {
                 var name = reader.GetAttribute("name");
-                var value = await KmlElementText.ReadAsync(reader, cancellationToken);
+                var value = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
                 if (!string.IsNullOrWhiteSpace(name))
                 {
-                    AddOrReplaceAttribute(attributes, name, value);
+                    AddOrReplaceAttribute(context, attributes, (name, value));
                 }
 
                 reuseCurrentNode = true;
@@ -219,11 +231,9 @@ internal static partial class KmlFormatReader
         }
     }
 
-    private static async Task ParseDataElementAsync(
-        XmlReader reader,
-        AttributesTable attributes,
-        CancellationToken cancellationToken)
+    private static async Task ParseDataElementAsync(KmlParseContext context, AttributesTable attributes)
     {
+        var reader = context.Reader;
         var name = reader.GetAttribute("name");
         string? value = null;
         var dataDepth = reader.Depth;
@@ -232,7 +242,7 @@ internal static partial class KmlFormatReader
         {
             while (await reader.ReadAsync())
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                context.CancellationToken.ThrowIfCancellationRequested();
                 EnsureXmlDepth(reader);
 
                 if (reader.NodeType == XmlNodeType.EndElement &&
@@ -244,7 +254,7 @@ internal static partial class KmlFormatReader
 
                 if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "value")
                 {
-                    value = await KmlElementText.ReadAsync(reader, cancellationToken);
+                    value = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
                     if (reader.NodeType == XmlNodeType.EndElement &&
                         reader.Depth == dataDepth &&
                         reader.LocalName == "Data")
@@ -255,13 +265,14 @@ internal static partial class KmlFormatReader
                 else if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA && value == null)
                 {
                     value = reader.Value;
+                    context.Budget.AddText(value.Length);
                 }
             }
         }
 
         if (!string.IsNullOrWhiteSpace(name) && value != null)
         {
-            AddOrReplaceAttribute(attributes, name, value);
+            AddOrReplaceAttribute(context, attributes, (name, value));
         }
     }
 
@@ -278,8 +289,7 @@ internal static partial class KmlFormatReader
 
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "coordinates")
             {
-                var coords = await ReadBoundedCoordinateTextAsync(reader, context.CancellationToken);
-                var coordinates = ParseCoordinates(coords);
+                var coordinates = await ReadCoordinatesAsync(context);
                 return coordinates.Length > 0
                     ? context.Factory.CreatePoint(coordinates[0])
                     : throw new UnreadableGeometryException("the Point has no coordinates");
@@ -302,8 +312,7 @@ internal static partial class KmlFormatReader
 
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "coordinates")
             {
-                var coords = await ReadBoundedCoordinateTextAsync(reader, context.CancellationToken);
-                var coordinates = ParseCoordinates(coords);
+                var coordinates = await ReadCoordinatesAsync(context);
                 return coordinates.Length >= 2
                     ? context.Factory.CreateLineString(coordinates)
                     : throw new UnreadableGeometryException("the LineString has fewer than 2 coordinates");
@@ -375,12 +384,6 @@ internal static partial class KmlFormatReader
                 }
                 else if (reader.LocalName == "innerBoundaryIs")
                 {
-                    if (innerRings.Count >= BoundedXmlCoordinateTextReader.MaxPolygonRings)
-                    {
-                        throw new InvalidDataException(
-                            $"KML polygon interior ring count exceeds the maximum of {BoundedXmlCoordinateTextReader.MaxPolygonRings:N0}.");
-                    }
-
                     var ring = await ParseBoundaryAsync(context, "innerBoundaryIs");
                     if (ring != null)
                         innerRings.Add(ring);
@@ -396,6 +399,7 @@ internal static partial class KmlFormatReader
     private static async Task<LinearRing?> ParseBoundaryAsync(KmlParseContext context, string boundaryName)
     {
         var reader = context.Reader;
+        context.Budget.AddRing();
         if (reader.IsEmptyElement)
         {
             return null;
@@ -411,8 +415,7 @@ internal static partial class KmlFormatReader
 
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "coordinates")
             {
-                var coords = await ReadBoundedCoordinateTextAsync(reader, context.CancellationToken);
-                var coordinates = EnsureClosedRing(ParseCoordinates(coords));
+                var coordinates = EnsureClosedRing(await ReadCoordinatesAsync(context));
                 return coordinates.Length >= 4
                     ? context.Factory.CreateLinearRing(coordinates)
                     : throw new UnreadableGeometryException($"a Polygon {boundaryName} ring has fewer than 4 coordinates");
@@ -427,10 +430,14 @@ internal static partial class KmlFormatReader
             ? throw new UnreadableGeometryException($"the {context.Reader.LocalName} element is empty")
             : context.Reader;
 
-    private static Task<string> ReadBoundedCoordinateTextAsync(
-        XmlReader reader,
-        CancellationToken cancellationToken)
-        => BoundedXmlCoordinateTextReader.ReadElementTextAsync(reader, FormatLabel, cancellationToken);
+    private static async Task<Coordinate[]> ReadCoordinatesAsync(KmlParseContext context)
+    {
+        var text = await BoundedXmlCoordinateTextReader.ReadCoordinateTextAsync(context.Reader, FormatLabel, context.CancellationToken);
+        context.Budget.EnsureRoomForVertices(BoundedXmlCoordinateTextReader.CountSpacedTuples(text));
+        var coordinates = ParseCoordinates(text);
+        context.Budget.AddVertices(coordinates.Length);
+        return coordinates;
+    }
 
     private static Coordinate[] EnsureClosedRing(Coordinate[] coordinates)
     {
@@ -447,10 +454,7 @@ internal static partial class KmlFormatReader
 
     private static Coordinate[] ParseCoordinates(string coordsString)
     {
-        BoundedXmlCoordinateTextReader.EnsureCoordinateLength(coordsString, FormatLabel);
         var parts = CommaSpacing().Replace(coordsString.Trim(), ",").Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
-        BoundedXmlCoordinateTextReader.EnsureVertexCount(parts.Length, FormatLabel);
-
         return parts
             .Select(part => ParseCoordinateTuple(part)
                 ?? throw new UnreadableGeometryException("a coordinate tuple is not a longitude,latitude[,altitude] number list"))
@@ -459,7 +463,7 @@ internal static partial class KmlFormatReader
 
     private static Coordinate? ParseCoordinateTuple(string part)
     {
-        var components = part.Split(',');
+        var components = part.Split(',', MaxTupleComponents);
         if (components.Length >= 2 &&
             double.TryParse(components[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var lon) &&
             double.TryParse(components[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var lat) &&
@@ -483,13 +487,17 @@ internal static partial class KmlFormatReader
         return null;
     }
 
-    private static void AddOrReplaceAttribute(AttributesTable attributes, string name, object? value)
+    private static void AddOrReplaceAttribute(
+        KmlParseContext context,
+        AttributesTable attributes,
+        (string Name, object? Value) attribute)
     {
-        if (attributes.Exists(name))
+        context.Budget.AddAttribute(attribute.Name);
+        if (attributes.Exists(attribute.Name))
         {
-            attributes.DeleteAttribute(name);
+            attributes.DeleteAttribute(attribute.Name);
         }
 
-        attributes.Add(name, value);
+        attributes.Add(attribute.Name, attribute.Value);
     }
 }

@@ -1,6 +1,7 @@
 {
   "serviceUrl": "https://example.com/geoserver/rest",
   "responses": {
+    "/geoserver/rest/security/acl/layers.json": {},
     "/geoserver/rest/workspaces/demo/datastores/pg/featuretypes/roads.json": { "featureType": { "name": "roads", "nativeName": "roads", "attributes": { "attribute": [{ "name": "name" }, { "name": "geom", "binding": "org.locationtech.jts.geom.Geometry" }] } } },
     "/geoserver/rest/about/version.xml": "<about><resource name=\"GeoServer\"><Version>2.28.0</Version><Build-Timestamp>2026-01-15T10:30:00Z</Build-Timestamp><Git-Revision>abc123</Git-Revision></resource></about>",
     "/geoserver/rest/settings.json": {

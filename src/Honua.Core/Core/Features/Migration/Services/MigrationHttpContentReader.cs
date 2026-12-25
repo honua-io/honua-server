@@ -16,12 +16,7 @@ internal static class MigrationHttpContentReader
         long maxBytes,
         CancellationToken cancellationToken)
     {
-        if (response.Content.Headers.ContentLength is { } declared && declared > maxBytes)
-        {
-            throw new HttpRequestException(
-                $"Migration source response declares {declared} bytes, exceeding the {maxBytes}-byte limit.");
-        }
-
+        ThrowIfDeclaredLengthExceeds(response, maxBytes);
         var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await using (stream.ConfigureAwait(false))
         {
@@ -41,12 +36,26 @@ internal static class MigrationHttpContentReader
                     buffered.Write(buffer, 0, read);
                 }
             }
+            catch (IOException ex)
+            {
+                // Importers report a failed source request as HttpRequestException; a body that stops early is one too.
+                throw new HttpRequestException("The migration source closed the connection before the response was complete.", ex);
+            }
             finally
             {
                 ArrayPool<byte>.Shared.Return(buffer);
             }
 
             return DecodeString(buffered, response.Content.Headers.ContentType?.CharSet);
+        }
+    }
+
+    private static void ThrowIfDeclaredLengthExceeds(HttpResponseMessage response, long maxBytes)
+    {
+        if (response.Content.Headers.ContentLength is { } declared && declared > maxBytes)
+        {
+            throw new HttpRequestException(
+                $"Migration source response declares {declared} bytes, exceeding the {maxBytes}-byte limit.");
         }
     }
 

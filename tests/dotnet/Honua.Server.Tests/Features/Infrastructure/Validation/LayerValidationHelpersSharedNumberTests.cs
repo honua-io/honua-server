@@ -11,7 +11,6 @@ using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Services;
-using Honua.Server.Features.Protocols.Tiles;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
@@ -165,12 +164,12 @@ public sealed class LayerValidationHelpersSharedNumberTests
     [Operation(Operations.Metadata)]
     [InlineData("red-public", 5)]
     [InlineData("blue-public", 7)]
-    public void PublicTileLayerId_SharedDatasetNumber_LeadsBackToTheDescribedLayer(string layerId, int expected)
+    public void PublicNumber_SharedDatasetNumber_LeadsBackToTheDescribedLayer(string layerId, int expected)
     {
         var (_, snapshot) = Build(primary: "red-public", readable: []);
         var layer = snapshot.Graph.Publications.Single(candidate => candidate.Metadata.Id == layerId);
 
-        TileJsonEndpoints.ResolvePublicTileLayerId(snapshot, layer, routeLayerId: 7).Should().Be(expected);
+        SharedLayerName.PublicNumber(snapshot, layer, addressedNumber: 7).Should().Be(expected);
     }
 
     [UnitTest]
