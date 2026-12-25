@@ -22,6 +22,17 @@ internal sealed partial class AwsSdkEcsClient
             ?? throw new AmazonECSException("ECS task definition was not found.");
     }
 
+    public async Task<string?> DescribeTaskDeploymentAsync(
+        EcsTaskAddress task,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await GetClient(task.Region).DescribeTasksAsync(
+                new DescribeTasksRequest { Cluster = task.ClusterArn, Tasks = [task.TaskArn] },
+                cancellationToken)
+            .ConfigureAwait(false);
+        return response.Tasks?.SingleOrDefault()?.StartedBy is { Length: > 0 } deployment ? deployment : null;
+    }
+
     public async Task<string> RegisterTaskDefinitionAsync(
         RegisterTaskDefinitionRequest request,
         string? region,

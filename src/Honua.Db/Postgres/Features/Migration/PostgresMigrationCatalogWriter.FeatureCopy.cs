@@ -58,7 +58,7 @@ internal sealed partial class PostgresMigrationCatalogWriter
         var sourceIdent = $"\"{request.SourceSchema}\".\"{request.SourceTable}\"";
         await using (var create = CopyCommand(
             target,
-            $"CREATE TABLE {target.Ident} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING IDENTITY INCLUDING INDEXES);"
+            $"CREATE TABLE {target.Ident} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING IDENTITY INCLUDING INDEXES INCLUDING COMMENTS);"
                 + ImportTableOwnership.MarkSql(request.TargetSchema, request.TargetTable)))
         {
             await create.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

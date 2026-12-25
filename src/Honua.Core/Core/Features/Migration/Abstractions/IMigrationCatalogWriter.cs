@@ -24,6 +24,12 @@ public interface IMigrationCatalogWriter
         MigrationDataSourceRequest request,
         CancellationToken cancellationToken = default);
 
+    // Null when the table does not exist.
+    Task<MigrationTableColumn[]?> ReadTableColumnsAsync(
+        string connectionString,
+        MigrationTableName table,
+        CancellationToken cancellationToken = default);
+
     Task<MigrationFeatureCopyOutcome> CopyFeatureDataAsync(
         string connectionString,
         MigrationFeatureCopyRequest request,
@@ -81,6 +87,22 @@ public sealed record MigrationDataSourceRequest
 
     // The connection summary is a host and database, or a file-path stem, and must not include secrets.
     public string ConnectionSummary { get; init; } = string.Empty;
+}
+
+public sealed record MigrationTableName(string Schema, string Table);
+
+public sealed record MigrationTableColumn
+{
+    public required string Name { get; init; }
+
+    // The name the column had in its source, when an import had to change it.
+    public string? SourceName { get; init; }
+
+    public bool IsKey { get; init; }
+
+    public bool IsBookkeeping { get; init; }
+
+    public bool IsGeometry { get; init; }
 }
 
 public sealed record MigrationFeatureCopyRequest

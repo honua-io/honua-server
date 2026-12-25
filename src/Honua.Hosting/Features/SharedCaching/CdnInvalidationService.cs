@@ -62,7 +62,7 @@ internal sealed partial class CdnInvalidationService(
     internal bool TagsEnabled => _options?.CurrentValue.CacheTagsEnabled == true;
 
     // Without a CDN an edit has nothing to coalesce, and must not cost a lease row.
-    private bool CdnConfigured => invalidator is not NoCdnInvalidator;
+    internal bool CdnConfigured => invalidator is not NoCdnInvalidator;
 
     // Awaited by operations that may reduce access: the caller does not report complete until the CDN was told.
     // Without a stated cause the purge belongs to the admin request being handled, whose correlation id it records.

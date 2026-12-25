@@ -208,6 +208,10 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
             // Filter resources based on request
             var filteredResources = FilterRequestedResources(serviceInfo, request);
+            filteredResources = filteredResources with
+            {
+                SourceReview = await ReviewLayerSourcesAsync(serviceInfo, filteredResources.Layers, cancellationToken).ConfigureAwait(false)
+            };
             metricsRecorder.RecordResourceCount(
                 filteredResources.WorkspaceCount +
                 filteredResources.DataStoreCount +
@@ -529,7 +533,9 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
                 ResourceType = "Layer",
                 Name = layer.Name,
                 WorkspaceName = layer.WorkspaceName,
-                Notes = "Would be created"
+                Notes = string.Join(' ', resources.SourceReview[GetLayerId(layer)].Select(static item => item.Reason)) is { Length: > 0 } reasons
+                    ? $"Would need manual review. {reasons}"
+                    : "Would be created"
             });
         }
 
@@ -598,6 +604,9 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             new(StringComparer.OrdinalIgnoreCase);
 
         public GeoServerSecurityRule[] SecurityRules { get; init; } = [];
+
+        public ILookup<string, MigrationManifestReviewItem> SourceReview { get; init; } =
+            Array.Empty<MigrationManifestReviewItem>().ToLookup(static item => item.SourceId);
     }
 
     internal sealed record ImportStepResult

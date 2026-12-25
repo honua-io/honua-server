@@ -218,7 +218,7 @@ internal sealed partial class GeoServerImportService
             return CreateExecutionStepResult(
                 step,
                 "manual-review",
-                "The reviewed GeoServer migration plan requires operator review before this item can be applied.");
+                DescribeHeldStep(step, scope));
         }
 
         // Slice 1: persist layer-group catalog entries as Honua services. Data-copy,
@@ -336,7 +336,7 @@ internal sealed partial class GeoServerImportService
             {
                 SourceSchema = target.Schema,
                 SourceTable = target.Table,
-                TargetSchema = "honua_data",
+                TargetSchema = FeatureCopySchema,
                 TargetTable = copyTargetTable
             };
             try
@@ -358,7 +358,7 @@ internal sealed partial class GeoServerImportService
                 if (copyOutcome.Status == MigrationFeatureCopyStatus.Copied ||
                     copyOutcome.Status == MigrationFeatureCopyStatus.AlreadyApplied)
                 {
-                    publishSchema = "honua_data";
+                    publishSchema = FeatureCopySchema;
                     publishTable = copyTargetTable;
                 }
             }
@@ -383,6 +383,7 @@ internal sealed partial class GeoServerImportService
                 Request = scope.Request
             });
 
+        var rowsNote = DescribeRows(copyOutcome, target, publishTable);
         try
         {
             var publishedLayer = await _layerPublishingService.PublishLayerAsync(
@@ -391,19 +392,10 @@ internal sealed partial class GeoServerImportService
                     cancellationToken)
                 .ConfigureAwait(false);
 
-            var copyNote = copyOutcome switch
-            {
-                { Status: MigrationFeatureCopyStatus.Copied } c =>
-                    $" Copied {c.RowCount} feature rows into honua_data.{publishTable}.",
-                { Status: MigrationFeatureCopyStatus.AlreadyApplied } c =>
-                    $" Reused existing honua_data.{publishTable} ({c.RowCount} feature rows present).",
-                _ => string.Empty
-            };
-
             return CreateExecutionStepResult(
                 step,
                 "applied",
-                $"Published catalog layer {publishedLayer.StorageLayerId} from target table {publishSchema}.{publishTable}.{copyNote}",
+                $"Published catalog layer {publishedLayer.StorageLayerId} from target table {publishSchema}.{publishTable}. {rowsNote}",
                 publishedLayer.StorageLayerId);
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Conflict)
@@ -413,6 +405,7 @@ internal sealed partial class GeoServerImportService
                     {
                         Step = step,
                         PublishRequest = publishRequest,
+                        RowsNote = rowsNote,
                         ExistingLayerId = ex.LayerId,
                         IsSourceTable = string.Equals(publishTable, target.Table, StringComparison.Ordinal),
                         PublishedLayerIdsBySourceId = scope.PublishedLayerIdsBySourceId

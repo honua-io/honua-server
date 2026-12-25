@@ -13,6 +13,7 @@ internal sealed partial class GeoServerImportService
 
     private sealed record LayerPublishConflict
     {
+        public required string RowsNote { get; init; }
         public required MigrationApplyPlanStep Step { get; init; }
         public required LayerPublishRequest PublishRequest { get; init; }
         public required int? ExistingLayerId { get; init; }
@@ -83,7 +84,7 @@ internal sealed partial class GeoServerImportService
             : CreateExecutionStepResult(
                 conflict.Step,
                 "already-applied",
-                $"Catalog layer {linkedLayer.StorageLayerId} already exists for target table {publishRequest.Schema}.{publishRequest.Table} and is linked to target service {linkedLayer.ServiceName}.",
+                $"Catalog layer {linkedLayer.StorageLayerId} already exists for target table {publishRequest.Schema}.{publishRequest.Table} and is linked to target service {linkedLayer.ServiceName}. {conflict.RowsNote}",
                 linkedLayer.StorageLayerId);
     }
 
