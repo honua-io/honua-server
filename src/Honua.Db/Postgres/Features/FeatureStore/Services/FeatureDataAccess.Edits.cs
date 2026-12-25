@@ -1671,14 +1671,22 @@ internal sealed partial class FeatureDataAccess
         command.Parameters.Add(KeptAttributeNames(feature));
         AddOwnerGuardParameters(command, ownerGuard);
 
-        return await ExecuteUpdateCommandAsync(command, layerId, feature.Id, cancellationToken)
+        return await ExecuteUpdateCommandAsync(
+                command,
+                new UpdateCommandTarget { LayerId = layerId, FeatureId = feature.Id },
+                cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private readonly struct UpdateCommandTarget
+    {
+        public required int LayerId { get; init; }
+        public required long FeatureId { get; init; }
     }
 
     private async Task<Feature> ExecuteUpdateCommandAsync(
         NpgsqlCommand command,
-        int layerId,
-        long featureId,
+        UpdateCommandTarget target,
         CancellationToken cancellationToken)
     {
         try
@@ -1687,7 +1695,7 @@ internal sealed partial class FeatureDataAccess
 
             if (!await reader.ReadAsync(cancellationToken))
             {
-                throw new ResourceNotFoundException($"Feature with ID {featureId} not found in layer {layerId}");
+                throw new ResourceNotFoundException($"Feature with ID {target.FeatureId} not found in layer {target.LayerId}");
             }
 
             return ReadFeature(reader, _writtenRow);
