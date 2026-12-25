@@ -29,7 +29,7 @@ public sealed class FeatureQueryBuilderKnnTests
     }
 
     [Fact]
-    public void BuildSelectQuery_WithGeographicNonWgs84Knn_UsesGeodesicOrdering()
+    public void BuildSelectQuery_WithGeographicNonWgs84Knn_UsesGuardedIndexProbeAndExactGeodesicOrdering()
     {
         var poolProvider = new DefaultObjectPoolProvider();
         var stringBuilderPool = poolProvider.Create(new FeatureStoreStringBuilderPooledObjectPolicy());
@@ -44,14 +44,17 @@ public sealed class FeatureQueryBuilderKnnTests
 
         var result = queryBuilder.BuildSelectQuery(layerId: 1, query);
 
-        result.Sql.Should().Contain("ORDER BY ST_Distance(");
-        result.Sql.Should().Contain("::geography");
+        result.Sql.Should().Contain("__honua_is_large");
+        result.Sql.Should().Contain("ST_DWithin(");
         result.Sql.Should().Contain("ST_Transform(");
-        result.Sql.Should().NotContain("<->");
+        result.Sql.Should().Contain("::geography");
+        result.Sql[result.Sql.LastIndexOf(" ORDER BY ", StringComparison.Ordinal)..]
+            .Should().StartWith(" ORDER BY ST_Distance(")
+            .And.MatchRegex(", objectid( LIMIT| OFFSET|$)");
     }
 
     [Fact]
-    public void BuildSelectQuery_WithUnlistedGeographic4xxxKnn_UsesGeodesicOrdering()
+    public void BuildSelectQuery_WithUnlistedGeographic4xxxKnn_UsesGuardedIndexProbeAndExactGeodesicOrdering()
     {
         // EPSG:4674 (SIRGAS 2000) is a geographic degree CRS but is not on the curated
         // allowlist. Planar degree KNN (the <-> operator) would produce meaningless distances, so
@@ -69,9 +72,47 @@ public sealed class FeatureQueryBuilderKnnTests
 
         var result = queryBuilder.BuildSelectQuery(layerId: 1, query);
 
-        result.Sql.Should().Contain("ORDER BY ST_Distance(");
-        result.Sql.Should().Contain("::geography");
+        result.Sql.Should().Contain("__honua_is_large");
+        result.Sql.Should().Contain("ST_DWithin(");
         result.Sql.Should().Contain("ST_Transform(");
+        result.Sql.Should().Contain("::geography");
+        result.Sql[result.Sql.LastIndexOf(" ORDER BY ", StringComparison.Ordinal)..]
+            .Should().StartWith(" ORDER BY ST_Distance(")
+            .And.MatchRegex(", objectid( LIMIT| OFFSET|$)");
+    }
+
+    [Fact]
+    public void BuildSelectQuery_WithGeographicKnnAndOffset_IncludesOffsetInProbeFetchCount()
+    {
+        var stringBuilderPool = new DefaultObjectPoolProvider().Create(new FeatureStoreStringBuilderPooledObjectPolicy());
+        var query = new FeatureQuery
+        {
+            SpatialReferenceSrid = 4326,
+            Limit = 10,
+            Offset = 5,
+            SpatialFilter = SpatialFilter.CreateKnnFilter(new byte[] { 1, 2, 3 }, count: 20, srid: 4326)
+        };
+
+        var result = new FeatureQueryBuilder(stringBuilderPool, new GeometryProcessor()).BuildSelectQuery(layerId: 1, query);
+
+        result.Sql.Should().Contain("FETCH FIRST ($3::bigint + $4) ROWS WITH TIES");
+        result.Sql.Should().Contain("ST_Transform(geometry, 4326)::geography").Or.Contain("(ST_Transform(geometry, 4326))::geography");
+    }
+
+    [Fact]
+    public void BuildSelectQuery_WithUnboundedGeographicKnn_SkipsIndexProbe()
+    {
+        var stringBuilderPool = new DefaultObjectPoolProvider().Create(new FeatureStoreStringBuilderPooledObjectPolicy());
+        var query = new FeatureQuery
+        {
+            SpatialReferenceSrid = 4326,
+            SpatialFilter = new SpatialFilter(new byte[] { 1, 2, 3 }, SpatialRelationship.NearestNeighbor, srid: 4326)
+        };
+
+        var result = new FeatureQueryBuilder(stringBuilderPool, new GeometryProcessor()).BuildSelectQuery(layerId: 1, query);
+
+        result.Sql.Should().Contain("ORDER BY ST_Distance(");
         result.Sql.Should().NotContain("<->");
+        result.Sql.Should().NotContain("__honua_is_large");
     }
 }
