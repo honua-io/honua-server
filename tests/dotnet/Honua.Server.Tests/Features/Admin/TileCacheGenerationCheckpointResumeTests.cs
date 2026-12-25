@@ -108,6 +108,80 @@ public sealed class TileCacheGenerationCheckpointResumeTests
     }
 
     [Fact]
+    public async Task Seed_WhenRetryInterruptedAfterFirstBlock_PreservesUnretriedFailedUnitsFromLaterBlocks()
+    {
+        var store = new InMemoryTileCacheGenerationCheckpointStore();
+        var renderCounts = new ConcurrentDictionary<(int Z, int X, int Y), int>();
+        var failingTiles = new HashSet<(int Z, int X, int Y)> { (1, 0, 0), (1, 1, 0), (1, 0, 1), (1, 1, 1) };
+        Action<(int Z, int X, int Y)>? onCall = null;
+
+        var provider = CreateRecordingProvider(renderCounts, () => failingTiles, coords => onCall?.Invoke(coords));
+
+        using var services = CreateServiceProvider(provider);
+        var core = CreateCore(store);
+        var request = SeedRequest();
+
+        var first = await core.ExecuteAsync(StartedProgress(), request, services, CancellationToken.None);
+        first.Status.Should().Be(OperationStatus.Failed);
+        var initialCheckpoint = await store.LoadAsync(GenerationId);
+        initialCheckpoint!.FailedUnits.Should().HaveCount(4);
+
+        // Succeed on the first retried tile, then cancel during the second tile so later blocks are untouched.
+        failingTiles.Clear();
+        using var cts = new CancellationTokenSource();
+        string? succeededOnRetry = null;
+        var callsInRetry = 0;
+        onCall = coords =>
+        {
+            if (Interlocked.Increment(ref callsInRetry) == 1)
+            {
+                succeededOnRetry = $"1/{coords.Z}/{coords.X}/{coords.Y}";
+            }
+            else
+            {
+                cts.Cancel();
+            }
+        };
+
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => core.ExecuteAsync(StartedProgress(), request, services, cts.Token));
+
+        var midRetryCheckpoint = await store.LoadAsync(GenerationId);
+        var expectedRemaining = initialCheckpoint.FailedUnits.Where(u => u != succeededOnRetry).ToArray();
+        midRetryCheckpoint!.FailedUnits.Should().BeEquivalentTo(expectedRemaining);
+        midRetryCheckpoint.FailedUnitCount.Should().Be(expectedRemaining.Length);
+    }
+
+    [Fact]
+    public async Task Seed_WhenCheckpointExceedsFailedUnitLimit_ReportsFailedAndRetainsCheckpoint()
+    {
+        var store = new InMemoryTileCacheGenerationCheckpointStore();
+        await store.SaveAsync(new TileCacheGenerationCheckpoint
+        {
+            GenerationId = GenerationId,
+            Operation = "seed",
+            CompletedMetatileBlocks = 4,
+            CompletedUnitCount = 4,
+            FailedUnitCount = 1_005,
+            FailedUnits = ["1/1/1/1"],
+            CapturedAt = DateTimeOffset.UtcNow,
+            Attempt = 1
+        });
+
+        var renderCounts = new ConcurrentDictionary<(int Z, int X, int Y), int>();
+        var provider = CreateRecordingProvider(renderCounts, () => [], onCall: null);
+        using var services = CreateServiceProvider(provider);
+        var core = CreateCore(store);
+
+        var result = await core.ExecuteAsync(StartedProgress(), SeedRequest(), services, CancellationToken.None);
+
+        result.Status.Should().Be(OperationStatus.Failed);
+        result.FailedTiles.Should().Be(1_004);
+        result.Warnings.Should().Contain(w => w.Contains("1004", StringComparison.Ordinal) && w.Contains("retry limit", StringComparison.OrdinalIgnoreCase));
+        store.Count.Should().Be(1, "untracked prior failures must prevent deleting the checkpoint");
+    }
+
+    [Fact]
     public async Task Seed_WithoutGenerationId_DoesNotCheckpoint()
     {
         var store = new InMemoryTileCacheGenerationCheckpointStore();
@@ -163,6 +237,12 @@ public sealed class TileCacheGenerationCheckpointResumeTests
         ConcurrentDictionary<(int Z, int X, int Y), int> renderCounts,
         Func<HashSet<(int, int, int)>> failingTiles,
         Action? onCall)
+        => CreateRecordingProvider(renderCounts, failingTiles, onCall is null ? null : _ => onCall());
+
+    private static ITileProvider CreateRecordingProvider(
+        ConcurrentDictionary<(int Z, int X, int Y), int> renderCounts,
+        Func<HashSet<(int, int, int)>> failingTiles,
+        Action<(int Z, int X, int Y)>? onCall)
     {
         var provider = Substitute.For<ITileProvider>();
         provider.GetMvtTileAsync(
@@ -181,7 +261,7 @@ public sealed class TileCacheGenerationCheckpointResumeTests
                 var y = ci.ArgAt<int>(2);
                 var z = ci.ArgAt<int>(3);
                 renderCounts.AddOrUpdate((z, x, y), 1, static (_, count) => count + 1);
-                onCall?.Invoke();
+                onCall?.Invoke((z, x, y));
                 if (failingTiles().Contains((z, x, y)))
                 {
                     throw new InvalidOperationException($"render failed for {z}/{x}/{y}");

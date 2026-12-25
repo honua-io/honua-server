@@ -213,6 +213,171 @@ public sealed class CityGmlReaderTests
             .Which.Code.Should().Be("SCENE_MODEL_ASSET_INVALID");
     }
 
+    [UnitTest]
+    public void Read_SolidOnlyBuilding_ImportsHighestLodSolidSurfaces()
+    {
+        const string xml = """
+<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel
+    xmlns:core="http://www.opengis.net/citygml/2.0"
+    xmlns:bldg="http://www.opengis.net/citygml/building/2.0"
+    xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember>
+    <bldg:Building gml:id="SOLID_1">
+      <bldg:lod1Solid>
+        <gml:Solid><gml:exterior><gml:CompositeSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+          <gml:posList srsDimension="3">0 0 0 1 0 0 1 1 0 0 0 0</gml:posList>
+        </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:CompositeSurface></gml:exterior></gml:Solid>
+      </bldg:lod1Solid>
+      <bldg:lod2Solid>
+        <gml:Solid><gml:exterior><gml:CompositeSurface>
+          <gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+            <gml:posList srsDimension="3">0 0 5 2 0 5 2 2 5 0 0 5</gml:posList>
+          </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember>
+          <gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+            <gml:posList srsDimension="3">0 0 10 2 0 10 2 2 10 0 0 10</gml:posList>
+          </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember>
+        </gml:CompositeSurface></gml:exterior></gml:Solid>
+      </bldg:lod2Solid>
+    </bldg:Building>
+  </core:cityObjectMember>
+</core:CityModel>
+""";
+        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+
+        model.Buildings.Should().ContainSingle();
+        var surfaces = model.Buildings[0].Storeys[0].Surfaces;
+        surfaces.Should().HaveCount(2);
+        surfaces.Should().OnlyContain(s => s.SurfaceType == "SolidSurface");
+        surfaces.Should().OnlyContain(s => s.Ring[0].Z >= 5.0);
+    }
+
+    [UnitTest]
+    public void Read_WallWithWindowAndDoorOpenings_PreservesOpeningsSeparately()
+    {
+        const string xml = """
+<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel
+    xmlns:core="http://www.opengis.net/citygml/2.0"
+    xmlns:bldg="http://www.opengis.net/citygml/building/2.0"
+    xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember>
+    <bldg:Building gml:id="OPEN_1">
+      <bldg:boundedBy>
+        <bldg:WallSurface gml:id="WALL_OPEN">
+          <bldg:lod3MultiSurface>
+            <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+              <gml:posList srsDimension="3">0 0 0 10 0 0 10 0 10 0 0 0</gml:posList>
+            </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+          </bldg:lod3MultiSurface>
+          <bldg:opening>
+            <bldg:Window gml:id="WIN_1">
+              <bldg:lod3MultiSurface>
+                <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+                  <gml:posList srsDimension="3">1 0 3 2 0 3 2 0 4 1 0 3</gml:posList>
+                </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+              </bldg:lod3MultiSurface>
+            </bldg:Window>
+          </bldg:opening>
+          <bldg:opening>
+            <bldg:Door gml:id="DOOR_1">
+              <bldg:lod3MultiSurface>
+                <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+                  <gml:posList srsDimension="3">4 0 0 5 0 0 5 0 2 4 0 0</gml:posList>
+                </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+              </bldg:lod3MultiSurface>
+            </bldg:Door>
+          </bldg:opening>
+        </bldg:WallSurface>
+      </bldg:boundedBy>
+    </bldg:Building>
+  </core:cityObjectMember>
+</core:CityModel>
+""";
+        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+        var surfaces = model.Buildings[0].Storeys[0].Surfaces;
+
+        surfaces.Select(s => s.SurfaceType).Should().BeEquivalentTo(["WallSurface", "Window", "Door"]);
+        surfaces.Single(s => s.SurfaceType == "WallSurface").Id.Should().Be("WALL_OPEN");
+        surfaces.Single(s => s.SurfaceType == "Window").Id.Should().Be("WIN_1");
+        surfaces.Single(s => s.SurfaceType == "Door").Id.Should().Be("DOOR_1");
+    }
+
+    [UnitTest]
+    public void Read_MultipleLodsOnSurface_KeepsOnlyHighestLod()
+    {
+        const string xml = """
+<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel
+    xmlns:core="http://www.opengis.net/citygml/2.0"
+    xmlns:bldg="http://www.opengis.net/citygml/building/2.0"
+    xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember>
+    <bldg:Building gml:id="LOD_1">
+      <bldg:boundedBy>
+        <bldg:WallSurface gml:id="WALL_MULTI">
+          <bldg:lod1MultiSurface>
+            <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+              <gml:posList srsDimension="3">0 0 0 1 0 0 1 0 1 0 0 0</gml:posList>
+            </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+          </bldg:lod1MultiSurface>
+          <bldg:lod2MultiSurface>
+            <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+              <gml:posList srsDimension="3">0 0 2 2 0 2 2 0 4 0 0 2</gml:posList>
+            </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+          </bldg:lod2MultiSurface>
+        </bldg:WallSurface>
+      </bldg:boundedBy>
+    </bldg:Building>
+  </core:cityObjectMember>
+</core:CityModel>
+""";
+        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+        var surfaces = model.Buildings[0].Storeys[0].Surfaces;
+
+        surfaces.Should().ContainSingle();
+        surfaces[0].Ring[0].Z.Should().Be(2.0);
+    }
+
+    [UnitTheory]
+    [InlineData("urn:ogc:def:crs:EPSG:6.11.2:4326", true)]
+    [InlineData("https://www.opengis.net/def/crs/EPSG/0/4326", true)]
+    [InlineData("http://www.opengis.net/def/crs/EPSG/0/4979", true)]
+    [InlineData("EPSG:4327", true)]
+    [InlineData("urn:ogc:def:crs:EPSG::4327", true)]
+    [InlineData("EPSG:4326", false)]
+    [InlineData("urn:ogc:def:crs:OGC:1.3:CRS84", false)]
+    public void Read_GeometryOnlySrsName_DetectsExpectedAxisOrder(string srsName, bool expectedLatitudeFirst)
+    {
+        var xml = $$"""
+<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel
+    xmlns:core="http://www.opengis.net/citygml/2.0"
+    xmlns:bldg="http://www.opengis.net/citygml/building/2.0"
+    xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember>
+    <bldg:Building gml:id="CRS_1">
+      <bldg:boundedBy>
+        <bldg:GroundSurface gml:id="GND_CRS">
+          <bldg:lod1MultiSurface>
+            <gml:MultiSurface srsName="{{srsName}}">
+              <gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+                <gml:posList srsDimension="3">0 0 0 1 0 0 1 1 0 0 0 0</gml:posList>
+              </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember>
+            </gml:MultiSurface>
+          </bldg:lod1MultiSurface>
+        </bldg:GroundSurface>
+      </bldg:boundedBy>
+    </bldg:Building>
+  </core:cityObjectMember>
+</core:CityModel>
+""";
+        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+
+        model.SourceCrs.Should().Be(srsName);
+        model.LatitudeFirst.Should().Be(expectedLatitudeFirst);
+    }
+
     private sealed class EndlessByteStream : Stream
     {
         public long BytesServed { get; private set; }
