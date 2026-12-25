@@ -914,7 +914,7 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
+        var (fullResyncRequired, compactedThrough) = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         activity?.SetTag("honua.extractChanges.sinceGen", sinceByLayer.Values.DefaultIfEmpty(0).Min());
         activity?.SetTag("honua.extractChanges.throughGen", throughGeneration);
         activity?.SetTag("honua.extractChanges.returnIdsOnly", returnIdsOnly);
@@ -931,6 +931,11 @@ internal static partial class FeatureServerEndpoints
         if (extractError is not null)
         {
             return extractError;
+        }
+
+        if (TryCreateUncontinuableStatelessResyncError(context, compactedThrough, extract!) is { } resyncLimitError)
+        {
+            return resyncLimitError;
         }
 
         // No replica: replicaID is omitted and the window is reported through serverGen/minServerGen/
