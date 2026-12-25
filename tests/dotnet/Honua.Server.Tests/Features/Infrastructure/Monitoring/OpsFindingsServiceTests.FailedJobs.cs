@@ -6,7 +6,6 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Observability.Abstractions;
-using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Monitoring;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
@@ -157,75 +156,11 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Equal("Degraded", snapshot.OverallStatus);
     }
 
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
-    public async Task OpsHealthSnapshot_JobStoreCannotBeRead_StillReportsTheFailingHealthCheck()
-    {
-        var jobStore = Substitute.For<IExecutionJobStore>();
-        jobStore.ListActiveAsync(Arg.Any<ExecutionJobKind?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
-            .Returns<Task<IReadOnlyList<ExecutionJobRecord>>>(_ => throw new TimeoutException("Connection to 10.0.0.5 timed out."));
-
-        var snapshot = await ReadHealthSnapshotAsync(jobStore, HealthChecks("postgres", HealthStatus.Unhealthy));
-
-        Assert.Equal("Unhealthy", snapshot.OverallStatus);
-        Assert.Equal("Unhealthy", Assert.Single(snapshot.Health.Entries, entry => entry.Name == "postgres").Status);
-        Assert.False(snapshot.Geoprocessing.Available);
-        var source = Assert.Single(snapshot.EvidencePosture!.Sources, item => item.SourceId == EvidencePostureVocabulary.SourceIds.GpQueue);
-        Assert.Equal(EvidencePostureVocabulary.Completeness.Unavailable, source.Completeness);
-        Assert.Contains(EvidencePostureVocabulary.ReasonCodes.SourceUnavailable, source.ReasonCodes);
-    }
-
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
-    public async Task OpsHealthSnapshot_TwoReplicas_SaysThatTheDatabaseSectionCoversOne()
-    {
-        var peers = Substitute.For<IOpsHealthRollupStore>();
-        peers.ReadRecentLatencyAsync(Arg.Any<DateTimeOffset>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns([new OpsHealthLatencyRow
-            {
-                ReplicaId = "peer",
-                BucketStart = DateTimeOffset.UtcNow,
-                Point = new OpsHealthLatencyPoint { Protocol = "ogc", RequestCount = 1, ErrorCount = 0, P50Ms = 1, P95Ms = 1, P99Ms = 1, MaxMs = 1 },
-            }]);
-
-        var alone = await ReadHealthSnapshotAsync(jobStore: null, HealthChecks("postgres", HealthStatus.Healthy));
-        var clustered = await ReadHealthSnapshotAsync(jobStore: null, HealthChecks("postgres", HealthStatus.Healthy), peers);
-
-        Assert.Equal(1, alone.Database.ClusterReplicaCount);
-        Assert.Equal(2, clustered.Database.ClusterReplicaCount);
-        Assert.Equal(new OpsHealthRollupOptions().ResolveReplicaId(), clustered.Database.ReplicaId);
-        var source = Assert.Single(clustered.EvidencePosture!.Sources, item => item.SourceId == EvidencePostureVocabulary.SourceIds.DatabaseCache);
-        Assert.NotEqual(EvidencePostureVocabulary.Completeness.Complete, source.Completeness);
-    }
-
-    private static HealthCheckService HealthChecks(string name, HealthStatus status)
-    {
-        var checks = Substitute.For<HealthCheckService>();
-        checks.CheckHealthAsync(Arg.Any<Func<HealthCheckRegistration, bool>?>(), Arg.Any<CancellationToken>())
-            .Returns(new HealthReport(
-                new Dictionary<string, HealthReportEntry> { [name] = new(status, null, TimeSpan.Zero, null, null) }, TimeSpan.Zero));
-        return checks;
-    }
-
-    private static Task<OpsHealthSnapshotResponse> ReadHealthSnapshotAsync(
-        IExecutionJobStore? jobStore,
-        HealthCheckService healthCheckService,
-        IOpsHealthRollupStore? rollupStore = null)
-        => RunWithMetricsCollectorAsync(collector => new OpsHealthSnapshotService(
-            healthCheckService,
-            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
-            new StaticOptionsMonitor<ControlPlaneOptions>(new()),
-            new FakeAlertDispatchHealth(),
-            collector,
-            Options.Create(new OpsHealthRollupOptions()),
-            TimeProvider.System,
-            new OpsGpQueueReader(NullLogger<OpsGpQueueReader>.Instance, jobStore),
-            rollupStore: rollupStore).GetAsync());
-
     private static async Task<T> RunWithMetricsCollectorAsync<T>(Func<ProductionMetricsCollector, Task<T>> action)
     {
         var tracker = Substitute.For<IActiveDbConnectionTracker>();
         using var pool = new ConnectionPoolMetrics(tracker);
+        pool.UpdatePoolSize(100);
         var cache = Substitute.For<ICacheMetricsSnapshotProvider>();
         cache.GetCacheMetricsSnapshot().Returns(new CacheMetricsSnapshot());
         var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();

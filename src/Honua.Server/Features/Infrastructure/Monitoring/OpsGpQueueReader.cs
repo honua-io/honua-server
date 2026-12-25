@@ -12,6 +12,11 @@ internal sealed partial class OpsGpQueueReader(ILogger<OpsGpQueueReader> logger,
 
     private static readonly OpsGpQueueView UnreadGpQueue = new() { TotalActive = 0, Available = false, Buckets = [] };
 
+    // A server without a job store is not a failed read.
+    public static bool CouldNotRead(IEnumerable<EvidenceSourceEnvelope> sources)
+        => sources.Any(static source => source.SourceId == EvidencePostureVocabulary.SourceIds.GpQueue
+            && source.Completeness == EvidencePostureVocabulary.Completeness.Unavailable);
+
     // The other sections, the database health check among them, still answer when the job store does not.
     public async Task<(OpsGpQueueView View, EvidenceSourceEnvelope Source)> ReadAsync(
         DateTimeOffset generatedAt,

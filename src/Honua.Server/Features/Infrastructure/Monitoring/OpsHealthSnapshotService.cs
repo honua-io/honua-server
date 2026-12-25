@@ -73,11 +73,10 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
         var release = ManagedComposeObserver.ProjectRelease(_controlPlaneOptions.CurrentValue, managedTargets,
             EvidencePostureVocabulary.SourceIds.DeployRelease, generatedAt);
         var alertDispatch = BuildAlertDispatchView();
-        var clusterReplicaCount = servingLatencyResult.RollupDegraded ? null : servingLatency.ClusterReplicaCount;
         var database = new OpsDatabaseView
         {
             ReplicaId = _rollupOptions.Value.ResolveReplicaId(),
-            ClusterReplicaCount = clusterReplicaCount,
+            ClusterReplicaCount = await CountReplicasAsync(cancellationToken).ConfigureAwait(false),
             ConnectionPoolUtilization = healthMetrics.HasDatabaseConnectionPoolUtilization
                 ? healthMetrics.DatabaseConnectionPoolUtilization
                 : null,
@@ -124,7 +123,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             EvidencePosture = EvidencePostureFactory.Build(generatedAt, [aggregate, .. validatedSections]),
             GeneratedAt = generatedAt,
             OverallStatus = managedTargets.Any(target => target.Status == "Unhealthy") ? "Unhealthy"
-                : (managedTargets.Any(target => target.Status == "Unknown") || gpQueue.FailedLast24h > 0)
+                : (managedTargets.Any(target => target.Status == "Unknown") || gpQueue.FailedLast24h > 0 || OpsGpQueueReader.CouldNotRead([gpQueueSource]))
                     && healthReport.Status == HealthStatus.Healthy
                     ? "Degraded" : healthReport.Status.ToString(),
             ManagedTargets = managedTargets,
@@ -181,13 +180,48 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
                 maximumAge: SectionValidity);
         }
 
-        return EvidencePostureFactory.Complete(
-            EvidencePostureVocabulary.SourceIds.DatabaseCache,
-            EvidencePostureVocabulary.BackendKinds.InProcess,
-            "production-metrics",
-            generatedAt,
-            SectionValidity,
-            new EvidenceSourceCoverage { ObservedReplicaCount = 1, ExpectedReplicaCount = database.ClusterReplicaCount });
+        var coverage = new EvidenceSourceCoverage { ObservedReplicaCount = 1, ExpectedReplicaCount = database.ClusterReplicaCount };
+        return database.ClusterReplicaCount == 1
+            ? EvidencePostureFactory.Complete(
+                EvidencePostureVocabulary.SourceIds.DatabaseCache,
+                EvidencePostureVocabulary.BackendKinds.InProcess,
+                "production-metrics",
+                generatedAt,
+                SectionValidity,
+                coverage)
+            : EvidencePostureFactory.Partial(
+                EvidencePostureVocabulary.SourceIds.DatabaseCache,
+                EvidencePostureVocabulary.BackendKinds.InProcess,
+                "production-metrics",
+                generatedAt,
+                SectionValidity,
+                EvidencePostureVocabulary.ReasonCodes.IncompleteCoverage,
+                coverage);
+    }
+
+    // Every process stores its vitals on each flush, also when it served no requests. Until this process finds its own
+    // row, the store does not show who is running, so the count stays unknown.
+    private async Task<int?> CountReplicasAsync(CancellationToken cancellationToken)
+    {
+        if (_rollupStore is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var options = _rollupOptions.Value;
+            var now = _timeProvider.GetUtcNow();
+            var vitals = await _rollupStore
+                .ReadVitalsAsync(OpsHealthRollupTier.OneMinute, now - options.ReplicaPresenceWindow, now.AddMinutes(1), cancellationToken)
+                .ConfigureAwait(false);
+            var replicas = vitals.Select(row => row.ReplicaId).ToHashSet(StringComparer.Ordinal);
+            return replicas.Contains(options.ResolveReplicaId()) ? replicas.Count : null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     // A dispatcher that has not completed a poll leaves its observation time missing.

@@ -43714,7 +43714,7 @@
           },
           "available": {
             "type": "boolean",
-            "description": "Whether GP queue telemetry is available (an execution-job store is registered)."
+            "description": "Whether the job store was read. False when no job store is registered or when it could not be read; the honua_ops_health.gp_queue source tells which."
           },
           "buckets": {
             "type": "array",
@@ -43936,7 +43936,7 @@
             "type": "integer",
             "format": "int32",
             "nullable": true,
-            "description": "Number of server processes seen recently, or null when it could not be read. When above 1, the figures cover one of them."
+            "description": "Number of server processes that recently stored their vitals, or null when it is not known. Unless it is 1, the figures may cover only part of the cluster."
           },
           "connectionPoolUtilization": {
             "type": "number",
