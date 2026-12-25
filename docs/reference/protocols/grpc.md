@@ -41,7 +41,8 @@ certified operations.
 | Health | gRPC health checks enabled (`grpc.health.v1.Health`). |
 | Reflection | Server reflection enabled in Development only; production clients should use the published protobuf descriptors. |
 | Compression | gzip response compression negotiated by default. |
-| Message size | 16 MiB send/receive default; `Grpc:MaxReceiveMessageSize` / `Grpc:MaxSendMessageSize` to override. |
+| Message size | 16 MiB send/receive default; `Grpc:MaxReceiveMessageSize` / `Grpc:MaxSendMessageSize` to override. A message sent without a credential is at most 1 MiB (`Limits:Query:MaxReadOnlyPayloadSize`), also after decompression. |
+| Message content | A malformed message, or one that sets a singular message field or a `oneof` more than once, is refused with `INVALID_ARGUMENT`. The [request limits](../configuration/environment-variables.md#fixed-request-limits) also bound the entries of a message. |
 | Streaming page size | `Grpc:StreamBatchSize` (default 1000 features per message). |
 
 ## Browser authentication

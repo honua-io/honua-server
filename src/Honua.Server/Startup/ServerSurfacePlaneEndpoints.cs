@@ -9,6 +9,7 @@ using Honua.Import.RasterImport;
 using Honua.Import.TileCachePackage;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Extensions;
+using Honua.Infrastructure.Grpc;
 using Honua.Infrastructure.Hosting;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Monitoring;
@@ -351,9 +352,9 @@ internal static class ServerSurfacePlaneEndpoints
     private static void MapPublicGrpcServices(WebApplication app, IReadOnlySet<string> enabledProtocols)
     {
         Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.DeclareRequestKinds(
-            app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>());
+            app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>().WithBodyLimitRefusal());
         Honua.Server.Features.Protocols.Grpc.AttachmentDownloadEndpoints.MapAttachmentDownloadEndpoints(app);
-        DeclarePlanRequests(app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>());
+        DeclarePlanRequests(app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>().WithBodyLimitRefusal());
         if (enabledProtocols.Contains("scene")
             && CapabilityFlagOptions.IsExperimentalEnabled(app.Configuration, "scene.catalog"))
         {
