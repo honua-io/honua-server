@@ -393,10 +393,11 @@ A refused request gets `429` with `Retry-After` and an error body that names the
 
 ### Fixed request limits
 
-Two request limits are fixed. A request over either one returns a 400 error that names the limit.
+These request limits are fixed. A request over one returns a 400 error that names the limit.
 
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
+- **ImageServer training areas:** merging the areas of one class in `computeClassStatistics` may add at most 100,000 vertices where segments cross, and all classes of a request at most 400,000. All classes together may count four times `Limits__Geometry__MaxOverlayCandidatePairs`, and their areas may have at most 100,000 vertices. A class of one area is not merged and does not count.
 
 ## Admission and pooling
 

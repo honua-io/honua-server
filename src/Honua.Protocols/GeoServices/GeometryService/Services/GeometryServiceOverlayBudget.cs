@@ -3,6 +3,7 @@
 
 using Honua.Core.Configuration;
 using Honua.Core.Geometries;
+using Honua.Infrastructure.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
@@ -16,8 +17,9 @@ namespace Honua.Protocols.GeoServices.GeometryService.Services;
 // limits can still cross each other about n²/4 times. Before one of these operations runs, the
 // pairs of segments that could cross are counted (Limits:Geometry:MaxOverlayCandidatePairs, a
 // quarter of it for a caller that is not signed in), and the operation is refused past that
-// number before the engine is called. Each engine call is checked on its own: the arrangement
-// of one call is released before the next is built.
+// number before the engine is called. Each engine call is checked on its own, because the arrangement
+// of one call is released before the next is built, and the calls computed in this process also share
+// a total.
 internal sealed class GeometryServiceOverlayBudget
 {
     internal const int NotSignedInDivisor = 4;
@@ -29,11 +31,26 @@ internal sealed class GeometryServiceOverlayBudget
     internal const string RefusalMessage =
         "The geometries cross each other in more places than this service computes in one operation. Send simpler or fewer geometries.";
 
+    // The operations a request computes in this process may count this many operations' worth of pairs in
+    // total and read this many vertices. They may add the other numbers of vertices at crossings, in one
+    // operation and in total.
+    internal const int OperationsPerRequest = 4;
+    internal const long MaxVerticesPerRequest = 100_000;
+    internal const long MaxAddedVertices = 100_000;
+    internal const long MaxAddedVerticesPerRequest = 400_000;
+
     private static readonly long _defaultPerOperation = new GeometryLimits().MaxOverlayCandidatePairs;
 
-    internal GeometryServiceOverlayBudget(long perOperation)
+    private readonly CancellationToken _cancellationToken;
+    private long _remainingPairs;
+    private long _remainingVertices = MaxVerticesPerRequest;
+    private long _remainingAddedVertices = MaxAddedVerticesPerRequest;
+
+    internal GeometryServiceOverlayBudget(long perOperation, CancellationToken cancellationToken = default)
     {
         PerOperation = Math.Max(perOperation, 1);
+        _remainingPairs = PerOperation * OperationsPerRequest;
+        _cancellationToken = cancellationToken;
     }
 
     public long PerOperation { get; }
@@ -50,16 +67,14 @@ internal sealed class GeometryServiceOverlayBudget
         return new GeometryServiceOverlayBudget(
             GeometryServiceCallers.Of(context) == GeometryServiceCaller.SignedIn
                 ? perOperation
-                : perOperation / NotSignedInDivisor);
+                : perOperation / NotSignedInDivisor,
+            TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context));
     }
 
     // Refuses the operation when its inputs could cross in more places than the budget allows.
     public void Check(params Geometry[] inputs)
     {
-        if (OverlayCandidatePairs.Count(inputs, PerOperation) > PerOperation)
-        {
-            throw new GeometryServiceLimitException(RefusalMessage);
-        }
+        EnsureWithinOneOperation(OverlayCandidatePairs.Count(inputs, PerOperation));
     }
 
     public void Check(params byte[][] inputWkbs)
@@ -67,6 +82,16 @@ internal sealed class GeometryServiceOverlayBudget
         ArgumentNullException.ThrowIfNull(inputWkbs);
         var reader = new WKBReader();
         Check(Array.ConvertAll(inputWkbs, reader.Read));
+    }
+
+    // Checks an overlay that is computed in this process, and stops a request that was cancelled before
+    // its next overlay starts.
+    public void CheckInProcess(params Geometry[] inputs)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        TakeVertices(inputs.Sum(static input => (long)input.NumPoints));
+        TakePairs(OverlayCandidatePairs.Count(inputs, PerOperation));
+        TakeAddedVertices(OverlayCandidatePairs.CountAddedVertices(inputs, MaxAddedVertices));
     }
 
     public void CheckBuffer(byte[] inputWkb, double distance)
@@ -101,9 +126,51 @@ internal sealed class GeometryServiceOverlayBudget
         // The curve builder dereferences its elevation model; a default one leaves X and Y unchanged.
         var curves = new BufferCurveSetBuilder(
             geometry, distance, geometry.PrecisionModel, new NetTopologySuite.Algorithm.ElevationModel(), bufferParameters).GetCurves();
-        if (OverlayCandidatePairs.CountLines(curves.Select(static curve => curve.Coordinates), PerOperation) > PerOperation)
+        EnsureWithinOneOperation(OverlayCandidatePairs.CountLines(curves.Select(static curve => curve.Coordinates), PerOperation));
+    }
+
+    private void EnsureWithinOneOperation(long pairs)
+    {
+        if (pairs > PerOperation)
         {
             throw new GeometryServiceLimitException(RefusalMessage);
+        }
+    }
+
+    private void TakeVertices(long vertices)
+    {
+        _remainingVertices -= vertices;
+        if (_remainingVertices < 0)
+        {
+            throw new GeometryServiceLimitException(
+                $"The geometries this request joins have more than {MaxVerticesPerRequest} vertices in total. Send simpler or fewer geometries.");
+        }
+    }
+
+    private void TakePairs(long pairs)
+    {
+        EnsureWithinOneOperation(pairs);
+        _remainingPairs -= pairs;
+        if (_remainingPairs < 0)
+        {
+            throw new GeometryServiceLimitException(
+                $"The geometries of this request have more than {PerOperation * OperationsPerRequest} pairs of segments that could cross in total. Send simpler or fewer geometries.");
+        }
+    }
+
+    private void TakeAddedVertices(long added)
+    {
+        if (added > MaxAddedVertices)
+        {
+            throw new GeometryServiceLimitException(
+                $"The geometries cross each other at more than {MaxAddedVertices} vertices. Send simpler or fewer geometries.");
+        }
+
+        _remainingAddedVertices -= added;
+        if (_remainingAddedVertices < 0)
+        {
+            throw new GeometryServiceLimitException(
+                $"The geometries of this request cross each other at more than {MaxAddedVerticesPerRequest} vertices in total. Send simpler or fewer geometries.");
         }
     }
 }
