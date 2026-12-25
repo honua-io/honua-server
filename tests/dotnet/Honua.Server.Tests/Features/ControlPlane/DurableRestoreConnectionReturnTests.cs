@@ -211,7 +211,9 @@ public sealed class DurableRestoreConnectionReturnTests
 
         await fixture.ReconcileAsync(passes: 2);
 
-        (await fixture.GetRestoreAsync()).Status.Should().Be(WorkflowOperationStatus.Failed);
+        var restore = await fixture.GetRestoreAsync();
+        restore.Status.Should().Be(WorkflowOperationStatus.Failed);
+        restore.CurrentPhase.Should().Contain(RestoredConnectionFixture.FailedStep).And.Contain("names the original database");
         fixture.Secrets.Host.Should().Be(Original);
     }
 
