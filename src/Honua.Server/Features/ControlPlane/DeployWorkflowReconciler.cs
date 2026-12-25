@@ -176,7 +176,7 @@ internal sealed partial class DeployWorkflowReconciler(
         catch (Exception ex) when (ex is DeployProviderTransientException ||
             (!reconciliationCancellation.IsCancellationRequested && ReleaseReconciliationTransientErrors.IsTransient(ex)))
         {
-            Log.TransientErrorDeferred(logger, operationId, DescribeTransientFailure(ex));
+            Log.TransientErrorDeferred(logger, operationId, DescribeTransientFailure(ex), ex);
             await RecordTransientDeferralAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException ||
@@ -1297,7 +1297,7 @@ internal sealed partial class DeployWorkflowReconciler(
         public static partial void WorkflowOperationPollLoopFailed(ILogger logger, Exception exception);
 
         [LoggerMessage(9029, LogLevel.Warning, "Deploy workflow operation {OperationId} will be retried next pass: {Reason}")]
-        public static partial void TransientErrorDeferred(ILogger logger, string operationId, string reason);
+        public static partial void TransientErrorDeferred(ILogger logger, string operationId, string reason, Exception exception);
 
         [LoggerMessage(9028, LogLevel.Error, "Deploy workflow operation {OperationId} needs manual intervention after transient errors past the retry limit: {Reason}")]
         public static partial void TransientErrorEscalated(ILogger logger, string operationId, string reason);

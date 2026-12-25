@@ -8,7 +8,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using static Honua.Server.Tests.Features.Infrastructure.ControlPlane.ReleaseRecoveryTestFixtures;
 
@@ -22,6 +22,8 @@ public sealed class DeployWorkflowReconcilerStoreErrorTests
 
     private readonly RecordingWorkflowHarness _harness = new();
     private readonly IDeployBackend _backend = CreateBackend();
+    private readonly ILogger<DeployWorkflowReconciler> _logger = Substitute.For<ILogger<DeployWorkflowReconciler>>();
+    private TimeSpan _leaseRenewInterval = TimeSpan.FromSeconds(10);
 
     private ICheckpointedDeployBackend Checkpoints => (ICheckpointedDeployBackend)_backend;
 
@@ -45,6 +47,47 @@ public sealed class DeployWorkflowReconcilerStoreErrorTests
         deferred.CompletedAt.Should().BeNull();
         deferred.Deploy!.Parameters.Should().ContainKey(DeployWorkflowReconciler.TransientFailureSinceParameterKey);
         deferred.ErrorMessage.Should().Contain("Retrying").And.NotContain("db.internal");
+    }
+
+    [UnitTest]
+    public async Task Reconcile_TransientErrorDuringAStep_LogsTheException()
+    {
+        var error = CreateError(StoreError.TransientDatabaseError);
+        _logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        FailActivationWith(error);
+
+        await ReconcileAsync(ICheckpointedDeployBackend.PreparedPhase);
+
+        _logger.ReceivedCalls()
+            .Where(static call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(static call => call.GetArguments()[3])
+            .Should().Contain(error);
+    }
+
+    [UnitTest]
+    public async Task Reconcile_LeaseIsLostDuringATransientError_LeavesTheRecordToTheNewOwner()
+    {
+        _leaseRenewInterval = TimeSpan.FromMilliseconds(10);
+        _harness.Store.RenewLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(false);
+        FailActivationOnceCancelled();
+
+        var act = () => ReconcileAsync(ICheckpointedDeployBackend.PreparedPhase);
+
+        await act.Should().ThrowAsync<TransientDatabaseException>();
+        await AssertRecordUnchangedAsync();
+    }
+
+    [UnitTest]
+    public async Task Reconcile_CallerCancelsDuringATransientError_LeavesTheRecordUnchanged()
+    {
+        using var caller = new CancellationTokenSource();
+        FailActivationOnceCancelled(whenRunning: caller.Cancel);
+        await SeedAsync(ICheckpointedDeployBackend.PreparedPhase);
+
+        var act = () => CreateReconciler().ReconcileWorkflowOperationAsync(OperationId, caller.Token);
+
+        await act.Should().ThrowAsync<TransientDatabaseException>();
+        await AssertRecordUnchangedAsync();
     }
 
     [UnitTheory]
@@ -116,6 +159,30 @@ public sealed class DeployWorkflowReconcilerStoreErrorTests
     private async Task AssertPreparedOnceAsync()
         => await Checkpoints.Received(1).PrepareCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
 
+    private async Task AssertRecordUnchangedAsync()
+    {
+        var stored = (await _harness.Store.GetAsync(OperationId))!;
+        stored.Status.Should().Be(WorkflowOperationStatus.Submitted);
+        stored.ErrorMessage.Should().BeNull();
+        stored.Deploy!.Parameters.Should().NotContainKey(DeployWorkflowReconciler.TransientFailureSinceParameterKey);
+    }
+
+    private void FailActivationOnceCancelled(Action? whenRunning = null)
+        => Checkpoints.ActivateCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                whenRunning?.Invoke();
+                return FailOnceCancelledAsync(call.Arg<CancellationToken>());
+            });
+
+    private static async Task<DeployObservation> FailOnceCancelledAsync(CancellationToken cancellationToken)
+    {
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var registration = cancellationToken.Register(cancelled.SetResult);
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+        throw new TransientDatabaseException();
+    }
+
     private void FailActivationWith(Exception error)
         => Checkpoints.ActivateCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns<Task<DeployObservation>>(_ => throw error);
@@ -127,6 +194,13 @@ public sealed class DeployWorkflowReconcilerStoreErrorTests
     }
 
     private async Task<WorkflowOperationRecord> ReconcileAsync(string phase, DateTimeOffset? failingSince = null)
+    {
+        await SeedAsync(phase, failingSince);
+        await CreateReconciler().ReconcileWorkflowOperationAsync(OperationId);
+        return (await _harness.Store.GetAsync(OperationId))!;
+    }
+
+    private async Task SeedAsync(string phase, DateTimeOffset? failingSince = null)
     {
         var operation = CreateDeployOperation(new DeploySeed
         {
@@ -152,8 +226,6 @@ public sealed class DeployWorkflowReconcilerStoreErrorTests
         }
 
         await _harness.Store.TryCreateAsync(operation);
-        await CreateReconciler().ReconcileWorkflowOperationAsync(OperationId);
-        return (await _harness.Store.GetAsync(OperationId))!;
     }
 
     private DeployWorkflowReconciler CreateReconciler()
@@ -162,8 +234,9 @@ public sealed class DeployWorkflowReconcilerStoreErrorTests
             CreateTargetRegistry(TargetId, DeployTargetKind.AwsEcs, BackendName),
             [_backend],
             Substitute.For<IDeployTelemetrySignalEvaluator>(),
-            NullLogger<DeployWorkflowReconciler>.Instance)
+            _logger)
         {
+            LeaseRenewInterval = _leaseRenewInterval,
             StepOutcomeSaveRetryDelay = TimeSpan.Zero
         };
 
