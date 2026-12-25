@@ -23,6 +23,8 @@ public sealed record JobExecutionResult
 
     public string? ErrorMessage { get; init; }
 
+    public string? ErrorCode { get; init; }
+
     public bool IsRetryable { get; init; } = true;
 
     public IReadOnlyList<string> Warnings { get; init; } = [];

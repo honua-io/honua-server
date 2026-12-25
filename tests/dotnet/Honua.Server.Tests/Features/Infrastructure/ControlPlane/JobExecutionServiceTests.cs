@@ -1110,7 +1110,7 @@ public sealed partial class JobExecutionServiceTests
         await jobStore.Received().TrySetAsync(
             Arg.Is<ExecutionJobRecord>(j =>
                 j.Status == ExecutionJobStatus.Failed &&
-                j.ErrorMessage == "Job execution failed."),
+                j.ErrorMessage == "Job execution failed (InvalidOperationException)."),
             Arg.Any<TimeSpan?>(),
             Arg.Any<CancellationToken>());
     }
