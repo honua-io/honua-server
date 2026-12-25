@@ -481,11 +481,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
             }
             catch (OperationCanceledException ex)
             {
-                if (!cancellationToken.IsCancellationRequested)
-                {
-                    _faultLog.Record(envelope, "actuation", ex);
-                }
-
+                RecordActuationTimeout(envelope, ex, cancellationToken);
                 executed = envelope with
                 {
                     Status = OperationHandleStatus.Indeterminate,
@@ -620,6 +616,14 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
                 UpdatedAt = _clock.GetUtcNow(),
                 Reason = $"Actuation returned, but the terminal envelope could not be persisted ({ex.GetType().Name}).",
             };
+        }
+    }
+
+    private void RecordActuationTimeout(OperationHandle envelope, OperationCanceledException exception, CancellationToken caller)
+    {
+        if (!caller.IsCancellationRequested)
+        {
+            _faultLog.Record(envelope, "actuation", exception);
         }
     }
 
