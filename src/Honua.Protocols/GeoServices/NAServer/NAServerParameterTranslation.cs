@@ -972,10 +972,10 @@ internal static partial class NAServerParameterTranslation
         }
 
         return NAServerLengthUnit.Supported.FirstOrDefault(
-                unit => unit.EsriName.Equals(value.Trim(), StringComparison.OrdinalIgnoreCase))
+                unit => unit.WireName.Equals(value.Trim(), StringComparison.OrdinalIgnoreCase))
             ?? throw new NAServerParameterException(
                 $"'directionsLengthUnits' value '{value}' is not supported. Use one of: "
-                + string.Join(", ", NAServerLengthUnit.Supported.Select(static unit => unit.EsriName)) + ".");
+                + string.Join(", ", NAServerLengthUnit.Supported.Select(static unit => unit.WireName)) + ".");
     }
 
     internal static int ParseOutSr(IReadOnlyDictionary<string, string> parameters)

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Serialization;
+using Honua.Protocols.GeoServices.NAServer;
 
 namespace Honua.Protocols.GeoServices.NAServer.Models;
 
@@ -29,6 +30,8 @@ internal sealed class NAServerCfRouteFeatureSet
     public string GeometryType { get; init; } = "esriGeometryPolyline";
 
     public NAServerSpatialReference? SpatialReference { get; init; }
+
+    public string LengthUnits { get; init; } = NAServerLengthUnit.NetworkDistance.WireName;
 
     public NAServerCfRouteFeature[] Features { get; init; } = [];
 }
@@ -74,6 +77,8 @@ internal sealed class NAServerOdLinesFeatureSet
     public string? GeometryType { get; init; }
 
     public NAServerSpatialReference? SpatialReference { get; init; }
+
+    public string LengthUnits { get; init; } = NAServerLengthUnit.NetworkDistance.WireName;
 
     public NAServerOdLineFeature[] Features { get; init; } = [];
 }
@@ -194,6 +199,8 @@ internal sealed class NAServerRouteFeatureSet
 
     public NAServerSpatialReference? SpatialReference { get; init; }
 
+    public string LengthUnits { get; init; } = NAServerLengthUnit.NetworkDistance.WireName;
+
     public NAServerRouteFeature[] Features { get; init; } = [];
 }
 
@@ -250,6 +257,8 @@ internal sealed class NAServerDirectionSummary
     public double TotalTime { get; init; }
 
     public double TotalDriveTime { get; init; }
+
+    public string LengthUnits { get; init; } = NAServerLengthUnit.DefaultDirections.WireName;
 
     public NAServerEnvelope? Envelope { get; init; }
 }
