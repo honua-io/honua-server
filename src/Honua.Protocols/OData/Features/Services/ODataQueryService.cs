@@ -85,6 +85,11 @@ internal sealed partial class ODataQueryService
 
         var optimized = _queryProcessor.OptimizeQuery(unifiedQuery, visibleResource);
         var featureQuery = _queryProcessor.ToFeatureQuery(optimized, visibleResource);
+        if (ODataKeysetPaging.AppliesToDefaultOrder(orderby))
+        {
+            // Order by the storage key that ObjectId shows. By name, a published objectid field would win.
+            featureQuery = featureQuery with { OrderBy = null };
+        }
 
         // bbox shorthand: attach an envelope spatial filter through the shared spatial-filter
         // helper so the canonical query pipeline applies viewport windowing instead of the

@@ -78,7 +78,7 @@ internal sealed partial class GeoservicesImportService
                     completenessWarnings.AddRange(resourceResult.Warnings);
                     missingArtifacts.AddRange(resourceResult.MissingArtifacts);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (IsUnreadableSourceFailure(ex, cancellationToken))
                 {
                     Log.InventoryResourceScanFailed(_logger, normalizedUrl, resourceReference.Id, resourceReference.Kind, ex);
                     completenessWarnings.Add($"Failed to scan {resourceReference.Kind} {resourceReference.Id}.");
@@ -240,7 +240,7 @@ internal sealed partial class GeoservicesImportService
                 credentials,
                 cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (IsUnreadableSourceFailure(ex, cancellationToken))
         {
             Log.InventoryFeatureCountFailed(_logger, normalizedUrl, resourceReference.Id, ex);
         }

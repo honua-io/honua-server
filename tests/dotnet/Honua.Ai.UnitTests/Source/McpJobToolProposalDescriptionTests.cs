@@ -55,7 +55,7 @@ public sealed class McpJobToolProposalDescriptionTests
 
         description.Should().Be(new McpProposalDescription(
             OperationClass.ServicePublish,
-            "Publish the result of job \"job-7\" as layer \"x' in service 'y\" in service \"parcels\"."));
+            "Publish the result of job \"job-7\" as layer \"x' in service 'y\" in service \"parcels\". Reading the layer requires sign-in."));
     }
 
     [UnitTest]

@@ -27,6 +27,31 @@ public sealed class SpatialReferenceHelpersTests
     }
 
     [UnitTheory]
+    [InlineData(6318, AxisOrder.NorthEast)]
+    [InlineData(4152, AxisOrder.NorthEast)]
+    [InlineData(4322, AxisOrder.NorthEast)]
+    [InlineData(4314, AxisOrder.NorthEast)]
+    [InlineData(7844, AxisOrder.NorthEast)]
+    [InlineData(4269, AxisOrder.NorthEast)]
+    [InlineData(10673, AxisOrder.EastNorth)]
+    public void TryParseCrsDefinition_GeographicCrs_UsesTheAxisOrderOfTheEpsgDefinition(int srid, AxisOrder axisOrder)
+        => ReadEpsg(srid).Should().Be((axisOrder, true));
+
+    [UnitTheory]
+    [InlineData(3035, AxisOrder.NorthEast)]
+    [InlineData(2036, AxisOrder.NorthEast)]
+    [InlineData(5880, AxisOrder.EastNorth)]
+    [InlineData(27700, AxisOrder.EastNorth)]
+    public void TryParseCrsDefinition_ProjectedCrs_UsesTheAxisOrderOfTheEpsgDefinition(int srid, AxisOrder axisOrder)
+        => ReadEpsg(srid).Should().Be((axisOrder, false));
+
+    private static (AxisOrder AxisOrder, bool IsGeographic) ReadEpsg(int srid)
+    {
+        SpatialReferenceHelpers.TryParseCrsDefinition($"EPSG:{srid}", out var definition).Should().BeTrue();
+        return (definition.AxisOrder, definition.IsGeographic);
+    }
+
+    [UnitTheory]
     [InlineData("urn:ogc:def:crs:EPSG:\u0666.\u0669:4326")]
     [InlineData("http://www.opengis.net/def/crs/EPSG/\u0660/4326")]
     [InlineData("urn:ogc:def:crs:OGC:\u0661.\u0663:CRS84")]

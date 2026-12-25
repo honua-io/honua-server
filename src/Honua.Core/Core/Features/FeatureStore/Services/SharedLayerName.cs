@@ -27,6 +27,19 @@ public sealed class SharedLayerName
         return SharedBy(snapshot, routable.Concat(withdrawnPrimaries));
     }
 
+    // The number that a response states for a layer: the storage number while it leads back to this layer, and otherwise
+    // the number that led here.
+    public static int PublicNumber(MetadataV2GraphSnapshot? snapshot, MetadataV2Layer layer, int addressedNumber)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+        if (snapshot?.ResolveStorageLayerId(layer) is not { } storageLayerId)
+        {
+            return layer.LayerIndex ?? addressedNumber;
+        }
+
+        return ForStorageNumber(snapshot, storageLayerId).Means(layer) ? storageLayerId : addressedNumber;
+    }
+
     public static SharedLayerName ForDataset(MetadataV2GraphSnapshot snapshot, string resourceId)
     {
         ArgumentNullException.ThrowIfNull(snapshot);

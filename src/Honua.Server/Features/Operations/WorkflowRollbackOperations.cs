@@ -325,15 +325,15 @@ internal sealed class DeployRollbackOperationExecutor(
         string targetOperationId,
         CancellationToken cancellationToken)
     {
-        return await Services.GetRequiredService<DeployWorkflowService>().RequestRollbackAsync(
+        var rollback = new RollbackRequest(
             targetOperationId,
             context.PrincipalId,
-            Optional(request, WorkflowRollbackOperations.Reason),
-            approvedMetadataReleaseIsDataAffecting: RequiredBoolean(
-                request, WorkflowRollbackOperations.ApprovedDataAffecting),
-            approvedMetadataReleaseRequiresApproval: RequiredBoolean(
-                request, WorkflowRollbackOperations.ApprovedRequiresApproval),
-            cancellationToken).ConfigureAwait(false);
+            Optional(request, WorkflowRollbackOperations.Reason))
+        {
+            ApprovedMetadataReleaseIsDataAffecting = RequiredBoolean(request, WorkflowRollbackOperations.ApprovedDataAffecting),
+            ApprovedMetadataReleaseRequiresApproval = RequiredBoolean(request, WorkflowRollbackOperations.ApprovedRequiresApproval)
+        };
+        return await Services.GetRequiredService<DeployWorkflowService>().RequestRollbackAsync(rollback, cancellationToken).ConfigureAwait(false);
     }
 
     private static bool RequiredBoolean(OperationRequest request, string name)

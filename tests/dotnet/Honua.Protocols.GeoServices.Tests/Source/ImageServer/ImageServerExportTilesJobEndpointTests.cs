@@ -113,6 +113,10 @@ public sealed class ImageServerExportTilesJobEndpointTests
                 $"/rest/services/{TestLayerId}/ImageServer/jobs/{jobId}/results/out_service_url");
             var resultBody = await result.Content.ReadAsStringAsync();
             resultBody.Should().NotContain("out_service_url\":{\"value");
+
+            var server = $"/rest/services/{TestLayerId}/ImageServer";
+            await fixture.ShouldDeliverTheStoredPackageAsync(
+                server, await SubmitCompactJobAsync(fixture, $"{server}/exportTiles"));
         }
         finally
         {
@@ -143,6 +147,10 @@ public sealed class ImageServerExportTilesJobEndpointTests
             var result = await fixture.Client.GetAsync(
                 $"/rest/services/{serviceId}/ImageServer/jobs/{jobId}/results/out_service_url");
             (await result.Content.ReadAsStringAsync()).Should().NotContain("out_service_url\":{\"value");
+
+            var server = $"/rest/services/{serviceId}/ImageServer";
+            await fixture.ShouldDeliverTheStoredPackageAsync(
+                server, await SubmitCompactJobAsync(fixture, $"{server}/exportTiles"));
         }
         finally
         {

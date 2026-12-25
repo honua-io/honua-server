@@ -4,6 +4,7 @@
 using System.Text.Json;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Server.Features.Admin.Models;
 
 namespace Honua.Server.Features.Admin;
@@ -30,6 +31,8 @@ internal sealed class LayerPublishJobPayload
     public string? ConnectionEndpointFingerprint { get; init; }
 
     public VerifiedCommittedSinkPublication? CommittedSinkPublication { get; init; }
+
+    public AccessPolicy? AccessPolicy { get; init; }
 
     // An approved proposal's publication-scope pin, enforced by the worker exactly as by a direct publish.
     public string? ExpectedPublicationScope { get; init; }

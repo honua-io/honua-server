@@ -81,13 +81,19 @@ internal static class ImportRejectedRowsDownload
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static string[] CsvValues(ImportRejectedRow row, IReadOnlyList<string> names)
+    internal static string[] CsvValues(ImportRejectedRow row, IReadOnlyList<string> names)
     {
         var values = new string[names.Count + 4];
         using var properties = row.SourcePropertiesJson is null ? null : JsonDocument.Parse(row.SourcePropertiesJson);
+        var valuesByName = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var property in properties?.RootElement.EnumerateObject() ?? default)
+        {
+            valuesByName[property.Name] = property.Value;
+        }
+
         for (var index = 0; index < names.Count; index++)
         {
-            values[index] = properties?.RootElement.TryGetProperty(names[index], out var value) == true ? CsvText(value) : string.Empty;
+            values[index] = valuesByName.TryGetValue(names[index], out var value) ? CsvText(value) : string.Empty;
         }
 
         values[names.Count] = row.SourceGeometryWkt ?? string.Empty;

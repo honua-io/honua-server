@@ -381,7 +381,7 @@ internal sealed partial class ODataBatchOperationHandler(
         }
 
         var method = requestLineParts[0];
-        var url = NormalizeBatchUrl(requestLineParts[1]);
+        var url = requestLineParts[1];
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 1; i < lines.Length; i++)

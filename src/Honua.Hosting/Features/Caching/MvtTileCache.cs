@@ -105,6 +105,7 @@ internal static class MvtTileCache
             && value.TemporalFilter is null
             && value.SpatialFilter is null
             && value.ObjectIds is not { Length: > 0 }
+            && value.AfterFeatureId is null
             && value.EnforcedMaskedFields is not { Length: > 0 };
     }
 

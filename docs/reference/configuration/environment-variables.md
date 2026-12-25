@@ -391,14 +391,44 @@ The sign-in throttles are sized for an office behind one address: password sign-
 
 A refused request gets `429` with `Retry-After` and an error body that names the limit and the setting that controls it. MCP answers with HTTP 200 and a JSON-RPC error carrying the same text, `retryable` and `retryAfterSeconds`; gRPC answers with status 8 (`RESOURCE_EXHAUSTED`), the text in `grpc-message`, and the retry delay in response metadata. With PostgreSQL configured, policies persist across restarts and counters enforce one shared budget across replicas using database time for fixed windows, returning HTTP 503 with `Retry-After` when the shared policy or counter store is unavailable. Deployments without PostgreSQL use process-local policies and counters (a limit of N admits up to N requests per window on each replica). The removed keys `RateLimiting__Enabled`, `RateLimiting__GlobalRequestsPerMinute`, `RateLimiting__QueryRequestsPerMinute`, `RateLimiting__MetadataRequestsPerMinute`, `RateLimiting__UploadRequestsPerMinute` and `RateLimiting__StatusCode` are ignored: their values are not applied, and the server logs one startup configuration warning per key naming its replacement (`RateLimiting__General__*` or `RateLimiting__Throttles__*`; refusals always use `429`). Invalid values in the two new groups still stop startup.
 
+### Scene limits
+
+These limits are fixed. A scene over one of them is still served as 3D Tiles.
+
+- **Scene tilesets served as I3S:** at most 2,000,000 JSON names, values and brackets in the tilesets of one scene. The I3S layer description names the limit. If the server uses its own geometry provider, the tileset file can also hold at most 32 MiB, and the node page error names the limit.
+- **Scene height range:** the server reads it from tileset files of at most 128 MiB, in which one name or value can hold at most 1 MiB. Over a limit, the I3S layer document uses the heights stored with the scene, if any, and the server names the limit in its debug log.
+
 ### Fixed request limits
 
-These limits are fixed. Unless a limit says otherwise, a request over it returns a 400 error that names the limit.
+These request limits are fixed. Unless a limit says otherwise, a request over it returns a 400 error that names the limit.
 
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
-- **Scene tilesets served as I3S:** at most 2,000,000 JSON names, values and brackets in the tilesets of one scene. The I3S layer description names the limit. If the server uses its own geometry provider, the tileset file can also hold at most 32 MiB, and the node page error names the limit.
-- **Scene height range:** the server reads it from tileset files of at most 128 MiB, in which one name or value can hold at most 1 MiB. Over a limit, the I3S layer document uses the heights stored with the scene, if any, and the server names the limit in its debug log. The scene is still served as 3D Tiles.
+- **ImageServer `measure`:** a geodesic area is measured in at most 500,000 steps of up to 10 km, with at least one for each edge. The number of rings times the vertices of the first ring may be at most 100,000,000.
+
+### Import limits
+
+These limits apply to every file import. A refused file ends the import with an error that names the limit. A rejected row is listed in the import report, and the other rows are imported. A limit without a setting is fixed.
+
+| Applies to | Limit | Over the limit | Setting |
+| --- | --- | --- | --- |
+| CSV header, or attributes of one feature | 10,000 columns | File refused | |
+| Vertices in the geometry of one row | 100,000; a GeoJSON, CSV, WKT, KML, GML or GPX geometry is counted while it is read | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxVertices` |
+| Rings in the geometry of one row | 1,000 | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxRings` |
+| Text of one KML or GML coordinate list | 16,777,216 characters | Row rejected | |
+| Attributes of one KML, GML or GPX feature | 64 MiB, at two bytes per character | File refused | `Import__Limits__MaxSingleFeatureBytes` |
+| Invalid geometry of one row that needs repair | 10,000 places where its boundary crosses itself, and 20,000,000 segment comparisons to find them | Row rejected | |
+| Assigning the holes of one polygon to its outer rings | 10,000,000 comparisons | Row rejected | |
+| Key field of an import | 10,000,000 different values | File refused | |
+| Archive (zipped shapefile, geodatabase or KMZ) | 10,000 entries | File refused | `Import__Limits__MaxArchiveEntries` |
+| Folders in a geodatabase archive | 1,000 folders, 16 levels deep | File refused | |
+| `.prj` and `.cpg` file of a shapefile | 64 KiB each | File refused | |
+| Table definitions of a GeoPackage | 16 MiB | File refused | |
+| One row group of a GeoParquet file | 100 MiB in memory | File refused | `Import__Limits__MaxMemoryBytes` |
+| Decoded text, binary, list and struct values of a GeoParquet file | 1 GiB, or 200 times the file size when that is more | File refused | `Import__Limits__MaxArchiveExtractedBytes`, `Import__Limits__MaxArchiveCompressionRatio` |
+| Tile package | 100,000 archive entries and 10,000,000 tiles in the imported zoom levels | File refused | |
+
+A GeoParquet file can be uncompressed or use Snappy, GZIP, Brotli, Zstandard or LZ4_RAW compression. LZO compression is refused, and so is the older LZ4 compression when a column is delta-encoded; the error names the compression.
 
 ## Admission and pooling
 

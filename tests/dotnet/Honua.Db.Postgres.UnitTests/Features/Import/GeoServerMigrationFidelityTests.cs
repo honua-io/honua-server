@@ -85,6 +85,37 @@ public sealed class GeoServerMigrationFidelityTests
         result.ApplyPlan!.Steps.Should().ContainSingle(s => s.SourceId == "layer:demo:roads" && s.Disposition == "manual-review");
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("[]")]
+    [InlineData("""{"demo.roads.r":["ROLE_VIEWER"]}""")]
+    public async Task ImportConfigurationAsync_WithoutReadableSecurityRules_HoldsLayersAndReportsAPartialInventory(string? rules)
+    {
+        var responses = BuildBaseResponses();
+        responses.Remove("/geoserver/rest/security/acl/layers.json");
+        if (rules is not null)
+        {
+            responses["/geoserver/rest/security/acl/layers.json"] = rules;
+        }
+
+        var publisher = new RecordingPublisher();
+        using var handler = new DictionaryHttpHandler(responses);
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(httpClient, new ServiceStubs { Publisher = publisher.Object });
+
+        var result = await service.ImportConfigurationAsync(BuildApplyRequest());
+        var inventory = await service.ScanSourceAsync(new GeoServerDiscoveryRequest
+        {
+            GeoServerRestUrl = BuildApplyRequest().GeoServerRestUrl
+        });
+
+        publisher.Requests.Should().BeEmpty();
+        result.ApplyPlan!.Steps.Should().ContainSingle(step => step.SourceId == "layer:demo:roads" && step.Disposition == "manual-review");
+        result.ApplyPlan.ManualReviewItems.Should().Contain(item => item.Code == GeoServerSecurityRuleTranslator.RulesUnavailableCode);
+        inventory.ScanCompleteness.Status.Should().Be("partial");
+        inventory.ScanCompleteness.MissingArtifacts.Should().Contain("security-rules");
+    }
+
     [Fact]
     public async Task ImportConfigurationAsync_WithRestrictiveWildcardRule_HoldsForManualReviewInsteadOfPublishingOpen()
     {
@@ -221,6 +252,22 @@ public sealed class GeoServerMigrationFidelityTests
             c.Body.Contains("\"source_snapshot\"", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task ImportConfigurationAsync_WhenTheImportStopsAfterItsRunStarted_RecordsTheRunAsFailed()
+    {
+        var runCatalog = new RecordingRunCatalog { RejectSuccess = true };
+        using var handler = new DictionaryHttpHandler(BuildBaseResponses());
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(httpClient, new ServiceStubs { RunCatalog = runCatalog.Object });
+
+        var result = await service.ImportConfigurationAsync(BuildApplyRequest() with { JobId = "job7016" });
+
+        result.Success.Should().BeFalse();
+        runCatalog.CompletedRuns.Should().ContainSingle()
+            .Which.Should().Match<(string RunId, MigrationRunStatus Status, string? Fingerprint, string? Body)>(run =>
+                run.RunId == "geoserver-run-job7016" && run.Status == MigrationRunStatus.Failed);
+    }
+
     private static GeoServerImportRequest BuildApplyRequest()
         => new()
         {
@@ -277,6 +324,7 @@ public sealed class GeoServerMigrationFidelityTests
         {
             ["/geoserver/rest/about/version.xml"] = "<about><resource name=\"GeoServer\"><Version>2.28.0</Version></resource></about>",
             ["/geoserver/rest/settings.json"] = """{"global":{"title":"Demo GeoServer"}}""",
+            ["/geoserver/rest/security/acl/layers.json"] = "{}",
             ["/geoserver/rest/workspaces.json"] = """{"workspaces":{"workspace":[{"name":"demo"}]}}""",
             ["/geoserver/rest/workspaces/demo.json"] = """{"workspace":{"name":"demo","default":true}}""",
             ["/geoserver/rest/workspaces/demo/datastores.json"] = """{"dataStores":{"dataStore":[{"name":"pg"}]}}""",
@@ -387,6 +435,7 @@ public sealed class GeoServerMigrationFidelityTests
     {
         public List<MigrationRunRecord> StartedRuns { get; } = [];
         public List<(string RunId, MigrationRunStatus Status, string? Fingerprint, string? Body)> CompletedRuns { get; } = [];
+        public bool RejectSuccess { get; init; }
         public IMigrationRunCatalog Object { get; }
 
         public RecordingRunCatalog()
@@ -403,6 +452,11 @@ public sealed class GeoServerMigrationFidelityTests
                     It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string runId, MigrationRunStatus status, DateTimeOffset completedAt, string? packRef, string? fp, string? body, string? note, CancellationToken _) =>
                 {
+                    if (RejectSuccess && status == MigrationRunStatus.Succeeded)
+                    {
+                        throw new InvalidOperationException("The run catalog is unavailable.");
+                    }
+
                     CompletedRuns.Add((runId, status, fp, body));
                     return new MigrationRunRecord { RunId = runId, SourceKind = "geoserver-rest", Status = status, StartedAt = completedAt, CompletedAt = completedAt, EvidencePackRef = packRef, EvidencePackFingerprint = fp, StatusNote = note };
                 });

@@ -169,6 +169,14 @@ public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
         .Replace("{layer}", view == LayerView.Filtered ? "41" : "0", StringComparison.Ordinal)
         .Replace("{suffix}", view == LayerView.Filtered ? FilteredSuffix : string.Empty, StringComparison.Ordinal);
 
+    public Task DescribeShownRowAsync(string description)
+        => App.Postgres.ExecuteAsync(
+            $$"""
+                UPDATE features SET attributes = attributes || jsonb_build_object('description', '{{description}}')
+                WHERE layer_id = 0 AND attributes->>'name' = '{{ShownRow}}';
+                """,
+            App.CurrentSchema);
+
     private Task InsertRowAsync(string name, double latitude, string timestamp)
         => App.Postgres.ExecuteAsync(
             FormattableString.Invariant($$"""

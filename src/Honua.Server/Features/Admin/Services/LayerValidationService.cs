@@ -98,14 +98,14 @@ internal sealed class LayerValidationService(
         {
             checks.Add(Error(
                 "storage-table",
-                "Mapped storage table was not found or is excluded from discovery.",
+                "Mapped storage table was not found, is excluded from discovery, or cannot be read by the server's database role.",
                 storageMapping.QualifiedName,
                 null));
 
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
         }
 
-        // A relation that was just found has columns, so an empty list means that reading them failed.
+        // Discovery finds only relations with a readable column, so an empty list means that reading them failed.
         if (table.Columns.Count == 0)
         {
             checks.Add(Error(TableDiscoveryCheckCode, "Columns of the mapped storage table could not be read.", storageMapping.QualifiedName));

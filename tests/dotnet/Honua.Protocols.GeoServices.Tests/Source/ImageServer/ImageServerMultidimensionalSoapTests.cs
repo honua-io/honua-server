@@ -15,6 +15,7 @@ using Honua.Core.Features.Raster.Multidimensional.Domain;
 using Honua.Core.Features.Security.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Hosting;
@@ -34,6 +35,12 @@ public sealed class ImageServerMultidimensionalSoapTests
     [InterfaceOperation(TestProtocols.ImageServer, "GetMultidimensionalInfo")]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
     [Endpoint("GET /rest/services/{id}/ImageServer/multidimensionalInfo")]
+    [Endpoint("POST /rest/services/{id}/ImageServer/multidimensionalInfo")]
+    [Endpoint("GET /rest/services/{id}/ImageServer/slices")]
+    [Endpoint("POST /rest/services/{id}/ImageServer/slices")]
+    [Endpoint("POST /rest/services/{serviceId}/ImageServer/multidimensionalInfo")]
+    [Endpoint("GET /rest/services/{serviceId}/ImageServer/slices")]
+    [Endpoint("POST /rest/services/{serviceId}/ImageServer/slices")]
     public async Task PersistedCoverage_SoapPropertySetsPreserveSqlAndRestSemantics()
     {
         var fixture = new WebAppFixture().ConfigureWebHost(builder =>
@@ -95,6 +102,7 @@ public sealed class ImageServerMultidimensionalSoapTests
                     var restTime = variables[0].GetProperty("dimensions")[0].GetProperty("values");
                     restTime[0].GetDouble().Should().Be(1_704_067_200_000);
                     restTime[1].GetDouble().Should().Be(1_704_153_600_000);
+                    await AssertRestRoutesDescribeTheFixtureCoverageAsync(fixture.Client);
 
                     var sets = AssertShape(await PostAsync(fixture));
                     Property(Property(sets[0], "temperature"), "Unit").Value.Should().Be("degC");
@@ -176,6 +184,44 @@ public sealed class ImageServerMultidimensionalSoapTests
             });
         }
         finally { await fixture.DisposeAsync(); }
+    }
+
+    private static async Task AssertRestRoutesDescribeTheFixtureCoverageAsync(HttpClient client)
+    {
+        var times = FixtureTimeDays.Select(static days => (DateTime.FromOADate(days) - DateTime.UnixEpoch).TotalMilliseconds).ToArray();
+        var expectedSlices = times.SelectMany(static _ => FixtureDepths, static (time, depth) => (time, depth));
+        foreach (var layer in new[] { $"{WebAppFixture.TestLayerId}", WebAppFixture.TestServiceId })
+        {
+            foreach (var answer in await GetAndPostAsync(client, $"/rest/services/{layer}/ImageServer/multidimensionalInfo"))
+            {
+                var variables = answer.GetProperty("multidimensionalInfo").GetProperty("variables").EnumerateArray().ToArray();
+                variables.Select(static variable => variable.GetProperty("name").GetString()).Should().Equal("temperature", "salinity");
+                variables[0].GetProperty("dimensions")[0].GetProperty("values").EnumerateArray()
+                    .Select(static value => value.GetDouble()).Should().Equal(times);
+            }
+
+            foreach (var answer in await GetAndPostAsync(client, $"/rest/services/{layer}/ImageServer/slices"))
+            {
+                var definitions = answer.GetProperty("slices").EnumerateArray()
+                    .Select(static slice => slice.GetProperty("multidimensionalDefinition").EnumerateArray().ToArray()).ToArray();
+                definitions.SelectMany(static definition => definition)
+                    .Should().OnlyContain(static dimension => dimension.GetProperty("variableName").GetString() == "temperature");
+                definitions.Select(static definition => (SliceValue(definition, "StdTime"), SliceValue(definition, "StdZ")))
+                    .Should().BeEquivalentTo(expectedSlices);
+            }
+        }
+    }
+
+    private static double SliceValue(JsonElement[] definition, string dimensionName)
+        => definition.Single(dimension => dimension.GetProperty("dimensionName").GetString() == dimensionName)
+            .GetProperty("values").EnumerateArray().Single().GetDouble();
+
+    private static async Task<JsonElement[]> GetAndPostAsync(HttpClient client, string path)
+    {
+        using var read = await client.GetAsync($"{path}?f=json");
+        using var form = new FormUrlEncodedContent([KeyValuePair.Create("f", "json")]);
+        using var posted = await client.PostAsync(path, form);
+        return [await read.ReadGeoServicesSuccessAsync(), await posted.ReadGeoServicesSuccessAsync()];
     }
 
     // Verbatim desktop GSR client request from the licensed capture.

@@ -437,22 +437,11 @@ internal static partial class RasterMapRenderingPipeline
 
         // Reproject the request extent into the storage CRS the feature reader expects,
         // mirroring WMS GetMap's per-layer handling.
-        var queryExtent = requestExtent;
-        if (requestSrid != serviceSrid)
+        var (queryExtent, extentError) = await TryTransformQueryExtentAsync(
+            context, new(requestExtent, requestSrid, serviceSrid), cancellationToken).ConfigureAwait(false);
+        if (extentError is not null)
         {
-            var extentTransformResult = await TryTransformExtentAsync(
-                context,
-                requestExtent,
-                requestSrid,
-                serviceSrid,
-                cancellationToken).ConfigureAwait(false);
-            if (!extentTransformResult.IsSuccess)
-            {
-                return VectorCollectionRenderResult.Failure(
-                    StandardErrorHelpers.CreateBadRequest(context, extentTransformResult.Error ?? InvalidSpatialReferenceMessage));
-            }
-
-            queryExtent = extentTransformResult.Extent;
+            return VectorCollectionRenderResult.Failure(StandardErrorHelpers.CreateBadRequest(context, extentError));
         }
 
         using var surface = CreateRenderSurface(imageWidth, imageHeight);
@@ -467,7 +456,7 @@ internal static partial class RasterMapRenderingPipeline
         canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor ?? SKColors.White);
 
         var totalFeatureCount = 0;
-        if (geometryType != MetadataV2GeometryType.None)
+        if (geometryType != MetadataV2GeometryType.None && queryExtent is { } searchExtent)
         {
             var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, cancellationToken)
                 .ConfigureAwait(false);
@@ -480,7 +469,7 @@ internal static partial class RasterMapRenderingPipeline
                 imageHeight,
                 cancellationToken).ConfigureAwait(false);
             var stylePlan = BuildRasterStylePlanFromJson(mapLibreStyleJson);
-            var spatialFilter = CreateBboxSpatialFilter(queryExtent, serviceSrid);
+            var spatialFilter = CreateBboxSpatialFilter(searchExtent, serviceSrid);
             var featureQuery = CreateRasterFeatureQuery(
                 stylePlan,
                 spatialFilter,
@@ -889,6 +878,33 @@ internal static partial class RasterMapRenderingPipeline
                 : ExtentTransformResult.Failure(InvalidSpatialReferenceMessage);
         }
     }
+
+    // The box to search in a layer's storage CRS for a request box. Neither an extent nor an error means that no
+    // stored feature can lie in the request box.
+    internal static async Task<QueryExtentResult> TryTransformQueryExtentAsync(
+        HttpContext context, RequestExtent request, CancellationToken cancellationToken)
+    {
+        var (extent, requestSrid, storageSrid) = request;
+        if (!CoordinateTransformer.CanTransformInMemory(requestSrid, storageSrid) &&
+            context.RequestServices.GetService<ICoordinateTransformService>() is { } transforms)
+        {
+            var transformed = await transforms.TransformQueryExtentAsync(
+                new((extent.MinX, extent.MinY, extent.MaxX, extent.MaxY), requestSrid, storageSrid), cancellationToken).ConfigureAwait(false);
+            if (transformed.IsKnown)
+            {
+                return new(
+                    transformed.Box is { } box ? new SkiaMapRenderer.RenderExtent(box.MinX, box.MinY, box.MaxX, box.MaxY) : null,
+                    Error: null);
+            }
+        }
+
+        var whole = await TryTransformExtentAsync(context, extent, requestSrid, storageSrid, cancellationToken).ConfigureAwait(false);
+        return whole.IsSuccess ? new(whole.Extent, Error: null) : new(Extent: null, whole.Error ?? InvalidSpatialReferenceMessage);
+    }
+
+    internal readonly record struct RequestExtent(SkiaMapRenderer.RenderExtent Extent, int RequestSrid, int StorageSrid);
+
+    internal readonly record struct QueryExtentResult(SkiaMapRenderer.RenderExtent? Extent, string? Error);
 
     private static async Task<SkiaMapRenderer.RenderExtent?> TryTransformExtentWithPostGisAsync(
         IAdoNetDatabaseConnectionProvider connectionProvider,

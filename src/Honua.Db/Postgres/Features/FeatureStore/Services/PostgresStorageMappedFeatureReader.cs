@@ -1029,6 +1029,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             conditions.Add($"{_primaryKeyColumn} = ANY({sql.AddParameter(query.ObjectIds.Value.ToArray())})");
         }
 
+        if (query.AfterFeatureId is { } afterFeatureId)
+        {
+            conditions.Add($"{_primaryKeyColumn} > {sql.AddParameter(afterFeatureId)}");
+        }
+
         if (query.SpatialFilter.HasValue && _geometryColumn != null)
         {
             conditions.Add(BuildSpatialFilter(query, sql));

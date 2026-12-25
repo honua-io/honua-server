@@ -38,8 +38,7 @@ internal sealed partial class PbfQueryFormatter
             {
                 var feature = new Feature { Id = 0, Geometry = null, Attributes = row.Attributes.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase) };
                 var featureMsg = new ProtobufWriter(64);
-                WriteFeature(ref featureMsg, feature, fieldSpecs, returnGeometry: false, returnZ: false, returnM: false,
-                    new GeometryLimits(), DefaultQuantizationScale, quantizationTransform: null);
+                WriteAttributes(ref featureMsg, feature, fieldSpecs);
                 writer.WriteMessage(15, ref featureMsg);
                 featureMsg.Dispose();
             }

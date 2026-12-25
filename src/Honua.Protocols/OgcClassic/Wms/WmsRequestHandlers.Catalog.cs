@@ -243,8 +243,7 @@ internal static partial class WmsRequestHandlers
         var contact = CatalogCapabilitiesXml.WmsContact(metadata);
         if (contact is not null)
             sb.Append("    ").AppendLine(contact.ToString());
-        sb.Append("    <Fees>").Append(EscapeXml(metadata.Fees ?? string.Empty)).AppendLine("</Fees>");
-        sb.Append("    <AccessConstraints>").Append(EscapeXml(metadata.AccessConstraints ?? string.Empty)).AppendLine("</AccessConstraints>");
+        AppendWmsUsageTerms(sb, metadata.Fees, metadata.AccessConstraints);
         sb.AppendLine("  </Service>");
     }
 
@@ -321,10 +320,9 @@ internal static partial class WmsRequestHandlers
         var descriptive = DescriptiveMetadataResolver.ForDataset(
             layer.Snapshot.Graph, new(layer.Resource, service, layer.Publication));
         var title = string.IsNullOrWhiteSpace(descriptive.Title) ? name : descriptive.Title;
-        var queryable = OgcClassicRasterSupport.IsRasterResource(layer.Resource) ? "0" : "1";
 
-        sb.Append("      <Layer queryable=\"").Append(queryable).AppendLine("\">");
-        sb.Append("        <Name>").Append(EscapeXml(name)).AppendLine("</Name>");
+        // A named layer promises GetMap, which only the service's own WMS endpoint offers. The keywords carry the name.
+        sb.AppendLine("      <Layer>");
         sb.Append("        <Title>").Append(EscapeXml(title)).AppendLine("</Title>");
         if (!string.IsNullOrWhiteSpace(descriptive.Description))
             sb.Append("        <Abstract>").Append(EscapeXml(descriptive.Description)).AppendLine("</Abstract>");
@@ -334,7 +332,6 @@ internal static partial class WmsRequestHandlers
             sb.Append("        <").Append(crsElement).Append('>').Append(EscapeXml(crs)).Append("</").Append(crsElement).AppendLine(">");
         await AppendWmsGeographicBoundsAsync(
             sb, new(entry.Prepared.Extent ?? entry.RootExtent, "        ") { IsWms111 = isWms111, DeclaredCrs = crsNames }, context).ConfigureAwait(false);
-        sb.AppendLine("        <Style><Name>default</Name><Title>Default style</Title></Style>");
         sb.AppendLine("      </Layer>");
     }
 

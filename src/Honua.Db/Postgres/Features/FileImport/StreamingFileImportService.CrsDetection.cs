@@ -33,7 +33,7 @@ internal sealed partial class StreamingFileImportService
         SupportedFileFormat Format, int SourceSrid, CsvImportOptions? CsvOptions);
 
     // Returns the refusal naming the first row whose own SRID disagrees with the file's, or null when every row agrees.
-    private static async Task<string?> FindMixedSourceCrsAsync(
+    private async Task<string?> FindMixedSourceCrsAsync(
         Stream stream, SourceCrsUniformityCheck check, CancellationToken cancellationToken)
     {
         try
@@ -41,8 +41,8 @@ internal sealed partial class StreamingFileImportService
             var skippedWkt = new WktGeometryDiagnostics();
             var features = check.Format == SupportedFileFormat.Csv
                 ? CsvFormatReader.ReadStreamingAsync(stream, delimiterOverride: null, diagnostics: null,
-                    options: check.CsvOptions is null ? null : check.CsvOptions with { AddressGeocoder = null }, cancellationToken)
-                : WktFormatReader.ReadStreamingAsync(stream, skippedWkt, cancellationToken);
+                    options: LimitedCsvOptions(check.CsvOptions) with { AddressGeocoder = null }, cancellationToken)
+                : WktFormatReader.ReadStreamingAsync(stream, WktOptionsFor(skippedWkt), cancellationToken);
             var read = 0;
             await foreach (var feature in features.WithCancellation(cancellationToken))
             {

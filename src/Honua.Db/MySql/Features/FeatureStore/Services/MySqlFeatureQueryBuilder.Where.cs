@@ -77,6 +77,12 @@ internal sealed partial class MySqlFeatureQueryBuilder
             sb.Append(CultureInfo.InvariantCulture,
                 $" AND {mapping.QuotedPrimaryKeyColumn} IN ({string.Join(", ", placeholders)})");
         }
+
+        if (query.AfterFeatureId is { } afterFeatureId)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" AND {mapping.QuotedPrimaryKeyColumn} > @p{paramIndex++}");
+            parameters.Add(afterFeatureId);
+        }
     }
 
     private static void EnsureMySqlDialect(SqlFragment fragment, string parameterName)

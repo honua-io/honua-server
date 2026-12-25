@@ -346,7 +346,7 @@ public sealed class GeoServerImportServiceScanTests
                       </NamedLayer>
                     </StyledLayerDescriptor>
                     """),
-                _ => throw new InvalidOperationException($"Unexpected GeoServer request path: {path}")
+                _ => AnswerWithoutAccessRules(path)
             };
 
             // Ownership of the HttpResponseMessage transfers to the HttpClient pipeline that invokes
@@ -357,6 +357,11 @@ public sealed class GeoServerImportServiceScanTests
             });
         }
     }
+
+    private static (string ContentType, string Payload) AnswerWithoutAccessRules(string path)
+        => path == "/geoserver/rest/security/acl/layers.json"
+            ? ("application/json", "{}")
+            : throw new InvalidOperationException($"Unexpected GeoServer request path: {path}");
 
     private sealed class LayerGroupGeoServerHandler : HttpMessageHandler
     {
@@ -409,7 +414,7 @@ public sealed class GeoServerImportServiceScanTests
                 "/geoserver/rest/styles.json" => ("application/json", """{"styles":{"style":""}}"""),
                 "/geoserver/rest/workspaces/demo/styles.json" => ("application/json", """{"styles":{"style":[{"name":"group-style"}]}}"""),
                 "/geoserver/rest/workspaces/demo/styles/group-style.json" => ("application/json", """{"style":{"name":"group-style","format":"sld"}}"""),
-                _ => throw new InvalidOperationException($"Unexpected GeoServer request path: {path}")
+                _ => AnswerWithoutAccessRules(path)
             };
 
             // Ownership of the HttpResponseMessage transfers to the HttpClient pipeline that invokes
@@ -466,7 +471,7 @@ public sealed class GeoServerImportServiceScanTests
                 "/geoserver/rest/workspaces/demo/layergroups.json" => ("application/json", """{"layerGroups":{"layerGroup":""}}"""),
                 "/geoserver/rest/styles.json" => ("application/json", """{"styles":{"style":""}}"""),
                 "/geoserver/rest/workspaces/demo/styles.json" => ("application/json", """{"styles":{"style":""}}"""),
-                _ => throw new InvalidOperationException($"Unexpected GeoServer request path: {path}")
+                _ => AnswerWithoutAccessRules(path)
             };
 
             // Ownership of the HttpResponseMessage transfers to the HttpClient pipeline that invokes

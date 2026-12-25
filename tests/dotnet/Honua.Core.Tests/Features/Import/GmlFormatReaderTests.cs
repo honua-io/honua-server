@@ -427,6 +427,26 @@ public sealed class GmlFormatReaderTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("urn:ogc:def:crs:EPSG::3851", 2901000, 7100000)]
+    [InlineData("EPSG:3851", 7100000, 2901000)]
+    public async Task ReadStreamingAsync_NorthingFirstProjectedCrs_SwapsOnlyInAuthorityForm(string srsName, double x, double y)
+    {
+        var gml = $"""
+            <wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs" xmlns:gml="http://www.opengis.net/gml"
+              xmlns:sf="http://example.com/sf" srsName="{srsName}">
+              <gml:featureMember>
+                <sf:Site><sf:geometry><gml:Point><gml:pos>7100000 2901000</gml:pos></gml:Point></sf:geometry></sf:Site>
+              </gml:featureMember>
+            </wfs:FeatureCollection>
+            """;
+
+        var point = (Point)(await CollectAsync(gml)).Should().ContainSingle().Subject.Geometry!;
+
+        (point.X, point.Y).Should().Be((x, y));
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public async Task ReadStreamingAsync_Crs84Urn_DoesNotSwap()
     {

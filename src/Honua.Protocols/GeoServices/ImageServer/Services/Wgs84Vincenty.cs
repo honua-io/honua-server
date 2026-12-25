@@ -15,23 +15,21 @@ internal static class Wgs84Vincenty
     private const double Convergence = 1e-12;
 
     public static double DistanceMeters(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg)
-    {
-        if (TryInverse(lon1Deg, lat1Deg, lon2Deg, lat2Deg, out var distance, out _))
-        {
-            return distance;
-        }
-
-        return HaversineMeters(lon1Deg, lat1Deg, lon2Deg, lat2Deg);
-    }
+        => Inverse((lon1Deg, lat1Deg), (lon2Deg, lat2Deg)).DistanceMeters;
 
     public static double InitialBearingDegrees(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg)
+        => Inverse((lon1Deg, lat1Deg), (lon2Deg, lat2Deg)).BearingDegrees;
+
+    public static (double DistanceMeters, double BearingDegrees) Inverse(
+        (double Lon, double Lat) from,
+        (double Lon, double Lat) to)
     {
-        if (TryInverse(lon1Deg, lat1Deg, lon2Deg, lat2Deg, out _, out var bearing))
+        if (TryInverse(from.Lon, from.Lat, to.Lon, to.Lat, out var distance, out var bearing))
         {
-            return bearing < 0d ? bearing + 360d : bearing;
+            return (distance, bearing < 0d ? bearing + 360d : bearing);
         }
 
-        return HaversineBearingDegrees(lon1Deg, lat1Deg, lon2Deg, lat2Deg);
+        return (HaversineMeters(from.Lon, from.Lat, to.Lon, to.Lat), HaversineBearingDegrees(from.Lon, from.Lat, to.Lon, to.Lat));
     }
 
     public static (double Lon, double Lat) Direct(

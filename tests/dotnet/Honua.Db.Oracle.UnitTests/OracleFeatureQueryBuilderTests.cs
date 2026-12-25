@@ -66,6 +66,16 @@ public class OracleFeatureQueryBuilderTests
     }
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
+    public void BuildSelectQuery_AfterFeatureId_ContinuesInKeyOrder()
+    {
+        var result = OracleFeatureQueryBuilder.BuildSelectQuery(BuildMapping(), new FeatureQuery { AfterFeatureId = 41, Limit = 10 }, _attributeColumns);
+
+        Assert.Matches(@"WHERE .* > .* ORDER BY ", result.Sql.ReplaceLineEndings(" "));
+        Assert.Contains(41L, result.WhereParameters);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
     public void BuildSelectQuery_DefaultQuery_ProjectsKeyAndGeometryAndAttributes()
     {
         var mapping = BuildMapping();

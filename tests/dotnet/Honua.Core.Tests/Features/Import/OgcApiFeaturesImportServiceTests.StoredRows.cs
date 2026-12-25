@@ -41,6 +41,25 @@ public sealed partial class OgcApiFeaturesImportServiceTests
     }
 
     [UnitTest]
+    public async Task ImportCollectionAsync_LaterPageStopsEarly_ReportsTheRowsAlreadyStored()
+    {
+        using var httpClient = new HttpClient(TwoPages(
+            () => new CallerOwnedHttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedStream()) }));
+
+        var result = await CreateService(httpClient, new RecordingSink()).ImportCollectionAsync(NewRequest());
+
+        result.ErrorCode.Should().Be(OgcApiFeaturesImportErrorCodes.SourceUnreachable);
+        result.FeaturesImported.Should().Be(2);
+        result.PagesFetched.Should().Be(1);
+    }
+
+    private sealed class InterruptedStream : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => throw new IOException("The response ended prematurely.");
+    }
+
+    [UnitTest]
     public async Task ImportCollectionAsync_LaterPageRepeatsAnIdentifier_FailsTheCountCheckAndCountsStoredRows()
     {
         using var httpClient = new HttpClient(TwoPages(() => FeaturePage(["road.2", "road.3"])));

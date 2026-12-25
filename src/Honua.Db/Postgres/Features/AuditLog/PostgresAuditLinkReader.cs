@@ -68,10 +68,10 @@ internal static class PostgresAuditLinkReader
         }
 
         var input = ToHashInput(in link);
-        return (keys.HasCurrent
-                && string.Equals(AuditEntryHasher.ComputeEntryMac(keys.Current.Span, input), entryHash, StringComparison.Ordinal))
-            || (keys.HasPrevious
-                && string.Equals(AuditEntryHasher.ComputeEntryMac(keys.Previous.Span, input), entryHash, StringComparison.Ordinal));
+        return (keys.HasCurrent && IsSignedWith(keys.Current)) || keys.Retired.Any(IsSignedWith);
+
+        bool IsSignedWith(ReadOnlyMemory<byte> key)
+            => string.Equals(AuditEntryHasher.ComputeEntryMac(key.Span, input), entryHash, StringComparison.Ordinal);
     }
 
     public static string? Normalize(string? hash)
