@@ -93,7 +93,7 @@ internal static class StacBoundItemQueryExecutor
         var features = matched.Select(static candidate => candidate.Feature).ToImmutableArray();
         if (baseQuery.OrderBy is { IsDefaultOrEmpty: false } orderBy)
         {
-            return FeatureOrdering.Apply(features, orderBy, resource);
+            return FeatureOrdering.Apply(features, new FeatureSort(orderBy, resource), cancellationToken);
         }
 
         return matched

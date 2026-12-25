@@ -4,31 +4,33 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 
 namespace Honua.Core.Features.Federation.Services;
+
+public readonly record struct FeatureSort(ImmutableArray<OrderByClause> OrderBy, MetadataV2Object? Resource);
 
 public static class FeatureOrdering
 {
     public static ImmutableArray<Feature> Apply(
         ImmutableArray<Feature> features,
         ImmutableArray<OrderByClause> orderBy)
-        => Apply(features, orderBy, resource: null);
+        => Apply(features, new FeatureSort(orderBy, Resource: null), CancellationToken.None);
 
     public static ImmutableArray<Feature> Apply(
         ImmutableArray<Feature> features,
-        ImmutableArray<OrderByClause> orderBy,
-        MetadataV2Object? resource)
+        FeatureSort sort,
+        CancellationToken cancellationToken)
     {
         if (features.Length <= 1)
         {
             return features;
         }
 
-        return features
-            .OrderBy(
-                static feature => feature,
-                Comparer<Feature>.Create((left, right) => Compare(left, resource, right, resource, orderBy)))
-            .ToImmutableArray();
+        return [.. RequestedSort.OrderUntilCancelled(
+            features,
+            (left, right) => Compare(left, sort.Resource, right, sort.Resource, sort.OrderBy),
+            cancellationToken)];
     }
 
     public static int Compare(

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Query;
 using Honua.Core.Features.SensorThings.Abstractions;
 using Honua.Core.Queries.Filters;
 
@@ -72,6 +73,11 @@ internal sealed class StaFilterTranslator
         if (string.IsNullOrWhiteSpace(orderBy))
         {
             return StaFilterTranslation.Success(schema.DefaultOrderBySql, Array.Empty<object?>());
+        }
+
+        if (RequestedSort.ExceedsMaxTerms(orderBy))
+        {
+            return StaFilterTranslation.Failure(RequestedSort.TooManyTermsMessage("$orderby"));
         }
 
         var terms = new List<string>();

@@ -40,7 +40,7 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
     public async Task GetFeature_SameStoredFeature_SharesOneETagThatEveryProtocolsWriteChanges()
     {
         var (featureId, createdETag) = await CreateTaggedFeatureAsync("created");
-        var odataPath = $"/odata/Layers({await FindODataLayerIdAsync()})/Features({featureId})";
+        var odataPath = $"/odata/Layers({await EditableLayerRoundTrip.FindODataLayerIdAsync(_client)})/Features({featureId})";
         var wfsResourceId = await FindWfsResourceIdAsync(featureId);
         var seen = new List<string> { await ReadSharedETagAsync() };
         createdETag.Should().Be(seen[0], "the tag a client gets for the feature it created is the one it can edit with");
@@ -187,12 +187,6 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.Created, body);
         return (JsonNode.Parse(body)!["id"]!.ToString(), WithoutConfigurationGeneration(response.Headers.ETag?.ToString()));
-    }
-
-    private async Task<string> FindODataLayerIdAsync()
-    {
-        var layers = JsonNode.Parse(await SendOkAsync(HttpMethod.Get, "/odata/Layers"))!["value"]!.AsArray();
-        return layers.Single(static layer => layer!["Name"]?.ToString() == EditableLayerRoundTrip.LayerName)!["Id"]!.ToString();
     }
 
     private async Task<string> FindWfsResourceIdAsync(string featureId)
