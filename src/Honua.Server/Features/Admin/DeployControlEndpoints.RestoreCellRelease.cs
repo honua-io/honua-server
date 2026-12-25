@@ -44,12 +44,9 @@ internal static partial class DeployControlEndpoints
                 ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
                 exception.Message);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: DeployControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, DeployControlUnavailableMessage);
         }
     }
 
