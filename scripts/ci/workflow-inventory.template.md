@@ -765,13 +765,13 @@ execution matrix and enforced test filters remain unchanged.
 
 ### Pre-PR and trailing affected execution
 
-`pre-pr-check.sh --affected-tests` runs the PR Gate's format, architecture and
-server governance checks from the workflow's own step definitions
-(`pr-gate-checks.py`), plus the affected unit tests. The analyzers and the whole
-Fast suites stay in the PR Gate; so do the affected unit tests of a change to CI
-files only. A check whose shell is not installed is named as not run. It restores and builds once
-without analyzers, regenerates the projections before the tests, and puts the
-committed files back afterwards. `validate-pr-gate-checks.py` fails when the
+`pre-pr-check.sh --affected-tests` runs the PR Gate's format, architecture source
+and server governance checks from the workflow's own step definitions
+(`pr-gate-checks.py`), plus the affected unit tests. The analyzers, the whole Fast
+suites and `Honua.Architecture.Tests` with the projections it needs stay in the PR
+Gate; so do the affected unit tests of a change to CI files only. A check whose
+shell is not installed is named as not run. It restores and builds once without
+analyzers and changes no file in the working tree. `validate-pr-gate-checks.py` fails when the
 script and the workflow list different checks, or when a step that stays in the PR
 Gate gets new commands. A markdown file under
 `scripts/ci/` does not by itself select every isolated unit; executable files there,

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Run the PR Gate's format, architecture and governance checks on the local change.
+"""Run the PR Gate's format, architecture source and governance checks on the local change.
 
 The commands come from the workflow and its composite actions. This file only
 says which steps run, in which order, and which steps stay in the PR Gate.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 import hashlib
 import importlib.util
 import json
@@ -29,10 +28,9 @@ WORKFLOW_SOURCE = 'pr-gate'
 MATRIX_SOURCE = 'matrix'
 LOCAL_ACTION = './.github/actions/'
 EXPRESSION = re.compile(r'\$\{\{\s*(.*?)\s*\}\}')
+TEST_PROJECT = re.compile(r'dotnet test (\S+\.csproj)')
 FAILURE_LINE = re.compile(r'error|\[FAIL\]|^\s*Failed |::error', re.IGNORECASE)
 FAILURE_LINES_SHOWN = 40
-STOP_SECONDS = 10
-INTERRUPTS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # The lines GitHub puts around a pwsh step, so that its exit code is the step's.
 PWSH_STEP = """$ErrorActionPreference = 'stop'
 {}
@@ -45,8 +43,6 @@ FORMAT_SCOPE = ('format-check', 'Compute gate format scope')
 FORMAT = ('format-check', 'Format Check')
 RESTORE = ('lean-gate', 'Restore selected build scope')
 BUILD = ('lean-gate', 'Build (warnings as errors)')
-REGENERATE = ('lean-gate', 'Regenerate projections and report advisory drift')
-OPERATION_JOIN = ('lean-gate', 'Validate operation-capability join against fresh catalog')
 UNCONDITIONAL = (
     (WORKFLOW_SOURCE, 'Lint workflow syntax and expressions'),
     (WORKFLOW_SOURCE, 'Require every server test class to be claimed by a shard'),
@@ -57,24 +53,27 @@ CONTRACTS = (
     ('lean-gate', 'OpenAPI <-> EndpointRegistry drift'),
 )
 TESTS = (
-    ('lean-gate', 'Run .NET Tests (Architecture)'),
     ('lean-gate', 'Run .NET Tests (Server Governance/Drift)'),
     ('lean-gate', 'Run .NET Tests (Architecture Source)'),
     ('lean-gate', 'Run .NET Tests (MCP Registry/Taxonomy Drift)'),
 )
 LOCAL_GROUPS = ('architecture', 'server-governance')
 MATRIX_ROWS = tuple((MATRIX_SOURCE, row) for row in ('Format', *LOCAL_GROUPS))
-CHECKS = (*MATRIX_ROWS, DOCS_ONLY, FAST_SELECTION, FORMAT_SCOPE, FORMAT, RESTORE, BUILD, REGENERATE,
-          OPERATION_JOIN, *UNCONDITIONAL, *CONTRACTS, *TESTS)
+CHECKS = (*MATRIX_ROWS, DOCS_ONLY, FAST_SELECTION, FORMAT_SCOPE, FORMAT, RESTORE, BUILD,
+          *UNCONDITIONAL, *CONTRACTS, *TESTS)
 
 ANALYZERS = 'the analyzer partitions stay in the PR Gate'
 HOSTED_JOB = 'prepares or admits a hosted job; checks nothing in the change'
-ONE_BUILD = 'one local build covers the test roots of every selected group'
+ONE_BUILD = 'one local build covers every test project that runs here'
+ARCHITECTURE_TESTS = 'Honua.Architecture.Tests and the projections it needs take too long for a local check'
 FAST_SUITES = ('whole Fast suites take minutes for every change; the affected unit projects run instead, '
                'and none for a change to CI files only, where the selection would be all of them')
 # Each entry has its reason and the digest of the commands it excuses, so that a
 # check added inside an excused step is noticed. Matrix rows have no command.
 DELIBERATE_DIFFERENCES = {
+    ('lean-gate', 'Run .NET Tests (Architecture)'): (ARCHITECTURE_TESTS, '42089d4a60e7'),
+    ('lean-gate', 'Regenerate projections and report advisory drift'): (ARCHITECTURE_TESTS, 'f87d75894f3c'),
+    ('lean-gate', 'Validate operation-capability join against fresh catalog'): (ARCHITECTURE_TESTS, '6ad60aaef820'),
     (MATRIX_SOURCE, 'unit-fast'): (FAST_SUITES, None),
     (MATRIX_SOURCE, 'server-fast'): (FAST_SUITES, None),
     ('lean-gate', 'Run .NET Tests (Server Fast Tier)'): (FAST_SUITES, 'ca5b412e7cbf'),
@@ -110,7 +109,7 @@ DELIBERATE_DIFFERENCES = {
     ('lean-gate', 'Format Check'):
         ('the workflow turns the inline copy off; the format-check action runs instead', 'bdab182cdc21'),
     ('lean-gate', 'Regenerate admin parity exports'):
-        ('regenerate-generated-files.sh runs the same generator before every group', '518cf116f332'),
+        ('only the Server Fast suite compares these exports', '518cf116f332'),
 }
 
 
@@ -204,8 +203,7 @@ def git(root, *args, **options):
 class MergeView:
     """A private git directory whose HEAD is the merge commit the PR Gate checks out.
 
-    Its tree is the working tree, so the caller's HEAD and index never move and
-    the exact earlier content of every regenerated file can be put back.
+    Its tree is the working tree, so the caller's HEAD and index never move.
     """
 
     def __init__(self, root, base, directory):
@@ -236,22 +234,6 @@ class MergeView:
         parent_arguments = [argument for parent in parents for argument in ('-p', parent)]
         return self.git(*identity, 'commit-tree', tree, *parent_arguments, '-m', 'Pre-PR merge view')
 
-    def restore_generated_files(self):
-        paths = subprocess.check_output(
-            ['bash', '-c', 'source scripts/ci/generated-files.sh; printf "%s\\n" "${GENERATED_FILES[@]}"'],
-            cwd=self.root, text=True).splitlines()
-        created = self.git('ls-files', '-z', '--others', '--exclude-standard', '--', *paths)
-        for path in filter(None, created.split('\0')):
-            (self.root / path).unlink()
-        changed = [path for path in self.git('diff', '--name-only', '-z', '--', *paths).split('\0') if path]
-        if changed:
-            self.git('checkout-index', '-f', '--', *changed)
-
-
-def running_processes():
-    rows = subprocess.check_output(['ps', '-A', '-o', 'pid=,ppid=,sess=,stat='], text=True).splitlines()
-    return [tuple(map(int, row.split()[:3])) for row in rows if not row.split()[3].startswith('Z')]
-
 
 class StepRunner:
     """Runs workflow steps with resolved expressions, one log per step."""
@@ -265,13 +247,11 @@ class StepRunner:
         self.context = {'github.event_name': 'pull_request', 'runner.temp': str(workspace)}
         self.failures = []
         self.not_run = []
+        self.processes = set()
         self.cancelled = False
         self.lock = threading.Lock()
-        packages = str(workspace / 'python')
         self.environment = load_script('local-test-feedback').feedback_environment() | {
-            'GITHUB_EVENT_NAME': 'pull_request', 'RUNNER_TEMP': str(workspace),
-            'PIP_TARGET': packages, 'PYTHONPATH': os.pathsep.join(
-                filter(None, (packages, os.environ.get('PYTHONPATH'))))}
+            'GITHUB_EVENT_NAME': 'pull_request', 'RUNNER_TEMP': str(workspace)}
 
     def resolve(self, source, text):
         def value(match):
@@ -304,7 +284,7 @@ class StepRunner:
         output.touch()
         environment = self.environment | {'GITHUB_OUTPUT': str(output)} | {
             name: self.resolve(source, value) for name, value in step.get('env', {}).items()}
-        if key in (DOCS_ONLY, FAST_SELECTION, FORMAT_SCOPE, REGENERATE):
+        if key in (DOCS_ONLY, FAST_SELECTION, FORMAT_SCOPE):
             environment |= self.view.environment
         passed = self.execute(label, command, environment)
         for line in output.read_text().splitlines():
@@ -321,8 +301,10 @@ class StepRunner:
                     return False
                 process = subprocess.Popen(command, cwd=self.definition.root, env=environment, stdout=output,
                                            stderr=subprocess.STDOUT, start_new_session=True)
+                self.processes.add(process)
             code = process.wait()
         with self.lock:
+            self.processes.discard(process)
             if self.cancelled:
                 return False
             verdict = 'passed' if code == 0 else 'FAILED'
@@ -340,28 +322,15 @@ class StepRunner:
         print(f'    Full log: {log}', flush=True)
 
     def cancel(self):
-        """Stops every step and returns once nothing of them can still write to the working tree.
-
-        Each step leads its own session. A step may start further process groups
-        in it, as `timeout` does, so the session is stopped and not the group.
-        """
-        ignore_interrupts()
+        """Stops whole sessions, because `timeout` puts its command in a new process group."""
         with self.lock:
             self.cancelled = True
-        sessions = {pid for pid, parent, session in running_processes() if parent == os.getpid() and pid == session}
-        terminated = set()
-        deadline = time.monotonic() + STOP_SECONDS
-        while members := {pid for pid, _, session in running_processes() if session in sessions}:
-            overdue = time.monotonic() > deadline
-            for pid in members if overdue else members - terminated:
-                with suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL if overdue else signal.SIGTERM)
-            terminated |= members
-            time.sleep(0.05)
+            for process in self.processes:
+                subprocess.run(['pkill', '-TERM', '-s', str(process.pid)], check=False)
 
 
 class PrePrRun:
-    """Orders the checks: select, build once, regenerate, then test side by side."""
+    """Orders the checks: select, build once, then test side by side."""
 
     def __init__(self, runner, feedback_arguments):
         self.runner = runner
@@ -397,15 +366,10 @@ class PrePrRun:
         groups = {key: test_groups(self.runner.definition.steps[key]) for key in keys}
         return [key for key in keys if groups[key] is None or groups[key].intersection(self.groups)]
 
-    def test_roots(self, group):
-        return subprocess.check_output(
-            ['bash', 'scripts/ci/compute-lean-gate-build-scope.sh', '--test-roots'], cwd=self.root,
-            env=os.environ | {'GATE_TEST_GROUP': group}, text=True).splitlines()
-
     def projects(self):
-        with ThreadPoolExecutor() as pool:
-            roots = list(pool.map(self.test_roots, self.groups))
-        return sorted({*self.feedback_plan['projects'], *(project for group in roots for project in group)})
+        commands = [self.runner.definition.steps[key]['run'] for key in self.selected(TESTS)]
+        return sorted({*self.feedback_plan['projects'],
+                       *(project for command in commands for project in TEST_PROJECT.findall(command))})
 
     def configure_build(self, projects):
         selection = self.runner.workspace / 'pre-pr.slnf'
@@ -435,8 +399,6 @@ class PrePrRun:
             self.start(pool, self.runner.run, FORMAT)
         if not projects or not self.runner.run(BUILD):
             return
-        if not all(self.runner.run(key) for key in self.selected((REGENERATE, OPERATION_JOIN))):
-            return
         for key in self.selected(TESTS):
             self.start(pool, self.runner.run, key)
         if self.feedback_plan['projects']:
@@ -460,13 +422,7 @@ class PrePrRun:
         return self.runner.failures
 
 
-def ignore_interrupts():
-    for number in INTERRUPTS:
-        signal.signal(number, signal.SIG_IGN)
-
-
 def interrupt(*_):
-    ignore_interrupts()
     raise KeyboardInterrupt
 
 
@@ -485,20 +441,12 @@ def main():
             return 0
         return subprocess.run([sys.executable, 'scripts/ci/local-test-feedback.py', 'plan', *feedback_arguments],
                               cwd=ROOT, check=False).returncode
-    for number in INTERRUPTS:
-        if signal.getsignal(number) != signal.SIG_IGN:
-            signal.signal(number, interrupt)
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, interrupt)
     with tempfile.TemporaryDirectory(prefix='honua-pre-pr-') as directory:
         workspace = Path(directory)
-        view = MergeView(ROOT, args.base, workspace)
-        try:
-            try:
-                runner = StepRunner(GateDefinition(ROOT), view, workspace)
-                failures = PrePrRun(runner, feedback_arguments).run()
-            finally:
-                ignore_interrupts()
-        finally:
-            view.restore_generated_files()
+        runner = StepRunner(GateDefinition(ROOT), MergeView(ROOT, args.base, workspace), workspace)
+        failures = PrePrRun(runner, feedback_arguments).run()
     if runner.not_run:
         print('Not run, left to the PR Gate: ' + ', '.join(runner.not_run))
     print('Failed: ' + ', '.join(failures) if failures else 'Every PR Gate check that ran for this change passed.')

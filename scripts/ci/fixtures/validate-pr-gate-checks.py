@@ -4,9 +4,6 @@ import copy
 import importlib.util
 from pathlib import Path
 import shutil
-import signal
-import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -133,19 +130,12 @@ class ParityTests(unittest.TestCase):
             ["only in the PR Gate: ('lean-gate', 'Renamed suite')",
              "only in the local check: ('lean-gate', 'Run .NET Tests (Architecture Source)')"])
 
-    def test_a_skipped_generator_still_runs_in_the_full_regeneration(self):
-        step = DEFINITION.steps[('lean-gate', 'Regenerate admin parity exports')]
-        generator = 'scripts/ci/generate-admin-operation-parity-exports.sh'
-        self.assertIn(generator, step['run'])
-        self.assertIn(generator, (ROOT / 'scripts/ci/regenerate-generated-files.sh').read_text())
-
 
 class ExecutionTests(unittest.TestCase):
     def execute(self, **options):
         with tempfile.TemporaryDirectory() as directory:
             runner = RecordingRunner(Path(directory), **options)
-            with patch.object(gate.PrePrRun, 'plan_affected_tests', return_value={'projects': []}), \
-                    patch.object(gate.PrePrRun, 'test_roots', return_value=['Tests.csproj']):
+            with patch.object(gate.PrePrRun, 'plan_affected_tests', return_value={'projects': []}):
                 gate.PrePrRun(runner, []).run()
             return runner
 
@@ -153,10 +143,13 @@ class ExecutionTests(unittest.TestCase):
         runner = self.execute()
         self.assertEqual(sorted(runner.ran), sorted(set(gate.CHECKS) - set(gate.MATRIX_ROWS)))
 
-    def test_projections_are_regenerated_before_the_tests(self):
-        ran = self.execute().ran
-        self.assertLess(ran.index(gate.BUILD), ran.index(gate.REGENERATE))
-        self.assertLess(ran.index(gate.OPERATION_JOIN), min(ran.index(key) for key in gate.TESTS))
+    def test_only_projects_of_the_local_tests_are_built(self):
+        run = gate.PrePrRun(RecordingRunner(Path()), None)
+        run.groups, run.feedback_plan = list(gate.LOCAL_GROUPS), {'projects': ['Affected.csproj']}
+        self.assertEqual([Path(project).stem for project in run.projects()], [
+            'Affected', 'Honua.Ai.UnitTests', 'Honua.Architecture.SourceTests', 'Honua.Server.Tests'])
+        run.groups = ['architecture']
+        self.assertNotIn('Honua.Server.Tests', ' '.join(run.projects()))
 
     def test_docs_only_change_runs_only_the_unconditional_checks(self):
         runner = self.execute(docs_only='true', groups=())
@@ -167,7 +160,7 @@ class ExecutionTests(unittest.TestCase):
         ran = self.execute(groups=('architecture',), format_mode='skip').ran
         self.assertNotIn(gate.FORMAT, ran)
         self.assertNotIn(('lean-gate', 'Run .NET Tests (Server Governance/Drift)'), ran)
-        self.assertIn(('lean-gate', 'Run .NET Tests (Architecture)'), ran)
+        self.assertIn(('lean-gate', 'Run .NET Tests (Architecture Source)'), ran)
 
     def test_failed_check_is_reported_with_its_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -175,24 +168,24 @@ class ExecutionTests(unittest.TestCase):
             (root / 'workspace').mkdir()
             definition = copy.deepcopy(DEFINITION)
             definition.root = root
-            definition.steps[gate.OPERATION_JOIN] = {'run': 'false | true\necho unreachable'}
+            definition.steps[gate.BUILD] = {'run': 'false | true\necho unreachable'}
             runner = gate.StepRunner(definition, None, root / 'workspace')
-            self.assertFalse(runner.run(gate.OPERATION_JOIN))
-            self.assertEqual(runner.failures, [gate.OPERATION_JOIN[1]])
+            self.assertFalse(runner.run(gate.BUILD))
+            self.assertEqual(runner.failures, [gate.BUILD[1]])
 
     def step_runner(self, directory, step):
         root = Path(directory)
         (root / 'workspace').mkdir()
         definition = copy.deepcopy(DEFINITION)
         definition.root = root
-        definition.steps[gate.OPERATION_JOIN] = step
+        definition.steps[gate.BUILD] = step
         return gate.StepRunner(definition, None, root / 'workspace')
 
     def test_powershell_step_ends_with_the_exit_code_of_its_last_command(self):
         with tempfile.TemporaryDirectory() as directory:
             runner = self.step_runner(directory, {'shell': 'pwsh', 'run': './inner.ps1'})
             with patch.object(runner, 'execute', return_value=True) as execute:
-                runner.run(gate.OPERATION_JOIN)
+                runner.run(gate.BUILD)
             script = Path(execute.call_args.args[1][-1]).read_text()
             self.assertEqual(script.splitlines(), [
                 "$ErrorActionPreference = 'stop'", './inner.ps1',
@@ -204,7 +197,7 @@ class ExecutionTests(unittest.TestCase):
             with self.subTest(inner=inner), tempfile.TemporaryDirectory() as directory:
                 (Path(directory) / 'inner.ps1').write_text(inner)
                 runner = self.step_runner(directory, {'shell': 'pwsh', 'run': './inner.ps1'})
-                self.assertFalse(runner.run(gate.OPERATION_JOIN))
+                self.assertFalse(runner.run(gate.BUILD))
 
     def test_check_without_its_shell_is_named_and_not_started(self):
         policy = ('lean-gate', 'Documentation Command Policy')
@@ -212,13 +205,25 @@ class ExecutionTests(unittest.TestCase):
             runner = self.step_runner(directory, {'run': 'true'})
             with patch.object(gate.shutil, 'which', side_effect=lambda shell: None if shell == 'pwsh' else shell):
                 self.assertFalse(runner.has_shell(policy))
-                self.assertTrue(runner.has_shell(gate.OPERATION_JOIN))
+                self.assertTrue(runner.has_shell(gate.BUILD))
             self.assertEqual((runner.not_run, runner.failures), ([policy[1]], []))
 
     def test_ci_only_change_leaves_the_unit_projects_out(self):
         with patch.object(gate.subprocess, 'check_output') as command:
             self.assertEqual(gate.PrePrRun(RecordingRunner(Path()), None).plan_affected_tests(), {'projects': []})
         command.assert_not_called()
+
+    def test_cancelled_step_leaves_no_command_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = self.step_runner(directory, {'run': "timeout 1m bash -c 'touch started; sleep 2; touch late'"})
+            with gate.ThreadPoolExecutor() as pool:
+                step = pool.submit(runner.run, gate.BUILD)
+                while not (Path(directory) / 'started').exists() and not step.done():
+                    time.sleep(0.02)
+                runner.cancel()
+                self.assertFalse(step.result())
+            time.sleep(2.5)
+            self.assertFalse((Path(directory) / 'late').exists())
 
     def test_unknown_expression_stops_the_run(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -231,7 +236,7 @@ class ExecutionTests(unittest.TestCase):
                 runner.resolve('lean-gate', '${{ inputs.unknown }}')
 
 
-class RepositoryTestCase(unittest.TestCase):
+class MergeViewTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -241,9 +246,7 @@ class RepositoryTestCase(unittest.TestCase):
         gate.git(Path(temporary.name), 'init', '-q', str(self.root))
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.invalid')
-        self.write('scripts/ci/generated-files.sh', 'GENERATED_FILES=(\n  docs/catalog.json\n  docs/pages\n)\n')
-        self.write('docs/catalog.json', 'stale')
-        self.write('docs/pages/one.md', 'one')
+        self.write('source.cs', 'base')
         self.commit()
         self.base = self.git('rev-parse', 'HEAD')
 
@@ -259,8 +262,6 @@ class RepositoryTestCase(unittest.TestCase):
         self.git('add', '-A')
         self.git('commit', '-qm', 'fixture')
 
-
-class MergeViewTests(RepositoryTestCase):
     def view(self):
         return gate.MergeView(self.root, self.base, self.scratch)
 
@@ -275,85 +276,6 @@ class MergeViewTests(RepositoryTestCase):
         self.assertEqual(view.git('rev-parse', 'HEAD^2^'), head)
         self.assertEqual(view.git('diff', '--name-only', 'HEAD^1', 'HEAD').splitlines(), ['new.cs', 'source.cs'])
         self.assertEqual((self.git('rev-parse', 'HEAD'), self.git('status', '--porcelain')), (head, status))
-
-    def test_regenerated_files_are_put_back(self):
-        self.write('docs/catalog.json', 'uncommitted edit')
-        view = self.view()
-        self.write('docs/catalog.json', 'regenerated')
-        (self.root / 'docs/pages/one.md').unlink()
-        self.write('docs/pages/two.md', 'created')
-        self.write('source.cs', 'edited meanwhile')
-        view.restore_generated_files()
-        self.assertEqual((self.root / 'docs/catalog.json').read_text(), 'uncommitted edit')
-        self.assertEqual((self.root / 'docs/pages/one.md').read_text(), 'one')
-        self.assertFalse((self.root / 'docs/pages/two.md').exists())
-        self.assertEqual((self.root / 'source.cs').read_text(), 'edited meanwhile')
-
-
-class InterruptionTests(RepositoryTestCase):
-    """The real entry point, stopped while a regeneration step is writing files."""
-
-    STEP = '''echo half-written > docs/catalog.json
-rm docs/pages/one.md
-timeout 1m bash -c 'sleep 2; echo late > docs/catalog.json; echo late > docs/pages/two.md' &
-timeout 1m bash -c 'trap "" TERM HUP; sleep 1; sleep 1; echo late > docs/pages/three.md' &
-sleep 0.3
-touch started
-wait
-'''
-    DRIVER = '''import importlib.util
-from pathlib import Path
-import sys
-script, thread, command = sys.argv[1:]
-spec = importlib.util.spec_from_file_location('gate', script)
-gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gate)
-feedback = gate.load_script('local-test-feedback')
-definition = gate.GateDefinition(gate.ROOT)
-definition.steps[gate.REGENERATE] = {'run': command}
-definition.root = gate.ROOT = Path.cwd()
-gate.load_script = lambda name: feedback
-gate.GateDefinition = lambda root: definition
-gate.UNCONDITIONAL = gate.CONTRACTS = ()
-gate.STOP_SECONDS = 0.5
-gate.PrePrRun.select = lambda self: True
-gate.PrePrRun.build_and_test = {
-    'main': lambda self, pool: self.runner.run(gate.REGENERATE),
-    'worker': lambda self, pool: self.start(pool, self.runner.run, gate.REGENERATE)}[thread]
-sys.argv[1:] = ['run', '--base', 'HEAD']
-try:
-    sys.exit(gate.main())
-except KeyboardInterrupt:
-    sys.exit(130)
-'''
-
-    def start(self, thread, number):
-        root = self.root.with_name(f'{thread}-{number.name}')
-        shutil.copytree(self.root, root)
-        process = subprocess.Popen([sys.executable, '-c', self.DRIVER, str(SCRIPT), thread, self.STEP], cwd=root,
-                                   stdout=subprocess.DEVNULL)
-        self.addCleanup(process.kill)
-        return root, process
-
-    def test_nothing_is_written_after_an_interruption(self):
-        self.write('docs/catalog.json', 'uncommitted edit')
-        runs = {(thread, number): self.start(thread, number)
-                for thread in ('main', 'worker') for number in gate.INTERRUPTS}
-        for (_, number), (root, process) in runs.items():
-            deadline = time.monotonic() + 60
-            while not (root / 'started').exists() and time.monotonic() < deadline:
-                time.sleep(0.02)
-            self.assertEqual((root / 'docs/catalog.json').read_text(), 'half-written\n')
-            process.send_signal(number)
-            time.sleep(0.2)
-            process.send_signal(number)
-        for _, process in runs.values():
-            self.assertEqual(process.wait(timeout=60), 130)
-        time.sleep(3)
-        for name, (root, _) in runs.items():
-            with self.subTest(run=name):
-                self.assertEqual((root / 'docs/catalog.json').read_text(), 'uncommitted edit')
-                self.assertEqual([path.name for path in (root / 'docs/pages').iterdir()], ['one.md'])
 
 
 if __name__ == '__main__':
