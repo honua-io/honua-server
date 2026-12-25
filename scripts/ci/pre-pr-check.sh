@@ -201,6 +201,7 @@ if [[ "${AFFECTED_TESTS}" == "1" ]]; then
     if [[ "${scope_output%%$'\n'*}" != "CI_ONLY" ]]; then
         exec "${gate_command[@]}"
     fi
+    [[ "${INTEGRATION}" == "1" ]] || gate_command+=(--ci-only)
     "${gate_command[@]}"
 fi
 

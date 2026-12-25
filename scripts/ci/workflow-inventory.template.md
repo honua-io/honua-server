@@ -768,10 +768,12 @@ execution matrix and enforced test filters remain unchanged.
 `pre-pr-check.sh --affected-tests` runs the PR Gate's format, architecture and
 server governance checks from the workflow's own step definitions
 (`pr-gate-checks.py`), plus the affected unit tests. The analyzers and the whole
-Fast suites stay in the PR Gate. It restores and builds once
+Fast suites stay in the PR Gate; so do the affected unit tests of a change to CI
+files only. A check whose shell is not installed is named as not run. It restores and builds once
 without analyzers, regenerates the projections before the tests, and puts the
 committed files back afterwards. `validate-pr-gate-checks.py` fails when the
-script and the workflow list different checks. A markdown file under
+script and the workflow list different checks, or when a step that stays in the PR
+Gate gets new commands. A markdown file under
 `scripts/ci/` does not by itself select every isolated unit; executable files there,
 anything under `.github/`, and the shared build files still do. Pass `--integration`
 with `--affected-tests` to include affected integration shards. The independent

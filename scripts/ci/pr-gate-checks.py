@@ -7,6 +7,7 @@ says which steps run, in which order, and which steps stay in the PR Gate.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+import hashlib
 import importlib.util
 import json
 import os
@@ -30,6 +31,13 @@ LOCAL_ACTION = './.github/actions/'
 EXPRESSION = re.compile(r'\$\{\{\s*(.*?)\s*\}\}')
 FAILURE_LINE = re.compile(r'error|\[FAIL\]|^\s*Failed |::error', re.IGNORECASE)
 FAILURE_LINES_SHOWN = 40
+STOP_SECONDS = 10
+INTERRUPTS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# The lines GitHub puts around a pwsh step, so that its exit code is the step's.
+PWSH_STEP = """$ErrorActionPreference = 'stop'
+{}
+if ((Test-Path -LiteralPath variable:\\LASTEXITCODE)) {{ exit $LASTEXITCODE }}
+"""
 
 DOCS_ONLY = (WORKFLOW_SOURCE, 'Classify docs-only diff')
 FAST_SELECTION = (WORKFLOW_SOURCE, 'Select affected fast-test groups')
@@ -62,42 +70,47 @@ CHECKS = (*MATRIX_ROWS, DOCS_ONLY, FAST_SELECTION, FORMAT_SCOPE, FORMAT, RESTORE
 ANALYZERS = 'the analyzer partitions stay in the PR Gate'
 HOSTED_JOB = 'prepares or admits a hosted job; checks nothing in the change'
 ONE_BUILD = 'one local build covers the test roots of every selected group'
-FAST_SUITES = 'whole Fast suites take minutes for every change; the affected unit projects run instead'
+FAST_SUITES = ('whole Fast suites take minutes for every change; the affected unit projects run instead, '
+               'and none for a change to CI files only, where the selection would be all of them')
+# Each entry has its reason and the digest of the commands it excuses, so that a
+# check added inside an excused step is noticed. Matrix rows have no command.
 DELIBERATE_DIFFERENCES = {
-    (MATRIX_SOURCE, 'unit-fast'): FAST_SUITES,
-    (MATRIX_SOURCE, 'server-fast'): FAST_SUITES,
-    ('lean-gate', 'Run .NET Tests (Server Fast Tier)'): FAST_SUITES,
-    ('lean-gate', 'Run .NET Tests (Isolated Unit Fast Tier)'): FAST_SUITES,
-    (MATRIX_SOURCE, 'Analyzers'): ANALYZERS,
-    (MATRIX_SOURCE, 'Analyzers (tests)'): ANALYZERS,
-    (MATRIX_SOURCE, 'Analyzers (server tests)'): ANALYZERS,
-    ('format-check', 'Compute analyzer build scope'): ANALYZERS,
-    ('format-check', 'Partition test analyzer roots'): ANALYZERS,
-    ('format-check', 'Restore analyzer build scope'): ANALYZERS,
-    ('format-check', 'Build with analyzers (warnings as errors)'): ANALYZERS,
-    (WORKFLOW_SOURCE, "Use the job's own temp directory"): HOSTED_JOB,
-    (WORKFLOW_SOURCE, 'Await exact-head review'): HOSTED_JOB,
-    (WORKFLOW_SOURCE, 'Revalidate exact-head review before success'): HOSTED_JOB,
-    (WORKFLOW_SOURCE, 'actions/checkout'): HOSTED_JOB,
-    (WORKFLOW_SOURCE, 'Free disk space'): HOSTED_JOB,
-    (WORKFLOW_SOURCE, 'Setup .NET'): HOSTED_JOB,
+    (MATRIX_SOURCE, 'unit-fast'): (FAST_SUITES, None),
+    (MATRIX_SOURCE, 'server-fast'): (FAST_SUITES, None),
+    ('lean-gate', 'Run .NET Tests (Server Fast Tier)'): (FAST_SUITES, 'ca5b412e7cbf'),
+    ('lean-gate', 'Run .NET Tests (Isolated Unit Fast Tier)'): (FAST_SUITES, '03929c8d3440'),
+    (MATRIX_SOURCE, 'Analyzers'): (ANALYZERS, None),
+    (MATRIX_SOURCE, 'Analyzers (tests)'): (ANALYZERS, None),
+    (MATRIX_SOURCE, 'Analyzers (server tests)'): (ANALYZERS, None),
+    ('format-check', 'Compute analyzer build scope'): (ANALYZERS, '20daea72e6ab'),
+    ('format-check', 'Partition test analyzer roots'): (ANALYZERS, '1d52b299b6e3'),
+    ('format-check', 'Restore analyzer build scope'): (ANALYZERS, 'df95666f4ed4'),
+    ('format-check', 'Build with analyzers (warnings as errors)'): (ANALYZERS, '6f9bb676fe22'),
+    (WORKFLOW_SOURCE, "Use the job's own temp directory"): (HOSTED_JOB, '1af981228338'),
+    (WORKFLOW_SOURCE, 'Await exact-head review'): (HOSTED_JOB, 'e1502236c1a9'),
+    (WORKFLOW_SOURCE, 'Revalidate exact-head review before success'): (HOSTED_JOB, '5388866613d4'),
+    (WORKFLOW_SOURCE, 'actions/checkout'): (HOSTED_JOB, '728eabd6c513'),
+    (WORKFLOW_SOURCE, 'Free disk space'): (HOSTED_JOB, 'a74fa6add455'),
+    (WORKFLOW_SOURCE, 'Setup .NET'): (HOSTED_JOB, '05781708ffbd'),
     (WORKFLOW_SOURCE, 'Classify validated generated-only diff'):
-        'only skips checks for the automated generated-file pull request',
+        ('only skips checks for the automated generated-file pull request', '23bd407697ca'),
     (WORKFLOW_SOURCE, 'Load validated flaky-test quarantine'):
-        'needs the issue tracker; without it every test counts',
-    (WORKFLOW_SOURCE, 'Restore'): 'the lean-gate restore covers the whole solution when the format check runs',
-    (WORKFLOW_SOURCE, 'Plan server test restore'): ONE_BUILD,
-    (WORKFLOW_SOURCE, 'Restore verified managed test outputs'): ONE_BUILD,
-    (WORKFLOW_SOURCE, 'Record server test restore'): ONE_BUILD,
-    ('lean-gate', 'Validate gate phase'): HOSTED_JOB,
-    ('lean-gate', 'Create Test Results Directory'): HOSTED_JOB,
-    ('lean-gate', 'Pre-pull Testcontainers PostGIS image (background)'): HOSTED_JOB,
-    ('lean-gate', 'Await Testcontainers PostGIS pre-pull'): HOSTED_JOB,
-    ('lean-gate', 'Compute gate build scope'): ONE_BUILD,
-    ('lean-gate', 'Union producer test roots'): ONE_BUILD,
-    ('lean-gate', 'Format Check'): 'the workflow turns the inline copy off; the format-check action runs instead',
+        ('needs the issue tracker; without it every test counts', '27355b7397e1'),
+    (WORKFLOW_SOURCE, 'Restore'):
+        ('the lean-gate restore covers the whole solution when the format check runs', 'ed48d23cbd6d'),
+    (WORKFLOW_SOURCE, 'Plan server test restore'): (ONE_BUILD, '0d272f0853a8'),
+    (WORKFLOW_SOURCE, 'Restore verified managed test outputs'): (ONE_BUILD, '6d7de8b793a5'),
+    (WORKFLOW_SOURCE, 'Record server test restore'): (ONE_BUILD, '3c113ac0e3cf'),
+    ('lean-gate', 'Validate gate phase'): (HOSTED_JOB, '601d22805f21'),
+    ('lean-gate', 'Create Test Results Directory'): (HOSTED_JOB, '3f183c5a9c7f'),
+    ('lean-gate', 'Pre-pull Testcontainers PostGIS image (background)'): (HOSTED_JOB, '8193b9819ddc'),
+    ('lean-gate', 'Await Testcontainers PostGIS pre-pull'): (HOSTED_JOB, '4b5d5c3513f4'),
+    ('lean-gate', 'Compute gate build scope'): (ONE_BUILD, '20daea72e6ab'),
+    ('lean-gate', 'Union producer test roots'): (ONE_BUILD, 'e7f4adb49132'),
+    ('lean-gate', 'Format Check'):
+        ('the workflow turns the inline copy off; the format-check action runs instead', 'bdab182cdc21'),
     ('lean-gate', 'Regenerate admin parity exports'):
-        'regenerate-generated-files.sh runs the same generator before every group',
+        ('regenerate-generated-files.sh runs the same generator before every group', '518cf116f332'),
 }
 
 
@@ -118,10 +131,14 @@ def step_label(step):
 
 def matrix_rows(job):
     matrix = job['strategy']['matrix']
-    if 'test-group' in matrix:
-        return matrix['test-group']
-    lists = [json.loads(text) for text in re.findall(r"'(\[.*?\])'", matrix['include'])]
-    return list(dict.fromkeys(row['check'] for rows in lists for row in rows))
+    included = matrix.get('include', [])
+    if isinstance(included, str):
+        lists = re.findall(r"'(\[.*?\])'", included)
+        if not lists:
+            raise ValueError(f'Cannot read the matrix rows of {included!r}')
+        included = [row for text in lists for row in json.loads(text)]
+    rows = [row.get('check') or row.get('test-group') or json.dumps(row) for row in included]
+    return list(dict.fromkeys([*matrix.get('test-group', []), *rows]))
 
 
 class GateDefinition:
@@ -132,6 +149,7 @@ class GateDefinition:
         self.steps = {}
         self.inputs = {}
         self.rows = []
+        self.excused = {}
         workflow = read_yaml(root / WORKFLOW)
         for job in workflow['jobs'].values():
             name = job.get('name', '')
@@ -144,14 +162,29 @@ class GateDefinition:
         for step in steps:
             key = (source, step_label(step))
             uses = step.get('uses', '')
-            if uses.startswith(LOCAL_ACTION) and key not in DELIBERATE_DIFFERENCES:
+            if key in DELIBERATE_DIFFERENCES:
+                self.steps[key] = step
+                self.excused.setdefault(key, set()).add(self._commands(step))
+            elif uses.startswith(LOCAL_ACTION):
                 self._expand_action(uses.removeprefix(LOCAL_ACTION), step.get('with', {}))
-            elif (self.steps.setdefault(key, step).get('run') != step.get('run')
-                  and key not in DELIBERATE_DIFFERENCES):
+            elif self.steps.setdefault(key, step).get('run') != step.get('run'):
                 raise ValueError(f'Steps with the name {key[1]!r} run different commands')
 
+    def _commands(self, step):
+        uses = step.get('uses', '')
+        if uses.startswith(LOCAL_ACTION):
+            steps = self._action(uses.removeprefix(LOCAL_ACTION))['runs']['steps']
+            return '\n'.join(self._commands(inner) for inner in steps)
+        return step.get('run') or uses.split('@')[0]
+
+    def excused_digest(self, key):
+        return hashlib.sha256('\0'.join(sorted(self.excused[key])).encode()).hexdigest()[:12]
+
+    def _action(self, name):
+        return read_yaml(self.root / '.github/actions' / name / 'action.yml')
+
     def _expand_action(self, name, supplied):
-        action = read_yaml(self.root / '.github/actions' / name / 'action.yml')
+        action = self._action(name)
         inputs = {key: value.get('default') for key, value in action['inputs'].items()} | supplied
         shared = self.inputs.get(name, inputs)
         self.inputs[name] = {key: value for key, value in inputs.items()
@@ -215,6 +248,11 @@ class MergeView:
             self.git('checkout-index', '-f', '--', *changed)
 
 
+def running_processes():
+    rows = subprocess.check_output(['ps', '-A', '-o', 'pid=,ppid=,sess=,stat='], text=True).splitlines()
+    return [tuple(map(int, row.split()[:3])) for row in rows if not row.split()[3].startswith('Z')]
+
+
 class StepRunner:
     """Runs workflow steps with resolved expressions, one log per step."""
 
@@ -226,7 +264,7 @@ class StepRunner:
         self.logs.mkdir(parents=True)
         self.context = {'github.event_name': 'pull_request', 'runner.temp': str(workspace)}
         self.failures = []
-        self.processes = set()
+        self.not_run = []
         self.cancelled = False
         self.lock = threading.Lock()
         packages = str(workspace / 'python')
@@ -243,13 +281,23 @@ class StepRunner:
             return str(self.context[name])
         return EXPRESSION.sub(value, str(text))
 
+    def has_shell(self, key):
+        """Names a check whose shell is missing here as not run; it is never counted as passed."""
+        shell = self.definition.steps[key].get('shell', 'bash')
+        if shutil.which(shell):
+            return True
+        print(f'PR Gate check NOT RUN: {key[1]} ({shell} is not installed; left to the PR Gate)', flush=True)
+        self.not_run.append(key[1])
+        return False
+
     def run(self, key):
         source, label = key
         step = self.definition.steps[key]
         slug = re.sub(r'\W+', '-', f'{source} {label}').strip('-').lower()
         shell = step.get('shell', 'bash')
         script = self.workspace / f'{slug}.{"ps1" if shell == "pwsh" else "sh"}'
-        script.write_text(self.resolve(source, step['run']))
+        text = self.resolve(source, step['run'])
+        script.write_text(PWSH_STEP.format(text) if shell == 'pwsh' else text)
         command = (['pwsh', '-NoProfile', '-File', str(script)] if shell == 'pwsh'
                    else ['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(script)])
         output = self.workspace / f'{slug}.output'
@@ -273,10 +321,8 @@ class StepRunner:
                     return False
                 process = subprocess.Popen(command, cwd=self.definition.root, env=environment, stdout=output,
                                            stderr=subprocess.STDOUT, start_new_session=True)
-                self.processes.add(process)
             code = process.wait()
         with self.lock:
-            self.processes.discard(process)
             if self.cancelled:
                 return False
             verdict = 'passed' if code == 0 else 'FAILED'
@@ -294,14 +340,24 @@ class StepRunner:
         print(f'    Full log: {log}', flush=True)
 
     def cancel(self):
+        """Stops every step and returns once nothing of them can still write to the working tree.
+
+        Each step leads its own session. A step may start further process groups
+        in it, as `timeout` does, so the session is stopped and not the group.
+        """
+        ignore_interrupts()
         with self.lock:
             self.cancelled = True
-            running = list(self.processes)
-        for process in running:
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGTERM)
-        for process in running:
-            process.wait()
+        sessions = {pid for pid, parent, session in running_processes() if parent == os.getpid() and pid == session}
+        terminated = set()
+        deadline = time.monotonic() + STOP_SECONDS
+        while members := {pid for pid, _, session in running_processes() if session in sessions}:
+            overdue = time.monotonic() > deadline
+            for pid in members if overdue else members - terminated:
+                with suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL if overdue else signal.SIGTERM)
+            terminated |= members
+            time.sleep(0.05)
 
 
 class PrePrRun:
@@ -317,6 +373,8 @@ class PrePrRun:
         self.pending = []
 
     def plan_affected_tests(self):
+        if self.feedback_arguments is None:
+            return {'projects': []}
         return json.loads(subprocess.check_output(
             [sys.executable, 'scripts/ci/local-test-feedback.py', 'plan', *self.feedback_arguments],
             cwd=self.root, text=True))
@@ -391,7 +449,7 @@ class PrePrRun:
                 for key in UNCONDITIONAL:
                     self.start(pool, self.runner.run, key)
                 if self.select():
-                    for key in self.selected(CONTRACTS):
+                    for key in filter(self.runner.has_shell, self.selected(CONTRACTS)):
                         self.start(pool, self.runner.run, key)
                     self.build_and_test(pool)
                 for check in self.pending:
@@ -402,7 +460,13 @@ class PrePrRun:
         return self.runner.failures
 
 
+def ignore_interrupts():
+    for number in INTERRUPTS:
+        signal.signal(number, signal.SIG_IGN)
+
+
 def interrupt(*_):
+    ignore_interrupts()
     raise KeyboardInterrupt
 
 
@@ -411,21 +475,33 @@ def main():
     parser.add_argument('operation', choices=['plan', 'run'])
     parser.add_argument('--base', default='origin/trunk')
     parser.add_argument('--integration', action='store_true', help='Include affected integration shards')
+    parser.add_argument('--ci-only', action='store_true', help='Leave the unit tests to the PR Gate')
     args = parser.parse_args()
-    feedback_arguments = ['--base', args.base] + ([] if args.integration else ['--unit-only'])
+    feedback_arguments = (None if args.ci_only
+                          else ['--base', args.base] + ([] if args.integration else ['--unit-only']))
     if args.operation == 'plan':
         print('PR Gate checks for this change:', *(f'  {label}' for _, label in CHECKS), sep='\n', file=sys.stderr)
+        if args.ci_only:
+            return 0
         return subprocess.run([sys.executable, 'scripts/ci/local-test-feedback.py', 'plan', *feedback_arguments],
                               cwd=ROOT, check=False).returncode
-    signal.signal(signal.SIGTERM, interrupt)
+    for number in INTERRUPTS:
+        if signal.getsignal(number) != signal.SIG_IGN:
+            signal.signal(number, interrupt)
     with tempfile.TemporaryDirectory(prefix='honua-pre-pr-') as directory:
         workspace = Path(directory)
         view = MergeView(ROOT, args.base, workspace)
         try:
-            failures = PrePrRun(StepRunner(GateDefinition(ROOT), view, workspace), feedback_arguments).run()
+            try:
+                runner = StepRunner(GateDefinition(ROOT), view, workspace)
+                failures = PrePrRun(runner, feedback_arguments).run()
+            finally:
+                ignore_interrupts()
         finally:
             view.restore_generated_files()
-    print('Failed: ' + ', '.join(failures) if failures else 'All PR Gate checks for this change passed.')
+    if runner.not_run:
+        print('Not run, left to the PR Gate: ' + ', '.join(runner.not_run))
+    print('Failed: ' + ', '.join(failures) if failures else 'Every PR Gate check that ran for this change passed.')
     return 1 if failures else 0
 
 

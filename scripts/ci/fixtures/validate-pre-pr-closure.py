@@ -176,7 +176,7 @@ pathlib.Path(out).write_text(json.dumps({'projects': projects}))
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Mode: CI-SHELL-ONLY", result.stdout)
         self.assertIn("no restore/build/format/test", result.stdout)
-        self.assertIn(f"gate checks: plan --base {self.base}", result.stdout)
+        self.assertIn(f"gate checks: plan --base {self.base} --ci-only", result.stdout)
         self.assertFalse((self.root / "artifacts/test-results/local-feedback").exists())
 
     def test_ci_only_change_fails_with_its_gate_checks(self):
