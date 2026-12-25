@@ -24,6 +24,8 @@ Honua exposes layers and features as an OData v4 service at `/odata`, so BI tool
 | DELETE | `/odata/Features(LayerId={layerId},ObjectId={objectId})` | Delete feature. |
 | POST | `/odata/$batch` | Batch (JSON and multipart/mixed; atomicity groups supported). |
 
+A batch part may name its resource relative to the service root, by absolute path, or by an absolute address on this service.
+
 Connection-bound publications use their configured provider for reads, including $search, $apply, and entity-by-key lookups. OData writes to connection-bound or secondary providers return HTTP 501 ProviderWriteNotSupported, including batch changesets, until binding-aware writes are supported. Managed layers retain CRUD support.
 
 `{layerId}` is the `Id` that `/odata/Layers` lists for the layer: its storage layer id, which is unique across services. A GeoServices layer index is also accepted when exactly one layer you can read has it; when several services share that index the request returns `409 Conflict` with `AmbiguousIdentifier`, so use the listed `Id`.

@@ -89,6 +89,24 @@ public sealed class ODataBatchContentIdResolutionTests
         attrs.GetProperty("note").GetString().Should().Be("$r1");
     }
 
+    [UnitTest]
+    public void TryResolveContentIdReferences_EntityUnderABasePath_ResolvesToTheLocalPath()
+    {
+        var created = new ODataBatchResponseItem
+        {
+            Id = "r1",
+            Status = 201,
+            Headers = new() { ["OData-EntityId"] = "https://maps.example.com/gis/odata/Features(LayerId=1,ObjectId=7)" }
+        };
+        var request = new ODataBatchRequestItem { Id = "r2", Method = "GET", Url = "$r1?$select=name" };
+
+        var ok = ODataBatchHandler.TryResolveContentIdReferences(
+            request, new Dictionary<string, ODataBatchResponseItem> { ["r1"] = created }, out var resolved, out var error);
+
+        ok.Should().BeTrue(error);
+        resolved.Url.Should().Be("odata/Features(LayerId=1,ObjectId=7)?$select=name");
+    }
+
     [UnitTheory]
     [InlineData("""{"parent@odata.bind":"$missing"}""", "Unknown Content-ID reference '$missing'.")]
     [InlineData("""{"nested":{"@odata.id":"$failed"}}""", "Content-ID reference '$failed' points to a failed request.")]
