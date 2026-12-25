@@ -20,17 +20,36 @@ public sealed partial class DeployControlEndpointsTests
 {
     private const string FailedRestoreId = "restore-failed-at-submission";
 
-    [IntegrationTheory]
-    [InlineData(WorkflowOperationStatus.Failed)]
-    [InlineData(WorkflowOperationStatus.ManualInterventionRequired)]
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/deploy/operations")]
     [Endpoint("GET /api/v1/admin/deploy/operations/{operationId}/approval-review/{action}")]
     [Endpoint("POST /api/v1/admin/deploy/operations/{operationId}/release-cell")]
-    public async Task ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission(WorkflowOperationStatus status)
+    public Task ReleaseRestoreCell_FailedRestoreHoldsTheCell_HumanReleaseReopensDeployAdmission()
+        => WithRestoreFencedCellAsync(WorkflowOperationStatus.Failed, static async cell =>
+        {
+            using var unapproved = await cell.Machine.PostAsJsonAsync(
+                $"/api/v1/admin/deploy/operations/{FailedRestoreId}/release-cell", new { reason = "Cell is quiet" });
+            unapproved.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+            await AssertHumanReleaseReopensDeployAdmissionAsync(cell);
+        });
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/deploy/operations")]
+    [Endpoint("GET /api/v1/admin/deploy/operations/{operationId}/approval-review/{action}")]
+    [Endpoint("POST /api/v1/admin/deploy/operations/{operationId}/release-cell")]
+    public Task ReleaseRestoreCell_RestoreRequiresManualIntervention_HumanReleaseReopensDeployAdmission()
+        => WithRestoreFencedCellAsync(
+            WorkflowOperationStatus.ManualInterventionRequired, AssertHumanReleaseReopensDeployAdmissionAsync);
+
+    private sealed record RestoreFencedCell(
+        InMemoryWorkflowOperationStore Store, HttpClient Machine, HumanApprovalHttpClient Human);
+
+    private async Task WithRestoreFencedCellAsync(WorkflowOperationStatus restoreStatus, Func<RestoreFencedCell, Task> assertAsync)
     {
         var store = new InMemoryWorkflowOperationStore();
         await store.TryCreateAsync(CellOwner(FailedRestoreId));
-        await store.TryCreateAsync(FailedRestore(FailedRestoreId) with { Status = status });
+        await store.TryCreateAsync(FailedRestore(FailedRestoreId) with { Status = restoreStatus });
         using var identityProvider = AdminAuthEndpointsTests.CreateStubFactory();
         var fixture = CreateRestoreFencedFixture(store, identityProvider);
 
@@ -38,31 +57,32 @@ public sealed partial class DeployControlEndpointsTests
         {
             await fixture.InitializeAsync();
             using var machine = fixture.CreateAdminClient();
+            using var human = await HumanApprovalHttpClient.AuthenticateAsync(fixture, identityProvider);
 
             await AssertDeployFencedByFailedRestoreAsync(machine);
-
-            using var unapproved = await machine.PostAsJsonAsync(
-                $"/api/v1/admin/deploy/operations/{FailedRestoreId}/release-cell", new { reason = "Cell is quiet" });
-            unapproved.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-
-            using var human = await HumanApprovalHttpClient.AuthenticateAsync(fixture, identityProvider);
-            var review = await human.OpenDeployReviewAsync(FailedRestoreId, RestoreDeployAdmission.ReleaseCellAction);
-            using var released = await human.SubmitDeployReviewAsync(FailedRestoreId, RestoreDeployAdmission.ReleaseCellAction, review);
-            released.StatusCode.Should().Be(HttpStatusCode.OK);
-            (await store.GetAsync(FailedRestoreId))!.Audit.DeployHumanApproval!.Action
-                .Should().Be(RestoreDeployAdmission.ReleaseCellAction);
-            store.RequestedRetention[FailedRestoreId].Should().Be(TimeSpan.FromDays(365), "the cell stays fenced until an admission reads the release");
-
-            using var admitted = await CreatePlannedDeployAsync(machine);
-            admitted.StatusCode.Should().Be(HttpStatusCode.Created);
-            (await store.GetAsync(RestoreDeployAdmission.CellOwnerId))!.CurrentPhase.Should().BeNull();
-
-            await AssertReleaseRefusedForDeployAsync(human.Client, admitted);
+            await assertAsync(new RestoreFencedCell(store, machine, human));
         }
         finally
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    private static async Task AssertHumanReleaseReopensDeployAdmissionAsync(RestoreFencedCell cell)
+    {
+        var store = cell.Store;
+        var review = await cell.Human.OpenDeployReviewAsync(FailedRestoreId, RestoreDeployAdmission.ReleaseCellAction);
+        using var released = await cell.Human.SubmitDeployReviewAsync(FailedRestoreId, RestoreDeployAdmission.ReleaseCellAction, review);
+        released.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await store.GetAsync(FailedRestoreId))!.Audit.DeployHumanApproval!.Action
+            .Should().Be(RestoreDeployAdmission.ReleaseCellAction);
+        store.RequestedRetention[FailedRestoreId].Should().Be(TimeSpan.FromDays(365), "the cell stays fenced until an admission reads the release");
+
+        using var admitted = await CreatePlannedDeployAsync(cell.Machine);
+        admitted.StatusCode.Should().Be(HttpStatusCode.Created);
+        (await store.GetAsync(RestoreDeployAdmission.CellOwnerId))!.CurrentPhase.Should().BeNull();
+
+        await AssertReleaseRefusedForDeployAsync(cell.Human.Client, admitted);
     }
 
     private static async Task AssertDeployFencedByFailedRestoreAsync(HttpClient client)
