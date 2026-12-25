@@ -29,6 +29,11 @@ internal readonly record struct OgcFeaturesBatchEditOperation
     public Feature? StoredFeature { get; init; }
 }
 
+internal sealed record OgcFeaturesPatchChange(Feature Snapshot, IReadOnlySet<string> NamedProperties)
+{
+    public required bool NamesGeometry { get; init; }
+}
+
 internal readonly record struct OgcFeaturesEditRequest
 {
     public required OgcFeaturesEditOperation Operation { get; init; }
@@ -44,6 +49,8 @@ internal readonly record struct OgcFeaturesEditRequest
     public string? IfMatch { get; init; }
 
     public bool ClearAllProperties { get; init; }
+
+    public OgcFeaturesPatchChange? PatchChange { get; init; }
 
     // The service and published layer the collection was addressed through, as plugin edit hooks see them.
     public string? ServiceName { get; init; }
