@@ -80,6 +80,22 @@ public sealed partial class VersionManagementServerLayerRestrictionTests : IAsyn
     }
 
     [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/reconcile")]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
+    public async Task ConflictRequests_ServiceAddressedByItsMetadataId_AnswerLikeThoseByName()
+    {
+        var serviceMetadataId = _fixture.GetCurrentV2GraphSnapshot().Index.ServicesByName[ServiceId].Metadata.Id;
+        var versionById = $"/rest/services/{serviceMetadataId}/VersionManagementServer/versions/{_version}";
+
+        var reconciled = await SendFormAsync($"{versionById}/reconcile", ("f", "json"));
+        var resolved = await SendFormAsync($"{versionById}/resolveConflicts", ("conflicts", TakeVersion(_shownId)), ("f", "json"));
+
+        serviceMetadataId.Should().NotBe(ServiceId);
+        reconciled.Should().Contain(ShownName).And.Contain(HiddenName);
+        RemainingOf(resolved).Should().Be(1, resolved);
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/inspectConflicts")]
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/differences")]
     public async Task VersionReads_ProtocolTurnedOffOnTheLayer_LeaveOutItsRows()

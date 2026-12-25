@@ -7,6 +7,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.MultiTenancy;
 
 namespace Honua.Migration;
 
@@ -23,6 +24,7 @@ internal sealed partial class GeoservicesImportJobExecutor
 
         // Recovery reads the committed table under the same whole-table scope as ExecuteAsync.
         using var systemReads = JobSecurityScope.BeginSystem();
+        using var jobTenant = BackgroundJobTenant.Begin(request.TenantId);
         var licenseCancellation = _licensePolicy?.OperationCancellation ?? CancellationToken.None;
         using var recoveryCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, licenseCancellation);
         using var progress = new ImportJobProgressController<GeoservicesImportProgress>(job.OperationId,

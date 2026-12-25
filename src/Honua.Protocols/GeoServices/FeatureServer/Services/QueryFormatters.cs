@@ -73,6 +73,7 @@ internal sealed class QueryFormatter
                 _pbfFormatter.FormatAsPbfStream(result, resource, new PbfStreamEncodingOptions
                 {
                     ReturnGeometry = returnGeometry,
+                    ReturnCentroid = returnCentroid,
                     OutputSrid = outputSrid,
                     RequestedOutputSrid = requestedOutputSrid,
                     ReturnZ = returnZ,

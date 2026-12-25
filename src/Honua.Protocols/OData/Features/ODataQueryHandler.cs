@@ -290,12 +290,7 @@ internal sealed partial class ODataQueryHandler(
                 return layerValidation.ErrorResult!;
             }
 
-            var publicLayerId = ODataV2Lookups.ResolveStorageLayerId(
-                    layerValidation.Snapshot!,
-                    layerValidation.Publication,
-                    layerValidation.Resource!)
-                ?? layerValidation.Publication?.LayerIndex
-                ?? layerId;
+            var publicLayerId = SharedLayerName.PublicNumber(layerValidation.Snapshot, layerValidation.Publication!, layerId);
             var payload = ODataUtilityService.BuildLayerPayload(layerValidation.Resource!, publicLayerId, layerValidation.Publication);
             if (!string.IsNullOrWhiteSpace(select))
             {
@@ -487,7 +482,7 @@ internal sealed partial class ODataQueryHandler(
                 layerValidation.Snapshot!,
                 layerValidation.Publication,
                 resource);
-            var publicLayerId = storageLayerId ?? layerValidation.Publication?.LayerIndex ?? layerId;
+            var publicLayerId = SharedLayerName.PublicNumber(layerValidation.Snapshot, layerValidation.Publication!, layerId);
             if (!storageLayerId.HasValue)
             {
                 return ODataUtilityService.CreateODataError(
@@ -518,11 +513,9 @@ internal sealed partial class ODataQueryHandler(
                 publicLayerId.ToString(CultureInfo.InvariantCulture),
                 context.TraceIdentifier);
 
-            var effectiveFilter = ODataKeysetPaging.ApplyCursor(
-                deltaSince.HasValue
-                    ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaState?.UpperBoundTimestamp)
-                    : filter,
-                pageCursor.AfterObjectId);
+            var effectiveFilter = deltaSince.HasValue
+                ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaState?.UpperBoundTimestamp)
+                : filter;
 
             // OData v4 allows $top=0: a deliberately empty page. Short-circuit before
             // building/executing the data query so the empty page never emits an
@@ -585,6 +578,7 @@ internal sealed partial class ODataQueryHandler(
                 return ODataUtilityService.CreateODataError(context, "InvalidQuery", queryError);
             }
 
+            featureQuery = featureQuery with { AfterFeatureId = pageCursor.AfterObjectId };
             if (featureQuery.Limit is > 0 and < int.MaxValue)
             {
                 featureQuery = featureQuery with { Limit = featureQuery.Limit.Value + 1 };

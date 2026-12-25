@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -157,6 +158,94 @@ public sealed class McpMrtrApprovalTests
         (await ApprovalContinuation.TryResumeAsync(context, new(OperationId, "reader"), CancellationToken.None))
             .Should().BeNull();
         await _store.DidNotReceiveWithAnyArgs().GetAsync(default!, default);
+    }
+
+    [UnitTheory]
+    [InlineData(McpApprovedToolCall.OperationId)]
+    [InlineData(null)]
+    public async Task ProposingTool_UrlCapableAgent_IsSentToConsole_AndARetryAfterNinetyMinutesReadsTheProposal(string? operationId)
+    {
+        var clock = new SettableClock();
+        await using var services = ClockedServices(clock);
+        var tool = new ProposingTool(operationId);
+
+        var filed = await CallAsync(services, tool, state: null);
+        clock.Now += TimeSpan.FromMinutes(90);
+        _store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(Proposal(OperationProposalStatus.AwaitingApproval) with
+        {
+            OperationId = operationId,
+            RequestedBy = McpAuthorizationHelper.ResolveActorId(Agent()),
+        });
+        var retried = await CallAsync(services, tool, filed.InputRequired!.RequestState);
+
+        filed.InputRequired.InputRequests.Should().ContainKey(ApprovalContinuation.InputKey);
+        retried.StructuredContent!.Value.GetProperty("status").GetString().Should().Be("RequiresApproval");
+        retried.StructuredContent.Value.GetProperty("proposalId").GetString().Should().Be(ProposalId);
+        tool.Proposals.Should().Be(1, "a retry reads the filed proposal and never files another");
+    }
+
+    private ServiceProvider ClockedServices(TimeProvider clock) => new ServiceCollection()
+        .AddSingleton(new McpMrtrRuntime(new McpRequestStateCodec(Secret, clock), new Uri("https://console.example/")))
+        .AddSingleton(_store)
+        .BuildServiceProvider();
+
+    private static ClaimsPrincipal Agent() => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.NameIdentifier, "agent-1"), new Claim(ClaimTypes.Role, "agent")], "Test"));
+
+    private static async Task<McpToolsCallResult> CallAsync(IServiceProvider services, IMcpTool tool, string? state)
+    {
+        var context = new DefaultHttpContext { RequestServices = services, User = Agent() };
+        context.Items[McpModernProtocol.RequestItemKey] = true;
+        var parameters = new McpToolsCallParams
+        {
+            Name = tool.Name,
+            Meta = Json($$$"""{"io.modelcontextprotocol/clientCapabilities":{{{UrlCapable}}}}"""),
+        };
+        if (state is not null)
+        {
+            parameters.RequestState = Json(JsonSerializer.Serialize(state));
+            parameters.InputResponses = Json("""{"approve":{"action":"accept"}}""");
+        }
+
+        McpRequestContinuation.Refusal(context, tool, parameters).Should().BeNull();
+        return await McpCentralApprovalGate.InvokeAsync(
+            context, new McpGatedToolCall(tool, parameters.Arguments), CancellationToken.None);
+    }
+
+    private sealed class SettableClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class ProposingTool(string? proposalOperationId) : IMcpProposingTool
+    {
+        public int Proposals { get; private set; }
+
+        public string Name => "honua_execute_plan";
+
+        public string? ProposalOperationId => proposalOperationId;
+
+        public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;
+
+        public McpToolDescriptor Describe() => new() { Name = Name };
+
+        public Task<McpToolsCallResult> ProposeAsync(HttpContext httpContext, JsonElement? arguments, CancellationToken cancellationToken)
+        {
+            Proposals++;
+            return Task.FromResult(McpApprovalProposals.Result(new McpProposalReceipt
+            {
+                ProposalId = ProposalId,
+                Summary = "Run it.",
+                NextStep = "Read the proposal.",
+            }));
+        }
+
+        public Task<McpToolsCallResult> InvokeAsync(HttpContext httpContext, JsonElement? arguments, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private static DefaultHttpContext Attach(IServiceProvider services, string capabilities, string? approvalAction)

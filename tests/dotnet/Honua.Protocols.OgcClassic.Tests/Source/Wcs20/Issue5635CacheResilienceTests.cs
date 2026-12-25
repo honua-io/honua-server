@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Console.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Middleware;
 using Honua.Protocols.Ogc.Classic.Wcs20;
@@ -103,8 +104,8 @@ public sealed class Issue5635CacheResilienceTests
 
         TileJsonEndpoints.ResolveExtentStorageLayerId(snapshot, publication, resource, routeLayerId: 99)
             .Should().Be(41);
-        TileJsonEndpoints.ResolvePublicTileLayerId(snapshot, publication, routeLayerId: 99).Should().Be(41);
-        TileJsonEndpoints.ResolvePublicTileLayerId(null, publication, routeLayerId: 99).Should().Be(7);
+        SharedLayerName.PublicNumber(snapshot, publication, addressedNumber: 99).Should().Be(41);
+        SharedLayerName.PublicNumber(null, publication, addressedNumber: 99).Should().Be(7);
         TileJsonEndpoints.ResolveExtentStorageLayerId(null, publication, resource, routeLayerId: 99)
             .Should().Be(7);
     }

@@ -181,12 +181,14 @@ internal sealed partial class ODataBatchHandler
     private static string NormalizeBatchTargetUrl(string url)
     {
         var trimmed = url.Trim();
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
         {
-            return absoluteUri.PathAndQuery.TrimStart('/');
+            return trimmed.TrimStart('/');
         }
 
-        return trimmed.TrimStart('/');
+        var path = absoluteUri.PathAndQuery;
+        var servicePathStart = path.IndexOf("/odata/", StringComparison.OrdinalIgnoreCase);
+        return path[Math.Max(servicePathStart, 0)..].TrimStart('/');
     }
 
     private static bool TryNormalizeClientBatchTargetUrl(

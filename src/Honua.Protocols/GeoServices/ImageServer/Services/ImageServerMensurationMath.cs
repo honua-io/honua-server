@@ -69,180 +69,204 @@ internal static class ImageServerMensurationMath
         return NormalizeBearing(degrees);
     }
 
-    internal static double GeodesicRingAreaSquareMeters(IReadOnlyList<(double Lon, double Lat)> ring)
+    internal static double GeodesicRingAreaSquareMeters(
+        IReadOnlyList<(double Lon, double Lat)> ring,
+        MensurationBudget budget)
     {
         if (ring.Count < 3)
         {
             return 0d;
         }
 
-        var lons = new double[ring.Count];
-        var lats = new double[ring.Count];
-        for (var i = 0; i < ring.Count; i++)
+        var unwrapped = UnwrapRing(ring);
+        var area = new RingAreaSum(VertexMean(unwrapped, unwrapped.Length));
+        for (var i = 0; i < unwrapped.Length; i++)
         {
-            lons[i] = ring[i].Lon;
-            lats[i] = ring[i].Lat;
+            AddGeodesicEdge(area, (unwrapped[i], unwrapped[(i + 1) % unwrapped.Length]), budget);
         }
 
-        UnwrapLongitudesInPlace(lons);
-        var originLon = 0d;
-        var originLat = 0d;
-        for (var i = 0; i < lons.Length; i++)
-        {
-            originLon += lons[i];
-            originLat += lats[i];
-        }
+        return area.Close();
+    }
 
-        originLon /= lons.Length;
-        originLat /= lats.Length;
-
+    // Adds the start of the edge and a point about every 10 km along it.
+    private static void AddGeodesicEdge(
+        RingAreaSum area,
+        ((double Lon, double Lat) Start, (double Lon, double Lat) End) edge,
+        MensurationBudget budget)
+    {
         const double segmentMeters = 10_000d;
-        var densified = new List<(double X, double Y)>(ring.Count * 4);
-        for (var i = 0; i < ring.Count; i++)
+        var (length, bearing) = Wgs84Vincenty.Inverse(edge.Start, edge.End);
+        var steps = Math.Max(1, (int)Math.Ceiling(length / segmentMeters));
+        budget.TakeGeodesicSteps(steps);
+        for (var step = 0; step < steps; step++)
         {
-            var j = (i + 1) % ring.Count;
-            var start = (lons[i], lats[i]);
-            var end = (lons[j], lats[j]);
-            var edgeLength = Wgs84Vincenty.DistanceMeters(start.Item1, start.Item2, end.Item1, end.Item2);
-            var steps = Math.Max(1, (int)Math.Ceiling(edgeLength / segmentMeters));
-            var bearing = Wgs84Vincenty.InitialBearingDegrees(start.Item1, start.Item2, end.Item1, end.Item2);
-            for (var step = 0; step < steps; step++)
+            var point = step == 0
+                ? edge.Start
+                : Wgs84Vincenty.Direct(edge.Start.Lon, edge.Start.Lat, bearing, length * step / steps);
+            area.Add(point);
+        }
+    }
+
+    // Sums the area of a ring from its points in order, without keeping them, on an equal-area plane around the origin.
+    private sealed class RingAreaSum((double Lon, double Lat) origin)
+    {
+        private (double X, double Y)? _first;
+        private (double X, double Y) _last;
+        private double _doubledArea;
+
+        public void Add((double Lon, double Lat) position)
+        {
+            var point = Project(position);
+            if (_first is null)
             {
-                var point = step == 0
-                    ? start
-                    : Wgs84Vincenty.Direct(start.Item1, start.Item2, bearing, edgeLength * step / steps);
-                var distance = Wgs84Vincenty.DistanceMeters(originLon, originLat, point.Item1, point.Item2);
-                var azimuth = DegreesToRadians(
-                    Wgs84Vincenty.InitialBearingDegrees(originLon, originLat, point.Item1, point.Item2));
-                var halfAngle = Math.Min(distance / (2d * AuthalicEarthRadiusMeters), Math.PI / 2d);
-                var rho = 2d * AuthalicEarthRadiusMeters * Math.Sin(halfAngle);
-                densified.Add((rho * Math.Sin(azimuth), rho * Math.Cos(azimuth)));
+                _first = point;
             }
+            else
+            {
+                AddEdgeTo(point);
+            }
+
+            _last = point;
         }
 
-        return PlanarRingAreaSquareMeters(densified);
+        public double Close()
+        {
+            AddEdgeTo(_first ?? _last);
+            return Math.Abs(_doubledArea) / 2d;
+        }
+
+        private (double X, double Y) Project((double Lon, double Lat) position)
+        {
+            var (distance, azimuthDegrees) = Wgs84Vincenty.Inverse(origin, position);
+            var azimuth = DegreesToRadians(azimuthDegrees);
+            var halfAngle = Math.Min(distance / (2d * AuthalicEarthRadiusMeters), Math.PI / 2d);
+            var rho = 2d * AuthalicEarthRadiusMeters * Math.Sin(halfAngle);
+            return (rho * Math.Sin(azimuth), rho * Math.Cos(azimuth));
+        }
+
+        private void AddEdgeTo((double X, double Y) point)
+        {
+            _doubledArea += _last.X * point.Y;
+            _doubledArea -= point.X * _last.Y;
+        }
     }
 
     internal static double GeodesicPolygonAreaSquareMeters(
-        IReadOnlyList<IReadOnlyList<(double Lon, double Lat)>> rings)
+        IReadOnlyList<IReadOnlyList<(double Lon, double Lat)>> rings,
+        MensurationBudget budget)
     {
         if (rings.Count == 0)
         {
             return 0d;
         }
 
-        var exteriorRing = rings[0];
-        var total = GeodesicRingAreaSquareMeters(exteriorRing);
+        var exterior = new GeographicExteriorRing(rings[0]);
+        var total = GeodesicRingAreaSquareMeters(rings[0], budget);
         for (var i = 1; i < rings.Count; i++)
         {
-            var ring = rings[i];
-            var ringArea = GeodesicRingAreaSquareMeters(ring);
-            if (IsInteriorHoleRing(ring, exteriorRing, unwrapLongitudes: true))
-            {
-                total -= ringArea;
-            }
-            else
-            {
-                total += ringArea;
-            }
+            var ringArea = GeodesicRingAreaSquareMeters(rings[i], budget);
+            total += exterior.HasHole(rings[i], budget) ? -ringArea : ringArea;
         }
 
         return Math.Max(0d, total);
     }
 
     internal static double PlanarPolygonAreaSquareMeters(
-        IReadOnlyList<IReadOnlyList<(double X, double Y)>> rings)
+        IReadOnlyList<IReadOnlyList<(double X, double Y)>> rings,
+        MensurationBudget budget)
     {
         if (rings.Count == 0)
         {
             return 0d;
         }
 
-        var exteriorRing = rings[0];
-        var total = PlanarRingAreaSquareMeters(exteriorRing);
+        var exterior = new PlanarExteriorRing(rings[0]);
+        var total = PlanarRingAreaSquareMeters(rings[0]);
         for (var i = 1; i < rings.Count; i++)
         {
-            var ring = rings[i];
-            var ringArea = PlanarRingAreaSquareMeters(ring);
-            if (IsInteriorHoleRing(ring, exteriorRing, unwrapLongitudes: false))
-            {
-                total -= ringArea;
-            }
-            else
-            {
-                total += ringArea;
-            }
+            var ringArea = PlanarRingAreaSquareMeters(rings[i]);
+            total += exterior.HasHole(rings[i], budget) ? -ringArea : ringArea;
         }
 
         return Math.Max(0d, total);
     }
 
-    internal static bool IsInteriorHoleRing(
-        IReadOnlyList<(double X, double Y)> candidateRing,
-        IReadOnlyList<(double X, double Y)> exteriorRing,
-        bool unwrapLongitudes)
+    // The first ring of a polygon, measured once and then compared with each other ring.
+    internal abstract class ExteriorRing((double X, double Y)[] vertices)
     {
-        if (candidateRing.Count < 3 || exteriorRing.Count < 3)
+        private readonly double _signedArea = SignedRingArea(vertices);
+
+        protected (double X, double Y)[] Vertices => vertices;
+
+        public bool HasHole(IReadOnlyList<(double X, double Y)> candidate, MensurationBudget budget)
         {
-            return true;
+            if (candidate.Count < 3 || vertices.Length < 3)
+            {
+                return true;
+            }
+
+            var candidateArea = SignedRingArea(VerticesOf(candidate));
+            if (Math.Abs(_signedArea) > 1e-12 &&
+                Math.Abs(candidateArea) > 1e-12 &&
+                Math.Sign(_signedArea) != Math.Sign(candidateArea))
+            {
+                return true;
+            }
+
+            budget.TakeRingVertexChecks(vertices.Length);
+            var (testX, testY) = CentroidOf(candidate);
+            return IsPointInRing(testX, testY, vertices);
         }
 
-        var exteriorSigned = SignedRingArea(exteriorRing, unwrapLongitudes);
-        var candidateSigned = SignedRingArea(candidateRing, unwrapLongitudes);
-        if (Math.Abs(exteriorSigned) > 1e-12 &&
-            Math.Abs(candidateSigned) > 1e-12 &&
-            Math.Sign(exteriorSigned) != Math.Sign(candidateSigned))
-        {
-            return true;
-        }
+        protected abstract (double X, double Y)[] VerticesOf(IReadOnlyList<(double X, double Y)> ring);
 
-        if (!unwrapLongitudes)
-        {
-            var testPoint = SignedAreaCentroid(candidateRing, unwrapLongitudes: false);
-            return IsPointInRing(testPoint.X, testPoint.Y, exteriorRing);
-        }
-
-        var unwrappedExterior = UnwrapRing(exteriorRing);
-        var wrappedTestPoint = SignedAreaCentroid(candidateRing, unwrapLongitudes: true);
-        var refLon = ComputeLongitudeMidpoint(unwrappedExterior);
-        var alignedTestX = refLon + Wgs84Vincenty.NormalizeLongitudeDelta(wrappedTestPoint.X - refLon);
-        return IsPointInRing(alignedTestX, wrappedTestPoint.Y, unwrappedExterior);
+        protected abstract (double X, double Y) CentroidOf(IReadOnlyList<(double X, double Y)> ring);
     }
 
-    private static double SignedRingArea(IReadOnlyList<(double X, double Y)> ring, bool unwrapLongitudes)
+    internal sealed class PlanarExteriorRing(IReadOnlyList<(double X, double Y)> ring) : ExteriorRing([.. ring])
     {
-        if (ring.Count < 3)
+        protected override (double X, double Y)[] VerticesOf(IReadOnlyList<(double X, double Y)> ring) => [.. ring];
+
+        protected override (double X, double Y) CentroidOf(IReadOnlyList<(double X, double Y)> ring)
+            => SignedAreaCentroid(ring, unwrapLongitudes: false);
+    }
+
+    // Longitudes are unwrapped, so that a ring across the antimeridian is compared as one piece.
+    internal sealed class GeographicExteriorRing(IReadOnlyList<(double Lon, double Lat)> ring) : ExteriorRing(UnwrapRing(ring))
+    {
+        private double? _middleLongitude;
+
+        protected override (double X, double Y)[] VerticesOf(IReadOnlyList<(double X, double Y)> ring) => UnwrapRing(ring);
+
+        protected override (double X, double Y) CentroidOf(IReadOnlyList<(double X, double Y)> ring)
+        {
+            var middle = _middleLongitude ??= ComputeLongitudeMidpoint(Vertices);
+            var (longitude, latitude) = SignedAreaCentroid(ring, unwrapLongitudes: true);
+            return (middle + Wgs84Vincenty.NormalizeLongitudeDelta(longitude - middle), latitude);
+        }
+    }
+
+    private static double SignedRingArea((double X, double Y)[] ring)
+    {
+        if (ring.Length < 3)
         {
             return 0d;
         }
 
-        var xs = new double[ring.Count];
-        var ys = new double[ring.Count];
-        for (var i = 0; i < ring.Count; i++)
-        {
-            xs[i] = ring[i].X;
-            ys[i] = ring[i].Y;
-        }
-
-        if (unwrapLongitudes)
-        {
-            UnwrapLongitudesInPlace(xs);
-        }
-
         var area = 0d;
-        for (var i = 0; i < ring.Count; i++)
+        for (var i = 0; i < ring.Length; i++)
         {
-            var j = (i + 1) % ring.Count;
-            area += (xs[i] * ys[j]) - (xs[j] * ys[i]);
+            var j = (i + 1) % ring.Length;
+            area += (ring[i].X * ring[j].Y) - (ring[j].X * ring[i].Y);
         }
 
         return area / 2d;
     }
 
-    private static bool IsPointInRing(double x, double y, IReadOnlyList<(double X, double Y)> ring)
+    private static bool IsPointInRing(double x, double y, (double X, double Y)[] ring)
     {
         var inside = false;
-        for (int i = 0, j = ring.Count - 1; i < ring.Count; j = i++)
+        for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++)
         {
             var xi = ring[i].X;
             var yi = ring[i].Y;
@@ -315,7 +339,7 @@ internal static class ImageServerMensurationMath
             return 0d;
         }
 
-        return Math.Abs(SignedRingArea(ring, unwrapLongitudes: true));
+        return Math.Abs(SignedRingArea(UnwrapRing(ring)));
     }
 
     internal static (double X, double Y) SignedAreaCentroid(

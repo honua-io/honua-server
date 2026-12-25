@@ -53,6 +53,7 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
 
         AppendTimeRangeFilters(filter, sql, command);
         AppendScopeFilters(filter, sql, command);
+        AppendRuleFilters(filter, sql, command);
         AppendSeverityFilter(filter, sql, command);
         AppendIncidentFilter(filter, sql, command);
         AppendLifecycleFilter(filter, sql, command);
@@ -182,11 +183,25 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
             sql.Append(" AND e.objectid = @object_id");
             command.Parameters.AddWithValue("object_id", NpgsqlDbType.Bigint, objectId);
         }
+    }
 
+    private static void AppendRuleFilters(AlertEventFilter filter, StringBuilder sql, NpgsqlCommand command)
+    {
         if (filter.RuleId is { } ruleId)
         {
             sql.Append(" AND e.rule_id = @rule_id");
             command.Parameters.AddWithValue("rule_id", NpgsqlDbType.Bigint, ruleId);
+        }
+
+        if (filter.RuleName is { } ruleName)
+        {
+            sql.Append(" AND LOWER(r.rule_name) = LOWER(@rule_name)");
+            command.Parameters.AddWithValue("rule_name", NpgsqlDbType.Text, ruleName);
+        }
+
+        if (filter.Source is { } source)
+        {
+            sql.Append(source == AlertEventSource.Ops ? " AND e.rule_id IS NULL" : " AND e.rule_id IS NOT NULL");
         }
     }
 
