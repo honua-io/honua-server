@@ -38,10 +38,10 @@ internal sealed partial class DurableRestoreWorker
         var deployment = string.IsNullOrWhiteSpace(checkpoint.DeployOperationId)
             ? null
             : await store.GetAsync(checkpoint.DeployOperationId, cancellationToken).ConfigureAwait(false);
-        var restoredDatabase = $"The connection still names the restored database '{checkpoint.RestoredInstanceId}'";
+        var restoredDatabase = $"The connection was last pointed at the restored database '{checkpoint.RestoredInstanceId}'";
         switch (deployment?.Status)
         {
-            case WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling:
+            case WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling or WorkflowOperationStatus.RollbackRequested:
                 // A later pass settles the restore once the deployment has ended.
                 return;
             case WorkflowOperationStatus.Succeeded:

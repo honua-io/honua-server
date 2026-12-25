@@ -109,7 +109,8 @@ public sealed class DurableRestoreConnectionReturnTests
 
         var restore = await fixture.GetRestoreAsync();
         restore.Status.Should().Be(WorkflowOperationStatus.Failed);
-        restore.CurrentPhase.Should().Contain("final check").And.Contain(RestoredConnectionFixture.RestoredInstance);
+        restore.CurrentPhase.Should().Contain("final check")
+            .And.Contain($"last pointed at the restored database '{RestoredConnectionFixture.RestoredInstance}'");
         fixture.Secrets.Writes.Should().BeEmpty();
     }
 
@@ -126,6 +127,35 @@ public sealed class DurableRestoreConnectionReturnTests
         restore.CurrentPhase.Should().Contain(RestoredConnectionFixture.RestoredInstance).And.Contain("which image is in service");
         fixture.Secrets.Writes.Should().BeEmpty();
         await AssertCellIsClosedAsync(fixture);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Reconcile_PriorImageDeployIsRollingBack_LeavesTheConnectionUnchanged()
+    {
+        using var fixture = await RestoredConnectionFixture.AwaitingDeployAsync(WorkflowOperationStatus.RollbackRequested);
+
+        await fixture.ReconcileAsync(passes: 2);
+
+        (await fixture.GetRestoreAsync()).Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        fixture.Secrets.Writes.Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData(WorkflowOperationStatus.RolledBack, WorkflowOperationStatus.Failed, Original)]
+    [InlineData(WorkflowOperationStatus.ManualInterventionRequired, WorkflowOperationStatus.ManualInterventionRequired, Restored)]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Reconcile_PriorImageRollbackEnds_SettlesTheConnectionByItsOutcome(
+        WorkflowOperationStatus rollbackOutcome, WorkflowOperationStatus restoreStatus, string connectionHost)
+    {
+        using var fixture = await RestoredConnectionFixture.AwaitingDeployAsync(WorkflowOperationStatus.RollbackRequested);
+        await fixture.ReconcileAsync(passes: 1);
+
+        await fixture.EndDeployAsync(rollbackOutcome);
+        await fixture.ReconcileAsync(passes: 2);
+
+        (await fixture.GetRestoreAsync()).Status.Should().Be(restoreStatus);
+        fixture.Secrets.Host.Should().Be(connectionHost);
     }
 
     [UnitTest]
