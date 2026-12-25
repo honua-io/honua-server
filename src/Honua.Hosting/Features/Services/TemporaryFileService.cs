@@ -36,6 +36,19 @@ public interface ITemporaryFileService
     Task CleanupExpiredFilesAsync(CancellationToken cancellationToken = default);
 }
 
+internal readonly record struct TemporaryFileOwnerWrite(
+    byte[] Data,
+    string ContentType,
+    string AuthorizedPrincipalKey,
+    TimeSpan? Expiration = null);
+
+internal interface ITemporaryFileOwnerKeyStore
+{
+    Task<string> StoreTemporaryFileForOwnerAsync(
+        TemporaryFileOwnerWrite write,
+        CancellationToken cancellationToken = default);
+}
+
 public sealed class TemporaryFileOptions
 {
     public const string SectionName = "TemporaryFiles";
@@ -68,7 +81,7 @@ internal sealed class TemporaryStorageLimitExceededException : InvalidOperationE
     public int? RetryAfterSeconds { get; }
 }
 
-internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileService, IDisposable
+internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileService, ITemporaryFileOwnerKeyStore, IDisposable
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> SharedWriteGates = new(StringComparer.Ordinal);
     private static readonly TimeSpan OrphanDataFileSweepAge = TimeSpan.FromMinutes(1);
@@ -115,7 +128,27 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
         CancellationToken cancellationToken = default)
     {
         principal ??= _httpContextAccessor?.HttpContext?.User;
+        ValidateStorageRequest(data, contentType);
+        var authorizedPrincipalKey = TemporaryFilePrincipalKey.ResolveForStorage(principal);
+        return await StoreCoreAsync(data, contentType, authorizedPrincipalKey, expiration, cancellationToken).ConfigureAwait(false);
+    }
 
+    public async Task<string> StoreTemporaryFileForOwnerAsync(
+        TemporaryFileOwnerWrite write,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(write.AuthorizedPrincipalKey);
+        ValidateStorageRequest(write.Data, write.ContentType);
+        return await StoreCoreAsync(
+            write.Data,
+            write.ContentType,
+            write.AuthorizedPrincipalKey,
+            write.Expiration,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private void ValidateStorageRequest(byte[] data, string contentType)
+    {
         if (data.Length > _options.MaxFileSizeBytes)
         {
             throw new InvalidOperationException($"File size {data.Length} exceeds maximum allowed size {_options.MaxFileSizeBytes}");
@@ -125,8 +158,15 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
         {
             throw new InvalidOperationException($"Content type '{contentType}' is not allowed. Allowed types: {string.Join(", ", _allowedContentTypes)}");
         }
+    }
 
-        var authorizedPrincipalKey = TemporaryFilePrincipalKey.ResolveForStorage(principal);
+    private async Task<string> StoreCoreAsync(
+        byte[] data,
+        string contentType,
+        string? authorizedPrincipalKey,
+        TimeSpan? expiration,
+        CancellationToken cancellationToken)
+    {
         var quotaOwner = TemporaryFileQuota.OwnerOf(WorkCaller.Current);
 
         var fileId = Guid.NewGuid().ToString("N");

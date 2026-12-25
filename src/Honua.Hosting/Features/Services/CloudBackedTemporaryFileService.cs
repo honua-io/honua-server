@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -17,7 +18,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Services;
 
-internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, IDisposable
+internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, ITemporaryFileOwnerKeyStore, IDisposable
 {
     private const string TemporaryFolder = "temporary-files";
     private const string TemporaryPrefix = TemporaryFolder + "/";
@@ -90,8 +91,43 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
         }
 
         ValidateCloudStorageRequest(data, contentType);
+        var principalKey = TemporaryFilePrincipalKey.ResolveForStorage(principal);
+        return await StoreCloudCoreAsync(data, contentType, principalKey, expiration, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<string> StoreTemporaryFileForOwnerAsync(
+        TemporaryFileOwnerWrite write,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(write.AuthorizedPrincipalKey);
+
+        if (!UseCloudStorage)
+        {
+            return await _localFileService.StoreTemporaryFileForOwnerAsync(
+                write,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        ValidateCloudStorageRequest(write.Data, write.ContentType);
+        return await StoreCloudCoreAsync(
+            write.Data,
+            write.ContentType,
+            write.AuthorizedPrincipalKey,
+            write.Expiration,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+        Justification = "The acquired lease is disposed by its using declaration and released in the finally block.")]
+    private async Task<string> StoreCloudCoreAsync(
+        byte[] data,
+        string contentType,
+        string? principalKey,
+        TimeSpan? expiration,
+        CancellationToken cancellationToken)
+    {
         var quotaOwner = TemporaryFileQuota.OwnerOf(WorkCaller.Current);
-        var cloudMetadata = BuildCloudMetadata(principal, quotaOwner);
+        var cloudMetadata = BuildCloudMetadata(principalKey, quotaOwner);
 
         await _cloudWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -456,7 +492,7 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
         return new StoredTemporaryFile(owner, file.SizeBytes);
     }
 
-    private static ImmutableDictionary<string, string> BuildCloudMetadata(ClaimsPrincipal? principal, string? quotaOwner)
+    private static ImmutableDictionary<string, string> BuildCloudMetadata(string? principalKey, string? quotaOwner)
     {
         var metadata = ImmutableDictionary<string, string>.Empty;
         if (quotaOwner is not null)
@@ -464,7 +500,6 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
             metadata = metadata.Add(QuotaOwnerMetadataKey, quotaOwner);
         }
 
-        var principalKey = TemporaryFilePrincipalKey.ResolveForStorage(principal);
         return string.IsNullOrWhiteSpace(principalKey)
             ? metadata
             : metadata.Add(AuthorizedPrincipalMetadataKey, principalKey);
