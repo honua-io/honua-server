@@ -208,6 +208,17 @@ class InstallSkillTests(QuickstartFixture, unittest.TestCase):
         for saved in (lost / 'secrets').iterdir():
             self.assertEqual(saved.read_bytes(), (self.install / 'secrets' / saved.name).read_bytes())
 
+    def test_restore_list_names_every_file_storage_volume_and_the_install_path(self):
+        volumes = set()
+        for compose in self.install.glob('compose*.yaml'):
+            volumes.update(re.findall(r'^\s*- ([\w-]+):/var/lib/honua/storage$', compose.read_text(), re.M))
+        self.assertEqual({'storage', 'compose-manager-storage'}, volumes)
+
+        restore = section(self.skill, 'Keep for a restore')
+        for volume in volumes:
+            self.assertIn(f'`{volume}`', restore)
+        self.assertIn('same absolute path', restore)
+
 
 class SkillStepTests(unittest.TestCase):
     def test_wildfire_skill_names_the_source_of_each_id_before_using_it(self):
@@ -220,6 +231,13 @@ class SkillStepTests(unittest.TestCase):
             found = skill.find(step, position)
             self.assertNotEqual(-1, found, f'{step} is missing or comes too early')
             position = found
+
+    def test_agent_guide_counts_and_lists_every_shipped_skill(self):
+        shipped = sorted(path.parent.name for path in (ROOT / 'skills').glob('*/SKILL.md'))
+        guide = section((ROOT / 'docs/guides/connect/working-with-ai-agents.md').read_text(), '7. Operating skills')
+        number_words = ('zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten')
+        self.assertIn(f'contains {number_words[len(shipped)]} optional Agent Skills', guide)
+        self.assertEqual(shipped, sorted(re.findall(r'^- `skills/([\w-]+)/SKILL\.md`:', guide, re.M)))
 
     def test_exports_skill_names_every_export_status(self):
         models = (ROOT / 'src/Honua.Server/Features/Admin/Exports/ExportAdminModels.cs').read_text()

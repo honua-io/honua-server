@@ -57,12 +57,15 @@ For Vault Transit, or for a web identity token, use the settings in
 
 ## Keep for a restore
 
-Tell the person to back up all of these. A restore on another host needs every one:
+Tell the person to back up all of these. A restore on another host needs every one, with the package
+extracted at the same absolute path as before; `quickstart.py` stops when the install directory moved:
 
 - `.env`: the settings, with the references to the managed keys.
 - `managed-keys.json`: the record of the keys this install was created with.
 - `secrets/`: the generated credentials.
 - Both PostgreSQL databases, serving and management.
+- Both file storage volumes, `storage` (serving: uploads, attachments and job output) and
+  `compose-manager-storage` (management). Copy them together with the databases, which refer to these files.
 - The two managed keys and their older versions. They stay in the provider, not in the package.
   Without them the restored databases cannot be read.
 
