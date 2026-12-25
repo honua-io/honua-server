@@ -160,8 +160,8 @@ public sealed class GeoJsonArtifactCodecTests
     [InlineData("""{"type":"name","properties":{"name":"CRS84"}}""", 4326)]
     public void TryParseJson_DeclaredGeoJsonCrs_AppliesSrid(string crsJson, int expectedSrid)
     {
-        var json = $$"""
-            {"type":"FeatureCollection","crs":{{crsJson}},"features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]}
+        var json = $$$"""
+            {"type":"FeatureCollection","crs":{{{crsJson}}},"features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]}
             """;
 
         FeatureCollectionArtifact.TryParseJson(json, out var parsed, out var error).Should().BeTrue(error);
