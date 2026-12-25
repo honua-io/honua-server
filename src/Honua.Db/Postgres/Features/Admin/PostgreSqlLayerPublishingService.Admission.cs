@@ -221,6 +221,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var publicationScope = ResolvePublicationScope(request.Namespace, _tenantContext?.TenantId);
         var (scopeGraph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
         ValidatePublicationScope(scopeGraph, serviceName, publicationScope);
+        PublishedServiceOrganization.RequireNewService(scopeGraph, serviceName, request);
         PublishedServiceOrganization.RequirePublicNameForNewService(scopeGraph, serviceName, request);
         return new(source, serviceName, publicationScope);
     }
