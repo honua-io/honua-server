@@ -42,7 +42,7 @@ public sealed class MapServerExportTilesJobResultTests
     private static async Task<string> SubmitAsync(HttpClient client, string server)
     {
         using var response = await client.GetAsync(
-            $"{server}/exportTiles?f=json&storageFormatType=esriMapCacheStorageModeCompactV2"
+            $"{server}/exportTiles?f=json&storageFormat=tpkx"
             + "&exportExtent=-180,-85,180,85&exportExtentSR=4326&levels=0,1&maxTiles=1000");
         return (await response.ReadGeoServicesSuccessAsync()).GetProperty("jobId").GetString()!;
     }
