@@ -21,10 +21,6 @@ namespace Honua.Protocols.SensorThings;
 
 internal static partial class SensorThingsEndpoints
 {
-    internal const int MaxExpandedEntities = 2_000;
-
-    internal const int MaxExpansionQueries = 256;
-
     private sealed record Resource(string Set, long? Id, string? ParentSet = null, long? ParentId = null, string? Navigation = null, string? Property = null, bool Raw = false, bool Reference = false);
 
     private static void MapCoreEntityEndpoints(IEndpointRouteBuilder endpoints)
@@ -283,6 +279,7 @@ internal static partial class SensorThingsEndpoints
             resource.ParentSet, resource.ParentId, resource.Navigation, plan.Options.Count,
             IncludeDerivedDatastreamIntervals(resource.Set, plan)), shaping.Http.RequestAborted).ConfigureAwait(false);
         var pageEntities = page.Entities.Take(plan.Options.Top).ToArray();
+        var kept = pageEntities.Length;
         var valueArray = new JsonArray();
         if (resource.Reference)
         {
@@ -293,13 +290,14 @@ internal static partial class SensorThingsEndpoints
         }
         else
         {
-            var shapedEntities = await ShapeEntitiesAsync(shaping, new() { Set = resource.Set, Entities = pageEntities, Plan = plan, Depth = 0 }).ConfigureAwait(false);
+            var shapedEntities = await ShapePageAsync(shaping, (resource.Set, pageEntities, plan)).ConfigureAwait(false);
+            kept = shapedEntities.Length;
             foreach (var shaped in shapedEntities) valueArray.Add((JsonNode)shaped);
         }
 
         var result = new JsonObject { ["value"] = valueArray };
         if (plan.Options.Count) result["@iot.count"] = page.Count;
-        if (page.Entities.Count > plan.Options.Top && plan.Options.Top > 0 && plan.Options.NextSkip is { } skip) result["@iot.nextLink"] = Continuation(shaping.Http, skip);
+        if (page.Entities.Count > kept && plan.Options.Top > 0 && plan.Options.NextSkipAfter(kept) is { } skip) result["@iot.nextLink"] = Continuation(shaping.Http, skip);
         return JsonResponse(result);
     }
 
@@ -372,34 +370,6 @@ internal static partial class SensorThingsEndpoints
                 }
 
                 break;
-        }
-    }
-
-    private sealed class ExpansionBudget
-    {
-        private int _entitiesRemaining = MaxExpandedEntities;
-        private int _queriesRemaining = MaxExpansionQueries;
-
-        public int EntitiesRemaining => _entitiesRemaining;
-
-        public void ChargeQuery()
-        {
-            if (_queriesRemaining <= 0)
-            {
-                throw new SensorThingsValidationException("$expand exceeds the maximum number of related queries.");
-            }
-
-            _queriesRemaining--;
-        }
-
-        public void ChargeEntities(int count)
-        {
-            if (count > _entitiesRemaining)
-            {
-                throw new SensorThingsValidationException("$expand exceeds the maximum number of related entities.");
-            }
-
-            _entitiesRemaining -= count;
         }
     }
 

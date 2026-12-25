@@ -21,39 +21,39 @@ public sealed class StaQueryOptionsPagingTests
     }
 
     [UnitTest]
-    public void NextSkip_WithinInt32Range_AdvancesByTop()
+    public void NextSkipAfter_WithinInt32Range_AdvancesByTop()
     {
         var options = Parse("?$skip=2&$top=2");
 
         options.Skip.Should().Be(2);
         options.Top.Should().Be(2);
-        options.NextSkip.Should().Be(4);
+        options.NextSkipAfter(options.Top).Should().Be(4);
     }
 
     [UnitTest]
-    public void NextSkip_AtTheLastAddressableOffset_StillAdvances()
+    public void NextSkipAfter_AtTheLastAddressableOffset_StillAdvances()
     {
         var options = Parse($"?$skip={int.MaxValue - 1000}&$top=1000");
 
-        options.NextSkip.Should().Be(int.MaxValue);
+        options.NextSkipAfter(options.Top).Should().Be(int.MaxValue);
     }
 
     [UnitTest]
-    public void NextSkip_WhenTheNextOffsetWouldExceedInt32_IsNull()
+    public void NextSkipAfter_WhenTheNextOffsetWouldExceedInt32_IsNull()
     {
         var options = Parse($"?$skip={int.MaxValue - 999}&$top=1000");
 
         options.Skip.Should().Be(int.MaxValue - 999);
         options.Top.Should().Be(1000);
-        options.NextSkip.Should().BeNull();
+        options.NextSkipAfter(options.Top).Should().BeNull();
     }
 
     [UnitTest]
-    public void NextSkip_AtTheMaximumSkip_IsNull()
+    public void NextSkipAfter_AtTheMaximumSkip_IsNull()
     {
         var options = Parse($"?$skip={int.MaxValue}&$top=100");
 
-        options.NextSkip.Should().BeNull();
+        options.NextSkipAfter(options.Top).Should().BeNull();
     }
 
     [UnitTest]
@@ -62,7 +62,7 @@ public sealed class StaQueryOptionsPagingTests
         var options = Parse("?$skip=2147483648&$top=100");
 
         options.Skip.Should().Be(int.MaxValue);
-        options.NextSkip.Should().BeNull();
+        options.NextSkipAfter(options.Top).Should().BeNull();
     }
 
     [UnitTest]
@@ -71,7 +71,7 @@ public sealed class StaQueryOptionsPagingTests
         var options = Parse("?$skip=99999999999999999999999999&$top=100");
 
         options.Skip.Should().Be(int.MaxValue);
-        options.NextSkip.Should().BeNull();
+        options.NextSkipAfter(options.Top).Should().BeNull();
     }
 
     [UnitTest]
@@ -88,7 +88,7 @@ public sealed class StaQueryOptionsPagingTests
         var options = Parse("?$skip=not-a-number&$top=10");
 
         options.Skip.Should().Be(0);
-        options.NextSkip.Should().Be(10);
+        options.NextSkipAfter(options.Top).Should().Be(10);
     }
 
     [UnitTest]
