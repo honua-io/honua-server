@@ -89,6 +89,7 @@ public sealed class GeometryDifferenceJobExecutorTests
 
         var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
         result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.IsRetryable.Should().BeFalse();
         result.ErrorMessage.Should().Contain("empty");
     }
 
