@@ -13,6 +13,7 @@ using Honua.Ai.Protocols.Mcp.Views;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 
@@ -595,6 +596,9 @@ internal sealed partial class McpDataAccessSurface
         catch (OperationCanceledException)
         {
             RecordToolCancellation(execution);
+            await AuditAsync(
+                httpContext,
+                McpAccessAudit.ToolCall(tool.Name, parameters.Arguments, McpErrorMapper.Codes.Cancelled)).ConfigureAwait(false);
             throw;
         }
         // Intentionally generic: this is the top-level MCP tool-invocation boundary. Per MCP
@@ -944,6 +948,14 @@ internal sealed partial class McpDataAccessSurface
             && codeElement.ValueKind == JsonValueKind.String)
         {
             return codeElement.GetString() ?? McpErrorMapper.Codes.Internal;
+        }
+
+        if (structured.ValueKind == JsonValueKind.Object
+            && structured.TryGetProperty("status", out var status)
+            && status.ValueKind == JsonValueKind.String
+            && status.ValueEquals(nameof(OperationHandleStatus.Denied)))
+        {
+            return McpErrorMapper.Codes.PermissionDenied;
         }
 
         return McpErrorMapper.Codes.Internal;

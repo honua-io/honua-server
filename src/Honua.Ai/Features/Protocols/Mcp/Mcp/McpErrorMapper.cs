@@ -34,6 +34,7 @@ internal static class McpErrorMapper
         public const string InvalidRequestState = "invalid_request_state";
         public const string Unavailable = "unavailable";
         public const string AlreadyExists = "already_exists";
+        public const string Cancelled = "cancelled";
         public const string Internal = "internal";
     }
 
@@ -42,7 +43,7 @@ internal static class McpErrorMapper
     {
         Code = -32800,
         Message = "Request cancelled before completion.",
-        Data = new McpErrorData { Code = "cancelled" }
+        Data = new McpErrorData { Code = Codes.Cancelled }
     };
 
     public static McpJsonRpcError RequestRegistryUnavailable() => new()
