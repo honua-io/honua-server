@@ -90,6 +90,7 @@ Run `POST /api/v1/forms/{formId}/submissions` with this body:
 - An update that loses a race with another writer is checked and written again on the new row. If an update or delete still loses, the response is `failed` with `retryable: true`, nothing is saved, and the same `idempotencyKey` can be sent again.
 - Attachments upload only after a successful create/update edit resolves the target feature id.
 - Runtime validation enforces the current target field policy. Submitted values for read-only or hidden target fields are rejected; updates also reject changes or null removals of the bound GlobalID. Going live with a Form does not freeze target field permissions.
+- A required field or attachment is demanded only while its `visibility` rule shows it. A field that depends on a hidden field is hidden too, and an attachment in a repeat row follows the answers of its own row. Rules read the submitted answers: on a create, an answer the submission leaves out counts as empty; an update is partial, so an answer it leaves out does not hide anything. To go live, a field with a visibility rule needs a nullable target attribute. XLSForm packages use `relevanceExpression` instead of `visibility`; going live refuses a visibility rule on their fields.
 
 ### Offline policy
 

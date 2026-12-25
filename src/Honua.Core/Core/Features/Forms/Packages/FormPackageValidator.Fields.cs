@@ -21,6 +21,11 @@ public sealed partial class FormPackageValidator
             }
 
             ValidateFieldIdentity(field, sectionIds, issues);
+            ValidateVisibilityRule(field, package.Fields, issues);
+            if (field.Visibility is not null && FormXlsFormExpressions.IsEnabled(package))
+            {
+                AddError(issues, "xlsFormVisibilityUnsupported", $"Field '{field.FieldId}' of an XLSForm package needs a relevanceExpression instead of a visibility rule.", field.FieldId);
+            }
 
             if (UsesVirtualFieldBinding(package, field))
             {
@@ -40,7 +45,6 @@ public sealed partial class FormPackageValidator
             }
 
             ValidateFieldBinding(field, new(layerField, package.ExpressionLanguage), issues);
-            ValidateVisibilityRule(field, package.Fields, issues);
         }
 
         ValidateVisibilityCycles(package.Fields, issues);
@@ -95,12 +99,13 @@ public sealed partial class FormPackageValidator
 
         if (!layerField.Nullable &&
             ((!field.Required && field.DefaultValue is null && field.CalculatedExpression is null) ||
+             field.Visibility is not null ||
              (isXlsForm && field.RelevanceExpression is not null)))
         {
             AddError(
                 issues,
                 "requiredStateMismatch",
-                $"Target field '{layerField.Name}' is non-nullable; form field '{field.FieldId}' must be required or declare a default value.",
+                $"Target field '{layerField.Name}' is non-nullable; form field '{field.FieldId}' must be always visible, and required or have a default value.",
                 field.FieldId);
         }
 
