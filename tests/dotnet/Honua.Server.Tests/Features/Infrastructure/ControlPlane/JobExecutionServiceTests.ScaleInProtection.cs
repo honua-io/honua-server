@@ -289,7 +289,7 @@ public sealed partial class JobExecutionServiceTests
             Bodies.Add(body);
             if (Status != HttpStatusCode.OK)
             {
-                return Answer($$"""{"error":{"Code":"{{ErrorCode}}","Message":"Not set"}}""");
+                return Answer($$$"""{"error":{"Code":"{{{ErrorCode}}}","Message":"Not set"}}""");
             }
 
             if (Declines)
