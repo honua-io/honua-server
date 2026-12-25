@@ -447,6 +447,8 @@ Geometry Service request budgets:
   per-geometry vertex limit before it is sampled; a geometry over it returns a 400 error.
   `distance` samples both geometries under the same limit, and also returns a 400 error
   when their sampled vertex counts multiply to more than 10,000,000.
+  A planar `distance` has a [fixed limit](../configuration/environment-variables.md#fixed-request-limits)
+  on the comparisons it makes.
 - Every operation that returns geometries counts the result geometries it builds. One
   request may build twice the geometry text it sent, or an allowance if that is larger:
   `Limits:Edits:MaxPayloadSize` for a signed-in caller and a quarter of it for a caller
