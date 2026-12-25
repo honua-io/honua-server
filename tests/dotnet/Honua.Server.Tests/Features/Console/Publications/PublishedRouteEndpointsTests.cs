@@ -177,6 +177,9 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
                 .And.Contain("\"revoked\":false").And.NotContain(linkId, path);
         }
 
+        (await ReadLinkAsync(_adminClient, publicationId)).LinkId.Should().Be(linkId);
+        (await ReadLinkAsync(reader, publicationId)).LinkId.Should().BeNull();
+
         var link = $"/api/v1/published/open-link-map?link={linkId}";
         (await _anonymousClient.GetAsync(link)).StatusCode.Should().Be(HttpStatusCode.OK);
         await UpdatePolicyAsync(publicationId, new UpdatePublicationPolicyRequest { RevokePublicLinkId = linkId });
@@ -260,6 +263,14 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var view = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return view.RootElement.TryGetProperty("contentPayload", out var payload) ? payload.GetString() : null;
+    }
+
+    private static async Task<ContentPublicLink> ReadLinkAsync(HttpClient client, string publicationId)
+    {
+        var body = await ReadPublicationsAsync(client, $"/{publicationId}");
+        body.Should().Contain("\"linkId\":");
+        var detail = JsonSerializer.Deserialize(body, ContentPublicationJsonContext.Default.ContentPublicationDetail)!;
+        return detail.Route.Policy.PublicLink.Links.Should().ContainSingle().Subject;
     }
 
     private static async Task<string> ReadPublicationsAsync(HttpClient client, string path)

@@ -99,6 +99,7 @@ public sealed record ContentPublicLink
 {
     // The id of a link without a token is part of a full administrator's view.
     [JsonPropertyName("linkId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public required string? LinkId { get; init; }
 
     // The stored value is a hash of the link token, never the raw token.
