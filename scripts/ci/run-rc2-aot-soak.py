@@ -60,6 +60,23 @@ def create_soak_api_keys(base_url: str, admin_key: str, count: int = 2) -> tuple
     return tuple(keys)
 
 
+def _run_soak_process(base_url: str, app_container: str, admin_key: str) -> None:
+    # FairShare caps any single caller (even signed-in) to 1/2 active slots and 4/8 waiters
+    # at 1 GiB; two distinct read API keys exercise both slots (2/2) and all 8 queue spots.
+    soak_keys = create_soak_api_keys(base_url, admin_key, count=2)
+    soak_env = {**os.environ, "HONUA_SOAK_API_KEYS": ",".join(soak_keys)}
+    subprocess.run([
+        sys.executable, str(SOAK_SCRIPT),
+        "--base-url", base_url,
+        "--container-name", app_container,
+        "--duration", os.environ["SOAK_DURATION"],
+        "--concurrency", "8",
+        "--max-rss-drift-pct", "20.0",
+        "--max-error-rate", "0.0",
+        "--scorecard", SCORECARD,
+    ], check=True, env=soak_env)
+
+
 def main() -> int:
     architecture, platform_digest = resolve_soak_target()
     image = f"ghcr.io/honua-io/honua-server@{platform_digest}"
@@ -75,20 +92,7 @@ def main() -> int:
     )
     session = start_container_stack(image, os.environ["POSTGIS_IMAGE"], options)
     try:
-        # FairShare caps any single caller (even signed-in) to 1/2 active slots and 4/8 waiters
-        # at 1 GiB; two distinct read API keys exercise both slots (2/2) and all 8 queue spots.
-        soak_keys = create_soak_api_keys(session.base_url, admin_key, count=2)
-        soak_env = {**os.environ, "HONUA_SOAK_API_KEYS": ",".join(soak_keys)}
-        subprocess.run([
-            sys.executable, str(SOAK_SCRIPT),
-            "--base-url", session.base_url,
-            "--container-name", session.app_container,
-            "--duration", os.environ["SOAK_DURATION"],
-            "--concurrency", "8",
-            "--max-rss-drift-pct", "20.0",
-            "--max-error-rate", "0.0",
-            "--scorecard", SCORECARD,
-        ], check=True, env=soak_env)
+        _run_soak_process(session.base_url, session.app_container, admin_key)
         oom_count = int(container_was_oom_killed(session.app_container))
         return emit_proof([
             "aot-soak",
