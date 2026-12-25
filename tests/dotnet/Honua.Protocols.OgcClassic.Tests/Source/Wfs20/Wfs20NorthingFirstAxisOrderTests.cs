@@ -101,6 +101,33 @@ public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
             .Should().Contain(name);
     }
 
+    [IntegrationTheory]
+    [InlineData("EPSG:4326")]
+    [InlineData("urn:ogc:def:crs:EPSG::4326")]
+    [InlineData("EPSG:4152")]
+    [InlineData(null)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs10, "GetFeature")]
+    public async Task GetFeature_Wfs10FilterInGeographicCrs_ReadsTheLongitudeFirst(string? srsName)
+    {
+        const string name = "longitude-first-filter";
+        await InsertLaeaPointAsync("2.0.0", name);
+        var srsAttribute = srsName is null ? "" : $" srsName=\"{srsName}\"";
+
+        (await GetAsync(FilterUrl("9.9,51.9 10.1,52.1"))).Should().Contain(name);
+        (await GetAsync(FilterUrl("51.9,9.9 52.1,10.1"))).Should().NotContain(name);
+
+        string FilterUrl(string coordinates)
+            => $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.0.0&TYPENAME={TypeName}&FILTER=" + Uri.EscapeDataString(
+                $"""
+                <ogc:Filter xmlns:ogc="http://www.opengis.net/ogc" xmlns:gml="http://www.opengis.net/gml"><ogc:BBOX>
+                <ogc:PropertyName>shape</ogc:PropertyName>
+                <gml:Box{srsAttribute}><gml:coordinates>{coordinates}</gml:coordinates></gml:Box>
+                </ogc:BBOX></ogc:Filter>
+                """);
+    }
+
     private async Task<string> InsertLaeaPointAsync(string version, string name)
     {
         var (wfsNamespace, gmlNamespace) = version == "2.0.0"

@@ -73,13 +73,13 @@ internal sealed partial class Wfs20Handler
             cancellationToken).ConfigureAwait(false);
     }
 
-    // WFS 1.0.0 writes the easting first in every projected CRS.
-    private static XElement RestateWfs10ProjectedFilter(XElement filter, int defaultSrid)
+    // WFS 1.0.0 writes the longitude or the easting first in every CRS, also when srsName is a URN or omitted.
+    private static XElement RestateWfs10Filter(XElement filter, int defaultSrid)
     {
         var restated = new XElement(filter);
         foreach (var geometry in GmlOrdinateAxes.TopLevelGeometries(restated).ToArray())
         {
-            if (ResolveEpsgGeometryCrs(geometry, defaultSrid) is { IsGeographic: false, AxisOrder: AxisOrder.NorthEast })
+            if (ResolveEpsgGeometryCrs(geometry, defaultSrid) is { AxisOrder: AxisOrder.NorthEast })
             {
                 GmlOrdinateAxes.SwapHorizontalAxes(geometry);
             }
