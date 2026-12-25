@@ -75,7 +75,7 @@ internal sealed class GeoArrowQueryFormatter
         }
 
         var schema = BuildSchema(
-            selectedFields, includeGeometry, resource, srid, returnZ, runtimeFields, geometryTypes);
+            selectedFields, objectIdFieldName, includeGeometry, resource, srid, returnZ, runtimeFields, geometryTypes);
         var recordBatch = BuildRecordBatch(
             features,
             selectedFields,
@@ -101,6 +101,7 @@ internal sealed class GeoArrowQueryFormatter
 
     private static Apache.Arrow.Schema BuildSchema(
         List<MetadataV2Field> selectedFields,
+        string objectIdFieldName,
         bool includeGeometry,
         MetadataV2Object resource,
         int srid,
@@ -112,7 +113,8 @@ internal sealed class GeoArrowQueryFormatter
 
         foreach (var field in selectedFields)
         {
-            fields.Add(CreateArrowField(field));
+            var isObjectIdField = field.Name.Equals(objectIdFieldName, StringComparison.OrdinalIgnoreCase);
+            fields.Add(CreateArrowField(field, isObjectIdField));
         }
 
         var occupiedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -157,21 +159,25 @@ internal sealed class GeoArrowQueryFormatter
         return new Apache.Arrow.Schema(fields, schemaMetadata);
     }
 
-    private static Apache.Arrow.Field CreateArrowField(MetadataV2Field field)
+    private static Apache.Arrow.Field CreateArrowField(MetadataV2Field field, bool isObjectIdField)
     {
-        IArrowType arrowType = field.Type switch
-        {
-            MetadataV2FieldType.BigInteger => Int64Type.Default,
-            MetadataV2FieldType.Integer => Int32Type.Default,
-            MetadataV2FieldType.Float => FloatType.Default,
-            MetadataV2FieldType.Double or MetadataV2FieldType.Decimal => DoubleType.Default,
-            MetadataV2FieldType.Boolean => BooleanType.Default,
-            MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => new TimestampType(TimeUnit.Microsecond, "UTC"),
-            MetadataV2FieldType.Date => Date32Type.Default,
-            MetadataV2FieldType.Time => new Time64Type(TimeUnit.Microsecond),
-            MetadataV2FieldType.Binary => BinaryType.Default,
-            _ => StringType.Default
-        };
+        // Feature.Id is 64-bit, so widen integer object ID columns to Int64 (matching GeoParquet)
+        // rather than dropping out-of-range IDs to null.
+        IArrowType arrowType = isObjectIdField && field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
+            ? Int64Type.Default
+            : field.Type switch
+            {
+                MetadataV2FieldType.BigInteger => Int64Type.Default,
+                MetadataV2FieldType.Integer => Int32Type.Default,
+                MetadataV2FieldType.Float => FloatType.Default,
+                MetadataV2FieldType.Double or MetadataV2FieldType.Decimal => DoubleType.Default,
+                MetadataV2FieldType.Boolean => BooleanType.Default,
+                MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => new TimestampType(TimeUnit.Microsecond, "UTC"),
+                MetadataV2FieldType.Date => Date32Type.Default,
+                MetadataV2FieldType.Time => new Time64Type(TimeUnit.Microsecond),
+                MetadataV2FieldType.Binary => BinaryType.Default,
+                _ => StringType.Default
+            };
 
         return new Apache.Arrow.Field(field.Name, arrowType, field.Nullable);
     }
@@ -313,10 +319,15 @@ internal sealed class GeoArrowQueryFormatter
         MetadataV2Field field,
         bool isObjectIdField)
     {
+        if (isObjectIdField && field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)
+        {
+            return BuildInt64Array(features, field.Name, isObjectIdField: true);
+        }
+
         return field.Type switch
         {
-            MetadataV2FieldType.BigInteger => BuildInt64Array(features, field.Name, isObjectIdField),
-            MetadataV2FieldType.Integer => BuildInt32Array(features, field.Name, isObjectIdField),
+            MetadataV2FieldType.BigInteger => BuildInt64Array(features, field.Name, isObjectIdField: false),
+            MetadataV2FieldType.Integer => BuildInt32ArrayByName(features, field.Name),
             MetadataV2FieldType.Float => BuildFloatArray(features, field.Name),
             MetadataV2FieldType.Double or MetadataV2FieldType.Decimal => BuildDoubleArray(features, field.Name),
             MetadataV2FieldType.Boolean => BuildBooleanArray(features, field.Name),
@@ -342,33 +353,6 @@ internal sealed class GeoArrowQueryFormatter
             else if (isObjectIdField)
             {
                 builder.Append(features[i].Id);
-            }
-            else
-            {
-                builder.AppendNull();
-            }
-        }
-
-        return builder.Build();
-    }
-
-    private static Int32Array BuildInt32Array(IReadOnlyList<Feature> features, string fieldName, bool isObjectIdField)
-    {
-        var builder = new Int32Array.Builder();
-        for (var i = 0; i < features.Count; i++)
-        {
-            var value = GeoParquetQueryFormatter.GetAttributeValue(features[i], fieldName);
-            var converted = TryConvertInt32(value);
-            if (converted.HasValue)
-            {
-                builder.Append(converted.Value);
-            }
-            else if (isObjectIdField && features[i].Id >= int.MinValue && features[i].Id <= int.MaxValue)
-            {
-                // OID fallback. When an Integer-typed OID column holds a 64-bit value
-                // outside Int32 range the column type is too narrow; degrade to null
-                // rather than throwing OverflowException (consistent with GeoParquet).
-                builder.Append((int)features[i].Id);
             }
             else
             {
