@@ -420,7 +420,7 @@ public sealed class FeatureServerStatisticsResponseTests
             ],
             false);
 
-        response.Fields.Select(field => (field.Name, field.Type))
+        response.Fields!.Select(field => (field.Name, field.Type))
             .Should().Equal(("active", "esriFieldTypeSmallInteger"), ("max_active", "esriFieldTypeSmallInteger"));
         response.Features!.Select(feature => feature.Attributes["active"])
             .Should().Equal(1, 0, 1, null);
