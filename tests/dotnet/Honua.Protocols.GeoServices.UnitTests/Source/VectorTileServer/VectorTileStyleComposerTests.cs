@@ -312,4 +312,56 @@ public sealed class VectorTileStyleComposerTests
         document.RootElement.GetProperty("sources").EnumerateObject().Select(static source => source.Name)
             .Should().Contain(SourceId);
     }
+
+    private const string StyleWithOwnGeoJson = """
+        {
+          "version": 8,
+          "sources": {
+            "old": { "type": "vector", "url": "https://old/VectorTileServer" },
+            "notes": { "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } }
+          },
+          "layers": [
+            { "id": "roads", "type": "line", "source": "old", "source-layer": "layer" },
+            { "id": "notes", "type": "circle", "source": "notes" }
+          ]
+        }
+        """;
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void Compose_StoredGeoJsonSource_KeepsItsDataBesideTheRewrittenVectorSource()
+    {
+        using var document = JsonDocument.Parse(ComposeWithSpriteAndGlyphs(StyleWithOwnGeoJson, MetadataV2GeometryType.LineString));
+
+        var sources = document.RootElement.GetProperty("sources");
+        AssertIsOwnGeoJson(sources.GetProperty("notes"));
+        sources.GetProperty("old").GetProperty("tiles")[0].GetString().Should().Be(TileUrl);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void ComposeLayers_StoredGeoJsonSources_StayBoundToTheirOwnLayers()
+    {
+        var options = new VectorTileStyleOptions { ServiceName = ServiceName, SourceId = SourceId, TileUrl = TileUrl, ServiceUrl = ServiceUrl };
+
+        var json = VectorTileStyleComposer.ComposeLayers(options,
+        [
+            new VectorTileStyleLayer("roads", StyleWithOwnGeoJson, MetadataV2GeometryType.LineString),
+            new VectorTileStyleLayer("paths", StyleWithOwnGeoJson, MetadataV2GeometryType.LineString),
+        ]);
+
+        using var document = JsonDocument.Parse(json);
+        var sources = document.RootElement.GetProperty("sources");
+        sources.EnumerateObject().Select(static source => source.Name).Should().BeEquivalentTo(SourceId, "roads/notes", "paths/notes");
+        AssertIsOwnGeoJson(sources.GetProperty("roads/notes"));
+        document.RootElement.GetProperty("layers").EnumerateArray()
+            .Select(static layer => (layer.GetProperty("source").GetString(), layer.TryGetProperty("source-layer", out var name) ? name.GetString() : null))
+            .Should().Equal((SourceId, "roads"), ("roads/notes", null), (SourceId, "paths"), ("paths/notes", null));
+    }
+
+    private static void AssertIsOwnGeoJson(JsonElement source)
+    {
+        source.GetProperty("data").GetProperty("type").GetString().Should().Be("FeatureCollection");
+        source.EnumerateObject().Select(static member => member.Name).Should().BeEquivalentTo("type", "data");
+    }
 }

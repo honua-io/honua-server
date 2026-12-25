@@ -12,43 +12,12 @@ namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 public sealed class BundledGlyphsTests
 {
     [UnitTheory]
-    [InlineData("Arial Regular")]
-    [InlineData("Arial Unicode MS Bold")]
-    [InlineData("Open Sans Semibold")]
-    [InlineData("Noto Sans Italic")]
-    [InlineData("Honua Default")]
-    [InlineData("DejaVu Sans Book")]
-    [InlineData("sans-serif")]
-    [InlineData("Unknown Face Regular, Roboto Medium")]
-    public void Issue5535_SansSerifFontstack_IsServed(string fontstack)
-        => BundledGlyphs.IsServedFontStack(fontstack).Should().BeTrue();
-
-    [UnitTheory]
-    [InlineData("")]
-    [InlineData(" , ")]
-    [InlineData("Unknown Face Regular")]
-    [InlineData("Arialish Regular")]
-    [InlineData("Times New Roman Regular")]
-    public void Issue5535_UnknownFontstack_IsNotServed(string fontstack)
-    {
-        BundledGlyphs.IsServedFontStack(fontstack).Should().BeFalse();
-        BundledGlyphs.FindGlyphPbf(fontstack, "0-255").Should().BeNull();
-    }
-
-    [UnitTheory]
-    [InlineData("1024-1279")]
-    [InlineData("99-1234")]
-    [InlineData("0-255.pbf")]
-    public void Issue5535_UnbundledRange_IsNotServed(string range)
-        => BundledGlyphs.FindGlyphPbf("Arial Regular", range).Should().BeNull();
-
-    [UnitTheory]
     [InlineData("Times New Roman", "0-255")]
     [InlineData("Arial Regular", "1024-1279")]
     [InlineData("Avenir Next LT Pro Demi", "65280-65535")]
     public void SubstituteGlyphs_AnyFontstackAndRange_NameTheRequestedStack(string fontstack, string range)
     {
-        var glyphPbf = BundledGlyphs.FindSubstituteGlyphPbf(fontstack, range);
+        var glyphPbf = BundledGlyphs.FindGlyphPbf(fontstack, range);
 
         Encoding.UTF8.GetString(glyphPbf!).Should().Contain(fontstack).And.Contain(range);
     }
@@ -56,7 +25,7 @@ public sealed class BundledGlyphsTests
     [UnitTest]
     public void SubstituteGlyphs_UnknownFontstack_CarriesTheBundledGlyphs()
     {
-        var glyphPbf = BundledGlyphs.FindSubstituteGlyphPbf("Times New Roman", "0-255");
+        var glyphPbf = BundledGlyphs.FindGlyphPbf("Times New Roman", "0-255");
 
         ReadGlyphMetrics(glyphPbf!, 'H').Width.Should().BePositive();
     }
@@ -70,11 +39,11 @@ public sealed class BundledGlyphsTests
     [InlineData("Arial", "latin")]
     [InlineData(" ", "0-255")]
     public void SubstituteGlyphs_MalformedRequest_IsNotServed(string fontstack, string range)
-        => BundledGlyphs.FindSubstituteGlyphPbf(fontstack, range).Should().BeNull();
+        => BundledGlyphs.FindGlyphPbf(fontstack, range).Should().BeNull();
 
     [UnitTest]
     public void SubstituteGlyphs_OverlongFontstack_IsNotServed()
-        => BundledGlyphs.FindSubstituteGlyphPbf(new string('a', 1025), "0-255").Should().BeNull();
+        => BundledGlyphs.FindGlyphPbf(new string('a', 1025), "0-255").Should().BeNull();
 
     [UnitTest]
     public void Issue5535_GlyphPbf_CarriesTheRequestedFontstackAndEveryPrintableLatin1Glyph()

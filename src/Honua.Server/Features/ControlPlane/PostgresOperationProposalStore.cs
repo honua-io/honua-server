@@ -186,31 +186,16 @@ internal sealed partial class PostgresOperationProposalStore(
     public async Task<IReadOnlyList<OperationProposal>> ListActiveAsync(
         OperationClass? kind = null,
         CancellationToken cancellationToken = default)
-        => await _database.ExecuteAsync(
-            async (connection, _, token) =>
-            {
-                await using var command = new NpgsqlCommand(
-                    $"""
-                    SELECT {SelectColumns} FROM {_proposals}
-                    WHERE active AND (@kind::text IS NULL OR kind = @kind)
-                    ORDER BY updated_at DESC
-                    """,
-                    connection);
-                command.Parameters.Add(new NpgsqlParameter("kind", NpgsqlDbType.Text)
-                {
-                    Value = kind.HasValue ? kind.Value.ToString() : DBNull.Value
-                });
-                var proposals = new List<OperationProposal>();
-                await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
-                while (await reader.ReadAsync(token).ConfigureAwait(false))
-                {
-                    proposals.Add(Read(reader));
-                }
-
-                return proposals;
-            },
-            StatementRepeat.SafeToRepeat,
-            cancellationToken).ConfigureAwait(false);
+    {
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT {SelectColumns} FROM {_proposals}
+            WHERE active AND (@kind::text IS NULL OR kind = @kind)
+            ORDER BY updated_at DESC
+            """);
+        AddKind(command, kind);
+        return await ListAsync(command, cancellationToken).ConfigureAwait(false);
+    }
 
     // Both tables share one batch budget, so a full batch still tells the retention sweep to call again.
     public async Task<int> DeleteExpiredAsync(int batchSize, CancellationToken cancellationToken)
@@ -269,7 +254,7 @@ internal sealed partial class PostgresOperationProposalStore(
         command.Parameters.Add(new NpgsqlParameter("proposal_id", NpgsqlDbType.Text) { Value = proposal.ProposalId });
         command.Parameters.Add(new NpgsqlParameter("version", NpgsqlDbType.Bigint) { Value = proposal.Version });
         command.Parameters.Add(new NpgsqlParameter("kind", NpgsqlDbType.Text) { Value = proposal.Kind.ToString() });
-        command.Parameters.Add(new NpgsqlParameter("active", NpgsqlDbType.Boolean) { Value = !IsTerminal(proposal.Status) });
+        command.Parameters.Add(new NpgsqlParameter("active", NpgsqlDbType.Boolean) { Value = !OperationProposalStatuses.HasEnded(proposal.Status) });
         command.Parameters.Add(new NpgsqlParameter("retention", NpgsqlDbType.Interval)
         {
             Value = ttl ?? retention.Value.Proposals
@@ -290,14 +275,6 @@ internal sealed partial class PostgresOperationProposalStore(
             UpdatedAt = reader.GetFieldValue<DateTimeOffset>(1)
         };
     }
-
-    private static bool IsTerminal(OperationProposalStatus status)
-        => status is OperationProposalStatus.Succeeded
-            or OperationProposalStatus.Failed
-            or OperationProposalStatus.Rejected
-            or OperationProposalStatus.RolledBack
-            or OperationProposalStatus.Cancelled
-            or OperationProposalStatus.Expired;
 
     private static partial class Log
     {

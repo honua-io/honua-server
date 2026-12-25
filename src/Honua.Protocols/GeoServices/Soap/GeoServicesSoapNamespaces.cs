@@ -12,8 +12,8 @@ internal static class GeoServicesSoapNamespaces
     internal const string Current = "http://www.esri.com/schemas/ArcGIS/10.8";
 
     // Desktop GSR clients negotiate the services catalog with the 9.0 schema even when they consume a current REST service.
-    internal static bool IsSupported(XNamespace value)
-        => value == Legacy || value == Current;
+    internal static bool IsSupported(string? namespaceUri)
+        => namespaceUri is Legacy or Current;
 
     // the reference GSR server emits an XML declaration, and XDocument.ToString drops it, so the declaration is prefixed here.
     internal static string SerializeResponse(XDocument document)

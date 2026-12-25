@@ -34,7 +34,7 @@ internal sealed class InMemoryRlsPolicyStore : IRlsPolicyStore
             string.Equals(existing.ClaimType, policy.ClaimType, StringComparison.OrdinalIgnoreCase));
         if (duplicate)
         {
-            throw new InvalidOperationException(
+            throw new DuplicateReadPolicyException(
                 $"An RLS policy for role '{policy.Role}', service '{policy.Service}', layer '{policy.Layer}', attribute '{policy.Attribute}', claim '{policy.ClaimType}' already exists.");
         }
 

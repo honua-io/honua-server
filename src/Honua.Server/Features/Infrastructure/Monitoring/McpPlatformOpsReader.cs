@@ -22,6 +22,7 @@ using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Operations.Services;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
@@ -339,7 +340,7 @@ internal sealed class McpPlatformOpsReader(
         {
             if (!string.IsNullOrWhiteSpace(target.ArtifactReference) && !string.Equals(target.ArtifactReference, desiredRevision, StringComparison.Ordinal))
             {
-                outcomes.Add(new() { TargetId = target.TargetId, Outcome = "skipped-pinned", Message = "Target pins an explicit artifact that diverges from the release." });
+                outcomes.Add(new() { TargetId = target.TargetId, Outcome = PlatformConvergenceOutcome.SkippedPinned, Message = "Target pins an explicit artifact that diverges from the release." });
                 continue;
             }
             if (contractApproval is not null && target.TargetKind != DeployTargetKind.LocalCompose)
@@ -356,7 +357,7 @@ internal sealed class McpPlatformOpsReader(
                 : lastDeployment?.Deploy?.DesiredRevision;
             if (string.Equals(lastApplied, desiredRevision, StringComparison.Ordinal))
             {
-                outcomes.Add(new() { TargetId = target.TargetId, Outcome = "already-converged" });
+                outcomes.Add(new() { TargetId = target.TargetId, Outcome = PlatformConvergenceOutcome.AlreadyConverged });
                 continue;
             }
             var payload = new DeployExecutionPayload { TargetId = target.TargetId, DesiredRevision = desiredRevision, ParameterOverrides = contractApproval }.Serialize();
@@ -380,7 +381,15 @@ internal sealed class McpPlatformOpsReader(
                 cancellationToken).ConfigureAwait(false);
             outcomes.Add(new() { TargetId = target.TargetId, Outcome = proposal.Outcome, ProposalId = proposal.ProposalId, Message = proposal.Message });
         }
-        return new McpProposeOperationOutput { Outcome = "completed", RequiresApproval = outcomes.Any(item => item.ProposalId is not null), Targets = outcomes.ToArray(), SupportedKinds = ResolveSupportedKinds() };
+        var (outcome, message) = PlatformConvergenceOutcome.Of(outcomes);
+        return new McpProposeOperationOutput
+        {
+            Outcome = outcome,
+            Message = message,
+            RequiresApproval = outcomes.Any(item => item.ProposalId is not null),
+            Targets = outcomes.ToArray(),
+            SupportedKinds = ResolveSupportedKinds()
+        };
     }
 
     // The listed scripts and nonce become deploy parameters the sealed proposal shows its approver;
@@ -447,6 +456,12 @@ internal sealed class McpPlatformOpsReader(
             ScopeGoverned = scopeGoverned,
             RecognizedScopes = scopes,
         };
+        EnsureScopesCoverReplay(context, new OperationGatewayRequest
+        {
+            Kind = kind,
+            ActionDiscriminator = actionDiscriminator,
+            ExecutionPayload = payload,
+        });
         var accepted = autonomyContext is null
             ? await envelopeFactory.CreateAcceptedAsync(LegacyOperationIds.For(kind), context, cancellationToken).ConfigureAwait(false)
             : await new FindingInvocation(envelopeFactory).AcceptAsync(kind, context, cancellationToken).ConfigureAwait(false);
@@ -480,6 +495,18 @@ internal sealed class McpPlatformOpsReader(
             Message = result.Message,
             BlockingReasons = result.BlockingReasons.Count == 0 ? null : result.BlockingReasons.ToArray(),
         };
+    }
+
+    // The approved replay is held to the caller's scopes, so a call they do not cover is refused before anyone is asked.
+    private static void EnsureScopesCoverReplay(OperationPolicyContext context, OperationGatewayRequest gatewayRequest)
+    {
+        var replay = new OperationRequest { OperationId = LegacyOperationIds.For(gatewayRequest.Kind), GatewayRequest = gatewayRequest };
+        if (OperationScopeMapping.ExceedsScopeAuthority(replay, context))
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                "No proposal was filed: this change is outside the OAuth scopes the caller was granted.");
+        }
     }
 
     private sealed record ProposalHashInput

@@ -50,6 +50,7 @@ internal sealed partial class GeoservicesImportService
             .OpenAsync(lease, cancellationToken, hasCallerTransaction: lease.Transaction is not null);
         var connection = session.Connection;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await ImportStatementBudget.ApplyToRemoteTransferAsync(transaction, cancellationToken);
 
         // One import per target table, for the whole job. A retry submitted while the original
         // job is still running, or two imports aimed at the same table, would otherwise race: the loser
@@ -106,6 +107,11 @@ internal sealed partial class GeoservicesImportService
                 warnings.Add(string.Create(
                     CultureInfo.InvariantCulture,
                     $"Source field '{column.Field.Name}' was imported as column '{column.ColumnName}' because '{column.SanitizedName}' is reserved or already used."));
+            }
+
+            if (request.AutoPublish && DescribeBatchRules(layerInfo) is { } batchRules)
+            {
+                warnings.Add(batchRules);
             }
 
             var totalFeatures = layerInfo.FeatureCount;
@@ -379,21 +385,23 @@ internal sealed partial class GeoservicesImportService
                     $"{generatedObjectIds} feature(s) had no readable source OBJECTID and received new object IDs; ids held by other systems do not reach them."));
             }
 
+            // Phase 4: Create spatial index
+            ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Publishing, request,
+                "Creating spatial index", featuresProcessed, totalFeatures, layerInfo.Name);
+
+            await IndexAndAnalyzeAsync((connection, targetSchema, loadTable), layerInfo, cancellationToken);
+
             if (replacingExistingTarget)
             {
                 await ReplaceTargetAsync(transaction, (loadTable, intendedPublication), cancellationToken);
                 await _layerPublicationService.RequireReplacedRowsCanBePublishedAsync(transaction, intendedLayer, cancellationToken);
             }
 
-            // Phase 4: Create spatial index
-            ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Publishing, request,
-                "Creating spatial index", featuresProcessed, totalFeatures, layerInfo.Name);
-
             await PrepareImportCommitAsync(receiptContext with
             {
                 Features = featuresProcessed,
                 Failures = failedFeatures
-            }, layerInfo, cancellationToken);
+            }, cancellationToken);
 
             stage = ImportFailureStage.Committing;
             await transaction.CommitSafelyAsync(cancellationToken);
@@ -540,6 +548,7 @@ internal sealed partial class GeoservicesImportService
                     : DescribeUnappliedSourceRelationships(layerInfo, publishedLayer?.StorageLayerId),
                 SourceSnapshot = sourceSnapshot,
                 TruncatedMetadata = truncatedMetadata,
+                UnsupportedMetadata = CollectUnsupportedMetadata(layerInfo),
                 EditorTracking = editorTrackingResolution.MissingFields.Length > 0
                     ? new MigrationFidelityEditorTrackingInput { MissingFields = editorTrackingResolution.MissingFields }
                     : null
@@ -854,6 +863,19 @@ internal sealed partial class GeoservicesImportService
         => sqlState.StartsWith("08", StringComparison.Ordinal)
             || sqlState.StartsWith("53", StringComparison.Ordinal)
             || sqlState.StartsWith("57", StringComparison.Ordinal);
+
+    private static MigrationFidelityUnsupportedMetadataInput[] CollectUnsupportedMetadata(GeoservicesLayerInfo layerInfo)
+        => layerInfo.SubtypesUnsupportedDetail is not { } detail
+            ? []
+            :
+            [
+                new MigrationFidelityUnsupportedMetadataInput
+                {
+                    Kind = "subtypes",
+                    Subject = string.IsNullOrWhiteSpace(layerInfo.Name) ? "layer" : layerInfo.Name,
+                    Detail = detail
+                }
+            ];
 
     private static MigrationFidelityTruncatedMetadataInput[] CollectTruncatedMetadata(GeoservicesLayerInfo layerInfo)
     {

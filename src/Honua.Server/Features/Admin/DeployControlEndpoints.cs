@@ -319,12 +319,9 @@ internal static partial class DeployControlEndpoints
         {
             return DeployConflict(exception);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: DeployControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, DeployControlUnavailableMessage);
         }
     }
 
@@ -408,12 +405,9 @@ internal static partial class DeployControlEndpoints
 
             return Results.Json(response, DeployControlJsonContext.Default.DeployOperationListResponse);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: DeployControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(request.HttpContext, exception, DeployControlUnavailableMessage);
         }
     }
 
@@ -470,12 +464,9 @@ internal static partial class DeployControlEndpoints
                 MapOperationResponse(operation, ShouldRedactRecoveryGrantIdentity(context)),
                 DeployControlJsonContext.Default.DeployOperationResponse);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: DeployControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, DeployControlUnavailableMessage);
         }
     }
 
@@ -517,12 +508,9 @@ internal static partial class DeployControlEndpoints
         {
             return DeployConflict(exception);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: DeployControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, DeployControlUnavailableMessage);
         }
     }
 
@@ -572,12 +560,9 @@ internal static partial class DeployControlEndpoints
         {
             return DeployConflict(exception);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: DeployControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, DeployControlUnavailableMessage);
         }
     }
 
@@ -679,7 +664,7 @@ internal static partial class DeployControlEndpoints
                     context.RequestAborted)
                 .ConfigureAwait(false);
 
-            if (handle.Status != OperationHandleStatus.Completed)
+            if (!WorkflowRollbackOperations.ReachedWorkflow(handle))
             {
                 return CreateRollbackHandleProblem(handle, operationId);
             }
@@ -693,12 +678,9 @@ internal static partial class DeployControlEndpoints
         {
             return DeployConflict(exception);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: DeployControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, DeployControlUnavailableMessage);
         }
     }
 

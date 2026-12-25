@@ -18,6 +18,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Records;
 public sealed class OgcRecordsEndpointTests : IClassFixture<OgcRecordsEndpointTestsFixture>
 {
     private const string CatalogId = "honua-catalog";
+    private const string RecordWithoutAnExtent = "layer:pub-image-test";
     private readonly WebAppFixture _fixture;
 
     public OgcRecordsEndpointTests(OgcRecordsEndpointTestsFixture fixture)
@@ -255,7 +256,7 @@ public sealed class OgcRecordsEndpointTests : IClassFixture<OgcRecordsEndpointTe
         intersecting.Should().Contain(["service:test", $"layer:pub-layer-{WebAppFixture.TestLayerId}"]);
 
         var outside = await GetRecordIdsAsync("bbox=100,80,110,85");
-        outside.Should().BeEmpty();
+        outside.Should().BeEquivalentTo([RecordWithoutAnExtent, "layer:pub-layer-1", "layer:pub-layer-2"]);
     }
 
     [IntegrationTest]
@@ -347,7 +348,7 @@ public sealed class OgcRecordsEndpointTests : IClassFixture<OgcRecordsEndpointTe
             }
             else
             {
-                filtered.Should().BeEmpty();
+                filtered.Should().BeEquivalentTo([RecordWithoutAnExtent, $"layer:pub-layer-{WebAppFixture.TestLayerId}"]);
             }
         }
         finally
@@ -378,7 +379,7 @@ public sealed class OgcRecordsEndpointTests : IClassFixture<OgcRecordsEndpointTe
 
         using var secondPage = await ReadJsonAsync(secondResponse);
         secondPage.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(1);
-        secondPage.RootElement.GetProperty("features")[0].GetProperty("id").GetString().Should().Be("layer:pub-image-test");
+        secondPage.RootElement.GetProperty("features")[0].GetProperty("id").GetString().Should().Be(RecordWithoutAnExtent);
         secondPage.RootElement.GetProperty("links").EnumerateArray()
             .Should()
             .Contain(link => HasRel(link, "prev") && HrefContains(link, "offset=0"));

@@ -127,7 +127,7 @@ public sealed class OutputCacheStatusTests
 
         ages.Should().NotBeEmpty("serving a cached response must emit honua_shared_cache_entry_age_seconds");
         var tracker = app.Services.GetRequiredService<SharedCacheObservabilityTracker>();
-        var snapshot = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true });
+        var snapshot = tracker.GetSnapshot(default);
         snapshot.RouteClasses.Should().Contain(item => item.CacheClass == "Tile" && item.Hits >= 1 && item.Misses >= 1);
         snapshot.KeyVariants.Should().Contain(item => item.CacheClass == "Tile" && item.VariantCount >= 1);
 
@@ -141,7 +141,7 @@ public sealed class OutputCacheStatusTests
         unsafeResponse.Headers.CacheControl!.Private.Should().BeTrue();
         unsafeResponse.Headers.CacheControl.NoStore.Should().BeTrue();
 
-        var afterSecurity = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true });
+        var afterSecurity = tracker.GetSnapshot(default);
         afterSecurity.SecurityViolations.Should().Contain(v => v.Reason == "credentialed-shared-cacheable");
     }
 

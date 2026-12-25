@@ -57,7 +57,7 @@ internal sealed partial class StreamingFileImportService
     // for byte. A row missing any part, with a mistyped part, or repeating an earlier tuple is rejected and reported.
     private sealed partial class KeyScreen(KeyScreenSource source)
     {
-        private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+        private readonly SeenImportKeys _seen = new();
         private readonly bool _formatHasIntegers = source.Format is not
             (SupportedFileFormat.Csv or SupportedFileFormat.Kml or SupportedFileFormat.Gpx or SupportedFileFormat.Wkt);
         private readonly bool[] _columnTypeRead = new bool[source.Key.Parts.Count];

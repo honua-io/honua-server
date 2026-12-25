@@ -28,6 +28,6 @@ internal sealed class PostgresFeatureChangeEventStore(PostgresFeatureChangeLog l
         FeatureChangeEventQuery query,
         CancellationToken cancellationToken = default)
         => log.ReadAsync(
-            new FeatureChangeLogQuery(query.Cursor ?? 0, query.From, query.To, LayerIds: null, query.Limit),
+            new FeatureChangeLogQuery(query.Cursor ?? 0, query.From, query.To, query.LayerIds, query.Limit),
             cancellationToken);
 }

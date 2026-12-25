@@ -501,29 +501,6 @@ public sealed class MapServerEndpointTests : MapServerEndpointTestBase
         content.Should().NotContain("BytePositionInLine");
     }
 
-    [IntegrationTest]
-    [Operation(Operations.Metadata)]
-    [Endpoint("POST /rest/services/{serviceId}/MapServer/legend")]
-    public async Task MapServer_Legend_Post_ReturnsLegendLayers()
-    {
-        using var payload = new FormUrlEncodedContent(
-        [
-            new KeyValuePair<string, string>("f", "json")
-        ]);
-
-        var response = await Fixture.Client.PostAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/legend",
-            payload);
-
-        var content = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        var legend = JsonSerializer.Deserialize(content, MapServerJsonContext.Default.LegendResponse);
-
-        legend.Should().NotBeNull();
-        legend!.Layers.Should().NotBeNullOrEmpty();
-        legend.Layers!.First().Legend.Should().NotBeNullOrEmpty();
-    }
-
     [Theory]
     [InlineData("legend")]
     [InlineData("queryLegends")]
@@ -553,37 +530,35 @@ public sealed class MapServerEndpointTests : MapServerEndpointTestBase
         entry.Height.Should().Be(29);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("legend")]
+    [InlineData("queryLegends")]
     [Operation(Operations.Metadata)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/legend")]
+    [Endpoint("POST /rest/services/{serviceId}/MapServer/legend")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/queryLegends")]
     [Endpoint("POST /rest/services/{serviceId}/MapServer/queryLegends")]
-    public async Task MapServer_QueryLegends_ReturnsLegendLayers()
+    public async Task MapServer_Legend_GetAndPost_DrawsTheLayerInTheRequestedSize(string operation)
     {
-        var response = await Fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/queryLegends?f=json&size=16");
-
-        var content = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        var legend = JsonSerializer.Deserialize(content, MapServerJsonContext.Default.LegendResponse);
-
-        legend.Should().NotBeNull();
-        legend!.Layers.Should().NotBeNullOrEmpty();
-        legend.Layers!.First().Legend.Should().NotBeNullOrEmpty();
-
-        // POST form-encoded equivalent must return the same legend layers.
-        using var postPayload = new FormUrlEncodedContent(
+        using var form = new FormUrlEncodedContent(
         [
             new KeyValuePair<string, string>("f", "json"),
-            new KeyValuePair<string, string>("size", "16"),
+            new KeyValuePair<string, string>("size", "31,29")
         ]);
-        var postResponse = await Fixture.Client.PostAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/queryLegends",
-            postPayload);
-        var postContent = await postResponse.Content.ReadAsStringAsync();
-        postResponse.StatusCode.Should().Be(HttpStatusCode.OK, postContent);
-        var postLegend = JsonSerializer.Deserialize(postContent, MapServerJsonContext.Default.LegendResponse);
-        postLegend.Should().NotBeNull();
-        postLegend!.Layers.Should().NotBeNullOrEmpty();
+        var path = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/{operation}";
+
+        using var read = await Fixture.Client.GetAsync($"{path}?{await form.ReadAsStringAsync()}");
+        using var posted = await Fixture.Client.PostAsync(path, form);
+
+        foreach (var response in new[] { read, posted })
+        {
+            var answer = await response.ReadGeoServicesSuccessAsync();
+            var layer = answer.GetProperty("layers").EnumerateArray()
+                .Single(static candidate => candidate.GetProperty("layerId").GetInt32() == WebAppFixture.TestLayerId);
+            var swatch = layer.GetProperty("legend").EnumerateArray().Should().ContainSingle().Subject;
+            swatch.GetProperty("width").GetInt32().Should().Be(31);
+            swatch.GetProperty("height").GetInt32().Should().Be(29);
+        }
     }
 
     [IntegrationTest]
@@ -868,6 +843,7 @@ public sealed class MapServerEndpointTests : MapServerEndpointTestBase
     [InlineData("allLayersAndTables")]
     [Operation(Operations.Metadata)]
     [Endpoint("POST /rest/services/{serviceId}/MapServer/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/allLayersAndTables")]
     [Endpoint("POST /rest/services/{serviceId}/MapServer/allLayersAndTables")]
     public async Task MapServer_LayerMetadataPost_ReturnsIdenticalCompleteGetDocument(string resource)
     {

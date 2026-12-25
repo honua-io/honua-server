@@ -691,7 +691,7 @@ internal static partial class SearchEndpoints
 
                 if (crossCollectionOrdered is not null)
                 {
-                    if (query.OrderBy is not { IsDefaultOrEmpty: false })
+                    if (query.OrderBy is not { IsDefaultOrEmpty: false } crossCollectionOrder)
                     {
                         throw new InvalidOperationException("A cross-collection STAC sort requires a valid sort order.");
                     }
@@ -699,7 +699,12 @@ internal static partial class SearchEndpoints
                     var sortedPage = await StacPageReader.ReadAsync(
                         targetReader,
                         storageLayerId,
-                        query with { Offset = null, Limit = crossCollectionWindow },
+                        query with
+                        {
+                            Offset = null,
+                            Limit = crossCollectionWindow,
+                            OrderBy = [.. crossCollectionOrder.Select(static clause => clause with { ByCodePoint = true })]
+                        },
                         omitCount,
                         cancellationToken).ConfigureAwait(false);
                     if (!omitCount)
@@ -894,7 +899,10 @@ internal static partial class SearchEndpoints
                 title: "STAC Catalog"));
 
             var nextOffset = offset + allItems.Count;
-            if (hasNextPage && allItems.Count > 0)
+            var canReadNextPage = IsReadableOffset(
+                context, new SearchOffsetCheck { Offset = nextOffset, TargetCount = targets.Length, OmitCount = omitCount });
+            if (hasNextPage && canReadNextPage && allItems.Count > 0 &&
+                (crossCollectionOrdered is null || TryGetCrossCollectionWindow(nextOffset, effectiveLimit, pageLimit, out _)))
             {
                 linksBuilder.Add(isPostSearch
                     ? CreatePostNextLink(stacBase, nextOffset)
@@ -1315,14 +1323,7 @@ internal static partial class SearchEndpoints
         return true;
     }
 
-    // TODO: the V2 fields lookup is keyed on
-    // <see cref="MetadataV2Object.SchemaFields"/>, so query parameters like
-    // <c>fields=+properties.foo</c> only resolve when the V2 graph carries <c>foo</c>
-    // as a schema field. Tests that mutate the v1 <c>honua.layer_fields</c> table
-    // (e.g. WebAppFixture UpsertLayerFieldAsync) currently bypass the V2 snapshot
-    // and will return "Unknown fields include" until the V2 graph is rederived
-    // from the v1 catalog or the fixtures are ported to publish via the V2 builder
-    // directly.
+    // A field that the collection does not have is left out without an error, as the Fields extension requires.
     internal static bool TryBuildFieldSelection(
         MetadataV2Object resource,
         StacFieldsExtension fields,
@@ -1333,8 +1334,8 @@ internal static partial class SearchEndpoints
         var availableFields = resource.VisibleSchemaFields()
             .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
             .ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
-        // `datetime` and `id` are STAC canonical properties. They are included in
-        // validation only; include-all must continue to select physical schema fields
+        // `datetime` and `id` are STAC canonical properties. They can be named in
+        // include only; include-all must continue to select physical schema fields
         // so synthetic names are never sent to a provider as requested columns.
         var canonicalFields = new Dictionary<string, MetadataV2Field>(availableFields, StringComparer.OrdinalIgnoreCase)
         {
@@ -1389,15 +1390,10 @@ internal static partial class SearchEndpoints
                     continue;
                 }
 
-                if (!canonicalFields.ContainsKey(normalized))
+                if (canonicalFields.ContainsKey(normalized))
                 {
-                    error = $"Unknown fields include '{include}'.";
-                    outFields = default;
-                    projection = null;
-                    return false;
+                    requestedIncludes.Add(normalized);
                 }
-
-                requestedIncludes.Add(normalized);
             }
         }
         else
@@ -1428,14 +1424,6 @@ internal static partial class SearchEndpoints
                 {
                     excludedTopLevelFields.Add("properties");
                     continue;
-                }
-
-                if (!canonicalFields.ContainsKey(normalized))
-                {
-                    error = $"Unknown fields exclude '{exclude}'.";
-                    outFields = default;
-                    projection = null;
-                    return false;
                 }
 
                 requestedExcludes.Add(normalized);

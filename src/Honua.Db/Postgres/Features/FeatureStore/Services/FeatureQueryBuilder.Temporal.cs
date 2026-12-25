@@ -46,6 +46,7 @@ internal sealed partial class FeatureQueryBuilder
         }
 
         string? predicate = null;
+        string? rowReachesStart = null;
 
         if (filter.Start.HasValue && filter.End.HasValue)
         {
@@ -57,7 +58,8 @@ internal sealed partial class FeatureQueryBuilder
             var startExpr = filter.PropertyType == TemporalPropertyType.Date ? $"${startIndex}::date" : $"${startIndex}";
             var endExpr = filter.PropertyType == TemporalPropertyType.Date ? $"${endIndex}::date" : $"${endIndex}";
             var rowEnd = endValueExpression ?? startValueExpression;
-            predicate = $"{rowEnd} >= {startExpr} AND {startValueExpression} <= {endExpr}";
+            rowReachesStart = $"{rowEnd} >= {startExpr}";
+            predicate = $"{rowReachesStart} AND {startValueExpression} <= {endExpr}";
         }
         else if (filter.Start.HasValue)
         {
@@ -66,7 +68,8 @@ internal sealed partial class FeatureQueryBuilder
 
             var startExpr = filter.PropertyType == TemporalPropertyType.Date ? $"${startIndex}::date" : $"${startIndex}";
             var rowEnd = endValueExpression ?? startValueExpression;
-            predicate = $"{rowEnd} >= {startExpr}";
+            rowReachesStart = $"{rowEnd} >= {startExpr}";
+            predicate = rowReachesStart;
         }
         else if (filter.End.HasValue)
         {
@@ -82,7 +85,23 @@ internal sealed partial class FeatureQueryBuilder
             return;
         }
 
-        sql.Append(CultureInfo.InvariantCulture, $" AND {predicate}");
+        sql.Append(CultureInfo.InvariantCulture, $" AND {WithUndatedRows(filter, predicate, new(startValueExpression, rowReachesStart))}");
+    }
+
+    internal readonly record struct RowTimePredicates(string Start, string? ReachesStart);
+
+    // A row without a start time is undated, or open at the start when it still has an end time.
+    internal static string WithUndatedRows(TemporalFilter filter, string predicate, RowTimePredicates row)
+    {
+        if (!filter.IncludeUndated)
+        {
+            return predicate;
+        }
+
+        var withoutStart = $"{row.Start} IS NULL";
+        return string.IsNullOrWhiteSpace(filter.EndPropertyName) || row.ReachesStart is null
+            ? $"(({predicate}) OR {withoutStart})"
+            : $"(({predicate}) OR ({withoutStart} AND COALESCE({row.ReachesStart}, TRUE)))";
     }
 
     private static string WrapTemporalValueExpression(string attributeValue, TemporalPropertyType propertyType)

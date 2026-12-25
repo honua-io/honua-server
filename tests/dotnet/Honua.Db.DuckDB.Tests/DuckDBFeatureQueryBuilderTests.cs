@@ -90,6 +90,15 @@ public class DuckDBFeatureQueryBuilderTests
         Assert.Equal("closed", result.WhereParameters[3]);
     }
     [Fact]
+    public void BuildSelectQuery_AfterFeatureId_ContinuesInKeyOrder()
+    {
+        var result = _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { AfterFeatureId = 41, Limit = 10 });
+
+        Assert.Matches(@"WHERE .* > .* ORDER BY ", result.Sql.ReplaceLineEndings(" "));
+        Assert.Contains(41L, result.WhereParameters);
+    }
+
+    [Fact]
     public void BuildSelectQuery_DefaultQuery_GeneratesCorrectSql()
     {
         var query = new FeatureQuery();

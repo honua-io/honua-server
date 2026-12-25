@@ -37,9 +37,6 @@ internal sealed record VectorTileServerMetadataResponse
     [JsonPropertyName("defaultStyles")]
     public string DefaultStyles { get; init; } = "resources/styles";
 
-    [JsonPropertyName("tileMap")]
-    public string TileMap { get; init; } = "tilemap";
-
     [JsonPropertyName("tileInfo")]
     public VectorTileInfo? TileInfo { get; init; }
 

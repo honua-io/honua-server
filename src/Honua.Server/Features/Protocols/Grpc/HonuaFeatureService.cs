@@ -34,6 +34,7 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Server.Features.Protocols.Grpc;
 
+[BindServiceMethod(typeof(HonuaFeatureServiceBinding), nameof(HonuaFeatureServiceBinding.BindService))]
 internal sealed partial class HonuaFeatureService : Proto.FeatureService.FeatureServiceBase
 {
     private const string GrpcProtocolName = "Grpc";
@@ -1310,17 +1311,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         var creates = editBatch.Creates.IsDefault ? 0 : editBatch.Creates.Length;
         var updates = editBatch.Updates.IsDefault ? 0 : editBatch.Updates.Length;
         var deletes = editBatch.Deletes.IsDefault ? 0 : editBatch.Deletes.Length;
-        if (EditLimitPolicy.Evaluate(new EditCounts(creates, updates, deletes), editLimits) is not { } violation)
-        {
-            return;
-        }
-
-        var limit = violation.Limit.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        throw new RpcException(new Status(
-            StatusCode.InvalidArgument,
-            violation.Kind == EditLimitViolationKind.FeaturesPerOperation
-                ? $"Too many features in a single edit operation. Maximum per operation: {limit}."
-                : $"Too many edits in a single request. Maximum per request: {limit}."));
+        GrpcEditLimits.EnsureWithin(new EditCounts(creates, updates, deletes), editLimits);
     }
 
     private static async Task EnsureReadAccessAsync(

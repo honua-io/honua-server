@@ -2,11 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Import.Domain;
+using Honua.Core.Geometries;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Utilities;
-using NetTopologySuite.Index.Strtree;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Db.Postgres.Features.FileImport;
@@ -19,8 +20,6 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // the geometry fixer, the same structure rule the rest of file import uses, and reported as repaired.
 internal static class ShapefilePolygons
 {
-    private const string InteriorsOverlap = "T********";
-
     public static IFeature Normalize(IFeature feature, Func<IReadOnlyList<Coordinate[]>> sourceRings)
     {
         if (feature.Geometry is not (Polygon or MultiPolygon) || feature.Geometry.IsEmpty)
@@ -34,10 +33,20 @@ internal static class ShapefilePolygons
             return feature;
         }
 
-        var rings = sourceRings();
-        var (assembled, asWritten) = rings.Count > 0
-            ? Assemble(rings, feature.Geometry)
-            : (feature.Geometry, false);
+        try
+        {
+            return Rebuild(feature, sourceRings());
+        }
+        catch (RingNestingLimitException ex)
+        {
+            return new RejectedSourceRow(feature.Attributes, ImportRowCategories.GeometryTooLarge, ex.Message);
+        }
+    }
+
+    private static IFeature Rebuild(IFeature feature, IReadOnlyList<Coordinate[]> rings)
+    {
+        var read = feature.Geometry;
+        var (assembled, asWritten) = rings.Count > 0 ? Assemble(rings, read) : (read, false);
         if (assembled.IsEmpty)
         {
             return UnreadableSourceFeature.Unplaced("every ring of the shape has fewer than 4 points");
@@ -49,8 +58,13 @@ internal static class ShapefilePolygons
             return feature;
         }
 
+        if (ImportGeometryRepair.LimitReason(assembled) is { } tooComplex)
+        {
+            return new RejectedSourceRow(feature.Attributes, ImportRowCategories.GeometryTooLarge, tooComplex);
+        }
+
         var repaired = GeometryFixer.Fix(assembled);
-        repaired.SRID = feature.Geometry.SRID;
+        repaired.SRID = read.SRID;
         if (repaired.IsEmpty)
         {
             feature.Geometry = assembled;
@@ -63,7 +77,7 @@ internal static class ShapefilePolygons
     private static (NtsGeometry Geometry, bool AsWritten) Assemble(IReadOnlyList<Coordinate[]> rings, NtsGeometry read)
     {
         var factory = read.Factory;
-        var shells = new List<ShellRing>();
+        var shells = new List<LinearRing>();
         var holes = new List<LinearRing>();
         var asWritten = true;
         foreach (var written in rings)
@@ -82,45 +96,51 @@ internal static class ShapefilePolygons
             }
             else
             {
-                shells.Add(new ShellRing(ring));
+                shells.Add(ring);
             }
         }
 
-        asWritten &= AssignHoles(shells, holes);
-        var polygons = shells.Select(shell => shell.ToPolygon()).ToArray();
-        NtsGeometry assembled = factory.CreateMultiPolygon(polygons);
+        var polygons = BuildPolygons(shells, holes);
+        asWritten &= polygons.Count == shells.Count;
+        NtsGeometry assembled = factory.CreateMultiPolygon([.. polygons]);
         assembled.SRID = read.SRID;
         return (assembled, asWritten);
     }
 
-    // Returns whether every counter-clockwise ring found a shell, so no ring had to change its role.
-    private static bool AssignHoles(List<ShellRing> shells, List<LinearRing> holes)
+    // One polygon for each shell, then one for each counter-clockwise ring outside every shell.
+    private static List<Polygon> BuildPolygons(List<LinearRing> shells, List<LinearRing> holes)
     {
-        var index = new STRtree<ShellRing>();
-        shells.ForEach(shell => index.Insert(shell.Area.EnvelopeInternal, shell));
-        var outsideEveryShell = new List<LinearRing>();
-        foreach (var hole in holes)
-        {
-            var candidates = index.Query(hole.EnvelopeInternal);
-            var holeArea = hole.Factory.CreatePolygon(hole);
-            var owner = SmallestShell(candidates, shell => shell.Area.Covers(hole))
-                ?? SmallestShell(candidates, shell => shell.Area.Relate(holeArea, InteriorsOverlap));
-            if (owner is null)
-            {
-                outsideEveryShell.Add(hole);
-            }
-            else
-            {
-                owner.Holes.Add(hole);
-            }
-        }
-
-        shells.AddRange(outsideEveryShell.Select(ring => new ShellRing(ring)));
-        return outsideEveryShell.Count == 0;
+        var holesByShell = new Dictionary<LinearRing, List<LinearRing>>(ReferenceEqualityComparer.Instance);
+        shells.ForEach(shell => holesByShell[shell] = []);
+        var outsideEveryShell = AssignHoles(holesByShell, holes);
+        return [.. shells.Select(shell => ToPolygon(shell, holesByShell[shell])), .. outsideEveryShell.Select(ring => ToPolygon(ring, []))];
     }
 
-    private static ShellRing? SmallestShell(IEnumerable<ShellRing> shells, Func<ShellRing, bool> holds)
-        => shells.Where(holds).MinBy(shell => shell.Area.Area);
+    private static List<LinearRing> AssignHoles(Dictionary<LinearRing, List<LinearRing>> holesByShell, List<LinearRing> holes)
+    {
+        var outsideEveryShell = new List<LinearRing>();
+        if (holes.Count == 0)
+        {
+            return outsideEveryShell;
+        }
+
+        var factory = holes[0].Factory;
+        var lookup = new ShellContainmentLookup([.. holesByShell.Keys], factory, new RingCoverageTester(RingCoverageTester.DefaultWorkLimit));
+        foreach (var hole in holes)
+        {
+            var area = factory.CreatePolygon(hole);
+            var owner = lookup.FindSmallestShellCovering(area) ?? lookup.FindSmallestShellOverlapping(area);
+            (owner is null ? outsideEveryShell : holesByShell[owner]).Add(hole);
+        }
+
+        return outsideEveryShell;
+    }
+
+    private static Polygon ToPolygon(LinearRing shell, List<LinearRing> holes)
+        => shell.Factory.CreatePolygon(CounterClockwise(shell), [.. holes.Select(hole => (LinearRing)CounterClockwise(hole).Reverse())]);
+
+    private static LinearRing CounterClockwise(LinearRing ring)
+        => Orientation.IsCCW(ring.CoordinateSequence) ? ring : (LinearRing)ring.Reverse();
 
     private static NtsGeometry ShellsCounterClockwise(NtsGeometry geometry)
     {
@@ -139,19 +159,6 @@ internal static class ShapefilePolygons
 
     private static Coordinate[] Close(Coordinate[] ring)
         => ring.Length >= 3 && !ring[0].Equals2D(ring[^1]) ? [.. ring, ring[0].Copy()] : ring;
-
-    private sealed class ShellRing(LinearRing ring)
-    {
-        public Polygon Area { get; } = ring.Factory.CreatePolygon(ring);
-
-        public List<LinearRing> Holes { get; } = [];
-
-        public Polygon ToPolygon()
-            => ring.Factory.CreatePolygon(CounterClockwise(ring), [.. Holes.Select(hole => (LinearRing)CounterClockwise(hole).Reverse())]);
-
-        private static LinearRing CounterClockwise(LinearRing ring)
-            => Orientation.IsCCW(ring.CoordinateSequence) ? ring : (LinearRing)ring.Reverse();
-    }
 }
 
 // A feature whose source geometry was invalid and was rebuilt while reading; the import counts it as repaired.

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.Authorization.Domain;
@@ -12,6 +13,7 @@ using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Authorization;
@@ -24,6 +26,9 @@ public sealed class McpOperatorReadServiceTests
 {
     private static readonly ClaimsPrincipal AdminPrincipal = new(
         new ClaimsIdentity([new Claim(ClaimTypes.Name, "ops-admin"), new Claim(ClaimTypes.Role, "admin")], "TestAuth"));
+
+    private static readonly ClaimsPrincipal ReadPrincipal = new(
+        new ClaimsIdentity([new Claim(ClaimTypes.Name, "ops-reader"), new Claim(AdminApiKeyPermission.PermissionClaimType, "admin:read")], "ApiKey"));
 
     [UnitTest]
     public async Task ListImportsAsync_ReturnsOnlyFileImportsVisibleToTenant()
@@ -89,6 +94,43 @@ public sealed class McpOperatorReadServiceTests
     }
 
     [UnitTest]
+    public async Task ImportTools_SourceValues_AreQuotedToAFullAdministratorOnly()
+    {
+        const string value = "row-value";
+        var reports = new StubImportReportStore(
+            SampleReport() with { ErrorCode = "import.source_file_invalid", ErrorMessage = $"Row 4 holds '{value}'." },
+            [new ImportReportRow
+            {
+                Entry = 1, SourceRow = 4, FeatureId = value, Category = ImportRowCategories.TypeMismatch,
+                Action = ImportRowActions.Rejected, Reason = $"Column 'score' holds '{value}'.", Field = "score",
+            }]);
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>()).Returns(new ExecutionJobPage
+        {
+            Items = [ImportJob(new() { Id = "imp-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed, Error = $"Row 4 holds '{value}'." })],
+        });
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddSingleton<IImportReportStore>(reports);
+            services.AddSingleton(jobStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
+
+        var (report, imports) = await ReadImportsAsync(service, ReadPrincipal);
+        var (fullReport, fullImports) = await ReadImportsAsync(service, AdminPrincipal);
+
+        report.GetRawText().Should().Contain("type-mismatch").And.Contain("score").And.NotContain(value);
+        imports.GetRawText().Should().Contain("imp-a").And.NotContain(value);
+        fullReport.GetRawText().Should().Contain(value);
+        fullImports.GetRawText().Should().Contain(value);
+    }
+
+    private static async Task<(JsonElement Report, JsonElement Imports)> ReadImportsAsync(
+        McpOperatorReadService service, ClaimsPrincipal principal)
+        => (await service.GetImportReportAsync(principal, new McpGetImportReportArgument { ReportId = "imp-a" }, CancellationToken.None),
+            await service.ListImportsAsync(principal, new McpListImportsArgument(), CancellationToken.None));
+
+    [UnitTest]
     public async Task ListProposalsAsync_FiltersToTenantAndAwaitingStatus()
     {
         var proposals = new[]
@@ -118,6 +160,58 @@ public sealed class McpOperatorReadServiceTests
 
         result.GetProperty("proposalCount").GetInt32().Should().Be(1);
         result.GetProperty("proposals")[0].GetProperty("proposalId").GetString().Should().Be("p-a");
+    }
+
+    [UnitTest]
+    public async Task ListProposalsAsync_EndedStatus_ListsEndedProposalsOfTheTenantWithTheirReason()
+    {
+        var proposalStore = Substitute.For<IOperationProposalStore>();
+        proposalStore.ListActiveAsync(Arg.Any<OperationClass?>(), Arg.Any<CancellationToken>()).Returns([]);
+        proposalStore.ListEndedAsync(
+                Arg.Is<EndedProposalQuery>(query => query.Status == OperationProposalStatus.Failed), Arg.Any<CancellationToken>())
+            .Returns(
+            [
+                Proposal("p-failed", "tenant-a", OperationProposalStatus.Failed) with { ResolutionReason = "The layer is in use." },
+                Proposal("p-foreign", "tenant-b", OperationProposalStatus.Failed),
+            ]);
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddSingleton(proposalStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
+
+        var result = await service.ListProposalsAsync(
+            AdminPrincipal, new McpListProposalsArgument { Status = "Failed" }, CancellationToken.None);
+
+        result.GetProperty("proposalCount").GetInt32().Should().Be(1);
+        result.GetProperty("truncated").GetBoolean().Should().BeFalse();
+        result.GetProperty("proposals")[0].GetProperty("proposalId").GetString().Should().Be("p-failed");
+        result.GetProperty("proposals")[0].GetProperty("resolutionReason").GetString().Should().Be("The layer is in use.");
+    }
+
+    [UnitTheory]
+    [InlineData(200)]
+    [InlineData(201)]
+    public async Task ListProposalsAsync_EndedStatus_SaysWhetherOlderProposalsWereLeftOut(int stored)
+    {
+        var proposalStore = Substitute.For<IOperationProposalStore>();
+        EndedProposalQuery? asked = null;
+        proposalStore.ListEndedAsync(Arg.Do<EndedProposalQuery>(query => asked = query), Arg.Any<CancellationToken>())
+            .Returns(call => Enumerable.Range(0, Math.Min(stored, call.Arg<EndedProposalQuery>().Limit))
+                .Select(index => Proposal($"p-{index}", "tenant-a", OperationProposalStatus.Failed)).ToArray());
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddSingleton(proposalStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
+
+        var result = await service.ListProposalsAsync(
+            AdminPrincipal, new McpListProposalsArgument { Status = "Failed", RequestedBy = " agent " }, CancellationToken.None);
+
+        result.GetProperty("proposalCount").GetInt32().Should().Be(200);
+        result.GetProperty("truncated").GetBoolean().Should().Be(stored > 200);
+        asked!.RequestedBy.Should().Be("agent");
+        asked.Owner.Should().Be(new ProposalOwnerScope("tenant-a"));
     }
 
     [UnitTest]
@@ -187,20 +281,22 @@ public sealed class McpOperatorReadServiceTests
         return context;
     }
 
+    private static ImportReport SampleReport() => new()
+    {
+        ReportId = "imp-a",
+        TenantId = "tenant-a",
+        Dataset = new ImportReportDataset { Table = "parcels" },
+        SourceName = "parcels.geojson",
+        SourceKind = "upload",
+        LoadMode = "append",
+        Outcome = ImportReportOutcomes.SucceededWithIssues,
+        StartedAt = DateTimeOffset.UtcNow,
+        RowsStored = 10,
+        RowsRejected = 2,
+    };
+
     private static StubImportReportStore BuildSampleReportStore() => new(
-        new ImportReport
-        {
-            ReportId = "imp-a",
-            TenantId = "tenant-a",
-            Dataset = new ImportReportDataset { Table = "parcels" },
-            SourceName = "parcels.geojson",
-            SourceKind = "upload",
-            LoadMode = "append",
-            Outcome = ImportReportOutcomes.SucceededWithIssues,
-            StartedAt = DateTimeOffset.UtcNow,
-            RowsStored = 10,
-            RowsRejected = 2,
-        },
+        SampleReport(),
         [
             new ImportReportRow { Entry = 1, SourceRow = 4, Category = "geometry", Action = ImportRowActions.Rejected, Reason = "Invalid polygon" },
             new ImportReportRow { Entry = 2, SourceRow = 9, Category = "schema", Action = ImportRowActions.Rejected, Reason = "Bad integer" },

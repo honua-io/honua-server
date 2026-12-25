@@ -1453,7 +1453,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 ? $"ST_Expand({clipGeom}, abs(ST_ScaleX({rasterColumnExpr})) + abs(ST_SkewX({rasterColumnExpr})), abs(ST_ScaleY({rasterColumnExpr})) + abs(ST_SkewY({rasterColumnExpr})))"
                 : clipGeom;
 
-        return $"ST_Clip({rasterExpr}, {maskGeom})";
+        return clip.WholeCells && !keepEdgePixels
+            ? RasterWholeCellTrimSql.Trim(rasterExpr, clipGeom)
+            : $"ST_Clip({rasterExpr}, {maskGeom})";
     }
 
     // ----- renderingRule execution for identify ------------------------------

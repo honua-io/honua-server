@@ -204,13 +204,36 @@ public sealed class McpPlatformOpsToolTests
 
         var result = await tool.InvokeAsync(context, Json("""{"targetVersion":"2026.1-rc.9"}"""), CancellationToken.None);
 
-        result.IsError.Should().BeFalse();
+        result.IsError.Should().BeTrue("nothing was proposed");
         reader.ConvergenceArgument!.TargetVersion.Should().Be("2026.1-rc.9");
         var content = result.StructuredContent!.Value;
         content.GetProperty("outcome").GetString().Should().Be("rejected");
         content.GetProperty("code").GetString().Should().Be("platform_release_version_mismatch");
         content.GetProperty("declaredVersion").GetString().Should().Be("2026.1-rc.3");
         content.GetProperty("isCoVersioned").GetBoolean().Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("ProposalCreated")]
+    [InlineData("completed")]
+    [InlineData("partial")]
+    [InlineData("Indeterminate")]
+    public async Task ProposePlatformReleaseConvergenceTool_Invoke_FiledOrUnknown_IsNoError(string outcome)
+        => (await ProposeConvergenceAsync(outcome)).IsError.Should().BeFalse();
+
+    [UnitTheory]
+    [InlineData("Blocked")]
+    [InlineData("Failed")]
+    [InlineData("unavailable")]
+    public async Task ProposePlatformReleaseConvergenceTool_Invoke_NothingFiled_IsAnError(string outcome)
+        => (await ProposeConvergenceAsync(outcome)).IsError.Should().BeTrue();
+
+    private static async Task<McpToolsCallResult> ProposeConvergenceAsync(string outcome)
+    {
+        var context = BuildContext(new FakePlatformOpsReader { ConvergenceOutcome = outcome });
+        var tool = new ProposePlatformReleaseConvergenceTool(NullLogger<ProposePlatformReleaseConvergenceTool>.Instance);
+
+        return await tool.InvokeAsync(context, Json("{}"), CancellationToken.None);
     }
 
     private static DefaultHttpContext BuildContext(IMcpPlatformOpsReader reader)
@@ -237,6 +260,8 @@ public sealed class McpPlatformOpsToolTests
     private sealed class FakePlatformOpsReader : IMcpPlatformOpsReader
     {
         public JsonElement? ResultOverride { get; init; }
+
+        public string ConvergenceOutcome { get; init; } = "rejected";
 
         public int PlatformReleaseStatusCalls { get; private set; }
 
@@ -312,7 +337,7 @@ public sealed class McpPlatformOpsToolTests
             ConvergenceArgument = argument;
             return Task.FromResult(new McpProposeOperationOutput
             {
-                Outcome = "rejected",
+                Outcome = ConvergenceOutcome,
                 Code = "platform_release_version_mismatch",
                 DeclaredVersion = "2026.1-rc.3",
                 TargetVersion = argument.TargetVersion,

@@ -233,7 +233,7 @@ internal sealed partial class FeatureQueryBuilder
             }
 
             var h3BoundaryWebMercator = DatumTransformSql.CachedTransformExpression(
-                "h3_cell_to_boundary(_h3cell)::geometry", 4326, 3857);
+                "ST_SetSRID(h3_cell_to_boundary(_h3cell)::geometry, 4326)", 4326, 3857);
 
             // Outer MVT aggregation; middle layer groups by cell; inner subquery computes cell once
             sql.Append(CultureInfo.InvariantCulture, $@"

@@ -166,7 +166,7 @@ public sealed class FeatureQueryBuilderH3SummaryTests
             tileLimits: new Honua.Core.Configuration.TileLimits { MaxFeaturesPerTile = 0 });
 
         result.Sql.Should().Contain("ST_Intersection(ST_Expand(ST_TileEnvelope($2, $3, $4), $5), ST_TileEnvelope(0, 0, 0))");
-        result.Sql.Should().Contain("ST_ClipByBox2D(h3_cell_to_boundary(_h3cell)::geometry, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
+        result.Sql.Should().Contain("ST_ClipByBox2D(ST_SetSRID(h3_cell_to_boundary(_h3cell)::geometry, 4326), ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
     }
 
     [Theory]

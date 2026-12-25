@@ -156,10 +156,8 @@ internal static class MetadataReleaseEndpoints
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status500InternalServerError,
-                "Metadata release package could not be created.");
+            return ProblemDetailsHelpers.CreateAdminServerError(
+                context, ex, "Metadata release package could not be created.");
         }
     }
 

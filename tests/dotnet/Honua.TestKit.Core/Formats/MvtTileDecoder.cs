@@ -182,7 +182,10 @@ public static class MvtTileDecoder
                     $"Layer '{layerName}' has a feature tag pointing outside the key/value dictionaries.");
             }
 
-            attributes[keys[keyIndex]] = values[valueIndex];
+            if (!attributes.TryAdd(keys[keyIndex], values[valueIndex]))
+            {
+                throw new InvalidDataException($"Layer '{layerName}' has a feature that repeats the key '{keys[keyIndex]}'.");
+            }
         }
 
         return new MvtFeature(id, type, attributes, DecodeGeometry(commands, layerName));

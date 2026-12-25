@@ -214,7 +214,7 @@ internal sealed class AdminConnectImportOperationExecutor(
             ResourceIds = resources,
             CreatedAt = now,
             UpdatedAt = now,
-            Reason = response.IsSuccessStatusCode ? null : $"Admin API returned HTTP {(int)response.StatusCode} ({response.StatusCode}).",
+            Reason = response.IsSuccessStatusCode ? null : AdminApiFailureReason.Describe(context, $"Admin API returned HTTP {(int)response.StatusCode} ({response.StatusCode})", payload),
             Result = new OperationResultSummary
             {
                 Summary = $"{definition.Title} {(queued ? "queued" : response.IsSuccessStatusCode ? "completed" : "failed")}.",
@@ -259,7 +259,7 @@ internal sealed class AdminConnectImportOperationExecutor(
                     };
                     if (progress.Status == ImportStatus.Failed)
                     {
-                        reason = string.IsNullOrWhiteSpace(progress.ErrorMessage) ? "Import failed." : progress.ErrorMessage;
+                        reason = ImportSourceValues.DescribeFailure(progress.ErrorCode);
                     }
                 }
             }

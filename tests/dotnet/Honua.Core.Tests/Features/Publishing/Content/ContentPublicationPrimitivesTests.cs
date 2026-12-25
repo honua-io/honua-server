@@ -127,4 +127,15 @@ public sealed class ContentPublicationPrimitivesTests
         ContentPublicLinkVerifier.TryAuthorize(enabledPolicy, "revoked", null, now).Should().BeFalse();
         ContentPublicLinkVerifier.TryAuthorize(enabledPolicy, "expired", null, now).Should().BeFalse();
     }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void PublicLinkVerifier_LinkWithAHashAlgorithmAndNoHash_IsNotOpenedByItsId()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var link = new ContentPublicLink { LinkId = "share", TokenHashAlgorithm = "SHA-256", CreatedBy = "u", CreatedAt = now };
+
+        ContentPublicLinkVerifier.TryAuthorize(new ContentPublicLinkPolicy { Enabled = true, Links = [link] }, "share", null, now)
+            .Should().BeFalse();
+    }
 }

@@ -11,6 +11,8 @@ internal static partial class CsvFormatReader
 {
     private readonly record struct CsvDataRow(string[] Headers, IReadOnlyList<string> Fields, CsvColumnMapping Mapping)
     {
+        public required HashSet<int> QuotedFields { get; init; }
+
         public bool HasExtraValues => Fields.Count > Headers.Length
             && Fields.Skip(Headers.Length).Any(static cell => !string.IsNullOrWhiteSpace(cell));
     }

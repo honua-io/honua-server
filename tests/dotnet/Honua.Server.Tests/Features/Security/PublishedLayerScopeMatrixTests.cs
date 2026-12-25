@@ -197,6 +197,22 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
         NumberAt(some, "figures.rows.value").Should().Be(1, some);
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Endpoint("POST /ogc/features/query")]
+    public async Task AdHocQuery_DatasetPublishedWithAndWithoutAFilter_ReadsTheRowsOfTheLayerThatWasAsked()
+    {
+        var all = await QueryAsync(LayerView.Unfiltered);
+        var some = await QueryAsync(LayerView.Filtered);
+
+        NumberAt(all, "numberMatched").Should().Be(fixture.AllRows, all);
+        NumberAt(some, "numberMatched").Should().Be(1, some);
+        some.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow).And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
+
+        Task<string> QueryAsync(LayerView view)
+            => PostAsync("/ogc/features/query", fixture.Address("""{"collections":["pub-layer-0{suffix}"]}""", view), view);
+    }
+
     [IntegrationTheory]
     [Protocol(TestProtocols.SpatialAnalytics)]
     [Endpoint("POST /ogc/features/collections/{collectionId}/clusters")]

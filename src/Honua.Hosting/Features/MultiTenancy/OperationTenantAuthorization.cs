@@ -25,9 +25,15 @@ internal static class OperationTenantAuthorization
             return true;
         }
 
-        return user.Identity?.IsAuthenticated == true &&
-            options.MultiTenantAdminRoles.Any(role => !string.IsNullOrWhiteSpace(role) && user.IsInRole(role));
+        return IsMultiTenantAdmin(user, options);
     }
+
+    public static bool IsMultiTenantAdmin(ClaimsPrincipal user, IServiceProvider services)
+        => IsMultiTenantAdmin(user, services.GetService<IOptions<TenantContextOptions>>()?.Value ?? new TenantContextOptions());
+
+    private static bool IsMultiTenantAdmin(ClaimsPrincipal user, TenantContextOptions options)
+        => user.Identity?.IsAuthenticated == true
+            && options.MultiTenantAdminRoles.Any(role => !string.IsNullOrWhiteSpace(role) && user.IsInRole(role));
 
     public static bool CanAccess(HttpContext context, string? ownerTenantId)
         => CanAccess(context.User, context.RequestServices, ownerTenantId);
@@ -36,8 +42,7 @@ internal static class OperationTenantAuthorization
     {
         var options = services.GetService<IOptions<TenantContextOptions>>()?.Value
             ?? new TenantContextOptions();
-        if (user.Identity?.IsAuthenticated == true &&
-            options.MultiTenantAdminRoles.Any(role => !string.IsNullOrWhiteSpace(role) && user.IsInRole(role)))
+        if (IsMultiTenantAdmin(user, options))
         {
             return true;
         }

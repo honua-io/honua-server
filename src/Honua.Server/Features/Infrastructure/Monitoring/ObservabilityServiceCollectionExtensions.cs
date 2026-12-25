@@ -89,6 +89,7 @@ internal static class ObservabilityServiceCollectionExtensions
             new(sp.GetRequiredService<IComposeExecutorClient>(), sp.GetRequiredService<IOptions<ComposeExecutorOptions>>().Value),
             sp.GetRequiredService<IOptionsMonitor<ControlPlaneOptions>>(), sp.GetRequiredService<TimeProvider>(),
             sp.GetService<ILogger<ManagedComposeObserver>>()));
+        services.AddScoped<OpsGpQueueReader>();
         services.AddScoped<IOpsHealthSnapshotService, OpsHealthSnapshotService>();
         // Singleton: the scoped engine must still report a store source's last successful collection
         // after a failed read in a later scope.
@@ -106,6 +107,7 @@ internal static class ObservabilityServiceCollectionExtensions
                 && sp.GetService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>() is { } graph
                 ? new LayerValidationSourceDriftProbe(graph, validation, sp.GetRequiredService<LayerSourceDriftSweep>())
                 : null,
+            JobProgress = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.IUniversalProgressStore>(),
             CollectionLedger = sp.GetRequiredService<OpsFindingsCollectionLedger>(),
             TimeProvider = sp.GetService<TimeProvider>(),
             ManagedComposeObserver = sp.GetService<IManagedComposeObserver>(),
@@ -174,10 +176,7 @@ internal static class ObservabilityServiceCollectionExtensions
             {
                 ObservabilityTracker = tracker,
                 RevisionLagTracker = lagTracker,
-                CdnInvalidator = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICdnInvalidator>(),
                 PurgeReliability = sp.GetService<Honua.Infrastructure.SharedCaching.CdnPurgeReliability>(),
-                OutputCacheTtl = sp.GetService<IOptions<OutputCacheTtlOptions>>(),
-                SharedCacheOptions = sp.GetService<IOptionsMonitor<Honua.Infrastructure.SharedCaching.SharedCacheOptions>>(),
             });
         });
     }

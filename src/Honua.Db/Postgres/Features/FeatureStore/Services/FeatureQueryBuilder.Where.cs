@@ -96,6 +96,12 @@ internal sealed partial class FeatureQueryBuilder
             parameters.Add(objectIds.ToArray());
             paramIndex++;
         }
+
+        if (query.AfterFeatureId is { } afterFeatureId)
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" AND {DatabaseSchema.ObjectIdColumn} > ${paramIndex++}");
+            parameters.Add(afterFeatureId);
+        }
     }
 
     private static void AppendSqlFragment(

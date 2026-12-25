@@ -310,6 +310,24 @@ public partial class GeoservicesImportEndpointTests(GeoservicesImportEndpointTes
 
     #region POST /api/v1/admin/import/geoservices/start
 
+    [IntegrationTheory]
+    [Endpoint("POST /api/v1/admin/import/geoservices/start")]
+    [InlineData(0)]
+    [InlineData(int.MaxValue)]
+    public async Task Start_WithTimeoutOutOfRange_ReturnsBadRequest(int seconds)
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/admin/import/geoservices/start", new
+        {
+            ServiceUrl = "https://93.184.216.34/server/rest/services/Test/FeatureServer",
+            LayerId = 0,
+            TableName = "test_table",
+            RequestTimeoutSeconds = seconds
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("RequestTimeoutSeconds must be");
+    }
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/geoservices/start")]
     public async Task Start_WithMissingServiceUrl_ReturnsBadRequest()

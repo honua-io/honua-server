@@ -335,7 +335,7 @@ internal static class OperationsEndpoints
             {
                 var live = await executor.GetStatusAsync(handle, cancellationToken).ConfigureAwait(false);
                 return Results.Json(
-                    ApiResponse<OperationStatus>.CreateSuccess(live with
+                    ApiResponse<OperationStatus>.CreateSuccess(OperationResultAccess.ForCaller(context, handle, live) with
                     {
                         RootProvisioningOperationId = handle.RootProvisioningOperationId,
                     }),
@@ -343,28 +343,7 @@ internal static class OperationsEndpoints
             }
         }
 
-        var status = new OperationStatus
-        {
-            OperationInstanceId = handle.OperationInstanceId,
-            OperationId = handle.OperationId,
-            CorrelationId = handle.CorrelationId,
-            AuditId = handle.AuditId,
-            ProposalId = handle.ProposalId,
-            CreatedAt = handle.CreatedAt,
-            UpdatedAt = handle.UpdatedAt,
-            AuthorizationOutcome = handle.AuthorizationOutcome,
-            PolicyDecision = handle.PolicyDecision,
-            Status = handle.Status,
-            Result = handle.Result,
-            JobId = handle.JobId,
-            MetadataRevision = handle.MetadataRevision,
-            ApprovalLane = handle.ApprovalLane,
-            Reason = handle.Reason,
-            ResourceIds = handle.ResourceIds,
-            EvidenceRefs = handle.EvidenceRefs,
-            RootProvisioningOperationId = handle.RootProvisioningOperationId,
-        };
-
+        var status = OperationResultAccess.ForCaller(context, handle, OperationStatusProjection.FromHandle(handle));
         return Results.Json(
             ApiResponse<OperationStatus>.CreateSuccess(status),
             OperationsJsonContext.Default.ApiResponseOperationStatus);

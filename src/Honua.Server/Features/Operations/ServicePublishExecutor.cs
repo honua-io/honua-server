@@ -11,6 +11,7 @@ using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Server.Features.Admin;
 
@@ -234,6 +235,9 @@ internal sealed class ServicePublishExecutor
         }
     }
 
+    // An analysis result is published for signed-in users, whatever its service allows.
+    private static readonly AccessPolicy SignInRequired = new() { AllowAnonymous = false, AllowAnonymousWrite = false };
+
     private async Task<OperationHandle> SubmitPublicationAsync(
         OperationRequest request,
         OperationPolicyContext context,
@@ -272,6 +276,11 @@ internal sealed class ServicePublishExecutor
             ConnectionEndpointFingerprint = GetOptional(request, ConnectionEndpointFingerprint.MetadataKey)
         };
         publishRequest.CommittedSinkPublication = request.VerifiedCommittedSinkPublication;
+        if (request.VerifiedPublishResultAttribution is not null)
+        {
+            publishRequest.AccessPolicy = SignInRequired;
+        }
+
         // Only an approved proposal enforces its pin; a direct publish keeps conflict retries.
         if (context.ApprovedProposalId is not null && ServicePublishMetadataPin.TryRead(request) is { } pin)
         {

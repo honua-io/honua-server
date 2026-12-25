@@ -11,7 +11,6 @@ namespace Honua.Infrastructure.Rendering;
 
 internal static class BundledGlyphs
 {
-    internal const string DefaultFontStackName = "Honua Default";
 
     internal const string PbfContentType = "application/x-protobuf";
 
@@ -29,25 +28,6 @@ internal static class BundledGlyphs
     private const int GlyphRangeSize = 256;
     private const int MaxFontStackLength = 1024;
 
-    private static readonly string[] SubstitutedFontFamilies =
-    [
-        DefaultFontStackName,
-        "DejaVu Sans",
-        "Arial",
-        "Helvetica",
-        "Open Sans",
-        "Noto Sans",
-        "Roboto",
-        "Tahoma",
-        "Verdana",
-        "Segoe UI",
-        "Calibri",
-        "Liberation Sans",
-        "Source Sans Pro",
-        "Lato",
-        "sans-serif",
-    ];
-
     // The glyph records (encoded fontstack.glyphs entries) of every bundled range, keyed by the
     // range name and decoded on first use. Requests for other ranges never allocate an entry.
     private static readonly FrozenDictionary<string, Lazy<byte[]>> GlyphRecordsByRange =
@@ -59,15 +39,9 @@ internal static class BundledGlyphs
                 static name => new Lazy<byte[]>(() => LoadGlyphRecords(name)),
                 StringComparer.Ordinal);
 
-    // Answers a fontstack only when one of its fonts names a family the face substitutes for.
-    internal static byte[]? FindGlyphPbf(string fontstack, string range)
-        => IsServedFontStack(fontstack) && GlyphRecordsByRange.TryGetValue(range, out var glyphRecords)
-            ? EncodeGlyphStack(fontstack, range, glyphRecords.Value)
-            : null;
-
     // Answers every fontstack with the bundled face, and a range the face does not cover with an empty stack:
     // a renderer drops the whole tile, not only the label, when a glyph request fails.
-    internal static byte[]? FindSubstituteGlyphPbf(string fontstack, string range)
+    internal static byte[]? FindGlyphPbf(string fontstack, string range)
     {
         if (string.IsNullOrWhiteSpace(fontstack) || fontstack.Length > MaxFontStackLength || !IsGlyphRange(range))
         {
@@ -86,28 +60,6 @@ internal static class BundledGlyphs
             && first % GlyphRangeSize == 0
             && first <= char.MaxValue
             && range.Equals(string.Create(CultureInfo.InvariantCulture, $"{first}-{first + GlyphRangeSize - 1}"), StringComparison.Ordinal);
-    }
-
-    internal static bool IsServedFontStack(string fontstack)
-    {
-        if (string.IsNullOrWhiteSpace(fontstack))
-        {
-            return false;
-        }
-
-        foreach (var font in fontstack.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-        {
-            foreach (var family in SubstitutedFontFamilies)
-            {
-                if (font.StartsWith(family, StringComparison.OrdinalIgnoreCase)
-                    && (font.Length == family.Length || font[family.Length] == ' '))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 
     private static byte[] EncodeGlyphStack(string fontstack, string range, byte[] glyphRecords)

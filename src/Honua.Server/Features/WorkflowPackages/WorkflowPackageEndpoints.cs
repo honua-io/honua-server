@@ -43,7 +43,8 @@ internal static class WorkflowPackageEndpoints
             .WithSummary("Create or replace a workflow package draft")
             .Accepts<SaveWorkflowPackageRequest>("application/json")
             .Produces<ApiResponse<WorkflowPackage>>(StatusCodes.Status201Created)
-            .Produces(StatusCodes.Status400BadRequest);
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status409Conflict);
 
         group.MapGet("/workflow-packages/{packageId}", HandleGetPackage)
             .WithName("GetWorkflowPackage")
@@ -194,6 +195,11 @@ internal static class WorkflowPackageEndpoints
             return TypedResults.Created(
                 $"/api/v1/console/workflow-packages/{package.PackageId}",
                 ApiResponse<WorkflowPackage>.CreateSuccess(package));
+        }
+        catch (WorkflowPackageIdInUseException ex)
+        {
+            LogEndpointFailure(context, "package.save", ex);
+            return Conflict(context, "The generated workflow package id is already in use, so nothing was saved. Send the request again.");
         }
         catch (ArgumentException ex)
         {

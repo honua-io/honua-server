@@ -155,6 +155,52 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
         }
     }
 
+    [IntegrationTheory]
+    [InlineData(0, null, "OBJECTID", "name", "objectid", "payload")]
+    [InlineData(1000, null, "OBJECTID", "name", "objectid", "payload")]
+    [InlineData(1000, "payload", "OBJECTID", "name", "objectid")]
+    public async Task BuildMvtTileQuery_RowStoresAnObjectIdAttribute_KeepsTheRowIdentifierUnderThatKey(
+        int featureLimit, string? maskedField, params string[] expectedKeys)
+    {
+        await _fixture.ExecuteAsync(
+            $"UPDATE {_schema}.features SET attributes = attributes || jsonb_build_object('objectid', -1, 'OBJECTID', -2)");
+        var query = new FeatureQuery { SpatialReferenceSrid = 4326, EnforcedMaskedFields = maskedField is null ? null : [maskedField] };
+        var limits = new TileLimits { MaxTileSize = long.MaxValue, MaxFeaturesPerTile = featureLimit };
+
+        var tile = await ExecuteScalarAsync(CreateQueryBuilder().BuildMvtTileQuery(1, 0, 0, 0, query, Options, limits));
+
+        var features = MvtTileDecoder.Decode(tile!).Layer("layer").Features.ToList();
+        features.Should().HaveCount(16 + 2).And.OnlyContain(feature => feature.Attributes.Keys.Order(StringComparer.Ordinal).SequenceEqual(expectedKeys));
+        features.Should().OnlyContain(feature => Equals(feature.Attributes["OBJECTID"], -2L));
+        features.Select(feature => feature.Attributes["objectid"]).Should().OnlyHaveUniqueItems().And.NotContain(-1L);
+    }
+
+    [IntegrationTest]
+    public async Task BuildMvtTileQuery_CustomGridAndRowStoresAnObjectIdAttribute_KeepsTheRowIdentifierUnderThatKey()
+    {
+        await _fixture.ExecuteAsync(
+            $"UPDATE {_schema}.features SET attributes = attributes || jsonb_build_object('objectid', -1)");
+        var grid = new GridGeometry
+        {
+            Id = "custom-crs84",
+            Srid = 4326,
+            IsGeographic = true,
+            TopLeftX = -180,
+            TopLeftY = 90,
+            TileWidth = 256,
+            TileHeight = 256,
+            Levels = [new GridLevel(0, 279541132.0143589, 0.703125, 2, 1)]
+        };
+        var limits = new TileLimits { MaxTileSize = long.MaxValue, MaxFeaturesPerTile = 1000 };
+
+        var tile = await ExecuteScalarAsync(CreateQueryBuilder().BuildMvtTileQuery(
+            1, 0, 0, 0, new FeatureQuery { SpatialReferenceSrid = 4326 }, Options, limits, gridGeometry: grid));
+
+        var features = MvtTileDecoder.Decode(tile!).Layer("layer").Features.ToList();
+        features.Should().HaveCount(16 + 2);
+        features.Select(feature => feature.Attributes["objectid"]).Should().OnlyHaveUniqueItems().And.NotContain(-1L);
+    }
+
     [IntegrationTest]
     public async Task GetMvtTile_DenserThanTheFeatureCapWithLowIdsInOneCorner_CoversTheWholeTile()
     {
@@ -213,6 +259,37 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
         MvtTileDecoder.Decode(first.Span.ToArray()).Layer("layer").Features.Should().HaveCountGreaterThan(2_000)
             .And.HaveCountLessThanOrEqualTo(64 * 64);
         first.Span.SequenceEqual(second!.Span).Should().BeTrue("the same data always yields the same tile");
+    }
+
+    [IntegrationTheory]
+    [InlineData("geometry(PointZ,4326)", "ST_Force3DZ(geom)", MetadataV2FieldType.Geometry)]
+    [InlineData("geometry(PointM,4326)", "ST_Force3DM(geom)", MetadataV2FieldType.Geometry)]
+    [InlineData("geometry(PointZM,4326)", "ST_Force4D(geom)", MetadataV2FieldType.Geometry)]
+    [InlineData("geography(Point,4326)", "geom::geography", MetadataV2FieldType.Geography)]
+    [InlineData("geography(PointZ,4326)", "ST_Force3DZ(geom)::geography", MetadataV2FieldType.Geography)]
+    public async Task GetMvtTilePooled_DensePointsOfEveryColumnType_AreSampledIntoTheTile(
+        string columnType, string conversion, MetadataV2FieldType fieldType)
+    {
+        await InsertDensePointGridAsync();
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.dense_features ALTER COLUMN geom TYPE {columnType} USING {conversion};
+            ANALYZE {_schema}.dense_features;
+            """);
+        var reader = CreateReader(geometryType: MetadataV2GeometryType.Point, geometryFieldType: fieldType);
+
+        using var tile = await reader.GetMvtTilePooledAsync(new MvtTileRequest
+        {
+            LayerId = 1,
+            X = 0,
+            Y = 0,
+            Z = 0,
+            Query = new FeatureQuery(),
+            TileOptions = Options,
+            TileLimits = new TileLimits { MaxTileSize = 512_000, MaxFeaturesPerTile = 50_000 },
+        });
+
+        tile!.EncodingStrategy.Should().Be("point-grid-64");
+        TileObjectIds(tile).Should().HaveCountGreaterThan(1_500).And.HaveCountLessThanOrEqualTo(64 * 64).And.OnlyHaveUniqueItems();
     }
 
     [IntegrationTest]
@@ -504,7 +581,9 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
     }
 
     private PostgresStorageMappedFeatureReader CreateReader(
-        FixtureConnectionProvider? provider = null, MetadataV2GeometryType geometryType = MetadataV2GeometryType.Polygon)
+        FixtureConnectionProvider? provider = null,
+        MetadataV2GeometryType geometryType = MetadataV2GeometryType.Polygon,
+        MetadataV2FieldType geometryFieldType = MetadataV2FieldType.Geometry)
     {
         var resource = new MetadataV2Object
         {
@@ -519,7 +598,7 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             SchemaFields =
             [
                 new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false, SemanticRoles = ["id.primary"] },
-                new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry, Nullable = true, SemanticRoles = ["geometry.primary"] },
+                new MetadataV2Field { Name = "geom", Type = geometryFieldType, Nullable = true, SemanticRoles = ["geometry.primary"] },
                 new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
                 new MetadataV2Field { Name = "payload", Type = MetadataV2FieldType.String },
             ],
@@ -530,15 +609,10 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             SchemaName: _schema,
             PrimaryKeyColumn: "objectid",
             GeometryColumn: "geom",
-            StorageSrid: 4326,
-            AttributesColumn: null,
-            ProviderOptions: null);
+            StorageSrid: 4326, AttributesColumn: null, ProviderOptions: null);
 
         return new PostgresStorageMappedFeatureReader(
-            provider ?? new FixtureConnectionProvider(_fixture.ConnectionString),
-            DictionaryPool,
-            resource,
-            mapping,
+            provider ?? new FixtureConnectionProvider(_fixture.ConnectionString), DictionaryPool, resource, mapping,
             connection: null,
             connectionEncryptionService: null,
             readSecurity: new(null, null, null, null));

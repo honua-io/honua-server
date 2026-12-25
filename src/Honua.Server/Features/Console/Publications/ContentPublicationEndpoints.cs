@@ -97,7 +97,7 @@ internal static class ContentPublicationEndpoints
 
             await ContentPublicationAudit.RecordAsync(auditLog, context, "content-publication.publish", AuditOutcome.Success, detail.Route.PublicationId).ConfigureAwait(false);
             ContentPublicationEndpointsLog.Published(logger, detail.Route.PublicationId, detail.Route.RouteSlug);
-            return Results.Json(detail, ContentPublicationJsonContext.Default.ContentPublicationDetail, statusCode: StatusCodes.Status201Created);
+            return Results.Json(ContentPublicationLinks.ForCaller(context, detail), ContentPublicationJsonContext.Default.ContentPublicationDetail, statusCode: StatusCodes.Status201Created);
         }
         catch (ContentPublicationException ex)
         {
@@ -141,7 +141,7 @@ internal static class ContentPublicationEndpoints
                 context.RequestAborted).ConfigureAwait(false);
 
             ContentPublicationEndpointsLog.Listed(logger, page.Items.Count, page.Total);
-            return Results.Json(page, ContentPublicationJsonContext.Default.ContentPublicationListResponse);
+            return Results.Json(ContentPublicationLinks.ForCaller(context, page), ContentPublicationJsonContext.Default.ContentPublicationListResponse);
         }
         catch (ContentPublicationException ex)
         {
@@ -191,7 +191,7 @@ internal static class ContentPublicationEndpoints
             var detail = await service.GetAsync(publicationId, context.RequestAborted).ConfigureAwait(false);
             return detail is null
                 ? ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Content publication not found.")
-                : Results.Json(detail, ContentPublicationJsonContext.Default.ContentPublicationDetail);
+                : Results.Json(ContentPublicationLinks.ForCaller(context, detail), ContentPublicationJsonContext.Default.ContentPublicationDetail);
         }
         catch (ContentPublicationException ex)
         {
@@ -228,7 +228,7 @@ internal static class ContentPublicationEndpoints
 
             activity?.SetTag(ContentPublicationTelemetry.TagPublicationId, publicationId);
             activity?.SetTag(ContentPublicationTelemetry.TagRevision, resolved.Revision);
-            return Results.Json(resolved, ContentPublicationJsonContext.Default.ContentPublicationVersion);
+            return Results.Json(ContentPublicationLinks.ForCaller(context, resolved), ContentPublicationJsonContext.Default.ContentPublicationVersion);
         }
         catch (ContentPublicationException ex)
         {
@@ -342,7 +342,7 @@ internal static class ContentPublicationEndpoints
             activity?.SetTag(ContentPublicationTelemetry.TagRevision, detail.Route.ActiveRevision);
             await ContentPublicationAudit.RecordAsync(auditLog, context, "content-publication.republish", AuditOutcome.Success, publicationId).ConfigureAwait(false);
             ContentPublicationEndpointsLog.Republished(logger, publicationId, detail.Route.RouteSlug, detail.Route.ActiveRevision);
-            return Results.Json(detail, ContentPublicationJsonContext.Default.ContentPublicationDetail);
+            return Results.Json(ContentPublicationLinks.ForCaller(context, detail), ContentPublicationJsonContext.Default.ContentPublicationDetail);
         }
         catch (ContentPublicationException ex)
         {
@@ -384,7 +384,7 @@ internal static class ContentPublicationEndpoints
             activity?.SetTag(ContentPublicationTelemetry.TagRevision, detail.Route.ActiveRevision);
             await ContentPublicationAudit.RecordAsync(auditLog, context, "content-publication.rollback", AuditOutcome.Success, publicationId).ConfigureAwait(false);
             ContentPublicationEndpointsLog.RolledBack(logger, publicationId, detail.Route.RouteSlug, detail.Route.ActiveRevision);
-            return Results.Json(detail, ContentPublicationJsonContext.Default.ContentPublicationDetail);
+            return Results.Json(ContentPublicationLinks.ForCaller(context, detail), ContentPublicationJsonContext.Default.ContentPublicationDetail);
         }
         catch (ContentPublicationException ex)
         {
@@ -434,7 +434,7 @@ internal static class ContentPublicationEndpoints
 
             var response = new ContentPublicationPolicyUpdateResponse
             {
-                Route = result.Detail.Route,
+                Route = ContentPublicationLinks.ForCaller(context, result.Detail.Route),
                 CreatedPublicLinkId = result.CreatedPublicLinkId,
                 CreatedPublicLinkToken = result.CreatedPublicLinkToken,
             };

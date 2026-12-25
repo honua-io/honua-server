@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Queries.Filters.Fes20;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
@@ -13,9 +14,9 @@ internal static class GmlOrdinateAxes
 
     public static IEnumerable<XElement> TopLevelGeometries(XElement root)
         => root.Descendants().Where(element =>
-            (element.Name.NamespaceName == Wfs20Utilities.GmlNamespace &&
-             element.Parent?.Name.NamespaceName != Wfs20Utilities.GmlNamespace) ||
-            (element.Name.NamespaceName == Wfs20Utilities.FesNamespace && element.Name.LocalName == "Envelope"));
+            (element.Name.NamespaceUri() == Wfs20Utilities.GmlNamespace &&
+             element.Parent?.Name.NamespaceUri() != Wfs20Utilities.GmlNamespace) ||
+            (element.Name.NamespaceUri() == Wfs20Utilities.FesNamespace && element.Name.LocalName == "Envelope"));
 
     public static void SwapHorizontalAxes(XElement geometry)
     {

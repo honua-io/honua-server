@@ -65,6 +65,66 @@ public sealed class PostgresOperationProposalStoreTests(DatabaseFixtureAdapter d
     }
 
     [IntegrationTest]
+    public async Task ListEndedAsync_ReturnsOnlyTheRequestedEndedStatusNewestFirst()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateProposalStore();
+        var first = Proposal();
+        var second = Proposal();
+        var rejected = Proposal();
+        var active = Proposal();
+        foreach (var proposal in new[] { first, second, rejected, active })
+        {
+            await store.TryCreateAsync(proposal);
+        }
+
+        await EndAsync(store, first, OperationProposalStatus.Failed);
+        await EndAsync(store, second, OperationProposalStatus.Failed);
+        await EndAsync(store, rejected, OperationProposalStatus.Rejected);
+
+        var failed = await store.ListEndedAsync(new EndedProposalQuery(OperationProposalStatus.Failed, OperationClass.AdminConfigChange, 10));
+        var newest = await store.ListEndedAsync(new EndedProposalQuery(OperationProposalStatus.Failed, Kind: null, 1));
+        var otherKind = await store.ListEndedAsync(new EndedProposalQuery(OperationProposalStatus.Failed, OperationClass.ServicePublish, 10));
+
+        failed.Select(proposal => proposal.ProposalId).Should().Equal(second.ProposalId, first.ProposalId);
+        newest.Select(proposal => proposal.ProposalId).Should().Equal(second.ProposalId);
+        otherKind.Should().BeEmpty();
+        (await store.ListActiveAsync()).Select(proposal => proposal.ProposalId).Should().Contain(active.ProposalId)
+            .And.NotContain(first.ProposalId);
+    }
+
+    [IntegrationTest]
+    public async Task ListEndedAsync_FiltersByOwnerAndRequesterBeforeTheLimit()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateProposalStore();
+        var mine = Proposal() with { TenantId = "tenant-a", RequestedBy = "Agent-1" };
+        var unowned = Proposal() with { TenantId = null, RequestedBy = "agent-1" };
+        var foreign = Proposal() with { TenantId = "tenant-b", RequestedBy = "agent-1" };
+        var otherRequester = Proposal() with { TenantId = "tenant-a", RequestedBy = "agent-2" };
+        foreach (var proposal in new[] { mine, unowned, foreign, otherRequester })
+        {
+            await store.TryCreateAsync(proposal);
+            await EndAsync(store, proposal, OperationProposalStatus.Failed);
+        }
+
+        var query = new EndedProposalQuery(OperationProposalStatus.Failed, Kind: null, 1) { RequestedBy = "agent-1", Owner = new("tenant-a") };
+        var owned = await store.ListEndedAsync(query);
+        var withUnowned = await store.ListEndedAsync(query with { Limit = 10, Owner = new("tenant-a") { IncludesUnowned = true } });
+        var ofEveryOwner = await store.ListEndedAsync(query with { Limit = 10, Owner = null });
+
+        owned.Select(proposal => proposal.ProposalId).Should().Equal(mine.ProposalId);
+        withUnowned.Select(proposal => proposal.ProposalId).Should().Equal(unowned.ProposalId, mine.ProposalId);
+        ofEveryOwner.Select(proposal => proposal.ProposalId).Should().Equal(foreign.ProposalId, unowned.ProposalId, mine.ProposalId);
+    }
+
+    private static async Task EndAsync(PostgresOperationProposalStore store, OperationProposal proposal, OperationProposalStatus status)
+    {
+        var stored = await store.GetAsync(proposal.ProposalId);
+        (await store.TrySetAsync(stored! with { Status = status })).Should().BeTrue();
+    }
+
+    [IntegrationTest]
     public async Task TrySetAsync_TwoWritersOfOneVersion_ExactlyOneWins()
     {
         await using var harness = await CreateHarnessAsync();

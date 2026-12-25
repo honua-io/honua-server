@@ -91,6 +91,8 @@ public sealed class VerticalSliceIsolationTests
                                 // (Honua.Infrastructure.Attachments): they bind upload sessions to
                                 // ICloudFileStorage from the FileStorage base above; the native
                                 // attachment RPCs stay in Honua.Server/Features/Protocols/Grpc.
+            "Grpc",             // Hosting-resident message limits, shared by the feature service
+                                // in Honua.Server and the process service in Honua.Geoprocessing.
             // Cross-cutting subsystems.
             "Analytics",
             "AuditLog",

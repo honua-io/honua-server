@@ -26,7 +26,7 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 public sealed class SensorThingsAuditWave3Tests
 {
     [UnitTest]
-    public async Task Expand_WhenBudgetEntitiesRemainingIsZero_PassesZeroMaxTotalEntitiesAndTopOneAndRejectsFirstChild()
+    public async Task Expand_WhenThePageFillsTheAnswer_OffersTheFirstPageEntityTheRemainingCapacity()
     {
         var store = Substitute.For<ISensorThingsEntityStore>();
         var things = Enumerable.Range(1, 20)
@@ -35,7 +35,7 @@ public sealed class SensorThingsAuditWave3Tests
         store.QueryEntitiesAsync("Things", Arg.Any<SensorThingsEntityQuery>(), Arg.Any<CancellationToken>())
             .Returns(new SensorThingsEntityPage(things, things.Length));
 
-        // Depth-1 Datastreams consumes exactly MaxExpandedEntities (2000), leaving EntitiesRemaining == 0.
+        // Depth-1 Datastreams fill the answer: 100 for each of the 20 Things.
         var datastreamsByThing = new Dictionary<long, SensorThingsEntityPage>(20);
         var nextDsId = 10_000L;
         for (var t = 1L; t <= 20L; t++)
@@ -71,14 +71,14 @@ public sealed class SensorThingsAuditWave3Tests
             Translator());
 
         capturedObservationsQuery.Should().NotBeNull();
-        capturedObservationsQuery!.MaxTotalEntities.Should().Be(0);
-        capturedObservationsQuery.Top.Should().Be(1);
+        capturedObservationsQuery!.MaxTotalEntities.Should().Be(1900);
+        capturedObservationsQuery.Top.Should().Be(101);
         result.Should().BeAssignableTo<IStatusCodeHttpResult>()
-            .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+            .Which.StatusCode.Should().Be(StatusCodes.Status200OK);
     }
 
     [UnitTest]
-    public async Task Expand_WhenBudgetEntitiesRemainingIsZeroAndNoChildrenExist_Returns200WithBoundedQuery()
+    public async Task Expand_WhenThePageHasNoGrandchildren_Returns200WithABoundedQuery()
     {
         var store = Substitute.For<ISensorThingsEntityStore>();
         var things = Enumerable.Range(1, 20)
@@ -118,8 +118,8 @@ public sealed class SensorThingsAuditWave3Tests
             Translator());
 
         capturedObservationsQuery.Should().NotBeNull();
-        capturedObservationsQuery!.MaxTotalEntities.Should().Be(0);
-        capturedObservationsQuery.Top.Should().Be(1);
+        capturedObservationsQuery!.MaxTotalEntities.Should().Be(1900);
+        capturedObservationsQuery.Top.Should().Be(101);
         result.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status200OK);
     }

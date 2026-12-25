@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
@@ -78,7 +79,7 @@ internal static class GeoServerCatalogSridResolver
         var separatorIndex = srs.LastIndexOf(':');
         var candidate = separatorIndex >= 0 ? srs[(separatorIndex + 1)..] : srs;
         return int.TryParse(candidate, NumberStyles.Integer, CultureInfo.InvariantCulture, out var srid) && srid > 0
-            ? srid
+            ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid)
             : null;
     }
 }

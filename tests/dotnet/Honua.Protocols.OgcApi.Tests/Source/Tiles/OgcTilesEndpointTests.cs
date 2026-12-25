@@ -165,6 +165,22 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /ogc/tiles/openapi.json")]
+    public async Task GetOpenApi_TileOperations_EndTheirIdsWithTheStandardSuffixes()
+    {
+        using var document = JsonDocument.Parse(await _fixture.Client.GetStringAsync("/ogc/tiles/openapi.json"));
+
+        var ids = document.RootElement.GetProperty("paths").EnumerateObject()
+            .Select(path => path.Value.GetProperty("get").GetProperty("operationId").GetString()!).ToArray();
+        foreach (var suffix in new[] { "getTileSetsList", "getTileSet", "getTile" })
+        {
+            ids.Should().ContainSingle(id => id.EndsWith($".dataset.vector.{suffix}", StringComparison.Ordinal));
+            ids.Should().ContainSingle(id => id.EndsWith($".collection.vector.{suffix}", StringComparison.Ordinal));
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/tiles/openapi.json")]
     public async Task GetOpenApi_DocumentsSecuritySchemesAndProtectedResponses()
     {
         var response = await _fixture.Client.GetAsync("/ogc/tiles/openapi.json");
@@ -324,7 +340,7 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /ogc/tiles/tiles")]
-    public async Task GetDatasetTilesets_WithCollections_CanonicalizesOrderInLinks()
+    public async Task GetDatasetTilesets_WithCollections_KeepsTheirOrderInLinks()
     {
         var response = await _fixture.Client.GetAsync("/ogc/tiles/tiles?collections=1,0");
 
@@ -335,7 +351,7 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
         tilesets!.Tilesets.Should().NotBeEmpty();
         tilesets.Tilesets.First().DataType.Should().Be("map");
         tilesets.Tilesets.SelectMany(tileset => tileset.Links).Should().Contain(
-            link => link.Href.Contains("collections=0,1", StringComparison.OrdinalIgnoreCase) &&
+            link => link.Href.Contains("collections=1,0", StringComparison.OrdinalIgnoreCase) &&
                     link.Href.Contains("f=png", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -455,7 +471,7 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.GetTileMetadata)]
     [Endpoint("GET /ogc/tiles/tiles/{tileMatrixSetId}")]
-    public async Task GetDatasetTileset_WithMultipleCollections_CanonicalizesLinksAndUsesDatasetMetadataLink()
+    public async Task GetDatasetTileset_WithMultipleCollections_KeepsTheirOrderInLinksAndUsesDatasetMetadataLink()
     {
         var response = await _fixture.Client.GetAsync("/ogc/tiles/tiles/WebMercatorQuad?collections=1,0");
 
@@ -467,7 +483,7 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
         tileset.Links.Should().Contain(
             link => link.Rel == "item" &&
                     link.Type == MediaTypes.Png &&
-                    link.Href.Contains("collections=0,1", StringComparison.OrdinalIgnoreCase) &&
+                    link.Href.Contains("collections=1,0", StringComparison.OrdinalIgnoreCase) &&
                     link.Href.Contains("f=png", StringComparison.OrdinalIgnoreCase));
         tileset.Links.Should().NotContain(link => link.Rel == "item" && link.Type == MediaTypes.Mvt);
         tileset.Links.Should().Contain(link => link.Rel == RelationTypes.Geodata && link.Href.EndsWith("/ogc/features/collections", StringComparison.OrdinalIgnoreCase));

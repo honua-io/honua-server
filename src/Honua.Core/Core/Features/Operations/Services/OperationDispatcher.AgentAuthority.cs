@@ -96,6 +96,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _faultLog.Record(envelope, "agent authority check", ex);
             return await PersistFailureAsync(
                     envelope,
                     $"Operation actuation failed ({ex.GetType().Name}).",

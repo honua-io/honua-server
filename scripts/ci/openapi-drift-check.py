@@ -53,7 +53,7 @@ Output is actionable: each drift is reported as
 Exit code is non-zero when any drift is found.
 
 The STAC OpenAPI document is served inline from
-``Features/Protocols/Stac/CatalogEndpoints.cs`` rather than as a static
+``src/Honua.Protocols/Stac/StacOpenApiDocument.cs`` rather than as a static
 JSON file, so its document is extracted from that source file.
 """
 
@@ -79,7 +79,7 @@ STAC_INLINE_SOURCE = (
     / "src"
     / "Honua.Protocols"
     / "Stac"
-    / "CatalogEndpoints.cs"
+    / "StacOpenApiDocument.cs"
 )
 
 HTTP_METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
@@ -215,13 +215,13 @@ def load_registry_endpoints() -> set[tuple[str, str]]:
 
 
 def extract_inline_stac_spec() -> dict[str, Any]:
-    """Extract the raw-string OpenAPI document from CatalogEndpoints.cs."""
+    """Extract the raw-string OpenAPI document from StacOpenApiDocument.cs."""
 
     text = STAC_INLINE_SOURCE.read_text(encoding="utf-8")
     # The inline spec is enclosed in a C# raw string literal: """ ... """
     # Be tolerant of indentation (C# raw strings strip common indent).
     match = re.search(
-        r'var openApi\s*=\s*"""\s*\n(.*?)\n\s*""";',
+        r'const string Json\s*=\s*"""\s*\n(.*?)\n\s*""";',
         text,
         flags=re.DOTALL,
     )

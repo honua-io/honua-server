@@ -145,7 +145,7 @@ public sealed partial class ImportReportEndpointTests : IAsyncLifetime
     [SecurityTest]
     [Endpoint("GET /api/v1/admin/import/reports/{reportId}")]
     [Endpoint("GET /api/v1/admin/import/reports/{reportId}/rejected-rows")]
-    public async Task Reports_CallerWithoutDatasetAccess_CannotReadOrDownload()
+    public async Task Reports_RejectedSourceRows_AreForAFullAdministratorOnly()
     {
         var report = await RunImportAsync(Source("csv"));
         using var anonymous = _fixture.CreateClient();
@@ -158,9 +158,13 @@ public sealed partial class ImportReportEndpointTests : IAsyncLifetime
             anonymousResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             using var outsiderResponse = await outsiderClient.GetAsync(url);
             outsiderResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-            using var readerResponse = await readerClient.GetAsync(url);
-            readerResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         }
+
+        using var readerReport = await readerClient.GetAsync(report.GetProperty("url").GetString());
+        readerReport.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var readerDownload = await readerClient.GetAsync(report.GetProperty("rejectedRowsUrl").GetString());
+        (await readerDownload.Content.ReadAsStringAsync()).Should().NotContain("charlie");
+        readerDownload.StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
         using var readerAcknowledge = await readerClient.PostAsync(report.GetProperty("acknowledgeUrl").GetString(), null);
         readerAcknowledge.StatusCode.Should().Be(HttpStatusCode.Forbidden);

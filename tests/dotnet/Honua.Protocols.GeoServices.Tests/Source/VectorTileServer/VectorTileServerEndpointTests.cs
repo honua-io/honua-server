@@ -43,7 +43,6 @@ public sealed class VectorTileServerEndpointTests : IAsyncLifetime
         metadata.ExportTilesAllowed.Should().BeFalse();
         metadata.Tiles.Should().ContainSingle().Which.Should().MatchRegex(@"^tile/\{z\}/\{y\}/\{x\}\.pbf\?g=\d+-\d+$");
         metadata.DefaultStyles.Should().Be("resources/styles");
-        metadata.TileMap.Should().Be("tilemap");
 
         metadata.TileInfo.Should().NotBeNull();
         metadata.TileInfo!.Rows.Should().Be(512);
@@ -392,20 +391,15 @@ public sealed class VectorTileServerEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.GetTileMetadata)]
-    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tilemap")]
-    public async Task VectorTileServer_TileMapRoot_ReturnsTopOfPyramid()
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer")]
+    public async Task VectorTileServer_Descriptor_NamesNoTileMap()
     {
-        var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/VectorTileServer/tilemap");
+        var content = await _fixture.Client.GetStringAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/VectorTileServer?f=json");
 
-        var content = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-
-        var tileMap = JsonSerializer.Deserialize(
-            content, VectorTileServerJsonContext.Default.VectorTileMapResponse);
-
-        tileMap.Should().NotBeNull();
-        tileMap!.Data.Should().ContainSingle().Which.Should().Be(1);
+        using var descriptor = JsonDocument.Parse(content);
+        descriptor.RootElement.TryGetProperty("tiles", out _).Should().BeTrue(content);
+        descriptor.RootElement.TryGetProperty("tileMap", out _).Should().BeFalse(content);
     }
 
     [IntegrationTest]
@@ -572,16 +566,15 @@ public sealed class VectorTileServerEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.GetTileMetadata)]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/fonts/{fontstack}/{range}.pbf")]
-    public async Task Issue5535_GlyphRange_UnknownFontstack_ReturnsNotFoundInsteadOfEmptyGlyphs()
+    public async Task GlyphRange_UnknownFontstack_IsDrawnWithTheBundledFace()
     {
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/VectorTileServer/resources/fonts/No%20Such%20Font%20Regular/0-255.pbf");
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType!.MediaType.Should().Be("application/json");
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(404);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/x-protobuf");
+        var stack = DecodeGlyphStacks(await response.Content.ReadAsByteArrayAsync()).Should().ContainSingle().Subject;
+        stack.Name.Should().Be("No Such Font Regular");
+        stack.Glyphs.Should().Contain(glyph => glyph.Id == 'A' && glyph.Bitmap.Length > 0);
     }
 
     [IntegrationTest]

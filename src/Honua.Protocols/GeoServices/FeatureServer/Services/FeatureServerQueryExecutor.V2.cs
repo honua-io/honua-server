@@ -450,6 +450,7 @@ internal sealed partial class FeatureServerQueryExecutor
         return new PbfStreamEncodingOptions
         {
             ReturnGeometry = queryParams.ReturnGeometry,
+            ReturnCentroid = queryParams.ReturnCentroid,
             OutputSrid = request.OutputSrid,
             RequestedOutputSrid = request.RequestedOutputSrid,
             ReturnZ = queryParams.ReturnZ,

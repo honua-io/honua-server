@@ -432,7 +432,7 @@ public sealed class OperationEnvelopeArchitectureTests
             Assert.Contains("operationInvoker.SubmitAsync", rollback, StringComparison.Ordinal);
             Assert.Contains("WorkflowRollbackOperations.", rollback, StringComparison.Ordinal);
             Assert.Contains("ScopeIdempotencyKey", rollback, StringComparison.Ordinal);
-            Assert.Contains("handle.Status != OperationHandleStatus.Completed", rollback, StringComparison.Ordinal);
+            Assert.Contains("!WorkflowRollbackOperations.ReachedWorkflow(handle)", rollback, StringComparison.Ordinal);
             Assert.DoesNotContain("RequestRollbackAsync(", rollback, StringComparison.Ordinal);
             Assert.DoesNotContain("[WorkflowRollbackOperations.RequestedBy]", rollback, StringComparison.Ordinal);
         }

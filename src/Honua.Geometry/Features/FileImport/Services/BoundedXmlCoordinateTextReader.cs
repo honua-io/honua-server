@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text;
 using System.Xml;
 
@@ -11,8 +12,6 @@ internal static class BoundedXmlCoordinateTextReader
     internal const int MaxXmlDepth = 64;
     internal const long MaxDocumentCharacters = 256L * 1024 * 1024;
     internal const int MaxCoordinateStringLength = 16 * 1024 * 1024;
-    internal const int MaxCoordinateVertices = 100_000;
-    internal const int MaxPolygonRings = 1_000;
 
     internal static XmlReaderSettings CreateReaderSettings()
         => new()
@@ -34,22 +33,44 @@ internal static class BoundedXmlCoordinateTextReader
         }
     }
 
-    internal static void EnsureCoordinateLength(string text, string formatLabel)
+    // Whitespace separates tuples, except beside a comma, where it belongs to the tuple.
+    internal static int CountSpacedTuples(ReadOnlySpan<char> text)
     {
-        if (text.Length > MaxCoordinateStringLength)
+        var tuples = 0;
+        var afterGap = true;
+        var afterComma = false;
+        foreach (var character in text)
         {
-            throw new InvalidDataException(
-                $"{formatLabel} coordinate text exceeds the maximum length of {MaxCoordinateStringLength:N0} characters.");
+            if (char.IsWhiteSpace(character))
+            {
+                afterGap = true;
+                continue;
+            }
+
+            if (tuples == 0 || (afterGap && !afterComma && character != ','))
+            {
+                tuples++;
+            }
+
+            afterGap = false;
+            afterComma = character == ',';
         }
+
+        return tuples;
     }
 
-    internal static void EnsureVertexCount(int vertexCount, string formatLabel)
+    internal static int CountTokens(ReadOnlySpan<char> text)
     {
-        if (vertexCount > MaxCoordinateVertices)
+        var tokens = 0;
+        var afterGap = true;
+        foreach (var character in text)
         {
-            throw new InvalidDataException(
-                $"{formatLabel} geometry vertex count ({vertexCount:N0}) exceeds the maximum of {MaxCoordinateVertices:N0}.");
+            var isGap = character is ' ' or '\n' or '\r' or '\t';
+            tokens += afterGap && !isGap ? 1 : 0;
+            afterGap = isGap;
         }
+
+        return tokens;
     }
 
     internal static void AppendBoundedText(StringBuilder builder, string chunk, string formatLabel)
@@ -63,7 +84,7 @@ internal static class BoundedXmlCoordinateTextReader
         builder.Append(chunk);
     }
 
-    internal static async Task<string> ReadElementTextAsync(
+    internal static async Task<string> ReadCoordinateTextAsync(
         XmlReader reader,
         string formatLabel,
         CancellationToken cancellationToken)
@@ -87,7 +108,15 @@ internal static class BoundedXmlCoordinateTextReader
 
             if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace)
             {
-                AppendBoundedText(builder, reader.Value, formatLabel);
+                var chunk = reader.Value;
+                if (chunk.Length > MaxCoordinateStringLength - builder.Length)
+                {
+                    throw new UnreadableGeometryException(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"a coordinate list is longer than the import limit ({MaxCoordinateStringLength:N0} characters)"));
+                }
+
+                builder.Append(chunk);
             }
         }
 

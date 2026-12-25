@@ -56,7 +56,35 @@ public sealed partial class SupportTelemetryPushTests
 
         services.AddSupportTelemetryPush(configuration);
 
-        services.Should().NotContain(d => d.ServiceType == typeof(IHostedService));
+        services.Select(descriptor => descriptor.ServiceType).Should().NotContain(
+        [
+            typeof(IHostedService),
+            typeof(SupportTelemetryPushClient),
+            typeof(SupportTelemetryTransport),
+            typeof(SupportTelemetrySnapshotCollector),
+            typeof(IHttpClientFactory),
+        ]);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PushIngestAsync_EnabledSettingAbsent_MakesNoRequest()
+    {
+        using var handler = new RecordingHandler(HttpStatusCode.Accepted);
+        await using var provider = BuildFullTelemetryProvider(
+            handler,
+            configure: services => services.AddSingleton<IOptionsMonitor<SupportTelemetryPushOptions>>(
+                new FixedOptionsMonitor(new SupportTelemetryPushOptions
+                {
+                    EndpointUrl = "https://support.honua.io",
+                    ApiKey = "key-tenant-alpha",
+                })));
+
+        var delivered = await provider.GetRequiredService<SupportTelemetryPushClient>()
+            .PushIngestAsync(CancellationToken.None);
+
+        delivered.Should().BeFalse();
+        handler.Requests.Should().BeEmpty();
     }
 
     [UnitTheory]
@@ -200,9 +228,13 @@ public sealed partial class SupportTelemetryPushTests
         ServerArtifactMetadata.ResolveArtifactDigest(envOnly).Should().Be("sha256:env-digest");
     }
 
+    private static readonly string ArtifactDigest = "sha256:" + new string('1', 64);
+    private static readonly string PlatformLockDigest = "sha256:" + new string('a', 64);
+
     private static ServiceProvider BuildFullTelemetryProvider(
         RecordingHandler handler,
-        string endpointUrl = "https://support.honua.io")
+        string endpointUrl = "https://support.honua.io",
+        Action<IServiceCollection>? configure = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -211,8 +243,8 @@ public sealed partial class SupportTelemetryPushTests
                 ["SupportTelemetry:EndpointUrl"] = endpointUrl,
                 ["SupportTelemetry:ApiKey"] = "key-tenant-alpha",
                 ["SupportTelemetry:InstanceUrl"] = "https://gis.alpha.example.com",
-                ["HONUA_ARTIFACT_DIGEST"] = "sha256:1111222233334444",
-                ["HONUA_PLATFORM_LOCK_DIGEST"] = "sha256:aaaabbbbccccdddd",
+                ["HONUA_ARTIFACT_DIGEST"] = ArtifactDigest,
+                ["HONUA_PLATFORM_LOCK_DIGEST"] = PlatformLockDigest,
             })
             .Build();
 
@@ -228,6 +260,7 @@ public sealed partial class SupportTelemetryPushTests
         services.AddSupportTelemetryPush(config);
         services.AddHttpClient(SupportTelemetryPushClient.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(() => handler);
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 
@@ -245,9 +278,11 @@ public sealed partial class SupportTelemetryPushTests
         return buffer;
     }
 
+    private static readonly string SampleFindingId = OpsFindingId.Create("alert-dispatch-backlog", "alerts");
+
     private static OpsFinding CreateSampleFinding() => new()
     {
-        Id = "finding-dlq-01",
+        Id = SampleFindingId,
         Rule = "alert-dispatch-backlog",
         Severity = OpsFindingSeverity.Warning,
         Title = "Dead-letter alert queue exceeded threshold",
@@ -282,8 +317,8 @@ public sealed partial class SupportTelemetryPushTests
         var health = root.GetProperty("health");
         health.GetProperty("readiness").GetString().Should().Be("healthy");
         health.GetProperty("liveness").GetString().Should().Be("healthy");
-        health.GetProperty("artifactDigest").GetString().Should().Be("sha256:1111222233334444");
-        health.GetProperty("platformLockDigest").GetString().Should().Be("sha256:aaaabbbbccccdddd");
+        health.GetProperty("artifactDigest").GetString().Should().Be(ArtifactDigest);
+        health.GetProperty("platformLockDigest").GetString().Should().Be(PlatformLockDigest);
 
         var metrics = root.GetProperty("metrics");
         metrics.GetProperty("httpP95DurationMs").GetDouble().Should().Be(420.5);
@@ -293,7 +328,7 @@ public sealed partial class SupportTelemetryPushTests
         root.GetProperty("recentErrors").GetArrayLength().Should().Be(1);
         var findings = root.GetProperty("opsFindings");
         findings.GetArrayLength().Should().Be(1);
-        findings[0].GetProperty("findingId").GetString().Should().Be("finding-dlq-01");
+        findings[0].GetProperty("findingId").GetString().Should().Be(SampleFindingId);
         findings[0].GetProperty("rule").GetString().Should().Be("alert-dispatch-backlog");
     }
 }

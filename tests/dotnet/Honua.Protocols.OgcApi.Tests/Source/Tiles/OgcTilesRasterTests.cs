@@ -167,6 +167,30 @@ public sealed class OgcTilesRasterTests : IAsyncLifetime
         await AssertEveryFeatureIsDrawnAsync(response, returned.Keys, FeaturesPerLayer);
     }
 
+    [IntegrationTheory]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [InlineData("0,1", new[] { 0, 1 })]
+    [InlineData("1,0", new[] { 1, 0 })]
+    [InlineData("1,0,1", new[] { 1, 0 })]
+    public async Task GetTile_SeveralCollections_AreDrawnInTheRequestedOrder(string collections, int[] drawn)
+    {
+        var queried = new ConcurrentQueue<int>();
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            queried.Enqueue(call.ArgAt<int>(0));
+            return new QueryResult<Feature> { Items = [PointAt(call.ArgAt<int>(0), 0)], TotalCount = 1 };
+        });
+        await using var fixture = new WebAppFixture().ReplaceService(reader);
+        await fixture.InitializeAsync();
+
+        using var response = await fixture.Client.GetAsync($"/ogc/tiles/tiles/WebMercatorQuad/0/0/0?collections={collections}&f=png");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        queried.Distinct().Should().Equal(drawn);
+    }
+
     private static async Task AssertEveryFeatureIsDrawnAsync(HttpResponseMessage response, IEnumerable<int> layerIds, int featuresPerLayer)
     {
         using var image = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
