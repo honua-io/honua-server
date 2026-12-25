@@ -148,9 +148,9 @@ public sealed class McpOperatorReadServiceTests
     }
 
     [UnitTheory]
-    [InlineData(200, false)]
-    [InlineData(201, true)]
-    public async Task ListProposalsAsync_EndedStatus_SaysWhetherOlderProposalsWereLeftOut(int stored, bool truncated)
+    [InlineData(200)]
+    [InlineData(201)]
+    public async Task ListProposalsAsync_EndedStatus_SaysWhetherOlderProposalsWereLeftOut(int stored)
     {
         var proposalStore = Substitute.For<IOperationProposalStore>();
         EndedProposalQuery? asked = null;
@@ -167,7 +167,7 @@ public sealed class McpOperatorReadServiceTests
             AdminPrincipal, new McpListProposalsArgument { Status = "Failed", RequestedBy = " agent " }, CancellationToken.None);
 
         result.GetProperty("proposalCount").GetInt32().Should().Be(200);
-        result.GetProperty("truncated").GetBoolean().Should().Be(truncated);
+        result.GetProperty("truncated").GetBoolean().Should().Be(stored > 200);
         asked!.RequestedBy.Should().Be("agent");
         asked.Owner.Should().Be(new ProposalOwnerScope("tenant-a"));
     }
