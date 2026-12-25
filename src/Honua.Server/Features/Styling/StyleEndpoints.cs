@@ -54,7 +54,7 @@ internal static class StyleEndpoints
     }
 
     private static IResult HandleGetGlyphRange(HttpContext context, string fontstack, string range)
-        => BundledGlyphs.FindSubstituteGlyphPbf(fontstack, range) is { } glyphPbf
+        => BundledGlyphs.FindGlyphPbf(fontstack, range) is { } glyphPbf
             ? Results.Bytes(glyphPbf, BundledGlyphs.PbfContentType)
             : StandardErrorHelpers.CreateNotFound(context, $"Glyph range '{range}' is not available.");
 

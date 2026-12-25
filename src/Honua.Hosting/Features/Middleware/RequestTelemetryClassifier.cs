@@ -711,6 +711,11 @@ internal static class RequestTelemetryClassifier
                 return "landing";
             }
 
+            if (string.Equals(path.TrimEnd('/'), "/ogc/features/query", StringComparison.OrdinalIgnoreCase))
+            {
+                return "items";
+            }
+
             if (path.EndsWith("/collections", StringComparison.OrdinalIgnoreCase))
             {
                 return "collections";

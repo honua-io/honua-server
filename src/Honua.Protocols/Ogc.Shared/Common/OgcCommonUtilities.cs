@@ -22,6 +22,8 @@ internal readonly record struct FormatOption(string QueryValue, string MediaType
 
 internal readonly struct OgcFormatLinks(HttpRequest request, string basePath, string outputFormat)
 {
+    public IQueryCollection Parameters { get; init; } = request.Query;
+
     public void AppendTo(ImmutableArray<Link>.Builder links, ImmutableArray<FormatOption> formats, string title)
     {
         // The self link retains the raw query, including its original escaping and format key.
@@ -43,7 +45,7 @@ internal readonly struct OgcFormatLinks(HttpRequest request, string basePath, st
                 continue;
             }
 
-            query ??= BuildAlternateQuery(request.Query);
+            query ??= BuildAlternateQuery(Parameters);
             var href = string.IsNullOrWhiteSpace(format.QueryValue)
                 ? string.Concat(basePath, query)
                 : string.Concat(basePath, query, query.Length == 0 ? "?f=" : "&f=", Uri.EscapeDataString(format.QueryValue));

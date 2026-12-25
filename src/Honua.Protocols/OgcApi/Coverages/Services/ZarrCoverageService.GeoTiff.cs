@@ -388,12 +388,12 @@ internal sealed partial class ZarrCoverageService
 
     private static void WriteGeoTiffHeaders(HttpContext context, RasterExtent extent)
     {
+        var contentCrs = ResolveContentCrs(extent.Srid ?? 0);
         context.Response.Headers.Append(
-            "Content-Bbox",
-            string.Join(",", FormatDouble(extent.XMin), FormatDouble(extent.YMin), FormatDouble(extent.XMax), FormatDouble(extent.YMax)));
-        if (extent.Srid is { } srid and > 0)
+            "Content-Bbox", CoverageContentBbox.Format(extent, CoverageContentBbox.AxisOrderOf(contentCrs)));
+        if (contentCrs is not null)
         {
-            context.Response.Headers.Append("Content-Crs", $"<{ResolveContentCrs(srid)}>");
+            context.Response.Headers.Append("Content-Crs", $"<{contentCrs}>");
         }
     }
 }

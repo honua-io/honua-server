@@ -467,6 +467,19 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
     }
 
     [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /ogc/features/query")]
+    public async Task AdHocQuery_StorageBoundLayerPublishedTwice_ReadsThePublishedRows()
+    {
+        using var bindings = fixture.NameStorageBindings();
+
+        var page = await fixture.PostJsonAsync("/ogc/features/query", new { collections = new[] { Collection.Split('/')[^1] } });
+
+        page.GetProperty("numberMatched").GetInt64().Should().Be(1);
+    }
+
+    [IntegrationTest]
     [Protocol(TestProtocols.Stac)]
     [Operation(Operations.StacSearch)]
     [Endpoint("GET /stac/collections/{collectionId}/items")]

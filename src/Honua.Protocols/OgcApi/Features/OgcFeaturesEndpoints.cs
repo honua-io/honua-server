@@ -26,6 +26,7 @@ internal static partial class OgcFeaturesEndpoints
         endpoints.MapH3Endpoints();
 
         endpoints.MapAggregateEndpoint();
+        endpoints.MapAdHocQueryEndpoint();
 
         endpoints.MapUnmatchedRouteErrors("/ogc/features");
 

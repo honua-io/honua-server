@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Npgsql;
 
@@ -99,9 +100,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
                 WHERE a.attrelid = pg_catalog.to_regclass({tableName}) AND a.attname = {columnName}
                   AND c.relkind IN ('r', 'p') AND NOT a.attisdropped
-                  AND a.atttypid = 'geometry'::regtype
+                  AND a.atttypid IN ('geometry'::regtype, 'geography'::regtype)
                   AND (a.atttypmod < 0
-                       OR pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(](Multi)?Point(,[0-9]+)?[)]$'))
+                       OR pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geo(metry|graphy)[(](Multi)?PointZ?M?(,[0-9]+)?[)]$'))
             THEN (SELECT count(*) FROM (SELECT 1 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
             """);
         AppendTileSpatialFilter(sql, spec, expressions);
@@ -175,7 +176,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attname = {columnName} AND NOT a.attisdropped
             WHERE c.oid = pg_catalog.to_regclass({tableName}) AND c.relkind IN ('r', 'p') AND c.reltuples > 0
               AND a.atttypid = 'geometry'::regtype
-              AND pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(](Multi)?Point(,[0-9]+)?[)]$'
+              AND pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(](Multi)?PointZ?M?(,[0-9]+)?[)]$'
               AND EXISTS (SELECT 1 FROM pg_catalog.pg_stats s
                           WHERE s.schemaname = n.nspname AND s.tablename = c.relname AND s.attname = a.attname)
             """);
@@ -408,7 +409,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         (TileBuildSpec Spec, TileGeometryExpressions Geom, TileSelectParameters Select) tile,
         (string CellX, string CellY) grid)
     {
-        if (tile.Geom.FilterGeometry == tile.Geom.Geometry)
+        if (tile.Geom.FilterGeometry == tile.Geom.Geometry && !_resource.HasGeodesicGeometry())
         {
             AppendPointSampleTileSql(sql, tile);
             return;
@@ -474,13 +475,39 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             """);
     }
 
+    // A feature holds each key once: objectid is the published field of that exact name when the table has one
+    // apart from its key, and the key otherwise.
+    private string BuildTileAttributeColumns(SqlBuilder sql, FeatureQuery query, MvtTileBudgetStep step)
+    {
+        var keyColumn = $"{_primaryKeyColumn}::bigint AS objectid";
+        if (step.OmitAttributes || query.ExcludeAttributes)
+        {
+            return keyColumn;
+        }
+
+        var selected = GetStatementAttributeFields(sql, query);
+        var others = selected.Where(field => !field.Name.Equals(FieldNames.ObjectId, StringComparison.Ordinal)).ToArray();
+        var publishesObjectId = !_injectObjectId && others.Length < selected.Length;
+        var fields = publishesObjectId ? selected : others;
+        if (fields.Length == 0)
+        {
+            return keyColumn;
+        }
+
+        var attributes = BuildAttributesJsonbExpression(
+            fields, useMapping: true, sql.AddParameter,
+            query.Distinct || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn) ? _primaryKeyColumn : null);
+        return publishesObjectId
+            ? $"{attributes} AS attributes"
+            : $"{keyColumn},\n                        {attributes} AS attributes";
+    }
+
     private void AppendBoundedTileSql(
         SqlBuilder sql,
         TileBuildSpec spec,
         (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
-        var attributes = tile.Geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
-        var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
+        var attributeColumns = BuildTileAttributeColumns(sql, spec.EffectiveQuery, tile.Geom.Step);
         var geomSql = MvtTileBudget.EncodeGeometry(
             tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
             new(tile.Geom.TileEnvelope, tile.Select.ExtentParam, tile.Select.BufferParam));
@@ -491,7 +518,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
                 SELECT
-                    {_primaryKeyColumn}::bigint AS objectid{attrColumn},
+                    {attributeColumns},
                     {geomSql} AS geom
                 FROM (
                     SELECT {rawColumns}
@@ -508,8 +535,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         TileBuildSpec spec,
         (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
-        var attributes = tile.Geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
-        var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
+        var attributeColumns = BuildTileAttributeColumns(sql, spec.EffectiveQuery, tile.Geom.Step);
         var geomSql = MvtTileBudget.EncodeGeometry(
             tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
             new(tile.Geom.TileEnvelope, tile.Select.ExtentParam, tile.Select.BufferParam));
@@ -517,7 +543,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
                 SELECT
-                    {_primaryKeyColumn}::bigint AS objectid{attrColumn},
+                    {attributeColumns},
                     {geomSql} AS geom
                 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
             """);

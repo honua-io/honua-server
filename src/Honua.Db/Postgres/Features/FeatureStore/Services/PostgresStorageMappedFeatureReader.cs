@@ -819,7 +819,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         => BuildGeometryExpression(query, FiniteGeometrySql.IsFinite);
 
     private string BuildGeometryExpression(FeatureQuery query, Func<string, string> isFinite)
-        => TryBuildGeometryGuardParts(query, isFinite) is { } parts
+        => TryBuildGeometryGuardParts(query, new(isFinite)) is { } parts
             ? FiniteGeometrySql.NullUnless(parts.Condition, parts.Expression)
             : "NULL";
 
@@ -1089,27 +1089,45 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     // it must intersect the query interval [Start, End].
     private string BuildTemporalFilter(TemporalFilter filter, SqlBuilder sql)
     {
-        var startColumn = ResolveTemporalFilterColumn(filter.PropertyName, sql);
+        var columnType = TemporalColumnType(filter);
+        var startColumn = ResolveTemporalFilterColumn(filter.PropertyName, columnType, sql);
         var hasEndProperty = !string.IsNullOrWhiteSpace(filter.EndPropertyName);
         var rowEnd = hasEndProperty
-            ? $"COALESCE({ResolveTemporalFilterColumn(filter.EndPropertyName!, sql)}, {startColumn})"
+            ? $"COALESCE({ResolveTemporalFilterColumn(filter.EndPropertyName!, columnType, sql)}, {startColumn})"
             : startColumn;
 
-        var clauses = new List<string>();
-        if (filter.Start.HasValue)
+        var reachesStart = filter.Start is { } start
+            ? $"{rowEnd} >= {sql.AddParameter(TemporalBound(start, columnType))}"
+            : null;
+        var startsBeforeEnd = filter.End is { } end
+            ? $"{startColumn} <= {sql.AddParameter(TemporalBound(end, columnType))}"
+            : null;
+        if (reachesStart is null && startsBeforeEnd is null)
         {
-            clauses.Add($"{rowEnd} >= {sql.AddParameter(filter.Start.Value.UtcDateTime)}");
+            return "TRUE";
         }
 
-        if (filter.End.HasValue)
-        {
-            clauses.Add($"{startColumn} <= {sql.AddParameter(filter.End.Value.UtcDateTime)}");
-        }
-
-        return clauses.Count == 0 ? "TRUE" : string.Join(" AND ", clauses);
+        var predicate = reachesStart is not null && startsBeforeEnd is not null
+            ? $"{reachesStart} AND {startsBeforeEnd}"
+            : reachesStart ?? startsBeforeEnd!;
+        return FeatureQueryBuilder.WithUndatedRows(filter, predicate, new(startColumn, reachesStart));
     }
 
-    private string ResolveTemporalFilterColumn(string propertyName, SqlBuilder sql)
+    private TemporalPropertyType TemporalColumnType(TemporalFilter filter)
+        => TryResolveFieldType(filter.PropertyName) switch
+        {
+            MetadataV2FieldType.Date => TemporalPropertyType.Date,
+            MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => TemporalPropertyType.DateTime,
+            _ => filter.PropertyType,
+        };
+
+    // A date column holds whole days, so an instant selects the day it falls on.
+    private static object TemporalBound(DateTimeOffset instant, TemporalPropertyType type)
+        => type == TemporalPropertyType.Date
+            ? DateOnly.FromDateTime(instant.UtcDateTime)
+            : instant.UtcDateTime;
+
+    private string ResolveTemporalFilterColumn(string propertyName, TemporalPropertyType type, SqlBuilder sql)
     {
         var column = ResolveColumnExpression(propertyName, sql);
         if (IsNativeTemporalColumn(propertyName, column))
@@ -1117,7 +1135,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return column;
         }
 
-        return WrapEpochAwareTimestamp(column);
+        var timestamp = WrapEpochAwareTimestamp(column);
+        return type == TemporalPropertyType.Date ? $"({timestamp})::date" : timestamp;
     }
 
     private bool IsNativeTemporalColumn(string propertyName, string columnExpression)
@@ -1653,7 +1672,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             {
                 var column = ResolveSortColumnExpression(clause.Field, sql);
                 ordersByPrimaryKey |= column.Equals(_primaryKeyColumn, StringComparison.Ordinal);
-                yield return (column,
+                yield return (OrdersTextByCodePoint(clause) ? FeatureQueryBuilder.InCodePointOrder(column) : column,
                     $" {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
             }
 
@@ -1666,6 +1685,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         yield return (_primaryKeyColumn, string.Empty);
     }
+
+    private bool OrdersTextByCodePoint(OrderByClause clause)
+        => clause.ByCodePoint && TryResolveFieldType(clause.Field) is MetadataV2FieldType.String;
 
     private void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
     {

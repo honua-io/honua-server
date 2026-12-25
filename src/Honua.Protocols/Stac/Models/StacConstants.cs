@@ -24,6 +24,9 @@ internal static class StacConstants
             ? configured
             : MaxSearchLimit;
 
+    internal static int ResolveMaxOffset(HttpContext context)
+        => EffectiveLimits.For(context.RequestServices).Query.MaxOffset;
+
     internal static class Extensions
     {
         public const string Language = "https://stac-extensions.github.io/language/v1.0.0/schema.json";

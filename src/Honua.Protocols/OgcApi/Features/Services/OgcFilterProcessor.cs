@@ -484,7 +484,7 @@ internal sealed partial class OgcFilterProcessor
 
         if (OgcTemporalFilterParser.TryParse(datetime, resource, out var temporalFilter, out var errorMessage))
         {
-            return TemporalFilterResult.Success(temporalFilter);
+            return TemporalFilterResult.Success(temporalFilter.IncludingUndated());
         }
 
         return TemporalFilterResult.Failure(errorMessage ?? "Invalid datetime parameter.");

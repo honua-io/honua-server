@@ -12,6 +12,7 @@ using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
@@ -132,6 +133,30 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         page.Items.Skip(2).Should().OnlyContain(item => item.X == null && item.Y == null);
         metrics.Should().Equal(1L);
         AssertOmissionWarningLogged(logger, new GeometryOmissionReport(layerId, OmittedCount: 1, OutputSrid: 32604));
+    }
+
+    [IntegrationTheory]
+    [InlineData(3857)]
+    [InlineData(3395)]
+    public async Task Query_LongitudeBeyondTheAntimeridianIntoAProjectedCrs_ReturnsTheSamePlaceInRange(int outputSrid)
+    {
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities ALTER COLUMN geom TYPE geometry USING geom;
+            INSERT INTO {_schema}.cities (objectid, geom, name) VALUES
+                (11, ST_SetSRID(ST_MakePoint(183, 10), 4326), 'beyond'),
+                (12, ST_SetSRID(ST_MakePoint(-177, 10), 4326), 'in range'),
+                (13, ST_GeomFromText('LINESTRING(178 10, 182 10)', 4326), 'across'),
+                (14, ST_GeomFromText('MULTILINESTRING((178 10, 180 10), (-180 10, -178 10))', 4326), 'cut');
+            """);
+        var reader = CreateOmissionReader(CreateEnabledOmissionLogger(), $"res-turned-{Guid.NewGuid():N}");
+        var query = new FeatureQuery { ObjectIds = [11L, 12L, 13L, 14L], OutputSrid = outputSrid };
+
+        var encoded = (await reader.QueryAsync(1, query)).Items.ToDictionary(item => item.Id, item => new WKBReader().Read(item.Geometry!));
+        var raw = await ((IPagedRawGeoServicesFeatureStore)reader).QueryGeoServicesRawPointPageAsync(1, query with { ObjectIds = [11L, 12L], Limit = 2 });
+
+        encoded[11].Coordinate.Distance(encoded[12].Coordinate).Should().BeLessThan(0.01);
+        encoded[13].EnvelopeInternal.Width.Should().BeApproximately(encoded[14].EnvelopeInternal.Width, 0.01);
+        raw.Items[0].X.Should().BeApproximately(raw.Items[1].X!.Value, 0.01);
     }
 
     private Task SeedOmittedGeometryRowsAsync()

@@ -539,10 +539,11 @@ The response is never larger than the budget. A tile that already fits retains i
 geometry and attributes. On a retry, only `objectid` is guaranteed as an attribute;
 clients should use it to fetch detail, and styles requiring other properties need
 a higher zoom or a tile that fits without retries.
-OGC API Tiles returns HTTP 413 with an `application/problem+json` body
-(`status: 413`, `title: Payload Too Large`), and GeoServices MVT routes return the
-documented HTTP 200 error envelope with `error.code: 413`, when the complete result
-cannot fit after the final retry. A tile that was empty on the first pass still returns
+When a GeoServices tile holds several layers that together pass the budget, the larger
+layers are rendered again within a share of it, in the same steps, so that every layer
+stays in the tile. OGC API Tiles and GeoServices MVT routes return HTTP 413 when a layer
+cannot fit after the final retry; the OGC API Tiles body is `application/problem+json`
+(`status: 413`, `title: Payload Too Large`). A tile that was empty on the first pass still returns
 204. Request a higher zoom level for a tile that cannot fit. An operator-defined
 gridset uses its own resolution for simplification; the Web Mercator zoom table is
 only a floor for the built-in pyramid.
