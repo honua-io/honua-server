@@ -5,10 +5,11 @@ using System.Buffers.Binary;
 using System.Text;
 using Honua.Core.Features.FileImport.Services.FileGdb;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.Core.Tests.Features.Import;
 
-[Collection(ProcessMemoryMeasurement.Name)]
+[Collection(ProcessMeasurement.Name)]
 public sealed class FileGdbTableLimitTests : IDisposable
 {
     private const int FileHeaderLength = 40;

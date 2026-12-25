@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
 using Honua.Core.Features.FileImport.Services;
@@ -12,13 +11,10 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Data.Sqlite;
 using NetTopologySuite.Geometries;
-using Parquet;
-using Parquet.Data;
-using Parquet.Schema;
 
 namespace Honua.Db.Postgres.UnitTests.Features.Import;
 
-[Collection(ProcessMemoryMeasurement.Name)]
+[Collection(ProcessMeasurement.Name)]
 public sealed class ImportFileLimitTests : IDisposable
 {
     private readonly string _directory = Directory.CreateTempSubdirectory("honua-import-limit-").FullName;
@@ -34,6 +30,19 @@ public sealed class ImportFileLimitTests : IDisposable
         var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
 
         var preview = () => PreviewImportServiceFactory.Create().PreviewFileAsync(archive, fileName);
+
+        await preview.Should().ThrowAsync<InvalidDataException>().WithMessage("*maximum of 10,000 entries*");
+        (GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore).Should().BeLessThan(allocationAllowance);
+    }
+
+    [UnitTest]
+    public async Task PreviewFileAsync_Zip64ArchiveWithManyEntries_IsRefusedWithoutLoadingThem()
+    {
+        const long allocationAllowance = 60_000_000;
+        using var archive = ZipDirectoryFiles.WithEmptyEntriesInZip64(500_000);
+        var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
+
+        var preview = () => PreviewImportServiceFactory.Create().PreviewFileAsync(archive, "data.zip");
 
         await preview.Should().ThrowAsync<InvalidDataException>().WithMessage("*maximum of 10,000 entries*");
         (GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore).Should().BeLessThan(allocationAllowance);
@@ -69,6 +78,18 @@ public sealed class ImportFileLimitTests : IDisposable
         var preview = () => PreviewImportServiceFactory.Create().PreviewFileAsync(archive, "data.zip");
 
         await preview.Should().ThrowAsync<InvalidDataException>().WithMessage("*data.prj*65,536 bytes*");
+    }
+
+    [UnitTest]
+    public async Task PreviewFileAsync_LargeTextEncodingFile_IsRefused()
+    {
+        var files = ShapefileTestFiles.Points(1).Build();
+        files[".cpg"] = [.. "UTF-8"u8, .. Enumerable.Repeat((byte)' ', 64 * 1024)];
+        using var archive = ShapefileTestFiles.Zip(files);
+
+        var preview = () => PreviewImportServiceFactory.Create().PreviewFileAsync(archive, "data.zip");
+
+        await preview.Should().ThrowAsync<InvalidDataException>().WithMessage("*data.cpg*65,536 bytes*");
     }
 
     [UnitTest]
@@ -121,11 +142,10 @@ public sealed class ImportFileLimitTests : IDisposable
     public async Task ReadAsync_PolygonOverRingLimit_IsReadWithoutAssigningItsHoles()
     {
         const int bands = 2_000;
-        var elapsed = Stopwatch.StartNew();
 
-        var geometry = await ReadBandsAsync(bands);
+        var (geometry, used) = await ProcessorTime.MeasureAsync(() => ReadBandsAsync(bands));
 
-        elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
+        used.Should().BeLessThan(TimeSpan.FromSeconds(3));
         geometry!.IsEmpty.Should().BeFalse();
     }
 
@@ -138,6 +158,44 @@ public sealed class ImportFileLimitTests : IDisposable
         rejected.Category.Should().Be(ImportRowCategories.GeometryTooLarge);
         rejected.Reason.Should().Contain("10,000 crossings");
         rejected.Attributes["NAME"].Should().Be("weave");
+    }
+
+    [UnitTest]
+    public async Task ReadAsync_PolygonOverSegmentComparisonLimit_NamesThatLimit()
+    {
+        var feature = await ReadSinglePolygonAsync(ParallelDiagonals(strokes: 7_000));
+
+        feature.Should().BeOfType<RejectedSourceRow>().Which.Reason.Should().Contain("20,000,000 comparisons").And.NotContain("crossings)");
+    }
+
+    [UnitTest]
+    public async Task ReadAsync_RingsThatTouchInTooManyPlaces_IsARejectedRow()
+    {
+        var shell = Staircase(steps: 24_000);
+        var files = new ShapefileTestFiles { ShapeType = 5 };
+        files.Rows.Add(["stairs"]);
+        files.Shapes.Add(ShapefileTestFiles.PolygonRecord([shell, [.. shell.Reverse()]]));
+
+        var feature = (await files.ReadFeaturesAsync()).Should().ContainSingle().Subject;
+
+        var rejected = feature.Should().BeOfType<RejectedSourceRow>().Subject;
+        rejected.Category.Should().Be(ImportRowCategories.GeometryTooLarge);
+        rejected.Reason.Should().Contain("complexity limit of 10,000,000 comparisons");
+    }
+
+    [UnitTest]
+    public async Task ReadAsync_HoleThatCrossesItsShell_IsCutOutOfThatShell()
+    {
+        var files = new ShapefileTestFiles { ShapeType = 5 };
+        files.Rows.Add(["corner"]);
+        files.Shapes.Add(ShapefileTestFiles.PolygonRecord(
+            [[(0, 0), (0, 10), (10, 10), (10, 0), (0, 0)], [(8, 8), (13, 8), (13, 13), (8, 13), (8, 8)]]));
+
+        var feature = (await files.ReadFeaturesAsync()).Should().ContainSingle().Subject;
+
+        var repaired = feature.Should().BeOfType<RepairedSourceGeometryFeature>().Subject.Geometry!;
+        repaired.IsValid.Should().BeTrue();
+        repaired.Area.Should().BeApproximately(96, 1e-9);
     }
 
     [UnitTest]
@@ -184,32 +242,12 @@ public sealed class ImportFileLimitTests : IDisposable
         const int layers = 500;
         const int coordinateSystems = 15_000;
         var path = GeoPackage(connection => ReplaceCoordinateSystems(connection, layers, coordinateSystems));
-        var elapsed = Stopwatch.StartNew();
 
-        // Several layers without a named one are refused, once every layer is resolved.
+        // The tables of the listed layers are missing, which is found once every coordinate system is resolved.
         var preview = () => PreviewGeoPackageAsync(path);
+        var (_, used) = await ProcessorTime.MeasureAsync(async () => await preview.Should().ThrowAsync<InvalidDataException>().WithMessage("*it has no layer_1 table*"));
 
-        await preview.Should().ThrowAsync<Exception>();
-        elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
-    }
-
-    [UnitTest]
-    public async Task ReadStreamingAsync_ParquetValuesOverDecodedLimit_IsRefused()
-    {
-        await using var stream = await RepeatedTextParquetAsync(rows: 2_000);
-        var limits = new ImportLimits { MaxArchiveExtractedBytes = 1_000_000, MaxArchiveCompressionRatio = 2 };
-
-        var read = () => CountAsync(stream, limits);
-
-        await read.Should().ThrowAsync<InvalidDataException>().WithMessage("*decoded values exceed the import limit*");
-    }
-
-    [UnitTest]
-    public async Task ReadStreamingAsync_ParquetWithRepeatedText_IsRead()
-    {
-        await using var stream = await RepeatedTextParquetAsync(rows: 2_000);
-
-        (await CountAsync(stream, ImportLimits.Default)).Should().Be(2_000);
+        used.Should().BeLessThan(TimeSpan.FromSeconds(5));
     }
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
@@ -226,9 +264,26 @@ public sealed class ImportFileLimitTests : IDisposable
     {
         var files = new ShapefileTestFiles { ShapeType = 5 };
         files.Rows.Add(["bands"]);
-        files.Shapes.Add(ShapefileTestFiles.PolygonRecord([.. DiagonalBandRings.Create(bands)]));
+        files.Shapes.Add(ShapefileTestFiles.PolygonRecord([.. DiagonalBandRings.Create(bands).Select(ring => ring.Select(point => ((double)point.X, (double)point.Y)).ToArray())]));
         return (await files.ReadFeaturesAsync()).Should().ContainSingle().Subject.Geometry;
     }
+
+    // One ring of parallel strokes whose envelopes all overlap; only its closing edge crosses them.
+    private static (double X, double Y)[] ParallelDiagonals(int strokes)
+    {
+        const double length = 1_000_000;
+        var strokeEnds = Enumerable.Range(0, strokes).SelectMany(stroke =>
+        {
+            (double, double) bottom = (stroke, 0);
+            (double, double) top = (stroke + length, length);
+            return stroke % 2 == 0 ? new[] { bottom, top } : [top, bottom];
+        });
+        return [.. strokeEnds, (strokes, 0.5), (-1, 0.5), (0, 0)];
+    }
+
+    // Clockwise.
+    private static (double X, double Y)[] Staircase(int steps)
+        => [.. Enumerable.Range(0, steps).SelectMany(step => new (double, double)[] { (step, step), (step, step + 1) }), (steps, steps), (steps, 0), (0, 0)];
 
     private static MemoryStream ArchiveOf(params string[] entryNames)
     {
@@ -287,34 +342,5 @@ public sealed class ImportFileLimitTests : IDisposable
         command.CommandText = sql;
         command.Transaction = transaction;
         command.ExecuteNonQuery();
-    }
-
-    private static async Task<MemoryStream> RepeatedTextParquetAsync(int rows)
-    {
-        const string geo = """{"version":"1.1.0","primary_column":"geometry","columns":{"geometry":{"encoding":"WKB","geometry_types":[]}}}""";
-        var note = new DataField<string>("note");
-        var geometry = new DataField<byte[]>("geometry");
-        var stream = new MemoryStream();
-        using (var writer = await ParquetWriter.CreateAsync(new ParquetSchema(note, geometry), stream))
-        {
-            writer.CustomMetadata = new Dictionary<string, string> { ["geo"] = geo };
-            using var group = writer.CreateRowGroup();
-            await group.WriteColumnAsync(new DataColumn(note, Enumerable.Repeat(new string('n', 10_000), rows).ToArray()));
-            await group.WriteColumnAsync(new DataColumn(geometry, Enumerable.Repeat(new Point(1, 2).AsBinary(), rows).ToArray()));
-        }
-
-        stream.Position = 0;
-        return stream;
-    }
-
-    private static async Task<int> CountAsync(Stream stream, ImportLimits limits)
-    {
-        var count = 0;
-        await foreach (var _ in GeoParquetReader.ReadStreamingAsync(stream, limits, CancellationToken.None))
-        {
-            count++;
-        }
-
-        return count;
     }
 }

@@ -1,15 +1,16 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Import.FileImport;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.Import.UnitTests;
 
+[Collection(ProcessMeasurement.Name)]
 public sealed class ImportRejectedRowsDownloadTests
 {
     [UnitTest]
@@ -23,11 +24,11 @@ public sealed class ImportRejectedRowsDownloadTests
             Reason = "invalid",
             SourcePropertiesJson = JsonSerializer.Serialize(names.ToDictionary(name => name, name => name))
         };
-        var elapsed = Stopwatch.StartNew();
 
-        var written = Enumerable.Range(0, rows).Select(_ => ImportRejectedRowsDownload.CsvValues(row, names)).ToList();
+        var (written, used) = ProcessorTime.Measure(
+            () => Enumerable.Range(0, rows).Select(_ => ImportRejectedRowsDownload.CsvValues(row, names)).ToList());
 
-        elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(4));
+        used.Should().BeLessThan(TimeSpan.FromSeconds(4));
         written.Should().OnlyContain(values => values.Take(columns).SequenceEqual(names));
     }
 

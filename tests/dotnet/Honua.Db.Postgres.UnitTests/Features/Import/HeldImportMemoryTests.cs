@@ -4,12 +4,13 @@
 using System.Text.Json;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Db.Postgres.UnitTests.Features.Import;
 
-[Collection(ProcessMemoryMeasurement.Name)]
+[Collection(ProcessMeasurement.Name)]
 public sealed class HeldImportMemoryTests
 {
     [UnitTest]
@@ -21,7 +22,7 @@ public sealed class HeldImportMemoryTests
 
         var addThird = () => keys.Add("c");
 
-        addThird.Should().Throw<InvalidDataException>().WithMessage("*more than 2 rows*key field*");
+        addThird.Should().Throw<InvalidDataException>().WithMessage("*more than 2 different values in its key field*");
     }
 
     [UnitTest]

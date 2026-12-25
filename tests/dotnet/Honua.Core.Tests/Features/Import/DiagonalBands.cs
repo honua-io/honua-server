@@ -2,22 +2,18 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.TestKit.Infrastructure;
 using NetTopologySuite.Geometries;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Core.Tests.Features.Import;
 
-// Parallel diagonal bands, each with one hole. The bands do not touch, but the envelope of each overlaps those of
-// most others, so only the shapes tell which band a hole lies in.
+// Writes the bands of DiagonalBandRings in the formats the import readers accept.
 internal static class DiagonalBands
 {
-    private const int PointsPerSide = 45;
-    private const int Step = 2_000;
-    private const int BandSpacing = 20;
-
     public static string GeoServicesJson(int bands, int rows)
     {
-        var rings = Rings(bands).Select(ring => "[" + string.Join(',', ring.Select(point => string.Create(CultureInfo.InvariantCulture, $"[{point.X},{point.Y}]"))) + "]");
+        var rings = DiagonalBandRings.Create(bands).Select(ring => "[" + string.Join(',', ring.Select(point => string.Create(CultureInfo.InvariantCulture, $"[{point.X},{point.Y}]"))) + "]");
         var feature = $$$"""{"attributes":{},"geometry":{"rings":[{{{string.Join(',', rings)}}}]}}""";
         return $$"""{"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":3857},"features":[{{string.Join(',', Enumerable.Repeat(feature, rows))}}]}""";
     }
@@ -26,7 +22,7 @@ internal static class DiagonalBands
     {
         const int polygonShape = 5;
         const int envelopeValues = 4;
-        var rings = Rings(bands).ToList();
+        var rings = DiagonalBandRings.Create(bands).ToList();
         using var blob = new MemoryStream();
         WriteUnsigned(blob, polygonShape);
         WriteUnsigned(blob, (ulong)rings.Sum(ring => ring.Length));
@@ -53,25 +49,6 @@ internal static class DiagonalBands
         var polygons = geometry.Should().BeOfType<MultiPolygon>().Subject.Geometries.Cast<Polygon>().ToList();
         polygons.Should().HaveCount(bands).And.OnlyContain(polygon => polygon.NumInteriorRings == 1);
         polygons.Should().OnlyContain(polygon => polygon.IsValid);
-    }
-
-    // The clockwise shells first, then the counter-clockwise holes in the opposite order.
-    private static IEnumerable<(int X, int Y)[]> Rings(int bands)
-        => Enumerable.Range(0, bands).Select(band => Band(band * BandSpacing, height: 12).Reverse().ToArray())
-            .Concat(Enumerable.Range(0, bands).Reverse().Select(band => Band((band * BandSpacing) + 4, height: 4)));
-
-    private static (int X, int Y)[] Band(int offset, int height)
-    {
-        var inset = height == 4 ? 10 : 0;
-        var bottom = Enumerable.Range(0, PointsPerSide).Select(index => (X: (index * Step) + inset, Y: (index * Step) + inset + offset)).ToList();
-        if (inset > 0)
-        {
-            bottom.RemoveAt(bottom.Count - 1);
-        }
-
-        var ring = bottom.Concat(Enumerable.Reverse(bottom).Select(point => (point.X, Y: point.Y + height))).ToList();
-        ring.Add(ring[0]);
-        return [.. ring];
     }
 
     private static void WriteSigned(Stream blob, long value)

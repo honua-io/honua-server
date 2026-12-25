@@ -1,10 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-namespace Honua.Db.Postgres.UnitTests.Features.Import;
+namespace Honua.TestKit.Infrastructure;
 
 // One ring whose vertical strokes cross all of its horizontal strokes.
-internal static class CrossingRings
+public static class CrossingRings
 {
     public static (double X, double Y)[] Weave(int strokes)
     {

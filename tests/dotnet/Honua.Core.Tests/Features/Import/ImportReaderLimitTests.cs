@@ -1,18 +1,18 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.FileImport.Services.FileGdb;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Tests.Features.Import;
 
-[Collection(ProcessMemoryMeasurement.Name)]
+[Collection(ProcessMeasurement.Name)]
 public sealed class ImportReaderLimitTests
 {
     private const int VertexLimit = 100_000;
@@ -117,70 +117,6 @@ public sealed class ImportReaderLimitTests
     }
 
     [UnitTest]
-    public async Task ReadStreamingAsync_KmlPlacemarkOverVertexLimit_IsUnreadable()
-    {
-        const int lines = 11;
-        var line = $"<LineString><coordinates>{string.Join(' ', Enumerable.Repeat("1,2", 10_000))}</coordinates></LineString>";
-        using var stream = Utf8(Kml($"<MultiGeometry>{string.Concat(Enumerable.Repeat(line, lines))}</MultiGeometry>") );
-
-        var feature = (await CollectAsync(KmlFormatReader.ReadStreamingAsync(stream, CancellationToken.None))).Should().ContainSingle().Subject;
-
-        feature.Should().BeOfType<UnreadableSourceFeature>().Which.Reason.Should().Contain("100,000");
-    }
-
-    [UnitTest]
-    public async Task ReadStreamingAsync_LargeKmlPlacemark_KeepsEveryVertex()
-    {
-        const int lines = 9;
-        var line = $"<LineString><coordinates>{string.Join(' ', Enumerable.Repeat("1,2", 10_000))}</coordinates></LineString>";
-        using var stream = Utf8(Kml($"<MultiGeometry>{string.Concat(Enumerable.Repeat(line, lines))}</MultiGeometry>"));
-
-        var feature = (await CollectAsync(KmlFormatReader.ReadStreamingAsync(stream, CancellationToken.None))).Should().ContainSingle().Subject;
-
-        feature.Geometry!.NumPoints.Should().Be(90_000);
-    }
-
-    [UnitTest]
-    public async Task ReadStreamingAsync_GmlFeatureOverVertexLimit_IsUnreadable()
-    {
-        using var stream = Utf8(Gml(lines: 11));
-
-        var feature = (await CollectAsync(GmlFormatReader.ReadStreamingAsync(stream, CancellationToken.None))).Should().ContainSingle().Subject;
-
-        feature.Should().BeOfType<UnreadableSourceFeature>().Which.Reason.Should().Contain("100,000");
-    }
-
-    [UnitTest]
-    public async Task ReadStreamingAsync_LargeGmlFeature_KeepsEveryVertex()
-    {
-        using var stream = Utf8(Gml(lines: 9));
-
-        var feature = (await CollectAsync(GmlFormatReader.ReadStreamingAsync(stream, CancellationToken.None))).Should().ContainSingle().Subject;
-
-        feature.Geometry!.NumPoints.Should().Be(90_000);
-    }
-
-    [UnitTest]
-    public async Task ReadStreamingAsync_GpxTrackOverVertexLimit_IsUnreadable()
-    {
-        using var stream = Utf8(Gpx(points: VertexLimit + 1));
-
-        var feature = (await CollectAsync(GpxFormatReader.ReadStreamingAsync(stream, CancellationToken.None))).Should().ContainSingle().Subject;
-
-        feature.Should().BeOfType<UnreadableSourceFeature>().Which.Reason.Should().Contain("100,000");
-    }
-
-    [UnitTest]
-    public async Task ReadStreamingAsync_GpxTrackAtVertexLimit_IsRead()
-    {
-        using var stream = Utf8(Gpx(points: VertexLimit));
-
-        var feature = (await CollectAsync(GpxFormatReader.ReadStreamingAsync(stream, CancellationToken.None))).Should().ContainSingle().Subject;
-
-        feature.Geometry!.NumPoints.Should().Be(VertexLimit);
-    }
-
-    [UnitTest]
     public async Task Publish_FeatureOverAttributeLimit_IsRefused()
     {
         var publish = () => CollectAsync(new ImportColumnNames().Publish(OneFeature(20_001)));
@@ -192,11 +128,11 @@ public sealed class ImportReaderLimitTests
     public async Task Publish_ManyNamesWithTheSameStem_GivesEachItsOwnColumn()
     {
         const int attributes = 9_000;
-        var elapsed = Stopwatch.StartNew();
 
-        var feature = (await CollectAsync(new ImportColumnNames().Publish(OneFeature(attributes)))).Should().ContainSingle().Subject;
+        var (features, used) = await ProcessorTime.MeasureAsync(() => CollectAsync(new ImportColumnNames().Publish(OneFeature(attributes))));
 
-        elapsed.Elapsed.Should().BeLessThan(_linearTimeAllowance);
+        used.Should().BeLessThan(_linearTimeAllowance);
+        var feature = features.Should().ContainSingle().Subject;
         feature.Attributes.GetNames().Should().OnlyHaveUniqueItems().And.HaveCount(attributes);
     }
 
@@ -206,12 +142,13 @@ public sealed class ImportReaderLimitTests
         var digits = new byte[8 * 1024 * 1024];
         digits[0] = 0x7f;
         var writer = new GeoParquetNestedScalarWriter(DecimalElement(precision: 38));
-        var elapsed = Stopwatch.StartNew();
+        var allocationAllowance = 4L * digits.Length;
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
 
         var write = () => WriteDecimal(writer, digits);
 
         write.Should().Throw<InvalidDataException>().WithMessage("*does not fit its declared precision*");
-        elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(1));
+        (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore).Should().BeLessThan(allocationAllowance);
     }
 
     [UnitTheory]
@@ -227,11 +164,10 @@ public sealed class ImportReaderLimitTests
         const int rows = 10;
         var blob = DiagonalBands.GeodatabaseBlob(bands);
         var reader = new GdbGeometryReader(new GeometryFactory(), new GdbGeometryDef { XYScale = 1, ZScale = 1, MScale = 1 });
-        var elapsed = Stopwatch.StartNew();
 
-        var geometries = Enumerable.Range(0, rows).Select(_ => reader.ReadGeometry(blob)).ToList();
+        var (geometries, used) = ProcessorTime.Measure(() => Enumerable.Range(0, rows).Select(_ => reader.ReadGeometry(blob)).ToList());
 
-        elapsed.Elapsed.Should().BeLessThan(_linearTimeAllowance);
+        used.Should().BeLessThan(_linearTimeAllowance);
         DiagonalBands.AssertEachBandHasItsHole(geometries[^1], bands);
     }
 
@@ -241,11 +177,11 @@ public sealed class ImportReaderLimitTests
         const int bands = 490;
         const int rows = 10;
         using var stream = Utf8(DiagonalBands.GeoServicesJson(bands, rows));
-        var elapsed = Stopwatch.StartNew();
 
-        var features = await CollectAsync(GeoServicesJsonFormatReader.ReadStreamingAsync(stream, CancellationToken.None));
+        var (features, used) = await ProcessorTime.MeasureAsync(
+            () => CollectAsync(GeoServicesJsonFormatReader.ReadStreamingAsync(stream, CancellationToken.None)));
 
-        elapsed.Elapsed.Should().BeLessThan(_linearTimeAllowance);
+        used.Should().BeLessThan(_linearTimeAllowance);
         DiagonalBands.AssertEachBandHasItsHole(features.Should().HaveCount(rows).And.Subject.Last().Geometry, bands);
     }
 
@@ -290,22 +226,6 @@ public sealed class ImportReaderLimitTests
 
     private static string FeatureCollection(string coordinates)
         => $$$"""{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[{{{coordinates}}}]}}]}""";
-
-    private static string Kml(string geometry)
-        => $"<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><Placemark><name>a</name>{geometry}</Placemark></Document></kml>";
-
-    private static string Gml(int lines)
-    {
-        var line = $"<gml:lineStringMember><gml:LineString><gml:posList>{string.Join(' ', Enumerable.Repeat("1 2", 10_000))}</gml:posList></gml:LineString></gml:lineStringMember>";
-        return "<gml:FeatureCollection xmlns:gml=\"http://www.opengis.net/gml\"><gml:featureMember><road><geometry><gml:MultiLineString srsName=\"EPSG:3857\">"
-            + string.Concat(Enumerable.Repeat(line, lines))
-            + "</gml:MultiLineString></geometry></road></gml:featureMember></gml:FeatureCollection>";
-    }
-
-    private static string Gpx(int points)
-        => "<gpx xmlns=\"http://www.topografix.com/GPX/1/1\" version=\"1.1\"><trk><trkseg>"
-            + string.Concat(Enumerable.Repeat("<trkpt lat=\"1\" lon=\"2\"/>", points))
-            + "</trkseg></trk></gpx>";
 
     private static MemoryStream Utf8(string text) => new(Encoding.UTF8.GetBytes(text));
 

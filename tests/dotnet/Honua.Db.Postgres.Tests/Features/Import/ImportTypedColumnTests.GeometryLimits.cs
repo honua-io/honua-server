@@ -26,7 +26,7 @@ public sealed partial class ImportTypedColumnTests
         const int strokes = 150;
         var rows = $$$"""
             {"type":"FeatureCollection","features":[
-              {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[{{{WovenRing(strokes)}}}]]},"properties":{"name":"woven"}},
+              {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[{{{RingJson(CrossingRings.Weave(strokes))}}}]]},"properties":{"name":"woven"}},
               {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]},"properties":{"name":"plain"}}]}
             """;
 
@@ -87,25 +87,6 @@ public sealed partial class ImportTypedColumnTests
         batches.Should().BeGreaterThan(5);
     }
 
-    // One ring whose vertical strokes cross all of its horizontal strokes.
-    private static string WovenRing(int strokes)
-    {
-        var points = new List<(double X, double Y)>();
-        for (var stroke = 0; stroke < strokes; stroke++)
-        {
-            var isUpward = stroke % 2 == 0;
-            points.Add((stroke, isUpward ? -1 : strokes));
-            points.Add((stroke + 0.4, isUpward ? strokes : -1));
-        }
-
-        for (var stroke = 0; stroke < strokes; stroke++)
-        {
-            var isLeftward = stroke % 2 == 0;
-            points.Add((isLeftward ? strokes : -1, stroke + 0.3));
-            points.Add((isLeftward ? -1 : strokes, stroke + 0.6));
-        }
-
-        points.Add(points[0]);
-        return string.Join(',', points.Select(point => string.Create(CultureInfo.InvariantCulture, $"[{point.X},{point.Y}]")));
-    }
+    private static string RingJson((double X, double Y)[] ring)
+        => string.Join(',', ring.Select(point => string.Create(CultureInfo.InvariantCulture, $"[{point.X},{point.Y}]")));
 }
