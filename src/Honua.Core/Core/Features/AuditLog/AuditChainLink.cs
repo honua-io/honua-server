@@ -12,6 +12,24 @@ internal readonly record struct AuditChainKeySet(
     public bool HasCurrent => AuditChainKeyMaterial.IsConfigured(Current);
 
     public int Count => Retired.Count + 1;
+
+    public int? FindSigningKeyAge(AuditChainAnchor anchor)
+    {
+        if (anchor.Verifies(Current.Span))
+        {
+            return 0;
+        }
+
+        for (var index = 0; index < Retired.Count; index++)
+        {
+            if (anchor.Verifies(Retired[index].Span))
+            {
+                return index + 1;
+            }
+        }
+
+        return null;
+    }
 }
 
 internal readonly struct AuditChainLink

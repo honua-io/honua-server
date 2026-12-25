@@ -39,8 +39,8 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
 
     public async Task<AuditIntegrityReport> VerifyAsync(CancellationToken cancellationToken = default)
     {
-        var (anchor, status) = await ReadAnchorAsync(cancellationToken).ConfigureAwait(false);
-        var report = status == AuditChainAnchorStatus.Rejected
+        var published = await ReadPublishedHeadAsync(cancellationToken).ConfigureAwait(false);
+        var report = published.Status == AuditChainAnchorStatus.Rejected
             ? new AuditIntegrityReport
             {
                 Verified = false,
@@ -48,13 +48,13 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
                 UnhashedRows = 0,
                 FailureReason = "the published chain head is not an anchor signed with the audit chain key.",
             }
-            : await VerifyRowsAsync(anchor, cancellationToken).ConfigureAwait(false);
-        return report with { AnchorStatus = status };
+            : await VerifyRowsAsync(published, cancellationToken).ConfigureAwait(false);
+        return report with { AnchorStatus = published.Status };
     }
 
     // The declarations and the rows come from one snapshot, so a concurrent retention sweep cannot remove rows between
     // the two reads.
-    private async Task<AuditIntegrityReport> VerifyRowsAsync(AuditChainAnchor? anchor, CancellationToken cancellationToken)
+    private async Task<AuditIntegrityReport> VerifyRowsAsync(PublishedHead published, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider
             .OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -68,7 +68,7 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
             $"SELECT {PostgresAuditLinkReader.LinkSelectColumns} FROM {_table} ORDER BY audit_id ASC");
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
 
-        var cursor = new AuditChainVerificationCursor(context with { Anchor = anchor });
+        var cursor = new AuditChainVerificationCursor(context with { Anchor = published.Anchor, AnchorKeyAge = published.KeyAge });
 
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -83,11 +83,11 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
         return cursor.Complete(_keys);
     }
 
-    private async Task<(AuditChainAnchor? Anchor, AuditChainAnchorStatus Status)> ReadAnchorAsync(CancellationToken cancellationToken)
+    private async Task<PublishedHead> ReadPublishedHeadAsync(CancellationToken cancellationToken)
     {
         if (AnchorStore is null || !_keys.HasCurrent)
         {
-            return (null, AuditChainAnchorStatus.NotConfigured);
+            return new PublishedHead(AuditChainAnchorStatus.NotConfigured);
         }
 
         AuditChainAnchor? anchor;
@@ -97,23 +97,25 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
         }
         catch (InvalidDataException)
         {
-            return (null, AuditChainAnchorStatus.Rejected);
+            return new PublishedHead(AuditChainAnchorStatus.Rejected);
         }
         // Intentionally generic: a storage outage must not stop the rows themselves from being verified.
         catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
         {
-            return (null, AuditChainAnchorStatus.Unavailable);
+            return new PublishedHead(AuditChainAnchorStatus.Unavailable);
         }
 
         if (anchor is null)
         {
-            return (null, AuditChainAnchorStatus.NotPublished);
+            return new PublishedHead(AuditChainAnchorStatus.NotPublished);
         }
 
-        return anchor.Verifies(_keys.Current.Span) || _keys.Retired.Any(key => anchor.Verifies(key.Span))
-            ? (anchor, AuditChainAnchorStatus.Checked)
-            : (null, AuditChainAnchorStatus.Rejected);
+        return _keys.FindSigningKeyAge(anchor) is { } keyAge
+            ? new PublishedHead(AuditChainAnchorStatus.Checked, anchor, keyAge)
+            : new PublishedHead(AuditChainAnchorStatus.Rejected);
     }
+
+    private sealed record PublishedHead(AuditChainAnchorStatus Status, AuditChainAnchor? Anchor = null, int KeyAge = 0);
 
     // Gap attestations and retention markers are read before the walk because they follow the rows they describe. A
     // declaration here is only a candidate: the cursor accepts it when it matches the stored rows and its own row

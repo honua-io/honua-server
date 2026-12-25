@@ -15,7 +15,7 @@ internal sealed class AuditChainKeyRotation
 
     public bool TryAccept(int keyAge, DateTimeOffset signedAt, int keyCount)
     {
-        if (_closesAtByKeyAge.TryGetValue(keyAge, out var closesAt) && signedAt > closesAt)
+        if (IsClosed(keyAge, signedAt))
         {
             return false;
         }
@@ -27,6 +27,9 @@ internal sealed class AuditChainKeyRotation
 
         return true;
     }
+
+    public bool IsClosed(int keyAge, DateTimeOffset at)
+        => _closesAtByKeyAge.TryGetValue(keyAge, out var closesAt) && at > closesAt;
 
     private void RecordNewerRow(int keyAge, DateTimeOffset signedAt)
     {

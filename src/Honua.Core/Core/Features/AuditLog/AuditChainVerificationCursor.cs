@@ -12,6 +12,7 @@ internal sealed class AuditChainVerificationCursor
     private readonly IReadOnlyList<AuditChainGapAttestation> _attestations;
     private readonly AuditChainHeadTracker _head;
     private readonly AuditChainKeyRotation _keyRotation = new();
+    private readonly int _anchorKeyAge;
     private readonly HashSet<long> _attestationsToConfirm = [];
     private bool _chainStarted;
     private bool _seenKeyed;
@@ -40,6 +41,7 @@ internal sealed class AuditChainVerificationCursor
         ArgumentNullException.ThrowIfNull(context);
         _attestations = context.Attestations;
         _head = new AuditChainHeadTracker(context);
+        _anchorKeyAge = context.AnchorKeyAge;
     }
 
     public AuditIntegrityReport? Observe(in AuditChainLink link, ReadOnlyMemory<byte> chainKey)
@@ -282,7 +284,8 @@ internal sealed class AuditChainVerificationCursor
 
     private AuditIntegrityReport? AdvanceTo(in AuditChainObservedRow row)
     {
-        if (_head.Observe(in row) is { } headBreak)
+        var observed = row with { AnchorKeyClosed = _keyRotation.IsClosed(_anchorKeyAge, row.Link.Timestamp) };
+        if (_head.Observe(in observed) is { } headBreak)
         {
             return Incomplete(headBreak.Reason, headBreak.AuditId);
         }

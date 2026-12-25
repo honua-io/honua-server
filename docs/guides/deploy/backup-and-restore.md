@@ -36,9 +36,9 @@ Restore these keys with the database; without them the restored records cannot b
 | `Operations__SecretChannel__AwsKmsKeyArn` or `Operations__SecretChannel__VaultTransitKey` | The operation key ring stored in the database: sign-in providers, rate-limit and agent-authority policies, sessions, job secrets and recorded approvals |
 | `Operations__SecretChannel__AwsKmsConnectionKeyArn` or `Operations__SecretChannel__VaultTransitConnectionKey` | Saved connection credentials |
 | `AuditLog__ChainVerification__Key` | Signing and verification of the restored audit-log hash chain (required on startup once keyed rows exist) |
-| `AuditLog__ChainVerification__PreviousKey` | Retired audit-chain keys, so rows signed before a key rotation continue to verify: one key, or several separated by commas with the most recently retired first |
+| `AuditLog__ChainVerification__PreviousKey` | Retired audit-chain keys, so rows signed before a key rotation continue to verify: one key, or several separated by commas with the most recently retired first; an empty entry between commas stops the server from starting |
 
-To rotate the audit-chain key, set the new key as `AuditLog__ChainVerification__Key` and put the old one at the front of `AuditLog__ChainVerification__PreviousKey`. Keep every retired key there for as long as rows signed with it remain in the audit log or in a retained backup. Finish the rollout within one hour: verification accepts rows signed with a retired key for one hour after the first row signed with a newer key, and reports any that follow.
+To rotate the audit-chain key, set the new key as `AuditLog__ChainVerification__Key` and put the old one at the front of `AuditLog__ChainVerification__PreviousKey`. Keep every retired key there for as long as rows signed with it remain in the audit log or in a retained backup. Finish the rollout within one hour: verification accepts rows signed with a retired key for one hour after the first row signed with a newer key, and reports any that follow. The same limit applies to a published chain head that a retired key signed.
 
 A restored database can end before the audit chain head published to object storage, and audit verification then fails. After you confirm the restore point, move `audit-chain/head.json` aside and keep it with the restore record. The next check publishes a new head.
 

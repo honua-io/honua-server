@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using FluentAssertions;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
@@ -81,6 +82,62 @@ public sealed class AuditChainKeyRotationTests
     }
 
     [UnitTest]
+    public void PublishedHead_SignedWithPreviousKeyJustBeforeTheRotation_Verifies()
+        => WalkWithHeadAt(row: 0, PreviousKey, (PreviousKey, -5), (CurrentKey, 0), (CurrentKey, 90))
+            .Verified.Should().BeTrue();
+
+    [UnitTest]
+    public void PublishedHead_SignedWithPreviousKeyDuringTheOverlap_Verifies()
+        => WalkWithHeadAt(row: 1, PreviousKey, (PreviousKey, -5), (CurrentKey, 30), (CurrentKey, 120))
+            .Verified.Should().BeTrue();
+
+    [UnitTest]
+    public void PublishedHead_SignedWithPreviousKeyAfterTheOverlap_DoesNotVerify()
+    {
+        var report = WalkWithHeadAt(row: 2, PreviousKey, (PreviousKey, -5), (CurrentKey, 0), (CurrentKey, 61));
+
+        report.Verified.Should().BeFalse();
+        report.FirstBrokenAuditId.Should().Be(3);
+        report.FailureReason.Should().Contain("published chain head").And.Contain("retired");
+    }
+
+    [UnitTest]
+    public void PublishedHead_SignedWithOldestKeyJustBeforeItsRotation_Verifies()
+        => WalkWithHeadAt(row: 0, OldestKey, (OldestKey, -600), (PreviousKey, -300), (CurrentKey, 0))
+            .Verified.Should().BeTrue();
+
+    [UnitTest]
+    public void PublishedHead_SignedWithOldestKeyAfterItsOverlap_DoesNotVerify()
+        => WalkWithHeadAt(row: 2, OldestKey, (OldestKey, -600), (PreviousKey, -300), (PreviousKey, -200), (CurrentKey, 0))
+            .FirstBrokenAuditId.Should().Be(3);
+
+    [UnitTest]
+    public void PublishedHead_SignedWithCurrentKey_VerifiesAnywhereInTheChain()
+        => WalkWithHeadAt(row: 2, CurrentKey, (PreviousKey, -5), (CurrentKey, 0), (CurrentKey, 90))
+            .Verified.Should().BeTrue();
+
+    [UnitTheory]
+    [InlineData("{0},,{1}")]
+    [InlineData("{0},")]
+    [InlineData(",{0}")]
+    [InlineData("{0}, ,{1}")]
+    public void AuditChainKeySnapshot_EmptyEntryBetweenPreviousKeys_Throws(string setting)
+    {
+        var act = () => new AuditChainKeySnapshot(
+            Convert.ToBase64String(CurrentKey),
+            string.Format(CultureInfo.InvariantCulture, setting, Convert.ToBase64String(PreviousKey), Convert.ToBase64String(OldestKey)));
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*PreviousKey*empty entry*");
+    }
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void AuditChainKeySnapshot_NoPreviousKey_IsAllowed(string? setting)
+        => new AuditChainKeySnapshot(Convert.ToBase64String(CurrentKey), setting).RetiredKeys.Should().BeEmpty();
+
+    [UnitTest]
     public void AuditChainKeySnapshot_SinglePreviousKey_IsReadAsOneRetiredKey()
     {
         var snapshot = new AuditChainKeySnapshot(Convert.ToBase64String(CurrentKey), Convert.ToBase64String(PreviousKey));
@@ -111,10 +168,20 @@ public sealed class AuditChainKeyRotationTests
     private static AuditIntegrityReport Walk(params (byte[] Key, int MinutesAfterRotation)[] rows)
         => Verify(Sign(rows), CurrentKey, PreviousKey, OldestKey);
 
-    private static AuditIntegrityReport Verify(AuditChainLink[] rows, byte[] currentKey, params byte[][] retiredKeys)
+    private static AuditIntegrityReport WalkWithHeadAt(int row, byte[] headKey, params (byte[] Key, int MinutesAfterRotation)[] rows)
     {
-        var keys = new AuditChainKeySet(currentKey, [.. retiredKeys]);
-        var cursor = new AuditChainVerificationCursor();
+        var links = Sign(rows);
+        var keys = new AuditChainKeySet(CurrentKey, [PreviousKey, OldestKey]);
+        var anchor = AuditChainAnchor.Sign(headKey, new AuditChainHead(row + 1, links[row].AuditId, links[row].EntryHash!), RotatedAt);
+        var context = new AuditChainVerificationContext { Anchor = anchor, AnchorKeyAge = keys.FindSigningKeyAge(anchor)!.Value };
+        return Verify(links, keys, new AuditChainVerificationCursor(context));
+    }
+
+    private static AuditIntegrityReport Verify(AuditChainLink[] rows, byte[] currentKey, params byte[][] retiredKeys)
+        => Verify(rows, new AuditChainKeySet(currentKey, [.. retiredKeys]), new AuditChainVerificationCursor());
+
+    private static AuditIntegrityReport Verify(AuditChainLink[] rows, AuditChainKeySet keys, AuditChainVerificationCursor cursor)
+    {
         foreach (var row in rows)
         {
             if (cursor.Observe(row, keys) is { } failure)

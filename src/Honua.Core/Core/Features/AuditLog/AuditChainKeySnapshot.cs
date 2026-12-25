@@ -26,7 +26,18 @@ public sealed class AuditChainKeySnapshot
 
     // Base64 never contains a comma, so a setting with a single key reads as a list of one.
     private static ReadOnlyMemory<byte>[] DecodeRetiredKeys(string? configured)
-        => [.. (configured ?? string.Empty)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(key => AuditChainKeyMaterial.Decode(key, PreviousKeySettingName))];
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return [];
+        }
+
+        var entries = configured.Split(',', StringSplitOptions.TrimEntries);
+        if (entries.Any(static entry => entry.Length == 0))
+        {
+            throw new InvalidOperationException($"{PreviousKeySettingName} has an empty entry between its commas.");
+        }
+
+        return [.. entries.Select(static key => AuditChainKeyMaterial.Decode(key, PreviousKeySettingName))];
+    }
 }
