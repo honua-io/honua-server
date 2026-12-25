@@ -399,6 +399,104 @@ public sealed class GovernedWorkloadExecutorTests
             }
         };
 
+#if !HONUA_EXCLUDE_AWS
+    [Fact]
+    public async Task RestartEcs_WithNoDeployTarget_ActsOnOwnEcsService()
+    {
+        var own = new EcsTaskAddress(
+            "arn:aws:ecs:us-east-1:123456789012:cluster/honua-prod",
+            "arn:aws:ecs:us-east-1:123456789012:task/honua-prod/abc123",
+            "honua-server");
+        var harness = SelfServiceHarness(own);
+
+        var selfId = await harness.Applier.ApplyAsync("""{"action":"workload.restart_ecs","target":"self"}""");
+        var namedId = await harness.Applier.ApplyAsync("""{"action":"workload.restart_ecs","target":"honua-server"}""");
+
+        selfId.Should().StartWith("opsaction-");
+        namedId.Should().StartWith("opsaction-");
+        harness.Executor.EcsCalls.Should().Equal(
+            "arn:aws:ecs:us-east-1:123456789012:cluster/honua-prod/honua-server",
+            "arn:aws:ecs:us-east-1:123456789012:cluster/honua-prod/honua-server");
+    }
+
+    [Fact]
+    public async Task SetConfig_WithNoDeployTarget_ScalesOwnEcsService()
+    {
+        var own = new EcsTaskAddress(
+            "arn:aws:ecs:us-east-1:123456789012:cluster/honua-prod",
+            "arn:aws:ecs:us-east-1:123456789012:task/honua-prod/abc123",
+            "honua-server");
+        var harness = SelfServiceHarness(own);
+
+        var changeId = await harness.Applier.ApplyAsync(
+            """{"action":"workload.set_config","target":"self","params":{"field":"ecs.desired_count","value":2}}""");
+
+        changeId.Should().StartWith("opsaction-");
+        harness.Executor.Calls.Should().Equal("set-count");
+    }
+
+    [Fact]
+    public async Task RestartEcs_WithNoDeployTarget_RefusesOtherUndeclaredService()
+    {
+        var own = new EcsTaskAddress(
+            "arn:aws:ecs:us-east-1:123456789012:cluster/honua-prod",
+            "arn:aws:ecs:us-east-1:123456789012:task/honua-prod/abc123",
+            "honua-server");
+        var harness = SelfServiceHarness(own);
+
+        var act = () => harness.Applier.ApplyAsync("""{"action":"workload.restart_ecs","target":"other-service"}""");
+
+        await act.Should().ThrowAsync<OpsActionException>().WithMessage(WorkloadExecutorCodes.TargetNotRegistered);
+        harness.Executor.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RestartAndScale_OutsideEcsWithNoDeployTarget_FailWithTargetNotRegistered()
+    {
+        var harness = SelfServiceHarness(address: null);
+
+        var restart = () => harness.Applier.ApplyAsync("""{"action":"workload.restart_ecs","target":"self"}""");
+        var scale = () => harness.Applier.ApplyAsync(
+            """{"action":"workload.set_config","target":"self","params":{"field":"ecs.desired_count","value":2}}""");
+
+        await restart.Should().ThrowAsync<OpsActionException>().WithMessage(WorkloadExecutorCodes.TargetNotRegistered);
+        await scale.Should().ThrowAsync<OpsActionException>().WithMessage(WorkloadExecutorCodes.TargetNotRegistered);
+        harness.Executor.Calls.Should().BeEmpty();
+    }
+
+    private static WorkloadHarness SelfServiceHarness(EcsTaskAddress? address)
+    {
+        var recording = new RecordingExecutor();
+        var ecsProbe = new RecordingEcs();
+        var services = new ServiceCollection();
+        services.AddSingleton<IDeployTargetRegistry>(new EmptyRegistry());
+        services.AddSingleton<IEcsWorkloadControl>(ecsProbe);
+        services.AddSingleton<IGovernedWorkloadExecutor>(recording);
+        services.AddSingleton<IEcsServingTask>(new FakeServingTask(address));
+        var provider = services.BuildServiceProvider();
+        var applier = new OpsActionAdminConfigChangeApplier(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            TimeProvider.System,
+            NullLogger<OpsActionAdminConfigChangeApplier>.Instance);
+        return new WorkloadHarness(applier, recording, ecsProbe);
+    }
+
+    private sealed class EmptyRegistry : IDeployTargetRegistry
+    {
+        public Task<IReadOnlyList<DeployTargetDefinition>> ListAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<DeployTargetDefinition>>([]);
+
+        public Task<DeployTargetDefinition?> GetAsync(string targetId, CancellationToken cancellationToken = default)
+            => Task.FromResult<DeployTargetDefinition?>(null);
+    }
+
+    private sealed class FakeServingTask(EcsTaskAddress? address) : IEcsServingTask
+    {
+        public Task<EcsTaskAddress?> GetAddressAsync(CancellationToken cancellationToken)
+            => Task.FromResult(address);
+    }
+#endif
+
     private sealed record WorkloadHarness(
         OpsActionAdminConfigChangeApplier Applier,
         RecordingExecutor Executor,
