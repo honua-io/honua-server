@@ -73,7 +73,7 @@ original intent and deadline.
 
 ## Platform SLO and local diagnostics
 
-The corrected `schemaVersion=1.1` contract for `GET /api/v1/operate/status`
+The `schemaVersion=1.2` contract for `GET /api/v1/operate/status`
 separates `slo.nodeLocalRetainedTail` from a
 platform SLI. Until a distributed, all-request, in-band-aware source exists,
 `slo.configured=false` and `slo.availability=null`, even when an intended
