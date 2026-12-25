@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Honua.Infrastructure.Models;
 
-// A handler can create an error and then answer with something else, so the error is recorded when the error is written.
+// A handler can create an error and then answer with something else, so it is recorded when it is written.
 internal sealed class ErrorEnvelopeResult(IResult envelope, int statusCode, int bodyCode)
     : IResult, IStatusCodeHttpResult, IValueHttpResult, IContentTypeHttpResult
 {
