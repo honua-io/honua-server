@@ -825,7 +825,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             .ToArray();
     }
 
-    private static IMcpResource[] BuildResources()
+    internal static IMcpResource[] BuildResources()
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
         var reportService = Substitute.For<Honua.Core.Features.Reporting.Abstractions.IAnalysisReportService>();
