@@ -88,15 +88,14 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
     {
         await using var cmd = connection.CreateCommand();
         cmd.CommandTimeout = ImportStatementBudget.CommandTimeoutSeconds;
-        cmd.CommandText = $"CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(SpatialIndexName(tableName))} ON {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} USING GIST (geom)";
+        // Derived like PostgreSQL's own implicit names. A plain "<table>_geom_idx" is truncated to 63
+        // bytes, which for a 63-byte table name is the table's own name, so IF NOT EXISTS silently
+        // skipped the index.
+        cmd.CommandText = $"CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(PostgresDerivedRelationNames.Build(tableName, "geom", "idx"))} ON {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} USING GIST (geom)";
         await cmd.ExecuteNonQueryAsync(cancellationToken);
 
         Log.SpatialIndexCreated(_logger, tableName);
     }
-
-    // Derived like PostgreSQL's own implicit names. A plain "<table>_geom_idx" is truncated to 63
-    // bytes, which for a 63-byte table name is the table's own name, so IF NOT EXISTS would skip the index.
-    private static string SpatialIndexName(string tableName) => PostgresDerivedRelationNames.Build(tableName, "geom", "idx");
 
     private static async Task<bool> RelationExistsAsync(
         NpgsqlConnection connection,
@@ -190,8 +189,8 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         await RenameDerivedRelationAsync(
             scope.Connection,
             scope.Schema,
-            SpatialIndexName(tables.Staging),
-            SpatialIndexName(tables.Target),
+            PostgresDerivedRelationNames.Build(tables.Staging, "geom", "idx"),
+            PostgresDerivedRelationNames.Build(tables.Target, "geom", "idx"),
             (current, renamed) => $"ALTER INDEX {schema}.{current} RENAME TO {renamed}",
             cancellationToken);
         await RenameDerivedRelationAsync(
