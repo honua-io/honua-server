@@ -84,6 +84,7 @@ jobs:
             | tee "artifacts/validated-examples/validated-examples-${SCENARIO}.txt"
       - name: Record candidate evidence
         if: always()
+        shell: bash
         run: |
           mkdir -p artifacts/validated-examples
           # What actually ran: the pulled candidate's repo digests, and whether any local
