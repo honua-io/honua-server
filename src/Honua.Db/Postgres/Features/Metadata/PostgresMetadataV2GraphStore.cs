@@ -354,7 +354,7 @@ internal sealed partial class PostgresMetadataV2GraphStore
         // sidecar indexes are touched: canonical readers stay on the active revision, and
         // ActivateRevisionAsync rebuilds the target's sidecars when it repoints current.
         await AcquireEnvironmentWriteLockAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
-        graph = await ReconcileReservationsAsync(transaction, graph, cancellationToken).ConfigureAwait(false);
+        graph = await ReconcileReservationsAsync(transaction, new(graph, ExpectedEtag: null), cancellationToken).ConfigureAwait(false);
         var revision = await ReadNextRevisionAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         graph = graph with { Revision = revision };
         var json = JsonSerializer.Serialize(graph, MetadataV2JsonContext.Default.MetadataV2Graph);
@@ -980,16 +980,21 @@ internal sealed partial class PostgresMetadataV2GraphStore
     }
 
     private async Task<MetadataV2Graph> ReconcileReservationsAsync(
-        NpgsqlTransaction transaction, MetadataV2Graph candidate, CancellationToken cancellationToken)
+        NpgsqlTransaction transaction, MetadataV2GraphWrite write, CancellationToken cancellationToken)
     {
         var connection = transaction.Connection!;
         var state = await ReadCurrentStateAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        if (state is null && write.CatalogBeforeTransaction is { } catalog)
+        {
+            return MetadataV2PathReservations.Reconcile(catalog, write.Graph);
+        }
+
         var current = state is { } active
             ? await ReadSnapshotAsync(connection, transaction, active.Revision, cancellationToken).ConfigureAwait(false)
             : await HasV1CatalogAsync(connection, transaction, cancellationToken).ConfigureAwait(false)
                 ? await TryBuildCompatSnapshotFromV1CatalogAsync(connection, transaction, cancellationToken).ConfigureAwait(false)
                 : null;
-        return MetadataV2PathReservations.Reconcile(current?.Graph ?? new(), candidate);
+        return MetadataV2PathReservations.Reconcile(current?.Graph ?? new(), write.Graph);
     }
 
     private static string ComputeEtag(string json)
