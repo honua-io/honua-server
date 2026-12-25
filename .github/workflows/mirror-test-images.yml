@@ -40,6 +40,7 @@ jobs:
       - name: Log in to GHCR
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
 
       - name: Copy each pinned image unless GHCR already holds its digest
