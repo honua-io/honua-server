@@ -68,10 +68,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         };
     }
 
-    private static ExportSourceLayer[] ServedExportSources(LayerDeletionGraphPlan plan)
+    internal static ExportSourceLayer[] ServedExportSources(LayerDeletionGraphPlan plan)
         => plan.Publications
             .Where(publication => publication.ServiceId is not null)
-            .Select(publication => new ExportSourceLayer(publication.ServiceId!, publication.ResourceId))
+            .Select(publication => new ExportSourceLayer(publication.ServiceId!, publication.ResourceId)
+            {
+                PublicationId = plan.SurvivingSiblingSources.Contains((publication.ServiceId!, publication.ResourceId))
+                    ? publication.Metadata.Id
+                    : null
+            })
             .Distinct()
             .ToArray();
 

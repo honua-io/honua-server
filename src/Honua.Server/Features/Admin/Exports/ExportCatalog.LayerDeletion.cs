@@ -17,7 +17,6 @@ internal sealed partial class ExportCatalog
             return [];
         }
 
-        var sources = deletedSources.ToHashSet();
         var snapshot = await CaptureSnapshotAsync(subFolder: null, cancellationToken).ConfigureAwait(false);
         var (exportIds, _) = IndexExports(snapshot);
         var unpublished = new List<string>();
@@ -29,9 +28,8 @@ internal sealed partial class ExportCatalog
                 continue;
             }
 
-            var (serviceId, resourceId) = await ResolveSourceIdentityAsync(store, exportId, cancellationToken)
-                .ConfigureAwait(false);
-            if (sources.Contains(new ExportSourceLayer(serviceId, resourceId))
+            if (await MatchesDeletedSourceAsync(store, exportId, deletedSources, cancellationToken)
+                    .ConfigureAwait(false)
                 && await UnpublishAsync(exportId, cancellationToken).ConfigureAwait(false))
             {
                 unpublished.Add(exportId);
@@ -40,4 +38,34 @@ internal sealed partial class ExportCatalog
 
         return unpublished;
     }
+
+    private async Task<bool> MatchesDeletedSourceAsync(
+        ExportStore store,
+        string exportId,
+        IReadOnlyCollection<ExportSourceLayer> deletedSources,
+        CancellationToken cancellationToken)
+    {
+        var version = await FindReadableVersionAsync(store, exportId, cancellationToken).ConfigureAwait(false);
+        if (version is not null)
+        {
+            var publicationId = await store.ReadPublicationIdAsync(version, cancellationToken).ConfigureAwait(false);
+            return MatchesSource(deletedSources, version.SourceLayer.Service, version.SourceLayer.Layer, publicationId);
+        }
+
+        var (serviceId, resourceId) = await ReadUnpublishedSourceAsync(store, exportId, cancellationToken)
+            .ConfigureAwait(false);
+        return MatchesSource(deletedSources, serviceId, resourceId, publicationId: null);
+    }
+
+    private static bool MatchesSource(
+        IReadOnlyCollection<ExportSourceLayer> deletedSources,
+        string serviceId,
+        string resourceId,
+        string? publicationId)
+        => deletedSources.Any(source =>
+            string.Equals(source.Service, serviceId, StringComparison.Ordinal)
+            && string.Equals(source.Layer, resourceId, StringComparison.Ordinal)
+            && (publicationId is null
+                || source.PublicationId is null
+                || string.Equals(source.PublicationId, publicationId, StringComparison.Ordinal)));
 }
