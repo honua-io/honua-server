@@ -100,9 +100,16 @@ internal sealed partial class ODataSearchService
 
         var storageLayerId = snapshot.ResolveStorageLayerId(publication)
             ?? snapshot.ResolveStorageLayerId(visibleRelated);
-        return storageLayerId.HasValue
-            ? new ResolvedRelatedResource(visibleRelated, storageLayerId.Value, storageLayerId.Value) { Publication = publication }
-            : null;
+        if (!storageLayerId.HasValue)
+        {
+            return null;
+        }
+
+        var publicLayerId = SharedLayerName.PublicNumber(
+            snapshot,
+            publication,
+            publication.LayerIndex ?? storageLayerId.Value);
+        return new ResolvedRelatedResource(visibleRelated, publicLayerId, storageLayerId.Value) { Publication = publication };
     }
 
     private static IReadOnlySet<string> ValidateRelatedSelectFields(
