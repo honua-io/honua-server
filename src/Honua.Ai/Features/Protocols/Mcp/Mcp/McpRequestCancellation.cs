@@ -184,6 +184,8 @@ internal sealed partial class McpSessionManager
             }
         }
 
+        // False only when the store says that the request was cancelled or its session ended. A finished
+        // call keeps its result when the bookkeeping write fails.
         internal async Task<bool> CompleteAsync()
         {
             var previous = Interlocked.Exchange(ref _completionState, Finishing);
@@ -192,8 +194,7 @@ internal sealed partial class McpSessionManager
                 return false;
             }
             _owner.UnwatchRequest(this);
-            var healthy = true;
-            var state = McpRequestState.Missing;
+            var state = McpRequestState.Active;
             try
             {
                 using var budget = new CancellationTokenSource(PollBudget);
@@ -202,14 +203,13 @@ internal sealed partial class McpSessionManager
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 _owner.LogStoreFailure(ex, "request-finish");
-                healthy = false;
             }
             finally
             {
                 Interlocked.Decrement(ref _owner._activeRequestCount);
             }
 
-            return healthy && previous != Stopped && state == McpRequestState.Active && !_work.IsCancellationRequested;
+            return state == McpRequestState.Active;
         }
 
         public async ValueTask DisposeAsync()
