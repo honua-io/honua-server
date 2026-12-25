@@ -306,11 +306,13 @@ internal static class StandardErrorResponseFormatter
         var forbiddenUsesHttpStatus = errorResponse.StatusCode == StatusCodes.Status403Forbidden &&
             bodyCode == StatusCodes.Status403Forbidden &&
             context.GetEndpoint()?.Metadata.GetMetadata<GeoServicesForbiddenHttpStatusMetadata>() is not null;
+        var endpointUsesHttpStatus =
+            context.GetEndpoint()?.Metadata.GetMetadata<GeoServicesErrorHttpStatusMetadata>() is not null;
 
         return Results.Json(
             apiErrorResponse,
             LimitsEnforcementJsonContext.Default.ApiErrorResponse,
-            statusCode: options.GeoServicesUseHttpStatus || forbiddenUsesHttpStatus
+            statusCode: options.GeoServicesUseHttpStatus || forbiddenUsesHttpStatus || endpointUsesHttpStatus
                 ? errorResponse.StatusCode
                 : StatusCodes.Status200OK);
     }
