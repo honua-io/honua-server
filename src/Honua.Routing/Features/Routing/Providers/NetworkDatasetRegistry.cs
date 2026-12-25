@@ -60,14 +60,13 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
             LIMIT 1;
             """;
 
-        var registryExists = false;
         try
         {
             await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
 
             // Cheap existence probe avoids a hard failure when the registry table has
             // not been provisioned (e.g. plain-PostGIS image without pgRouting).
-            registryExists = await session.QuerySingleOrDefaultAsync(
+            var registryExists = await session.QuerySingleOrDefaultAsync(
                     "SELECT to_regclass('honua.network_datasets') IS NOT NULL;",
                     static row => !row.IsNull(0) && row.GetFieldValue<bool>(0),
                     parameters: null,
@@ -102,15 +101,10 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not InvalidOperationException)
         {
-            // A registry that cannot be read must not appear as 'dataset not found', and a registered
-            // default network may be out of service. Only a default network with no known registry falls back.
-            if (registryExists || !string.Equals(datasetId, NetworkDataset.DefaultId, StringComparison.Ordinal))
-            {
-                Log.TransientRegistryFailure(_logger, datasetId, ex);
-                throw;
-            }
-
-            return null;
+            // A registry that cannot be read must not appear as 'dataset not found'. The default network
+            // may be out of service or use other tables, so it does not fall back to the built-in topology either.
+            Log.TransientRegistryFailure(_logger, datasetId, ex);
+            throw;
         }
     }
 
@@ -166,9 +160,8 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
             // Normalize every malformed JSON/shape/property/configuration failure to
-            // InvalidOperationException. The registry's default-dataset fallback
-            // deliberately excludes this type, so corruption can never silently
-            // select the built-in topology. Do not include the raw JSON in the error.
+            // InvalidOperationException, which the registry reports as a configuration
+            // error and not as a failed database read. Do not include the raw JSON in the error.
             throw new InvalidOperationException(
                 "Network dataset travel profile metadata is invalid.", ex);
         }

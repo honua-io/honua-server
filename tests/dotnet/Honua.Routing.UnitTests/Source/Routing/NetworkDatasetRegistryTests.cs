@@ -52,6 +52,22 @@ public sealed class NetworkDatasetRegistryTests
         await Assert.ThrowsAsync<TimeoutException>(() => Registry(session).ResolveAsync(NetworkDataset.DefaultId));
     }
 
+    [Fact]
+    public async Task Resolve_DefaultWhenTheSessionCannotBeOpened_ReportsTheFailure()
+    {
+        var session = new RegistrySession { OpenFailure = new TimeoutException() };
+
+        await Assert.ThrowsAsync<TimeoutException>(() => Registry(session).ResolveAsync(NetworkDataset.DefaultId));
+    }
+
+    [Fact]
+    public async Task Resolve_DefaultWhenTheRegistryLookupFails_ReportsTheFailure()
+    {
+        var session = new RegistrySession { LookupFailure = new TimeoutException() };
+
+        await Assert.ThrowsAsync<TimeoutException>(() => Registry(session).ResolveAsync(NetworkDataset.DefaultId));
+    }
+
     private static async Task AssertOnlyTheBuiltInNetworkAsync(RegistrySession session)
     {
         Assert.Same(NetworkDataset.Default, await Registry(session).ResolveAsync(NetworkDataset.DefaultId));
@@ -64,7 +80,9 @@ public sealed class NetworkDatasetRegistryTests
     private sealed class SingleSessionFactory(RegistrySession session) : IDatabaseSessionFactory
     {
         public Task<IDatabaseSession> OpenAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IDatabaseSession>(session);
+            => session.OpenFailure is null
+                ? Task.FromResult<IDatabaseSession>(session)
+                : Task.FromException<IDatabaseSession>(session.OpenFailure);
 
         public Task<IDatabaseSession> OpenTransactionAsync(
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
@@ -78,13 +96,17 @@ public sealed class NetworkDatasetRegistryTests
 
         public string? Status { get; init; }
 
+        public Exception? OpenFailure { get; init; }
+
+        public Exception? LookupFailure { get; init; }
+
         public Exception? ReadFailure { get; init; }
 
         protected override List<object?[]> RowsFor(string sql, object? parameters)
         {
             if (sql.Contains("to_regclass", StringComparison.Ordinal))
             {
-                return [[RegistryExists]];
+                return LookupFailure is null ? [[RegistryExists]] : throw LookupFailure;
             }
 
             if (sql.Contains("FROM honua.network_datasets", StringComparison.Ordinal))

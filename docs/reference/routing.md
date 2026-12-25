@@ -70,6 +70,10 @@ Only a network dataset with status `active` is solved. Set the status to `disabl
 with error code `503`. This includes the dataset `default`. Without a registered `default` dataset the service solves over the
 built-in tables `public.ways` and `public.ways_vertices_pgr`, so disable that dataset instead of deleting it.
 
+A topology rebuild does not change the status: the network stays in service until the new topology is promoted.
+While a network dataset, `default` included, is not active, topology edits
+(`POST /api/v1/admin/network-datasets/{id}/generations/{generation}/edits`) return `404`, "Network dataset not found."
+
 ## Indexes on road network tables
 
 Snapping and point barriers find the nearest vertex or edge with a GiST index on `the_geom::geography`.
