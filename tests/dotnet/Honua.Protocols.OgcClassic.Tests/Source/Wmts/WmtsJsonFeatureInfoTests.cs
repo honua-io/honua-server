@@ -32,6 +32,7 @@ public sealed class WmtsJsonFeatureInfoTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wmts10, "GetFeatureInfo")]
     [Endpoint("GET /ogc/services/{serviceId}/wmts")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMTS")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMTS/{**restPath}")]
     public async Task GetFeatureInfo_Json_ReturnsNativeClientGeoJson(string route, bool hasMatch)
     {
         await using (var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!))

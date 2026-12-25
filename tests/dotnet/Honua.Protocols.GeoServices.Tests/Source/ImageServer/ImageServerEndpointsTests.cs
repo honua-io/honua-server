@@ -35,7 +35,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 // elevation retain isolated hosts and schemas. The collection serializes access to the shared host.
 [Collection("Database.GeoServicesRaster")]
 [Protocol(TestProtocols.ImageServer)]
-public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
+public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     IClassFixture<ImageServerEndpointsTests.DefaultRasterHost>
 {
     private readonly DefaultRasterHost _defaultHost;
@@ -771,6 +771,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     [IntegrationTest]
     [Operation(Operations.Metadata, Operations.Identify, Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/ImageServer")]
+    [Endpoint("GET /rest/services/{serviceId}/ImageServer/conf.json")]
     [Endpoint("GET /rest/services/{serviceId}/ImageServer/identify")]
     [Endpoint("GET /rest/services/{serviceId}/ImageServer/computeStatisticsHistograms")]
     [Endpoint("GET /rest/services/{serviceId}/ImageServer/getSamples")]
@@ -824,6 +825,11 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             using (var info = await GetGeoServicesJsonAsync(fixture, $"{serviceBase}?f=json"))
             {
                 info.RootElement.GetProperty("name").GetString().Should().Be("Aliased image");
+            }
+
+            using (var configuration = await GetGeoServicesJsonAsync(fixture, $"{serviceBase}/conf.json"))
+            {
+                configuration.RootElement.GetProperty("name").GetString().Should().Be("Aliased image");
             }
 
             // The numeric route addresses storage layers, so it binds the same way.
@@ -1146,7 +1152,8 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     [Operation(Operations.GetTile)]
     public async Task Wmts_GetTile_KvpAndRestful_ReturnPngTiles()
     {
-        var fixture = await UseRasterStoreAsync(CreateTileExportRasterStoreSubstitute());
+        var store = CreateTileExportRasterStoreSubstitute();
+        var fixture = await UseRasterStoreAsync(store);
         try
         {
             var serviceId = WebAppFixture.TestServiceId;
@@ -1159,10 +1166,17 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             bytes.Should().StartWith([0x89, 0x50, 0x4E, 0x47]);
 
             var restfulResponse = await fixture.Client.GetAsync(
-                $"/rest/services/{TestLayerId}/ImageServer/WMTS/{TestLayerId}/default/WebMercatorQuad/0/0/0.png");
+                $"/rest/services/{TestLayerId}/ImageServer/WMTS/{TestLayerId}/default/WebMercatorQuad/2/1/3.png");
 
             restfulResponse.StatusCode.Should().Be(HttpStatusCode.OK);
             restfulResponse.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+            (await restfulResponse.Content.ReadAsByteArrayAsync())
+                .Should().Equal(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A);
+            const int zoom = 2;
+            const int row = 1;
+            const int column = 3;
+            await store.Received(1).GetImageTileAsync(
+                TestLayerId, 100, zoom, row, column, RasterFormat.PNG, Arg.Any<CancellationToken>());
         }
         finally
         {
@@ -1611,17 +1625,20 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         var fixture = await UseRasterStoreAsync(store);
         try
         {
-            var response = await fixture.Client.GetAsync(
-                $"/rest/services/{TestLayerId}/ImageServer/100/imageSupportData?f=json");
+            foreach (var routeBase in RouteBases)
+            {
+                using var response = await fixture.Client.GetAsync(
+                    $"{routeBase}/100/imageSupportData?f=json");
 
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var body = JsonElement.Parse(await response.Content.ReadAsStringAsync());
-            body.GetProperty("rasterId").GetInt64().Should().Be(100);
-            body.GetProperty("sensorName").GetString().Should().Be("WorldView-3");
-            body.GetProperty("cameraModel").GetString().Should().Be("WV110");
-            body.GetProperty("hasRationalPolynomialCoefficients").GetBoolean().Should().BeTrue();
-            body.GetProperty("hasInteriorOrientation").GetBoolean().Should().BeFalse();
-            body.GetProperty("demSource").GetString().Should().Be("dem-layer");
+                response.StatusCode.Should().Be(HttpStatusCode.OK);
+                var body = JsonElement.Parse(await response.Content.ReadAsStringAsync());
+                body.GetProperty("rasterId").GetInt64().Should().Be(100);
+                body.GetProperty("sensorName").GetString().Should().Be("WorldView-3");
+                body.GetProperty("cameraModel").GetString().Should().Be("WV110");
+                body.GetProperty("hasRationalPolynomialCoefficients").GetBoolean().Should().BeTrue();
+                body.GetProperty("hasInteriorOrientation").GetBoolean().Should().BeFalse();
+                body.GetProperty("demSource").GetString().Should().Be("dem-layer");
+            }
         }
         finally
         {
@@ -3375,24 +3392,26 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             AssertExportTilesResponse(export);
             uploadedFileIds.Add(export!.ArchiveFileId!);
 
-            var serviceId = WebAppFixture.TestServiceId;
-            using var exportTilesContent = new FormUrlEncodedContent(
-            [
-                new KeyValuePair<string, string>("f", "json"),
-                new KeyValuePair<string, string>("levels", "0"),
-                new KeyValuePair<string, string>("exportExtent", "-180,-85,180,85"),
-                new KeyValuePair<string, string>("maxTiles", "1"),
-            ]);
-            var servicePostResponse = await fixture.Client.PostAsync(
-                $"/rest/services/{serviceId}/ImageServer/exportTiles",
-                exportTilesContent);
+            foreach (var routeBase in RouteBases)
+            {
+                using var exportTilesContent = new FormUrlEncodedContent(
+                [
+                    new KeyValuePair<string, string>("f", "json"),
+                    new KeyValuePair<string, string>("levels", "0"),
+                    new KeyValuePair<string, string>("exportExtent", "-180,-85,180,85"),
+                    new KeyValuePair<string, string>("maxTiles", "1"),
+                ]);
+                using var postResponse = await fixture.Client.PostAsync($"{routeBase}/exportTiles", exportTilesContent);
 
-            servicePostResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-            export = JsonSerializer.Deserialize(
-                await servicePostResponse.Content.ReadAsStringAsync(),
-                ImageServerJsonContext.Default.ImageServerExportTilesResponse);
-            AssertExportTilesResponse(export);
-            uploadedFileIds.Add(export!.ArchiveFileId!);
+                postResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+                export = JsonSerializer.Deserialize(
+                    await postResponse.Content.ReadAsStringAsync(),
+                    ImageServerJsonContext.Default.ImageServerExportTilesResponse);
+                AssertExportTilesResponse(export);
+                uploadedFileIds.Add(export!.ArchiveFileId!);
+            }
+
+            uploadedFileIds.Should().OnlyHaveUniqueItems();
 
             var storage = fixture.GetService<ICloudFileStorage>();
             foreach (var fileId in uploadedFileIds)
