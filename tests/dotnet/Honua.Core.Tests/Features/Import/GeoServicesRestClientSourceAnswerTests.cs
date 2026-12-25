@@ -84,12 +84,16 @@ public sealed class GeoServicesRestClientSourceAnswerTests
     [InlineData(HttpStatusCode.Unauthorized, 1, typeof(GeoServicesAuthenticationException))]
     public async Task DiscoverServiceAsync_TokenRequestFails_ReportsDeniedCredentialsOnlyForARefusal(
         HttpStatusCode status, int expectedRequests, Type expectedFailure)
+        => await AssertTokenFailureAsync(() => Status(status), expectedRequests, expectedFailure);
+
+    private static async Task AssertTokenFailureAsync(
+        Func<HttpResponseMessage> answer, int expectedRequests, Type expectedFailure)
     {
         var tokenRequests = 0;
         var client = CreateClient(_ =>
         {
             tokenRequests++;
-            return Status(status);
+            return answer();
         });
 
         var discover = () => client.DiscoverServiceAsync(ServiceUrl, 5, 1, CancellationToken.None, GeneratedToken);
@@ -98,6 +102,16 @@ public sealed class GeoServicesRestClientSourceAnswerTests
         failure.Should().BeOfType(expectedFailure);
         tokenRequests.Should().Be(expectedRequests);
     }
+
+    [UnitTheory]
+    [InlineData("""{"error":{"code":500,"message":"Try again"}}""", 2, typeof(HttpRequestException))]
+    [InlineData("<html>Maintenance</html>", 2, typeof(HttpRequestException))]
+    [InlineData("{}", 2, typeof(HttpRequestException))]
+    [InlineData("""{"error":{"code":400,"message":"Invalid username or password"}}""", 1, typeof(GeoServicesAuthenticationException))]
+    [InlineData("""{"error":{"message":"Refused"}}""", 1, typeof(GeoServicesAuthenticationException))]
+    public async Task DiscoverServiceAsync_TokenAnswerHoldsNoToken_ReportsDeniedCredentialsOnlyForARefusal(
+        string body, int expectedRequests, Type expectedFailure)
+        => await AssertTokenFailureAsync(() => Json(body), expectedRequests, expectedFailure);
 
     [UnitTest]
     public void BasicAuthenticationHeader_NonAsciiPassword_KeepsEveryCharacter()

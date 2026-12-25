@@ -143,7 +143,6 @@ internal sealed partial class GeoServicesRestClient
         using var response = await _httpClient
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
             .ConfigureAwait(false);
-        var statusCode = (int)response.StatusCode;
         var redactedUrl = RedactGeoServicesTokenParameters(mintRequest.TokenUrl);
         if (!response.IsSuccessStatusCode)
         {
@@ -154,13 +153,16 @@ internal sealed partial class GeoServicesRestClient
             response,
             MigrationHttpContentReader.DefaultMaxResponseBytes,
             timeoutCts.Token).ConfigureAwait(false);
-        return ParseMintedTokenResponse(payload, statusCode, redactedUrl);
+        return ParseMintedTokenResponse(payload, redactedUrl);
     }
+
+    // An error in the body with no code still refuses the request.
+    private const int StatusCodeOfUnspecifiedRefusal = 400;
 
     private static HttpRequestException CreateTokenRequestFailure(HttpStatusCode status, string redactedUrl)
     {
         var statusCode = (int)status;
-        var message = $"ArcGIS token request failed (HTTP {statusCode}) for '{redactedUrl}'.";
+        var message = $"ArcGIS token request failed (status {statusCode}) for '{redactedUrl}'.";
         return statusCode is 400 or 401 or 403 or 498 or 499
             ? new GeoServicesAuthenticationException(
                 GeoServicesAuthenticationFailureKind.CredentialDenied, statusCode, message)
@@ -189,27 +191,26 @@ internal sealed partial class GeoServicesRestClient
         return form;
     }
 
-    private static CachedGeoServicesToken ParseMintedTokenResponse(string payload, int statusCode, string redactedUrl)
+    private static CachedGeoServicesToken ParseMintedTokenResponse(string payload, string redactedUrl)
     {
         GeoServicesGenerateTokenResponse? parsed;
         try
         {
             parsed = JsonSerializer.Deserialize(payload, GeoServicesJsonContext.Default.GeoServicesGenerateTokenResponse);
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            throw new GeoServicesAuthenticationException(
-                GeoServicesAuthenticationFailureKind.CredentialDenied,
-                statusCode,
-                $"ArcGIS token endpoint returned an invalid response for '{redactedUrl}'.");
+            throw new HttpRequestException($"ArcGIS token endpoint returned an invalid response for '{redactedUrl}'.", ex);
         }
 
-        if (parsed?.Error is not null || string.IsNullOrWhiteSpace(parsed?.Token))
+        if (parsed?.Error is { } error)
         {
-            throw new GeoServicesAuthenticationException(
-                GeoServicesAuthenticationFailureKind.CredentialDenied,
-                parsed?.Error?.Code is > 0 ? parsed.Error.Code : statusCode,
-                $"ArcGIS token request was rejected for '{redactedUrl}'.");
+            throw CreateTokenRequestFailure((HttpStatusCode)(error.Code is > 0 ? error.Code : StatusCodeOfUnspecifiedRefusal), redactedUrl);
+        }
+
+        if (string.IsNullOrWhiteSpace(parsed?.Token))
+        {
+            throw new HttpRequestException($"ArcGIS token endpoint returned no token for '{redactedUrl}'.");
         }
 
         var now = DateTimeOffset.UtcNow;
