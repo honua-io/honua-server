@@ -150,6 +150,7 @@ internal static class GeoParquetReader
                     {
                         throw new InvalidDataException("GeoParquet nested attribute row count does not match the geometry column.");
                     }
+                    decoded.Add(values[row]);
                     attributes.Add(name, values[row]);
                 }
 
@@ -943,6 +944,11 @@ internal static class GeoParquetReader
                 }
 
                 scannedDataValues = checked(scannedDataValues + page.NumValues);
+                if (scannedDataValues > meta.NumValues)
+                {
+                    throw new InvalidDataException(
+                        $"GeoParquet row group {rowGroupIndex} has a column whose pages declare more values than its column chunk ({meta.NumValues:N0}).");
+                }
             }
 
             var remainingBudget = maxMemoryBytes - totalPageUncompressedBytes;
@@ -998,17 +1004,6 @@ internal static class GeoParquetReader
         long maxMemoryBytes,
         CancellationToken cancellationToken)
     {
-        // Codec 0 = UNCOMPRESSED; DataPageV2 (PageType == 3) can also mark IsCompressed = false.
-        if (codec == 0 || (page.PageType == 3 && !page.IsCompressed))
-        {
-            if (page.CompressedPageSize > remainingBudget)
-            {
-                throw CreateRowGroupMemoryLimitException(rowGroupIndex, maxMemoryBytes, "uncompressed page payload");
-            }
-
-            return page.CompressedPageSize;
-        }
-
         long levelsBytes = 0;
         if (page.PageType == 3)
         {
@@ -1029,6 +1024,17 @@ internal static class GeoParquetReader
             }
         }
 
+        // Codec 0 = UNCOMPRESSED; DataPageV2 (PageType == 3) can also mark IsCompressed = false.
+        if (codec == 0 || (page.PageType == 3 && !page.IsCompressed))
+        {
+            if (page.CompressedPageSize > remainingBudget)
+            {
+                throw CreateRowGroupMemoryLimitException(rowGroupIndex, maxMemoryBytes, "uncompressed page payload");
+            }
+
+            return page.CompressedPageSize;
+        }
+
         var compressedStart = payloadStart + levelsBytes;
         var compressedLength = page.CompressedPageSize - levelsBytes;
         if (compressedLength == 0)
@@ -1043,6 +1049,7 @@ internal static class GeoParquetReader
                 stream, compressedStart, compressedLength, compressedBudget, rowGroupIndex, maxMemoryBytes, cancellationToken).ConfigureAwait(false),
             2 or 4 or 6 => levelsBytes + await MeasureBoundedDecompressedBytesAsync(
                 stream, compressedStart, compressedLength, codec, compressedBudget, probeBuffer, rowGroupIndex, maxMemoryBytes, cancellationToken).ConfigureAwait(false),
+            (int)Parquet.Meta.CompressionCodec.LZO => throw UnsupportedCompression(codec),
             _ => page.UncompressedPageSize
         };
     }
@@ -1134,8 +1141,11 @@ internal static class GeoParquetReader
             2 => new GZipStream(compressed, CompressionMode.Decompress, leaveOpen: true),
             4 => new BrotliStream(compressed, CompressionMode.Decompress, leaveOpen: true),
             6 => ZstdCodec.CreateDecompressionStream(compressed),
-            _ => throw new InvalidDataException($"Unsupported streaming Parquet compression codec '{codec}'.")
+            _ => throw UnsupportedCompression(codec)
         };
+
+    private static InvalidDataException UnsupportedCompression(int codec)
+        => new($"The import does not read this GeoParquet column's {(Parquet.Meta.CompressionCodec)codec} compression with its encoding. Write the file with SNAPPY, GZIP, BROTLI, ZSTD or LZ4_RAW compression.");
 
     internal static async Task<ParsedPageHeader> ReadPageHeaderAsync(
         Stream stream,
@@ -1187,7 +1197,8 @@ internal static class GeoParquetReader
         var pageType = 0;
         var uncompressedSize = 0;
         var compressedSize = 0;
-        var dataPage = new DataPageHeader();
+        DataPageHeader? version1 = null;
+        DataPageHeader? version2 = null;
 
         while (true)
         {
@@ -1203,6 +1214,7 @@ internal static class GeoParquetReader
                     throw new InvalidDataException("Parquet page header is missing required fields.");
                 }
 
+                var dataPage = SelectDataPageHeader(pageType, version1, version2);
                 header = new ParsedPageHeader(
                     pageType,
                     uncompressedSize,
@@ -1234,19 +1246,30 @@ internal static class GeoParquetReader
                     hasCompressed = true;
                     break;
                 case 5 when fieldType == 12:
-                    if (reader.ReadDataPageHeader(DataPageFields.Version1) is not { } version1) return false;
-                    dataPage = version1;
+                    version1 = reader.ReadDataPageHeader(DataPageFields.Version1);
+                    if (version1 is null) return false;
                     break;
                 case 8 when fieldType == 12:
-                    if (reader.ReadDataPageHeader(DataPageFields.Version2) is not { } version2) return false;
-                    dataPage = version2;
+                    version2 = reader.ReadDataPageHeader(DataPageFields.Version2);
+                    if (version2 is null) return false;
                     break;
+                case 1 or 2 or 3 or 5 or 8:
+                    throw new InvalidDataException("Parquet page header field has an unexpected type.");
                 default:
                     if (!reader.TrySkipValue(fieldType, 0)) return false;
                     break;
             }
         }
     }
+
+    // A page may carry the header of either version; only the one for its type describes its values.
+    private static DataPageHeader SelectDataPageHeader(int pageType, DataPageHeader? version1, DataPageHeader? version2)
+        => pageType switch
+        {
+            0 => version1,
+            3 => version2,
+            _ => new DataPageHeader()
+        } ?? throw new InvalidDataException($"Parquet data page has no header for its page type ({pageType}).");
 
     private static int MinManagedElementBytes(Parquet.Meta.Type physicalType) => physicalType switch
     {
@@ -1303,6 +1326,10 @@ internal static class GeoParquetReader
         public short RepetitionLevelsByteLength { get; private init; }
 
         public short IsCompressed { get; private init; }
+
+        public bool Contains(short fieldId)
+            => fieldId == NumValues || fieldId == ValueEncoding || fieldId == DefinitionLevelsByteLength
+                || fieldId == RepetitionLevelsByteLength || fieldId == IsCompressed;
     }
 
     private ref struct PageHeaderThriftScanner(ReadOnlySpan<byte> buffer)
@@ -1331,6 +1358,10 @@ internal static class GeoParquetReader
                 if (fieldId == fields.IsCompressed && fieldType is TrueType or FalseType)
                 {
                     header.IsCompressed = fieldType == TrueType;
+                }
+                else if (fieldType != Int32Type && fields.Contains(fieldId))
+                {
+                    throw new InvalidDataException("Parquet data page header field has an unexpected type.");
                 }
                 else if (fieldType != Int32Type)
                 {

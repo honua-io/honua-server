@@ -149,7 +149,6 @@ internal sealed class GeoParquetNestedScalarWriter
             throw new InvalidDataException("GeoParquet decimal column has an invalid precision or scale.");
         }
 
-        // The magnitude is compared before it becomes text, because that conversion is slow for a very long value.
         var magnitude = BigInteger.Abs(unscaled);
         if (magnitude.GetBitLength() > Math.Ceiling(declared.Precision * _bitsPerDecimalDigit)
             || magnitude >= BigInteger.Pow(10, declared.Precision))

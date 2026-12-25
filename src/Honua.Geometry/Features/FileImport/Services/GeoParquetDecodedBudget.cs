@@ -2,12 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using Honua.Core.Features.Import.Domain;
 
 namespace Honua.Core.Features.FileImport.Services;
 
-// Dictionary and run-length encoding let one stored value stand for many rows, so the values handed to the import
-// are counted for the whole file, by the same size and compression limits that apply to an archive.
+// Counts the values handed to the import for the whole file against the size and compression limits of an archive.
 internal sealed class GeoParquetDecodedBudget(ImportLimits limits, long fileBytes)
 {
     private readonly long _maxBytes = limits.MaxArchiveExtractedBytes > 0
@@ -22,6 +23,7 @@ internal sealed class GeoParquetDecodedBudget(ImportLimits limits, long fileByte
         {
             byte[] binary => binary.Length,
             string text => text.Length,
+            JsonElement nested => JsonMarshal.GetRawUtf8Value(nested).Length,
             _ => 0
         };
         if (_bytes > _maxBytes)

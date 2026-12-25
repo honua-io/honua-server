@@ -5,19 +5,22 @@ using System.Buffers.Binary;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.TestKit.Attributes;
+using K4os.Compression.LZ4;
 using NetTopologySuite.Geometries;
 using Parquet;
 using Parquet.Data;
+using Parquet.Meta;
 using Parquet.Schema;
 
 namespace Honua.Db.Postgres.UnitTests.Features.Import;
 
 public sealed class GeoParquetDeltaPageTests
 {
-    private const int Rows = 2_000;
-    private const int ValuesPerBlock = 128;
-    private const int MiniblocksPerBlock = 4;
-    private const byte FullWidth = 32;
+    private const int Rows = DeltaTextPages.Rows;
+    private const int Plain = 0;
+    private const int DeltaByteArray = 7;
+    private const int PageVersion1 = 0;
+    private const int PageVersion2 = 3;
 
     [UnitTest]
     public async Task ReadStreamingAsync_DeltaTextOverMemoryLimitWhenDecoded_IsRefused()
@@ -40,6 +43,128 @@ public sealed class GeoParquetDeltaPageTests
         var notes = await ReadNotesAsync(stream, ImportLimits.Default);
 
         notes.Should().HaveCount(Rows).And.OnlyContain(note => note == new string('d', textLength));
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_PageWithMoreValuesThanItsColumn_IsRefused()
+    {
+        ReadOnlySpan<byte> storedCount = [0x15, 0xA0, 0x1F];
+        ReadOnlySpan<byte> declaredCount = [0x15, 0x80, 0x7D];
+        await using var stream = await DeltaEncodedFileAsync(textLength: 20);
+        var file = stream.GetBuffer().AsSpan(0, (int)stream.Length);
+        declaredCount.CopyTo(file[file.IndexOf(storedCount)..]);
+
+        var read = () => ReadNotesAsync(stream, ImportLimits.Default);
+
+        await read.Should().ThrowAsync<InvalidDataException>().WithMessage("*pages declare more values than its column chunk (2,000)*");
+    }
+
+    [UnitTest]
+    public async Task EnsureAsync_CancelledWhileCountingAPage_Stops()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var values = DeltaTextPages.Values(textLength: 20);
+        var page = DeltaTextPages.Header(new(values.Length, values.Length) { Version1Encoding = DeltaByteArray });
+        await using var stream = new CancelOnSecondReadStream([.. page, .. values], cancellation);
+
+        var ensure = () => ParquetDeltaPageBudget.EnsureAsync(DeltaTextPages.RowGroup(stream, CompressionCodec.UNCOMPRESSED), cancellation.Token);
+
+        await ensure.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [UnitTheory]
+    [InlineData(PageVersion1, DeltaByteArray, Plain)]
+    [InlineData(PageVersion2, Plain, DeltaByteArray)]
+    public void TryParsePageHeader_HeadersOfBothVersions_UsesTheOneForThePageType(int pageType, int version1Encoding, int version2Encoding)
+    {
+        var page = new DeltaTextPages.StoredPage(10, 10) { PageType = pageType, Version1Encoding = version1Encoding, Version2Encoding = version2Encoding };
+
+        GeoParquetReader.TryParsePageHeader(DeltaTextPages.Header(page), out var header).Should().BeTrue();
+
+        header.ValueEncoding.Should().Be(DeltaByteArray);
+        header.IsCompressed.Should().Be(pageType == PageVersion1);
+    }
+
+    [UnitTheory]
+    [InlineData(PageVersion1)]
+    [InlineData(PageVersion2)]
+    public void TryParsePageHeader_WithoutTheHeaderForThePageType_IsRefused(int pageType)
+    {
+        var page = new DeltaTextPages.StoredPage(10, 10)
+        {
+            PageType = pageType,
+            Version1Encoding = pageType == PageVersion1 ? null : Plain,
+            Version2Encoding = pageType == PageVersion2 ? null : Plain,
+        };
+
+        var parse = () => GeoParquetReader.TryParsePageHeader(DeltaTextPages.Header(page), out _);
+
+        parse.Should().Throw<InvalidDataException>().WithMessage("*no header for its page type*");
+    }
+
+    [UnitTest]
+    public async Task EnsureAsync_Lz4RawDeltaTextOverMemoryLimit_IsRefused()
+    {
+        await using var stream = Lz4RawPage(textLength: 28_000);
+
+        var ensure = () => ParquetDeltaPageBudget.EnsureAsync(DeltaTextPages.RowGroup(stream, CompressionCodec.LZ4_RAW), CancellationToken.None);
+
+        await ensure.Should().ThrowAsync<InvalidDataException>().WithMessage("*delta-encoded*MaxMemoryBytes (10,000,000)*");
+    }
+
+    [UnitTest]
+    public async Task EnsureAsync_Lz4RawDeltaTextWithinMemoryLimit_IsAccepted()
+    {
+        await using var stream = Lz4RawPage(textLength: 500);
+
+        var ensure = () => ParquetDeltaPageBudget.EnsureAsync(DeltaTextPages.RowGroup(stream, CompressionCodec.LZ4_RAW), CancellationToken.None);
+
+        await ensure.Should().NotThrowAsync();
+    }
+
+    [UnitTheory]
+    [InlineData(CompressionCodec.LZ4)]
+    [InlineData(CompressionCodec.LZO)]
+    public async Task EnsureAsync_DeltaTextWithUnreadCompression_NamesTheCompression(CompressionCodec codec)
+    {
+        var values = DeltaTextPages.Values(textLength: 20);
+        var page = DeltaTextPages.Header(new(values.Length, values.Length) { Version1Encoding = DeltaByteArray });
+        await using var stream = new MemoryStream([.. page, .. values]);
+
+        var ensure = () => ParquetDeltaPageBudget.EnsureAsync(DeltaTextPages.RowGroup(stream, codec), CancellationToken.None);
+
+        await ensure.Should().ThrowAsync<InvalidDataException>().WithMessage($"*{codec} compression*LZ4_RAW*");
+    }
+
+    [UnitTest]
+    public async Task EnsureAsync_CompressedPageVersion2WithoutValues_CountsNothing()
+    {
+        var page = DeltaTextPages.Header(new(0, 0) { PageType = PageVersion2, Version2Encoding = DeltaByteArray, HasCompressedValues = true });
+        await using var stream = new MemoryStream(page);
+
+        var ensure = () => ParquetDeltaPageBudget.EnsureAsync(DeltaTextPages.RowGroup(stream, CompressionCodec.SNAPPY), CancellationToken.None);
+
+        await ensure.Should().NotThrowAsync();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_UncompressedPageVersion2WithLevelsLongerThanThePage_IsRefused()
+    {
+        await using var stream = await DeltaEncodedFileAsync(textLength: 20);
+        ReplaceFirstPageHeader(stream, page => page with { PageType = PageVersion2, Version2Encoding = DeltaByteArray, DefinitionLevelsLength = page.StoredLength + 1 });
+
+        var read = () => ReadNotesAsync(stream, ImportLimits.Default);
+
+        await read.Should().ThrowAsync<InvalidDataException>().WithMessage("*level lengths exceed page payload*");
+    }
+
+    private static MemoryStream Lz4RawPage(int textLength)
+    {
+        var values = DeltaTextPages.Values(textLength);
+        var compressed = new byte[LZ4Codec.MaximumOutputSize(values.Length)];
+        var length = LZ4Codec.Encode(values, compressed);
+        var page = DeltaTextPages.Header(new(values.Length, length) { Version1Encoding = DeltaByteArray });
+        return new MemoryStream([.. page, .. compressed.AsSpan(0, length)]);
     }
 
     private static async Task<List<string?>> ReadNotesAsync(Stream stream, ImportLimits limits)
@@ -70,9 +195,27 @@ public sealed class GeoParquetDeltaPageTests
             await group.WriteColumnAsync(new DataColumn(geometry, Enumerable.Repeat(new Point(1, 2).AsBinary(), Rows).ToArray()));
         }
 
-        RewriteFirstPage(stream.GetBuffer().AsSpan(0, (int)stream.Length), DeltaValues(textLength));
+        RewriteFirstPage(stream.GetBuffer().AsSpan(0, (int)stream.Length), DeltaTextPages.Values(textLength));
         stream.Position = 0;
         return stream;
+    }
+
+    // The new header may be longer or shorter than the written one, so the page after it gives up or gains the difference.
+    private static void ReplaceFirstPageHeader(MemoryStream stream, Func<DeltaTextPages.StoredPage, DeltaTextPages.StoredPage> change)
+    {
+        const int magicLength = 4;
+        var file = stream.GetBuffer().AsSpan(magicLength);
+        GeoParquetReader.TryParsePageHeader(file, out var written).Should().BeTrue();
+        var end = written.HeaderByteLength + written.CompressedPageSize;
+        var storedLength = written.CompressedPageSize;
+        byte[] header;
+        do
+        {
+            header = DeltaTextPages.Header(change(new(storedLength, storedLength)));
+            storedLength = end - header.Length;
+        }
+        while (DeltaTextPages.Header(change(new(storedLength, storedLength))).Length != header.Length);
+        DeltaTextPages.Header(change(new(storedLength, storedLength))).CopyTo(file);
     }
 
     private static void RewriteFirstPage(Span<byte> file, byte[] values)
@@ -87,43 +230,19 @@ public sealed class GeoParquetDeltaPageTests
         values.CopyTo(page[levelBytes..]);
     }
 
-    // Every value equals the first one: it repeats all of it and adds nothing.
-    private static byte[] DeltaValues(int textLength)
+    private sealed class CancelOnSecondReadStream(byte[] content, CancellationTokenSource cancellation) : MemoryStream(content)
     {
-        using var values = new MemoryStream();
-        using var writer = new BinaryWriter(values);
-        WriteLengths(writer, new Lengths(First: 0, Rest: textLength));
-        WriteLengths(writer, new Lengths(First: textLength, Rest: 0));
-        writer.Write(Enumerable.Repeat((byte)'d', textLength).ToArray());
-        writer.Flush();
-        return values.ToArray();
-    }
+        private int _reads;
 
-    private static void WriteLengths(BinaryWriter writer, Lengths lengths)
-    {
-        writer.Write7BitEncodedInt(ValuesPerBlock);
-        writer.Write7BitEncodedInt(MiniblocksPerBlock);
-        writer.Write7BitEncodedInt(Rows);
-        WriteSigned(writer, lengths.First);
-        var change = lengths.Rest - lengths.First;
-        var smallestChange = Math.Min(change, 0);
-        WriteSigned(writer, smallestChange);
-        writer.Write(Enumerable.Repeat(FullWidth, MiniblocksPerBlock).ToArray());
-        writer.Write(change - smallestChange);
-        for (var value = 1; value < ValuesPerBlock; value++)
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            writer.Write(-smallestChange);
-        }
+            var read = await base.ReadAsync(buffer, cancellationToken);
+            if (++_reads == 2)
+            {
+                await cancellation.CancelAsync();
+            }
 
-        for (var written = 1 + ValuesPerBlock; written < Rows; written += ValuesPerBlock)
-        {
-            WriteSigned(writer, 0);
-            writer.Write(new byte[MiniblocksPerBlock]);
+            return read;
         }
     }
-
-    private static void WriteSigned(BinaryWriter writer, int value)
-        => writer.Write7BitEncodedInt((value << 1) ^ (value >> 31));
-
-    private sealed record Lengths(int First, int Rest);
 }

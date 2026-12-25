@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Globalization;
+using K4os.Compression.LZ4;
 using Parquet.Meta;
 using Parquet.Schema;
 using Snappier;
@@ -23,6 +24,7 @@ internal static class ParquetDeltaPageBudget
     private const int DataPageV2 = 3;
     private const int Uncompressed = 0;
     private const int SnappyCodec = 1;
+    private const int Lz4RawCodec = 7;
 
     public static async Task EnsureAsync(ParquetRowGroupSource source, CancellationToken cancellationToken)
     {
@@ -64,7 +66,7 @@ internal static class ParquetDeltaPageBudget
                 source.Stream.Position = start;
                 var stored = new byte[page.CompressedPageSize];
                 await source.Stream.ReadExactlyAsync(stored, cancellationToken).ConfigureAwait(false);
-                decodedBytes += SumPrefixLengths(new DeltaPage(page, LeafOf(source.Schema, column), (int)column.Codec), stored);
+                decodedBytes += SumPrefixLengths(new DeltaPage(page, LeafOf(source.Schema, column), (int)column.Codec), stored, cancellationToken);
             }
 
             start += page.CompressedPageSize;
@@ -85,10 +87,12 @@ internal static class ParquetDeltaPageBudget
         {
             var levelBytes = page.RepetitionLevelsByteLength + page.DefinitionLevelsByteLength;
             var values = stored.AsMemory(levelBytes);
-            return page.IsCompressed ? Decompress(values, codec) : values.Span;
+            return page.IsCompressed && !values.IsEmpty
+                ? Decompress(new(values, page.UncompressedPageSize - levelBytes), codec)
+                : values.Span;
         }
 
-        ReadOnlySpan<byte> content = Decompress(stored, codec);
+        var content = Decompress(new(stored, page.UncompressedPageSize), codec);
         content = leaf.MaxRepetitionLevel > 0 ? SkipLevels(content) : content;
         return leaf.MaxDefinitionLevel > 0 ? SkipLevels(content) : content;
     }
@@ -104,16 +108,18 @@ internal static class ParquetDeltaPageBudget
         return content[(sizeof(int) + length)..];
     }
 
-    private static ReadOnlySpan<byte> Decompress(ReadOnlyMemory<byte> stored, int codec)
+    private static ReadOnlySpan<byte> Decompress(StoredValues stored, int codec)
     {
         switch (codec)
         {
             case Uncompressed:
-                return stored.Span;
+                return stored.Content.Span;
             case SnappyCodec:
-                return Snappy.DecompressToArray(stored.Span);
+                return Snappy.DecompressToArray(stored.Content.Span);
+            case Lz4RawCodec:
+                return DecompressLz4(stored);
             default:
-                using (var compressed = new MemoryStream(stored.ToArray()))
+                using (var compressed = new MemoryStream(stored.Content.ToArray()))
                 using (var decompressor = GeoParquetReader.CreateDecompressor(codec, compressed))
                 using (var content = new MemoryStream())
                 {
@@ -123,18 +129,26 @@ internal static class ParquetDeltaPageBudget
         }
     }
 
-    private static long SumPrefixLengths(DeltaPage page, byte[] stored)
+    private static byte[] DecompressLz4(StoredValues stored)
+    {
+        var content = new byte[Math.Max(stored.UncompressedLength, 0)];
+        return LZ4Codec.Decode(stored.Content.Span, content) == content.Length ? content : throw Malformed();
+    }
+
+    private static long SumPrefixLengths(DeltaPage page, byte[] stored, CancellationToken cancellationToken)
     {
         var values = ReadValues(page, stored);
-        return values.IsEmpty ? 0 : new DeltaLengths(values).Sum(page.Header.NumValues);
+        return values.IsEmpty ? 0 : new DeltaLengths(values, cancellationToken).Sum(page.Header.NumValues);
     }
 
     private static InvalidDataException Malformed() => new("A GeoParquet page holds malformed delta-encoded values.");
 
+    private readonly record struct StoredValues(ReadOnlyMemory<byte> Content, int UncompressedLength);
+
     private sealed record DeltaPage(GeoParquetReader.ParsedPageHeader Header, DataField Leaf, int Codec);
 
     // Lengths in delta binary packed form: blocks of miniblocks, each with its own bit width.
-    private ref struct DeltaLengths(ReadOnlySpan<byte> content)
+    private ref struct DeltaLengths(ReadOnlySpan<byte> content, CancellationToken cancellationToken)
     {
         private const int MaxBlockSize = 1 << 20;
         private const int MaxWidth = 64;
@@ -164,6 +178,7 @@ internal static class ParquetDeltaPageBudget
             _remaining = (long)count - 1;
             while (_remaining > 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 total += SumBlock((int)miniblocks, (int)(blockSize / miniblocks));
             }
 
