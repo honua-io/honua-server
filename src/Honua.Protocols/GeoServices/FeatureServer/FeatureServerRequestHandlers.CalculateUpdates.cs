@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -56,6 +57,11 @@ internal static partial class FeatureServerEndpoints
 
         public static CalculateOutcome Conflict(IResult result) => new() { Result = result, Conflicted = true };
     }
+
+    // The object id addresses the row to update, so a calculated one would send the other values to another row.
+    private static bool IsFeatureIdentifier(MetadataV2Object resource, string field)
+        => field.Equals(GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource), StringComparison.OrdinalIgnoreCase) ||
+           field.Equals(resource.Editing?.GlobalIdField, StringComparison.OrdinalIgnoreCase);
 
     private static (CalculateUpdates? Updates, CalculateExpressionError? Error) BuildCalculateUpdates(
         ImmutableArray<Feature> candidates,
