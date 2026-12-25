@@ -336,13 +336,15 @@ class PrePrRun:
         groups = {key: test_groups(self.runner.definition.steps[key]) for key in keys}
         return [key for key in keys if groups[key] is None or groups[key].intersection(self.groups)]
 
+    def test_roots(self, group):
+        return subprocess.check_output(
+            ['bash', 'scripts/ci/compute-lean-gate-build-scope.sh', '--test-roots'], cwd=self.root,
+            env=os.environ | {'GATE_TEST_GROUP': group}, text=True).splitlines()
+
     def projects(self):
-        projects = set(self.feedback_plan['projects'])
-        for group in self.groups:
-            projects.update(subprocess.check_output(
-                ['bash', 'scripts/ci/compute-lean-gate-build-scope.sh', '--test-roots'], cwd=self.root,
-                env=os.environ | {'GATE_TEST_GROUP': group}, text=True).splitlines())
-        return sorted(projects)
+        with ThreadPoolExecutor() as pool:
+            roots = list(pool.map(self.test_roots, self.groups))
+        return sorted({*self.feedback_plan['projects'], *(project for group in roots for project in group)})
 
     def configure_build(self, projects):
         selection = self.runner.workspace / 'pre-pr.slnf'

@@ -106,7 +106,8 @@ class ExecutionTests(unittest.TestCase):
     def execute(self, **options):
         with tempfile.TemporaryDirectory() as directory:
             runner = RecordingRunner(Path(directory), **options)
-            with patch.object(gate.PrePrRun, 'plan_affected_tests', return_value={'projects': []}):
+            with patch.object(gate.PrePrRun, 'plan_affected_tests', return_value={'projects': []}), \
+                    patch.object(gate.PrePrRun, 'test_roots', return_value=['Tests.csproj']):
                 gate.PrePrRun(runner, []).run()
             return runner
 
