@@ -52,7 +52,7 @@ internal sealed partial class StreamingGeoJsonReader
         }
 
         stream.Position = root.Start;
-        using var document = await ParseSingleObjectAsync(stream, cancellationToken);
+        using var document = await ParseSingleObjectAsync(stream, root.Shape, cancellationToken);
         if (document is null)
         {
             return UnreadableSourceFeature.Unplaced("the feature is not valid JSON");
@@ -93,7 +93,7 @@ internal sealed partial class StreamingGeoJsonReader
     }
 
     // A single-object file is one feature, so it is held to the per-feature memory budget.
-    private async Task<JsonDocument?> ParseSingleObjectAsync(Stream stream, CancellationToken cancellationToken)
+    private async Task<JsonDocument?> ParseSingleObjectAsync(Stream stream, GeoJsonRootShape shape, CancellationToken cancellationToken)
     {
         var length = stream.Length - stream.Position;
         if (_limits.MaxSingleFeatureBytes > 0 && length > _limits.MaxSingleFeatureBytes)
@@ -113,6 +113,11 @@ internal sealed partial class StreamingGeoJsonReader
 
         try
         {
+            if (VertexLimitReason(CountPositions(json.Span, shape)) is { } reason)
+            {
+                throw new InvalidDataException(reason);
+            }
+
             return JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
         }
         catch (JsonException)

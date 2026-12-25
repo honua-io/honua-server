@@ -49,6 +49,8 @@
     <InternalsVisibleTo Include="Honua.Postgres.UnitTests" />
     <InternalsVisibleTo Include="Honua.Protocols.OgcApi.UnitTests" />
     <InternalsVisibleTo Include="Honua.Architecture.Tests" />
+    <InternalsVisibleTo Include="Honua.Protocols.GeoServices" />
+    <InternalsVisibleTo Include="Honua.Protocols.GeoServices.UnitTests" />
   </ItemGroup>
 
   <ItemGroup>

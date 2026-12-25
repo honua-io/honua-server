@@ -33,13 +33,10 @@ internal sealed partial class StreamingFileImportService
             SupportedFileFormat.GeoJson => ReadGeoJsonFeatures(context.Source, context.LoadMode, cancellationToken),
             SupportedFileFormat.GeoServicesJson => GeoServicesJsonFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
             SupportedFileFormat.Wkb => WkbFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
-            SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(
-                context.Source,
-                new WktReadOptions { Diagnostics = context.WktDiagnostics, MaxRecordBytes = _limits.MaxSingleFeatureBytes },
-                cancellationToken),
-            SupportedFileFormat.Kml => KmlFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
-            SupportedFileFormat.Gpx => GpxFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
-            SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
+            SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(context.Source, WktOptionsFor(context.WktDiagnostics), cancellationToken),
+            SupportedFileFormat.Kml => KmlFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
+            SupportedFileFormat.Gpx => GpxFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
+            SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
             SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(context.Source, delimiterOverride: null, context.CsvDiagnostics, CsvOptionsFor(context.Request), cancellationToken),
             SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
             SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(context.Shapefile!, cancellationToken),
@@ -79,9 +76,20 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
+    private CsvImportOptions LimitedCsvOptions(CsvImportOptions? options)
+        => (options ?? new CsvImportOptions()) with { MaxGeometryVertices = _limits.MaxVertices };
+
     // Coordinate columns are longitude/latitude unless the caller names the source CRS; then they are in that CRS.
-    private static CsvImportOptions? CsvOptionsFor(ImportRequest request)
-        => request.SourceSrid is { } sourceSrid
-            ? (request.CsvOptions ?? new CsvImportOptions()) with { CoordinateColumnSrid = sourceSrid }
-            : request.CsvOptions;
+    private CsvImportOptions CsvOptionsFor(ImportRequest request)
+    {
+        var options = LimitedCsvOptions(request.CsvOptions);
+        return request.SourceSrid is { } sourceSrid ? options with { CoordinateColumnSrid = sourceSrid } : options;
+    }
+
+    private WktReadOptions WktOptionsFor(WktGeometryDiagnostics? diagnostics) => new()
+    {
+        Diagnostics = diagnostics,
+        MaxRecordBytes = _limits.MaxSingleFeatureBytes,
+        MaxVertices = _limits.MaxVertices
+    };
 }
