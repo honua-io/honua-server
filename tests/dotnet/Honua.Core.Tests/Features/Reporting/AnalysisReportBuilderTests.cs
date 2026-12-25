@@ -85,6 +85,76 @@ public sealed class AnalysisReportBuilderTests
         metric.Value.Should().Be("Not recorded");
     }
 
+    [UnitTheory]
+    [InlineData("generalization.dissolve", GeoprocessingWorkflowStatus.Failed)]
+    [InlineData("generalization.dissolve", GeoprocessingWorkflowStatus.Cancelled)]
+    [InlineData("surface.slope", GeoprocessingWorkflowStatus.Failed)]
+    [InlineData("surface.slope", GeoprocessingWorkflowStatus.Cancelled)]
+    [Operation(Operations.Metadata)]
+    public void Build_IncompleteSlopeOrDissolve_DoesNotClaimCompletion(
+        string processId,
+        GeoprocessingWorkflowStatus status)
+    {
+        var builder = CreateBuilder(out _);
+        var provenance = new ProvenanceRecord { Sources = [], ProcessDefinitions = [processId] };
+        var package = status == GeoprocessingWorkflowStatus.Failed
+            ? AnalysisResultPackage.CreateFailed(
+                resultPackageId: $"pkg-{processId}-{status}",
+                summary: new ResultSummary { Title = "Incomplete analysis" },
+                errors: [new GeoprocessingError { Kind = GeoprocessingErrorKind.ExecutionFailed, Message = "worker crashed" }],
+                provenance: provenance)
+            : AnalysisResultPackage.CreateCancelled(
+                resultPackageId: $"pkg-{processId}-{status}",
+                summary: new ResultSummary { Title = "Cancelled analysis" },
+                provenance: provenance);
+
+        var report = builder.Build($"job-{processId}-{status}", package);
+
+        var summary = report.Sections.OfType<NarrativeSection>().Single().DeterministicText;
+        summary.Should().Contain("did not complete");
+        summary.Should().Contain(status.ToString());
+        summary.Should().NotContain("completed", "incomplete runs must not claim completion");
+        summary.Should().NotContain("was computed", "incomplete slope runs must not claim slope was computed");
+        if (status == GeoprocessingWorkflowStatus.Failed)
+        {
+            report.Sections.OfType<TableSection>()
+                .Should().Contain(table => table.Columns.SequenceEqual(new[] { "Kind", "Message" }));
+            summary.Should().Contain("worker crashed");
+        }
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void Build_InlineDataUriArtifact_RendersShortDescriptionInsteadOfEncodedData()
+    {
+        var builder = CreateBuilder(out _);
+        const string encodedPayload = "eyJ0eXBlIjoiRmVhdHVyZUNvbGxlY3Rpb24iLCJmZWF0dXJlcyI6W119";
+        var package = AnalysisResultPackage.CreateCompleted(
+            resultPackageId: "pkg-inline",
+            summary: new ResultSummary { Title = "Inline result" },
+            artifacts:
+            [
+                new ArtifactRef
+                {
+                    ArtifactId = "a-inline",
+                    Kind = ArtifactKind.File,
+                    Label = "geojson output",
+                    Uri = $"data:application/geo+json;base64,{encodedPayload}",
+                    ContentType = "application/geo+json"
+                }
+            ],
+            workspaceRefs: [],
+            provenance: new ProvenanceRecord { Sources = [], ProcessDefinitions = ["tooling.inline"] });
+
+        var report = builder.Build("job-inline", package);
+
+        var artifactsTable = report.Sections.OfType<TableSection>().Single();
+        var uriCell = artifactsTable.Rows.Single()[3];
+        uriCell.Should().Be("Inline application/geo+json (39 B)");
+        uriCell.Should().NotContain(encodedPayload);
+        uriCell.Should().NotStartWith("data:");
+    }
+
     [UnitTest]
     [Operation(Operations.Metadata)]
     public void Build_UnknownProcess_UsesGenericTemplate()

@@ -9,8 +9,6 @@ namespace Honua.Core.Features.Reporting.Templates;
 
 internal sealed class GenericAnalysisReportTemplate : IAnalysisReportTemplate
 {
-    private static readonly string[] _errorTableColumns = ["Kind", "Message"];
-
     public string ProcessId => "*";
 
     public string TemplateId => ReportingConstants.GenericTemplateId;
@@ -28,19 +26,7 @@ internal sealed class GenericAnalysisReportTemplate : IAnalysisReportTemplate
 
         var sections = new List<AnalysisReportSection>();
         sections.AddRange(TemplateBuildHelpers.BuildHeader(package));
-
-        if (package.Status == GeoprocessingWorkflowStatus.Failed && package.Errors.Count > 0)
-        {
-            sections.Add(new HeadingSection { Text = "Errors", Level = 2 });
-            var rows = package.Errors
-                .Select(e => (IReadOnlyList<string>)new[] { e.Kind.ToString(), e.Message })
-                .ToList();
-            sections.Add(new TableSection
-            {
-                Columns = _errorTableColumns,
-                Rows = rows
-            });
-        }
+        sections.AddRange(TemplateBuildHelpers.BuildErrorsSection(package));
 
         sections.AddRange(TemplateBuildHelpers.BuildArtifactsSection(package, int.MaxValue));
         sections.AddRange(TemplateBuildHelpers.BuildAssumptionsSection(package, int.MaxValue));

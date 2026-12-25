@@ -930,37 +930,31 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
                 run.Audit.SubmitterSecurityContext,
                 cancellationToken).ConfigureAwait(false);
         }
+        catch (GeoprocessingAdmissionException admission) when (admission.Outcome == ExecutionAdmissionOutcome.Throttled)
+        {
+            OrchestrationTelemetry.StepsRetried.Add(1);
+            var deferred = DeferThrottledStep(state, admission, now) with
+            {
+                ResolvedInputs = bindingResolution.ResolvedValues
+            };
+            OrchestrationLog.WorkflowStepRetrying(_logger, run.RunId, state.StepId, attemptNumber, deferred.NextAttemptAt ?? now);
+            return (deferred, true);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            OrchestrationLog.WorkflowStepFailed(_logger, run.RunId, state.StepId, ex.Message);
-            var (newStatus, scheduledAt) = ComputeFailureDisposition(stepDefinition, state, attemptNumber, now);
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-
-            if (newStatus == WorkflowStepStatus.Pending)
-            {
-                OrchestrationTelemetry.StepsRetried.Add(1);
-                OrchestrationLog.WorkflowStepRetrying(_logger, run.RunId, state.StepId, attemptNumber + 1, scheduledAt ?? now);
-            }
-            else
-            {
-                OrchestrationTelemetry.StepsCompleted.Add(
-                    1,
-                    new KeyValuePair<string, object?>(OrchestrationTelemetry.Tags.StepStatus, newStatus.ToString()));
-            }
-
-            var (errorCode, errorMessage) = DescribeSubmissionFailure(ex);
-            return (state with
-            {
-                Status = newStatus,
-                AttemptCount = attemptNumber,
-                NextAttemptAt = scheduledAt,
-                CompletedAt = IsStepTerminal(newStatus) ? now : null,
-                ErrorCode = errorCode,
-                ErrorMessage = errorMessage,
-                ResolvedInputs = bindingResolution.ResolvedValues,
-                StartedAt = newStatus == WorkflowStepStatus.Pending ? null : state.StartedAt,
-                JobId = newStatus == WorkflowStepStatus.Pending ? null : state.JobId
-            }, true);
+            var failed = HandleSubmissionFailure(
+                new StepSubmissionFailureContext
+                {
+                    RunId = run.RunId,
+                    StepDefinition = stepDefinition,
+                    State = state,
+                    AttemptNumber = attemptNumber,
+                    Now = now,
+                    Exception = ex,
+                    ResolvedInputs = bindingResolution.ResolvedValues
+                });
+            return (failed, true);
         }
 
         OrchestrationLog.WorkflowStepSubmitted(_logger, run.RunId, state.StepId, jobRecord.OperationId, attemptNumber);

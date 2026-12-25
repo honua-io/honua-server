@@ -59,4 +59,77 @@ public sealed partial class WorkflowOrchestrationEngineTests
         Assert.Equal("Workflow step submission failed.", step.ErrorMessage);
         Assert.DoesNotContain("password", failed.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
+
+    [UnitTest]
+    public async Task ReconcileWorkflowRun_StepSubmissionThrottled_WaitsAndStartsLaterWithoutConsumingAttempt()
+    {
+        var harness = new OrchestrationTestHarness();
+        var definition = BuildSingleStepDefinition(harness.Clock.GetUtcNow(), retryPolicy: null, WorkflowStepFailurePolicy.Fail);
+        await harness.Definitions.TryCreateAsync(definition);
+        var run = await harness.Engine.CreateRunAsync(definition, WorkflowTriggerKind.Manual, Operator);
+
+        var attempts = 0;
+        harness.JobService.OnSubmit = (_, _) => ++attempts == 1
+            ? throw CreateThrottledException()
+            : CreateQueuedJob(harness.Clock.GetUtcNow(), "job-after-wait");
+
+        await harness.Engine.ReconcileWorkflowRunAsync(run.RunId);
+        var waiting = await harness.RunStore.GetAsync(run.RunId);
+        var waitingStep = Assert.Single(waiting!.StepStates);
+        Assert.NotEqual(WorkflowRunStatus.Failed, waiting.Status);
+        Assert.Equal(WorkflowStepStatus.Pending, waitingStep.Status);
+        Assert.Equal(0, waitingStep.AttemptCount);
+        Assert.Equal(harness.Clock.GetUtcNow().AddSeconds(15), waitingStep.NextAttemptAt);
+        Assert.Equal("queue_full", waitingStep.ErrorCode);
+
+        harness.Clock.Advance(TimeSpan.FromSeconds(16));
+        await harness.Engine.ReconcileWorkflowRunAsync(run.RunId);
+        var submitted = await harness.RunStore.GetAsync(run.RunId);
+        var submittedStep = Assert.Single(submitted!.StepStates);
+        Assert.Equal(WorkflowStepStatus.Queued, submittedStep.Status);
+        Assert.Equal("job-after-wait", submittedStep.JobId);
+        Assert.Equal(1, submittedStep.AttemptCount);
+    }
+
+    private static GeoprocessingAdmissionException CreateThrottledException() => new(
+        Honua.Core.Features.Geoprocessing.Domain.ExecutionAdmissionOutcome.Throttled,
+        Honua.Core.Features.Geoprocessing.Domain.ExecutionAdmissionDimension.Backpressure,
+        "queue_full",
+        "Job queue is busy.",
+        retryAfterSeconds: 15);
+
+    private static Honua.Core.Features.ControlPlane.Domain.ExecutionJobRecord CreateQueuedJob(
+        DateTimeOffset now, string jobId) => new()
+    {
+        OperationId = jobId,
+        Kind = "geoprocessing",
+        Status = Honua.Core.Features.ControlPlane.Domain.ExecutionJobStatus.Queued,
+        CreatedAt = now,
+        UpdatedAt = now
+    };
+
+    [UnitTest]
+    public async Task ReconcileWorkflowRun_StepSubmissionDenied_FailsImmediately()
+    {
+        var harness = new OrchestrationTestHarness();
+        var definition = BuildSingleStepDefinition(harness.Clock.GetUtcNow(), retryPolicy: null, WorkflowStepFailurePolicy.Fail);
+        await harness.Definitions.TryCreateAsync(definition);
+        var run = await harness.Engine.CreateRunAsync(definition, WorkflowTriggerKind.Manual, Operator);
+
+        harness.JobService.OnSubmit = (_, _) => throw new GeoprocessingAdmissionException(
+            Honua.Core.Features.Geoprocessing.Domain.ExecutionAdmissionOutcome.Denied,
+            Honua.Core.Features.Geoprocessing.Domain.ExecutionAdmissionDimension.Cost,
+            "cost_limit",
+            "Estimated cost exceeds limit.",
+            retryAfterSeconds: 60);
+
+        await harness.Engine.ReconcileWorkflowRunAsync(run.RunId);
+
+        var failed = await harness.RunStore.GetAsync(run.RunId);
+        Assert.NotNull(failed);
+        Assert.Equal(WorkflowRunStatus.Failed, failed.Status);
+        var step = Assert.Single(failed.StepStates);
+        Assert.Equal(WorkflowStepStatus.Failed, step.Status);
+        Assert.Equal("cost_limit", step.ErrorCode);
+    }
 }
