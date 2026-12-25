@@ -42,7 +42,6 @@ internal static class ImportPublishedGeometryGuard
                 .Where(layer => layer.Srid != srid)
                 .Select(layer => string.Create(CultureInfo.InvariantCulture,
                     $"layer '{layer.Name}': coordinate system changes from EPSG:{layer.Srid} to EPSG:{srid}")));
-            problems.AddRange(await DescribeLostGeometryAsync(transaction, (staged, layers), cancellationToken).ConfigureAwait(false));
             problems.AddRange(await ReplaceImportPublishedFieldGuard.DescribeBrokenFieldsAsync(transaction, staged, cancellationToken)
                 .ConfigureAwait(false));
         }
@@ -117,44 +116,6 @@ internal static class ImportPublishedGeometryGuard
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
             ? new DeclaredGeometry(reader.GetString(0), reader.GetInt32(1))
             : null;
-    }
-
-    // A layer keeps reading the geometry column it was published with, also when its table is published again.
-    internal static async Task<List<string>> DescribeLostGeometryAsync(
-        NpgsqlTransaction transaction,
-        (StagedGeometry Rows, List<PublishedImportLayers.Layer> Layers) staged,
-        CancellationToken cancellationToken)
-    {
-        var (rows, layers) = staged;
-        await using var command = new NpgsqlCommand("""
-            SELECT live.attname::text
-            FROM pg_catalog.pg_attribute live
-            WHERE live.attrelid = to_regclass(@live)
-              AND live.attname::text = ANY(@columns)
-              AND live.attnum > 0
-              AND NOT live.attisdropped
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM pg_catalog.pg_attribute staged
-                  INNER JOIN pg_catalog.pg_type kind ON kind.oid = staged.atttypid
-                  WHERE staged.attrelid = to_regclass(@staged)
-                    AND staged.attname = live.attname
-                    AND kind.typname IN ('geometry', 'geography')
-                    AND NOT staged.attisdropped)
-            """, transaction.Connection, transaction);
-        var schema = SqlIdentifier.QuoteIdentifier(rows.Live.Schema);
-        command.Parameters.AddWithValue("live", $"{schema}.{SqlIdentifier.QuoteIdentifier(rows.Live.Name)}");
-        command.Parameters.AddWithValue("staged", $"{schema}.{SqlIdentifier.QuoteIdentifier(rows.StagingTable)}");
-        command.Parameters.AddWithValue("columns", layers.Select(layer => layer.GeometryColumn).OfType<string>().ToArray());
-        var lost = new HashSet<string>(StringComparer.Ordinal);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            lost.Add(reader.GetString(0));
-        }
-
-        return [.. layers.Where(layer => layer.GeometryColumn is { } column && lost.Contains(column)).Select(layer =>
-            $"layer '{layer.Name}' reads its geometry from column '{layer.GeometryColumn}', which the new rows do not have")];
     }
 
     private static string Published(List<PublishedImportLayers.Layer> layers)

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Admin;
 using Npgsql;
 
@@ -29,7 +30,7 @@ internal static class ImportReplacementContract
         List<string> problems =
         [
             .. await DescribeGeometryChangesAsync(transaction, (staged, stagedType, layers), cancellationToken).ConfigureAwait(false),
-            .. await ImportPublishedGeometryGuard.DescribeLostGeometryAsync(transaction, (staged, layers), cancellationToken).ConfigureAwait(false),
+            .. await DescribeLostGeometryAsync(transaction, (replacement, layers), cancellationToken).ConfigureAwait(false),
             .. stagedType is null ? [] : DescribeOtherSrids(layers, replacement.Srid),
             .. await ReplaceImportPublishedFieldGuard.DescribeBrokenFieldsAsync(transaction, staged, cancellationToken).ConfigureAwait(false)
         ];
@@ -62,9 +63,46 @@ internal static class ImportReplacementContract
     {
         var layers = await PublishedImportLayers.ReadAsync(transaction, replacement.Live, cancellationToken).ConfigureAwait(false);
         var stagedType = await ReadGeometryTypeAsync(transaction, replacement.Live.Schema, replacement.StagingTable).ConfigureAwait(false);
-        var staged = new ImportPublishedGeometryGuard.StagedGeometry(replacement.Live, replacement.StagingTable);
-        var lostGeometry = await ImportPublishedGeometryGuard.DescribeLostGeometryAsync(transaction, (staged, layers), cancellationToken).ConfigureAwait(false);
+        var lostGeometry = await DescribeLostGeometryAsync(transaction, (replacement, layers), cancellationToken).ConfigureAwait(false);
         return stagedType is null ? lostGeometry : [.. lostGeometry, .. DescribeOtherSrids(layers, replacement.Srid)];
+    }
+
+    // A layer keeps reading the geometry column it was published with, also when its table is published again.
+    private static async Task<List<string>> DescribeLostGeometryAsync(
+        NpgsqlTransaction transaction,
+        (Replacement Rows, List<PublishedImportLayers.Layer> Layers) replacement,
+        CancellationToken cancellationToken)
+    {
+        var (rows, layers) = replacement;
+        await using var command = new NpgsqlCommand("""
+            SELECT live.attname::text
+            FROM pg_catalog.pg_attribute live
+            WHERE live.attrelid = to_regclass(@live)
+              AND live.attname::text = ANY(@columns)
+              AND live.attnum > 0
+              AND NOT live.attisdropped
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_attribute staged
+                  INNER JOIN pg_catalog.pg_type kind ON kind.oid = staged.atttypid
+                  WHERE staged.attrelid = to_regclass(@staged)
+                    AND staged.attname = live.attname
+                    AND kind.typname IN ('geometry', 'geography')
+                    AND NOT staged.attisdropped)
+            """, transaction.Connection, transaction);
+        var schema = SqlIdentifier.QuoteIdentifier(rows.Live.Schema);
+        command.Parameters.AddWithValue("live", $"{schema}.{SqlIdentifier.QuoteIdentifier(rows.Live.Name)}");
+        command.Parameters.AddWithValue("staged", $"{schema}.{SqlIdentifier.QuoteIdentifier(rows.StagingTable)}");
+        command.Parameters.AddWithValue("columns", layers.Select(layer => layer.GeometryColumn).OfType<string>().ToArray());
+        var lost = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            lost.Add(reader.GetString(0));
+        }
+
+        return [.. layers.Where(layer => layer.GeometryColumn is { } column && lost.Contains(column)).Select(layer =>
+            $"layer '{layer.Name}' reads its geometry from column '{layer.GeometryColumn}', which the new rows do not have")];
     }
 
     private static IEnumerable<string> DescribeOtherSrids(List<PublishedImportLayers.Layer> layers, int srid)

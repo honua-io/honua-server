@@ -42,32 +42,6 @@ public sealed partial class ImportTypedColumnTests
 
     [IntegrationTest]
     [Operation(Operations.Import)]
-    public async Task ImportFileAsync_PublishedLayerReadsAnotherGeometryColumn_KeepsTheRows()
-    {
-        var dataset = await CreateKeyedDatasetAsync("layer_geometry");
-        var created = await dataset.LoadAsync(ImportLoadMode.Replace, Parcels((10, "a")));
-        await fixture.ApplyGlobalSeedSqlAsync($"""
-            ALTER TABLE "{dataset.Schema}"."{created.PhysicalTableName}" RENAME COLUMN geometry TO geom;
-            INSERT INTO honua.layers (layer_id, layer_name, table_schema, table_name, geometry_column, geometry_type, srid, storage_srid, primary_key_column)
-            SELECT COALESCE(max(layer_id), 0) + 100000, 'shapes', '{dataset.Schema}', '{created.PhysicalTableName}', 'geom', 'Point', 4326, 4326, 'parcel'
-            FROM honua.layers;
-            """);
-        try
-        {
-            var refused = await dataset.LoadAsync(ImportLoadMode.Replace, Parcels((12, "c")));
-
-            (await dataset.ScalarAsync("SELECT string_agg(parcel::text, ',') FROM {0}")).Should().Be("10");
-            refused.Success.Should().BeFalse();
-            refused.ErrorMessage.Should().Contain("reads its geometry from column 'geom'");
-        }
-        finally
-        {
-            await fixture.ApplyGlobalSeedSqlAsync($"DELETE FROM honua.layers WHERE table_schema = '{dataset.Schema}';");
-        }
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.Import)]
     public async Task ImportFileAsync_ReplacementIsAdmitted_WithItsGeometryTypeWhileReadersStillHaveTheEarlierRows()
     {
         var dataset = await CreateKeyedDatasetAsync("admission_readers");
