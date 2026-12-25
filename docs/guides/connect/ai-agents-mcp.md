@@ -467,7 +467,7 @@ Binary artifact reads are atomic: the response contains `blob`, not `text`, and 
 
 ## OAuth 2.1 bearer tokens and scope mapping
 
-`/mcp` is an OAuth 2.1 resource server: it accepts `Authorization: Bearer` tokens validated against your configured OIDC authorities (Entra, Keycloak, Okta, Auth0, Google, or a generic provider), and advertises how to discover the authorization server through RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/mcp`. Honua is never the authorization server — your IdP mints the tokens; Honua only validates and consumes them.
+`/mcp` is an OAuth 2.1 resource server: it accepts `Authorization: Bearer` tokens validated against your configured OIDC authorities (Entra, Keycloak, Okta, Auth0, Google, or a generic provider), and can advertise the authorization server through RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/mcp`. It does so only for the providers you list in `Oidc:McpAuthorizationProviders` (`azuread`, `google`, `okta`, `auth0`, or `oidc` for the generic provider; `/mcp` does not accept tokens of a provider added in Console), for example `Oidc__McpAuthorizationProviders__0=oidc`. List a provider once it issues `honua.mcp.*` scopes; with none listed, that address returns 404, `/mcp` sends no OAuth challenge, and agents connect with an API key. Honua is never the authorization server — your IdP mints the tokens; Honua only validates and consumes them.
 
 Authorization is a two-layer intersection. The per-tool **operator grant** model remains the authority for *what a principal may do*. A bearer token's **scopes** then narrow that: a scope can only ever restrict what the principal's grants already permit — it can never widen them. So the effective authority of a bearer caller is `grants ∩ scopes`.
 
@@ -512,7 +512,7 @@ So a non-agent automation key with `admin:write` can publish without any operato
 
 ## Harden the MCP endpoint (production)
 
-`Mcp:RequireAuthForDiscovery=true` (the production default) refuses anonymous `initialize`, `tools/list` and other discovery calls with `401`. When an OpenID Connect authorization server is configured, the protected-resource metadata at `/.well-known/oauth-protected-resource/mcp` still answers anonymously, because a client reads it to learn where to sign in. Without one the route is not served, and agents sign in with an API key.
+`Mcp:RequireAuthForDiscovery=true` (the production default) refuses anonymous `initialize`, `tools/list` and other discovery calls with `401`. When `Oidc:McpAuthorizationProviders` names a configured provider, the protected-resource metadata at `/.well-known/oauth-protected-resource/mcp` still answers anonymously, because a client reads it to learn where to sign in. Otherwise the route is not served, and agents sign in with an API key.
 
 `POST /mcp` issues a session id on `initialize` (returned on the `Mcp-Session-Id` header) and validates it on every later request. The defaults below bound host memory and bind each session to the caller so a public, anonymous-capable endpoint cannot be abused. Options live under the `Mcp` configuration section.
 
@@ -606,7 +606,7 @@ Layer discovery, layer descriptions, feature pages, and counts use the shared RE
 
 ## Troubleshoot
 
-- **Empty anonymous `tools/list`, or `unauthenticated` on `tools/call` or `resources/read`** — obtain a scoped API key from your Honua administrator (on the AWS Launch Stack, created in Console under **Settings** > **API keys**) and attach it in `X-API-Key`, or obtain an OAuth access token from your configured identity provider and attach it in `Authorization: Bearer`. When an identity provider is configured, discover it through `/.well-known/oauth-protected-resource/mcp`, which answers without signing in. See [troubleshooting](../deploy/troubleshooting.md).
+- **Empty anonymous `tools/list`, or `unauthenticated` on `tools/call` or `resources/read`** — obtain a scoped API key from your Honua administrator (on the AWS Launch Stack, created in Console under **Settings** > **API keys**) and attach it in `X-API-Key`, or obtain an OAuth access token from your configured identity provider and attach it in `Authorization: Bearer`. When `Oidc:McpAuthorizationProviders` names a configured provider, discover it through `/.well-known/oauth-protected-resource/mcp`, which answers without signing in. See [troubleshooting](../deploy/troubleshooting.md).
 - **`permission_denied`** — the identity authenticates but lacks the operator grant for that tool family; grant the relevant operator permission to the calling identity.
 - **`insufficient_scope`** — distinct from `permission_denied`: the identity *is* authorized by grant, but the OAuth bearer token's scopes do not cover the operation (or the token carries no recognized `honua.mcp.*` scope, which is fail-closed). Mint a token whose `scope` claim includes the scope for that operation — see [OAuth scopes](#oauth-21-bearer-tokens-and-scope-mapping). Does not apply to X-API-Key callers.
 - **HTTP 202 with an empty body** — not an error: MCP notifications (`notifications/*` without an `id`) are acknowledged with 202 by design.

@@ -119,6 +119,14 @@ discovery, JWKS, and token requests in Production to reach private-network addre
 only for configured authority origins; off-origin endpoints stay public-only and
 link-local metadata addresses remain blocked.
 
+`Oidc__McpAuthorizationProviders__0`, `__1` and so on (default empty) name the
+identity providers whose sign-in `/mcp` offers to agents: `azuread`, `google`, `okta`,
+`auth0`, or `oidc` for the generic provider. Name only a provider that is configured in
+these `Oidc__*` settings and issues `honua.mcp.*` scopes. A provider added in Console cannot
+be named: `/mcp` does not accept its tokens. While the list names no configured provider,
+`/mcp` offers no sign-in, agents connect with an API key, and the server logs one
+information message at startup. A change takes effect after a restart.
+
 OIDC provider configuration (`Oidc__*` — Azure AD, Google, Okta, Auth0, generic) and API-key management are covered in the [authentication guide](../../guides/secure/authentication.md).
 
 ### Operation policy

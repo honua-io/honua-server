@@ -20,7 +20,7 @@ internal static class McpErrorMapper
 {
     private const string AuthenticationGuidance = "Use a scoped API key in X-API-Key, obtained from your Honua administrator, "
         + "or an OAuth access token in Authorization: Bearer from your configured identity provider. "
-        + "Discover OAuth authorization servers at " + McpProtectedResourceMetadata.RoutePath + ".";
+        + "If this server offers OAuth sign-in, " + McpProtectedResourceMetadata.RoutePath + " lists its authorization servers.";
 
     public static class Codes
     {
@@ -404,6 +404,18 @@ internal static class McpErrorMapper
     {
         Code = JsonRpcServerError,
         Message = $"Authentication is required to use the MCP operator surface. {AuthenticationGuidance}",
+        Data = new McpErrorData
+        {
+            Code = Codes.Unauthenticated,
+            RequiresReauthentication = true
+        }
+    });
+
+    public static McpJsonRpcError InvalidApiKey() => McpRefusalNextAction.Apply(new McpJsonRpcError
+    {
+        Code = JsonRpcServerError,
+        Message = "The API key was refused: it is invalid, expired or revoked. "
+            + "Ask your Honua administrator for a new scoped API key and send it in X-API-Key.",
         Data = new McpErrorData
         {
             Code = Codes.Unauthenticated,
