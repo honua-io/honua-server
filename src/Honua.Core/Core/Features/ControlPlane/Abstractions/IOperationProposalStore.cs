@@ -25,4 +25,8 @@ public interface IOperationProposalStore : IOperationStore
     Task<IReadOnlyList<OperationProposal>> ListActiveAsync(
         OperationClass? kind = null,
         CancellationToken cancellationToken = default);
+
+    // Newest first. A store that cannot answer says so instead of returning an empty list.
+    Task<IReadOnlyList<OperationProposal>> ListEndedAsync(EndedProposalQuery query, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This proposal store does not list ended proposals.");
 }

@@ -115,33 +115,43 @@ internal sealed class McpOperatorReadService(
         ArgumentNullException.ThrowIfNull(argument);
         await EnsureAdminReadAsync(principal, cancellationToken).ConfigureAwait(false);
 
-        var proposalStore = services.GetService<IOperationProposalStore>();
-        if (!UnavailableOperationProposalStore.IsDurable(proposalStore))
-        {
-            throw new GeoprocessingStoreUnavailableException("Durable proposal store is not configured.");
-        }
-
+        var proposalStore = RequireProposalStore();
         var kindFilter = ParseOptionalKind(argument.Kind);
         var statusFilter = ParseOptionalStatus(argument.Status);
         var requestedBy = string.IsNullOrWhiteSpace(argument.RequestedBy) ? null : argument.RequestedBy.Trim();
         var tenantId = services.GetService<ITenantContext>()?.TenantId;
 
-        var proposals = await proposalStore.ListActiveAsync(kindFilter, cancellationToken).ConfigureAwait(false);
+        EndedProposalQuery? endedQuery = statusFilter is { } wanted && OperationProposalStatuses.HasEnded(wanted)
+            ? new(wanted, kindFilter, MaxLimit)
+            : null;
+        var proposals = await (endedQuery is null
+            ? proposalStore.ListActiveAsync(kindFilter, cancellationToken)
+            : proposalStore.ListEndedAsync(endedQuery, cancellationToken)).ConfigureAwait(false);
         var visible = proposals
             .Where(proposal =>
                 OperationTenantAuthorization.CanAccess(principal, services, proposal.TenantId)
                 && (proposal.Evidence is null || string.Equals(proposal.Evidence.TenantId, tenantId, StringComparison.Ordinal))
                 && (statusFilter is null || proposal.Status == statusFilter.Value)
                 && (requestedBy is null || string.Equals(proposal.RequestedBy, requestedBy, StringComparison.OrdinalIgnoreCase)));
-        var approvable = await ListedProposalSettlement
-            .KeepApprovableAsync(visible, services, cancellationToken).ConfigureAwait(false);
-        var items = approvable.Select(MapProposalSummary).ToArray();
+        var listed = endedQuery is null
+            ? await ListedProposalSettlement.KeepApprovableAsync(visible, services, cancellationToken).ConfigureAwait(false)
+            : visible;
+        var items = listed.Select(MapProposalSummary).ToArray();
 
         return JsonSerializer.SerializeToElement(new McpProposalListDto
         {
             ProposalCount = items.Length,
+            Truncated = endedQuery is not null && proposals.Count == MaxLimit,
             Proposals = items,
         }, McpOperatorReadOutputJsonContext.Default.McpProposalListDto);
+    }
+
+    private IOperationProposalStore RequireProposalStore()
+    {
+        var store = services.GetService<IOperationProposalStore>();
+        return UnavailableOperationProposalStore.IsDurable(store)
+            ? store
+            : throw new GeoprocessingStoreUnavailableException("Durable proposal store is not configured.");
     }
 
     private static McpImportSummaryDto MapImportSummary(ExecutionJobRecord job) => new()
@@ -197,6 +207,7 @@ internal sealed class McpOperatorReadService(
         RequestedByAgent = proposal.RequestedByAgent,
         FindingId = proposal.AutonomyMetadata?.FindingId,
         Summary = proposal.Plan.Summary,
+        ResolutionReason = proposal.ResolutionReason,
         RiskLevel = proposal.Plan.RiskLevel.ToString(),
         CreatedAt = proposal.CreatedAt,
         UpdatedAt = proposal.UpdatedAt,

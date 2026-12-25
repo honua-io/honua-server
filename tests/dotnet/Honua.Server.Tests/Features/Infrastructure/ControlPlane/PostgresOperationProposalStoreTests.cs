@@ -65,6 +65,41 @@ public sealed class PostgresOperationProposalStoreTests(DatabaseFixtureAdapter d
     }
 
     [IntegrationTest]
+    public async Task ListEndedAsync_ReturnsOnlyTheRequestedEndedStatusNewestFirst()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateProposalStore();
+        var first = Proposal();
+        var second = Proposal();
+        var rejected = Proposal();
+        var active = Proposal();
+        foreach (var proposal in new[] { first, second, rejected, active })
+        {
+            await store.TryCreateAsync(proposal);
+        }
+
+        await EndAsync(store, first, OperationProposalStatus.Failed);
+        await EndAsync(store, second, OperationProposalStatus.Failed);
+        await EndAsync(store, rejected, OperationProposalStatus.Rejected);
+
+        var failed = await store.ListEndedAsync(new EndedProposalQuery(OperationProposalStatus.Failed, OperationClass.AdminConfigChange, 10));
+        var newest = await store.ListEndedAsync(new EndedProposalQuery(OperationProposalStatus.Failed, Kind: null, 1));
+        var otherKind = await store.ListEndedAsync(new EndedProposalQuery(OperationProposalStatus.Failed, OperationClass.ServicePublish, 10));
+
+        failed.Select(proposal => proposal.ProposalId).Should().Equal(second.ProposalId, first.ProposalId);
+        newest.Select(proposal => proposal.ProposalId).Should().Equal(second.ProposalId);
+        otherKind.Should().BeEmpty();
+        (await store.ListActiveAsync()).Select(proposal => proposal.ProposalId).Should().Contain(active.ProposalId)
+            .And.NotContain(first.ProposalId);
+    }
+
+    private static async Task EndAsync(PostgresOperationProposalStore store, OperationProposal proposal, OperationProposalStatus status)
+    {
+        var stored = await store.GetAsync(proposal.ProposalId);
+        (await store.TrySetAsync(stored! with { Status = status })).Should().BeTrue();
+    }
+
+    [IntegrationTest]
     public async Task TrySetAsync_TwoWritersOfOneVersion_ExactlyOneWins()
     {
         await using var harness = await CreateHarnessAsync();
