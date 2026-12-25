@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Db.Postgres.Features.Infrastructure;
 using CoreGeometryStorageType = Honua.Core.Features.FeatureStore.Abstractions.GeometryStorageType;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -28,13 +29,31 @@ internal sealed partial class FeatureQueryBuilder
         {
             var geographyOperand = _geometryProcessor.GetGeographyOperand(geometryStorageType, query.SpatialReferenceSrid);
             var filterGeometry = BuildGeographyFilterExpression(spatialFilter.Value, query, ref paramIndex);
-            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY ST_Distance({geographyOperand}, {filterGeometry})");
+            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY ST_Distance({geographyOperand}, {filterGeometry}), {DatabaseSchema.ObjectIdColumn}");
             return;
         }
 
         var geometryOperand = _geometryProcessor.GetGeometryOperand(geometryStorageType, layerSrid: query.SpatialReferenceSrid);
         var filterGeometryPlanar = _geometryProcessor.BuildSpatialFilterGeometryExpression(spatialFilter.Value, query, ref paramIndex);
-        sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {geometryOperand} <-> {filterGeometryPlanar}");
+        var distance = $"{geometryOperand} <-> {filterGeometryPlanar}";
+        if (query.ResolveNearestNeighborRowLimit().HasValue)
+        {
+            var rowCount = query.Offset.HasValue ? $"${paramIndex}::bigint + ${paramIndex + 1}" : $"${paramIndex}::bigint";
+            KeepNearestRows(sql, distance, rowCount);
+        }
+
+        sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {distance}, {DatabaseSchema.ObjectIdColumn}");
+    }
+
+    // PostgreSQL 16 follows the spatial index only when distance is the whole sort order. The filtered
+    // source is therefore cut to the nearest rows by distance alone. WITH TIES adds the rows that share
+    // the last distance, so the caller can order them by key.
+    private void KeepNearestRows(StringBuilder sql, string distance, string rowCount)
+    {
+        const string From = " FROM ";
+        var source = sql.ToString().IndexOf($"{From}{_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1", StringComparison.Ordinal);
+        sql.Insert(source + From.Length, "(SELECT * FROM ")
+            .Append(CultureInfo.InvariantCulture, $" ORDER BY {distance} FETCH FIRST ({rowCount}) ROWS WITH TIES) AS nearest_rows");
     }
 
     private static bool ShouldUseGeodesicKnn(CoreGeometryStorageType geometryStorageType, FeatureQuery query)
