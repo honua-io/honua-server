@@ -16,7 +16,6 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Geometries;
-using Honua.Db.Postgres.Features.FeatureStore.Services;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -87,8 +86,7 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
 
         var canTranslateWhere = _selectionTranslator is not null
             && resource is not null
-            && !string.IsNullOrWhiteSpace(request.Where)
-            && !FeatureQueryBuilder.IsSupportedWhereClause(request.Where);
+            && !string.IsNullOrWhiteSpace(request.Where);
         if (request.HasCanonicalSelectors || HasWatermark(request) || canTranslateWhere)
         {
             query = await ApplyCanonicalSelectionAsync(request, resource, query, cancellationToken).ConfigureAwait(false);
