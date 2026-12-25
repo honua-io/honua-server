@@ -765,7 +765,9 @@ execution matrix and enforced test filters remain unchanged.
 
 ### Pre-PR and trailing affected execution
 
-`pre-pr-check.sh --affected-tests` runs the PR Gate's format, architecture source
+`pre-pr-check.sh --affected-tests` starts with the lint of `vendor-terms.yml`, at the
+revision that workflow pins and once per commit; only one such check at a time runs
+on a shared machine. It then runs the PR Gate's format, architecture source
 and server governance checks from the workflow's own step definitions
 (`pr-gate-checks.py`), plus the affected unit tests. The analyzers, the whole Fast
 suites and `Honua.Architecture.Tests` with the projections it needs stay in the PR

@@ -4,7 +4,10 @@ import copy
 import importlib.util
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -16,6 +19,7 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 DEFINITION = gate.GateDefinition(ROOT)
+FEEDBACK = gate.load_script('local-test-feedback')
 
 
 def parity_errors(definition, checks=gate.CHECKS):
@@ -123,6 +127,29 @@ class ParityTests(unittest.TestCase):
         steps = gate.read_yaml(ROOT / action)['runs']['steps']
         return next(step['run'].splitlines()[0] for step in steps if 'run' in step)
 
+    def unresolved(self, definition):
+        """The checks with an expression that the script cannot fill in when it runs them."""
+        with tempfile.TemporaryDirectory() as directory, patch.object(definition, 'root', Path(directory)):
+            runner = gate.StepRunner(definition, None, Path(directory))
+            gate.PrePrRun(runner, None).configure_build([])
+            selections = tuple(f'steps.{definition.steps[key]["id"]}.outputs.'
+                               for key in (gate.DOCS_ONLY, gate.FAST_SELECTION, gate.FORMAT_SCOPE))
+            missing = []
+            for key in set(gate.CHECKS) - set(gate.MATRIX_ROWS):
+                step = definition.steps[key]
+                for name in gate.EXPRESSION.findall('\n'.join([step['run'], *map(str, step.get('env', {}).values())])):
+                    try:
+                        name.startswith(selections) or runner.resolve(key[0], '${{ ' + name + ' }}')
+                    except KeyError:
+                        missing.append((*key, name))
+            return missing
+
+    def test_every_expression_of_a_check_can_be_filled_in(self):
+        self.assertEqual(self.unresolved(copy.deepcopy(DEFINITION)), [])
+        changed = copy.deepcopy(DEFINITION)
+        changed.steps[gate.BUILD]['run'] += ' ${{ matrix.new }} ${{ inputs.new }}'
+        self.assertEqual(self.unresolved(changed), [(*gate.BUILD, 'matrix.new'), (*gate.BUILD, 'inputs.new')])
+
     def test_a_step_removed_from_the_workflow_is_reported(self):
         self.assertEqual(
             self.errors_after('.github/actions/lean-gate/action.yml',
@@ -135,7 +162,8 @@ class ExecutionTests(unittest.TestCase):
     def execute(self, **options):
         with tempfile.TemporaryDirectory() as directory:
             runner = RecordingRunner(Path(directory), **options)
-            with patch.object(gate.PrePrRun, 'plan_affected_tests', return_value={'projects': []}):
+            with patch.object(gate.PrePrRun, 'plan_affected_tests', return_value={'projects': []}), \
+                    patch.object(gate.VendorTerms, 'run', return_value=True):
                 gate.PrePrRun(runner, []).run()
             return runner
 
@@ -236,7 +264,7 @@ class ExecutionTests(unittest.TestCase):
                 runner.resolve('lean-gate', '${{ inputs.unknown }}')
 
 
-class MergeViewTests(unittest.TestCase):
+class RepositoryTestCase(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -262,6 +290,8 @@ class MergeViewTests(unittest.TestCase):
         self.git('add', '-A')
         self.git('commit', '-qm', 'fixture')
 
+
+class MergeViewTests(RepositoryTestCase):
     def view(self):
         return gate.MergeView(self.root, self.base, self.scratch)
 
@@ -276,6 +306,119 @@ class MergeViewTests(unittest.TestCase):
         self.assertEqual(view.git('rev-parse', 'HEAD^2^'), head)
         self.assertEqual(view.git('diff', '--name-only', 'HEAD^1', 'HEAD').splitlines(), ['new.cs', 'source.cs'])
         self.assertEqual((self.git('rev-parse', 'HEAD'), self.git('status', '--porcelain')), (head, status))
+
+
+class VendorTermsTests(RepositoryTestCase):
+    """The real stage with a stand-in for the pinned tool, which refuses the word `avoidable`."""
+
+    WORKFLOW = """jobs:
+  vendor-terms:
+    steps:
+      - run: exit 9
+      - id: lint
+        run: |
+          echo run >> "$TOOLS/runs"
+          test "$REPO_NAME" = honua-server
+          ! git -C target grep --untracked -n avoidable -- '*.cs'
+"""
+
+    def setUp(self):
+        super().setUp()
+        self.write(gate.VENDOR_TERMS_WORKFLOW, (ROOT / gate.VENDOR_TERMS_WORKFLOW).read_text())
+        self.commit()
+        self.lock = self.scratch / 'lint.lock'
+        locked = patch.object(gate, 'LINT_LOCK', self.lock)
+        locked.start()
+        self.addCleanup(locked.stop)
+        self.runs = 0
+        self.output = []
+
+    def stage(self, fetch=None):
+        """Returns the runner after a whole run in which every later check is recorded in `ran`."""
+        workspace = Path(tempfile.mkdtemp(dir=self.scratch))
+        definition = copy.deepcopy(DEFINITION)
+        definition.root = self.root
+        with patch.object(gate, 'load_script', return_value=FEEDBACK):
+            runner = gate.StepRunner(definition, None, workspace)
+
+        def install(vendor_terms):
+            target = vendor_terms.tools / vendor_terms.source[2]
+            target.parent.mkdir(parents=True)
+            target.write_text(self.WORKFLOW)
+
+        runner.ran = []
+        runner.run = lambda key: runner.ran.append(key) or True
+        with patch.object(gate.VendorTerms, 'fetch', fetch or install), \
+                patch.object(gate, 'load_script', return_value=FEEDBACK), \
+                patch.object(gate.PrePrRun, 'select', return_value=False), \
+                patch('builtins.print', lambda *text, **_: self.output.append(' '.join(map(str, text)))):
+            gate.PrePrRun(runner, None).run()
+        runs = workspace / 'release-tools/runs'
+        self.runs += len(runs.read_text().splitlines()) if runs.exists() else 0
+        return runner
+
+    def test_new_term_stops_the_run_before_every_other_check(self):
+        self.write('source.cs', 'an avoidable word')
+        self.commit()
+        runner = self.stage()
+        self.assertEqual((runner.failures, runner.ran), ([gate.VENDOR_TERMS], []))
+
+    def test_clean_commit_passes_and_is_not_checked_again(self):
+        self.write('artifacts/.gitignore', '*')
+        for _ in range(2):
+            runner = self.stage()
+            self.assertEqual((runner.failures, runner.ran), ([], list(gate.UNCONDITIONAL)))
+        self.assertEqual(self.runs, 1)
+        self.assertIn('Check passed earlier for this commit: Vendor terms', self.output)
+        self.write('source.cs', 'an avoidable word')
+        self.assertEqual(self.stage().failures, [gate.VENDOR_TERMS])
+        self.write('source.cs', 'changed')
+        self.commit()
+        self.stage()
+        self.assertEqual(self.runs, 3)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+
+    def test_unavailable_tool_is_named_as_not_run(self):
+        def unreachable(_):
+            raise subprocess.CalledProcessError(128, 'git fetch')
+        runner = self.stage(fetch=unreachable)
+        self.assertEqual((runner.not_run, runner.failures), ([gate.VENDOR_TERMS], []))
+        self.assertEqual(runner.ran, list(gate.UNCONDITIONAL))
+        self.assertFalse(any('passed' in line for line in self.output), self.output)
+
+    def test_lint_waits_for_the_lock_and_then_runs(self):
+        holder = subprocess.Popen(
+            [sys.executable, '-c', 'import fcntl, sys; lock = open(sys.argv[1], "w"); fcntl.flock(lock, 2); '
+             'print("held", flush=True); sys.stdin.read()', str(self.lock)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.stdout.close)
+        self.assertEqual(holder.stdout.readline(), 'held\n')
+        run = threading.Thread(target=self.stage)
+        run.start()
+        waiting = f'{gate.VENDOR_TERMS}: waiting for another check on this machine'
+        deadline = time.monotonic() + 30
+        while waiting not in self.output and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(any('Check passed' in line for line in self.output))
+        holder.communicate()
+        run.join()
+        self.assertEqual(self.runs, 1)
+        self.assertLess(self.output.index(waiting),
+                        next(i for i, line in enumerate(self.output) if line.startswith('Check passed: Vendor terms')))
+
+    def test_lint_runs_without_file_locks(self):
+        with patch.object(gate, 'fcntl', None):
+            self.assertEqual(self.stage().failures, [])
+        self.assertEqual(self.runs, 1)
+        self.assertTrue(any('running without the lock' in line for line in self.output))
+
+    def test_pass_recorded_while_waiting_is_reused(self):
+        self.write('artifacts/.gitignore', '*')
+
+        def passed_meanwhile(vendor_terms):
+            vendor_terms.receipt().write_text(vendor_terms.subject())
+        self.assertEqual(self.stage(fetch=passed_meanwhile).failures, [])
+        self.assertEqual(self.runs, 0)
 
 
 if __name__ == '__main__':

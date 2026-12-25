@@ -2,10 +2,12 @@
 """Run the PR Gate's format, architecture source and governance checks on the local change.
 
 The commands come from the workflow and its composite actions. This file only
-says which steps run, in which order, and which steps stay in the PR Gate.
+says which steps run, in which order, and which steps stay in the PR Gate. The
+lint of the Vendor terms workflow runs first.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -22,10 +24,19 @@ import time
 
 import yaml
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = '.github/workflows/pr-gate.yml'
 WORKFLOW_SOURCE = 'pr-gate'
 MATRIX_SOURCE = 'matrix'
+VENDOR_TERMS = 'Vendor terms'
+VENDOR_TERMS_WORKFLOW = '.github/workflows/vendor-terms.yml'
+LINT_LOCK = Path('/tmp/honua-laptop-lint.lock')
+FETCH_SECONDS = 120
 LOCAL_ACTION = './.github/actions/'
 EXPRESSION = re.compile(r'\$\{\{\s*(.*?)\s*\}\}')
 TEST_PROJECT = re.compile(r'dotnet test (\S+\.csproj)')
@@ -266,9 +277,12 @@ class StepRunner:
         shell = self.definition.steps[key].get('shell', 'bash')
         if shutil.which(shell):
             return True
-        print(f'PR Gate check NOT RUN: {key[1]} ({shell} is not installed; left to the PR Gate)', flush=True)
-        self.not_run.append(key[1])
+        self.leave_out(key[1], f'{shell} is not installed')
         return False
+
+    def leave_out(self, label, reason):
+        print(f'Check NOT RUN: {label} ({reason}; left to GitHub)', flush=True)
+        self.not_run.append(label)
 
     def run(self, key):
         source, label = key
@@ -292,15 +306,15 @@ class StepRunner:
             self.context[f'steps.{step.get("id")}.outputs.{name}'] = value
         return passed
 
-    def execute(self, label, command, environment):
+    def execute(self, label, command, environment, directory=None):
         log = self.logs / (re.sub(r'\W+', '-', label).strip('-').lower() + '.log')
         started = time.monotonic()
         with log.open('w') as output:
             with self.lock:
                 if self.cancelled:
                     return False
-                process = subprocess.Popen(command, cwd=self.definition.root, env=environment, stdout=output,
-                                           stderr=subprocess.STDOUT, start_new_session=True)
+                process = subprocess.Popen(command, cwd=directory or self.definition.root, env=environment,
+                                           stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
                 self.processes.add(process)
             code = process.wait()
         with self.lock:
@@ -308,7 +322,7 @@ class StepRunner:
             if self.cancelled:
                 return False
             verdict = 'passed' if code == 0 else 'FAILED'
-            print(f'PR Gate check {verdict}: {label} ({time.monotonic() - started:.0f} s)', flush=True)
+            print(f'Check {verdict}: {label} ({time.monotonic() - started:.0f} s)', flush=True)
             if code:
                 self.failures.append(label)
                 self.show_failure(log)
@@ -327,6 +341,88 @@ class StepRunner:
             self.cancelled = True
             for process in self.processes:
                 subprocess.run(['pkill', '-TERM', '-s', str(process.pid)], check=False)
+
+
+@contextmanager
+def one_at_a_time(path):
+    """Allows one check at a time on a shared machine; `flock` commands on the same file wait for it too."""
+    try:
+        if fcntl is None:
+            raise OSError('file locks are not supported here')
+        lock = os.fdopen(os.open(path, os.O_RDONLY | os.O_CREAT, 0o666))
+    except OSError as error:
+        print(f'{VENDOR_TERMS}: running without the lock ({error})', flush=True)
+        yield
+        return
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f'{VENDOR_TERMS}: waiting for another check on this machine', flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+class VendorTerms:
+    """The lint of the Vendor terms workflow, at the revision the workflow pins, once per commit."""
+
+    def __init__(self, runner):
+        self.runner = runner
+        self.root = runner.definition.root
+        self.tools = runner.workspace / 'release-tools'
+        uses = read_yaml(self.root / VENDOR_TERMS_WORKFLOW)['jobs']['vendor-terms']['uses']
+        self.source = re.fullmatch(r'([\w.-]+/[\w.-]+)/(\.github/workflows/[\w.-]+)@([0-9a-f]{40})', uses)
+        if not self.source:
+            raise ValueError(f'{VENDOR_TERMS_WORKFLOW} does not pin a commit: {uses}')
+
+    def passed_before(self, subject):
+        return bool(subject) and self.receipt().is_file() and self.receipt().read_text() == subject
+
+    def receipt(self):
+        return Path(git(self.root, 'rev-parse', '--path-format=absolute', '--git-path', 'vendor-terms-passed'))
+
+    def subject(self):
+        """The commit and the tool revision; empty with uncommitted edits, which no commit identifies."""
+        edited = git(self.root, 'status', '--porcelain')
+        return '' if edited else f'{git(self.root, "rev-parse", "HEAD")} {self.source[3]}'
+
+    def fetch(self):
+        repository, _, revision = self.source.groups()
+        self.tools.mkdir()
+        for command in (('init', '-q', '.'), ('sparse-checkout', 'set', '--no-cone', '/tools/', '/.github/workflows/'),
+                        ('fetch', '-q', '--depth=1', '--filter=blob:none', f'https://github.com/{repository}.git',
+                         revision), ('checkout', '-q', 'FETCH_HEAD')):
+            subprocess.run(['git', *command], cwd=self.tools, env=os.environ | {'GIT_TERMINAL_PROMPT': '0'},
+                           timeout=FETCH_SECONDS, check=True, capture_output=True)
+
+    def lint(self):
+        workspace = self.runner.workspace
+        job = read_yaml(self.tools / self.source[2])['jobs']['vendor-terms']
+        step = next(step for step in job['steps'] if step.get('id') == 'lint')
+        (workspace / 'target').symlink_to(self.root)
+        files = {name: str(workspace / f'vendor-terms.{name}') for name in ('GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY')}
+        environment = self.runner.environment | files | {'REPO_NAME': 'honua-server', 'TOOLS': self.tools.name}
+        command = ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step['run']]
+        return self.runner.execute(VENDOR_TERMS, command, environment, workspace)
+
+    def run(self):
+        """False when the lint found a new term; a lint that cannot run is named and left to GitHub."""
+        subject = self.subject()
+        if not self.passed_before(subject):
+            try:
+                self.fetch()
+            except (OSError, subprocess.SubprocessError):
+                self.runner.leave_out(VENDOR_TERMS, 'its pinned tool cannot be fetched')
+                return True
+            with one_at_a_time(LINT_LOCK):
+                if not self.passed_before(subject):
+                    if not self.lint():
+                        return False
+                    if subject:
+                        self.receipt().write_text(subject)
+                    return True
+        print(f'Check passed earlier for this commit: {VENDOR_TERMS}', flush=True)
+        return True
 
 
 class PrePrRun:
@@ -408,6 +504,8 @@ class PrePrRun:
         workers = load_script('local-test-feedback').test_parallelism(self.runner.environment)
         with ThreadPoolExecutor(max_workers=workers) as pool:
             try:
+                if not VendorTerms(self.runner).run():
+                    return self.runner.failures
                 for key in UNCONDITIONAL:
                     self.start(pool, self.runner.run, key)
                 if self.select():
@@ -436,7 +534,8 @@ def main():
     feedback_arguments = (None if args.ci_only
                           else ['--base', args.base] + ([] if args.integration else ['--unit-only']))
     if args.operation == 'plan':
-        print('PR Gate checks for this change:', *(f'  {label}' for _, label in CHECKS), sep='\n', file=sys.stderr)
+        labels = [VENDOR_TERMS, *(label for _, label in CHECKS)]
+        print('Checks for this change:', *(f'  {label}' for label in labels), sep='\n', file=sys.stderr)
         if args.ci_only:
             return 0
         return subprocess.run([sys.executable, 'scripts/ci/local-test-feedback.py', 'plan', *feedback_arguments],
@@ -448,8 +547,8 @@ def main():
         runner = StepRunner(GateDefinition(ROOT), MergeView(ROOT, args.base, workspace), workspace)
         failures = PrePrRun(runner, feedback_arguments).run()
     if runner.not_run:
-        print('Not run, left to the PR Gate: ' + ', '.join(runner.not_run))
-    print('Failed: ' + ', '.join(failures) if failures else 'Every PR Gate check that ran for this change passed.')
+        print('Not run, left to GitHub: ' + ', '.join(runner.not_run))
+    print('Failed: ' + ', '.join(failures) if failures else 'Every check that ran for this change passed.')
     return 1 if failures else 0
 
 
@@ -457,6 +556,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
-        sys.exit(f'PR Gate checks could not run: {error!r}')
+        sys.exit(f'The checks could not run: {error!r}')
     except KeyboardInterrupt:
         sys.exit(130)
