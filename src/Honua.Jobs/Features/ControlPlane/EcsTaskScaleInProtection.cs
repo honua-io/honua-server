@@ -19,6 +19,7 @@ internal sealed partial class EcsTaskScaleInProtection(
     HttpMessageHandler? agentHandler = null) : IDisposable
 {
     internal const string AgentUriVariable = "ECS_AGENT_URI";
+    private const string NoReason = "not given";
 
     // Two hours lets most long jobs finish and leaves an hour of the three for start-up, draining and settling.
     internal static readonly TimeSpan MaxLease = TimeSpan.FromHours(2);
@@ -196,12 +197,13 @@ internal sealed partial class EcsTaskScaleInProtection(
         {
             using var content = new StringContent(body, Encoding.UTF8, "application/json");
             using var response = await _agent.PutAsync(Endpoint, content, CancellationToken.None).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode && await ReportsProtectionAsync(response).ConfigureAwait(false))
+            var answer = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (response.IsSuccessStatusCode && ReportsProtection(answer))
             {
                 return AgentAnswer.Accepted;
             }
 
-            ProtectionRefused(logger, expiryMinutes is not null, (int)response.StatusCode);
+            LogRefusal(expiryMinutes is not null, (int)response.StatusCode, RefusalReason(answer));
             return (int)response.StatusCode >= 500 ? AgentAnswer.Lost : AgentAnswer.Refused;
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
@@ -212,10 +214,41 @@ internal sealed partial class EcsTaskScaleInProtection(
     }
 
     // The agent answers 200 with a "failure" object when ECS declines, for example with DEPLOYMENT_BLOCKED.
-    private static async Task<bool> ReportsProtectionAsync(HttpResponseMessage response)
+    private static bool ReportsProtection(string body)
     {
-        using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+        using var answer = JsonDocument.Parse(body);
         return answer.RootElement.ValueKind == JsonValueKind.Object && answer.RootElement.TryGetProperty("protection", out _);
+    }
+
+    private static string RefusalReason(string body)
+    {
+        try
+        {
+            using var answer = JsonDocument.Parse(body);
+            return Text(answer.RootElement, "failure", "Reason") ?? Text(answer.RootElement, "error", "Code") ?? NoReason;
+        }
+        catch (JsonException)
+        {
+            return NoReason;
+        }
+    }
+
+    private static string? Text(JsonElement answer, string section, string name)
+        => answer.ValueKind == JsonValueKind.Object
+            && answer.TryGetProperty(section, out var details) && details.ValueKind == JsonValueKind.Object
+            && details.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
+
+    private void LogRefusal(bool enable, int statusCode, string reason)
+    {
+        if (reason.StartsWith("AccessDenied", StringComparison.Ordinal))
+        {
+            ProtectionDenied(logger, enable, reason);
+            return;
+        }
+
+        ProtectionRefused(logger, enable, statusCode, reason);
     }
 
     internal static HttpClientHandler CreateAgentHandler() => new()
@@ -230,8 +263,12 @@ internal sealed partial class EcsTaskScaleInProtection(
             : null;
 
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "The ECS agent refused to set task scale-in protection (enable: {Enable}, status {StatusCode}); check that the task role allows ecs:UpdateTaskProtection.")]
-    private static partial void ProtectionRefused(ILogger logger, bool enable, int statusCode);
+        Message = "ECS did not set task scale-in protection (enable: {Enable}, status {StatusCode}, reason {Reason}).")]
+    private static partial void ProtectionRefused(ILogger logger, bool enable, int statusCode, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "ECS denied setting task scale-in protection (enable: {Enable}, reason {Reason}); check that the task role allows ecs:UpdateTaskProtection.")]
+    private static partial void ProtectionDenied(ILogger logger, bool enable, string reason);
 
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "The ECS agent could not be reached to set task scale-in protection (enable: {Enable}).")]

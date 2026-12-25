@@ -3,9 +3,12 @@
 
 using System.Net;
 using System.Text.Json;
+using System.Threading.Channels;
 using Honua.ControlPlane;
 using Honua.TestKit.Attributes;
+using Honua.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -46,6 +49,22 @@ public sealed partial class JobExecutionServiceTests
         }
 
         Assert.InRange(lab.Agent.Bodies.Count, 2, 62);
+    }
+
+    [UnitTest]
+    public async Task ScaleInProtection_RunningJob_IsRenewedByItsOwnTimer()
+    {
+        using var lab = new ProtectionLab { State = TaskDeploymentState.Current };
+        await using var hold = await lab.Protection.HoldAsync(TimeSpan.FromHours(24));
+
+        for (var minute = 0; minute < 10; minute++)
+        {
+            await lab.Clock.FireNextTimerAsync();
+        }
+
+        await lab.Clock.WaitForTimerAsync();
+        Assert.Equal([Protect(120), Protect(120)], lab.Agent.Bodies);
+        Assert.Equal(Start + TimeSpan.FromMinutes(130), lab.Agent.ProtectedUntil);
     }
 
     [UnitTest]
@@ -154,6 +173,31 @@ public sealed partial class JobExecutionServiceTests
         Assert.Equal(2, await CountEnablesOfTwoOverlappingJobsAsync(lab));
     }
 
+    [UnitTest]
+    public async Task ScaleInProtection_EcsDeclines_LogsItsReasonWithoutThePermissionHint()
+    {
+        using var lab = new ProtectionLab();
+        lab.Agent.Declines = true;
+
+        await using var hold = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(30));
+
+        var message = Assert.Single(lab.Log.Messages);
+        Assert.Contains("DEPLOYMENT_BLOCKED", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("ecs:UpdateTaskProtection", message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public async Task ScaleInProtection_AccessDenied_LogsThePermissionHint()
+    {
+        using var lab = new ProtectionLab();
+        lab.Agent.Status = HttpStatusCode.BadRequest;
+        lab.Agent.ErrorCode = "AccessDeniedException";
+
+        await using var hold = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(30));
+
+        Assert.Contains("ecs:UpdateTaskProtection", Assert.Single(lab.Log.Messages), StringComparison.Ordinal);
+    }
+
     private static async Task<int> CountEnablesOfTwoOverlappingJobsAsync(ProtectionLab lab)
     {
         var first = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(30));
@@ -189,9 +233,28 @@ public sealed partial class JobExecutionServiceTests
 
     private sealed class ProtectionClock : TimeProvider
     {
+        private readonly Channel<(Action Fire, TimeSpan DueTime)> _timers = Channel.CreateUnbounded<(Action, TimeSpan)>();
+
         public DateTimeOffset Now { get; set; } = Start;
 
         public override DateTimeOffset GetUtcNow() => Now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _timers.Writer.TryWrite((() => callback(state), dueTime));
+            return Substitute.For<ITimer>();
+        }
+
+        public async Task FireNextTimerAsync()
+        {
+            await WaitForTimerAsync();
+            Assert.True(_timers.Reader.TryRead(out var timer));
+            Now += timer.DueTime;
+            timer.Fire();
+        }
+
+        public async Task WaitForTimerAsync()
+            => Assert.True(await _timers.Reader.WaitToReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)));
     }
 
     private sealed class ProtectionLab : ITaskDeploymentProbe, IDisposable
@@ -202,10 +265,12 @@ public sealed partial class JobExecutionServiceTests
         {
             Agent = new ProtectionAgent(Clock);
             _watch = new TaskDeploymentWatch(NullLogger.Instance, Clock) { Probe = this };
-            Protection = new EcsTaskScaleInProtection(NullLogger.Instance, _watch, Agent) { StateEndpoint = ProtectionEndpoint };
+            Protection = new EcsTaskScaleInProtection(Log, _watch, Agent) { StateEndpoint = ProtectionEndpoint };
         }
 
         public ProtectionClock Clock { get; } = new();
+
+        public RecordingLogger<EcsTaskScaleInProtection> Log { get; } = new();
 
         public ProtectionAgent Agent { get; }
 
@@ -237,6 +302,8 @@ public sealed partial class JobExecutionServiceTests
     {
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
 
+        public string ErrorCode { get; set; } = "RequestCanceled";
+
         public bool Declines { get; set; }
 
         public DateTimeOffset ProtectedUntil { get; private set; }
@@ -252,7 +319,7 @@ public sealed partial class JobExecutionServiceTests
             Bodies.Add(body);
             if (Status != HttpStatusCode.OK)
             {
-                return Answer("""{"error":{"Code":"RequestCanceled","Message":"Timed out"}}""");
+                return Answer($$"""{"error":{"Code":"{{ErrorCode}}","Message":"Not set"}}""");
             }
 
             if (Declines)
