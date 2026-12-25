@@ -19,6 +19,8 @@ public sealed class OpsFindingAbsenceTests
     [UnitTheory]
     [InlineData(OpsFindingsService.RuleGpQueueDepth, EvidencePostureVocabulary.SourceIds.FindingsGpQueue)]
     [InlineData(OpsFindingsService.RulePlatformReleaseRuntimeDivergence, ManagedComposeObserver.SourceId)]
+    [InlineData(OpsFindingsService.RuleCdnPurgeBudget, EvidencePostureVocabulary.SourceIds.FindingsCacheObservability)]
+    [InlineData(OpsSelfChecks.CollectionRule, "honua_ops_findings.self-check.object-storage")]
     [InlineData("cloudwatch-alarm", ExternalEventsSourceId)]
     public void IsConfirmed_SourceThatObservesTheRuleWasNotRead_IsFalse(string rule, string sourceId)
     {
@@ -27,6 +29,24 @@ public sealed class OpsFindingAbsenceTests
         Assert.False(OpsFindingAbsence.IsConfirmed(findingId, EvaluationWithout(sourceId), Now));
         Assert.False(OpsFindingAbsence.IsConfirmed($"{findingId}:incarnation", EvaluationWithout(sourceId), Now));
     }
+
+    [UnitTest]
+    public void IsConfirmed_UnrecognizedFindingId_FailsClosedWhenAnySourceIsUnread()
+    {
+        Assert.False(OpsFindingAbsence.IsConfirmed("not-a-finding-id", EvaluationWithout(ExternalEventsSourceId), Now));
+        Assert.True(OpsFindingAbsence.IsConfirmed("not-a-finding-id", EvaluationAllRead(), Now));
+    }
+
+    private static OpsFindingsEvaluation EvaluationAllRead() => new()
+    {
+        EvaluatedAt = Now,
+        Findings = [],
+        Posture = EvidencePostureFactory.Build(Now, [
+            Read(EvidencePostureVocabulary.SourceIds.FindingsControlPlane),
+            Read(EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations),
+            Read(EvidencePostureVocabulary.SourceIds.FindingsGpQueue),
+            Read(ExternalEventsSourceId)]),
+    };
 
     [UnitTest]
     public void IsConfirmed_SelfCheckWasNotRead_IsFalseForItsOwnRuleOnly()
