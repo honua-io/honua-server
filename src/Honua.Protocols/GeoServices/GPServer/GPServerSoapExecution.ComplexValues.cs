@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.GeoServices.GPServer.Models;
@@ -97,11 +98,11 @@ internal static partial class GPServerSoapExecution
                 ? "A GPRecordSet input cannot contain a geometry field."
                 : "A GPFeatureRecordSetLayer input requires exactly one geometry field.");
         }
-        foreach (var reference in new[] { "OIDFieldName", "ShapeFieldName" })
+        foreach (var reference in new XName[] { "OIDFieldName", "ShapeFieldName" })
         {
             if (value.Element(reference) is { } named && !fields.Any(field => field.Name == named.Value))
             {
-                throw Invalid($"{reference} must name a RecordSet field.");
+                throw Invalid($"{reference.LocalName} must name a RecordSet field.");
             }
         }
         var shape = shapes.SingleOrDefault();
@@ -301,14 +302,14 @@ internal static partial class GPServerSoapExecution
             else
             {
                 var (arrayName, partName, jsonName) = type == "PolylineN"
-                    ? ("PathArray", "Path", "paths")
-                    : ("RingArray", "Ring", "rings");
+                    ? ((XName)"PathArray", (XName)"Path", "paths")
+                    : ((XName)"RingArray", (XName)"Ring", "rings");
                 writer.WriteStartArray(jsonName);
-                foreach (var part in ArrayItems(value.Element(arrayName) ?? throw Invalid($"{type} requires {arrayName}."), partName))
+                foreach (var part in ArrayItems(value.Element(arrayName) ?? throw Invalid($"{type} requires {arrayName.LocalName}."), partName))
                 {
-                    if (ResolveType(part) != partName)
+                    if (ResolveType(part) != partName.LocalName)
                     {
-                        throw Invalid($"{arrayName} entries must be {partName} values.");
+                        throw Invalid($"{arrayName.LocalName} entries must be {partName.LocalName} values.");
                     }
                     if (part.Element("SegmentArray") is not null)
                     {
@@ -648,12 +649,12 @@ internal static partial class GPServerSoapExecution
 
     private static XElement Nil() => new("Value", new XAttribute(Xsi + "nil", "true"));
 
-    private static IEnumerable<XElement> ArrayItems(XElement array, string itemName)
+    private static IEnumerable<XElement> ArrayItems(XElement array, XName itemName)
     {
         if (array.Nodes().OfType<XText>().Any(text => !string.IsNullOrWhiteSpace(text.Value)) ||
-            array.Elements().Any(item => item.Name != XName.Get(itemName)))
+            array.Elements().Any(item => item.Name != itemName))
         {
-            throw Invalid($"{array.Name.LocalName} must contain only {itemName} entries.");
+            throw Invalid($"{array.Name.LocalName} must contain only {itemName.LocalName} entries.");
         }
         return array.Elements();
     }
@@ -662,15 +663,15 @@ internal static partial class GPServerSoapExecution
     {
         var qualified = value.Attribute(Xsi + "type")?.Value ?? throw Invalid("A RecordSet value requires xsi:type.");
         var parts = qualified.Split(':');
-        if (parts.Length != 2 || value.GetNamespaceOfPrefix(parts[0]) != Xsd)
+        if (parts.Length != 2 || value.NamespaceUriOfPrefix(parts[0]) != Xsd.NamespaceName)
         {
             throw Invalid("RecordSet attribute values require an XML Schema type.");
         }
         return parts[1];
     }
 
-    private static XElement RequiredElement(XElement parent, string name)
-        => parent.Element(name) ?? throw Invalid($"{parent.Name.LocalName} requires {name}.");
+    private static XElement RequiredElement(XElement parent, XName name)
+        => parent.Element(name) ?? throw Invalid($"{parent.Name.LocalName} requires {name.LocalName}.");
 
     private static bool XmlBoolean(XElement value)
     {
@@ -686,11 +687,11 @@ internal static partial class GPServerSoapExecution
         };
     }
 
-    private static int? OptionalInt(XElement parent, string name)
+    private static int? OptionalInt(XElement parent, XName name)
         => parent.Element(name) is { } element
             ? int.TryParse(element.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && !element.HasElements
                 ? value
-                : throw Invalid($"{name} requires an integer value.")
+                : throw Invalid($"{name.LocalName} requires an integer value.")
             : null;
 
     private static double Finite(double value)

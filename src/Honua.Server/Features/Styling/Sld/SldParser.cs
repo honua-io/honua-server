@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Infrastructure.Helpers;
 
 namespace Honua.Server.Features.Styling.Sld;
@@ -74,7 +75,7 @@ internal static class SldParser
 
         // Heuristic: if the root or any descendant uses the SE namespace, treat as 1.1.
         var usesSeNamespace = root.DescendantsAndSelf()
-            .Any(descendant => string.Equals(descendant.Name.NamespaceName, SldNamespaces.Se, StringComparison.Ordinal));
+            .Any(descendant => string.Equals(descendant.Name.NamespaceUri(), SldNamespaces.Se, StringComparison.Ordinal));
 
         return usesSeNamespace ? SldVersion.Sld11 : SldVersion.Sld10;
     }
