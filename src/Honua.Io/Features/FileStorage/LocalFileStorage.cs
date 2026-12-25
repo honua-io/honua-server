@@ -493,11 +493,11 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         return _records.FindAsync(fileId, cancellationToken);
     }
 
-    public override Task<bool> ExistsAsync(string fileId, CancellationToken cancellationToken = default)
+    public override async Task<bool> ExistsAsync(string fileId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
 
-        return Task.FromResult(_records.Exists(fileId));
+        return await _records.FindAsync(fileId, cancellationToken).ConfigureAwait(false) is not null;
     }
 
     public override async Task<IReadOnlyList<CloudFile>> ListFilesAsync(

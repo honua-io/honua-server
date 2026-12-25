@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -34,7 +35,7 @@ public sealed class LocalFileStorageMemoryTests : IDisposable
             await StoreTileAsync(storage, TileKey(tile));
         }
 
-        (LiveBytes() - before).Should().BeLessThan(MaxHeldBytes);
+        (await HeldBytesAfterUploadsEndAsync(before)).Should().BeLessThan(MaxHeldBytes);
         (await storage.DownloadBytesAsync(TileKey(StoredFiles - 1))).Should().Equal(1, 2, 3);
     }
 
@@ -79,6 +80,53 @@ public sealed class LocalFileStorageMemoryTests : IDisposable
             .Which.FileId.Should().Be(generated.File.FileId);
         (await restarted.ListFilesAsync()).Should().HaveCount(4);
         (await restarted.ListFilesAsync("exports/missing")).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task ReadFolderAsync_FilesReplacedDuringTheListing_ReturnsEachFileOnce()
+    {
+        var storage = CreateStorage();
+        string[] keys = ["exports/a/1.json", "exports/a/2.json", "exports/a/3.json"];
+        foreach (var key in keys)
+        {
+            await StoreTileAsync(storage, key);
+        }
+
+        var listed = new List<string>();
+        var records = new LocalFileMetadataStore(_basePath, NullLogger.Instance);
+        await foreach (var record in records.ReadFolderAsync("exports/a", CancellationToken.None))
+        {
+            listed.Add(record.FileId);
+            foreach (var key in listed.Count == 1 ? keys : [])
+            {
+                await StoreTileAsync(storage, key);
+            }
+        }
+
+        listed.Should().BeEquivalentTo(keys);
+    }
+
+    [UnitTest]
+    public async Task ListFilesAsync_FileWithAnOrphanedGeneration_ReturnsItOnce()
+    {
+        var storage = CreateStorage();
+        await StoreTileAsync(storage, "exports/a/1.json");
+        await File.WriteAllBytesAsync(Path.Join(_basePath, "exports", "a", $"1.honua-{Guid.NewGuid():N}.json"), [9]);
+
+        var listed = await storage.ListFilesAsync("exports/a");
+
+        listed.Should().ContainSingle().Which.StoragePath.Should().Be((await storage.GetMetadataAsync("exports/a/1.json"))!.StoragePath);
+    }
+
+    [UnitTest]
+    public async Task ExistsAsync_UnreadableRecord_AgreesWithGetMetadata()
+    {
+        var storage = CreateStorage();
+        await StoreTileAsync(storage, "tiles/1.mvt");
+        await File.WriteAllTextAsync(Path.Join(_basePath, ".metadata", "tiles%2F1.mvt.json"), "{");
+
+        (await storage.GetMetadataAsync("tiles/1.mvt")).Should().BeNull();
+        (await storage.ExistsAsync("tiles/1.mvt")).Should().BeFalse();
     }
 
     [UnitTest]
@@ -162,6 +210,20 @@ public sealed class LocalFileStorageMemoryTests : IDisposable
                     Provider = CloudStorageProvider.Local,
                 },
                 FileStorageJsonContext.Default.CloudFile));
+
+    // Each upload keeps a timer that checks for cancellation until its next tick after the upload has ended.
+    private async Task<long> HeldBytesAfterUploadsEndAsync(long before)
+    {
+        var timeout = Stopwatch.StartNew();
+        var held = LiveBytes() - before;
+        while (held >= MaxHeldBytes && timeout.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            held = LiveBytes() - before;
+        }
+
+        return held;
+    }
 
     private long LiveBytes()
     {

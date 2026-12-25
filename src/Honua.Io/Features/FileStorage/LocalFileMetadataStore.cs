@@ -34,8 +34,6 @@ internal sealed partial class LocalFileMetadataStore(string basePath, ILogger lo
         }
     }
 
-    internal bool Exists(string fileId) => RecordPath(fileId) is { } path && File.Exists(path);
-
     internal async Task<CloudFile?> FindAsync(string fileId, CancellationToken cancellationToken)
     {
         if (RecordPath(fileId) is not { } path)
@@ -96,25 +94,27 @@ internal sealed partial class LocalFileMetadataStore(string basePath, ILogger lo
             yield break;
         }
 
+        // A file that is replaced during the listing can appear with its old and its new generation.
+        var listed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var path in Directory.EnumerateFiles(directory, "*", WholeFolder))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var storagePath = Path.GetRelativePath(basePath, path).Replace('\\', '/');
-            if (await FindByStoragePathAsync(storagePath, cancellationToken).ConfigureAwait(false) is { } record)
+            var objectKey = ObjectKey(Path.GetRelativePath(basePath, path));
+            if (await FindByObjectKeyAsync(objectKey, cancellationToken).ConfigureAwait(false) is { } record && listed.Add(record.FileId))
             {
                 yield return record;
             }
         }
     }
 
-    private async Task<CloudFile?> FindByStoragePathAsync(string storagePath, CancellationToken cancellationToken)
+    private async Task<CloudFile?> FindByObjectKeyAsync(string objectKey, CancellationToken cancellationToken)
     {
-        var objectKey = GenerationSuffix().Replace(storagePath, "$1");
         foreach (var fileId in new[] { objectKey, Path.GetFileNameWithoutExtension(objectKey) })
         {
             if (RecordPath(fileId) is { } path
                 && await TryReadAsync(path, cancellationToken).ConfigureAwait(false) is { } record
-                && string.Equals(record.StoragePath.Replace('\\', '/'), storagePath, StringComparison.Ordinal))
+                && string.Equals(ObjectKey(record.StoragePath), objectKey, StringComparison.Ordinal)
+                && File.Exists(Path.Join(basePath, record.StoragePath)))
             {
                 return record;
             }
@@ -122,6 +122,8 @@ internal sealed partial class LocalFileMetadataStore(string basePath, ILogger lo
 
         return null;
     }
+
+    private static string ObjectKey(string storagePath) => GenerationSuffix().Replace(storagePath.Replace('\\', '/'), "$1");
 
     private async Task<CloudFile?> TryReadAsync(string path, CancellationToken cancellationToken)
     {
