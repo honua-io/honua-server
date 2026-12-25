@@ -147,7 +147,7 @@ public sealed class LayerStyleServiceSavedPresentationTests
     {
         var extensions = OtherExtensions();
         extensions[SavedKey] = JsonElement.Parse(
-            $$$"""{"renderer":{"type":"simple","symbol":{"type":"esriSMS","color":[{{{r}}},{{{g}}},{{{b}}},255],"size":10}}}""");
+            $$$$"""{"renderer":{"type":"simple","symbol":{"type":"esriSMS","color":[{{{{r}}}},{{{{g}}}},{{{{b}}}},255],"size":10}}}""");
         return Snapshot(extensions);
     }
 
