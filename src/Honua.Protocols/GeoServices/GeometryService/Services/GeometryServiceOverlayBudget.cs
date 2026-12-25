@@ -46,6 +46,10 @@ internal sealed class GeometryServiceOverlayBudget
     internal const long MaxAreaComparisonsPerRequest = 450_000_000;
     private const int ComparisonsPerHole = 15;
 
+    // An area that crosses itself has no inside to join. The engine tries again with rounded coordinates,
+    // which helps when the crossings are rounding errors, but not when there are many.
+    internal const long MaxSelfContactsPerRequest = 5_000;
+
     private static readonly long _defaultPerOperation = new GeometryLimits().MaxOverlayCandidatePairs;
 
     private readonly CancellationToken _cancellationToken;
@@ -53,6 +57,7 @@ internal sealed class GeometryServiceOverlayBudget
     private long _remainingVertices = MaxVerticesPerRequest;
     private long _remainingAddedVertices = MaxAddedVerticesPerRequest;
     private long _remainingAreaComparisons = MaxAreaComparisonsPerRequest;
+    private long _remainingSelfContacts = MaxSelfContactsPerRequest;
 
     internal GeometryServiceOverlayBudget(long perOperation, CancellationToken cancellationToken = default)
     {
@@ -101,7 +106,9 @@ internal sealed class GeometryServiceOverlayBudget
         TakePairs(OverlayCandidatePairs.Count(inputs, PerOperation));
         var added = OverlayCandidatePairs.CountAddedVertices(inputs, MaxAddedVertices);
         TakeAddedVertices(added);
-        TakeAreaComparisons(inputs, added);
+        var areas = inputs.SelectMany(PolygonExtracter.GetPolygons).Cast<Polygon>().ToArray();
+        TakeAreaComparisons(areas, added);
+        TakeSelfContacts(areas);
     }
 
     public void CheckBuffer(byte[] inputWkb, double distance)
@@ -184,9 +191,22 @@ internal sealed class GeometryServiceOverlayBudget
         }
     }
 
-    private void TakeAreaComparisons(Geometry[] inputs, long addedVertices)
+    private void TakeSelfContacts(Polygon[] areas)
     {
-        var areas = inputs.SelectMany(PolygonExtracter.GetPolygons).Cast<Polygon>().ToArray();
+        foreach (var area in areas)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            _remainingSelfContacts -= JoinedAreaHoles.CountSelfContacts(area, _remainingSelfContacts);
+            if (_remainingSelfContacts < 0)
+            {
+                throw new GeometryServiceLimitException(
+                    $"The geometries of this request cross or touch themselves in more than {MaxSelfContactsPerRequest} places in total. Send geometries that do not cross themselves.");
+            }
+        }
+    }
+
+    private void TakeAreaComparisons(Polygon[] areas, long addedVertices)
+    {
         _remainingAreaComparisons -= areas.Length * (areas.Length + (JoinedAreaHoles.CountAtMost(areas, addedVertices) * ComparisonsPerHole));
         if (_remainingAreaComparisons < 0)
         {

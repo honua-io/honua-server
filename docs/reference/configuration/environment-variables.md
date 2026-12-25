@@ -401,7 +401,7 @@ These request limits are fixed. Unless a limit says otherwise, a request over it
 
 ### ImageServer training areas
 
-Merging the areas of one class in `computeClassStatistics` may add at most 100,000 vertices where segments cross, and all classes of a request at most 400,000. One class may count `Limits__Geometry__MaxOverlayCandidatePairs` pairs of segments that could cross, and all classes four times that; both are a quarter for callers that are not signed in. All areas together may have at most 100,000 vertices. A class of one area is not merged and does not count. A request over a limit returns a 400 error.
+Merging the areas of one class in `computeClassStatistics` may add at most 100,000 vertices where segments cross, and all classes of a request at most 400,000. One class may count `Limits__Geometry__MaxOverlayCandidatePairs` pairs of segments that could cross, and all classes four times that; both are a quarter for callers that are not signed in. All areas together may have at most 100,000 vertices. The areas of a request may cross or touch themselves in at most 5,000 places in total; places where two areas meet do not count. A class of one area is not merged and does not count. A request over a limit returns a 400 error.
 
 For each class, the number of areas is multiplied by the sum of its areas and 15 for each hole that merging them can leave. All classes of a request together may come to at most 450,000,000. These holes are counted:
 

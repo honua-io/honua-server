@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Utilities;
 
@@ -14,6 +15,12 @@ internal static class JoinedAreaHoles
 
     public static long CountAtMost(IReadOnlyCollection<Polygon> areas, long addedVertices)
         => areas.Sum(static area => (long)area.NumInteriorRings) + (addedVertices / VerticesPerCrossing) + CountClosedByMatchingCorners(areas);
+
+    // Counts the places where an area crosses or touches itself. Past the limit it returns a number past
+    // the limit. The caller bounds the work with OverlayCandidatePairs.Count first.
+    public static long CountSelfContacts(Polygon area, long limit)
+        => ((OverlayCandidatePairs.CountAddedVertices([area], (limit + 1) * VerticesPerCrossing) + 1) / VerticesPerCrossing)
+            + CountClosedByMatchingCorners([area]);
 
     // Rings that share no corner have as many segments as corners. Each segment beyond that closes at most
     // one gap between areas whose corners match.

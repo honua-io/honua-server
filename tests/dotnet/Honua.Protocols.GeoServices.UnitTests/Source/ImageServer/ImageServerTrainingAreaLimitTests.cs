@@ -36,6 +36,10 @@ public sealed class ImageServerTrainingAreaLimitTests
     private const int CrossingStripsOfOneOfMany = 50;
     private const int ClassesWithinTheTotal = 20;
 
+    // One ring over this many rows and columns crosses itself in a little more than half as many places as
+    // a request may.
+    private const int LinesOfHalfTheTotal = 52;
+
     private readonly IRasterStore _rasterStore = Substitute.For<IRasterStore>();
     private readonly ImageServerComputeClassStatisticsHandler _handler;
 
@@ -135,6 +139,36 @@ public sealed class ImageServerTrainingAreaLimitTests
     public async Task ComputeAsync_AreasWithMatchingCornersThatCloseManyGaps_AnswersBadRequestNamingTheLimit()
         => (await RefusalAsync([Class([.. AreasClosingGaps(9_000), .. SeparateAreas(10_000).Select(ToJson)])]))
             .Should().Contain("more than 450000000 comparisons of their areas and holes");
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputeAsync_AreasThatCrossThemselvesOverTheTotal_AnswersBadRequestNamingTheTotal()
+        => (await RefusalAsync([Class([Tangle(LinesOfHalfTheTotal), Tangle(LinesOfHalfTheTotal)])]))
+            .Should().Contain("themselves in more than 5000 places in total");
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void CheckInProcess_ClassesThatCrossThemselvesOverTheTotal_AreRefused()
+    {
+        var corners = CornersOfTangle(LinesOfHalfTheTotal);
+        var area = new GeometryFactory().CreatePolygon([.. corners.Append(corners[0]).Select(static at => new Coordinate(at.X, at.Y))]);
+        var budget = new GeometryServiceOverlayBudget(2_000_000);
+        var check = () => budget.CheckInProcess(area);
+
+        check.Should().NotThrow();
+        check.Should().Throw<GeometryServiceLimitException>().WithMessage("*5000 places in total*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void CountSelfContacts_AreaWithRepeatedPoints_CountsNone()
+    {
+        var corners = Enumerable.Range(0, 5_000).Select(static i => 2 * Math.PI * (i % 4_999) / 4_999)
+            .Select(static angle => new Coordinate(Math.Cos(angle), Math.Sin(angle)));
+        var area = new GeometryFactory().CreatePolygon([.. corners.SelectMany(static corner => new[] { corner, corner.Copy() })]);
+
+        JoinedAreaHoles.CountSelfContacts(area, 1_000).Should().Be(0);
+    }
 
     [UnitTest]
     [Operation(Operations.Query)]
@@ -259,6 +293,17 @@ public sealed class ImageServerTrainingAreaLimitTests
             Polygon([.. ends, (3 * count, below + 1), (0, below + 1), (0, below)])
         ];
     }
+
+    // One ring that runs along every row and then along every column.
+    private static (int X, int Y)[] CornersOfTangle(int lines)
+    {
+        var end = 2 * lines;
+        var rows = Enumerable.Range(0, lines).SelectMany(i => i % 2 == 0 ? new[] { (-1, 2 * i), (end, 2 * i) } : [(end, 2 * i), (-1, 2 * i)]);
+        var columns = Enumerable.Range(0, lines).SelectMany(i => i % 2 == 0 ? new[] { ((2 * i) + 1, end), ((2 * i) + 1, -1) } : [((2 * i) + 1, -1), ((2 * i) + 1, end)]);
+        return [.. rows, .. columns];
+    }
+
+    private static string Tangle(int lines) => Polygon(CornersOfTangle(lines));
 
     private static string Polygon((int X, int Y)[] ring)
         => $$"""{"rings":[[{{string.Join(',', ring.Select(static at => $"[{at.X},{at.Y}]"))}}]]}""";
