@@ -189,6 +189,9 @@ public sealed class ZarrCoverageJsonTests
         using var coverage = await ReadCoverageJsonAsync(registration, "?subset=lat(2:3),lon(4)");
 
         Values(coverage).Should().Equal(24, 34);
+        var domain = coverage.RootElement.GetProperty("domain");
+        domain.TryGetProperty("domainType", out _).Should().BeFalse("a CoverageJSON Grid domain requires referencing");
+        domain.TryGetProperty("referencing", out _).Should().BeFalse();
     }
 
     private static async Task<ZarrRegistration> CreateRegistrationAsync(int srid)
