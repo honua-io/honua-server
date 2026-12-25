@@ -246,7 +246,11 @@ def command_invoker(results, status, run):
     return invoke
 
 
-def execute(root, plan, run=subprocess.run, results_directory=None):
+def reuse_build(_root, _projects, _invoke):
+    """The caller already built every project of the plan."""
+
+
+def execute(root, plan, run=subprocess.run, results_directory=None, build=build_feedback):
     if not plan['projects']:
         print('No affected tests selected; no validation verdict was produced.', file=sys.stderr)
         return None
@@ -260,7 +264,7 @@ def execute(root, plan, run=subprocess.run, results_directory=None):
     # PATH dotnet preserves the supervisor/Flow admission wrapper.
     try:
         (results / 'result.json').write_text(json.dumps(status, indent=2) + '\n')
-        build_feedback(root, plan['projects'], invoke)
+        build(root, plan['projects'], invoke)
         run_feedback_tests(plan, results, invoke)
         status['status'] = 'passed'
     except (Exception, KeyboardInterrupt) as error:
@@ -284,8 +288,15 @@ def main():
     parser.add_argument('--unit-only', action='store_true', help='Omit component/integration shards')
     parser.add_argument('--results-directory', type=Path, help='Parent for a unique retained feedback run directory')
     parser.add_argument('--timings-dir', type=Path, help='Optional retained timing evidence; affects order only')
+    parser.add_argument('--built-plan', type=Path, help='Run this earlier plan output; its projects are already built')
     args = parser.parse_args()
+    if args.built_plan and args.operation != 'run':
+        parser.error('--built-plan needs the run operation')
     root = args.root.resolve()
+    if args.built_plan:
+        execute(root, json.loads(args.built_plan.read_text()), results_directory=args.results_directory,
+                build=reuse_build)
+        return
     module = planner(root)
     catalog = json.loads((root / '.github/test-projects.json').read_text())
     module.validate(root, catalog)

@@ -765,13 +765,18 @@ execution matrix and enforced test filters remain unchanged.
 
 ### Pre-PR and trailing affected execution
 
-`pre-pr-check.sh --affected-tests` restores once, builds the affected unit-test
-closure without analyzers, then runs unit tests by default. A markdown file under
+`pre-pr-check.sh --affected-tests` runs the checks of the PR Gate's Format and
+Fast-and-architecture jobs from the workflow's own step definitions
+(`pr-gate-checks.py`), plus the affected unit tests. It restores and builds once
+without analyzers, regenerates the projections before the tests, and puts the
+committed files back afterwards. `validate-pr-gate-checks.py` fails when the
+script and the workflow list different checks. A markdown file under
 `scripts/ci/` does not by itself select every isolated unit; executable files there,
 anything under `.github/`, and the shared build files still do. Pass `--integration`
 with `--affected-tests` to include affected integration shards. The independent
-PR Format check retains analyzer coverage. Positively classified docs/CI-only
-changes use the existing governance checks without starting a .NET build;
+PR analyzer jobs retain analyzer coverage. Positively classified docs/CI-only
+changes run the same PR Gate checks, whose own selection skips the .NET build for
+a docs-only change, and then the existing governance checks;
 unknown or invalid routing still fails closed. A full-build fallback retains
 these Stage 0 CPU limits and disables build analyzers; its validation scope is
 unchanged. Stage 0 uses

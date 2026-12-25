@@ -2146,6 +2146,7 @@ run_fixture scripts/ci/validate-foundation-families.sh scripts/ci/validate-found
 echo "Validating shared-router local test feedback..."
 if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-local-test-feedback.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-local-test-feedback.py
+  run_fixture scripts/ci/fixtures/validate-pr-gate-checks.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-gate-checks.py
 else
   echo "⚠️  Skipping local feedback fixtures (no working Python 3)."
 fi
