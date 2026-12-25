@@ -347,6 +347,10 @@ internal sealed partial class FeatureServerQueryHandler(
             HonuaTelemetry.SetSuccess(featureActivity, CountResponseItems(response));
             return (response, null);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (ArgumentException ex)
         {
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
