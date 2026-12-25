@@ -687,7 +687,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     private static List<FeatureEditHookRejection> FindMissingTargetRejections(
         FeatureEditBatch editBatch,
         HashSet<int> invalidUpdates,
-        IReadOnlyDictionary<long, Feature> storedById)
+        Dictionary<long, Feature> storedById)
     {
         var missing = new List<FeatureEditHookRejection>();
         for (var index = 0; index < editBatch.Updates.Length; index++)
