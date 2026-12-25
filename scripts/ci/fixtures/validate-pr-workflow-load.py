@@ -239,7 +239,7 @@ class PullRequestLoadTests(unittest.TestCase):
         # Protocol proofs and path-gated lanes run only when the diff selects them, so a skip is a pass.
         optional_proofs = {"protocol-client-tests", "serving-smoke-verdict", "postgres-compat", "aot-publish-smoke", "protocol-profiles"}
         dependencies = {"pr-gate", "fast-tests", "fast-server-tests", "format", "ci-router-validation",
-                        "affected-shards", *optional_proofs}
+                        "affected-shards", "previous-image-compatibility", *optional_proofs}
         if "server-test-producer" in jobs:
             dependencies.add("server-test-producer")
         self.assertEqual(set(required["needs"]), dependencies)
@@ -283,6 +283,25 @@ class PullRequestLoadTests(unittest.TestCase):
                         self.assertEqual(run_ready_verdict(dict(ready, **{dependency: result})), 0)
                     else:
                         self.assertNotEqual(run_ready_verdict(dict(ready, **{dependency: result})), 0)
+
+    def test_ready_pr_waits_for_the_previous_image_proof(self):
+        jobs = workflow("pr-gate.yml")["jobs"]
+        required = jobs["required"]
+        self.assertIn("previous-image-compatibility", required["needs"])
+        self.assertNotIn("continue-on-error", jobs["previous-image-compatibility"])
+        verdict = next(step for step in required["steps"] if "PREVIOUS_IMAGE_RESULT" in step.get("env", {}))
+        passing = {name: "success" for name in verdict["env"]}
+        # GitHub gives an empty result for a job that `needs` does not list, and so does not wait for.
+        not_awaited = ""
+        for result in ("success", "failure", "cancelled", "skipped", not_awaited):
+            with self.subTest(result=result):
+                environment = {**os.environ, **passing, "PREVIOUS_IMAGE_RESULT": result,
+                               "GITHUB_EVENT_NAME": "pull_request", "PR_IS_DRAFT": "false"}
+                run = subprocess.run(["bash"], input=verdict["run"], env=environment,
+                                     text=True, capture_output=True, timeout=10)
+                self.assertEqual(run.returncode == 0, result == "success")
+                if result != "success":
+                    self.assertIn(f"previous-image-compatibility={result}", run.stdout)
 
     def test_workflow_lint_runs_once_before_fast_build_and_diff_skips(self):
         steps = workflow("pr-gate.yml")["jobs"]["fast-tests"]["steps"]

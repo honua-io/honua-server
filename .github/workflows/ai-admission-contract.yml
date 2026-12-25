@@ -83,6 +83,7 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           nuget-cache-read-only: 'true'
       - name: Verify Docker test substrate and bind candidate identity
+        shell: bash
         run: |
           docker version
           git rev-parse HEAD | tee ai-admission-candidate.txt

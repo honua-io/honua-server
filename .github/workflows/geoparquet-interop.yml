@@ -104,6 +104,7 @@ jobs:
 
       - name: Open the exports in GDAL, DuckDB, PyArrow and GeoPandas
         if: ${{ !cancelled() }}
+        shell: bash
         run: |
           python3 scripts/ci/verify-geoparquet-export-interop.py artifacts/geoparquet-interop \
             | tee artifacts/test-results/geoparquet-export-interop.txt

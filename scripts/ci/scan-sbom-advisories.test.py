@@ -152,6 +152,16 @@ class AdvisoryConversionTests(unittest.TestCase):
             self.assertEqual(["CVE-2026-81002", "CVE-2026-81001"], [a["cveId"] for a in advisories])
             self.assertTrue(all(a["vexStatus"] == "affected" for a in advisories))
 
+    def test_a_run_without_a_report_says_nothing_was_scanned(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary.md"
+            command = ["--trivy-dir", tmp, "--summary-md", str(summary)]
+            self.assertEqual(1, conv.main(command))
+            self.assertIn("Nothing was scanned", summary.read_text(encoding="utf-8"))
+            _write_json(os.path.join(tmp, "clean.trivy.json"), {"Results": []})
+            self.assertEqual(0, conv.main(command))
+            self.assertIn("No actionable HIGH/CRITICAL", summary.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

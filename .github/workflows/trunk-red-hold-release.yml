@@ -1,14 +1,14 @@
 name: Trunk-red hold release
 
-# auto-merge-ready.yml labels a PR trunk-red-hold instead of arming it while the newest completed
-# full CI run on trunk is red. When a full run on trunk succeeds, this removes the label from every
+# auto-merge-ready.yml labels a PR trunk-red-hold instead of arming it while the newest
+# full CI verdict on trunk is red. When a full run on trunk succeeds, this removes the label from every
 # open PR; the bot's unlabeled event re-runs auto-merge-ready.yml, which now sees a green trunk and
 # arms the PR. While the repository variable CLIENT_INTEROP_BLOCKS_TRUNK is
 # `true`, the newest full Real-Client Interop Matrix run on trunk must be green
 # too, and its green run also releases holds. A full CI run dispatched with the
 # Actions token raises no workflow_run event, so its CI Gate dispatches this
-# workflow with its own run id, and the job waits for that run to settle and
-# applies the same conditions to it. The job checks out nothing and only calls the API.
+# workflow with its own run id, and the job waits for that run to settle before
+# the newest verdict is read. The job checks out nothing and only calls the API.
 on:
   workflow_run:
     workflows: [CI, "Real-Client Interop Matrix (Nightly)"]
@@ -32,6 +32,7 @@ jobs:
     outputs:
       release: ${{ steps.verdict.outputs.release }}
       run_url: ${{ steps.verdict.outputs.run_url }}
+      run_attempt: ${{ steps.verdict.outputs.run_attempt }}
     steps:
       - name: Read the run's verdict once it settles
         id: verdict
@@ -51,27 +52,10 @@ jobs:
                   && run.path === '.github/workflows/ci.yml'
                   && ['schedule', 'workflow_dispatch'].includes(run.event)
                   && ((run.display_title || '').startsWith('CI full') || (run.display_title || '').startsWith('CI routed '));
-                // A newer full or routed run that went red keeps the holds this older green run would lift.
-                const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
-                const isFullVerdict = candidate => {
-                  const title = candidate.display_title || '';
-                  return candidate.head_repository?.full_name === repoFullName
-                    && ['schedule', 'workflow_dispatch'].includes(candidate.event)
-                    && (title.startsWith('CI full') || title.startsWith('CI routed '))
-                    && ['success', 'failure', 'timed_out', 'startup_failure'].includes(candidate.conclusion);
-                };
-                let newest;
-                for (let page = 1; !newest && page <= 20; page++) {
-                  const response = await github.rest.actions.listWorkflowRuns({
-                    ...context.repo, workflow_id: 'ci.yml', branch: 'trunk', status: 'completed', per_page: 100, page });
-                  newest = response.data.workflow_runs.find(isFullVerdict);
-                  if (!/;\s*rel="next"/.test(response.headers?.link ?? '')) break;
-                }
-                const newestIsGreen = !newest || newest.id === run.id || newest.conclusion === 'success';
-                const release = fullTrunkRun && newestIsGreen;
-                core.info(`${run.html_url} concluded ${run.conclusion}; ${release ? 'releasing holds' : 'holds stay'}.`);
-                core.setOutput('release', String(release));
+                core.info(`${run.html_url} concluded ${run.conclusion}; ${fullTrunkRun ? 'checking the newest verdict' : 'holds stay'}.`);
+                core.setOutput('release', String(fullTrunkRun));
                 core.setOutput('run_url', run.html_url);
+                core.setOutput('run_attempt', String(run.run_attempt));
                 return;
               }
               await new Promise(resolve => setTimeout(resolve, 30000));
@@ -116,31 +100,52 @@ jobs:
         env:
           CLIENT_INTEROP_BLOCKS_TRUNK: ${{ vars.CLIENT_INTEROP_BLOCKS_TRUNK }}
           GREEN_RUN_URL: ${{ github.event.workflow_run.html_url || needs.dispatched-run.outputs.run_url }}
+          GREEN_RUN_WORKFLOW: ${{ github.event.workflow_run.path || '.github/workflows/ci.yml' }}
+          GREEN_RUN_ID: ${{ github.event.workflow_run.id || inputs.after_run }}
+          GREEN_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || needs.dispatched-run.outputs.run_attempt }}
         with:
           github-token: ${{ steps.bot.outputs.token }}
           script: |
             const verdicts = ['success', 'failure', 'timed_out', 'startup_failure'];
-            const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
+            // While a finished run is run again, and when that attempt is cancelled, the last attempt with a
+            // verdict still speaks for the run. auto-merge-ready.test.js keeps the copies of this function equal.
+            const attemptWithVerdict = async run => {
+              let attempt = run;
+              while (!verdicts.includes(attempt.conclusion) && attempt.run_attempt > 1) {
+                const earlier = await github.rest.actions.getWorkflowRunAttempt({
+                  ...context.repo, run_id: run.id, attempt_number: attempt.run_attempt - 1 });
+                attempt = earlier.data;
+              }
+              return verdicts.includes(attempt.conclusion) ? attempt : undefined;
+            };
+            const newestFull = async (workflow_id, titles) => {
+              const isFullRun = run => run.head_repository?.full_name === `${context.repo.owner}/${context.repo.repo}`
+                && ['schedule', 'workflow_dispatch'].includes(run.event)
+                && titles.some(prefix => (run.display_title || '').startsWith(prefix));
+              for (let page = 1; page <= 20; page++) {
+                const response = await github.rest.actions.listWorkflowRuns({
+                  ...context.repo, workflow_id, branch: 'trunk', per_page: 100, page });
+                for (const run of response.data.workflow_runs.filter(isFullRun)) {
+                  const verdict = await attemptWithVerdict(run);
+                  if (verdict) return verdict;
+                }
+                if (!/;\s*rel="next"/.test(response.headers?.link ?? '')) break;
+              }
+              return undefined;
+            };
             const checks = [['ci.yml', ['CI full', 'CI routed ']]];
             if (process.env.CLIENT_INTEROP_BLOCKS_TRUNK === 'true') {
               checks.push(['client-interop-nightly.yml', ['Real-Client Interop full']]);
             }
+            // The list can still show the run that just went green as running, which leaves an older verdict of
+            // its workflow. Run ids increase with every new run.
+            const greenId = Number(process.env.GREEN_RUN_ID);
+            const olderThanGreenRun = (workflow_id, run) =>
+              process.env.GREEN_RUN_WORKFLOW === `.github/workflows/${workflow_id}`
+              && (run.id < greenId || (run.id === greenId && run.run_attempt < Number(process.env.GREEN_RUN_ATTEMPT)));
             for (const [workflow_id, titles] of checks) {
-              const isFullVerdict = run => {
-                const title = run.display_title || '';
-                return run.head_repository?.full_name === repoFullName
-                  && ['schedule', 'workflow_dispatch'].includes(run.event)
-                  && titles.some(prefix => title.startsWith(prefix))
-                  && verdicts.includes(run.conclusion);
-              };
-              let newest;
-              for (let page = 1; !newest && page <= 20; page++) {
-                const response = await github.rest.actions.listWorkflowRuns({
-                  ...context.repo, workflow_id, branch: 'trunk', status: 'completed', per_page: 100, page });
-                newest = response.data.workflow_runs.find(isFullVerdict);
-                if (!/;\s*rel="next"/.test(response.headers?.link ?? '')) break;
-              }
-              if (newest && newest.conclusion !== 'success') {
+              const newest = await newestFull(workflow_id, titles);
+              if (newest && newest.conclusion !== 'success' && !olderThanGreenRun(workflow_id, newest)) {
                 core.info(`Holds stay: ${newest.html_url} concluded ${newest.conclusion}.`);
                 return;
               }

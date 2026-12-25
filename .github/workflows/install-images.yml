@@ -228,6 +228,7 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           IMAGE: ${{ matrix.image.name }}
+        shell: bash
         run: |
           token=$(curl -fsS 'https://ghcr.io/token?service=ghcr.io&scope=repository:honua-io/honua-server:pull' | jq -er '.token')
           curl -fsS -H "Authorization: Bearer $token" \

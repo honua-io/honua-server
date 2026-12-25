@@ -272,7 +272,7 @@ class WorkflowCompletion(unittest.TestCase):
             self.assertEqual(gate['jobs'][job].get('if'), condition, job)
         self.assertEqual(gate['jobs']['required']['name'],
                          "${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}")
-        self.assertEqual(gate['jobs']['required']['needs'], ['pr-gate', 'fast-tests', 'fast-server-tests', 'format', 'ci-router-validation', 'affected-shards', 'server-test-producer', 'protocol-client-tests', 'serving-smoke-verdict', 'postgres-compat', 'aot-publish-smoke', 'protocol-profiles'])
+        self.assertEqual(gate['jobs']['required']['needs'], ['pr-gate', 'fast-tests', 'fast-server-tests', 'format', 'ci-router-validation', 'affected-shards', 'server-test-producer', 'protocol-client-tests', 'serving-smoke-verdict', 'postgres-compat', 'aot-publish-smoke', 'protocol-profiles', 'previous-image-compatibility'])
         # Evaluate actual Actions expressions for the expensive steps. True and
         # false/absent classification must respectively skip and preserve them.
         for verdict in ('true', 'false', ''):
@@ -336,7 +336,7 @@ class WorkflowCompletion(unittest.TestCase):
                 env = dict(os.environ, GITHUB_EVENT_NAME='pull_request', SERVER_PRODUCER_RESULT='success',
                            PROTOCOL_CLIENT_RESULT='skipped', SERVING_SMOKE_RESULT='skipped',
                            POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped',
-                           PROTOCOL_PROFILES_RESULT='skipped',
+                           PROTOCOL_PROFILES_RESULT='skipped', PREVIOUS_IMAGE_RESULT='success',
                            **{name: 'success' for name in keys})
                 env[key] = result
                 run = subprocess.run(['bash', '-c', aggregate], capture_output=True, env=env)
