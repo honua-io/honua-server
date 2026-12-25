@@ -514,25 +514,14 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
                 warnings);
         }
 
-        JsonElement mapLibre;
-        try
-        {
-            using var document = JsonDocument.Parse(merged.MapLibreStyleJson);
-            mapLibre = document.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, "Converted MapLibre style is not valid JSON.", warnings);
-        }
-
-        var result = await StoreLayerStyleAsync(
+        var result = await _styleService.SaveMergedDrawingInfoStyleAsync(
             resource,
-            new LayerStyleDocument
+            new MergedDrawingInfoStyleWrite
             {
                 LayerId = storageLayerId.Value,
-                MapLibreStyle = mapLibre,
+                MapLibreStyleJson = merged.MapLibreStyleJson,
+                DrawingInfoJson = drawingInfoJson,
                 ExpectedVersion = options.ExpectedVersion,
-                DrawingInfo = drawingInfo,
             },
             cancellationToken).ConfigureAwait(false);
         var combinedWarnings = CombineWarnings(warnings, result.UnsupportedSymbolizers);

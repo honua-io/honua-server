@@ -306,6 +306,32 @@ public sealed partial class DrawingInfoStyleMergeTests
         layerCatalog.StoredMapLibreJson.Should().Be(multiFilteredStyle);
     }
 
+    [UnitTest]
+    public async Task OgcLayerStyle_OutlineBeforePrimaryRemovedWithLabels_UpdatesLabelWithoutThrowing()
+    {
+        const string outlineFirstStyle = """
+            {"version":8,"sources":{"s":{"type":"vector"}},"layers":[
+              {"id":"out","type":"line","source":"s","source-layer":"parcels","paint":{"line-color":"#111111","line-width":1}},
+              {"id":"fill","type":"fill","source":"s","source-layer":"parcels","paint":{"fill-color":"#336699"}},
+              {"id":"lbl","type":"symbol","source":"s","source-layer":"parcels","layout":{"text-field":["get","old_name"]}}]}
+            """;
+        const string dropOutlineAddLabel = """
+            {"renderer":{"type":"simple","symbol":{"type":"esriSFS","style":"esriSFSSolid","color":[10,20,30,255]}},
+             "labelingInfo":[{"labelExpressionInfo":{"expression":"$feature.new_name"},"symbol":{"type":"esriTS","color":[0,0,0,255]}}]}
+            """;
+        var layerCatalog = new InMemoryLayerStyleCatalog(outlineFirstStyle, version: 1);
+        var styleService = new LayerStyleService(layerCatalog, NullLogger<LayerStyleService>.Instance);
+        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog, new GeoServicesStyleConverter());
+
+        var result = await projection.UpdateStyleFromDrawingInfoAsync(ResourceId, dropOutlineAddLabel, new OgcStyleWriteOptions());
+
+        result.Status.Should().Be(OgcStyleUpdateStatus.Updated);
+        var layers = JsonNode.Parse(layerCatalog.StoredMapLibreJson!)!["layers"]!.AsArray();
+        layers.Select(l => l!["id"]!.GetValue<string>()).Should().Equal("fill", "lbl");
+        layers[0]!["paint"]!["fill-color"]!.GetValue<string>().Should().Be("rgba(10,20,30,1)");
+        layers[1]!["layout"]!["text-field"]!.ToJsonString().Should().Contain("new_name");
+    }
+
     private static void AssertPreservedAndUpdated(string storedJson, string expectedPrimaryColor, double expectedOutlineWidth)
     {
         var root = JsonNode.Parse(storedJson)!.AsObject();

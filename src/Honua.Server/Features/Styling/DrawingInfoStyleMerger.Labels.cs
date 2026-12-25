@@ -42,8 +42,8 @@ internal static partial class DrawingInfoStyleMerger
 
     private static void MergeLabelLayers(MergeDocuments docs)
     {
-        var primaryIndex = docs.Selection.PrimaryIndex;
-        var primary = docs.ExistingLayers[primaryIndex] as JsonObject;
+        var primary = docs.PrimaryLayer ?? docs.ExistingLayers[docs.Selection.PrimaryIndex] as JsonObject;
+        var primaryIndex = primary is not null ? docs.ExistingLayers.IndexOf(primary) : docs.Selection.PrimaryIndex;
         var primarySource = GetString(primary?["source"]);
         var primarySourceLayer = GetString(primary?["source-layer"]);
 

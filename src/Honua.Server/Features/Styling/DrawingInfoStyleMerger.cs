@@ -136,6 +136,7 @@ internal static partial class DrawingInfoStyleMerger
                 ConvertedRoot = convertedRoot,
                 ConvertedLayers = convertedLayers,
                 Selection = selection,
+                PrimaryLayer = existingLayers[selection.PrimaryIndex] as JsonObject,
                 Layer = request.Layer,
             },
         };
@@ -162,6 +163,8 @@ internal static partial class DrawingInfoStyleMerger
         public required JsonArray ConvertedLayers { get; init; }
 
         public required LayerSelection Selection { get; init; }
+
+        public JsonObject? PrimaryLayer { get; init; }
 
         public required StyleLayerDescriptor Layer { get; init; }
     }
