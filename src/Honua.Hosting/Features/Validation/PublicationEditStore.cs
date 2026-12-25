@@ -41,7 +41,7 @@ internal sealed record PublicationEditTarget(MetadataV2GraphSnapshot Snapshot, M
     internal async Task<PublicationEditStore?> ResolveSourceAsync(HttpContext context, CancellationToken cancellationToken)
     {
         if (Service is null || context.RequestServices.GetService<FeatureProviderQueryRouter>() is not { } router ||
-            Snapshot.ResolveResource(Publication) is not { } resource ||
+            Snapshot.ResolveResource(Publication) is not { Type: not MetadataV2ObjectType.RasterDataset } resource ||
             Snapshot.ResolveStorageLayerId(Publication, resource) is not { } layerId)
         {
             return null;

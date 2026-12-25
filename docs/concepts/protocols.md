@@ -50,7 +50,7 @@ Honua serves every published layer through multiple protocols at once — the sa
 | Zarr datacube tiles | `/api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}` | MapLibre, web tile clients | Read-only PNG slice rendering from registered Zarr coverage stores (`/api/v1/admin/zarr-stores`) |
 | Cloud rasters (COG) | registered via admin API, served via ImageServer / WCS / OGC Coverages | Raster pipelines | Cloud-optimized GeoTIFFs in S3/Azure served without copying |
 
-Protocols are enabled per service; a layer is reachable through every protocol its service lists. Read-only providers expose the same surfaces minus write operations. See [Data model](data-model.md).
+Protocols are enabled per service; a layer is reachable through every protocol its service lists. Read-only providers expose the same surfaces minus write operations. Raster layers are read-only: feature edits, attachments and version management apply to feature layers. See [Data model](data-model.md).
 
 Surfaces marked **(Pro)** / **(Enterprise)** require a signed license; everything unmarked is Community. The machine-readable capability vocabulary behind this matrix is [`docs/gis/data/capability-keys.v1.json`](../gis/data/capability-keys.v1.json) (generated from `CapabilityKeyCatalog.cs`) — keep the matrix in sync with it, and query `/api/v1/capabilities/manifest` for what a running deployment supports.
 

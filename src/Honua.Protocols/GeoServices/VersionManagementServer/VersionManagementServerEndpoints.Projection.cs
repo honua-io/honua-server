@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -149,7 +150,7 @@ public static partial class VersionManagementServerEndpoints
         {
             if (!string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal)
                 || !snapshot.IsRoutable(publication, ServiceProtocols.FeatureServer)
-                || snapshot.ResolveResource(publication) is not { } resource
+                || snapshot.ResolveResource(publication) is not { Type: not MetadataV2ObjectType.RasterDataset } resource
                 || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
                 continue;
@@ -169,6 +170,27 @@ public static partial class VersionManagementServerEndpoints
         }
 
         return entries;
+    }
+
+    private static async Task<(IResult? Gate, MetadataV2Service? Service, IReadOnlyDictionary<string, StringValues>? Values, Guid VersionId)>
+        AuthorizeVersionEditAsync(RouteVersionCall call, IVersionManager versionManager, CancellationToken cancellationToken)
+    {
+        var authorized = await AuthorizeReadServiceAndVersionAsync(
+            call.ServiceId, call.VersionGuid, call.Context, versionManager, cancellationToken).ConfigureAwait(false);
+        return authorized.Gate is null
+            && await RequireFeatureLayerAsync(authorized.Service!, new ContextToken(call.Context, cancellationToken)).ConfigureAwait(false) is { } refusal
+                ? (refusal, null, null, Guid.Empty)
+                : authorized;
+    }
+
+    // A version holds edits of features, so a service without a feature layer has nothing to version.
+    private static async Task<IResult?> RequireFeatureLayerAsync(MetadataV2Service service, ContextToken call)
+    {
+        var graphProvider = call.Context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
+        var snapshot = await graphProvider.GetCurrentAsync(call.CancellationToken).ConfigureAwait(false);
+        return CollectServiceLayerEntries(service, snapshot, call.Context).Count > 0
+            ? null
+            : StandardErrorHelpers.CreateBadRequest(call.Context, "This service has no feature layers. Version management covers feature layers only.");
     }
 
     private static async Task<(VersionRestoreRowsRequest Request, VmsLayerMap? LayerMap, IResult? Error)>
