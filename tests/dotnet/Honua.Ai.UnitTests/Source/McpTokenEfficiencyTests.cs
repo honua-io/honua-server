@@ -166,6 +166,55 @@ public sealed partial class McpTaxonomyAlignmentTests
         result.StructuredContent.Should().NotBeNull();
     }
 
+    [UnitTest]
+    public void McpGuide_MatchesInlineContentAndSummaryOnlyBehavior()
+    {
+        var guidePath = Path.Combine(FindRepoRoot(), "docs", "guides", "connect", "ai-agents-mcp.md");
+        var guide = File.ReadAllText(guidePath);
+
+        guide.Should().NotContain("Every successful tool result returns its data twice");
+        guide.Should().Contain("`honua_query_features`");
+        guide.Should().Contain($"{McpToolHelpers.MaxInlineTextContentBytes / 1024} KiB");
+        guide.Should().Contain("read structuredContent");
+
+        var summaryOnly = McpToolHelpers.SuccessSummaryOnlyResult(
+            BuildRepresentativeQueryPage(featureCount: 1),
+            MapToolJsonContext.Default.McpQueryFeaturesOutput,
+            SummarizeForMeasurement);
+        summaryOnly.Content.Should().ContainSingle();
+        summaryOnly.Content[0].Text.Should().Contain("structuredContent");
+        summaryOnly.StructuredContent.Should().NotBeNull();
+
+        var capped = McpToolHelpers.SuccessResult(
+            BuildRepresentativeQueryPage(featureCount: 600),
+            MapToolJsonContext.Default.McpQueryFeaturesOutput);
+        capped.Content.Should().ContainSingle().Which.Text.Should().Be(
+            "Result payload exceeds inline text cap; read structuredContent.");
+        capped.StructuredContent.Should().NotBeNull();
+
+        var small = McpToolHelpers.SuccessResult(
+            BuildRepresentativeQueryPage(featureCount: 1),
+            MapToolJsonContext.Default.McpQueryFeaturesOutput,
+            SummarizeForMeasurement);
+        TextShouldEqualStructuredContent(small.Content[0].Text ?? string.Empty, small.StructuredContent);
+    }
+
+    private static string FindRepoRoot()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null)
+        {
+            if (File.Exists(Path.Combine(current.FullName, "docs", "guides", "connect", "ai-agents-mcp.md")))
+            {
+                return current.FullName;
+            }
+
+            current = current.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate repository root containing docs/guides/connect/ai-agents-mcp.md.");
+    }
+
     private static void TextShouldEqualStructuredContent(string text, JsonElement? structuredContent)
     {
         structuredContent.Should().NotBeNull();
