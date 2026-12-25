@@ -70,7 +70,7 @@ public sealed class ODataBatchOwnAddressTests(ODataProHost host, ITestOutputHelp
     public async Task JsonBatch_WriteNamedByTheOwnAddress_IsRun(string atomicityGroup)
     {
         var batch = $$$"""
-            {"requests":[{"id":"1","atomicityGroup":{{{atomicityGroup}}},"method":"POST","url":"{{{Resolve("{own}odata/")}}}Features","body":{"LayerId":0,"Attributes":{"name":"Own address city"}}}]}
+            {"requests":[{"id":"1","atomicityGroup":{{{atomicityGroup}}},"method":"POST","url":"{{{Resolve("{own}odata/")}}}Features","body":{"LayerId":0,"Attributes":{"name":"Own address city"} } }]}
             """;
         using var content = new StringContent(batch, Encoding.UTF8, "application/json");
 
