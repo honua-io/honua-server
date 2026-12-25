@@ -52,7 +52,7 @@ public sealed class AdminApiFailureReasonTests
     [InlineData("GlobalIdField must reference a declared UUID field.")]
     [InlineData("Exactly one of ReleasePackageId or ReleasePackage is required.")]
     public void RefusalWithAParameterSuffix_IsShownWithoutTheSuffix(string refusal)
-        => Assert.Equal($"{StatusLine}: {refusal}", DescribeAnswer(ApiResponse<object>.Failure(new ArgumentException(refusal, "patch").Message)));
+        => Assert.Equal($"{StatusLine}: {refusal}", DescribeAnswer(ApiResponse<object>.Failure($"{refusal} (Parameter 'patch')")));
 
     [UnitTest]
     public void MessageOfAnAnswerThatIsNotAFailure_KeepsTheStatusLine()
