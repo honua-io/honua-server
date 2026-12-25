@@ -52,6 +52,46 @@ internal static class BoundedXmlCoordinateTextReader
         }
     }
 
+    // Whitespace separates tuples, except beside a comma, where it belongs to the tuple.
+    internal static int CountSpacedTuples(ReadOnlySpan<char> text)
+    {
+        var tuples = 0;
+        var afterGap = true;
+        var afterComma = false;
+        foreach (var character in text)
+        {
+            if (char.IsWhiteSpace(character))
+            {
+                afterGap = true;
+                continue;
+            }
+
+            if (tuples == 0 || (afterGap && !afterComma && character != ','))
+            {
+                tuples++;
+            }
+
+            afterGap = false;
+            afterComma = character == ',';
+        }
+
+        return tuples;
+    }
+
+    internal static int CountTokens(ReadOnlySpan<char> text)
+    {
+        var tokens = 0;
+        var afterGap = true;
+        foreach (var character in text)
+        {
+            var isGap = character is ' ' or '\n' or '\r' or '\t';
+            tokens += afterGap && !isGap ? 1 : 0;
+            afterGap = isGap;
+        }
+
+        return tokens;
+    }
+
     internal static void AppendBoundedText(StringBuilder builder, string chunk, string formatLabel)
     {
         if (chunk.Length > MaxCoordinateStringLength - builder.Length)

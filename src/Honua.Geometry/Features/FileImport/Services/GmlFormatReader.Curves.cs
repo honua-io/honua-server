@@ -12,10 +12,10 @@ internal static partial class GmlFormatReader
     // Reads every position of a line or ring in document order: one posList or coordinates list, a run of
     // pos elements, or the positions of each LineStringSegment of a Curve joined end to start.
     private static async Task<(Coordinate[] Coordinates, GmlSrs ElementSrs)> ReadLinePositionsAsync(
-        XmlReader reader,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
+        var reader = context.Reader;
         var elementLocalName = reader.LocalName;
         if (reader.IsEmptyElement)
         {
@@ -23,7 +23,7 @@ internal static partial class GmlFormatReader
         }
 
         var depth = reader.Depth;
-        var positions = new LinePositions(reader, ResolveElementSrs(reader, inheritedSrs));
+        var positions = new LinePositions(reader, ResolveElementSrs(reader, context.InheritedSrs));
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -40,7 +40,9 @@ internal static partial class GmlFormatReader
             }
         }
 
-        return (positions.ToArray(), positions.Srs);
+        var coordinates = positions.ToArray();
+        context.Budget.AddVertices(coordinates.Length);
+        return (coordinates, positions.Srs);
     }
 
     private static bool IsEndOfElement(XmlReader reader, string elementLocalName, int depth)
@@ -152,7 +154,7 @@ internal static partial class GmlFormatReader
 
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName is "PolygonPatch" or "Triangle" or "Rectangle")
             {
-                patches.Add(await ParsePolygonAsync(reader, context.Factory, srs, cancellationToken));
+                patches.Add(await ParsePolygonAsync(context with { InheritedSrs = srs }, cancellationToken));
             }
         }
 

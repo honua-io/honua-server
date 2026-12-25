@@ -23,10 +23,22 @@ internal static partial class GmlFormatReader
     private const int MaxGeometryCollectionDepth = 32;
     private const int MaxFeatureMembersScannedForCrs = 100;
     private const string FormatLabel = "GML";
+    private const int MaxPositionOrdinates = 3;
 
     private static readonly char[] _coordinateSeparators = { ' ', '\n', '\r', '\t' };
 
-    private readonly record struct GmlGeometryContext(XmlReader Reader, GeometryFactory Factory, GmlSrs InheritedSrs);
+    private readonly record struct GmlGeometryContext(XmlReader Reader, GeometryFactory Factory, GmlSrs InheritedSrs)
+    {
+        public required XmlFeatureBudget Budget { get; init; }
+    }
+
+    private readonly record struct GmlFeatureSource(XmlReader Reader, GeometryFactory Factory, GmlSrs InheritedSrs)
+    {
+        public required ImportLimits Limits { get; init; }
+
+        public GmlGeometryContext StartFeature()
+            => new(Reader, Factory, InheritedSrs) { Budget = new XmlFeatureBudget(Limits, FormatLabel) };
+    }
 
     private readonly record struct GmlCoordinateQuery(GmlSrs InheritedSrs, string PrimaryTag);
 
@@ -144,8 +156,12 @@ internal static partial class GmlFormatReader
         return ImportCoordinateSystem.FromDetection(null, ImportCrsProvenance.Unknown);
     }
 
+    internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(Stream stream, CancellationToken cancellationToken)
+        => ReadStreamingAsync(stream, ImportLimits.Default, cancellationToken);
+
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
+        ImportLimits limits,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var settings = BuildXmlReaderSettings();
@@ -194,7 +210,8 @@ internal static partial class GmlFormatReader
             // Enter a featureMember / member / featureMembers wrapper
             if (localName is "featureMember" or "member" or "featureMembers")
             {
-                await foreach (var feature in ReadFeatureMemberAsync(reader, geometryFactory, collectionSrs, cancellationToken))
+                var source = new GmlFeatureSource(reader, geometryFactory, collectionSrs) { Limits = limits };
+                await foreach (var feature in ReadFeatureMemberAsync(source, cancellationToken))
                 {
                     yield return UnreadableSourceFeature.AtIndex(feature, featureIndex++);
                 }
@@ -207,11 +224,10 @@ internal static partial class GmlFormatReader
     // -----------------------------------------------------------------------
 
     private static async IAsyncEnumerable<IFeature> ReadFeatureMemberAsync(
-        XmlReader reader,
-        GeometryFactory factory,
-        GmlSrs inheritedSrs,
+        GmlFeatureSource source,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var reader = source.Reader;
         if (reader.IsEmptyElement)
         {
             yield break;
@@ -246,7 +262,7 @@ internal static partial class GmlFormatReader
                 continue;
             }
 
-            var feature = await ParseFeatureElementAsync(reader, factory, inheritedSrs, cancellationToken);
+            var feature = await ParseFeatureElementAsync(source.StartFeature(), cancellationToken);
             if (feature != null)
             {
                 yield return feature;
@@ -255,11 +271,10 @@ internal static partial class GmlFormatReader
     }
 
     private static async Task<IFeature?> ParseFeatureElementAsync(
-        XmlReader reader,
-        GeometryFactory factory,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
+        var reader = context.Reader;
         if (reader.IsEmptyElement)
         {
             return null;
@@ -294,7 +309,7 @@ internal static partial class GmlFormatReader
             // GML geometry elements are in the GML namespace
             if (IsGmlNamespace(childNs))
             {
-                var parsed = await TryReadFeatureGeometryAsync(new GmlGeometryContext(reader, factory, inheritedSrs), cancellationToken);
+                var parsed = await TryReadFeatureGeometryAsync(context, cancellationToken);
                 unreadableReason ??= parsed.UnreadableReason;
                 if (parsed.Geometry != null || parsed.UnreadableReason != null)
                 {
@@ -313,6 +328,7 @@ internal static partial class GmlFormatReader
             // Try to read property value — may be a geometry or a text value
             var propertyLocalName = childLocal;
             var attributeName = AttributeNameOf(reader);
+            context.Budget.AddAttribute(attributeName);
             var propertyDepth = reader.Depth;
             if (reader.IsEmptyElement)
             {
@@ -338,13 +354,14 @@ internal static partial class GmlFormatReader
 
                 if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
                 {
+                    context.Budget.AddText(reader.Value.Length);
                     BoundedXmlCoordinateTextReader.AppendBoundedText(propertyTextBuilder ??= new StringBuilder(), reader.Value, FormatLabel);
                     continue;
                 }
 
                 if (reader.NodeType == XmlNodeType.Element && IsGmlNamespace(reader.NamespaceURI))
                 {
-                    var parsed = await TryReadFeatureGeometryAsync(new GmlGeometryContext(reader, factory, inheritedSrs), cancellationToken);
+                    var parsed = await TryReadFeatureGeometryAsync(context, cancellationToken);
                     unreadableReason ??= parsed.UnreadableReason;
                     propertyGeom = parsed.Geometry ?? propertyGeom;
                 }
@@ -412,14 +429,14 @@ internal static partial class GmlFormatReader
 
         return context.Reader.LocalName switch
         {
-            "Point" => await ParsePointAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
+            "Point" => await ParsePointAsync(context, cancellationToken),
             "LineString" or "Curve" => await ParseLineStringAsync(context, cancellationToken),
-            "LinearRing" => await ParseLinearRingAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
-            "Polygon" => await ParsePolygonAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
+            "LinearRing" => await ParseLinearRingAsync(context, cancellationToken),
+            "Polygon" => await ParsePolygonAsync(context, cancellationToken),
             "Surface" => await ParseSurfaceAsync(context, cancellationToken),
-            "MultiPoint" => await ParseMultiPointAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
-            "MultiLineString" or "MultiCurve" => await ParseMultiLineStringAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
-            "MultiPolygon" or "MultiSurface" => await ParseMultiPolygonAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
+            "MultiPoint" => await ParseMultiPointAsync(context, cancellationToken),
+            "MultiLineString" or "MultiCurve" => await ParseMultiLineStringAsync(context, cancellationToken),
+            "MultiPolygon" or "MultiSurface" => await ParseMultiPolygonAsync(context, cancellationToken),
             "MultiGeometry" or "GeometryCollection" => await ParseGeometryCollectionAsync(context, collectionDepth, cancellationToken),
             _ => null
         };
@@ -468,13 +485,13 @@ internal static partial class GmlFormatReader
     }
 
     private static async Task<Point?> ParsePointAsync(
-        XmlReader reader,
-        GeometryFactory factory,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
-        var payload = await ReadGeometryCoordinatesAsync(reader, new GmlCoordinateQuery(inheritedSrs, "pos"), cancellationToken)
+        var reader = context.Reader;
+        var payload = await ReadGeometryCoordinatesAsync(reader, new GmlCoordinateQuery(context.InheritedSrs, "pos"), cancellationToken)
             ?? throw new UnreadableGeometryException("the Point has no position");
+        context.Budget.AddVertices(1);
         var coordinate = ParsePos(payload.Text, payload.Dimension)
             ?? throw new UnreadableGeometryException("the position is not a list of numbers");
 
@@ -483,7 +500,7 @@ internal static partial class GmlFormatReader
             SwapXy(coordinate);
         }
 
-        var point = factory.CreatePoint(coordinate);
+        var point = context.Factory.CreatePoint(coordinate);
         if (payload.ElementSrs.Srid is { } srid)
         {
             point.SRID = srid;
@@ -496,7 +513,7 @@ internal static partial class GmlFormatReader
         GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
-        var (coordinates, elementSrs) = await ReadLinePositionsAsync(context.Reader, context.InheritedSrs, cancellationToken);
+        var (coordinates, elementSrs) = await ReadLinePositionsAsync(context, cancellationToken);
         if (coordinates.Length < 2)
         {
             throw new UnreadableGeometryException("the line has fewer than 2 positions");
@@ -512,19 +529,17 @@ internal static partial class GmlFormatReader
     }
 
     private static async Task<LinearRing> ParseLinearRingAsync(
-        XmlReader reader,
-        GeometryFactory factory,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
-        var (coordinates, elementSrs) = await ReadLinePositionsAsync(reader, inheritedSrs, cancellationToken);
+        var (coordinates, elementSrs) = await ReadLinePositionsAsync(context, cancellationToken);
         coordinates = EnsureClosedRing(coordinates);
         if (coordinates.Length < 4)
         {
             throw new UnreadableGeometryException("a ring has fewer than 3 distinct positions");
         }
 
-        var ring = factory.CreateLinearRing(coordinates);
+        var ring = context.Factory.CreateLinearRing(coordinates);
         if (elementSrs.Srid is { } srid)
         {
             ring.SRID = srid;
@@ -534,11 +549,10 @@ internal static partial class GmlFormatReader
     }
 
     private static async Task<Polygon> ParsePolygonAsync(
-        XmlReader reader,
-        GeometryFactory factory,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
+        var reader = context.Reader;
         if (reader.IsEmptyElement)
         {
             throw new UnreadableGeometryException($"the {reader.LocalName} element is empty");
@@ -546,7 +560,7 @@ internal static partial class GmlFormatReader
 
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
-        var srs = ResolveElementSrs(reader, inheritedSrs);
+        var srs = ResolveElementSrs(reader, context.InheritedSrs);
         int? srid = srs.Srid;
         LinearRing? outerRing = null;
         var innerRings = new List<LinearRing>();
@@ -572,7 +586,7 @@ internal static partial class GmlFormatReader
             // GML 3: <exterior>/<interior> containing <LinearRing>
             if (reader.LocalName is "outerBoundaryIs" or "exterior")
             {
-                outerRing = await ParseRingMemberAsync(reader, factory, srs, cancellationToken);
+                outerRing = await ParseRingMemberAsync(context with { InheritedSrs = srs }, cancellationToken);
             }
             else if (reader.LocalName is "innerBoundaryIs" or "interior")
             {
@@ -582,12 +596,12 @@ internal static partial class GmlFormatReader
                         $"GML polygon interior ring count exceeds the maximum of {BoundedXmlCoordinateTextReader.MaxPolygonRings:N0}.");
                 }
 
-                innerRings.Add(await ParseRingMemberAsync(reader, factory, srs, cancellationToken));
+                innerRings.Add(await ParseRingMemberAsync(context with { InheritedSrs = srs }, cancellationToken));
             }
             else if (reader.LocalName == "LinearRing")
             {
                 // GML 2 may nest LinearRing directly under Polygon
-                var ring = await ParseLinearRingAsync(reader, factory, srs, cancellationToken);
+                var ring = await ParseLinearRingAsync(context with { InheritedSrs = srs }, cancellationToken);
                 outerRing ??= ring;
             }
         }
@@ -597,7 +611,7 @@ internal static partial class GmlFormatReader
             throw new UnreadableGeometryException($"the {elementLocalName} has no exterior ring");
         }
 
-        var polygon = factory.CreatePolygon(outerRing, innerRings.Count > 0 ? innerRings.ToArray() : null);
+        var polygon = context.Factory.CreatePolygon(outerRing, innerRings.Count > 0 ? innerRings.ToArray() : null);
         if (srid.HasValue)
         {
             polygon.SRID = srid.Value;
@@ -607,11 +621,10 @@ internal static partial class GmlFormatReader
     }
 
     private static async Task<LinearRing> ParseRingMemberAsync(
-        XmlReader reader,
-        GeometryFactory factory,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
+        var reader = context.Reader;
         var memberLocalName = reader.LocalName;
         if (reader.IsEmptyElement)
         {
@@ -619,7 +632,7 @@ internal static partial class GmlFormatReader
         }
 
         var depth = reader.Depth;
-        var srs = ResolveElementSrs(reader, inheritedSrs);
+        var srs = ResolveElementSrs(reader, context.InheritedSrs);
 
         while (await reader.ReadAsync())
         {
@@ -635,7 +648,7 @@ internal static partial class GmlFormatReader
 
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "LinearRing")
             {
-                return await ParseLinearRingAsync(reader, factory, srs, cancellationToken);
+                return await ParseLinearRingAsync(context with { InheritedSrs = srs }, cancellationToken);
             }
         }
 
@@ -646,11 +659,10 @@ internal static partial class GmlFormatReader
         => Enumerable.Range(0, polygonal.NumGeometries).Select(index => (Polygon)polygonal.GetGeometryN(index));
 
     private static async Task<MultiPoint?> ParseMultiPointAsync(
-        XmlReader reader,
-        GeometryFactory factory,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
+        var reader = context.Reader;
         if (reader.IsEmptyElement)
         {
             return null;
@@ -658,7 +670,7 @@ internal static partial class GmlFormatReader
 
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
-        var srs = ResolveElementSrs(reader, inheritedSrs);
+        var srs = ResolveElementSrs(reader, context.InheritedSrs);
         int? srid = srs.Srid;
         var points = new List<Point>();
 
@@ -676,7 +688,7 @@ internal static partial class GmlFormatReader
 
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "Point")
             {
-                var point = await ParsePointAsync(reader, factory, srs, cancellationToken);
+                var point = await ParsePointAsync(context with { InheritedSrs = srs }, cancellationToken);
                 if (point != null)
                 {
                     points.Add(point);
@@ -689,7 +701,7 @@ internal static partial class GmlFormatReader
             return null;
         }
 
-        var multiPoint = factory.CreateMultiPoint(points.ToArray());
+        var multiPoint = context.Factory.CreateMultiPoint(points.ToArray());
         if (srid.HasValue)
         {
             multiPoint.SRID = srid.Value;
@@ -699,11 +711,10 @@ internal static partial class GmlFormatReader
     }
 
     private static async Task<MultiLineString?> ParseMultiLineStringAsync(
-        XmlReader reader,
-        GeometryFactory factory,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
+        var reader = context.Reader;
         if (reader.IsEmptyElement)
         {
             return null;
@@ -711,7 +722,7 @@ internal static partial class GmlFormatReader
 
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
-        var srs = ResolveElementSrs(reader, inheritedSrs);
+        var srs = ResolveElementSrs(reader, context.InheritedSrs);
         int? srid = srs.Srid;
         var lines = new List<LineString>();
 
@@ -736,7 +747,7 @@ internal static partial class GmlFormatReader
                     continue;
                 }
 
-                lines.Add(await ParseLineStringAsync(new GmlGeometryContext(reader, factory, srs), cancellationToken));
+                lines.Add(await ParseLineStringAsync(context with { InheritedSrs = srs }, cancellationToken));
             }
         }
 
@@ -745,7 +756,7 @@ internal static partial class GmlFormatReader
             return null;
         }
 
-        var multiLine = factory.CreateMultiLineString(lines.ToArray());
+        var multiLine = context.Factory.CreateMultiLineString(lines.ToArray());
         if (srid.HasValue)
         {
             multiLine.SRID = srid.Value;
@@ -755,11 +766,10 @@ internal static partial class GmlFormatReader
     }
 
     private static async Task<MultiPolygon?> ParseMultiPolygonAsync(
-        XmlReader reader,
-        GeometryFactory factory,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
+        var reader = context.Reader;
         if (reader.IsEmptyElement)
         {
             return null;
@@ -767,7 +777,7 @@ internal static partial class GmlFormatReader
 
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
-        var srs = ResolveElementSrs(reader, inheritedSrs);
+        var srs = ResolveElementSrs(reader, context.InheritedSrs);
         int? srid = srs.Srid;
         var polygons = new List<Polygon>();
 
@@ -794,11 +804,11 @@ internal static partial class GmlFormatReader
 
                 if (reader.LocalName == "Surface")
                 {
-                    polygons.AddRange(PolygonsOf(await ParseSurfaceAsync(new GmlGeometryContext(reader, factory, srs), cancellationToken)));
+                    polygons.AddRange(PolygonsOf(await ParseSurfaceAsync(context with { InheritedSrs = srs }, cancellationToken)));
                 }
                 else
                 {
-                    polygons.Add(await ParsePolygonAsync(reader, factory, srs, cancellationToken));
+                    polygons.Add(await ParsePolygonAsync(context with { InheritedSrs = srs }, cancellationToken));
                 }
             }
         }
@@ -808,7 +818,7 @@ internal static partial class GmlFormatReader
             return null;
         }
 
-        var multiPolygon = factory.CreateMultiPolygon(polygons.ToArray());
+        var multiPolygon = context.Factory.CreateMultiPolygon(polygons.ToArray());
         if (srid.HasValue)
         {
             multiPolygon.SRID = srid.Value;
@@ -837,7 +847,7 @@ internal static partial class GmlFormatReader
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, context.InheritedSrs);
-        var memberContext = new GmlGeometryContext(reader, context.Factory, srs);
+        var memberContext = context with { InheritedSrs = srs };
         var geometries = new List<NtsGeometry>();
 
         while (await reader.ReadAsync())
@@ -914,7 +924,7 @@ internal static partial class GmlFormatReader
             return ParseGml2Coordinates(posText.Trim()) is [var tuple] ? tuple : null;
         }
 
-        var parts = posText.Trim().Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
+        var parts = posText.Trim().Split(_coordinateSeparators, MaxPositionOrdinates + 1, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2)
         {
             return null;
@@ -976,8 +986,8 @@ internal static partial class GmlFormatReader
     private static Coordinate[] ParseGml2Coordinates(string text)
     {
         BoundedXmlCoordinateTextReader.EnsureCoordinateLength(text, FormatLabel);
+        BoundedXmlCoordinateTextReader.EnsureVertexCount(BoundedXmlCoordinateTextReader.CountTokens(text), FormatLabel);
         var tuples = text.Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
-        BoundedXmlCoordinateTextReader.EnsureVertexCount(tuples.Length, FormatLabel);
 
         return tuples
             .Select(tuple => ParseGml2CoordinateTuple(tuple)
@@ -987,7 +997,7 @@ internal static partial class GmlFormatReader
 
     private static Coordinate? ParseGml2CoordinateTuple(string tuple)
     {
-        var parts = tuple.Split(',');
+        var parts = tuple.Split(',', MaxPositionOrdinates + 1);
         if (parts.Length < 2)
         {
             return null;
@@ -1023,6 +1033,7 @@ internal static partial class GmlFormatReader
     private static Coordinate[] ParseGml3PosList(string text, int? srsDimension = null)
     {
         BoundedXmlCoordinateTextReader.EnsureCoordinateLength(text, FormatLabel);
+        BoundedXmlCoordinateTextReader.EnsureVertexCount(BoundedXmlCoordinateTextReader.CountTokens(text) / MaxPositionOrdinates, FormatLabel);
         var parts = text.Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
         var is3D = srsDimension switch
         {

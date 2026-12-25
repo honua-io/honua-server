@@ -94,6 +94,7 @@ internal static partial class CsvFormatReader
 
         char delimiter;
         List<string> sampleRecords;
+        string[] headers;
         try
         {
             var sampleReader = await CsvRecordSampler.ReadSampleLinesAsync(lineReader, cancellationToken).ConfigureAwait(false);
@@ -106,18 +107,18 @@ internal static partial class CsvFormatReader
                 ?? await CsvRecordSampler.DetectDelimiterAsync(sampleReader, cancellationToken).ConfigureAwait(false);
             sampleRecords = await CsvRecordSampler.ReadBufferedRecordsAsync(sampleReader, delimiter, cancellationToken)
                 .ConfigureAwait(false);
+            if (sampleRecords.Count < 2)
+            {
+                return null;
+            }
+
+            headers = NormalizeHeaders(ParseHeaderRecord(sampleRecords[0], delimiter));
         }
         catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
         {
             return null;
         }
 
-        if (sampleRecords.Count < 2)
-        {
-            return null;
-        }
-
-        var headers = NormalizeHeaders(ParseCsvRecord(sampleRecords[0], delimiter));
         var mapping = BuildMapping(headers, options: null);
         if (!mapping.WktIndex.HasValue)
         {
@@ -173,7 +174,7 @@ internal static partial class CsvFormatReader
         IFeature? ProcessRecord(string record)
         {
             var quotedFields = new HashSet<int>();
-            var fields = ParseCsvRecord(record, delimiter, quotedFields);
+            var fields = headers is null ? ParseHeaderRecord(record, delimiter) : ParseCsvRecord(record, delimiter, quotedFields);
             if (fields.Count == 0)
             {
                 return null;
@@ -201,7 +202,12 @@ internal static partial class CsvFormatReader
                 diagnostics?.RecordExtraFields();
             }
 
-            var feature = BuildFeature(headers, fields, quotedFields, mapping, geometryFactory, wktReader, wkbReader, diagnostics);
+            if (GeometryVertexLimitReason(row, options) is { } reason)
+            {
+                return new RejectedSourceRow(ReadAttributes(row, quotedFields), ImportRowCategories.GeometryTooLarge, reason);
+            }
+
+            var feature = BuildFeature(row, quotedFields, geometryFactory, wktReader, wkbReader, diagnostics);
             return feature is null ? null : RejectUnplaceableRow(feature, row, options);
         }
 
@@ -276,33 +282,15 @@ internal static partial class CsvFormatReader
             || (mapping.AddressIndex.HasValue && options?.AddressGeocoder is not null);
 
     private static Feature? BuildFeature(
-        string[] headers,
-        IReadOnlyList<string> fields,
+        CsvDataRow row,
         HashSet<int> quotedFields,
-        CsvColumnMapping mapping,
         GeometryFactory geometryFactory,
         WKTReader wktReader,
         WKBReader wkbReader,
         CsvGeometryDiagnostics? diagnostics)
     {
-        var attributes = new AttributesTable();
-
-        for (var i = 0; i < headers.Length; i++)
-        {
-            if (IsGeometrySourceColumn(i, mapping))
-            {
-                continue;
-            }
-
-            var value = GetField(fields, i);
-            if (value.Length == 0 && !quotedFields.Contains(i))
-            {
-                continue;
-            }
-
-            attributes.Add(headers[i], CsvFieldFormatter.RemoveFormulaGuard(value));
-        }
-
+        var (headers, fields, mapping) = row;
+        var attributes = ReadAttributes(row, quotedFields);
         var geometry = ParseGeometry(
             fields, mapping, geometryFactory, wktReader, wkbReader, out var unparseableGeometryValue);
 
@@ -336,6 +324,35 @@ internal static partial class CsvFormatReader
 
         return new Feature(geometry, attributes);
     }
+
+    private static AttributesTable ReadAttributes(CsvDataRow row, HashSet<int> quotedFields)
+    {
+        var (headers, fields, mapping) = row;
+        var attributes = new AttributesTable();
+        for (var i = 0; i < headers.Length; i++)
+        {
+            if (IsGeometrySourceColumn(i, mapping))
+            {
+                continue;
+            }
+
+            var value = GetField(fields, i);
+            if (value.Length == 0 && !quotedFields.Contains(i))
+            {
+                continue;
+            }
+
+            attributes.Add(headers[i], CsvFieldFormatter.RemoveFormulaGuard(value));
+        }
+
+        return attributes;
+    }
+
+    private static string? GeometryVertexLimitReason(CsvDataRow row, CsvImportOptions? options)
+        => row.Mapping.WktIndex is { } wktIndex
+            ? GeometryValueParser.VertexLimitReason(
+                GetField(row.Fields, wktIndex), options?.MaxGeometryVertices ?? ImportLimits.Default.MaxVertices)
+            : null;
 
     private static NtsGeometry? ParseGeometry(
         IReadOnlyList<string> fields,
@@ -616,61 +633,29 @@ internal static partial class CsvFormatReader
     internal static List<string> ParseCsvRecord(string record, char delimiter, HashSet<int>? quotedFields = null)
     {
         var fields = new List<string>();
-        var current = new StringBuilder(record.Length);
-        var inQuotes = false;
-        var atFieldStart = true;
-
-        for (var i = 0; i < record.Length; i++)
+        var scanner = new CsvFieldScanner(record, delimiter);
+        while (scanner.MoveNext())
         {
-            var ch = record[i];
-            if (inQuotes)
-            {
-                if (ch == '"')
-                {
-                    var hasEscapedQuote = i + 1 < record.Length && record[i + 1] == '"';
-                    if (hasEscapedQuote)
-                    {
-                        current.Append('"');
-                        i++;
-                    }
-                    else
-                    {
-                        inQuotes = false;
-                    }
-                }
-                else
-                {
-                    current.Append(ch);
-                }
-
-                atFieldStart = false;
-                continue;
-            }
-
-            if (ch == delimiter)
-            {
-                fields.Add(current.ToString());
-                current.Clear();
-                atFieldStart = true;
-                continue;
-            }
-
-            // A quote opens a field only when it is the first character of that field.
-            // A stray inch-mark in 12" is literal text, not a multi-line quoted field.
-            if (ch == '"' && atFieldStart)
+            if (scanner.IsQuoted)
             {
                 quotedFields?.Add(fields.Count);
-                inQuotes = true;
-                atFieldStart = false;
-                continue;
             }
 
-            current.Append(ch);
-            atFieldStart = false;
+            fields.Add(scanner.ReadText());
         }
 
-        fields.Add(current.ToString());
         return fields;
+    }
+
+    private static List<string> ParseHeaderRecord(string record, char delimiter)
+    {
+        var columns = CsvFieldScanner.CountFields(record, delimiter);
+        return columns <= ImportColumnNames.MaxColumns
+            ? ParseCsvRecord(record, delimiter)
+            : throw new InvalidDataException(string.Create(
+                CultureInfo.InvariantCulture,
+                $"The CSV header has {columns:N0} columns, more than the import limit of {ImportColumnNames.MaxColumns:N0}. "
+                + $"Check the file's separator, or split the file by columns."));
     }
 
     private static string NormalizeColumnName(string value)
