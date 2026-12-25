@@ -63,16 +63,13 @@ internal sealed class PostgresWorkflowPackageStore : IWorkflowPackageStore
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadPackage(reader) : null;
     }
 
+    public Task<WorkflowPackage?> TryCreatePackageAsync(WorkflowPackage package, CancellationToken cancellationToken = default)
+        => WritePackageAsync(package, "ON CONFLICT (package_id) DO NOTHING", cancellationToken);
+
     public async Task<WorkflowPackage> SavePackageAsync(WorkflowPackage package, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(package);
-        var sql = $"""
-            INSERT INTO {_packagesTable} (
-                package_id, name, description, namespace, graph_json, latest_version,
-                created_at, updated_at, created_by, updated_by, metadata_json)
-            VALUES (
-                @package_id, @name, @description, @namespace, @graph_json::jsonb, @latest_version,
-                @created_at, @updated_at, @created_by, @updated_by, @metadata_json::jsonb)
+        => await WritePackageAsync(
+            package,
+            $"""
             ON CONFLICT (package_id) DO UPDATE SET
                 name = EXCLUDED.name,
                 description = EXCLUDED.description,
@@ -84,6 +81,22 @@ internal sealed class PostgresWorkflowPackageStore : IWorkflowPackageStore
                 updated_at = EXCLUDED.updated_at,
                 updated_by = EXCLUDED.updated_by,
                 metadata_json = EXCLUDED.metadata_json
+            """,
+            cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Workflow package '{package.PackageId}' was not saved.");
+
+    private async Task<WorkflowPackage?> WritePackageAsync(
+        WorkflowPackage package, string conflictClause, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        var sql = $"""
+            INSERT INTO {_packagesTable} (
+                package_id, name, description, namespace, graph_json, latest_version,
+                created_at, updated_at, created_by, updated_by, metadata_json)
+            VALUES (
+                @package_id, @name, @description, @namespace, @graph_json::jsonb, @latest_version,
+                @created_at, @updated_at, @created_by, @updated_by, @metadata_json::jsonb)
+            {conflictClause}
             RETURNING package_id, name, description, namespace, graph_json::text, latest_version,
                       created_at, updated_at, created_by, updated_by, metadata_json::text
             """;
@@ -91,12 +104,7 @@ internal sealed class PostgresWorkflowPackageStore : IWorkflowPackageStore
         await using var command = new NpgsqlCommand(sql, connection);
         BindPackage(command, package);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            throw new InvalidOperationException($"Workflow package '{package.PackageId}' was not saved.");
-        }
-
-        return ReadPackage(reader);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadPackage(reader) : null;
     }
 
     public async Task<WorkflowPackageVersion> CreateVersionAsync(

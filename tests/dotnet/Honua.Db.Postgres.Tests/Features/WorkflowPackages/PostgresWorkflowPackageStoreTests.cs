@@ -102,6 +102,28 @@ public sealed class PostgresWorkflowPackageStoreTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task TryCreatePackage_IdIsTaken_ReturnsNullAndKeepsTheExistingPackage()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresWorkflowPackageStoreTests) + "Create");
+        try
+        {
+            await ApplyMigrationAsync(schema);
+            var store = new PostgresWorkflowPackageStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            var existing = SamplePackage("pkg-taken");
+            (await store.TryCreatePackageAsync(existing))!.Should().BeEquivalentTo(existing);
+
+            var refused = await store.TryCreatePackageAsync(existing with { Name = "another workflow", CreatedBy = "someone else" });
+
+            refused.Should().BeNull();
+            (await store.GetPackageAsync(existing.PackageId))!.Should().BeEquivalentTo(existing);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task CreateVersion_WhenDraftChangedAfterValidation_RejectsTheVersion()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresWorkflowPackageStoreTests) + "Conflict");

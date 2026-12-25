@@ -32,6 +32,18 @@ internal sealed class InMemoryWorkflowPackageStore : IWorkflowPackageStore
         return Task.FromResult(package);
     }
 
+    public Task<WorkflowPackage?> TryCreatePackageAsync(
+        WorkflowPackage package,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            return Task.FromResult(_packages.TryAdd(package.PackageId, package) ? package : null);
+        }
+    }
+
     public Task<WorkflowPackage> SavePackageAsync(
         WorkflowPackage package,
         CancellationToken cancellationToken = default)
