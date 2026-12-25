@@ -318,6 +318,8 @@ class FeedbackTests(unittest.TestCase):
             env['PATH'] = str(binaries) + os.pathsep + env['PATH']
             for flags, expected in [(['--affected-tests'], []),
                                     (['--affected-tests', '--integration'], ['--integration']),
+                                    (['--affected-tests', '--lint-only'], []),
+                                    (['--affected-tests', '--skip-lint'], ['--skip-lint']),
                                     (['--unit-only'], [])]:
                 result = subprocess.run(['bash', str(ci / 'pre-pr-check.sh'), *flags,
                                          '--dry-run', '--base', 'fixture-base'],
@@ -335,7 +337,7 @@ class FeedbackTests(unittest.TestCase):
             calls.append(command)
             self.write_trx(command, kwargs)
         with tempfile.TemporaryDirectory() as root:
-            feedback.execute(Path(root), self.plan([self.unit]), run=run, build=feedback.reuse_build)
+            feedback.execute(Path(root), self.plan([self.unit]) | {'alreadyBuilt': True}, run=run)
         self.assertEqual([command[1] for command in calls], ['test'])
 
     def test_build_failure_stops_before_tests(self):

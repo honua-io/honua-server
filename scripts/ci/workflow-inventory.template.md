@@ -765,9 +765,13 @@ execution matrix and enforced test filters remain unchanged.
 
 ### Pre-PR and trailing affected execution
 
-`pre-pr-check.sh --affected-tests` starts with the lint of `vendor-terms.yml`, at the
-revision that workflow pins and once per commit; only one such check at a time runs
-on a shared machine, unless the wait exceeds three minutes. It then runs the PR Gate's format, architecture source
+`pre-pr-check.sh --affected-tests` starts with the checks of `vendor-terms.yml` and
+`clean-code.yml` (`pr_lints.py`), at the revisions those workflows pin and once per
+commit; only one of them at a time runs on a shared machine, unless the wait exceeds
+three minutes. The clean-code check fails when its tool cannot be installed. It reads
+the pull request text from the file that `HONUA_PRE_PR_BODY_FILE` names, where a
+`quality-exception` can stand. `--lint-only` runs just these two, and `--skip-lint`
+all but these two, for a machine that only builds. Then follow the PR Gate's format, architecture source
 and server governance checks from the workflow's own step definitions
 (`pr-gate-checks.py`), plus the affected unit tests. The analyzers, the whole Fast
 suites and `Honua.Architecture.Tests` with the projections it needs stay in the PR

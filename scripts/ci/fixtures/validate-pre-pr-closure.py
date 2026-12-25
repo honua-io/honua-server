@@ -185,6 +185,14 @@ pathlib.Path(out).write_text(json.dumps({'projects': projects}))
         self.commit()
         self.assertEqual(self.execute("--affected-tests").returncode, 1)
 
+    def test_lint_only_change_check_runs_nothing_else(self):
+        self.write("scripts/ci/fixture-ci-only.sh", "#!/bin/bash\ntrue\n", executable=True)
+        self.commit()
+        result = self.execute("--affected-tests", "--lint-only")
+        self.assertEqual((result.returncode, result.stdout), (0, f"gate checks: lint --base {self.base}\n"))
+        for flags in (("--lint-only",), ("--affected-tests", "--lint-only", "--skip-lint")):
+            self.assertEqual(self.execute(*flags).returncode, 2)
+
     def test_stage_zero_full_fallback_bounds_build_without_analyzers(self):
         path = self.root / "scripts/ci/pre-pr-check.sh"
         path.write_text(path.read_text() + "\n# Changed validation contract.\n")

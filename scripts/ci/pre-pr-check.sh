@@ -55,11 +55,15 @@ set -euo pipefail
 #
 # CLI flags (aliases for the escape-hatch env vars below): --full, --fast,
 # --dry-run, --base <ref>, --unit-only, --affected-tests (units by default; --integration opts in).
+# With --affected-tests, --lint-only runs just the vendor-term and clean-code checks, which need no
+# build, and --skip-lint runs all but those two, for a machine that only builds.
 #
 # Escape hatches:
 #   HONUA_PRE_PR_FULL=1     force the full suite (recommended before a release
 #                           or a large cross-cutting refactor).
 #   HONUA_PRE_PR_BASE=<ref> override the diff base ref (default origin/trunk).
+#   HONUA_PRE_PR_BODY_FILE=<path> the pull request text, for the clean-code check: it can hold a
+#                           quality-exception.
 #   HONUA_PRE_PR_SKIP_AOT=1 skip the AOT publish step.
 #   HONUA_PRE_PR_FAST=1     FAST tier: build + format + affected unit tests +
 #                           architecture only; SKIP the heavy Honua.Server.Tests
@@ -99,6 +103,8 @@ DRY_RUN="${HONUA_PRE_PR_DRY_RUN:-0}"
 UNIT_ONLY=0
 AFFECTED_TESTS=0
 INTEGRATION=0
+LINT_ONLY=0
+SKIP_LINT=0
 PLAN_JSON=""
 
 while [[ $# -gt 0 ]]; do
@@ -106,6 +112,8 @@ while [[ $# -gt 0 ]]; do
         --unit-only) UNIT_ONLY=1; shift ;;
         --affected-tests) AFFECTED_TESTS=1; shift ;;
         --integration) INTEGRATION=1; shift ;;
+        --lint-only) LINT_ONLY=1; shift ;;
+        --skip-lint) SKIP_LINT=1; shift ;;
         --full) FULL=1; shift ;;
         --fast) FAST=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
@@ -124,7 +132,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         -h|--help)
-            sed -n '2,80p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '2,84p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -172,6 +180,11 @@ if [[ "${INTEGRATION}" == "1" && "${AFFECTED_TESTS}" != "1" ]]; then
     exit 2
 fi
 
+if [[ "${LINT_ONLY}${SKIP_LINT}" != "00" && "${AFFECTED_TESTS}" != "1" || "${LINT_ONLY}${SKIP_LINT}" == "11" ]]; then
+    echo "--lint-only and --skip-lint require --affected-tests and exclude each other" >&2
+    exit 2
+fi
+
 # Keep Stage 0 bounded even when a changed validation contract forces FULL.
 # Hosted Format/Analyzers remain authoritative for analyzer diagnostics.
 BUILD_FLAGS=(-p:TreatWarningsAsErrors=true)
@@ -196,7 +209,10 @@ if [[ "${AFFECTED_TESTS}" == "1" ]]; then
         exit 2
     fi
     gate_command=("${PYTHON_BIN}" scripts/ci/pr-gate-checks.py run --base "${BASE_REF}")
+    [[ "${LINT_ONLY}" != "1" ]] || gate_command[2]=lint
     [[ "${DRY_RUN}" != "1" ]] || gate_command[2]=plan
+    [[ "${LINT_ONLY}" != "1" ]] || exec "${gate_command[@]}"
+    [[ "${SKIP_LINT}" != "1" ]] || gate_command+=(--skip-lint)
     [[ "${INTEGRATION}" != "1" ]] || gate_command+=(--integration)
     if [[ "${scope_output%%$'\n'*}" != "CI_ONLY" ]]; then
         exec "${gate_command[@]}"
