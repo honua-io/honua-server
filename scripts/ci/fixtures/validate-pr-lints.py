@@ -83,18 +83,20 @@ class VendorTermsTests(LintTestCase):
         self.assertEqual(self.runs, 3)
         self.assertEqual(self.git('status', '--porcelain'), '')
 
-    def test_unavailable_tool_is_named_as_not_run(self):
+    def test_unavailable_tool_fails_and_is_named(self):
         def unreachable(_):
-            raise subprocess.CalledProcessError(128, 'git fetch')
+            raise subprocess.CalledProcessError(128, 'git fetch', stderr=b'fatal: no route to the server\n')
         runner = self.stage(fetch=unreachable)
-        self.assertEqual((runner.passed, runner.not_run, runner.failures), (True, [self.LINT.NAME], []))
+        self.assertEqual((runner.passed, runner.not_run, runner.failures), (False, [], [self.LINT.NAME]))
+        self.assertRegex(self.output[-1], r'its tool honua-io/\S+@[0-9a-f]{12} cannot be fetched: fatal: no route')
         self.assertFalse(any('passed' in line for line in self.output), self.output)
 
-    def test_different_tool_and_rule_revisions_are_named_as_not_run(self):
+    def test_different_tool_and_rule_revisions_fail(self):
         workflow = (self.root / self.LINT.WORKFLOW).read_text()
-        self.write(self.LINT.WORKFLOW, re.sub('tools_ref: .*', 'tools_ref: ' + 40 * '0', workflow))
+        self.write(self.LINT.WORKFLOW, re.sub('tools_ref: .*', 'tools_ref: ' + 40 * 'a', workflow))
         runner = self.stage()
-        self.assertEqual((runner.not_run, runner.failures, self.runs), ([self.LINT.NAME], [], 0))
+        self.assertEqual((runner.not_run, runner.failures, self.runs), ([], [self.LINT.NAME], 0))
+        self.assertRegex(self.output[-1], f'uses names commit [0-9a-f]{{40}} and tools_ref names {40 * "a"}')
 
     def hold_lock(self):
         holder = subprocess.Popen(

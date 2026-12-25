@@ -92,7 +92,9 @@ class PinnedLint:
         try:
             self.fetch()
         except (OSError, subprocess.SubprocessError) as error:
-            raise Unavailable('its pinned tool cannot be fetched') from error
+            lines = (getattr(error, 'stderr', None) or b'').decode(errors='replace').strip().splitlines()
+            raise Unavailable(f'its tool {self.source[1]}@{self.source[3][:12]} cannot be fetched: '
+                              f'{lines[0] if lines else error}') from error
 
     def workflow_files(self, *names):
         """An empty file for each of the files that GitHub offers to a step."""
@@ -102,13 +104,14 @@ class PinnedLint:
         return {name: str(path) for name, path in files.items()}
 
     def run(self):
-        """False when the check found something, or when a tool that must be there is missing."""
+        """False when the check found something or its tool is missing: a pass always means that it ran."""
         subject = self.subject()
         if not self.passed_before(subject):
             try:
                 self.prepare()
             except Unavailable as error:
-                return self.without_tool(str(error))
+                self.runner.refuse(self.NAME, str(error))
+                return False
             with one_at_a_time(self.NAME):
                 if not self.passed_before(subject):
                     if not self.check():
@@ -121,21 +124,16 @@ class PinnedLint:
 
 
 class VendorTerms(PinnedLint):
-    """Named as not run without its tool: GitHub runs it on every pull request."""
-
     NAME = 'Vendor terms'
     WORKFLOW = '.github/workflows/vendor-terms.yml'
     JOB = 'vendor-terms'
     TOOL_DIRECTORY = '/tools/'
 
     def prepare(self):
-        if self.job['with']['tools_ref'] != self.source[3]:
-            raise Unavailable('uses and tools_ref name different commits')
+        tools = self.job['with']['tools_ref']
+        if tools != self.source[3]:
+            raise Unavailable(f'uses names commit {self.source[3]} and tools_ref names {tools}')
         super().prepare()
-
-    def without_tool(self, reason):
-        self.runner.leave_out(self.NAME, reason)
-        return True
 
     def check(self):
         workspace = self.runner.workspace
@@ -149,7 +147,7 @@ class VendorTerms(PinnedLint):
 
 
 class CleanCode(PinnedLint):
-    """Judges the lines the change adds. A missing tool fails the run.
+    """Judges the lines the change adds.
 
     The commands, their order and their options are those of the pinned workflow:
     every step but the last prepares the linters.
@@ -206,10 +204,6 @@ class CleanCode(PinnedLint):
                 raise Unavailable(f'its linters cannot be installed: {lines[-1] if lines else error}') from error
         added = Path(self.environment['GITHUB_PATH']).read_text().split()
         self.environment['PATH'] = os.pathsep.join([*reversed(added), self.environment['PATH']])
-
-    def without_tool(self, reason):
-        self.runner.refuse(self.NAME, reason)
-        return False
 
     def check(self):
         text, variables = self.last
