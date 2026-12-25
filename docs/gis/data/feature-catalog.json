@@ -4966,8 +4966,7 @@
         "Honua.Server.Tests.Features.Admin.ObservabilityEndpointsTests.GetTelemetryStatus_WhenOtlpMisconfigured_ProbeStateReflectsExporterMisconfigured",
         "Honua.Server.Tests.Features.Admin.ObservabilityEndpointsTests.GetTelemetryStatus_WhenOtlpNotConfigured_ReturnsRealtimeCapabilityAndNormalState",
         "Honua.Server.Tests.Features.Admin.ObservabilityEndpointsTests.GetTelemetryStatus_WhenTracingDisabled_ReturnsDisabledStatus",
-        "Honua.Server.Tests.Infrastructure.Monitoring.RecentErrorsEndpointTests.TelemetryStatusEndpoint_ReturnsStatusPayload",
-        "Honua.Server.Tests.Infrastructure.Monitoring.RecentErrorsEndpointTests.UnhandledEndpointException_IsRecordedWithItsRouteTemplate"
+        "Honua.Server.Tests.Infrastructure.Monitoring.RecentErrorsEndpointTests.TelemetryStatusEndpoint_ReturnsStatusPayload"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.GetTelemetryStatus_WithoutAuth_Returns401"
