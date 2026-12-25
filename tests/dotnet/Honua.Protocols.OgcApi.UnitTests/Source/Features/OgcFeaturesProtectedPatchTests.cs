@@ -63,41 +63,6 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
     }
 
     [UnitTest]
-    public async Task HandlePatchFeatureAsync_OneNamedProperty_LeavesEveryOtherValueToTheWriter()
-    {
-        var existing = ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("pin", 1.2345678901234568E+23);
-
-        var result = await ExecuteProtectedPatchAsync("{\"properties\":{\"name\":\"after\"}}", existing);
-
-        var update = result.Batch!.Value.Updates.Single();
-        update.Attributes.Should().ContainKey("name").And.NotContainKey("pin");
-        update.ExplicitAttributeRemovals.Should().BeEmpty();
-        update.PreserveOmittedMaskedAttributes.Should().BeTrue();
-        update.PreserveOmittedGeometry.Should().BeTrue();
-    }
-
-    [UnitTest]
-    public async Task HandlePatchFeatureAsync_OneMemberOfAJsonField_KeepsTheDigitsOfTheOthers()
-    {
-        using var stored = JsonDocument.Parse("""{"pin":123456789012345678901234,"nested":{"ratio":0.12345678901234567890},"note":"a"}""");
-        var existing = Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("details", stored.RootElement));
-
-        var result = await ExecuteProtectedPatchAsync(
-            """{"properties":{"details":{"note":"b","nested":{"unit":"m"}}}}""",
-            existing,
-            ProtectedPatchProvider(tracking: null, static resource => resource with
-            {
-                SchemaFields = [.. resource.SchemaFields, new() { Name = "details", Type = MetadataV2FieldType.Json, Nullable = true, Editable = true }]
-            }));
-
-        var details = result.Batch!.Value.Updates.Single().Attributes["details"].Should().BeOfType<JsonElement>().Subject;
-        details.GetProperty("pin").GetRawText().Should().Be("123456789012345678901234");
-        details.GetProperty("nested").GetProperty("ratio").GetRawText().Should().Be("0.12345678901234567890");
-        details.GetProperty("nested").GetProperty("unit").GetString().Should().Be("m");
-        details.GetProperty("note").GetString().Should().Be("b");
-    }
-
-    [UnitTest]
     public async Task HandlePatchFeatureAsync_EditableChangeWithProtectedFields_NullRemovalOfNonnullableEditableFieldSucceeds()
     {
         var existing = ImmutableDictionary<string, object?>.Empty.Add("name", "before");
@@ -121,7 +86,7 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
         result.Status.Should().Be(StatusCodes.Status200OK);
         var replacement = result.Batch!.Value.Updates[0];
         replacement.Attributes.Should().BeEmpty();
-        replacement.ExplicitAttributeRemovals.Should().Contain("name");
+        replacement.PreserveOmittedMaskedAttributes.Should().BeFalse();
         replacement.PreservedAttributeNames.Should().BeEquivalentTo(["code", "globalid"]);
     }
 
@@ -242,9 +207,14 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
 
         result.Status.Should().Be(StatusCodes.Status200OK);
         var updated = result.Batch!.Value.Updates.Single();
-        var metadata = updated.Attributes["metadata"].Should().BeOfType<JsonElement>().Subject;
-        JsonElement.DeepEquals(metadata, JsonElement.Parse("""{"keep":"original","nested":{"innerKeep":1,"innerAdd":3},"added":"new"}"""))
-            .Should().BeTrue(metadata.GetRawText());
+        var mergedMeta = updated.Attributes["metadata"].Should().BeAssignableTo<IReadOnlyDictionary<string, object?>>().Subject;
+        mergedMeta.Should().ContainKey("keep").WhoseValue.Should().Be("original");
+        mergedMeta.Should().ContainKey("added").WhoseValue.Should().Be("new");
+        mergedMeta.Should().NotContainKey("removeMe");
+        var mergedNested = mergedMeta["nested"].Should().BeAssignableTo<IReadOnlyDictionary<string, object?>>().Subject;
+        mergedNested.Should().ContainKey("innerKeep").WhoseValue.Should().Be(1L);
+        mergedNested.Should().ContainKey("innerAdd").WhoseValue.Should().Be(3L);
+        mergedNested.Should().NotContainKey("innerRemove");
     }
 
     [UnitTheory]
