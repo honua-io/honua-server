@@ -116,7 +116,6 @@ internal static class ShippedAssemblies
         "NATS.Client.JetStream",
         "NATS.NKeys",
         "NetTopologySuite",
-        "NetTopologySuite.IO.Esri.Shapefile",
         "Newtonsoft.Json",
         "NodaTime",
         "Npgsql",
