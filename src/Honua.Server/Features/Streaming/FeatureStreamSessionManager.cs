@@ -405,6 +405,16 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
     // read the store through it, even after later changes are offered live.
     internal void MarkUnrelayed(long generation) => InterlockedMax(ref _storeReadRequiredThrough, generation);
 
+    // Called when a store read stopped at a change it could not decide on. Frames offered to the
+    // session meanwhile may have been discarded, so the read covers them too.
+    internal void RequireStoreRead(Guid sessionId, long cursor)
+    {
+        if (_sessions.TryGetValue(sessionId, out var entry))
+        {
+            entry.RequireStoreRead(Math.Max(cursor, Interlocked.Read(ref _broadcastStartedThrough)));
+        }
+    }
+
     private long _storeReadRequiredThrough;
 
     // Null when the session must read the store. Otherwise the cursor it may move to without one:
@@ -510,6 +520,7 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
     {
         var parsedProperties = parse.Properties;
         var propertiesParsed = parse.Parsed;
+        var routes = _routabilityGuard?.ValidRoutes;
         var matches = entry.GetMatchingSubscriptions(
             message.Envelope,
             message.GeometryEnvelope,
@@ -520,7 +531,8 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
         parse.Parsed = propertiesParsed;
         if (matches.Length == 0)
         {
-            if (entry.AnyRejectedByRoutability(message.Envelope))
+            if (entry.AnyRejectedByRoutability(message.Envelope)
+                || !ReferenceEquals(routes, _routabilityGuard?.ValidRoutes))
             {
                 entry.RequireStoreRead(message.Envelope.Cursor);
             }
