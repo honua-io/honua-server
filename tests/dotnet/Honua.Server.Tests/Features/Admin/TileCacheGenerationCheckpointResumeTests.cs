@@ -111,12 +111,9 @@ public sealed class TileCacheGenerationCheckpointResumeTests
     public async Task Seed_WhenRetryInterruptedAfterFirstBlock_PreservesUnretriedFailedUnitsFromLaterBlocks()
     {
         var store = new InMemoryTileCacheGenerationCheckpointStore();
-        var renderCounts = new ConcurrentDictionary<(int Z, int X, int Y), int>();
         var failingTiles = new HashSet<(int Z, int X, int Y)> { (1, 0, 0), (1, 1, 0), (1, 0, 1), (1, 1, 1) };
         Action<(int Z, int X, int Y)>? onCall = null;
-
-        var provider = CreateRecordingProviderWithCoords(renderCounts, () => failingTiles, coords => onCall?.Invoke(coords));
-
+        var provider = CreateRecordingProviderWithCoords(new(), () => failingTiles, coords => onCall?.Invoke(coords));
         using var services = CreateServiceProvider(provider);
         var core = CreateCore(store);
         var request = SeedRequest();
@@ -126,7 +123,6 @@ public sealed class TileCacheGenerationCheckpointResumeTests
         var initialCheckpoint = await store.LoadAsync(GenerationId);
         initialCheckpoint!.FailedUnits.Should().HaveCount(4);
 
-        // Succeed on the first retried tile, then cancel during the second tile so later blocks are untouched.
         failingTiles.Clear();
         using var cts = new CancellationTokenSource();
         string? succeededOnRetry = null;

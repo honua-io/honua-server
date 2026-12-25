@@ -170,7 +170,7 @@ internal sealed partial class TileOperationExecutionCore
         var warningList = new List<string>();
         var phase = warmMode ? "Warming tiles" : "Seeding tiles";
         var seedCache = await ResolveSeedCacheContextAsync(new SeedCacheResolveInput { GraphProvider = graphProvider, ServiceProvider = input.ServiceProvider, TileOptions = _tileOptions }, cancellationToken).ConfigureAwait(false);
-        AddInitialSeedWarnings(seedCache, layerIds, tileSources, warningList);
+        AddInitialSeedWarnings(new SeedWarningInput { SeedCache = seedCache, LayerIds = layerIds, TileSources = tileSources }, warningList);
 
         // Metatiling: render tiles in aligned N×N metatile blocks per pass so neighbouring
         // tiles are produced together. With MetatileFactor=1 this degenerates to one tile per block
@@ -354,19 +354,22 @@ internal sealed partial class TileOperationExecutionCore
         };
     }
 
-    private static void AddInitialSeedWarnings(
-        TileSeedCacheContext? seedCache,
-        IReadOnlyList<int> layerIds,
-        IReadOnlyDictionary<int, TileSource> tileSources,
-        List<string> warningList)
+    private readonly record struct SeedWarningInput
     {
-        if (seedCache is null)
+        public TileSeedCacheContext? SeedCache { get; init; }
+        public required IReadOnlyList<int> LayerIds { get; init; }
+        public required IReadOnlyDictionary<int, TileSource> TileSources { get; init; }
+    }
+
+    private static void AddInitialSeedWarnings(SeedWarningInput input, List<string> warningList)
+    {
+        if (input.SeedCache is null)
         {
             warningList.Add("Tile cache storage is not configured or enabled; rendered tiles were not stored.");
             return;
         }
 
-        if (layerIds.Where(layerId => !seedCache.CanStoreTilesOf(tileSources[layerId])).ToArray() is { Length: > 0 } unstoredLayerIds)
+        if (input.LayerIds.Where(layerId => !input.SeedCache.CanStoreTilesOf(input.TileSources[layerId])).ToArray() is { Length: > 0 } unstoredLayerIds)
         {
             warningList.Add($"Tiles were not stored for layers read from a source table or published only with a filter, which are rendered on request: {string.Join(", ", unstoredLayerIds)}.");
         }

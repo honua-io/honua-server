@@ -252,10 +252,7 @@ public sealed class CityGmlReaderTests
         surfaces.Should().OnlyContain(s => s.Ring[0].Z >= 5.0);
     }
 
-    [UnitTest]
-    public void Read_WallWithWindowAndDoorOpenings_PreservesOpeningsSeparately()
-    {
-        const string xml = """
+    private const string WallWithOpeningsXml = """
 <?xml version="1.0" encoding="UTF-8"?>
 <core:CityModel
     xmlns:core="http://www.opengis.net/citygml/2.0"
@@ -294,7 +291,11 @@ public sealed class CityGmlReaderTests
   </core:cityObjectMember>
 </core:CityModel>
 """;
-        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+
+    [UnitTest]
+    public void Read_WallWithWindowAndDoorOpenings_PreservesOpeningsSeparately()
+    {
+        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(WallWithOpeningsXml));
         var surfaces = model.Buildings[0].Storeys[0].Surfaces;
 
         surfaces.Select(s => s.SurfaceType).Should().BeEquivalentTo(["WallSurface", "Window", "Door"]);
@@ -340,14 +341,31 @@ public sealed class CityGmlReaderTests
     }
 
     [UnitTheory]
-    [InlineData("urn:ogc:def:crs:EPSG:6.11.2:4326", true)]
-    [InlineData("https://www.opengis.net/def/crs/EPSG/0/4326", true)]
-    [InlineData("http://www.opengis.net/def/crs/EPSG/0/4979", true)]
-    [InlineData("EPSG:4327", true)]
-    [InlineData("urn:ogc:def:crs:EPSG::4327", true)]
-    [InlineData("EPSG:4326", false)]
-    [InlineData("urn:ogc:def:crs:OGC:1.3:CRS84", false)]
-    public void Read_GeometryOnlySrsName_DetectsExpectedAxisOrder(string srsName, bool expectedLatitudeFirst)
+    [InlineData("urn:ogc:def:crs:EPSG:6.11.2:4326")]
+    [InlineData("https://www.opengis.net/def/crs/EPSG/0/4326")]
+    [InlineData("http://www.opengis.net/def/crs/EPSG/0/4979")]
+    [InlineData("EPSG:4327")]
+    [InlineData("urn:ogc:def:crs:EPSG::4327")]
+    public void Read_GeometryOnlySrsName_DetectsLatitudeFirst(string srsName)
+    {
+        var model = ReadGeometrySrsModel(srsName);
+
+        model.SourceCrs.Should().Be(srsName);
+        model.LatitudeFirst.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("EPSG:4326")]
+    [InlineData("urn:ogc:def:crs:OGC:1.3:CRS84")]
+    public void Read_GeometryOnlySrsName_DetectsLongitudeFirst(string srsName)
+    {
+        var model = ReadGeometrySrsModel(srsName);
+
+        model.SourceCrs.Should().Be(srsName);
+        model.LatitudeFirst.Should().BeFalse();
+    }
+
+    private static Honua.Core.Features.Scene.Bim.CityGmlModel ReadGeometrySrsModel(string srsName)
     {
         var xml = $$"""
 <?xml version="1.0" encoding="UTF-8"?>
@@ -372,10 +390,7 @@ public sealed class CityGmlReaderTests
   </core:cityObjectMember>
 </core:CityModel>
 """;
-        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
-
-        model.SourceCrs.Should().Be(srsName);
-        model.LatitudeFirst.Should().Be(expectedLatitudeFirst);
+        return CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
     }
 
     private sealed class EndlessByteStream : Stream

@@ -252,6 +252,12 @@ public static class CityGmlReader
             .Where(e => IsBoundarySurfaceType(e.Name.LocalName))
             .ToList();
         var selectedBoundaryLod = SelectHighestLod(boundarySurfaceElements, element);
+        var context = new SurfaceReadContext
+        {
+            BuildingRoot = element,
+            TargetLod = selectedBoundaryLod,
+            Sink = surfaces
+        };
         foreach (var surfaceElement in boundarySurfaceElements)
         {
             if (selectedBoundaryLod is { } targetLod && GetElementLod(surfaceElement, element) is { } surfaceLod && surfaceLod != targetLod)
@@ -259,20 +265,21 @@ public static class CityGmlReader
                 continue;
             }
 
-            ReadBoundarySurface(surfaceElement, surfaces, element, selectedBoundaryLod);
+            ReadBoundarySurface(surfaceElement, context);
         }
 
         // Preserve Window/Door openings under bldg:opening as distinct surfaces instead of
         // folding them into the enclosing wall or dropping them.
+        var openingContext = context with { TargetLod = null };
         foreach (var openingElement in ownedElements.Where(e => IsOpeningType(e.Name.LocalName)))
         {
-            ReadBoundarySurface(openingElement, surfaces, element, targetLod: null);
+            ReadBoundarySurface(openingElement, openingContext);
         }
 
         // Fall back to the highest-LOD solid when the building has no boundary surfaces.
         if (surfaces.Count == 0)
         {
-            ReadHighestLodSolids(ownedElements, element, buildingId, surfaces);
+            ReadHighestLodSolids(ownedElements, buildingId, openingContext);
         }
 
         return surfaces;
@@ -294,16 +301,15 @@ public static class CityGmlReader
         }
     }
 
-    private static void ReadBoundarySurface(
-        XElement element,
-        List<CityGmlBoundarySurface> sink,
-        XElement buildingRoot,
-        int? targetLod)
+    private readonly record struct SurfaceReadContext
     {
-        var surfaceType = element.Name.LocalName;
-        var discipline = MapDiscipline(surfaceType);
-        var baseId = GmlId(element) ?? $"{surfaceType}-{sink.Count}";
+        public required XElement BuildingRoot { get; init; }
+        public int? TargetLod { get; init; }
+        public required List<CityGmlBoundarySurface> Sink { get; init; }
+    }
 
+    private static Dictionary<string, string> ReadSurfaceAttributes(XElement element)
+    {
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var child in element.Elements()
                      .Where(c => c.Name.LocalName is "stringAttribute" or "intAttribute"
@@ -312,49 +318,46 @@ public static class CityGmlReader
             ReadGenericAttribute(child, attributes);
         }
 
-        // Collect exterior LinearRings owned directly by this surface (skipping nested
-        // opening subtrees when reading a boundary surface so openings are emitted once
-        // under their own surface type). When multiple LODs appear under one element, keep
-        // only the selected/highest LOD so geometries are not stacked on top of each other.
+        return attributes;
+    }
+
+    private static void ReadBoundarySurface(XElement element, SurfaceReadContext context)
+    {
+        var surfaceType = element.Name.LocalName;
+        var discipline = MapDiscipline(surfaceType);
+        var baseId = GmlId(element) ?? $"{surfaceType}-{context.Sink.Count}";
+        var attributes = ReadSurfaceAttributes(element);
         var isOpening = IsOpeningType(surfaceType);
         var candidateRings = element.Descendants()
             .Where(e => e.Name.LocalName == "LinearRing")
             .Where(e => !IsInteriorRing(e))
             .Where(e => isOpening || !IsInsideOpening(e, element))
             .ToList();
-
-        var effectiveLod = targetLod ?? SelectHighestLod(candidateRings, buildingRoot);
+        var effectiveLod = context.TargetLod ?? SelectHighestLod(candidateRings, context.BuildingRoot);
         var ringIndex = 0;
         foreach (var ringElement in candidateRings)
         {
-            if (effectiveLod is { } lod && GetElementLod(ringElement, buildingRoot) is { } ringLod && ringLod != lod)
+            if (effectiveLod is { } lod && GetElementLod(ringElement, context.BuildingRoot) is { } ringLod && ringLod != lod)
             {
                 continue;
             }
 
-            var ring = ReadLinearRing(ringElement);
-            if (ring.Count < 3)
+            if (ReadLinearRing(ringElement) is { Count: >= 3 } ring)
             {
-                continue;
+                context.Sink.Add(new CityGmlBoundarySurface
+                {
+                    Id = ringIndex == 0 ? baseId : $"{baseId}-{ringIndex}",
+                    SurfaceType = surfaceType,
+                    Discipline = discipline,
+                    Attributes = attributes,
+                    Ring = ring
+                });
+                ringIndex++;
             }
-
-            sink.Add(new CityGmlBoundarySurface
-            {
-                Id = ringIndex == 0 ? baseId : $"{baseId}-{ringIndex}",
-                SurfaceType = surfaceType,
-                Discipline = discipline,
-                Attributes = attributes,
-                Ring = ring
-            });
-            ringIndex++;
         }
     }
 
-    private static void ReadHighestLodSolids(
-        List<XElement> ownedElements,
-        XElement buildingRoot,
-        string buildingId,
-        List<CityGmlBoundarySurface> sink)
+    private static void ReadHighestLodSolids(List<XElement> ownedElements, string buildingId, SurfaceReadContext context)
     {
         var solidWrappers = ownedElements
             .Where(e => ParseLodFromElementName(e.Name.LocalName) is not null
@@ -365,31 +368,22 @@ public static class CityGmlReader
             return;
         }
 
-        var highestLod = solidWrappers
-            .Select(e => ParseLodFromElementName(e.Name.LocalName))
-            .Max();
+        var highestLod = solidWrappers.Select(e => ParseLodFromElementName(e.Name.LocalName)).Max();
         var ringIndex = 0;
-        foreach (var wrapper in solidWrappers)
+        foreach (var wrapper in solidWrappers.Where(w => ParseLodFromElementName(w.Name.LocalName) == highestLod))
         {
-            if (ParseLodFromElementName(wrapper.Name.LocalName) != highestLod)
+            ringIndex = AppendSolidRings(wrapper, buildingId, (ringIndex, context.Sink));
+        }
+    }
+
+    private static int AppendSolidRings(XElement wrapper, string buildingId, (int Index, List<CityGmlBoundarySurface> Sink) state)
+    {
+        var ringIndex = state.Index;
+        foreach (var ringElement in wrapper.Descendants().Where(e => e.Name.LocalName == "LinearRing" && !IsInteriorRing(e)))
+        {
+            if (ReadLinearRing(ringElement) is { Count: >= 3 } ring)
             {
-                continue;
-            }
-
-            foreach (var ringElement in wrapper.Descendants().Where(e => e.Name.LocalName == "LinearRing"))
-            {
-                if (IsInteriorRing(ringElement))
-                {
-                    continue;
-                }
-
-                var ring = ReadLinearRing(ringElement);
-                if (ring.Count < 3)
-                {
-                    continue;
-                }
-
-                sink.Add(new CityGmlBoundarySurface
+                state.Sink.Add(new CityGmlBoundarySurface
                 {
                     Id = ringIndex == 0 ? $"{buildingId}-solid" : $"{buildingId}-solid-{ringIndex}",
                     SurfaceType = "SolidSurface",
@@ -399,6 +393,8 @@ public static class CityGmlReader
                 ringIndex++;
             }
         }
+
+        return ringIndex;
     }
 
     private static int? SelectHighestLod(IEnumerable<XElement> elements, XElement stopAt)
