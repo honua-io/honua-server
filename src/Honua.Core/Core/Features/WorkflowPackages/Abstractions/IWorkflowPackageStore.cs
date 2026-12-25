@@ -11,6 +11,9 @@ public interface IWorkflowPackageStore
 
     Task<WorkflowPackage?> GetPackageAsync(string packageId, CancellationToken cancellationToken = default);
 
+    // Returns null, and changes nothing, when the package id is already in use.
+    Task<WorkflowPackage?> TryCreatePackageAsync(WorkflowPackage package, CancellationToken cancellationToken = default);
+
     Task<WorkflowPackage> SavePackageAsync(WorkflowPackage package, CancellationToken cancellationToken = default);
 
     // Version creation locks the draft and stores the validated hash, rejecting the call when the draft hash has changed.

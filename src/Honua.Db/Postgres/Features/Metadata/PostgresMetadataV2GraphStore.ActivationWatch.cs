@@ -69,7 +69,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
         var graph = ReadRepairedGraph(priorDocument, "The prior catalog document is missing.");
 
         // The guard compares what would actually be published: the earlier document after reconciliation.
-        graph = await ReconcileReservationsAsync(transaction, graph, cancellationToken).ConfigureAwait(false);
+        graph = await ReconcileReservationsAsync(transaction, new(graph, ExpectedEtag: null), cancellationToken).ConfigureAwait(false);
         var restoredDocument = JsonSerializer.Serialize(graph, MetadataV2JsonContext.Default.MetadataV2Graph);
         // Both sides are compared as reads see them, so a stale stored canModify is not an access change.
         var servedDocument = JsonSerializer.Serialize(
@@ -84,7 +84,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
             return CatalogRollbackOutcome.RefusedAccessChange;
         }
 
-        var restored = await PublishGraphAsync(transaction, graph, cancellationToken).ConfigureAwait(false);
+        var restored = await PublishGraphAsync(transaction, new(graph, ExpectedEtag: null), cancellationToken).ConfigureAwait(false);
         await RecordRollbackAsync(transaction, (request, restored.Revision), cancellationToken).ConfigureAwait(false);
         try
         {
@@ -167,11 +167,11 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
     }
 
     private async Task<MetadataV2GraphSnapshot> PublishGraphAsync(
-        NpgsqlTransaction transaction, MetadataV2Graph graph, CancellationToken cancellationToken)
+        NpgsqlTransaction transaction, MetadataV2GraphWrite write, CancellationToken cancellationToken)
     {
         var connection = transaction.Connection!;
         var current = await ReadCurrentStateAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
-        graph = await ReconcileReservationsAsync(transaction, graph, cancellationToken).ConfigureAwait(false);
+        var graph = await ReconcileReservationsAsync(transaction, write, cancellationToken).ConfigureAwait(false);
         graph = graph with { Revision = await ReadNextRevisionAsync(connection, transaction, cancellationToken).ConfigureAwait(false) };
         var json = JsonSerializer.Serialize(graph, MetadataV2JsonContext.Default.MetadataV2Graph);
         var etag = ComputeEtag(json);

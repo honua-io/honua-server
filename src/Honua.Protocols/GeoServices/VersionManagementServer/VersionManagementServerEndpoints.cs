@@ -655,7 +655,7 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionJobRunner jobRunner,
         CancellationToken cancellationToken)
     {
-        var (gate, _, values, versionId) = await AuthorizeVersionEditAsync(
+        var (gate, service, values, versionId) = await AuthorizeVersionEditAsync(
             new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
@@ -690,7 +690,7 @@ public static partial class VersionManagementServerEndpoints
         // job handle. The synchronous path stays the default for small/fast versions.
         if (ParseAsyncRequested(values!))
         {
-            var job = await jobRunner.StartReconcileAsync(serviceId, versionId, policy, detection, cancellationToken)
+            var job = await jobRunner.StartReconcileAsync(service!.Metadata.Id, versionId, policy, detection, cancellationToken)
                 .ConfigureAwait(false);
             return AcceptedJob(context, serviceId, versionGuid, job);
         }
@@ -975,7 +975,7 @@ public static partial class VersionManagementServerEndpoints
             return editSessionBlock;
         }
 
-        var target = new PostTarget(serviceId, versionId, partialPost);
+        var target = new PostTarget(service!.Metadata.Id, versionId, partialPost);
         // Async fast path: start a durable, pollable post job under the version lock.
         if (ParseAsyncRequested(values!))
         {
@@ -1161,15 +1161,13 @@ public static partial class VersionManagementServerEndpoints
 
     private static async Task<MetadataV2Service?> FindServiceAsync(string serviceId, ContextToken call)
     {
-        if (call.Context.RequestServices.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
-        {
-            return null;
-        }
-
-        var snapshot = await graphProvider.GetCurrentAsync(call.CancellationToken).ConfigureAwait(false);
-        return snapshot.Graph.Services.FirstOrDefault(service =>
-            string.Equals(service.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(service.EffectivePublicName, serviceId, StringComparison.OrdinalIgnoreCase));
+        var validation = await FeatureServerResourceValidationHelpers.ValidateServiceV2Async(
+            call.Context.RequestServices.GetRequiredService<IResourceValidator>(),
+            serviceId,
+            call.Context,
+            logger: null,
+            call.CancellationToken).ConfigureAwait(false);
+        return validation.IsValid ? validation.Service : null;
     }
 
     private static async Task<VersionConflictInfo[]> RedactConflictsAsync(

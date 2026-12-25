@@ -2,31 +2,63 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 
 namespace Honua.Infrastructure.Validation;
 
 internal static partial class LayerValidationHelpers
 {
-    // A bulk load into the layer's table is not a protocol edit, so the layer's declared edit capabilities do not
-    // bound it; the caller's grant for the operation does.
-    internal static async Task<MetadataV2ValidationResult> ValidateLayerLoadAccessV2Async(
-        HttpContext context,
-        (int LayerId, AuthorizationOperation Operation) load,
-        CancellationToken cancellationToken)
+    internal readonly record struct DatasetLoad(string DatasetId, int StorageLayerId, AuthorizationOperation Operation);
+
+    // A bulk load into a dataset's table is not a protocol edit, so the declared edit capabilities of its layers do not
+    // bound it; the caller's grant for the operation does, through a layer of the loaded dataset. Numbers are not unique to a
+    // dataset, so the dataset is named by its id.
+    internal static async Task<bool> MayLoadDatasetAsync(HttpContext context, DatasetLoad load, CancellationToken cancellationToken)
     {
-        var validation = await ValidateLayerWithAccessV2CoreAsync(
+        var snapshot = await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
+        MetadataV2Layer[] datasetLayers =
+        [
+            .. snapshot.PublicationsForStorageLayer(load.StorageLayerId)
+                .Where(layer => string.Equals(layer.ResourceId, load.DatasetId, StringComparison.Ordinal)),
+        ];
+        if (datasetLayers.Length == 0)
+        {
+            return await MayLoadUnpublishedDatasetAsync(context, (snapshot, load), cancellationToken).ConfigureAwait(false);
+        }
+
+        var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
+        var (publication, resource, service, _) = await SelectStorageTripleAsync(
             context,
-            load.LayerId,
-            ValidationProtocol.OgcFeatures,
-            AccessScope.Write,
-            requiredProtocol: null,
-            load.Operation,
+            new StorageCandidateLookup
+            {
+                Snapshot = snapshot,
+                LayerId = load.StorageLayerId,
+                Operation = load.Operation,
+                Candidates = [.. datasetLayers.Where(layer => IsPublicationVisibleToTenant(snapshot, layer, tenantId))],
+            },
             cancellationToken).ConfigureAwait(false);
-        return validation.IsValid
-            ? await AuthorizeDataEditorAsync(context, (validation, load.Operation), cancellationToken).ConfigureAwait(false)
-            : validation;
+        if (resource is null
+            || await AccessPolicyHelpers.RequireResourceAccessAsync(
+                context, resource, load.Operation, service, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return false;
+        }
+
+        ValidatedMetadataSnapshot.Remember(context, resource, snapshot);
+        var admitted = new MetadataV2ValidationResult(true, publication, resource, service, null, snapshot);
+        return (await AuthorizeDataEditorAsync(context, (admitted, load.Operation), cancellationToken).ConfigureAwait(false)).IsValid;
     }
+
+    // Without a layer there is no grant that could name the dataset, so only an administrator may load it.
+    private static async Task<bool> MayLoadUnpublishedDatasetAsync(
+        HttpContext context,
+        (MetadataV2GraphSnapshot Snapshot, DatasetLoad Load) unpublished,
+        CancellationToken cancellationToken)
+        => ServiceDataEditorAuthorization.IsAdminPrincipal(context)
+            && unpublished.Snapshot.Index.ResourcesById.TryGetValue(unpublished.Load.DatasetId, out var dataset)
+            && await AccessPolicyHelpers.RequireResourceAccessAsync(
+                context, dataset, unpublished.Load.Operation, service: null, cancellationToken).ConfigureAwait(false) is null;
 
     private static async Task<MetadataV2ValidationResult> AuthorizeDataEditorAsync(
         HttpContext context,

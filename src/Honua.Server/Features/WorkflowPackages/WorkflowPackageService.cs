@@ -57,8 +57,11 @@ internal sealed partial class WorkflowPackageService(
     {
         EnsureSaveRequestIsValid(request);
         var now = clock.GetUtcNow();
-        var packageId = ResolvePackageId(request);
-        var existing = await store.GetPackageAsync(packageId, cancellationToken).ConfigureAwait(false);
+        var requestedId = Normalize(request.PackageId);
+        var packageId = requestedId ?? CreatePackageId(request.Name);
+        var existing = requestedId is null
+            ? null
+            : await store.GetPackageAsync(requestedId, cancellationToken).ConfigureAwait(false);
         EnsureNewPackageIdIsValid(packageId, existing);
 
         var package = new WorkflowPackage
@@ -76,7 +79,10 @@ internal sealed partial class WorkflowPackageService(
             Metadata = NormalizeMetadata(request.Metadata)
         };
 
-        var saved = await store.SavePackageAsync(package, cancellationToken).ConfigureAwait(false);
+        var saved = requestedId is null
+            ? await store.TryCreatePackageAsync(package, cancellationToken).ConfigureAwait(false)
+                ?? throw new WorkflowPackageIdInUseException(packageId)
+            : await store.SavePackageAsync(package, cancellationToken).ConfigureAwait(false);
         WorkflowPackageLog.PackageSaved(logger, saved.PackageId, saved.Graph.Nodes.Count);
         return saved;
     }
@@ -1279,11 +1285,6 @@ internal sealed partial class WorkflowPackageService(
         }
     }
 
-    private static string ResolvePackageId(SaveWorkflowPackageRequest request)
-        => string.IsNullOrWhiteSpace(request.PackageId)
-            ? CreatePackageId(request.Name)
-            : request.PackageId.Trim();
-
     // Drafts saved before ids were restricted keep their id, so they stay editable.
     private static void EnsureNewPackageIdIsValid(string packageId, WorkflowPackage? existing)
     {
@@ -1293,10 +1294,13 @@ internal sealed partial class WorkflowPackageService(
         }
     }
 
+    private const int MaxGeneratedIdSlugLength = 48;
+
     private static string CreatePackageId(string name)
     {
-        var candidate = $"pkg-{Slug(name)}-{Guid.NewGuid():N}";
-        return candidate[..Math.Min(52, candidate.Length)];
+        var slug = Slug(name);
+        var shortSlug = slug[..Math.Min(MaxGeneratedIdSlugLength, slug.Length)].TrimEnd('-');
+        return $"pkg-{shortSlug}-{Guid.NewGuid():N}";
     }
 
     private static string Slug(string value)
@@ -1339,6 +1343,9 @@ internal sealed class WorkflowPackageValidationException(WorkflowPackageValidati
 {
     public WorkflowPackageValidationResult Result { get; } = result;
 }
+
+internal sealed class WorkflowPackageIdInUseException(string packageId)
+    : InvalidOperationException($"Workflow package '{packageId}' already exists.");
 
 internal sealed class WorkflowPublicationConflictException(string publicationId)
     : InvalidOperationException($"Workflow publication '{publicationId}' already exists.")

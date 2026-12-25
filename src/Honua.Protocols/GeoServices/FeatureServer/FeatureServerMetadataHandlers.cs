@@ -139,6 +139,10 @@ internal static partial class FeatureServerEndpoints
             FeatureServerLog.ServiceMetadataReturned(logger, service.Metadata.Name, cacheInput.Publications.Count);
             return result;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
         {
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -342,6 +346,10 @@ internal static partial class FeatureServerEndpoints
 
             FeatureServerLog.LayerMetadataReturned(logger, serviceId, resolvedLayerId, resource.Metadata.Name);
             return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
         {

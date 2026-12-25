@@ -6,6 +6,7 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 internal sealed record PbfStreamEncodingOptions
 {
     public bool ReturnGeometry { get; init; }
+    public bool ReturnCentroid { get; init; }
     public int? OutputSrid { get; init; }
     public int? RequestedOutputSrid { get; init; }
     public bool ReturnZ { get; init; }

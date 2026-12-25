@@ -8,6 +8,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.MultiTenancy;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Migration;
@@ -59,6 +60,7 @@ internal sealed partial class GeoservicesImportJobExecutor : IJobExecutor, IJobO
             return await FailMissingRequestAsync(job).ConfigureAwait(false);
         }
 
+        using var jobTenant = BackgroundJobTenant.Begin(request.TenantId);
         var licenseCancellation = _licensePolicy?.OperationCancellation ?? CancellationToken.None;
         using var jobCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, licenseCancellation);
         using var progress = new ImportJobProgressController<GeoservicesImportProgress>(

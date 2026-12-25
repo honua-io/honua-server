@@ -178,6 +178,12 @@ internal static class DatabricksFeatureQueryBuilder
             predicates.Add($"{Dialect.QuoteIdentifier(mapping.PrimaryKeyColumn)} IN ({string.Join(", ", markers)})");
         }
 
+        if (query.AfterFeatureId is { } afterFeatureId)
+        {
+            parameters.Add(new DatabricksSqlParameter("after_id", afterFeatureId.ToString(CultureInfo.InvariantCulture), "BIGINT"));
+            predicates.Add($"{Dialect.QuoteIdentifier(mapping.PrimaryKeyColumn)} > :after_id");
+        }
+
         if (query.SpatialFilter is { } spatial)
         {
             if (spatial.IsSimpleEnvelope

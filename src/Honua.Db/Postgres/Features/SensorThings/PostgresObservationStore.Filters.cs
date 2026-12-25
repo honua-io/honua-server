@@ -344,8 +344,22 @@ internal sealed partial class PostgresObservationStore
             return base.TranslateFunction(function, context);
         }
 
-        protected override string TranslateSpatial(SpatialPredicate spatial, FilterTranslationContext context) =>
-            WrapCollectionPredicate(spatial, context) ?? base.TranslateSpatial(spatial, context);
+        // Intentional divergence from the OData endpoint, whose geo.intersects follows great circles: map clients
+        // send their view as a rectangle and expect every entity between its corner coordinates.
+        protected override string TranslateSpatial(SpatialPredicate spatial, FilterTranslationContext context)
+        {
+            if (WrapCollectionPredicate(spatial, context) is { } collection) return collection;
+            return spatial.Operator == SpatialOperator.Intersects
+                ? $"ST_Intersects({TranslateMapGeometry(spatial.Left, context)}, {TranslateMapGeometry(spatial.Right, context)})"
+                : base.TranslateSpatial(spatial, context);
+        }
+
+        // A map view that passes the 180th meridian has longitudes beyond it. Stored longitudes do not.
+        private string TranslateMapGeometry(FilterExpression expression, FilterTranslationContext context)
+        {
+            var geometry = TranslateGeometryExpression(expression, context);
+            return expression is GeometryLiteral ? $"ST_WrapX(ST_WrapX({geometry}, 180, -360), -180, 360)" : geometry;
+        }
 
         protected override string TranslateSpatialDistance(SpatialDistancePredicate spatial, FilterTranslationContext context) =>
             WrapCollectionPredicate(spatial, context) ?? base.TranslateSpatialDistance(spatial, context);

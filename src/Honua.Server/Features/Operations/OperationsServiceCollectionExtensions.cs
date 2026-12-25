@@ -290,7 +290,8 @@ internal static class OperationsServiceCollectionExtensions
                             ? new AgentToolCallCoverageVerifier(
                                 proposalStore, sp.GetRequiredService<IOperationApprovalReplayVerifier>(), sp)
                             : null,
-                }));
+                },
+                sp.GetService<ILogger<OperationDispatcher>>()));
 
         return services;
     }

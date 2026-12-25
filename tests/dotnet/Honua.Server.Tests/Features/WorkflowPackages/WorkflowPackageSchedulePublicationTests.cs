@@ -575,6 +575,9 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
         public Task<WorkflowPackage?> GetPackageAsync(string packageId, CancellationToken cancellationToken = default)
             => inner.GetPackageAsync(packageId, cancellationToken);
 
+        public Task<WorkflowPackage?> TryCreatePackageAsync(WorkflowPackage package, CancellationToken cancellationToken = default)
+            => inner.TryCreatePackageAsync(package, cancellationToken);
+
         public Task<WorkflowPackage> SavePackageAsync(WorkflowPackage package, CancellationToken cancellationToken = default)
             => inner.SavePackageAsync(package, cancellationToken);
 

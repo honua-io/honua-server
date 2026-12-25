@@ -108,6 +108,12 @@ internal static class GeoServicesRestQueryParameters
                 "Time filters and object-id predicates folded only into SqlFilter cannot be forwarded.");
         }
 
+        if (query.AfterFeatureId is not null)
+        {
+            throw new NotSupportedException(
+                "The federated GeoServices REST provider does not support continuing a page after a feature id.");
+        }
+
         if (query.TemporalFilter is not null)
         {
             throw new NotSupportedException(
