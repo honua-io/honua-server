@@ -7,6 +7,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Geometries;
 using NetTopologySuite;
@@ -31,10 +32,10 @@ public static class Fes20Parser
 
     public static FilterExpression ParseFilter(XElement filterElement, int defaultSrid)
     {
-        if (filterElement.Name.NamespaceName != FesNamespace || filterElement.Name.LocalName != "Filter")
+        if (filterElement.Name.NamespaceUri() != FesNamespace || filterElement.Name.LocalName != "Filter")
         {
             throw new Fes20ParseException(
-                $"Expected Filter element in namespace {FesNamespace}, got {filterElement.Name}",
+                $"Expected Filter element in namespace {FesNamespace}, got {filterElement.Name.ExpandedName()}",
                 RootElementReason);
         }
 
@@ -119,7 +120,7 @@ public static class Fes20Parser
             throw Fes20ParseException.Reportable(ex.Message, ex);
         }
 
-        foreach (var child in element.Elements().Where(c => c.Name.NamespaceName == FesNamespace))
+        foreach (var child in element.Elements().Where(c => c.Name.NamespaceUri() == FesNamespace))
         {
             ValidateExpressionDepth(child, depth + 1);
         }
@@ -127,10 +128,10 @@ public static class Fes20Parser
 
     private static FilterExpression ParseExpression(XElement element, int defaultSrid)
     {
-        if (element.Name.NamespaceName != FesNamespace)
+        if (element.Name.NamespaceUri() != FesNamespace)
         {
             throw new Fes20ParseException(
-                $"Unexpected namespace: {element.Name.NamespaceName}. Expected {FesNamespace}",
+                $"Unexpected namespace: {element.Name.NamespaceUri()}. Expected {FesNamespace}",
                 $"Filter element '{DescribeElementName(element.Name)}' is not in the FES 2.0 namespace ({FesNamespace}).");
         }
 
@@ -540,18 +541,18 @@ public static class Fes20Parser
     private static GeometryLiteral ParseGeometry(XElement element, int defaultSrid)
     {
         if (element.Name.LocalName == "Envelope" &&
-            (element.Name.NamespaceName == FesNamespace || element.Name.NamespaceName == GmlNamespace))
+            (element.Name.NamespaceUri() == FesNamespace || element.Name.NamespaceUri() == GmlNamespace))
         {
             return ParseEnvelope(element, defaultSrid);
         }
 
-        if (element.Name.NamespaceName == GmlNamespace)
+        if (element.Name.NamespaceUri() == GmlNamespace)
         {
             return ParseGmlGeometry(element, defaultSrid);
         }
 
         throw new Fes20ParseException(
-            $"Unsupported geometry element: {element.Name}",
+            $"Unsupported geometry element: {element.Name.ExpandedName()}",
             $"Unsupported geometry element '{DescribeElementName(element.Name)}'.");
     }
 
@@ -589,7 +590,7 @@ public static class Fes20Parser
         return new GeometryLiteral(
             wkbGeometry,
             srid,
-            element.ToString(SaveOptions.DisableFormatting));
+            XmlDocumentSerializer.Serialize(element));
     }
 
     private static GeometryLiteral ParseGmlGeometry(XElement element, int defaultSrid)
@@ -625,7 +626,7 @@ public static class Fes20Parser
         return new GeometryLiteral(
             new GeometryWkbWriter().Write(geometry),
             srid,
-            element.ToString(SaveOptions.DisableFormatting));
+            XmlDocumentSerializer.Serialize(element));
     }
 
     private static MultiPoint ParseMultiPointGeometry(
@@ -637,7 +638,7 @@ public static class Fes20Parser
         var pointList = new List<Point>();
         foreach (var candidate in element.Descendants())
         {
-            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName == "Point")
+            if (candidate.Name.NamespaceUri() == GmlNamespace && candidate.Name.LocalName == "Point")
             {
                 AddAndEnsureCoordinateBudget(1, ref totalVertices);
                 pointList.Add(geometryFactory.CreatePoint(ParseSingleCoordinate(candidate, axisOrder)));
@@ -661,7 +662,7 @@ public static class Fes20Parser
         var lineList = new List<LineString>();
         foreach (var candidate in element.Descendants())
         {
-            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName is "LineString" or "Curve")
+            if (candidate.Name.NamespaceUri() == GmlNamespace && candidate.Name.LocalName is "LineString" or "Curve")
             {
                 lineList.Add(geometryFactory.CreateLineString(ParseCoordinateSequence(candidate, axisOrder, ref totalVertices)));
             }
@@ -684,7 +685,7 @@ public static class Fes20Parser
         var polygonList = new List<Polygon>();
         var hasAdjoiningPatches = false;
         foreach (var candidate in element.DescendantsAndSelf().Where(static candidate =>
-            candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName is "Polygon" or "Surface"))
+            candidate.Name.NamespaceUri() == GmlNamespace && candidate.Name.LocalName is "Polygon" or "Surface"))
         {
             var patches = SurfacePatches(candidate);
             hasAdjoiningPatches |= patches.Length > 1;
@@ -706,16 +707,16 @@ public static class Fes20Parser
 
     private static XElement[] SurfacePatches(XElement surface)
         => surface.Elements()
-            .Where(static child => child.Name.NamespaceName == GmlNamespace && child.Name.LocalName == "patches")
+            .Where(static child => child.Name.NamespaceUri() == GmlNamespace && child.Name.LocalName == "patches")
             .Elements()
             .ToArray();
 
     private static FilterExpression ParseTemporalOperand(XElement element)
     {
-        if (element.Name.NamespaceName != GmlNamespace)
+        if (element.Name.NamespaceUri() != GmlNamespace)
         {
             throw new Fes20ParseException(
-                $"Unsupported temporal operand namespace: {element.Name.NamespaceName}",
+                $"Unsupported temporal operand namespace: {element.Name.NamespaceUri()}",
                 $"Temporal operand '{DescribeElementName(element.Name)}' must be a GML 3.2 element.");
         }
 
@@ -730,7 +731,7 @@ public static class Fes20Parser
     private static Literal ParseTimeInstant(XElement element)
     {
         var timePosition = element.Descendants()
-            .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
+            .FirstOrDefault(candidate => candidate.Name.NamespaceUri() == GmlNamespace &&
                                          candidate.Name.LocalName == "timePosition")
             ?.Value;
         if (string.IsNullOrWhiteSpace(timePosition))
@@ -762,7 +763,7 @@ public static class Fes20Parser
         string directPositionName)
     {
         var direct = period.Elements()
-            .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
+            .FirstOrDefault(candidate => candidate.Name.NamespaceUri() == GmlNamespace &&
                                          candidate.Name.LocalName == directPositionName)
             ?.Value;
         if (!string.IsNullOrWhiteSpace(direct))
@@ -771,10 +772,10 @@ public static class Fes20Parser
         }
 
         return period.Elements()
-            .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
+            .FirstOrDefault(candidate => candidate.Name.NamespaceUri() == GmlNamespace &&
                                          candidate.Name.LocalName == containerName)
             ?.Descendants()
-            .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
+            .FirstOrDefault(candidate => candidate.Name.NamespaceUri() == GmlNamespace &&
                                          candidate.Name.LocalName == "timePosition")
             ?.Value;
     }
@@ -801,14 +802,14 @@ public static class Fes20Parser
         ref int totalVertices)
     {
         var exterior = element.Descendants()
-            .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
+            .FirstOrDefault(candidate => candidate.Name.NamespaceUri() == GmlNamespace &&
                                          candidate.Name.LocalName == "exterior")
             ?? throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} must contain an exterior ring.");
         var shell = geometryFactory.CreateLinearRing(ParseRingCoordinates(exterior, axisOrder, ref totalVertices));
         var holeList = new List<LinearRing>();
         foreach (var candidate in element.Descendants())
         {
-            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName == "interior")
+            if (candidate.Name.NamespaceUri() == GmlNamespace && candidate.Name.LocalName == "interior")
             {
                 holeList.Add(geometryFactory.CreateLinearRing(ParseRingCoordinates(candidate, axisOrder, ref totalVertices)));
             }
@@ -820,7 +821,7 @@ public static class Fes20Parser
     private static Coordinate[] ParseRingCoordinates(XElement ringContainer, AxisOrder axisOrder, ref int totalVertices)
     {
         var ring = ringContainer.Descendants()
-            .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
+            .FirstOrDefault(candidate => candidate.Name.NamespaceUri() == GmlNamespace &&
                                          candidate.Name.LocalName == "LinearRing")
             ?? ringContainer;
         return ParseCoordinateSequence(ring, axisOrder, ref totalVertices);
@@ -829,7 +830,7 @@ public static class Fes20Parser
     private static Coordinate ParseSingleCoordinate(XElement element, AxisOrder axisOrder)
     {
         var pos = element.Descendants()
-            .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
+            .FirstOrDefault(candidate => candidate.Name.NamespaceUri() == GmlNamespace &&
                                          candidate.Name.LocalName == "pos");
         if (pos is null || string.IsNullOrWhiteSpace(pos.Value))
         {
@@ -842,7 +843,7 @@ public static class Fes20Parser
     private static Coordinate[] ParseCoordinateSequence(XElement element, AxisOrder axisOrder, ref int totalVertices)
     {
         var positions = new List<Coordinate>();
-        foreach (var candidate in element.Descendants().Where(static candidate => candidate.Name.NamespaceName == GmlNamespace))
+        foreach (var candidate in element.Descendants().Where(static candidate => candidate.Name.NamespaceUri() == GmlNamespace))
         {
             if (candidate.Name.LocalName == "posList" && !string.IsNullOrWhiteSpace(candidate.Value))
             {

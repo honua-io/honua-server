@@ -393,9 +393,11 @@ A refused request gets `429` with `Retry-After` and an error body that names the
 
 ### Fixed request limits
 
-Two request limits are fixed. A request over either one returns a 400 error that names the limit.
+These request limits are fixed. A request over one of them returns a 400 error that names the limit.
 
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
+- **XML requests:** in the XML of an OGC, SOAP or style request, a sign-in response or a GPX file, a name or a namespace may have at most 1,024 characters, and one element at most 1,024 attributes. XML read from another server has the same limits. Some protocols answer with their general error for XML that is not valid.
+- **SAML signatures:** a `PrefixList` may name at most 256 different prefixes. A sign-in response or sign-out request over it is refused.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
 
 ## Admission and pooling
