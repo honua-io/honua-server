@@ -536,10 +536,15 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             .Should().Equal(1L, 1L);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task QueryStatisticsAsync_PagedGroupsWithoutOrderBy_OrdersDeterministicallyAcrossPages(bool useAttributes)
+    [Fact]
+    public Task QueryStatisticsAsync_PagedColumnGroupsWithoutOrderBy_OrdersDeterministicallyAcrossPages()
+        => AssertPagedGroupsOrderedAcrossPagesAsync(attributesColumn: null);
+
+    [Fact]
+    public Task QueryStatisticsAsync_PagedJsonAttributeGroupsWithoutOrderBy_OrdersDeterministicallyAcrossPages()
+        => AssertPagedGroupsOrderedAcrossPagesAsync(attributesColumn: "attributes");
+
+    private async Task AssertPagedGroupsOrderedAcrossPagesAsync(string? attributesColumn)
     {
         await _fixture.ExecuteAsync($"""
             INSERT INTO {_schema}.cities (objectid, name, population) VALUES
@@ -547,7 +552,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             UPDATE {_schema}.cities SET attributes =
                 jsonb_build_object('name', name, 'population', population);
             """);
-        var reader = CreateReader(attributesColumn: useAttributes ? "attributes" : null);
+        var reader = CreateReader(attributesColumn: attributesColumn);
         var seen = new List<string?>();
         for (var offset = 0; offset < 4; offset += 2)
         {

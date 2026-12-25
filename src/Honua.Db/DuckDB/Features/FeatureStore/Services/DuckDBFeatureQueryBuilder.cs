@@ -338,7 +338,14 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         }
 
         AppendStatisticsHavingClause(sb, mapping, query, ref paramIndex, parameters);
-        AppendStatisticsOrderByClause(sb, query, query.OutStatistics.Value, query.GroupByFields, groupByColumns);
+        AppendStatisticsOrderByClause(new StatisticsOrderByRequest
+        {
+            Sql = sb,
+            Query = query,
+            Statistics = query.OutStatistics.Value,
+            GroupByFields = query.GroupByFields,
+            GroupByColumns = groupByColumns,
+        });
         AppendPagination(sb, query, ref paramIndex, parameters);
 
         return new ParameterizedQuery(sb.ToString(), parameters);
@@ -379,27 +386,32 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         paramIndex = nextParamIndex;
     }
 
-    private static void AppendStatisticsOrderByClause(
-        StringBuilder sb,
-        FeatureQuery query,
-        System.Collections.Immutable.ImmutableArray<StatisticDefinition> statistics,
-        System.Collections.Immutable.ImmutableArray<string>? groupByFields,
-        List<string> groupByColumns)
+    private sealed class StatisticsOrderByRequest
     {
-        if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
+        public required StringBuilder Sql { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required System.Collections.Immutable.ImmutableArray<StatisticDefinition> Statistics { get; init; }
+        public System.Collections.Immutable.ImmutableArray<string>? GroupByFields { get; init; }
+        public required List<string> GroupByColumns { get; init; }
+    }
+
+    private static void AppendStatisticsOrderByClause(StatisticsOrderByRequest request)
+    {
+        var sb = request.Sql;
+        if (!request.Query.OrderBy.HasValue || request.Query.OrderBy.Value.IsDefaultOrEmpty)
         {
-            if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query) && groupByColumns.Count > 0)
+            if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(request.Query) && request.GroupByColumns.Count > 0)
             {
-                sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", groupByColumns.Select(static col => $"{col} ASC"))}");
+                sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", request.GroupByColumns.Select(static col => $"{col} ASC"))}");
             }
 
             return;
         }
 
         var terms = new List<string>();
-        foreach (var clause in query.OrderBy.Value)
+        foreach (var clause in request.Query.OrderBy.Value)
         {
-            var expression = ResolveStatisticsOrderByExpression(clause.Field, statistics, groupByFields);
+            var expression = ResolveStatisticsOrderByExpression(clause.Field, request.Statistics, request.GroupByFields);
             terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
         }
 
