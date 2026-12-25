@@ -12,7 +12,7 @@ internal sealed record StandardErrorResponse(
     IReadOnlyList<string>? AdditionalDetails = null,
     string? DebugInfo = null)
 {
-    public string? ExceptionType { get; init; }
+    public Type? ExceptionType { get; init; }
 
     public static StandardErrorResponse FromException(Exception exception, bool includeDebugDetails = false)
     {
@@ -26,7 +26,7 @@ internal sealed record StandardErrorResponse(
             DebugInfo: result.DebugInfo
         )
         {
-            ExceptionType = exception.GetType().Name
+            ExceptionType = exception.GetType()
         };
     }
 

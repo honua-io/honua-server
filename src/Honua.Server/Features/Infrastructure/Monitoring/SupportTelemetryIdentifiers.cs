@@ -33,6 +33,12 @@ internal static partial class SupportTelemetryIdentifiers
             ? ConfigurationSecretRedactor.RedactUrl(url).TrimEnd('/')
             : null;
 
+    internal static string? Sha256Digest(string? configured)
+        => configured is not null && Sha256DigestPattern().IsMatch(configured) ? configured : null;
+
+    [GeneratedRegex(@"\Asha256:[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Sha256DigestPattern();
+
     [GeneratedRegex(
         @"\A(?<id>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2})(?::|\z)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]

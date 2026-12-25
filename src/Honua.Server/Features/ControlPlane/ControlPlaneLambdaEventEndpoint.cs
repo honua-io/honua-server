@@ -9,6 +9,7 @@ using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Health;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Monitoring;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -60,6 +61,7 @@ internal static partial class ControlPlaneLambdaEventEndpoint
         endpoints.MapPost(ResolvePath(configuration), HandleRequestAsync)
             .WithDisplayName("Control-plane Lambda event dispatch")
             .WithTags("ControlPlane", "Internal")
+            .WithMetadata(FixedRouteTemplateMetadata.EventPath)
             .ExcludeFromDescription()
             .AllowAnonymous();
 
@@ -77,7 +79,7 @@ internal static partial class ControlPlaneLambdaEventEndpoint
             configuration,
             context.RequestServices.GetService<IControlPlaneLambdaEventTargets>(),
             logger,
-            degradedStartup: context.RequestServices.GetService<Honua.Infrastructure.Monitoring.DegradedStartupContext>());
+            degradedStartup: context.RequestServices.GetService<DegradedStartupContext>());
 
     internal static async Task<IResult> HandleAsync(
         HttpContext context,
@@ -85,7 +87,7 @@ internal static partial class ControlPlaneLambdaEventEndpoint
         IControlPlaneLambdaEventTargets? targets,
         ILogger logger,
         ColdStartWarningLatch? warningLatch = null,
-        Honua.Infrastructure.Monitoring.DegradedStartupContext? degradedStartup = null)
+        DegradedStartupContext? degradedStartup = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -106,7 +108,7 @@ internal static partial class ControlPlaneLambdaEventEndpoint
         if (ControlPlaneNotReadyGuard.TryRefuse(
                 context,
                 degradedStartup,
-                context.RequestServices.GetService<Honua.Infrastructure.Monitoring.MigrationState>()) is { } notReady)
+                context.RequestServices.GetService<MigrationState>()) is { } notReady)
         {
             LogNotReady(logger, context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString());
             return notReady;

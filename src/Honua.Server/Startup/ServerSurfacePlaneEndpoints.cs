@@ -111,7 +111,7 @@ internal static class ServerSurfacePlaneEndpoints
 
     internal static void MapMetricsScrapeEndpoint(WebApplication app)
         => app.MapPrometheusEndpoint(endpoint =>
-            endpoint.WithMetadata(TenantIndependentControlPlaneMetadata.Instance));
+            endpoint.WithMetadata(TenantIndependentControlPlaneMetadata.Instance, FixedRouteTemplateMetadata.MetricsPath));
 
     private static void MapPublicSurfaceEndpoints(WebApplication app)
     {

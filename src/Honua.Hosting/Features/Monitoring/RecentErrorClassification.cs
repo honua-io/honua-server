@@ -34,14 +34,16 @@ internal static class RecentErrorClassification
     }.ToFrozenSet(StringComparer.Ordinal);
 
     internal static string ErrorTypeOf(StandardErrorResponse errorResponse)
-        => errorResponse.ExceptionType ?? StatusName(errorResponse.StatusCode);
+        => errorResponse.ExceptionType is { } exceptionType && ShippedAssemblies.Contains(exceptionType)
+            ? exceptionType.Name
+            : StatusName(errorResponse.StatusCode);
 
     internal static string ErrorTypeOf(string exceptionCode, int statusCode)
         => OgcExceptionCodes.Contains(exceptionCode) ? exceptionCode : StatusName(statusCode);
 
     internal static string RouteTemplateOf(HttpContext context)
-        => context.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { Length: > 0 } template }
-            ? template
+        => context.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { Length: > 0 } template } endpoint
+            ? endpoint.Metadata.GetMetadata<FixedRouteTemplateMetadata>()?.Template ?? template
             : UnmatchedRoute;
 
     private static string StatusName(int statusCode)

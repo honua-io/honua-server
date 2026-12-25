@@ -1,11 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Monitoring;
 using Honua.Plugins;
 using Honua.Plugins.Abstractions;
 using Honua.Server.Features.Infrastructure.Monitoring;
@@ -122,6 +124,26 @@ public sealed partial class SupportTelemetryPushTests
             StandardErrorResponse.FromException(thrown) with { StatusCode = StatusCodes.Status500InternalServerError }));
 
         ReadOnlyError(body).GetProperty("errorType").GetString().Should().Be(expected);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void ShippedAssemblies_ContainEveryHonuaAssemblyTheServerReferences()
+    {
+        var referenced = new Dictionary<string, Assembly>(StringComparer.Ordinal);
+        var pending = new Queue<Assembly>([typeof(SupportTelemetryPushClient).Assembly]);
+        while (pending.TryDequeue(out var assembly))
+        {
+            if (referenced.TryAdd(assembly.GetName().Name!, assembly))
+            {
+                assembly.GetReferencedAssemblies()
+                    .Where(name => name.Name!.StartsWith("Honua.", StringComparison.Ordinal))
+                    .ToList()
+                    .ForEach(name => pending.Enqueue(Assembly.Load(name)));
+            }
+        }
+
+        referenced.Values.Where(assembly => !ShippedAssemblies.Contains(assembly.GetTypes()[0])).Should().BeEmpty();
     }
 
     private static WebApplication CreateApp(

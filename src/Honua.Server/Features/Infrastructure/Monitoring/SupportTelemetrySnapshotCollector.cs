@@ -79,8 +79,10 @@ internal sealed class SupportTelemetrySnapshotCollector(
             MigrationStatus = migrationState is null
                 ? Unknown
                 : DeployPreflightProbe.GetMigrationStatusLabel(migrationState.Status),
-            ArtifactDigest = ServerArtifactMetadata.ResolveArtifactDigest(configuration, options.ArtifactDigest),
-            PlatformLockDigest = ServerArtifactMetadata.ResolvePlatformLockDigest(configuration, options.PlatformLockDigest),
+            ArtifactDigest = SupportTelemetryIdentifiers.Sha256Digest(
+                ServerArtifactMetadata.ResolveArtifactDigest(configuration, options.ArtifactDigest)),
+            PlatformLockDigest = SupportTelemetryIdentifiers.Sha256Digest(
+                ServerArtifactMetadata.ResolvePlatformLockDigest(configuration, options.PlatformLockDigest)),
         };
     }
 
