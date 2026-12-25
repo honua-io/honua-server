@@ -22,5 +22,8 @@ public interface IIdempotencyReservationStore
         TimeSpan receiptRetention,
         CancellationToken cancellationToken);
 
+    // False when this reservation does not hold the scope.
+    Task<bool> ExtendAsync(IdempotencyReservation reservation, TimeSpan reservationWindow, CancellationToken cancellationToken);
+
     Task ReleaseAsync(IdempotencyReservation reservation, CancellationToken cancellationToken);
 }

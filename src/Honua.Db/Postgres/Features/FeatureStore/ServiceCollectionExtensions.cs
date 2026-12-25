@@ -23,6 +23,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.ObjectPool;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore;
 
@@ -137,6 +138,10 @@ internal static class ServiceCollectionExtensions
                 ForceCustomPlanForPointViewports = planner.ForceCustomPlanForPointViewports,
                 ReuseTableTotals = planner.ReuseTableTotals
             });
+
+        services.TryAddSingleton<IFeatureEditIdempotencyReceipts>(provider => new PostgresFeatureEditIdempotencyReceipts(
+            provider.GetRequiredService<NpgsqlDataSource>(),
+            provider.GetService<PostgresSchemaConfiguration>()?.MetadataSchema));
 
         // Register segregated interfaces
         services.AddScoped<IFeatureDataProvider>(provider => provider.GetRequiredService<PostgresFeatureStoreRefactored>());

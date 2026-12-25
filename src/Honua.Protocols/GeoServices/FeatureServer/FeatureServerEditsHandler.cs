@@ -302,9 +302,10 @@ internal sealed partial class FeatureServerEditsHandler(
                 var replay = await _idempotencyStore.TryGetAsync(replayScope, cancellationToken).ConfigureAwait(false);
                 if (replay is not null && !replay.IsFor(replayScope))
                 {
+                    writeOutcome.KeyConflict = true;
                     FeatureServerLog.ApplyEditsIdempotencyKeyReused(_logger, serviceId, layerId);
                     return StandardErrorHelpers.CreateConflict(httpContext,
-                        "The Idempotency-Key was already used for a different request. Send new edits with a new Idempotency-Key.");
+                        ApplyEditsIdempotency.ReusedKeyConflictMessage);
                 }
 
                 if (replay is { } recorded)
@@ -321,7 +322,6 @@ internal sealed partial class FeatureServerEditsHandler(
                 var reservationToken = await _idempotencyStore.TryReserveAsync(replayScope, cancellationToken).ConfigureAwait(false);
                 if (reservationToken is null)
                 {
-                    FeatureServerLog.ApplyEditsIdempotencyConflict(_logger, serviceId, layerId);
                     // Routed through the shared error helper rather than the previous
                     // Results.Conflict(new { error = "..." }) so the conflict is shaped like every
                     // other GeoServices error (GSR envelope carrying code 409) and is serialized by
@@ -330,8 +330,7 @@ internal sealed partial class FeatureServerEditsHandler(
                     // sets JsonSerializerIsReflectionEnabledByDefault=false — so this branch's
                     // payload was the one applyEdits response that was neither AOT-safe nor
                     // protocol-shaped.
-                    return StandardErrorHelpers.CreateConflict(httpContext,
-                        "A concurrent request with the same Idempotency-Key is already being processed. Retry after a brief delay.");
+                    return RefuseKeyInUse(new(serviceId, layerId), writeOutcome);
                 }
 
                 heldReservation = replayScope;
@@ -340,6 +339,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 // transaction so a later batch failure can release it instead of replaying
                 // a write that never committed.
                 ambientTransaction?.HeldReservations.Add((replayScope, reservationToken));
+                writeOutcome.Receipt = EditReceipt.ForApplyEdits(_idempotencyStore.ClaimReceipt(replayScope, reservationToken));
             }
 
             // Partial updates are assembled from a read snapshot. Guard a single-row update, and
@@ -408,6 +408,12 @@ internal sealed partial class FeatureServerEditsHandler(
 
                 await StaleSnapshotRetry.DelayBeforeRetryAsync(attempt + 1, cancellationToken).ConfigureAwait(false);
             }
+
+            if (writeOutcome.Receipt is { Claim.Superseded: true })
+            {
+                return RefuseKeyInUse(new(serviceId, layerId), writeOutcome);
+            }
+
             var editCommittedRows = !editResult.WasRolledBack &&
                 (editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount) > 0;
 
@@ -432,13 +438,11 @@ internal sealed partial class FeatureServerEditsHandler(
             // Build and return final response
             var featureCount = editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount;
             scope.SetSuccess(featureCount);
+            // The edit moment travels with the response that is recorded for the key, so a replayed
+            // retry reports when the edits were originally applied. The endpoint emits it only when
+            // returnEditMoment=true.
             var finalResponse = BuildFinalResponse(editContext, editResult);
-            // The edit moment is taken once the write has returned and travels with the response the
-            // idempotency store records below, so a replayed retry reports when the edits were
-            // originally applied. The endpoint emits it only when returnEditMoment=true.
-            finalResponse.EditMoment = (httpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System)
-                .GetUtcNow()
-                .ToUnixTimeMilliseconds();
+            finalResponse.EditMoment = editContext.EditMoment ?? CurrentEditMoment(httpContext);
             FeatureServerLog.ApplyEditsCompleted(_logger, serviceId, layerId, finalResponse.Success);
 
             // Record the response for at-most-once replay only when the edit actually committed
@@ -547,6 +551,16 @@ internal sealed partial class FeatureServerEditsHandler(
             }
         }
     }
+
+    private IResult RefuseKeyInUse(EditedLayer layer, EditWriteOutcome writeOutcome)
+    {
+        writeOutcome.KeyConflict = true;
+        FeatureServerLog.ApplyEditsIdempotencyConflict(_logger, layer.ServiceId, layer.LayerId);
+        return StandardErrorHelpers.CreateConflict(
+            _httpContextAccessor.HttpContext!, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
+    }
+
+    private readonly record struct EditedLayer(string ServiceId, int LayerId);
 
     private async Task<FeatureServerEditsHandler?> BindEditHandlerAsync(
         PublicationEditTarget target, AmbientFeatureEditTransaction? ambient, CancellationToken cancellationToken)
@@ -1226,9 +1240,15 @@ internal sealed partial class FeatureServerEditsHandler(
         FeatureEditResult editResult;
         try
         {
-            editResult = writerTransaction is null
-                ? await _featureWriter.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false)
-                : await writerTransaction.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
+            editResult = (writerTransaction, writeOutcome.Receipt) switch
+            {
+                ({ } transaction, _) => await transaction.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false),
+                (null, { } receipt) => await receipt.Claim.ApplyAsync(
+                    _featureWriter,
+                    new KeyedEdit(layerId, editBatch, committing => receipt.Encode(AnswerFor(context, committing))),
+                    cancellationToken).ConfigureAwait(false),
+                _ => await _featureWriter.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false)
+            };
         }
         catch (OperationCanceledException) when (
             (editBatch.RollbackOnFailure || editBatch.ExpectsAbsence) && cancellationToken.IsCancellationRequested)
@@ -1256,6 +1276,25 @@ internal sealed partial class FeatureServerEditsHandler(
             throw;
         }
 
+        ApplyWriterResults(context, editResult);
+        return editResult;
+    }
+
+    // The answer that is committed with the edits; the response to this request repeats its edit moment.
+    private ApplyEditsResponse AnswerFor(EditOperationContext context, FeatureEditResult committing)
+    {
+        ApplyWriterResults(context, committing);
+        context.EditMoment = CurrentEditMoment(_httpContextAccessor.HttpContext!);
+        var answer = BuildFinalResponse(context, committing);
+        answer.EditMoment = context.EditMoment;
+        return answer;
+    }
+
+    private static long CurrentEditMoment(HttpContext httpContext)
+        => (httpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds();
+
+    private static void ApplyWriterResults(EditOperationContext context, FeatureEditResult editResult)
+    {
         ApplyResults(context.AddResults, context.CreateIndexes, editResult.CreateResults, FeatureEditOperationKind.Create);
         FeatureServerGlobalIdEdits.ApplyResponseGlobalIds(context.AddResults, context.CreateIndexes, context.CreateResponseGlobalIds);
         ApplyCreateResponseObjectIds(context);
@@ -1264,8 +1303,6 @@ internal sealed partial class FeatureServerEditsHandler(
         FeatureServerGlobalIdEdits.ApplyResponseGlobalIds(context.UpdateResults, context.UpdateIndexes, context.UpdateGlobalIds);
         ApplyResults(context.DeleteResults, context.DeleteIndexes, editResult.DeleteResults, FeatureEditOperationKind.Delete, context.DeleteResponseObjectIds);
         FeatureServerGlobalIdEdits.ApplyResponseGlobalIds(context.DeleteResults, context.DeleteIndexes, context.DeleteResponseGlobalIds);
-
-        return editResult;
     }
 
     private static Dictionary<string, IReadOnlyList<bool>>? BuildPerOperationGeometryChanged(EditOperationContext context)
@@ -1677,6 +1714,7 @@ internal sealed partial class FeatureServerEditsHandler(
         public List<Feature?> DeleteFeatures { get; } = new();
         public List<int> DeleteIndexes { get; } = new();
         public bool HasValidationErrors { get; set; }
+        public long? EditMoment { get; set; }
 
         public EditLockScope? LockScope { get; init; }
     }
@@ -2716,15 +2754,17 @@ internal sealed partial class FeatureServerEditsHandler(
     }
 
     // When the commit acknowledgement was lost, the reservation stays held so a retry cannot apply the same rows again, and a confirmed commit stays durable even if the receipt or hook fails.
-    internal async Task<bool> CommitAmbientEditTransactionAsync(
+    internal async Task<FeatureWriterTransactionCommitOutcome> CommitAmbientEditTransactionAsync(
         AmbientFeatureEditTransaction ambient,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(ambient);
-        var outcome = await ambient.Transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        var outcome = ambient.Answer is { } answer
+            ? await answer.Claim.CommitAsync(ambient.Transaction, answer.Payload, cancellationToken).ConfigureAwait(false)
+            : await ambient.Transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         if (outcome != FeatureWriterTransactionCommitOutcome.Committed)
         {
-            return false;
+            return outcome;
         }
 
         // The caller's finally rolls this transaction back and releases reservations while
@@ -2783,7 +2823,7 @@ internal sealed partial class FeatureServerEditsHandler(
         }
 
         ambient.AfterCommit.Clear();
-        return true;
+        return outcome;
     }
 
     private async Task ReleaseAmbientReservationsAsync(AmbientFeatureEditTransaction ambient)
@@ -2821,6 +2861,8 @@ internal sealed partial class FeatureServerEditsHandler(
     }
 }
 
+internal sealed record AmbientEditAnswer(EditReceiptClaim Claim, ReadOnlyMemory<byte> Payload);
+
 internal sealed class AmbientFeatureEditTransaction
 {
     public required IFeatureWriterTransaction Transaction { get; init; }
@@ -2830,6 +2872,9 @@ internal sealed class AmbientFeatureEditTransaction
     internal List<(ApplyEditsIdempotencyScope Scope, string Token, ApplyEditsResponse Response)> Recorded { get; } = [];
 
     internal List<Func<CancellationToken, Task>> AfterCommit { get; } = [];
+
+    // Committed together with the staged edits.
+    internal AmbientEditAnswer? Answer { get; set; }
 
     // After a commit whose acknowledgement was lost, disposal must not roll the transaction back or release the reservation.
     internal bool PreserveReservations { get; set; }

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Protocols.GeoServices.FeatureServer.Models;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 
@@ -13,6 +14,14 @@ internal sealed class ReplicaLayerReceiptTracker(
 {
     private const string LayerInFlightMessage =
         "Edits for this layer from an identical upload are still being applied. Retry after it completes.";
+
+    private EditReceiptClaim? _claim;
+
+    // Committed together with the edits of the layer that is being applied.
+    internal EditReceipt? ReceiptFor(int publicLayerId, Func<ApplyEditsResponse, ReplicaUploadLayerReceipts.LayerOutcome> describe)
+        => _claim is { } claim
+            ? new EditReceipt(claim, response => receipts.Encode(publicLayerId, describe(response)))
+            : null;
 
     // True while a layer's edits may have committed without a receipt; the upload key stays reserved then.
     internal bool HasUnrecordedDispatch { get; private set; }
@@ -31,6 +40,7 @@ internal sealed class ReplicaLayerReceiptTracker(
             };
         }
 
+        _claim = receipts.ClaimReceipt(publicLayerId, reservation);
         var priorUnrecorded = HasUnrecordedDispatch;
         HasUnrecordedDispatch = true;
         ReplicaLayerApplyResult result;

@@ -173,7 +173,8 @@ failure without creating duplicate features. When the header is present, the fir
 request that commits at least one row records its full response keyed by the
 `(caller, serviceId, layerId, key)` tuple; any later request that repeats the same key
 within the dedupe window (24 hours) replays that original response — the same `objectId`s,
-with `success: true` — instead of re-applying the edit. This is the server-side contract the
+with `success: true` — instead of re-applying the edit. `append`, `calculate` and the
+service-level `applyEdits` honour the header in the same way. This is the server-side contract the
 Honua SDKs and field clients rely on for true at-most-once semantics.
 
 Contract details:
@@ -187,6 +188,14 @@ Contract details:
   key id) is refused with a 400 when it sends a key.
 - Only requests that committed rows are recorded; a fully-failed/no-op request is not
   recorded, so it can be retried fresh.
+- On managed layers the response is committed in the same transaction as the edit, so a retry
+  gets it for the whole window, also after a server restart, a lost commit acknowledgement or
+  on another server. A layer stored in an external database cannot do this: its key stays
+  reserved for the whole window until the response is recorded. If the server stops in
+  between, a retry keeps receiving `409`; query the layer to see whether the edit was applied
+  before you send it with a new key.
+- A service-level `applyEdits` with `rollbackOnFailure=false` commits each layer separately.
+  A retry returns the recorded result of each layer that committed and applies the others.
 - The store is in the system database when one is configured (durable and atomic across
   replicas) and falls back to an in-process window otherwise. While an edit is executing, its key is
   *reserved*: a second request carrying the same key while the first is still in flight is
@@ -199,10 +208,9 @@ Contract details:
   `rollbackOnFailure` validation failure, a confirmed rollback, or a completed write that
   changed no rows. A sequential retry then re-attempts the edit instead of colliding with a
   finished request's leftover reservation. If a write was dispatched but failed without a
-  definitive outcome (for example, cancellation or a transport fault part-way through a
-  non-transactional batch), the reservation is retained until it expires and an immediate
-  same-key retry receives `409`; this safety bias prevents duplicating rows that may already
-  have committed.
+  definitive outcome (for example, cancellation or a transport fault), the reservation is
+  retained and an immediate same-key retry receives `409`. Once the reservation expires, a
+  retry returns the committed response, or applies the edit if nothing was committed.
 
 #### synchronizeReplica directions and restarts
 

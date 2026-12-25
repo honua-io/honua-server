@@ -143,6 +143,11 @@ commits a durable 24-hour receipt bound to the caller, service, and SHA-256
 request fingerprint; retrying the same key with a different request returns
 `INVALID_ARGUMENT`, and replayed responses re-apply current field visibility.
 
+An edit result with error code `1009` means that the server lost the commit
+acknowledgement: the row may have been saved. Do not treat it as rejected. Retry
+with the same `idempotency_key`, or read the feature before you send the edit
+again.
+
 ## Offline replica downloads
 
 `DownloadReplicaPage` returns named feature attributes, geometry in the

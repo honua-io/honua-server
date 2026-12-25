@@ -63,8 +63,16 @@ internal sealed class DistributedReplicaUploadIdempotencyStore
         IIdempotencyReservationStore reservations,
         ILogger<DistributedReplicaUploadIdempotencyStore> logger,
         TimeSpan? reservationWindow = null)
+        : this(new IdempotencyPayloadStore(reservations), logger, reservationWindow)
     {
-        _payloads = new IdempotencyPayloadStore(reservations);
+    }
+
+    public DistributedReplicaUploadIdempotencyStore(
+        IdempotencyPayloadStore payloads,
+        ILogger<DistributedReplicaUploadIdempotencyStore> logger,
+        TimeSpan? reservationWindow = null)
+    {
+        _payloads = payloads;
         _reservationWindow = reservationWindow is { } window && window > IdempotencyPayloadStore.ReservationWindow
             ? window
             : IdempotencyPayloadStore.ReservationWindow;
@@ -112,10 +120,20 @@ internal sealed class DistributedReplicaUploadIdempotencyStore
         ArgumentNullException.ThrowIfNull(record);
         return _payloads.SetIfAbsentOrOwnedAsync(
             new IdempotencyReceiptWrite(new IdempotencyReservation(BuildKey(scope), reservationToken),
-                JsonSerializer.SerializeToUtf8Bytes(record, FeatureServerJsonContext.Default.ReplicaUploadRecord)),
+                Encode(record)),
             ex => LogUnavailable(scope, ex),
             CancellationToken.None);
     }
+
+    internal static byte[] Encode(ReplicaUploadRecord record)
+        => JsonSerializer.SerializeToUtf8Bytes(record, FeatureServerJsonContext.Default.ReplicaUploadRecord);
+
+    internal EditReceiptClaim ClaimReceipt(ReplicaUploadIdempotencyScope scope, string reservationToken, string requestFingerprint)
+        => new(_payloads, new IdempotencyReservation(BuildKey(scope), reservationToken))
+        {
+            RequestFingerprint = requestFingerprint,
+            OnStoreUnavailable = ex => LogUnavailable(scope, ex)
+        };
 
     public Task ReleaseAsync(ReplicaUploadIdempotencyScope scope, string reservationToken)
         => _payloads.ReleaseAsync(new IdempotencyReservation(BuildKey(scope), reservationToken), ex => LogUnavailable(scope, ex));

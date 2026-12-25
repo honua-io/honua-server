@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.Protocols.GeoServices.FeatureServer.Services;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
@@ -25,10 +26,12 @@ internal static partial class FeatureServerEndpoints
 
     private sealed record CalculateUpdates(GeoServicesFeature[] Features, FeatureEditPrecondition[]? Preconditions)
     {
+        public EditReceiptClaim? Claim { get; init; }
+
         public int Length => Features.Length;
 
         public CalculateUpdates Slice(Range range)
-            => new(Features[range], Preconditions?[range]);
+            => this with { Features = Features[range], Preconditions = Preconditions?[range] };
     }
 
     private readonly record struct CalculateExpressionError(string Field, string Message);

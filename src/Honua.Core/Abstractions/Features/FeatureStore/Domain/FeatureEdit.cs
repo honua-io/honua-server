@@ -277,6 +277,9 @@ public readonly record struct EditOperationResult
     // A row-level security rejection means the operation was not applied.
     public const int NotPermittedErrorCode = 403;
 
+    // The row may have been saved. Every protocol that reports edit results per row uses this code for it.
+    public const int CommitOutcomeUnknownErrorCode = 1009;
+
     public long? ObjectId { get; init; }
 
     public string? GlobalId { get; init; }

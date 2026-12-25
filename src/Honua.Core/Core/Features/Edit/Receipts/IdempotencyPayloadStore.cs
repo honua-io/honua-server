@@ -1,22 +1,47 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
+using System.Text;
+using Honua.Core.Features.FeatureStore.Abstractions;
+
 namespace Honua.Core.Features.Edit.Receipts;
 
 // Both at-most-once stores share this reservation mechanic: concurrent same-key requests race for
 // one reservation, the loser gets no token, and a store failure is reported without failing the request.
-public sealed class IdempotencyPayloadStore(IIdempotencyReservationStore reservations)
+// A payload that was committed together with its edit is found even when recording it here failed.
+public sealed class IdempotencyPayloadStore(
+    IIdempotencyReservationStore reservations,
+    IFeatureEditIdempotencyReceipts? editReceipts = null)
 {
     public static readonly TimeSpan DedupeWindow = TimeSpan.FromHours(24);
 
     public static readonly TimeSpan ReservationWindow = TimeSpan.FromSeconds(60);
 
-    // A lookup failure means the retry is applied again rather than deduplicated.
+    public static string EditReceiptScope(string key)
+        => "rest-edit:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+
+    // A lookup failure lets the retry proceed; an edit that is recorded with its key is still refused at commit.
     public async Task<byte[]?> TryGetAsync(string key, Action<Exception> onStoreUnavailable, CancellationToken cancellationToken)
+        => await FindAsync(() => reservations.FindReceiptAsync(key, cancellationToken), onStoreUnavailable).ConfigureAwait(false)
+            ?? await FindAsync(() => FindEditReceiptAsync(key, cancellationToken), onStoreUnavailable).ConfigureAwait(false);
+
+    private async Task<byte[]?> FindEditReceiptAsync(string key, CancellationToken cancellationToken)
+    {
+        if (editReceipts is null)
+        {
+            return null;
+        }
+
+        var receipt = await editReceipts.TryReadAsync(EditReceiptScope(key), cancellationToken).ConfigureAwait(false);
+        return receipt?.ToArray();
+    }
+
+    private static async Task<byte[]?> FindAsync(Func<Task<byte[]?>> find, Action<Exception> onStoreUnavailable)
     {
         try
         {
-            return await reservations.FindReceiptAsync(key, cancellationToken).ConfigureAwait(false);
+            return await find().ConfigureAwait(false);
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
@@ -60,6 +85,24 @@ public sealed class IdempotencyPayloadStore(IIdempotencyReservationStore reserva
         {
             onStoreUnavailable(storeFailure);
             return false;
+        }
+    }
+
+    // Keeps the key for the whole dedupe window before a write whose answer cannot be committed with it.
+    // False when another request holds the key.
+    public async Task<bool> HoldAsync(
+        IdempotencyReservation reservation,
+        Action<Exception> onStoreUnavailable,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await reservations.ExtendAsync(reservation, DedupeWindow, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
+        {
+            onStoreUnavailable(storeFailure);
+            return true;
         }
     }
 

@@ -4,11 +4,8 @@
 using System.IO.Compression;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
-using Honua.Db.Postgres.Features.FeatureStore.Services;
-using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Npgsql;
 
 namespace Honua.Server.Features.Protocols.Grpc;
 
@@ -64,8 +61,8 @@ internal static class GrpcServiceCollectionExtensions
         services.TryAddSingleton<GrpcExceptionInterceptor>();
         services.TryAddSingleton<AttachmentDownloadLinks>();
         services.TryAddSingleton<IFeatureEditHooks>(NoOpFeatureEditHooks.Instance);
-        services.TryAddSingleton<GrpcApplyEditsReceipts>(sp => new GrpcApplyEditsReceipts(ResolveEditReceipts(sp)));
-        services.TryAddSingleton<GrpcServiceEditsReceipts>(sp => new GrpcServiceEditsReceipts(ResolveEditReceipts(sp)));
+        services.TryAddSingleton<GrpcApplyEditsReceipts>(sp => new GrpcApplyEditsReceipts(sp.GetService<IFeatureEditIdempotencyReceipts>()));
+        services.TryAddSingleton<GrpcServiceEditsReceipts>(sp => new GrpcServiceEditsReceipts(sp.GetService<IFeatureEditIdempotencyReceipts>()));
 #if !HONUA_EXCLUDE_GEOSERVICES
         services.TryAddScoped<SpatialReferenceResolver>();
 #endif
@@ -90,10 +87,4 @@ internal static class GrpcServiceCollectionExtensions
 
         return string.Equals(environmentName, Environments.Development, StringComparison.OrdinalIgnoreCase);
     }
-
-    private static PostgresFeatureEditIdempotencyReceipts? ResolveEditReceipts(IServiceProvider services)
-        => services.GetService<NpgsqlDataSource>() is { } dataSource
-            ? new PostgresFeatureEditIdempotencyReceipts(
-                dataSource, services.GetService<PostgresSchemaConfiguration>()?.MetadataSchema)
-            : null;
 }
