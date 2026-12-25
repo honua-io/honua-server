@@ -95,12 +95,6 @@ internal static partial class FileStorageLog
     public static partial void MetadataLoadFailed(ILogger logger, Exception exception, string file);
 
     [LoggerMessage(
-        EventId = 5419,
-        Level = LogLevel.Information,
-        Message = "Loaded {Count} files from existing metadata")]
-    public static partial void MetadataLoaded(ILogger logger, int count);
-
-    [LoggerMessage(
         EventId = 5420,
         Level = LogLevel.Warning,
         Message = "Failed to report upload progress for {UploadId}")]
