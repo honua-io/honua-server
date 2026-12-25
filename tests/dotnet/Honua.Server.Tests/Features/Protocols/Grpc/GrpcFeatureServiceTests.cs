@@ -1245,6 +1245,32 @@ public sealed partial class GrpcFeatureServiceTests
 
     [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/QueryFeatures")]
+    public async Task QueryFeatures_WithWhereClauseLongerThan4000Chars_ReturnsFeatures()
+    {
+        var whereClause = $"objectid IN ({string.Join(",", Enumerable.Range(1, 1500))})";
+        whereClause.Length.Should().BeGreaterThan(4000);
+
+        var features = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty
+                .Add("name", "A")));
+        _featureReader.QueryAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, features));
+
+        var request = new Proto.QueryFeaturesRequest
+        {
+            ServiceId = "test",
+            LayerId = 0,
+            Where = whereClause
+        };
+
+        var response = await _sut.QueryFeatures(request, CreateCallContext());
+
+        response.Features.Should().HaveCount(1);
+        response.Features[0].Id.Should().Be(1);
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/QueryFeatures")]
     public async Task QueryFeatures_DoesNotRepeatTheObjectIdAsAnAttribute()
     {
         // The id travels in Feature.id; the storage primary-key
