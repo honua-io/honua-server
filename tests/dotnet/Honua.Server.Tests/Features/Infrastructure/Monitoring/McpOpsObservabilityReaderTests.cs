@@ -123,6 +123,7 @@ public sealed class McpOpsObservabilityReaderTests
 
         capturedFilter.Should().NotBeNull();
         capturedFilter!.RuleId.Should().Be(17);
+        capturedFilter.Source.Should().Be(AlertEventSource.Gis);
         capturedFilter.Severities.Should().BeEquivalentTo([AlertSeverity.Critical]);
         capturedFilter.LifecycleStatuses.Should().BeEquivalentTo([AlertLifecycleStatus.Open]);
         capturedFilter.PageSize.Should().Be(200);
@@ -166,6 +167,23 @@ public sealed class McpOpsObservabilityReaderTests
 
         JsonSchemaShape.Violations(McpOpsObservabilitySchemas.AlertEventsOutputSchema, result).Should().BeEmpty();
         result.GetProperty("items")[0].GetProperty("ruleId").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListAlertEvents_SourceAndRuleName_AreAppliedByTheStoreBeforeThePageIsCut()
+    {
+        var alertQuery = Substitute.For<IAlertEventQuery>();
+        alertQuery.ListAsync(Arg.Any<AlertEventFilter>(), Arg.Any<CancellationToken>()).Returns(new AlertEventPage { Items = [] });
+        using var services = CreateServices(alertQuery);
+        var reader = CreateReader(authorization: CreateAuthorization(AuthorizationResult.Success()), services: services);
+
+        await reader.ListAlertEventsAsync(
+            CreatePrincipal(), new McpAlertEventsArgument { Source = "OPS", Rule = " harbour " }, CancellationToken.None);
+
+        await alertQuery.Received(1).ListAsync(
+            Arg.Is<AlertEventFilter>(filter => filter.Source == AlertEventSource.Ops && filter.RuleName == "harbour" && filter.RuleId == null),
+            Arg.Any<CancellationToken>());
     }
 
     [UnitTest]

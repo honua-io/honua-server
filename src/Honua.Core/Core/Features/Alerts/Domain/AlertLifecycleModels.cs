@@ -77,6 +77,15 @@ public sealed record AlertEventSummary
     public string? ResolvedBy { get; init; }
 }
 
+public enum AlertEventSource
+{
+    // Raised by an alert rule on a layer.
+    Gis,
+
+    // Raised by the server about its own operation, without an alert rule.
+    Ops,
+}
+
 public sealed record AlertEventFilter
 {
     public DateTimeOffset? From { get; init; }
@@ -90,6 +99,10 @@ public sealed record AlertEventFilter
     public long? ObjectId { get; init; }
 
     public long? RuleId { get; init; }
+
+    public string? RuleName { get; init; }
+
+    public AlertEventSource? Source { get; init; }
 
     public IReadOnlyList<AlertSeverity>? Severities { get; init; }
 
