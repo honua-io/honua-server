@@ -44,7 +44,7 @@ public sealed partial class PostgresAuditLogChainTests
         }
     }
 
-    private Task RecordWithNewerKeyAsync(string schema, DateTimeOffset at)
+    private Task<string?> RecordWithNewerKeyAsync(string schema, DateTimeOffset at)
         => new PostgresAuditLog(Provider(schema), NullLogger<PostgresAuditLog>.Instance, schema, NewerKey)
             .RecordAsync(Event("corr-new", "auth.success") with { Timestamp = at });
 

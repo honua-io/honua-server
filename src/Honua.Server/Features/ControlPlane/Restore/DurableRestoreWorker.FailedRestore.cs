@@ -54,7 +54,8 @@ internal sealed partial class DurableRestoreWorker
                 await WriteFinishAsync(Failed(record, failure with
                 {
                     FailedStep = $"{failure.FailedStep} {restoredDatabase}. Confirm which image is in service before you change it."
-                }) with { Status = WorkflowOperationStatus.ManualInterventionRequired }, cancellationToken).ConfigureAwait(false);
+                }) with
+                { Status = WorkflowOperationStatus.ManualInterventionRequired }, cancellationToken).ConfigureAwait(false);
                 return;
             default:
                 await CheckpointReturnAsync(record, failure, cancellationToken).ConfigureAwait(false);
@@ -63,7 +64,7 @@ internal sealed partial class DurableRestoreWorker
     }
 
     // The return is its own durable phase, so a restart continues it and never resumes the failed restore.
-    private Task CheckpointReturnAsync(WorkflowOperationRecord record, RestoreFailure failure, CancellationToken cancellationToken)
+    private Task<bool> CheckpointReturnAsync(WorkflowOperationRecord record, RestoreFailure failure, CancellationToken cancellationToken)
         => store.TrySetAsync(record with
         {
             UpdatedAt = DateTimeOffset.UtcNow,
