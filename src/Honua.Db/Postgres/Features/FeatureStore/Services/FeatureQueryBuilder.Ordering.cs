@@ -132,7 +132,8 @@ internal sealed partial class FeatureQueryBuilder
     private static bool RequiresStablePageOrder(FeatureQuery query)
         => query.Offset.HasValue ||
            query.SpatialFilter.HasValue ||
-           query.Limit.HasValue;
+           query.Limit.HasValue ||
+           query.AfterFeatureId.HasValue;
 
     private static bool HasObjectIdOrdering(ImmutableArray<OrderByClause>? orderByClauses)
     {

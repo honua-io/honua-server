@@ -244,7 +244,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private static bool HasOnlySpatialPredicate(FeatureQuery query) =>
         string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null &&
-        query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.TopFilter is null;
+        query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.AfterFeatureId is null && query.TopFilter is null;
 
     // For a first 100-point viewport page the best access path depends on the actual
     // bounds. PostgreSQL can otherwise reuse a generic prepared plan for very

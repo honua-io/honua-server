@@ -961,6 +961,12 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
                 $" AND {mapping.QuotedObjectIdColumn} IN ({string.Join(", ", placeholders)})");
         }
 
+        if (query.AfterFeatureId is { } afterFeatureId)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" AND {mapping.QuotedObjectIdColumn} > ${paramIndex++}");
+            parameters.Add(afterFeatureId);
+        }
+
         AppendTemporalFilter(sb, mapping, query, ref paramIndex, parameters);
     }
 
@@ -1125,6 +1131,11 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
     {
         if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
         {
+            if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query) && !query.Distinct)
+            {
+                sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {mapping.QuotedObjectIdColumn}");
+            }
+
             return;
         }
 

@@ -513,11 +513,9 @@ internal sealed partial class ODataQueryHandler(
                 publicLayerId.ToString(CultureInfo.InvariantCulture),
                 context.TraceIdentifier);
 
-            var effectiveFilter = ODataKeysetPaging.ApplyCursor(
-                deltaSince.HasValue
-                    ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaState?.UpperBoundTimestamp)
-                    : filter,
-                pageCursor.AfterObjectId);
+            var effectiveFilter = deltaSince.HasValue
+                ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaState?.UpperBoundTimestamp)
+                : filter;
 
             // OData v4 allows $top=0: a deliberately empty page. Short-circuit before
             // building/executing the data query so the empty page never emits an
@@ -580,6 +578,7 @@ internal sealed partial class ODataQueryHandler(
                 return ODataUtilityService.CreateODataError(context, "InvalidQuery", queryError);
             }
 
+            featureQuery = featureQuery with { AfterFeatureId = pageCursor.AfterObjectId };
             if (featureQuery.Limit is > 0 and < int.MaxValue)
             {
                 featureQuery = featureQuery with { Limit = featureQuery.Limit.Value + 1 };

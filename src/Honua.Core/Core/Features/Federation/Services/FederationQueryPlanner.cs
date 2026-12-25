@@ -143,6 +143,7 @@ internal sealed class FederationQueryPlanner : IFederationQueryPlanner
     private static bool HasAttributeFilter(in FeatureQuery query) =>
         !string.IsNullOrWhiteSpace(query.Where) ||
         query.SqlFilter is not null ||
+        query.AfterFeatureId is not null ||
         (query.ObjectIds is { IsDefaultOrEmpty: false });
 
     private static bool RequiresExactSpatialRelationship(in SpatialFilter spatial) =>

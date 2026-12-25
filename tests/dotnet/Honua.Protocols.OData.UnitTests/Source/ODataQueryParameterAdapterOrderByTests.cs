@@ -73,17 +73,14 @@ public sealed class ODataQueryParameterAdapterOrderByTests
     }
 
     [Fact]
-    public async Task ConvertAsync_NoOrderBy_DefaultObjectIdClauseKeepsProviderNullPlacement()
+    public async Task ConvertAsync_NoOrderBy_LeavesStorageKeyOrderToTheReader()
     {
-        // The implicit ObjectId tiebreaker orders a non-null primary key — no explicit
-        // null placement is requested so the SQL stays unchanged for that path.
         var result = await _adapter.ConvertAsync(
             new ODataQueryParameters(),
             CreateResource());
 
         result.IsSuccess.Should().BeTrue();
-        var clause = result.Query!.Value.OrderBy!.Value.Should().ContainSingle().Subject;
-        clause.NullOrdering.Should().Be(NullOrdering.Default);
+        result.Query!.Value.OrderBy.Should().BeNull();
     }
 
     [Fact]
