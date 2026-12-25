@@ -5,6 +5,7 @@ using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -23,7 +24,9 @@ public sealed class RequestLineCallerTests : IAsyncLifetime
     private readonly WebAppFixture _app;
 
     public RequestLineCallerTests()
-        => _app = new WebAppFixture().ConfigureServices(services => services.AddSingleton<ILoggerProvider>(_logs));
+        => _app = new WebAppFixture()
+            .WithTestAuthorization()
+            .ConfigureServices(services => services.AddSingleton<ILoggerProvider>(_logs));
 
     public Task InitializeAsync() => _app.InitializeAsync();
 
