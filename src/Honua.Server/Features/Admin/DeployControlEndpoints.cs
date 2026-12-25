@@ -628,6 +628,9 @@ internal static partial class DeployControlEndpoints
                     extensions: new Dictionary<string, object?> { ["code"] = fenceRefusal.Code });
             }
 
+            if (DeployControlRollbackResponses.TryCreateNotStartedProblem(existing, operationId) is { } notStarted)
+                return notStarted;
+
             var rollbackPlan = existing.MetadataRelease?.RollbackPlan;
             var isDestructive = rollbackPlan?.IsDataAffecting ?? true;
             var requiresExplicitApproval = rollbackPlan?.RequiresExplicitApproval == true;
@@ -647,22 +650,14 @@ internal static partial class DeployControlEndpoints
             var idempotencyKey = WorkflowRollbackOperations.ScopeIdempotencyKey(
                 context.Request.Headers["Idempotency-Key"].FirstOrDefault(),
                 operationId);
-            var handle = await operationInvoker.SubmitAsync(
-                    new OperationRequest
-                    {
-                        OperationId = WorkflowRollbackOperations.Deploy,
-                        Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
-                        {
-                            [WorkflowRollbackOperations.TargetOperationId] = operationId,
-                            [WorkflowRollbackOperations.Reason] = request?.Reason,
-                            [WorkflowRollbackOperations.ApprovedDataAffecting] = isDestructive.ToString(),
-                            [WorkflowRollbackOperations.ApprovedRequiresApproval] =
-                                (isDestructive || requiresExplicitApproval).ToString(),
-                        },
-                    },
-                    BuildRollbackPolicyContext(context, requestedBy, idempotencyKey),
-                    context.RequestAborted)
-                .ConfigureAwait(false);
+            var rollbackRequest = DeployControlRollbackResponses.BuildRollbackRequest(
+                new(operationId, request?.Reason, isDestructive, requiresExplicitApproval));
+            var invocation = new DeployControlRollbackResponses.RollbackInvocation(
+                operationInvoker, deployWorkflowService, rollbackRequest, BuildRollbackPolicyContext(context, requestedBy, idempotencyKey));
+            var (invoked, retryProblem) = await DeployControlRollbackResponses.InvokeRollbackAsync(
+                invocation, context.RequestAborted).ConfigureAwait(false);
+            if (retryProblem is not null) return retryProblem;
+            var handle = invoked!;
 
             if (handle.Status != OperationHandleStatus.Completed)
             {
@@ -929,47 +924,24 @@ internal static partial class DeployControlEndpoints
 
         var result = await gateway.RouteAsync(gatewayRequest, cancellationToken).ConfigureAwait(false);
 
-        var divergentOutcome = isUnknown
-            ? ConvergeOutcomes.UnknownTreatedDivergent
-            : ConvergeOutcomes.OperationCreated;
-
-        return result.Outcome switch
+        return new PlatformReleaseConvergeTargetOutcome
         {
-            OperationGatewayOutcome.Executed => new PlatformReleaseConvergeTargetOutcome
-            {
-                TargetId = targetId,
-                Outcome = divergentOutcome,
-                OperationId = result.ExecutionOperationId,
-                LastAppliedRevision = lastApplied,
-                Message = result.Message,
-            },
-            OperationGatewayOutcome.ProposalCreated => new PlatformReleaseConvergeTargetOutcome
-            {
-                TargetId = targetId,
-                Outcome = divergentOutcome,
-                ProposalId = result.ProposalId,
-                LastAppliedRevision = lastApplied,
-                Message = result.Message,
-            },
-            // Blocked / NotSupported: the guardrail gateway denied or cannot run the deploy. No
-            // operation was created — report a defensive blocked outcome so callers see nothing ran.
-            _ => new PlatformReleaseConvergeTargetOutcome
-            {
-                TargetId = targetId,
-                Outcome = ConvergeOutcomes.Blocked,
-                LastAppliedRevision = lastApplied,
-                Message = result.Message,
-            },
+            TargetId = targetId,
+            Outcome = isUnknown
+                ? DeployControlRollbackResponses.MapUnknownTargetConvergeOutcome(result.Outcome)
+                : DeployControlRollbackResponses.MapConvergeOutcome(result.Outcome),
+            OperationId = result.Outcome == OperationGatewayOutcome.Executed ? result.ExecutionOperationId : null,
+            ProposalId = result.Outcome == OperationGatewayOutcome.ProposalCreated ? result.ProposalId : null,
+            LastAppliedRevision = lastApplied,
+            Message = result.Message,
         };
     }
 
     private static class ConvergeOutcomes
     {
-        public const string OperationCreated = "operation-created";
-        public const string SkippedPinned = "skipped-pinned";
-        public const string AlreadyConverged = "already-converged";
-        public const string UnknownTreatedDivergent = "unknown-treated-divergent";
-        public const string Blocked = "blocked";
+        public const string SkippedPinned = DeployControlRollbackResponses.OutcomeSkippedPinned;
+        public const string AlreadyConverged = DeployControlRollbackResponses.OutcomeAlreadyConverged;
+        public const string Blocked = DeployControlRollbackResponses.OutcomeBlocked;
     }
 
     internal static DeployPlanResponse MapPlanResponse(DeployWorkflowPlanResult result)

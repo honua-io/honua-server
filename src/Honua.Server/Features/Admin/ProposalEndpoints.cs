@@ -572,6 +572,7 @@ internal static class ProposalEndpoints
             ExecutionOperationId = proposal.ExecutionOperationId,
             CreatedAt = proposal.CreatedAt,
             UpdatedAt = execution?.UpdatedAt ?? proposal.UpdatedAt,
+            ExpiresAt = OperationProposalApprovalWindow.GetDeadline(proposal),
             ResolvedAt = proposal.ResolvedAt,
         };
 
