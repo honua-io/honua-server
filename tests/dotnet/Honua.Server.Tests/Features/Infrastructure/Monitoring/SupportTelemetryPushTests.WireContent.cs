@@ -7,6 +7,7 @@ using FluentAssertions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Infrastructure.Hosting;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Infrastructure.Monitoring;
@@ -146,6 +147,46 @@ public sealed partial class SupportTelemetryPushTests
         sent.Should().Be(expected);
     }
 
+    [UnitTheory]
+    [InlineData(ServerInstanceIdentitySources.Hostname)]
+    [InlineData(ServerInstanceIdentitySources.MachineName)]
+    [InlineData(ServerInstanceIdentitySources.AwsLambda)]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PushIngestAsync_InstanceIdTakenFromTheHost_SendsAStableDigest(string source)
+    {
+        const string hostName = "ip-10-0-1-5";
+
+        var first = await PushFromInstanceAsync(hostName, source);
+        var second = await PushFromInstanceAsync(hostName, source);
+        var otherHost = await PushFromInstanceAsync("ip-10-0-1-6", source);
+
+        first.Should().NotContain(hostName);
+        ReadInstanceId(first).Should().MatchRegex("^instance-[0-9a-f]{32}$");
+        ReadInstanceId(second).Should().Be(ReadInstanceId(first));
+        ReadInstanceId(otherHost).Should().NotBe(ReadInstanceId(first));
+    }
+
+    [UnitTheory]
+    [InlineData("county-gis-prod", ServerInstanceIdentitySources.Configuration)]
+    [InlineData("0af7651916cd43dd8448eb211c80319c", ServerInstanceIdentitySources.AwsEcsTask)]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PushIngestAsync_ConfiguredOrEcsTaskInstanceId_IsSentUnchanged(string instanceId, string source)
+        => ReadInstanceId(await PushFromInstanceAsync(instanceId, source)).Should().Be(instanceId);
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PushIngestAsync_TelemetryInstanceIdSet_IsSentInPlaceOfTheHostName()
+    {
+        var body = await PushAsync(services =>
+        {
+            services.AddSingleton<IServerInstanceIdentity>(
+                new FakeInstanceIdentity("ip-10-0-1-5", ServerInstanceIdentitySources.Hostname));
+            services.PostConfigure<SupportTelemetryPushOptions>(options => options.InstanceId = "county-gis-prod");
+        });
+
+        ReadInstanceId(body).Should().Be("county-gis-prod");
+    }
+
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
     public async Task PushIngestAsync_Body_NamesItsContractVersion()
@@ -219,6 +260,9 @@ public sealed partial class SupportTelemetryPushTests
     private static Task<string> PushFindingAsync(OpsFinding finding) =>
         PushAsync(services => services.AddScoped<IOpsFindingsService>(_ => new FakeOpsFindingsService([finding])));
 
+    private static Task<string> PushFromInstanceAsync(string instanceId, string source) =>
+        PushAsync(services => services.AddSingleton<IServerInstanceIdentity>(new FakeInstanceIdentity(instanceId, source)));
+
     private static async Task<string> PushAsync(Action<IServiceCollection> configure)
     {
         using var handler = new RecordingHandler(HttpStatusCode.Accepted);
@@ -235,6 +279,12 @@ public sealed partial class SupportTelemetryPushTests
         {
             body.Should().NotContain(planted);
         }
+    }
+
+    private static string? ReadInstanceId(string body)
+    {
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.GetProperty("instanceId").GetString();
     }
 
     private static JsonElement ReadOnlyError(string body) => ReadOnlyItem(body, "recentErrors");

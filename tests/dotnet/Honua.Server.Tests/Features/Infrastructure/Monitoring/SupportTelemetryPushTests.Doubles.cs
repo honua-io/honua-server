@@ -54,10 +54,12 @@ public sealed partial class SupportTelemetryPushTests
         public IDisposable? OnChange(Action<SupportTelemetryPushOptions, string?> listener) => null;
     }
 
-    private sealed class FakeInstanceIdentity(string instanceId) : IServerInstanceIdentity
+    private sealed class FakeInstanceIdentity(
+        string instanceId,
+        string source = ServerInstanceIdentitySources.Configuration) : IServerInstanceIdentity
     {
         public string InstanceId { get; } = instanceId;
-        public string Source => ServerInstanceIdentitySources.Configuration;
+        public string Source => source;
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
     }
 
