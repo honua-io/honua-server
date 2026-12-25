@@ -192,7 +192,7 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         // GetFeatureInfo must accept the same tokens GetCapabilities
         // advertises. "current" is the single latest instant of the layer, so
         // the older features under the same pixel are left out.
-        const long latestId = 9001;
+        const long latestId = 9101;
         await InsertFeatureAsync(latestId, "2023-03-01T00:00:00Z");
         await ConfigureLayerAsTimeAwareAsync();
 
