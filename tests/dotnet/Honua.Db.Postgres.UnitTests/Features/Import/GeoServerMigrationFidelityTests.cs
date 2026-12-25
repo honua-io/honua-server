@@ -255,10 +255,21 @@ public sealed class GeoServerMigrationFidelityTests
             crsRegistry.Object,
             NullLogger<GeoServerImportService>.Instance,
             sldConverter: stubs.SldConverter,
-            layerPublishingService: stubs.Publisher)
+            layerPublishingService: stubs.Publisher,
+            catalogWriter: CreateCatalogWriterWithoutTables())
         {
             MigrationRunCatalog = stubs.RunCatalog
         };
+    }
+
+    private static IMigrationCatalogWriter CreateCatalogWriterWithoutTables()
+    {
+        var writer = new Mock<IMigrationCatalogWriter>();
+        writer.Setup(static w => w.ReadTableColumnsAsync(It.IsAny<string>(), It.IsAny<MigrationTableName>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((MigrationTableColumn[]?)null);
+        writer.Setup(static w => w.CopyFeatureDataAsync(It.IsAny<string>(), It.IsAny<MigrationFeatureCopyRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MigrationFeatureCopyOutcome { Status = MigrationFeatureCopyStatus.SourceMissing });
+        return writer.Object;
     }
 
     private static Dictionary<string, string> BuildBaseResponses()
@@ -284,6 +295,7 @@ public sealed class GeoServerMigrationFidelityTests
                     "srs":"EPSG:4326","latLonBoundingBox":{"minx":-122.5,"miny":37.7,"maxx":-122.3,"maxy":37.8,"crs":"EPSG:4326"}
                 }}
                 """,
+            ["/geoserver/rest/workspaces/demo/datastores/pg/featuretypes/roads.json"] = """{"featureType":{"name":"roads","attributes":{"attribute":{"name":"geom"}}}}""",
             ["/geoserver/rest/layergroups.json"] = """{"layerGroups":{"layerGroup":""}}""",
             ["/geoserver/rest/workspaces/demo/layergroups.json"] = """{"layerGroups":{"layerGroup":""}}""",
             ["/geoserver/rest/styles.json"] = """{"styles":{"style":""}}""",
@@ -296,6 +308,7 @@ public sealed class GeoServerMigrationFidelityTests
         responses["/geoserver/rest/workspaces/demo/datastores/pg/featuretypes/roads.json"] = """
             {"featureType":{
                 "name":"roads","nativeName":"roads","srs":"EPSG:4326",
+                "attributes":{"attribute":[{"name":"observed_at"},{"name":"valid_until"},{"name":"elev_m"},{"name":"geom"}]},
                 "metadata":{"entry":[
                     {"@key":"time","dimensionInfo":{"enabled":true,"attribute":"observed_at","endAttribute":"valid_until","presentation":"CONTINUOUS_INTERVAL","units":"ISO8601","nearestMatchEnabled":true}},
                     {"@key":"elevation","dimensionInfo":{"enabled":true,"attribute":"elev_m","presentation":"LIST","units":"EPSG:5030","unitSymbol":"m","defaultValue":{"strategy":"FIXED","referenceValue":"100"}}}
