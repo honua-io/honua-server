@@ -21,7 +21,7 @@ public sealed partial class DrawingInfoStyleMergeTests
     private const int StorageLayerId = 101;
     private const string ResourceId = "res-parcels";
     private const string CatalogStyleId = "catalog-parcels";
-    private const string SourceId = "custom-parcels";
+    private const string SourceId = "layer-101";
     private const string SourceLayer = "parcels";
 
     private const string RichPolygonStyle = """
@@ -31,9 +31,9 @@ public sealed partial class DrawingInfoStyleMergeTests
           "glyphs": "https://fonts.example.test/{fontstack}/{range}.pbf",
           "metadata": { "x-meta": "keep-meta" },
           "sources": {
-            "custom-parcels": {
+            "layer-101": {
               "type": "vector",
-              "tiles": ["https://tiles.example.test/{z}/{x}/{y}.pbf"],
+              "tiles": ["/tiles/101/{z}/{x}/{y}.mvt"],
               "x-source": "keep-source"
             }
           },
@@ -41,7 +41,7 @@ public sealed partial class DrawingInfoStyleMergeTests
             {
               "id": "parcels-fill",
               "type": "fill",
-              "source": "custom-parcels",
+              "source": "layer-101",
               "source-layer": "parcels",
               "minzoom": 4,
               "maxzoom": 18,
@@ -60,7 +60,7 @@ public sealed partial class DrawingInfoStyleMergeTests
             {
               "id": "parcels-outline",
               "type": "line",
-              "source": "custom-parcels",
+              "source": "layer-101",
               "source-layer": "parcels",
               "minzoom": 6,
               "maxzoom": 20,
@@ -79,7 +79,7 @@ public sealed partial class DrawingInfoStyleMergeTests
             {
               "id": "parcels-second-line",
               "type": "line",
-              "source": "custom-parcels",
+              "source": "layer-101",
               "source-layer": "parcels",
               "minzoom": 10,
               "maxzoom": 22,
@@ -98,7 +98,7 @@ public sealed partial class DrawingInfoStyleMergeTests
             {
               "id": "parcels-labels",
               "type": "symbol",
-              "source": "custom-parcels",
+              "source": "layer-101",
               "source-layer": "parcels",
               "minzoom": 12,
               "maxzoom": 22,
@@ -151,7 +151,7 @@ public sealed partial class DrawingInfoStyleMergeTests
         result.Status.Should().Be(OgcStyleUpdateStatus.Updated);
         layerCatalog.LastConditionalVersion.Should().Be(3);
         layerCatalog.StoredVersion.Should().Be(4);
-        AssertPreservedAndUpdated(layerCatalog.StoredMapLibreJson!, expectedPrimaryColor: "rgba(220,40,20,1)", expectedOutlineWidth: 2.5);
+        AssertPreservedAndUpdated(layerCatalog.StoredMapLibreJson!, expectedPrimaryColor: "rgba(220,40,20,1)", expectedOutlineWidth: StyleUnitConversions.PointsToPixels(2.5));
     }
 
     [UnitTest]
@@ -186,7 +186,7 @@ public sealed partial class DrawingInfoStyleMergeTests
         result.Status.Should().Be(OgcStyleUpdateStatus.Updated);
         catalog.LastExpectedVersion.Should().Be(2);
         catalog.StoredVersion.Should().Be(3);
-        AssertPreservedAndUpdated(catalog.StoredMapLibreJson, expectedPrimaryColor: "rgba(220,40,20,1)", expectedOutlineWidth: 2.5);
+        AssertPreservedAndUpdated(catalog.StoredMapLibreJson, expectedPrimaryColor: "rgba(220,40,20,1)", expectedOutlineWidth: StyleUnitConversions.PointsToPixels(2.5));
     }
 
     [UnitTest]
@@ -203,7 +203,7 @@ public sealed partial class DrawingInfoStyleMergeTests
             drawingInfo: drawingInfoDoc.RootElement.Clone());
 
         result.Status.Should().Be(LayerStyleUpdateStatus.Updated);
-        AssertPreservedAndUpdated(layerCatalog.StoredMapLibreJson!, expectedPrimaryColor: "rgba(220,40,20,1)", expectedOutlineWidth: 2.5);
+        AssertPreservedAndUpdated(layerCatalog.StoredMapLibreJson!, expectedPrimaryColor: "rgba(220,40,20,1)", expectedOutlineWidth: StyleUnitConversions.PointsToPixels(2.5));
     }
 
     [UnitTest]
@@ -270,7 +270,9 @@ public sealed partial class DrawingInfoStyleMergeTests
 
         result.Status.Should().Be(OgcStyleUpdateStatus.Updated);
         var root = JsonNode.Parse(layerCatalog.StoredMapLibreJson!)!.AsObject();
-        var labelLayer = root["layers"]!.AsArray()[3]!.AsObject();
+        var layers = root["layers"]!.AsArray();
+        layers.Select(l => l!["id"]!.GetValue<string>()).Should().Equal("parcels-fill", "parcels-second-line", "parcels-labels");
+        var labelLayer = layers[2]!.AsObject();
         labelLayer["id"]!.GetValue<string>().Should().Be("parcels-labels");
         labelLayer["x-layer"]!.GetValue<string>().Should().Be("keep-label-layer");
         labelLayer["paint"]!["x-paint"]!.GetValue<string>().Should().Be("keep-label-paint");
