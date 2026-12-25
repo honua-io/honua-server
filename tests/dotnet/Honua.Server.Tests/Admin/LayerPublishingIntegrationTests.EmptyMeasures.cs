@@ -91,6 +91,7 @@ public sealed partial class LayerPublishingIntegrationTests
         await using var connection = await _fixture.Postgres.GetConnectionAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = query.Sql;
+        command.Parameters.AddWithValue(_layerId!.Value);
         for (var i = 0; i < query.WhereParameters.Count; i++)
         {
             command.Parameters.AddWithValue(query.WhereParameters[i] ?? DBNull.Value);
