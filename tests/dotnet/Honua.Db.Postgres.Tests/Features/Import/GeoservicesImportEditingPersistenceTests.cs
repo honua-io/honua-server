@@ -81,10 +81,8 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
 
     private sealed class EditingFeatureServerHandler(bool declaresGlobalIdField) : HttpMessageHandler
     {
-        private const string EditRule = """{"name":"Edit check","type":"esriARTConstraint","scriptExpression":"true"}""";
-
-        private static readonly string BatchRule = EditRule.Replace(
-            "\"Edit check\"", "\"Nightly check\",\"batch\":true", StringComparison.Ordinal);
+        private const string EditRule = """{"name":"Edit check","type":"constraint","scriptExpression":"true"}""";
+        private const string BatchRule = """{"name":"Nightly check","type":"constraint","scriptExpression":"true","batch":true}""";
 
         public int AttachmentQueries { get; private set; }
 
