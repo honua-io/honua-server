@@ -35,7 +35,7 @@ public sealed class FeatureQueryBuilderAnalyticsTests
         result.Sql.Should().Contain("LIMIT $3)");
         // The aggregation must reference the decoded CTE alias rather than a raw
         // `{column}` expression.
-        result.Sql.Should().Contain("ST_Union(ST_Buffer(geom_m");
+        result.Sql.Should().Contain("ST_Union(ST_Buffer(ST_Force2D(geom_m)");
         result.Sql.Should().Contain("FROM src");
         // No stray trailing LIMIT on the outer query — the only parameterised LIMIT
         // must be the one that lives inside the src CTE.
@@ -65,7 +65,7 @@ public sealed class FeatureQueryBuilderAnalyticsTests
         result.Sql.Should().Contain("ST_SetSRID(ST_GeomFromEWKB(geometry), 4326)");
         result.Sql.Should().Contain("AS geom_m");
         // The outer aggregation should reference the decoded metres alias, not raw geometry.
-        result.Sql.Should().Contain("ST_Buffer(geom_m");
+        result.Sql.Should().Contain("ST_Buffer(ST_Force2D(geom_m)");
         result.Sql.Should().NotContain("ST_Buffer(geometry");
         result.Sql.Should().Contain("+proj=aeqd");
         result.Sql.Should().NotContain("3857");
@@ -103,7 +103,7 @@ public sealed class FeatureQueryBuilderAnalyticsTests
         result.Sql.Should().Contain("+proj=aeqd");
         result.Sql.Should().Contain("+lat_0=60");
         result.Sql.Should().Contain("+ellps=WGS84");
-        result.Sql.Should().Contain("ST_TransformPipeline(ST_Buffer(geom_m");
+        result.Sql.Should().Contain("ST_TransformPipeline(ST_Buffer(ST_Force2D(geom_m)");
         result.Sql.Should().Contain("ST_SetSRID(");
         result.Sql.Should().NotContain("3857");
         result.Sql.Should().Contain("LIMIT $4)");
@@ -130,7 +130,7 @@ public sealed class FeatureQueryBuilderAnalyticsTests
             result.Sql.Should().NotContain("ST_Transform(geometry, 3857)");
             result.Sql.Should().Contain("geometry AS geom_m");
             result.Sql.Should().Contain($"WHERE srid = {srid} LIMIT 1), 1.0))");
-            result.Sql.Should().Contain("ST_Transform(ST_Union(ST_Buffer(geom_m, ($2 / COALESCE(");
+            result.Sql.Should().Contain("ST_Transform(ST_Union(ST_Buffer(ST_Force2D(geom_m), ($2 / COALESCE(");
         }
     }
 
@@ -151,7 +151,7 @@ public sealed class FeatureQueryBuilderAnalyticsTests
 
         result.Sql.Should().Contain("ST_Transform(geometry, 4326) AS geom");
         result.Sql.Should().Contain("+proj=aeqd");
-        result.Sql.Should().Contain("ST_Buffer(geom_m, $2)");
+        result.Sql.Should().Contain("ST_Buffer(ST_Force2D(geom_m), $2)");
         result.Sql.Should().NotContain("WHERE srid = 3857");
     }
 

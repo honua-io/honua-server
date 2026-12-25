@@ -92,10 +92,10 @@ internal sealed partial class GeoservicesImportService
                 : $"{parameterPlaceholders}, {objectIdExpression}";
         }
 
-        // Classify the source WKT, not the geometry stored after ST_MakeValid. A repaired
+        // Classify the source geometry, not the geometry stored after ST_MakeValid. A repaired
         // polygon remains an inherited source defect or an unrepaired rewrite.
         var sourceValidity = hasGeometry
-            ? $", CASE WHEN @geom IS NULL THEN NULL ELSE ST_IsValid(ST_GeomFromText(@geom, {insert.TargetSrid})) END"
+            ? ", CASE WHEN @geom IS NULL THEN NULL ELSE ST_IsValid(ST_GeomFromEWKB(@geom)) END"
             : string.Empty;
         var insertSql =
             $"INSERT INTO {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} ({columnNames}) VALUES ({parameterPlaceholders}) RETURNING {FieldNames.ObjectId}{sourceValidity}";
@@ -112,7 +112,7 @@ internal sealed partial class GeoservicesImportService
 
         if (hasGeometry)
         {
-            cmd.Parameters.Add("geom", NpgsqlDbType.Text).Value = DBNull.Value;
+            cmd.Parameters.Add("geom", NpgsqlDbType.Bytea).Value = DBNull.Value;
         }
 
         if (objectIdSequence is not null)
@@ -146,7 +146,7 @@ internal sealed partial class GeoservicesImportService
             try
             {
                 var (sourceGeometryAbsent, sourceGeometryUnconverted, higherDimension) =
-                    SetFeatureParameters(cmd, feature, new FeatureRowShape(fields, layerInfo, tableName));
+                    SetFeatureParameters(cmd, feature, new FeatureRowShape(fields, layerInfo, tableName) { TargetSrid = insert.TargetSrid });
                 higherDimensionCount += higherDimension ? 1 : 0;
 
                 if (objectIdSequence is not null)
@@ -202,7 +202,7 @@ internal sealed partial class GeoservicesImportService
                 && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
             {
                 await transaction.RollbackAsync(savepointName, CancellationToken.None).ConfigureAwait(false);
-                firstError ??= "Feature import failed.";
+                firstError ??= ex is InvalidDataException ? ex.Message : "Feature import failed.";
                 firstFailureReason ??= DescribeFeatureInsertFailure(ex);
                 Log.FeatureInsertFailed(_logger, ex.Message);
                 failed++;
@@ -264,6 +264,8 @@ internal sealed partial class GeoservicesImportService
 
     private sealed record FeatureRowShape(GeoservicesFieldInfo[] Fields, GeoservicesLayerInfo Layer, string TableName)
     {
+        public int TargetSrid { get; init; }
+
         public bool HasGeometry => !string.IsNullOrEmpty(Layer.GeometryType);
     }
 
@@ -298,14 +300,15 @@ internal sealed partial class GeoservicesImportService
         }
 
         var higherDimension = HasHigherDimensionCoordinates(feature.Geometry.Value);
-        var wkt = ConvertEsriGeometryToWkt(feature.Geometry.Value, shape.Layer.HasZ, shape.Layer.HasM);
-        if (wkt is null)
+        var ewkb = ConvertEsriGeometryToEwkb(
+            feature.Geometry.Value, new GeometryDimensions(shape.Layer.HasZ, shape.Layer.HasM), shape.TargetSrid);
+        if (ewkb is null)
         {
             Log.GeometryConversionFailed(_logger, shape.TableName);
         }
 
-        cmd.Parameters["geom"].Value = wkt ?? (object)DBNull.Value;
-        return (false, wkt is null, higherDimension);
+        cmd.Parameters["geom"].Value = ewkb ?? (object)DBNull.Value;
+        return (false, ewkb is null, higherDimension);
     }
 
     private static async Task<string?> ReadObjectIdSequenceAsync(
@@ -404,7 +407,7 @@ internal sealed partial class GeoservicesImportService
 
     private static string BuildGeometryInsertExpression(string? geometryType, int targetSrid)
     {
-        var geometry = $"ST_GeomFromText(@geom, {targetSrid})";
+        const string geometry = "ST_GeomFromEWKB(@geom)";
         return geometryType?.ToUpperInvariant() switch
         {
             "ESRIGEOMETRYPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(geometry)}, 3))",
