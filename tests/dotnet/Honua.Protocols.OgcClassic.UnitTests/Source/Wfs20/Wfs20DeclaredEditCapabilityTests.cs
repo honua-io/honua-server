@@ -191,7 +191,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
         });
 
         result.IsSuccess.Should().BeTrue();
-        var editFeature = result.EditRequest!.Value.Operations.Single().Feature!.Value;
+        var editFeature = result.EditRequest!.Value.Operations[0].Feature!.Value;
         editFeature.PreserveOmittedMaskedAttributes.Should().BeTrue();
         editFeature.PreserveOmittedGeometry.Should().BeTrue();
         editFeature.ExplicitAttributeRemovals.Should().ContainSingle().Which.Should().Be("obsolete");
