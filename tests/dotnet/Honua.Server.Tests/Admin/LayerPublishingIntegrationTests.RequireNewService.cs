@@ -32,39 +32,31 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             var created = await PostPublishLayerAsync(NewServiceRequest(tableA, serviceName, requireNewService: true));
             created.StatusCode.Should().Be(HttpStatusCode.Created, created.Payload);
-            (await GetPublishedLayerRowCountAsync()).Should().Be(1);
+            (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(1);
 
             var duplicate = await PostPublishLayerAsync(NewServiceRequest(tableB, serviceName, requireNewService: true));
             duplicate.StatusCode.Should().Be(HttpStatusCode.Conflict, duplicate.Payload);
             duplicate.Payload.Should().Contain("A service with this name already exists.");
-            (await GetPublishedLayerRowCountAsync()).Should().Be(1);
+            (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(1);
 
             var caseDuplicate = await PostPublishLayerAsync(
                 NewServiceRequest(tableB, serviceName.ToUpperInvariant(), requireNewService: true));
             caseDuplicate.StatusCode.Should().Be(HttpStatusCode.Conflict, caseDuplicate.Payload);
-            (await GetPublishedLayerRowCountAsync()).Should().Be(1);
+            (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(1);
 
-            string internalId;
-            using (var scope = _fixture.Services.CreateScope())
-            {
-                var graphStore = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>();
-                var current = await graphStore.GetCurrentAsync();
-                internalId = current.Graph.Services
-                    .Single(service => string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase))
-                    .Metadata.Id;
-            }
-
+            var internalId = await GetServiceIdByNameAsync(serviceName);
             var idCollision = await PostPublishLayerAsync(NewServiceRequest(tableC, internalId, requireNewService: true));
             idCollision.StatusCode.Should().Be(HttpStatusCode.Conflict, idCollision.Payload);
             idCollision.Payload.Should().Contain("A service with this name already exists.");
-            (await GetPublishedLayerRowCountAsync()).Should().Be(1);
+            (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(1);
 
             var added = await PostPublishLayerAsync(NewServiceRequest(tableB, serviceName, requireNewService: false));
             added.StatusCode.Should().Be(HttpStatusCode.Created, added.Payload);
-            (await GetPublishedLayerRowCountAsync()).Should().Be(2);
+            (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(2);
         }
         finally
         {
+            await CleanupServiceRowsAsync(serviceName);
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
                 DROP TABLE IF EXISTS public.{tableA};
                 DROP TABLE IF EXISTS public.{tableB};
@@ -72,6 +64,57 @@ public sealed partial class LayerPublishingIntegrationTests
                 """);
         }
     }
+
+    private async Task<string> GetServiceIdByNameAsync(string serviceName)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var graphStore = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>();
+        var current = await graphStore.GetCurrentAsync();
+        return current.Graph.Services
+            .Single(service => string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase))
+            .Metadata.Id;
+    }
+
+    private async Task<int> GetLayerRowCountForTablesAsync(params string[] tables)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*)::int
+            FROM honua.layers
+            WHERE layer_name = ANY(@layerNames);
+            """;
+        command.Parameters.AddWithValue("layerNames", tables.Select(static table => $"Layer {table}").ToArray());
+        var result = await command.ExecuteScalarAsync();
+        return Convert.ToInt32(result, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private Task CleanupServiceRowsAsync(string serviceName)
+        => _fixture.Postgres.RunUnderSchemaMutationLockAsync(async () =>
+        {
+            await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                DELETE FROM features
+                WHERE layer_id IN (
+                    SELECT layer_id
+                    FROM honua.service_layers
+                    WHERE service_name = @serviceName
+                );
+
+                DELETE FROM honua.layers
+                WHERE layer_id IN (
+                    SELECT layer_id
+                    FROM honua.service_layers
+                    WHERE service_name = @serviceName
+                );
+
+                DELETE FROM honua.services
+                WHERE service_name = @serviceName;
+                """;
+            command.Parameters.AddWithValue("serviceName", serviceName);
+            await command.ExecuteNonQueryAsync();
+        });
 
     private Task CreateSimplePointTableAsync(string table)
         => _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
