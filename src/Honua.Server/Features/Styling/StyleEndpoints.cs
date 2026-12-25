@@ -97,7 +97,9 @@ internal static class StyleEndpoints
 
         var visibleStyle = await VisibleStyleAsync(context, layerValidation.Resource, styleElement.Value);
         var urlContext = await BuildStyleUrlContextAsync(
-            context, layerValidation.Snapshot!, layerValidation.Publication!, storageLayerId.Value, cancellationToken)
+            context,
+            new TileGenerationTarget(layerValidation.Snapshot!, layerValidation.Publication!, storageLayerId.Value),
+            cancellationToken)
             .ConfigureAwait(false);
 
         if (themeProfile == ThemeProfile.Default)
@@ -131,31 +133,29 @@ internal static class StyleEndpoints
 
     private static async Task<StyleUrlContext> BuildStyleUrlContextAsync(
         HttpContext context,
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Layer publication,
-        int storageLayerId,
+        TileGenerationTarget target,
         CancellationToken cancellationToken)
     {
         var baseContext = StyleUrlContext.From(context);
-        if (SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication))
+        if (SharedLayerName.ForStorageNumber(target.Snapshot, target.StorageLayerId).Means(target.Publication))
         {
             var generation = await TileGeneration.AdvertiseAsync(
                 context,
-                new TileGenerationTarget(snapshot, publication, storageLayerId),
+                target,
                 cancellationToken).ConfigureAwait(false);
             return baseContext with
             {
-                OwnedLayerGeneration = generation is null ? null : new LayerTileGeneration(storageLayerId, generation),
+                OwnedLayerGeneration = generation is null ? null : new LayerTileGeneration(target.StorageLayerId, generation),
             };
         }
 
         // The storage number leads back to another layer (for example the primary one), so point
         // the style at this publication's OGC API Tiles route instead.
-        var collectionId = Uri.EscapeDataString(publication.Metadata.Id);
+        var collectionId = Uri.EscapeDataString(target.Publication.Metadata.Id);
         return baseContext with
         {
             OwnedLayerTile = new OwnedLayerTileTemplate(
-                storageLayerId,
+                target.StorageLayerId,
                 $"/ogc/tiles/collections/{collectionId}/tiles/WebMercatorQuad/{{z}}/{{y}}/{{x}}?f=mvt"),
         };
     }
