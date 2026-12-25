@@ -200,7 +200,7 @@ internal sealed class GeometryServiceOverlayBudget
             if (_remainingSelfContacts < 0)
             {
                 throw new GeometryServiceLimitException(
-                    $"The geometries of this request cross or touch themselves in more than {MaxSelfContactsPerRequest} places in total. Send geometries that do not cross themselves.");
+                    $"The geometries of this request cross or touch themselves in more than {MaxSelfContactsPerRequest} places in total. Send geometries that do not cross themselves, or fewer geometries.");
             }
         }
     }

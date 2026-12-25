@@ -407,7 +407,7 @@ For each class, the number of areas is multiplied by the sum of its areas and 15
 
 - the holes of the areas
 - one for each two vertices that merging adds
-- one for each segment by which the different segments of the areas outnumber their different corners, because areas with matching corners can close a gap between them
+- one for each segment by which the different segments of the areas outnumber their different corners, because areas with matching corners can close a gap between them; flat areas, which enclose nothing, do not lower this count
 
 If a request with many areas, such as those of an image segmentation, is refused, send fewer areas per class or fewer classes per request.
 

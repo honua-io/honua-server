@@ -142,6 +142,12 @@ public sealed class ImageServerTrainingAreaLimitTests
 
     [UnitTest]
     [Operation(Operations.Query)]
+    public async Task ComputeAsync_ManyGapsBesideFlatAreas_AnswersBadRequestNamingTheLimit()
+        => (await RefusalAsync([Class([.. AreasClosingGaps(5_500), .. FlatAreas(5_500), .. Triangles(12_500)])]))
+            .Should().Contain("more than 450000000 comparisons of their areas and holes");
+
+    [UnitTest]
+    [Operation(Operations.Query)]
     public async Task ComputeAsync_AreasThatCrossThemselvesOverTheTotal_AnswersBadRequestNamingTheTotal()
         => (await RefusalAsync([Class([Tangle(LinesOfHalfTheTotal), Tangle(LinesOfHalfTheTotal)])]))
             .Should().Contain("themselves in more than 5000 places in total");
@@ -293,6 +299,21 @@ public sealed class ImageServerTrainingAreaLimitTests
             Polygon([.. ends, (3 * count, below + 1), (0, below + 1), (0, below)])
         ];
     }
+
+    // Rings that run along a line and back.
+    private static IEnumerable<string> FlatAreas(int count)
+        => Enumerable.Range(0, count).Select(static i =>
+        {
+            var (x, y) = (3 * (i % 100), -1_000 + (2 * (i / 100)));
+            return Polygon([(x, y), (x + 1, y), (x + 1, y), (x, y)]);
+        });
+
+    private static IEnumerable<string> Triangles(int count)
+        => Enumerable.Range(0, count).Select(static i =>
+        {
+            var (x, y) = (3 * (i % 100), 3 * (i / 100));
+            return Polygon([(x, y), (x, y + 2), (x + 2, y)]);
+        });
 
     // One ring that runs along every row and then along every column.
     private static (int X, int Y)[] CornersOfTangle(int lines)

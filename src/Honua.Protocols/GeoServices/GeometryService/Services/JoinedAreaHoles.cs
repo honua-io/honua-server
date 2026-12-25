@@ -22,15 +22,22 @@ internal static class JoinedAreaHoles
         => ((OverlayCandidatePairs.CountAddedVertices([area], (limit + 1) * VerticesPerCrossing) + 1) / VerticesPerCrossing)
             + CountClosedByMatchingCorners([area]);
 
-    // Rings that share no corner have as many segments as corners. Each segment beyond that closes at most
-    // one gap between areas whose corners match.
+    // Rings that enclose something and share no corner have as many different segments as corners together.
+    // Each segment beyond that closes at most one gap between areas whose corners match. A flat ring, which
+    // runs along a line and back, has one segment less than corners.
     private static long CountClosedByMatchingCorners(IReadOnlyCollection<Polygon> areas)
     {
         var rings = areas.SelectMany(LinearComponentExtracter.GetLines).Select(static ring => ring.Coordinates).ToArray();
-        var corners = rings.SelectMany(static ring => ring).Select(static corner => (corner.X, corner.Y)).ToArray();
-        var segments = rings.SelectMany(static ring => ring.Zip(ring.Skip(1), SegmentBetween)).Where(static segment => segment.From != segment.To).ToArray();
-        return Math.Max(0, CountDistinct(segments) - CountDistinct(corners));
+        var flatRings = rings.LongCount(static ring => CountDistinct(SegmentsOf(ring)) < CountDistinct(CornersOf(ring)));
+        var segments = CountDistinct([.. rings.SelectMany(SegmentsOf)]);
+        var corners = CountDistinct([.. rings.SelectMany(CornersOf)]);
+        return Math.Max(0, segments - corners + flatRings);
     }
+
+    private static (double X, double Y)[] CornersOf(Coordinate[] ring) => [.. ring.Select(static corner => (corner.X, corner.Y))];
+
+    private static ((double X, double Y) From, (double X, double Y) To)[] SegmentsOf(Coordinate[] ring)
+        => [.. ring.Zip(ring.Skip(1), SegmentBetween).Where(static segment => segment.From != segment.To)];
 
     // The same value for both directions of a segment.
     private static ((double X, double Y) From, (double X, double Y) To) SegmentBetween(Coordinate first, Coordinate second)
