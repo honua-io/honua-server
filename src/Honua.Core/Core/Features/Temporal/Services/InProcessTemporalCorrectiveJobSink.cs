@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.MultiTenancy;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
 using Microsoft.Extensions.Hosting;
@@ -36,7 +37,7 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
         ArgumentException.ThrowIfNullOrWhiteSpace(job.OperationName);
         ArgumentNullException.ThrowIfNull(job.Work);
 
-        var (operationName, serviceId, layerId, work) = (job.OperationName, job.ServiceId, job.LayerId, job.Work);
+        var (operationName, serviceId, layerId) = (job.OperationName, job.ServiceId, job.LayerId);
         var jobId = $"temporal-{Guid.NewGuid():N}";
         var queued = TemporalCorrectiveJobProgress.CreateQueued(jobId, job);
 
@@ -59,10 +60,16 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
         // client polls via the persisted job status. Exceptions are logged and recorded as a Failed
         // terminal status rather than crashing the host.
         _ = Task.Run(
-            () => RunCorrectiveJobAsync(jobId, operationName, serviceId, layerId, queued, work, shutdownToken),
+            () => RunCorrectiveJobAsync(jobId, operationName, serviceId, layerId, queued, token => RunAsTenantAsync(job, token), shutdownToken),
             CancellationToken.None);
 
         return (jobId, "Queued");
+    }
+
+    private static async Task RunAsTenantAsync(TemporalCorrectiveJob job, CancellationToken cancellationToken)
+    {
+        using var jobTenant = BackgroundJobTenant.Begin(job.TenantId);
+        await job.Work(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task RunCorrectiveJobAsync(

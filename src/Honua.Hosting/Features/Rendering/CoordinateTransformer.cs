@@ -14,6 +14,10 @@ internal static class CoordinateTransformer
     private static readonly double WebMercatorWorldHalfWidth = Math.PI * EarthRadius;
     private static readonly double WebMercatorWorldWidth = WebMercatorWorldHalfWidth * 2.0;
 
+    internal static bool CanTransformInMemory(int fromSrid, int toSrid)
+        => fromSrid == toSrid ||
+           ((IsWgs84Srid(fromSrid) || IsWebMercatorSrid(fromSrid)) && (IsWgs84Srid(toSrid) || IsWebMercatorSrid(toSrid)));
+
     public static SkiaMapRenderer.RenderExtent TransformExtent(
         SkiaMapRenderer.RenderExtent extent,
         int fromSrid,

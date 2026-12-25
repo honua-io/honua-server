@@ -59,7 +59,7 @@ public sealed class OgcClassicWmsLayerBoundsTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        response.Headers.GetValues("Warning").Should().ContainSingle(v => v.Contains("time=2024-06-15T11:00:00Z", StringComparison.Ordinal));
+        response.Headers.GetValues("Warning").Should().Equal("99 Nearest value used: TIME=2024-06-15T11:00:00Z ISO8601");
         await _reader.Received(2).QueryAsync(layer, Arg.Is<FeatureQuery>(q =>
             q.Limit == 1 && q.ExcludeGeometry && q.OrderBy.HasValue), Arg.Any<CancellationToken>());
     }

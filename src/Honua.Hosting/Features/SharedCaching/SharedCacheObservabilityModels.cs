@@ -23,17 +23,6 @@ internal readonly record struct CacheKeyVariantObservation(
     string LogicalKey,
     int VariantCount);
 
-internal readonly record struct CacheTtlMismatchObservation
-{
-    public required string CacheClass { get; init; }
-
-    public required TimeSpan InProcessTtl { get; init; }
-
-    public required TimeSpan CdnTtl { get; init; }
-
-    public required DateTimeOffset ObservedAt { get; init; }
-}
-
 internal readonly record struct CacheSecurityViolationObservation
 {
     public required string Reason { get; init; }
@@ -64,13 +53,9 @@ internal sealed record SharedCacheObservabilitySnapshot
 
     public required IReadOnlyList<CacheKeyVariantObservation> KeyVariants { get; init; }
 
-    public required IReadOnlyList<CacheTtlMismatchObservation> RuntimeTtlMismatches { get; init; }
-
     public required IReadOnlyList<CacheSecurityViolationObservation> SecurityViolations { get; init; }
 
     public required CachePurgeWindowSummary Purges { get; init; }
-
-    public required bool CdnConfigured { get; init; }
 }
 
 internal readonly record struct CacheVariantSample(
@@ -89,7 +74,5 @@ internal readonly record struct CacheSecurityViolationInput(
 
 internal readonly record struct SharedCacheRuntimeContext
 {
-    public bool CdnConfigured { get; init; }
-
     public bool ReliabilityInFailureHoldOff { get; init; }
 }

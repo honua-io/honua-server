@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Honua.ControlPlane;
 using Honua.Core.Features.Observability.Domain;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -71,12 +72,17 @@ internal static class OpsExternalEventMapper
             Rule = template.Rule,
             Severity = template.Severity,
             Title = template.Title,
-            Explanation = costAnomaly?.Explanation ?? template.Explanation,
+            Explanation = costAnomaly?.Explanation ?? WithReason(template.Explanation, OpsPlatformEventReason.Read(detail)),
             DetectedAt = externalEvent.OccurredAt,
             Subject = new OpsFindingSubject { TargetId = targetId, OperationId = operationId },
             EvidenceRefs = [$"aws-event:{externalEvent.Id}"],
         };
     }
+
+    private static string WithReason(string explanation, string reason)
+        => reason.Length == 0 ? explanation : $"AWS reported: {AsSentence(reason)} {explanation}";
+
+    private static string AsSentence(string text) => text[^1] is '.' or '!' or '?' or '…' ? text : text + ".";
 
     internal static IReadOnlyList<OpsFinding> MapRecent(IReadOnlyList<OpsExternalEvent> events, DateTimeOffset now)
         => Consolidate(MapEach(events.DistinctBy(e => e.Id), now).ToArray(), now);
@@ -96,26 +102,7 @@ internal static class OpsExternalEventMapper
                 .ThenByDescending(f => f.Severity).ThenBy(f => f.Id, StringComparer.Ordinal).First())
             .Where(latest => !ResolvedStateRules.Contains(latest.Rule))
             .Select(latest => AgeOneTimeEvent(latest, now)));
-        var crashes = findings.Where(f => f.Rule is "ecs-task-stopped" or "ecs-task-oom")
-            .Where(f => f.DetectedAt >= now - TimeSpan.FromMinutes(15) && f.DetectedAt <= now)
-            .Where(f => !string.IsNullOrWhiteSpace(f.Subject.OperationId))
-            .DistinctBy(f => (f.Subject.TargetId, f.Subject.OperationId))
-            .GroupBy(f => f.Subject.TargetId, StringComparer.Ordinal);
-        foreach (var group in crashes.Where(g => g.Count() >= 3))
-        {
-            findings.Add(new OpsFinding
-            {
-                Id = OpsFindingId.Create("ecs-task-crash-loop", group.Key ?? "unknown"),
-                Rule = "ecs-task-crash-loop",
-                Severity = OpsFindingSeverity.Critical,
-                Title = "Server tasks are repeatedly stopping",
-                Explanation = "At least three tasks stopped with errors in 15 minutes. Check the active deployment and stopped-task reasons before changing capacity.",
-                DetectedAt = group.Max(f => f.DetectedAt),
-                Subject = new OpsFindingSubject { TargetId = group.Key },
-                EvidenceRefs = group.SelectMany(f => f.EvidenceRefs).ToArray(),
-            });
-        }
-
+        findings.AddRange(OpsTaskStopFindings.Open(mapped, now));
         return findings;
     }
 
@@ -133,7 +120,7 @@ internal static class OpsExternalEventMapper
     {
         var latest = mapped.GroupBy(f => (f.Rule, f.Subject.TargetId))
             .ToDictionary(reports => reports.Key, reports => reports.Max(f => f.DetectedAt));
-        return mapped.Where(f => StateFamily(f) is null && !ConditionFixedRules.Contains(f.Rule))
+        return mapped.Where(f => StateFamily(f) is null && !ConditionFixedRules.Contains(f.Rule) && !OpsTaskStopFindings.Covers(f.Rule))
             .Where(f => !ClosingRules.GetValueOrDefault(f.Rule, []).Any(closing =>
                 latest.TryGetValue((closing, f.Subject.TargetId), out var closedAt) && closedAt >= f.DetectedAt));
     }
@@ -152,7 +139,7 @@ internal static class OpsExternalEventMapper
     }
 
     // An informational one-time event stays actionable for a day; after that it is history, not a reason to remind.
-    private static OpsFinding AgeOneTimeEvent(OpsFinding finding, DateTimeOffset now)
+    internal static OpsFinding AgeOneTimeEvent(OpsFinding finding, DateTimeOffset now)
         => finding.Severity > OpsFindingSeverity.Info
             && (OneTimeRules.Contains(finding.Rule) ? OneTimeEventActionableFor
                 : finding.Rule == "certificate-expiring" ? DailyReportActionableFor
@@ -173,6 +160,7 @@ internal static class OpsExternalEventMapper
     {
         "image-pull-failed",
         "rds-storage",
+        "rds-key-inaccessible",
         "certificate-expiring",
         "certificate-renewal-action-required",
         "certificate-expired",
@@ -181,6 +169,8 @@ internal static class OpsExternalEventMapper
     private static readonly HashSet<string> ConditionFixedRules = new(StringComparer.Ordinal)
     {
         "rds-storage-extended",
+        "rds-key-accessible",
+        "rds-deleted",
         "certificate-available",
     };
 
@@ -188,6 +178,7 @@ internal static class OpsExternalEventMapper
     private static readonly Dictionary<string, string[]> ClosingRules = new(StringComparer.Ordinal)
     {
         ["rds-storage"] = ["rds-storage-extended"],
+        ["rds-key-inaccessible"] = ["rds-key-accessible", "rds-deleted"],
         ["certificate-expiring"] = ["certificate-available", "certificate-expired"],
         ["certificate-renewal-action-required"] = ["certificate-available", "certificate-expired"],
         ["certificate-expired"] = ["certificate-available"],
@@ -199,6 +190,8 @@ internal static class OpsExternalEventMapper
         OpsCostAnomaly.Rule,
         "ecs-task-oom",
         "ecs-task-stopped",
+        "ecs-task-start-failed",
+        "ecs-task-unhealthy",
         "image-pull-failed",
         "gp-job-failed",
         "backup-job-failed",
@@ -228,11 +221,11 @@ internal static class OpsExternalEventMapper
         _ => null,
     };
 
-    private sealed record TemplateSelector(OpsExternalEventKind Kind, Func<JsonElement, Template?> Select);
+    private sealed record TemplateSelector(OpsExternalEventKind Kind, Func<JsonElement, OpsExternalEventTemplate?> Select);
 
     private static readonly TemplateSelector[] TemplateSelectors =
     [
-        new(new("aws.ecs", "ECS Task State Change"), TaskTemplate),
+        new(new("aws.ecs", "ECS Task State Change"), OpsTaskStopFindings.Template),
         new(new("aws.ecs", "ECS Deployment State Change"), DeploymentTemplate),
         new(new("aws.backup", "Backup Job State Change"), detail => IsFailure(Text(detail, "state"))
             ? Warning("backup-job-failed", "A backup did not finish", "AWS Backup reported a failed, expired or aborted backup. Check the backup job and verify that a recent recovery point exists.")
@@ -240,24 +233,22 @@ internal static class OpsExternalEventMapper
         new(new("aws.backup", "Copy Job State Change"), detail => IsFailure(Text(detail, "state"))
             ? Warning("backup-copy-failed", "A backup copy did not finish", "The backup copy failed. The source recovery point may still exist; check the destination vault and copy-job permissions.")
             : null),
-        new(new("aws.batch", "Batch Job State Change"), detail => Text(detail, "status") == "FAILED"
-            ? Warning("gp-job-failed", "A processing job failed", "AWS Batch reported a failed job. Check the job's stopped reason and input before retrying; no automatic retry was requested.")
-            : null),
-        new(new("aws.rds"), RdsTemplate),
+        new(new("aws.batch", "Batch Job State Change"), BatchJobTemplate),
+        new(OpsExternalEventKind.Database, OpsDatabaseEventTemplates.Select),
         new(new("aws.acm", "ACM Certificate Approaching Expiration"), _ =>
             Warning("certificate-expiring", "A TLS certificate is approaching expiration", "Check the certificate's renewal status and DNS validation. Imported or customer-supplied certificates do not automatically renew through ACM.")),
         new(new("aws.acm", "ACM Certificate Renewal Action Required"), _ =>
             Warning("certificate-renewal-action-required", "A TLS certificate cannot renew without action", "ACM could not renew the certificate on its own. Check its DNS validation records or reimport the customer-supplied certificate before it expires.")),
         new(new("aws.acm", "ACM Certificate Expired"), _ =>
-            new("certificate-expired", "A TLS certificate has expired", "Clients reject connections that use this certificate. Renew or reimport it and attach the new certificate to the load balancer or distribution.") { Severity = OpsFindingSeverity.Critical }),
+            OpsExternalEventTemplate.Critical("certificate-expired", "A TLS certificate has expired", "Clients reject connections that use this certificate. Renew or reimport it and attach the new certificate to the load balancer or distribution.")),
         new(new("aws.acm", "ACM Certificate Available"), _ =>
-            new("certificate-available", "A TLS certificate is ready", "ACM reports the certificate was issued, renewed or imported.") { Severity = OpsFindingSeverity.Info }),
+            OpsExternalEventTemplate.Info("certificate-available", "A TLS certificate is ready", "ACM reports the certificate was issued, renewed or imported.")),
         new(new("aws.health", "AWS Health Event"), detail => Text(detail, "statusCode") == "closed"
-            ? new("aws-health-event-closed", "An AWS service health event closed", "AWS reports the health event is resolved.") { Severity = OpsFindingSeverity.Info }
+            ? OpsExternalEventTemplate.Info("aws-health-event-closed", "An AWS service health event closed", "AWS reports the health event is resolved.")
             : Warning(HealthFamily, "AWS reported a service health event", "Review the AWS Health event for affected resources, timing and any required operator action.")),
         new(new("aws.ce", "Anomaly Detected"), _ =>
             Warning(OpsCostAnomaly.Rule, "AWS detected unusual spending", "Review the cost anomaly and affected services before approving any capacity or commitment changes.")),
-        new(new("aws.cloudwatch", "CloudWatch Alarm State Change"), AlarmTemplate),
+        new(OpsExternalEventKind.CloudWatchAlarm, AlarmTemplate),
     ];
 
     internal static readonly IReadOnlyList<OpsExternalEventKind> FindingKinds =
@@ -267,103 +258,45 @@ internal static class OpsExternalEventMapper
         => Text(envelope, "source") == kind.Source
             && (kind.DetailType is null || Text(envelope, "detail-type") == kind.DetailType);
 
-    private static Template? SelectTemplate(JsonElement envelope, JsonElement detail)
+    private static OpsExternalEventTemplate? SelectTemplate(JsonElement envelope, JsonElement detail)
         => TemplateSelectors.FirstOrDefault(selector => IsOfKind(envelope, selector.Kind))?.Select(detail);
 
-    private static Template? TaskTemplate(JsonElement detail)
+    // The failed-jobs finding covers the jobs this server submitted: it knows which were cancelled or succeeded on a retry.
+    private static OpsExternalEventTemplate? BatchJobTemplate(JsonElement detail)
+        => Text(detail, "status") != "FAILED" || IsCancelled(detail) || IsSubmittedByThisServer(detail)
+            ? null
+            : Warning("gp-job-failed", "A processing job failed", "AWS Batch reported a failed job. Check the job's input before retrying; no automatic retry was requested.");
+
+    private static bool IsCancelled(JsonElement detail)
+        => detail.TryGetProperty("isCancelled", out var cancelled) && cancelled.ValueKind == JsonValueKind.True
+            || Text(detail, "statusReason").Contains(ExecutionJobCancellation.ProviderReason, StringComparison.Ordinal);
+
+    private static bool IsSubmittedByThisServer(JsonElement detail)
+        => detail.TryGetProperty("container", out var container) && container.ValueKind == JsonValueKind.Object
+            && container.TryGetProperty("environment", out var environment) && environment.ValueKind == JsonValueKind.Array
+            && environment.EnumerateArray().Any(variable => Text(variable, "name") == ExecutionWorkerLaunch.OperationIdVariable);
+
+    private static OpsExternalEventTemplate? DeploymentTemplate(JsonElement detail) => Text(detail, "eventName") switch
     {
-        if (Text(detail, "lastStatus") != "STOPPED" ||
-            Text(detail, "stopCode") is "UserInitiated" or "ServiceSchedulerInitiated" or "SpotInterruption" or "TerminationNotice")
-        {
-            return null;
-        }
-
-        var reason = Text(detail, "stoppedReason");
-        var containers = detail.TryGetProperty("containers", out var array) && array.ValueKind == JsonValueKind.Array
-            ? array.EnumerateArray().ToArray() : [];
-        if (reason.Contains("CannotPullContainerError", StringComparison.OrdinalIgnoreCase) ||
-            containers.Any(c => Text(c, "reason").Contains("CannotPullContainerError", StringComparison.OrdinalIgnoreCase)))
-        {
-            return Warning("image-pull-failed", "A server image could not be pulled", "Check the image digest, registry access and task execution-role permissions. Changing task capacity will not repair registry credentials.");
-        }
-
-        if (reason.Contains("OutOfMemory", StringComparison.OrdinalIgnoreCase) || containers.Any(c => Text(c, "reason").Contains("OutOfMemory", StringComparison.OrdinalIgnoreCase)))
-        {
-            return Warning("ecs-task-oom", "A server task ran out of memory", "Check task memory and workload pressure. A memory increase changes cost and requires operator approval.");
-        }
-
-        return containers.Any(c => ExitCode(c) is { } code && code != 0)
-            ? Warning("ecs-task-stopped", "A server task stopped with an error", "Inspect the stopped-task reason and active deployment. Repeated failures may indicate a crash loop.")
-            : null;
-    }
-
-    private static Template? DeploymentTemplate(JsonElement detail) => Text(detail, "eventName") switch
-    {
-        "SERVICE_DEPLOYMENT_FAILED" => new("ecs-deployment-failed", "A server deployment failed", "Inspect the ECS deployment and circuit-breaker rollback. Verify which task definition is serving before attempting another deployment.") { Severity = OpsFindingSeverity.Critical },
-        "SERVICE_DEPLOYMENT_COMPLETED" => new("ecs-deployment-completed", "A server deployment completed", "ECS reports the deployment completed. Confirm the expected release is serving and that post-deployment checks pass.") { Severity = OpsFindingSeverity.Info },
-        "SERVICE_DEPLOYMENT_ROLLBACK_COMPLETED" => new("ecs-deployment-rollback-completed", "A server deployment rollback completed", "ECS reports the rollback completed. Confirm the restored task definition is healthy before retrying the update.") { Severity = OpsFindingSeverity.Info },
+        "SERVICE_DEPLOYMENT_FAILED" => OpsExternalEventTemplate.Critical("ecs-deployment-failed", "A server deployment failed", "Inspect the ECS deployment and circuit-breaker rollback. Verify which task definition is serving before attempting another deployment."),
+        "SERVICE_DEPLOYMENT_COMPLETED" => OpsExternalEventTemplate.Info("ecs-deployment-completed", "A server deployment completed", "ECS reports the deployment completed. Confirm the expected release is serving and that post-deployment checks pass."),
+        "SERVICE_DEPLOYMENT_ROLLBACK_COMPLETED" => OpsExternalEventTemplate.Info("ecs-deployment-rollback-completed", "A server deployment rollback completed", "ECS reports the rollback completed. Confirm the restored task definition is healthy before retrying the update."),
         _ => null,
     };
 
-    private static Template? RdsTemplate(JsonElement detail)
+    private static OpsExternalEventTemplate? AlarmTemplate(JsonElement detail)
     {
-        var categories = detail.TryGetProperty("EventCategories", out var value) && value.ValueKind == JsonValueKind.Array
-            ? value.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()).ToArray() : [];
-        if (Text(detail, "EventID") is "RDS-EVENT-0017" or "RDS-EVENT-0218")
-        {
-            return new("rds-storage-extended", "The database storage was extended", "RDS reports the allocated storage change finished.") { Severity = OpsFindingSeverity.Info };
-        }
-
-        // AWS files this under "availability", but the instance stays down until its storage is extended.
-        if (Text(detail, "EventID") == "RDS-EVENT-0221")
-        {
-            return new("rds-storage", "The database ran out of storage and shut down", "RDS stopped the instance because its storage is full. Requests that need the database fail until the storage is extended. Capacity changes require operator approval.") { Severity = OpsFindingSeverity.Critical };
-        }
-
-        // AWS files storage autoscaling limit events under "failure", though the instance remains available until storage fills.
-        if (Text(detail, "EventID") is "RDS-EVENT-0223" or "RDS-EVENT-0224")
-        {
-            return Warning("rds-storage", "The database reached its storage autoscaling limit", "RDS stopped or paused automatic storage scaling. Review free storage and the maximum allocated storage limit; capacity changes require operator approval.");
-        }
-
-        if (categories.Contains("recovery", StringComparer.OrdinalIgnoreCase))
-        {
-            return new("rds-recovered", "The database recovered", "RDS reports the instance recovered.") { Severity = OpsFindingSeverity.Info };
-        }
-
-        if (categories.Contains("failure", StringComparer.OrdinalIgnoreCase))
-        {
-            return new("rds-failure", "The database reported a failure", "RDS reports the instance failed. Check the RDS event and instance status; requests that need the database fail until it recovers.") { Severity = OpsFindingSeverity.Critical };
-        }
-
-        if (categories.Contains("failover", StringComparer.OrdinalIgnoreCase))
-        {
-            return Warning("rds-failover", "The database reported a failover", "Review the RDS event and confirm connections have recovered. Avoid configuration changes while recovery is still in progress.");
-        }
-
-        if (categories.Contains("low storage", StringComparer.OrdinalIgnoreCase))
-        {
-            return new("rds-storage", "The database is low on storage", "Review free storage and the storage autoscaling limit. Capacity changes require operator approval.") { Severity = OpsFindingSeverity.Critical };
-        }
-
-        if (categories.Contains("availability", StringComparer.OrdinalIgnoreCase))
-        {
-            return Warning("rds-availability", "The database restarted or shut down", "RDS reports the instance stopped, restarted or shut down. Confirm it is available and that connections have recovered.");
-        }
-
-        return categories.Any(c => c is "maintenance" or "notification" or "configuration change")
-            ? new("rds-maintenance", "The database reported maintenance or a configuration event", "Review the RDS event and maintenance window for scheduled work or required operator action.") { Severity = OpsFindingSeverity.Info }
-            : null;
-    }
-
-    private static Template? AlarmTemplate(JsonElement detail)
-    {
-        var state = detail.TryGetProperty("state", out var value) ? Text(value, "value") : "";
+        var name = OpsPlatformEventReason.Clean(Text(detail, "alarmName"));
+        var alarm = name.Length == 0 ? "An infrastructure alarm" : $"Alarm {name}";
+        var configuration = detail.TryGetProperty("configuration", out var value) ? value : default;
+        var description = OpsPlatformEventReason.Clean(Text(configuration, "description"));
+        var purpose = description.Length == 0 ? "" : $"The alarm's description: {AsSentence(description)} ";
+        var state = detail.TryGetProperty("state", out var current) ? Text(current, "value") : "";
         return state switch
         {
-            "ALARM" => Warning("cloudwatch-alarm", "An infrastructure alarm is active", "Review the CloudWatch alarm's metric, threshold and affected resource. The alarm does not authorize an automatic configuration change."),
-            "OK" => new("cloudwatch-alarm-recovered", "An infrastructure alarm recovered", "CloudWatch reports the alarm returned to OK. Review the preceding event if failures continue.") { Severity = OpsFindingSeverity.Info },
-            "INSUFFICIENT_DATA" => Warning("cloudwatch-alarm-no-data", "An infrastructure alarm has insufficient data", "CloudWatch cannot evaluate this alarm. Check metric publication and alarm configuration."),
+            "ALARM" => Warning("cloudwatch-alarm", $"{alarm} is active", $"{purpose}Review the CloudWatch alarm's metric, threshold and affected resource. The alarm does not authorize an automatic configuration change."),
+            "OK" => OpsExternalEventTemplate.Info("cloudwatch-alarm-recovered", $"{alarm} recovered", "CloudWatch reports the alarm returned to OK. Review the preceding event if failures continue."),
+            "INSUFFICIENT_DATA" => Warning("cloudwatch-alarm-no-data", $"{alarm} has insufficient data", $"{purpose}CloudWatch cannot evaluate this alarm. Check metric publication and alarm configuration."),
             _ => null,
         };
     }
@@ -381,17 +314,10 @@ internal static class OpsExternalEventMapper
             : Text(root, "source");
     }
 
-    private static int? ExitCode(JsonElement container) => container.ValueKind == JsonValueKind.Object && container.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var value) ? value : null;
-
     private static bool IsFailure(string state) => state is "FAILED" or "EXPIRED" or "ABORTED";
 
     internal static string Text(JsonElement element, string name) => element.ValueKind == JsonValueKind.Object &&
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
 
-    private static Template Warning(string rule, string title, string explanation) => new(rule, title, explanation);
-
-    private sealed record Template(string Rule, string Title, string Explanation)
-    {
-        public OpsFindingSeverity Severity { get; init; } = OpsFindingSeverity.Warning;
-    }
+    private static OpsExternalEventTemplate Warning(string rule, string title, string explanation) => new(rule, title, explanation);
 }

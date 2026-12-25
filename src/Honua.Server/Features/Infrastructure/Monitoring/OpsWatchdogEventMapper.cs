@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Observability.Domain;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -47,7 +48,7 @@ internal static class OpsWatchdogEventMapper
             Rule = Rule,
             Severity = severity.Value,
             Title = $"Watchdog incident: {stage}",
-            Explanation = message,
+            Explanation = DiagnosticTextRedactor.ScrubText(message),
             DetectedAt = occurredAt.ToUniversalTime(),
             Subject = new OpsFindingSubject { TargetId = resource, OperationId = incidentId },
             EvidenceRefs = [$"aws-event:{id}"],

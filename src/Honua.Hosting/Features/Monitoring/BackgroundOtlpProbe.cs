@@ -139,6 +139,12 @@ internal sealed partial class BackgroundOtlpProbe : BackgroundService
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Options, uri);
+            if (ExportsOverGrpc())
+            {
+                request.Version = HttpVersion.Version20;
+                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            }
+
             ApplyAuthHeaders(request);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             Volatile.Write(ref _snapshot, MapResponseToSnapshot(response, now));
@@ -204,6 +210,10 @@ internal sealed partial class BackgroundOtlpProbe : BackgroundService
 
         return _configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
     }
+
+    // The exporter uses gRPC, which a plain-text collector accepts only over HTTP/2, unless this setting selects HTTP.
+    private bool ExportsOverGrpc()
+        => !string.Equals(_configuration["OTEL_EXPORTER_OTLP_PROTOCOL"]?.Trim(), "http/protobuf", StringComparison.Ordinal);
 
     private void ApplyAuthHeaders(HttpRequestMessage request)
     {

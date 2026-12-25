@@ -13,7 +13,7 @@ internal static class KmlElementText
 {
     private const string FormatLabel = "KML";
 
-    internal static async Task<string> ReadAsync(XmlReader reader, CancellationToken cancellationToken)
+    internal static async Task<string> ReadAsync(XmlReader reader, XmlFeatureBudget budget, CancellationToken cancellationToken)
     {
         if (reader.IsEmptyElement)
         {
@@ -27,7 +27,9 @@ internal static class KmlElementText
         {
             cancellationToken.ThrowIfCancellationRequested();
             BoundedXmlCoordinateTextReader.EnsureXmlDepth(reader, FormatLabel);
+            var length = text.Length;
             text.Append(reader);
+            budget.AddText(text.Length - length);
         }
 
         await reader.ReadAsync();
@@ -36,45 +38,54 @@ internal static class KmlElementText
 
     private sealed class ElementText
     {
-        private readonly StringBuilder _plain = new();
-        private readonly StringBuilder _markup = new();
+        private readonly StringBuilder _text = new();
         private bool _hasMarkup;
+
+        public int Length => _text.Length;
 
         public void Append(XmlReader reader)
         {
             switch (reader.NodeType)
             {
                 case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace:
-                    _plain.Append(reader.Value);
-                    _markup.Append(Escape(reader.Value));
+                    _text.Append(_hasMarkup ? Escape(reader.Value) : reader.Value);
                     break;
                 case XmlNodeType.Element:
-                    _hasMarkup = true;
+                    SwitchToMarkup();
                     AppendStartTag(reader);
                     break;
                 case XmlNodeType.EndElement:
-                    _markup.Append("</").Append(reader.LocalName).Append('>');
+                    _text.Append("</").Append(reader.LocalName).Append('>');
                     break;
             }
         }
 
-        public override string ToString() => _hasMarkup ? _markup.ToString() : _plain.ToString();
+        public override string ToString() => _text.ToString();
+
+        private void SwitchToMarkup()
+        {
+            if (!_hasMarkup)
+            {
+                _hasMarkup = true;
+                _text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+            }
+        }
 
         private void AppendStartTag(XmlReader reader)
         {
             var isEmpty = reader.IsEmptyElement;
-            _markup.Append('<').Append(reader.LocalName);
+            _text.Append('<').Append(reader.LocalName);
             while (reader.MoveToNextAttribute())
             {
                 if (reader.Prefix != "xmlns" && reader.LocalName != "xmlns")
                 {
-                    _markup.Append(' ').Append(reader.LocalName).Append("=\"")
+                    _text.Append(' ').Append(reader.LocalName).Append("=\"")
                         .Append(Escape(reader.Value).Replace("\"", "&quot;", StringComparison.Ordinal)).Append('"');
                 }
             }
 
             reader.MoveToElement();
-            _markup.Append(isEmpty ? " />" : ">");
+            _text.Append(isEmpty ? " />" : ">");
         }
 
         private static string Escape(string value)

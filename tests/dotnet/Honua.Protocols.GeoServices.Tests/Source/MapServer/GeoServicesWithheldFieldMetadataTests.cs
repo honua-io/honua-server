@@ -45,12 +45,18 @@ public sealed class GeoServicesWithheldFieldMetadataTests(GeoServicesWithheldFie
     [Operation(Operations.QueryDomains)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/queryDomains")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/queryDomains")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/queryDomains")]
+    [Endpoint("POST /rest/services/{serviceId}/MapServer/queryDomains")]
     public async Task QueryDomains_OmitsMaskedFieldDomains(string path)
     {
         var body = await GetOkAsync(path);
 
         body.Should().Contain("category-domain", "a visible field's domain is still listed");
         body.Should().NotContain("notes-domain").And.NotContain("Confidential");
+
+        using var form = new FormUrlEncodedContent([KeyValuePair.Create("f", "json")]);
+        using var posted = await _app.Client.PostAsync(path.Split('?')[0], form);
+        (await posted.Content.ReadAsStringAsync()).Should().Be(body);
     }
 
     [IntegrationTest]

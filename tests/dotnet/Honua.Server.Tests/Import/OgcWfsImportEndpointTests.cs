@@ -81,6 +81,20 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
         }
     }
 
+    [IntegrationTheory]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    [InlineData(0)]
+    [InlineData(int.MaxValue)]
+    public async Task Start_WithTimeoutOutOfRange_ReturnsBadRequest(int seconds)
+    {
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/admin/import/ogc-wfs/start",
+            new { ServiceUrl = "https://example.com/wfs", DryRun = true, RequestTimeoutSeconds = seconds });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("requestTimeoutSeconds must be");
+    }
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
     public async Task Start_WithMissingServiceUrl_ReturnsBadRequest()

@@ -17,6 +17,7 @@ internal sealed record GeoServerLayerSecurityTranslation
 internal static class GeoServerSecurityRuleTranslator
 {
     public const string UnexpressedRuleCode = "geoserver-security-rule-unexpressed";
+    public const string RulesUnavailableCode = "geoserver-security-rules-unavailable";
 
     private static readonly string[] DisallowedRoleTokens = [";", "=", "!", " ", "\t", "cql:"];
 
@@ -154,6 +155,27 @@ internal static class GeoServerSecurityRuleTranslator
             RequiresManualReview = accumulator.RequiresManualReview
         };
     }
+
+    public static GeoServerLayerSecurityTranslation HoldForUnavailableRules(string layerSourceId)
+        => new()
+        {
+            RequiresManualReview = true,
+            ReviewItems =
+            [
+                new MigrationManifestReviewItem
+                {
+                    SourceId = layerSourceId,
+                    Kind = "security-rule",
+                    Code = RulesUnavailableCode,
+                    Severity = "manual-review",
+                    Reason = "The access rules of the source could not be read, so this layer is held for manual review.",
+                    ManualSteps =
+                    [
+                        "Let the import account read the access rules of the source and run the import again, or publish the layer with an explicit access policy."
+                    ]
+                }
+            ]
+        };
 
     private static void RecordPartialModeReview(PolicyAccumulator accumulator)
     {

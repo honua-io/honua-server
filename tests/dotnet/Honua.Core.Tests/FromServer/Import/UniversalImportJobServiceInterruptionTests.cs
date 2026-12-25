@@ -6,6 +6,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.MultiTenancy;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
@@ -151,6 +152,7 @@ public sealed class UniversalImportJobServiceInterruptionTests
             Runner = ImportJobRunners.InProcess,
             LoadMode = ImportLoadMode.Upsert,
             Leased = true,
+            TenantId = "owner",
         };
         await _progress.SetProgressAsync(abandoned.JobId, abandoned);
         var finished = abandoned with { JobId = "finished", Status = ImportStatus.Completed };
@@ -167,6 +169,7 @@ public sealed class UniversalImportJobServiceInterruptionTests
         (await starting.GetProgressAsync(finished.JobId))!.Status.Should().Be(ImportStatus.Completed);
         (await starting.GetProgressAsync(unleased.JobId))!.Status.Should().Be(ImportStatus.Processing, "a job no lease covers is left to its own runner");
         importService.Discarded.Should().Equal(abandoned.JobId);
+        importService.CleanupTenants.Should().Equal("owner");
     }
 
     [UnitTest]
@@ -261,6 +264,8 @@ public sealed class UniversalImportJobServiceInterruptionTests
 
         public List<string> Discarded { get; } = [];
 
+        public List<string?> CleanupTenants { get; } = [];
+
         public bool TargetLockedByAnImportSession { get; set; }
 
         public HashSet<string> CommittedJobs { get; } = [];
@@ -270,9 +275,12 @@ public sealed class UniversalImportJobServiceInterruptionTests
         public ImportLimits Limits { get; } = new();
 
         public Task<IInterruptedImportTarget?> TryHoldTargetAsync(ImportProgress interruptedJob, CancellationToken cancellationToken)
-            => Task.FromResult<IInterruptedImportTarget?>(TargetLockedByAnImportSession
+        {
+            CleanupTenants.Add(BackgroundJobTenant.Current);
+            return Task.FromResult<IInterruptedImportTarget?>(TargetLockedByAnImportSession
                 ? null
                 : new HeldTarget(this, interruptedJob.JobId) { DataCommitted = CommittedJobs.Contains(interruptedJob.JobId) });
+        }
 
         public SupportedFileFormat? DetectFormat(string fileName) => SupportedFileFormat.GeoJson;
 

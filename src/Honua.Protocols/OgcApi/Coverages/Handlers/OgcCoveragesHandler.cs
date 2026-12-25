@@ -1727,7 +1727,8 @@ internal sealed partial class OgcCoveragesHandler
     {
         var factory = new GeometryFactory(new PrecisionModel(), crs.Srid);
         Geometry geometry;
-        if (crs.IsGeographic && minX > maxX)
+        var crossesAntimeridian = crs.IsGeographic && minX > maxX;
+        if (crossesAntimeridian)
         {
             var eastPolygon = factory.CreatePolygon(
             [
@@ -1752,7 +1753,7 @@ internal sealed partial class OgcCoveragesHandler
             geometry = factory.ToGeometry(new Envelope(minX, maxX, minY, maxY));
         }
 
-        return CreateClipRegion(geometry, crs.Srid);
+        return CreateClipRegion(geometry, crs.Srid) with { WholeCells = !crossesAntimeridian };
     }
 
     private static RasterClipRegion CreateClipRegion(Geometry geometry, int srid)

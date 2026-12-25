@@ -72,6 +72,16 @@ public sealed class RestoreDeployAdmissionTests
             Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
     }
 
+    [UnitTest]
+    public async Task CanReleaseOwnerAsync_RestoreNeedsManualIntervention_ReleasesOnlyAfterAnOperatorDoes()
+    {
+        var unsettled = FailedRestore("returning-connection") with { Status = WorkflowOperationStatus.ManualInterventionRequired };
+
+        (await RestoreDeployAdmission.CanReleaseOwnerAsync(StoreWithOwner(unsettled), unsettled, CancellationToken.None)).Should().BeFalse();
+        var released = ReleasedByOperator(unsettled);
+        (await RestoreDeployAdmission.CanReleaseOwnerAsync(StoreWithOwner(released), released, CancellationToken.None)).Should().BeTrue();
+    }
+
     private static IWorkflowOperationStore StoreWithOwner(WorkflowOperationRecord restore)
     {
         var store = Substitute.For<IWorkflowOperationStore>();

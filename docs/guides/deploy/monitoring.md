@@ -164,7 +164,7 @@ The returned key authorizes the read-only ops surfaces — `GET /api/v1/operate/
 
 ## Steps
 
-1. Point the scrape at the right path and give it an admin credential. Metrics are always exported; the endpoint is mapped at `Observability__Prometheus__Path` and requires the `Admin` policy. Tracing is on by default (`Tracing__Enabled`) and exports once `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+1. Point the scrape at the right path and give it an admin credential. Metrics are always exported; the endpoint is mapped at `Observability__Prometheus__Path` and requires the `Admin` policy. Tracing is on by default (`Tracing__Enabled`) and exports once `OTEL_EXPORTER_OTLP_ENDPOINT` is set. The exporter uses gRPC; for a collector that accepts only HTTP, set `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. The collector status that the server reports is checked over the same protocol.
 
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317

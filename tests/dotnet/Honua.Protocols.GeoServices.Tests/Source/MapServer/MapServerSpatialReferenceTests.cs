@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text;
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -138,6 +139,7 @@ public sealed class MapServerSpatialReferenceTests : MapServerEndpointTestBase
     [IntegrationTest]
     [Operation(Operations.QueryRelatedRecords)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}/queryRelatedRecords")]
+    [Endpoint("POST /rest/services/{serviceId}/MapServer/{layerId}/queryRelatedRecords")]
     public async Task MapRelatedQuery_DefaultReferenceIsMap_ExplicitAndFeatureServerRemainGeographic()
     {
         foreach (var (protocol, extra, srid) in new[]
@@ -146,9 +148,13 @@ public sealed class MapServerSpatialReferenceTests : MapServerEndpointTestBase
             ("FeatureServer", "", 4326), ("FeatureServer", "&outSR=3857", 3857)
         })
         {
-            var response = await Fixture.Client.GetAsync(
-                $"/rest/services/{WebAppFixture.TestServiceId}/{protocol}/{WebAppFixture.TestLayerId}/queryRelatedRecords?objectIds=1&relationshipId=1&returnGeometry=true{extra}");
+            var path = $"/rest/services/{WebAppFixture.TestServiceId}/{protocol}/{WebAppFixture.TestLayerId}/queryRelatedRecords";
+            var parameters = $"objectIds=1&relationshipId=1&returnGeometry=true{extra}";
+            var response = await Fixture.Client.GetAsync($"{path}?{parameters}");
             var content = await response.Content.ReadAsStringAsync();
+            using var form = new StringContent(parameters, Encoding.UTF8, "application/x-www-form-urlencoded");
+            using var posted = await Fixture.Client.PostAsync(path, form);
+            (await posted.Content.ReadAsStringAsync()).Should().Be(content);
             response.StatusCode.Should().Be(HttpStatusCode.OK, content);
             using var document = JsonDocument.Parse(content);
             document.RootElement.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(srid);

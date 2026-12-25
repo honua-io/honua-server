@@ -24,13 +24,15 @@ internal sealed partial class DurableRestoreWorker
                 or "awaiting-rds"
                 or "awaiting-compatible-deploy"
                 or "awaiting-deploy"
+                or ReturningConnectionPhase
             && ReleaseReconciliationTransientErrors.MayRetry(ex, record))
         {
             await ReleaseReconciliationTransientErrors.RecordDeferralAsync(store, record, CancellationToken.None).ConfigureAwait(false);
             return;
         }
 
-        await FailAsync(record, PreMigrationRestoreCodes.ProviderFailed, CancellationToken.None).ConfigureAwait(false);
+        await FailAsync(record, new RestoreFailure(PreMigrationRestoreCodes.ProviderFailed,
+            "A step of the restore ended with an error."), CancellationToken.None).ConfigureAwait(false);
     }
 
     private static bool IsSettled(WorkflowOperationRecord record)

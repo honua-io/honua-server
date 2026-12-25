@@ -29,6 +29,6 @@ internal sealed partial class DeployWorkflowReconciler
             Deploy = operation.Deploy! with { ManualPromotionPending = false }
         };
         observed = BeginPostActivationObservationIfPromoted(observed);
-        await workflowStore.TrySetAsync(observed, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await SaveStepOutcomeAsync(observed, cancellationToken).ConfigureAwait(false);
     }
 }

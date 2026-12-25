@@ -143,6 +143,20 @@ public sealed class PublishedLayerNumberTests(PublishedLayerScopeMatrixFixture f
         }
     }
 
+    [IntegrationTheory]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /tiles/{layerId}/tile.json")]
+    [InlineData(LayerView.Unfiltered, 0)]
+    [InlineData(LayerView.Filtered, PublishedLayerScopeMatrixFixture.FilteredIndex)]
+    public async Task TileJson_DatasetPublishedWithAndWithoutAFilter_NamesTheTilesOfTheLayer(LayerView view, int number)
+    {
+        using var client = fixture.App.CreateAdminClient();
+        using var tileJson = JsonDocument.Parse(await client.GetStringAsync(fixture.Address("/tiles/{layer}/tile.json", view)));
+
+        tileJson.RootElement.GetProperty("tiles")[0].GetString().Should().Contain($"/tiles/{number}/{{z}}/{{x}}/{{y}}.mvt");
+    }
+
     [IntegrationTest]
     [Protocol(TestProtocols.FeatureServer)]
     [Operation(Operations.Metadata)]

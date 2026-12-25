@@ -19,6 +19,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
 {
     private const string TypeName = "Test_Layer";
+    private const int LaeaEuropeSrid = 3035;
     private const string LaeaEuropeUrn = "urn:ogc:def:crs:EPSG::3035";
     private const double LaeaNorthing = 3210000;
     private const double LaeaEasting = 4321000;
@@ -101,7 +102,72 @@ public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
             .Should().Contain(name);
     }
 
-    private async Task<string> InsertLaeaPointAsync(string version, string name)
+    [IntegrationTheory]
+    [InlineData("EPSG:4326")]
+    [InlineData("urn:ogc:def:crs:EPSG::4326")]
+    [InlineData("EPSG:4152")]
+    [InlineData(null)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs10, "GetFeature")]
+    public async Task GetFeature_Wfs10FilterInGeographicCrs_ReadsTheLongitudeFirst(string? srsName)
+    {
+        const string name = "longitude-first-filter";
+        await InsertLaeaPointAsync("2.0.0", name);
+        var srsAttribute = srsName is null ? "" : $" srsName=\"{srsName}\"";
+
+        (await GetAsync(FilterUrl("9.9,51.9 10.1,52.1"))).Should().Contain(name);
+        (await GetAsync(FilterUrl("51.9,9.9 52.1,10.1"))).Should().NotContain(name);
+
+        string FilterUrl(string coordinates)
+            => $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.0.0&TYPENAME={TypeName}&FILTER=" + Uri.EscapeDataString(
+                $"""
+                <ogc:Filter xmlns:ogc="http://www.opengis.net/ogc" xmlns:gml="http://www.opengis.net/gml"><ogc:BBOX>
+                <ogc:PropertyName>shape</ogc:PropertyName>
+                <gml:Box{srsAttribute}><gml:coordinates>{coordinates}</gml:coordinates></gml:Box>
+                </ogc:BBOX></ogc:Filter>
+                """);
+    }
+
+    [IntegrationTheory]
+    [InlineData(4326)]
+    [InlineData(4152)]
+    [InlineData(LaeaEuropeSrid)]
+    [Operation(Operations.Create, Operations.Query)]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs10, "GetFeature")]
+    public async Task GetFeature_Wfs10PostedFilter_FindsTheFeatureInTheEastingFirstBox(int srid)
+    {
+        var (east, north, reach) = srid == LaeaEuropeSrid ? (LaeaEasting, LaeaNorthing, 1000d) : (10d, 52d, 0.1);
+        await InsertPointAsync("2.0.0", "in-the-box", PointXml(north, east));
+        await InsertPointAsync("2.0.0", "in-the-swapped-box", PointXml(east, north));
+
+        var body = await PostAsync(string.Create(
+            CultureInfo.InvariantCulture,
+            $"""
+            <wfs:GetFeature service="WFS" version="1.0.0" xmlns:wfs="http://www.opengis.net/wfs"
+                xmlns:ogc="http://www.opengis.net/ogc" xmlns:gml="http://www.opengis.net/gml">
+              <wfs:Query typeName="{TypeName}"><ogc:Filter><ogc:BBOX>
+                <ogc:PropertyName>shape</ogc:PropertyName>
+                <gml:Box srsName="EPSG:{srid}">
+                  <gml:coordinates>{east - reach},{north - reach} {east + reach},{north + reach}</gml:coordinates>
+                </gml:Box>
+              </ogc:BBOX></ogc:Filter></wfs:Query>
+            </wfs:GetFeature>
+            """));
+
+        Regex.Matches(body, "in-the-(swapped-)?box").Select(static match => match.Value).Should().Equal("in-the-box");
+
+        string PointXml(double first, double second)
+            => string.Create(CultureInfo.InvariantCulture, $"<gml:Point srsName=\"urn:ogc:def:crs:EPSG::{srid}\"><gml:pos>{first} {second}</gml:pos></gml:Point>");
+    }
+
+    private Task<string> InsertLaeaPointAsync(string version, string name)
+        => InsertPointAsync(version, name, string.Create(
+            CultureInfo.InvariantCulture,
+            $"<gml:Point srsName=\"{LaeaEuropeUrn}\"><gml:pos>{LaeaNorthing} {LaeaEasting}</gml:pos></gml:Point>"));
+
+    private async Task<string> InsertPointAsync(string version, string name, string pointXml)
     {
         var (wfsNamespace, gmlNamespace) = version == "2.0.0"
             ? ("http://www.opengis.net/wfs/2.0", "http://www.opengis.net/gml/3.2")
@@ -113,18 +179,13 @@ public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
                 <test:{{TypeName}}>
                   <test:name>{{name}}</test:name>
                   <test:shape>
-                    <gml:Point srsName="{{LaeaEuropeUrn}}">
-                      <gml:pos>{{LaeaNorthing.ToString(CultureInfo.InvariantCulture)}} {{LaeaEasting.ToString(CultureInfo.InvariantCulture)}}</gml:pos>
-                    </gml:Point>
+                    {{pointXml}}
                   </test:shape>
                 </test:{{TypeName}}>
               </wfs:Insert>
             </wfs:Transaction>
             """;
-        using var content = new StringContent(transaction, Encoding.UTF8, "application/xml");
-        var response = await _fixture.Client.PostAsync("/wfs", content);
-        var body = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var body = await PostAsync(transaction);
         var match = Regex.Match(body, $"\"(?<id>{Regex.Escape(WebAppFixture.TestServiceId + "." + TypeName)}\\.\\d+)\"", RegexOptions.CultureInvariant);
         match.Success.Should().BeTrue(body);
         return match.Groups["id"].Value;
@@ -142,6 +203,15 @@ public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
             .Select(value => double.Parse(value, CultureInfo.InvariantCulture))
             .ToArray();
         return (ordinates[0], ordinates[1]);
+    }
+
+    private async Task<string> PostAsync(string requestXml)
+    {
+        using var content = new StringContent(requestXml, Encoding.UTF8, "application/xml");
+        var response = await _fixture.Client.PostAsync("/wfs", content);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return body;
     }
 
     private async Task<string> GetAsync(string requestUri)

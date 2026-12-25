@@ -75,7 +75,8 @@ internal sealed partial class OperationHumanApprovalAuthority
             && operation.Status is WorkflowOperationStatus.Planned or WorkflowOperationStatus.AwaitingApproval,
         "promote" => operation is { Kind: WorkflowOperationKind.Deploy, Deploy: not null }
             && operation.Status is WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling,
-        RestoreDeployAdmission.ReleaseCellAction => operation is { Kind: WorkflowOperationKind.PreMigrationRestore, Status: WorkflowOperationStatus.Failed }
+        RestoreDeployAdmission.ReleaseCellAction => operation.Kind == WorkflowOperationKind.PreMigrationRestore
+            && RestoreDeployAdmission.EndedUnsuccessfully(operation)
             && !RestoreDeployAdmission.IsReleasedByOperator(operation),
         _ => false
     };

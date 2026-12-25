@@ -82,7 +82,7 @@ public sealed class DeployRollbackRecoveryTests
         var opRecord = CreateDeployOperation(new DeploySeed { OperationId = "dep-1", TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling });
         await harness.Store.TryCreateAsync(opRecord);
 
-        var updated = await service.RequestRollbackAsync(opRecord.OperationId, "alice", "bad deploy");
+        var updated = await service.RequestRollbackAsync(new RollbackRequest(opRecord.OperationId, "alice", "bad deploy"));
 
         updated.Should().NotBeNull();
         updated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
@@ -117,7 +117,7 @@ public sealed class DeployRollbackRecoveryTests
         var registry = CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops");
         var operation = CreateDeployOperation(new DeploySeed { OperationId = "dep-redrive", TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling });
         await harness.Store.TryCreateAsync(operation);
-        await CreateDeployService(harness.Store, backend, registry).RequestRollbackAsync(operation.OperationId, "alice", "bad deploy");
+        await CreateDeployService(harness.Store, backend, registry).RequestRollbackAsync(new RollbackRequest(operation.OperationId, "alice", "bad deploy"));
         var reconciler = new DeployWorkflowReconciler(
             harness.Store, registry, [backend], Substitute.For<IDeployTelemetrySignalEvaluator>(), NullLogger<DeployWorkflowReconciler>.Instance);
 
@@ -145,7 +145,7 @@ public sealed class DeployRollbackRecoveryTests
         var registry = CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops");
         var operation = CreateDeployOperation(new DeploySeed { OperationId = "dep-permanent", TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling });
         await harness.Store.TryCreateAsync(operation);
-        await CreateDeployService(harness.Store, backend, registry).RequestRollbackAsync(operation.OperationId, "alice", "bad deploy");
+        await CreateDeployService(harness.Store, backend, registry).RequestRollbackAsync(new RollbackRequest(operation.OperationId, "alice", "bad deploy"));
 
         await new DeployWorkflowReconciler(
                 harness.Store, registry, [backend], Substitute.For<IDeployTelemetrySignalEvaluator>(), NullLogger<DeployWorkflowReconciler>.Instance)
@@ -171,7 +171,7 @@ public sealed class DeployRollbackRecoveryTests
         await harness.Store.TryCreateAsync(CreateDeployOperation(new DeploySeed { OperationId = operationId, TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling }));
 
         var updated = await CreateDeployService(harness.Store, backend, CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops"))
-            .RequestRollbackAsync(operationId, "alice", "bad deploy");
+            .RequestRollbackAsync(new RollbackRequest(operationId, "alice", "bad deploy"));
 
         updated!.Deploy!.Parameters.Should().ContainKey(DeployWorkflowReconciler.RollbackTransientAttemptsParameterKey);
     }
@@ -223,7 +223,7 @@ public sealed class DeployRollbackRecoveryTests
         var opRecord = CreateDeployOperation(new DeploySeed { OperationId = "dep-2", TargetId = "k8s-prod", Kind = DeployTargetKind.Kubernetes, Backend = "honua-gitops-kubernetes", Status = WorkflowOperationStatus.Reconciling });
         await harness.Store.TryCreateAsync(opRecord);
 
-        var updated = await service.RequestRollbackAsync(opRecord.OperationId, "alice", "rollback now");
+        var updated = await service.RequestRollbackAsync(new RollbackRequest(opRecord.OperationId, "alice", "rollback now"));
 
         updated.Should().NotBeNull();
         updated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);

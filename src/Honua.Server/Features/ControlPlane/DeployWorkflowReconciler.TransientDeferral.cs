@@ -12,13 +12,17 @@ internal sealed partial class DeployWorkflowReconciler
     // The first transient failure of the current streak is carried in the deploy parameters, like the
     // telemetry breach streak, so the retry bound survives restarts without a separate store.
     internal const string TransientFailureSinceParameterKey = "reconcile.transient_failure_since";
-    private const string TransientRetryMessagePrefix = "Retrying after a transient provider error";
+    private const string TransientRetryMessagePrefix = "Retrying after a transient";
+
+    private const int StepOutcomeSaveAttempts = 4;
+
+    internal TimeSpan StepOutcomeSaveRetryDelay { get; init; } = TimeSpan.FromSeconds(2);
 
     internal TimeSpan TransientFailureLimit { get; init; } = TimeSpan.FromMinutes(30);
 
     private async Task RecordTransientDeferralAsync(
         WorkflowOperationRecord? operation,
-        DeployProviderTransientException failure,
+        Exception failure,
         CancellationTokenSource reconciliationCancellation)
     {
         if (reconciliationCancellation.IsCancellationRequested ||
@@ -29,34 +33,35 @@ internal sealed partial class DeployWorkflowReconciler
         }
 
         var now = DateTimeOffset.UtcNow;
+        var reason = DescribeTransientFailure(failure);
         var failingSince = ReadTransientFailureSince(operation.Deploy) ?? now;
         if (now - failingSince >= TransientFailureLimit)
         {
-            Log.TransientProviderErrorEscalated(logger, operation.OperationId, failure.Message);
+            Log.TransientErrorEscalated(logger, operation.OperationId, reason);
             await SaveUnlessCancelledAsync(
                     RequiringManualIntervention(
                         operation,
-                        "Provider calls kept failing transiently past the retry limit; verify provider state before retrying.",
-                        failure.Message),
+                        "Deploy steps kept failing transiently past the retry limit; verify provider state before retrying.",
+                        reason),
                     reconciliationCancellation)
                 .ConfigureAwait(false);
             return;
         }
 
-        Log.TransientProviderErrorDeferred(logger, operation.OperationId, failure.Message);
-        var deferred = WithTransientDeferral(operation, failingSince, failure.Message) with { UpdatedAt = now };
+        var deferred = WithTransientDeferral(operation, failingSince, failure) with { UpdatedAt = now };
         await SaveUnlessCancelledAsync(deferred, reconciliationCancellation).ConfigureAwait(false);
     }
 
     internal static WorkflowOperationRecord WithTransientDeferral(
         WorkflowOperationRecord operation,
         DateTimeOffset failingSince,
-        string failureMessage)
+        Exception failure)
     {
         var since = failingSince.ToString("O", CultureInfo.InvariantCulture);
+        var source = failure is DeployProviderTransientException ? "provider error" : "error";
         return operation with
         {
-            ErrorMessage = $"{TransientRetryMessagePrefix} since {since}: {failureMessage}",
+            ErrorMessage = $"{TransientRetryMessagePrefix} {source} since {since}: {DescribeTransientFailure(failure)}",
             Deploy = operation.Deploy! with
             {
                 Parameters = new Dictionary<string, string>(operation.Deploy.Parameters, StringComparer.Ordinal)
@@ -65,6 +70,31 @@ internal sealed partial class DeployWorkflowReconciler
                 }
             }
         };
+    }
+
+    // Only a provider's own transient message is written for operators; other exception text can name hosts.
+    private static string DescribeTransientFailure(Exception failure)
+        => failure is DeployProviderTransientException
+            ? failure.Message
+            : $"The deploy pass failed due to {failure.GetType().Name}.";
+
+    // A step that already ran is recorded again after a short store outage, so the next pass does not have to repeat it.
+    private async Task<bool> SaveStepOutcomeAsync(WorkflowOperationRecord outcome, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await workflowStore.TrySetAsync(outcome, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (attempt < StepOutcomeSaveAttempts &&
+                !cancellationToken.IsCancellationRequested &&
+                ReleaseReconciliationTransientErrors.IsTransient(ex))
+            {
+                Log.WorkflowOperationReconcileFailed(logger, outcome.OperationId, ex);
+                await Task.Delay(StepOutcomeSaveRetryDelay, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     private static WorkflowOperationRecord WithoutTransientDeferral(WorkflowOperationRecord operation)
