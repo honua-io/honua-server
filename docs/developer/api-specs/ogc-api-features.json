@@ -1426,6 +1426,7 @@
                   },
                   "predicate": {
                     "type": "string",
+                    "description": "Spatial predicate read target-subject: intersects (default, symmetric), contains (target geometry contains join geometry), within (target geometry is within join geometry, i.e. join contains target — point-in-polygon), dwithin (symmetric distance in meters). Note: the geoprocessing processes analytics.spatial-join and analytics.spatial-join-managed use join-subject ordering (opposite meaning for contains/within).",
                     "default": "intersects",
                     "enum": [
                       "intersects",

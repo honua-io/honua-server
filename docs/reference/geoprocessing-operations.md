@@ -90,10 +90,16 @@ The layer-scoped cluster and density processes (`analytics.cluster`, `analytics.
 | `analytics.density-managed` | Job-executable hex/square binning over inline features. | `input`, `mode`, `cellSize`, `weightField` | job, workflow |
 | `analytics.hotspot-managed` | Job-executable Getis-Ord Gi* Hot Spot Analysis over inline features; appends `GI_ZSCORE`, `GI_PVALUE`, `GI_BIN`. | `input`, `field`, `distanceBand` | job, workflow |
 
-For the spatial-join processes the `predicate` is read join-subject: `contains`
-means *the join geometry contains the target* (the classic point-in-polygon case)
-and `within` means *the target contains the join geometry*. `intersects` and
-`dwithin` are symmetric.
+For the spatial-join processes (`analytics.spatial-join` and `analytics.spatial-join-managed`)
+the `predicate` is read join-subject: `intersects` (symmetric) matches when the join and
+target geometries share any point, `contains` means *the join geometry contains the target*
+(the classic point-in-polygon case), `within` means *the target geometry contains the join
+geometry* (so a point target inside a polygon join yields 0 matches), and `dwithin` (symmetric,
+`analytics.spatial-join` only) matches when the ellipsoidal distance between them is within
+`distance` meters. By contrast, the synchronous REST endpoint
+`POST /ogc/features/collections/{collectionId}/spatial-join` reads `contains` and `within`
+target-subject (`contains` means the target contains the join feature; `within` means the
+target is within the join feature).
 
 ## Enrichment (1)
 

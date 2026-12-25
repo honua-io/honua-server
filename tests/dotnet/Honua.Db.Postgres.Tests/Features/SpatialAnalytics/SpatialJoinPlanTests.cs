@@ -78,6 +78,55 @@ public sealed class SpatialJoinPlanTests(PostgresFixture fixture) : IAsyncLifeti
         (await MatchCountsAsync(join)).Should().Equal(await UnindexedIntersectsCountsAsync());
     }
 
+    [IntegrationTheory]
+    [InlineData(SpatialJoinPredicate.Intersects, "ST_Intersects(t.geometry, j.geometry)", 1L)]
+    [InlineData(SpatialJoinPredicate.JoinContainsTarget, "ST_Contains(j.geometry, t.geometry)", 1L)]
+    [InlineData(SpatialJoinPredicate.TargetContainsJoin, "ST_Contains(t.geometry, j.geometry)", 0L)]
+    [InlineData(SpatialJoinPredicate.DWithin, "ST_Distance(t.geometry::geography, j.geometry::geography) <= 100", 1L)]
+    public async Task BuildSpatialJoinQuery_PointTargetInsidePolygonJoin_MatchesSqlForEveryRelation(
+        SpatialJoinPredicate predicate, string sqlPredicate, long expectedCount)
+    {
+        const int pointTargetLayer = 20;
+        const int polygonJoinLayer = 21;
+        await fixture.ExecuteAsync($$"""
+            INSERT INTO {{_schema}}.features (layer_id, geometry)
+            VALUES
+                ({{pointTargetLayer}}, ST_SetSRID(ST_MakePoint(5, 5), {{Wgs84}})),
+                ({{polygonJoinLayer}}, ST_SetSRID(ST_MakeEnvelope(0, 0, 10, 10), {{Wgs84}}));
+            ANALYZE {{_schema}}.features;
+            """);
+
+        var join = new SpatialJoinQuery
+        {
+            JoinLayerId = polygonJoinLayer,
+            JoinLayerSrid = Wgs84,
+            Predicate = predicate,
+            DistanceMeters = predicate == SpatialJoinPredicate.DWithin ? 100 : null,
+            MaxInputFeatures = 100,
+        };
+
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        var query = CreateQueryBuilder(_schema)
+            .BuildSpatialJoinQuery(pointTargetLayer, new FeatureQuery { SpatialReferenceSrid = Wgs84 }, join);
+        await using var command = connection.CreateCommand();
+        command.CommandText = query.Sql;
+        command.Parameters.AddWithValue(pointTargetLayer);
+        foreach (var parameter in query.WhereParameters)
+        {
+            command.Parameters.AddWithValue(parameter);
+        }
+
+        var actual = await ReadCountsAsync(command, "matchCount");
+        await using var sqlCheck = connection.CreateCommand();
+        sqlCheck.CommandText = $"""
+            SELECT (SELECT count(*) FROM {_schema}.features j WHERE j.layer_id = {polygonJoinLayer} AND {sqlPredicate}) AS matches
+            FROM {_schema}.features t WHERE t.layer_id = {pointTargetLayer} ORDER BY t.objectid
+            """;
+        var expected = await ReadCountsAsync(sqlCheck, "matches");
+        actual.Should().Equal(expected);
+        actual.Should().Equal(expectedCount);
+    }
+
     private static SpatialJoinQuery WithinDistance() => Join() with
     {
         JoinLayerSrid = Wgs84,

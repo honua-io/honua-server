@@ -105,6 +105,50 @@ public sealed class ManagedSpatialJoinExecutorTests : ManagedExecutorTestBase
         ToDouble(features[0].Attributes.GetOptionalValue("MAX_pop")).Should().BeApproximately(7, 1e-6);
     }
 
+    [UnitTheory]
+    [InlineData("intersects", 1L)]
+    [InlineData("contains", 1L)]
+    [InlineData("within", 0L)]
+    public async Task Predicate_AllRelations_PointTargetInsidePolygonJoin_MatchesJoinSubjectContract(
+        string predicate, long expectedCount)
+    {
+        var executor = new ManagedSpatialJoinExecutor(Options());
+        var target = BuildUri(Feature(Point(5, 5), ("id", 1)));
+        var join = BuildUri(Feature(BuildBox(0, 0, 10, 10), ("pop", 7)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            ManagedSpatialJoinExecutor.HandledProcessId,
+            ("input", target),
+            ("join", join),
+            ("predicate", predicate));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ToLong(ReadFeatures(uri!).Single().Attributes.GetOptionalValue("JOIN_COUNT")).Should().Be(expectedCount);
+    }
+
+    [UnitTheory]
+    [InlineData("intersects", 1L)]
+    [InlineData("contains", 0L)]
+    [InlineData("within", 1L)]
+    public async Task Predicate_AllRelations_PolygonTargetContainingPointJoin_MatchesJoinSubjectContract(
+        string predicate, long expectedCount)
+    {
+        var executor = new ManagedSpatialJoinExecutor(Options());
+        var target = BuildUri(Feature(BuildBox(0, 0, 10, 10), ("id", 1)));
+        var join = BuildUri(Feature(Point(5, 5), ("pop", 7)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            ManagedSpatialJoinExecutor.HandledProcessId,
+            ("input", target),
+            ("join", join),
+            ("predicate", predicate));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ToLong(ReadFeatures(uri!).Single().Attributes.GetOptionalValue("JOIN_COUNT")).Should().Be(expectedCount);
+    }
+
     [UnitTest]
     public async Task MissingJoin_FailsCleanly()
     {
