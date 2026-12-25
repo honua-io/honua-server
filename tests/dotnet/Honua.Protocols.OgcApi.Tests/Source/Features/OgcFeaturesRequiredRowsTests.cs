@@ -66,11 +66,11 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData("json", "", "\"id\":50")]
-    [InlineData("gml", "", "gml:id=\"feature_50\"")]
-    [InlineData("gml", "&properties=name", "gml:id=\"feature_50\"")]
-    [InlineData("csv", "", "50")]
-    [InlineData("csv", "&properties=name", "inside")]
+    [InlineData("json", "", "\"id\":10,")]
+    [InlineData("gml", "", "gml:id=\"feature_10\"")]
+    [InlineData("gml", "&properties=name", "gml:id=\"feature_10\"")]
+    [InlineData("csv", "", "\n10,")]
+    [InlineData("csv", "&properties=name", "\n10,")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_PastTheOffsetLimit_ContinuesFromTheLastPublishedIdentifier(string format, string selection, string firstPage)
     {
