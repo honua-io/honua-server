@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Server.Tests.Features.Security;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -61,10 +63,45 @@ public sealed partial class DataEnrichmentJobIntegrationTests
         }
     }
 
-    private static async Task<HttpResponseMessage> PostEnrichAsync(HttpClient client)
+    [IntegrationTheory]
+    [Operation(Operations.ProcessExecution)]
+    [Endpoint("POST /api/enrich")]
+    [InlineData(0, SecondFeatureDataset.LayerIndex, DatasetLayerId)]
+    [InlineData(1, 0, SecondFeatureDataset.LayerIndex)]
+    public async Task Enrich_LayerOfASecondDataset_IsAnsweredOnlyWhenTheNumberLeadsToIt(int sharedNumber, int sourceLayerId, int datasetLayerId)
+    {
+        await using var fixture = BuildFixture(
+            HonuaEdition.Pro,
+            new() { ["DataEnrichment:Datasets:0:LayerId"] = datasetLayerId.ToString(CultureInfo.InvariantCulture) },
+            SeedProcessExecuteOnlyRole).WithTestAuthorization();
+        await fixture.InitializeAsync();
+        using var client = await CreateProcessRunnerClientAsync(fixture);
+        var first = $"res-layer-{sharedNumber}";
+        fixture.MutateV2Graph(graph => graph with
+        {
+            Resources =
+            [
+                .. graph.Resources.Select(resource => resource.Metadata.Id == first
+                    ? resource with { AccessPolicy = new AccessPolicy { AllowedRoles = [RestrictedReaderRole] } }
+                    : resource),
+            ],
+        });
+        var original = fixture.GetCurrentV2GraphSnapshot().Graph;
+        var open = new AccessPolicy { AllowAnonymous = true };
+
+        fixture.MutateV2Graph(_ => SecondFeatureDataset.AddTo(original, first, open, listedFirst: true));
+        using var leadsToIt = await PostEnrichAsync(client, sourceLayerId);
+        fixture.MutateV2Graph(_ => SecondFeatureDataset.AddTo(original, first, open, listedFirst: false));
+        using var leadsToAnother = await PostEnrichAsync(client, sourceLayerId);
+
+        leadsToIt.StatusCode.Should().Be(HttpStatusCode.OK, await leadsToIt.Content.ReadAsStringAsync());
+        leadsToAnother.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private static async Task<HttpResponseMessage> PostEnrichAsync(HttpClient client, int sourceLayerId = 0)
     {
         using var body = new StringContent(
-            JsonSerializer.Serialize(new { datasetKey = DatasetKey, sourceLayerId = 0, method = "intersects" }), Encoding.UTF8, "application/json");
+            JsonSerializer.Serialize(new { datasetKey = DatasetKey, sourceLayerId, method = "intersects" }), Encoding.UTF8, "application/json");
         return await client.PostAsync("/api/enrich", body);
     }
 

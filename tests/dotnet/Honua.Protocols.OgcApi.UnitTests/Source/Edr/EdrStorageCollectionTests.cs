@@ -226,6 +226,27 @@ public sealed class EdrStorageCollectionTests
     }
 
     [UnitTest]
+    public async Task GetCollection_TwoRastersShareANumber_IsDecidedForTheFirst()
+    {
+        var builder = new TestMetadataV2GraphBuilder()
+            .AddService("svc", "coverages", protocols: [ServiceProtocols.OgcApiCoverages]);
+        AddPrivateRasterPublication(builder, "priv", SharedStorageId);
+        AddPublicRasterPublication(builder, "pub", SharedStorageId);
+        var (services, handler) = CreateHarness(builder, CreateRasterStore(SharedStorageId));
+
+        var context = Context(services, "/edr/collections/42", "");
+        await (await handler.GetCollectionAsync(context, "42", CancellationToken.None)).ExecuteAsync(context);
+        context.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        context.Response.Headers.WWWAuthenticate.Should().ContainSingle();
+
+        var listContext = Context(services, "/edr/collections", "");
+        await (await handler.GetCollectionsAsync(listContext, CancellationToken.None)).ExecuteAsync(listContext);
+        listContext.Response.Body.Position = 0;
+        using var list = await JsonDocument.ParseAsync(listContext.Response.Body);
+        list.RootElement.GetProperty("collections").EnumerateArray().Should().BeEmpty();
+    }
+
+    [UnitTest]
     public void AppendCredentialChallenges_CalledTwice_DeduplicatesApiKeyBasicAndBearerHeaders()
     {
         var httpsContext = new DefaultHttpContext();

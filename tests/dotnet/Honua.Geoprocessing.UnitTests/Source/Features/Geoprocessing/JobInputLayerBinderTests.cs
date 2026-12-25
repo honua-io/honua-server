@@ -87,14 +87,14 @@ public sealed class JobInputLayerBinderTests
     }
 
     [UnitTest]
-    public async Task ResolveNames_LayersOfTwoDatasetsWithOneNumber_IsRefusedAsDifferentDatasets()
+    public async Task ResolveNames_LayersOfTwoDatasetsWithOneNumber_IsRefused()
     {
         await using var services = Serve(PublishTwoDatasets(MetadataV2ObjectType.FeatureDataset));
 
         var named = () => ResolveAsync(services, "analytics.spatial-join", ("layerId", "red-service/0"), ("joinLayerId", "blue-service/0"));
         var numbered = () => ResolveAsync(services, "analytics.spatial-join", ("layerId", "blue-service/0"), ("joinLayerId", "5"));
 
-        (await named.Should().ThrowAsync<GeoprocessingValidationException>()).Which.Message.Should().Contain("different datasets");
+        (await named.Should().ThrowAsync<GeoprocessingValidationException>()).Which.Message.Should().Contain("cannot be read together");
         await numbered.Should().ThrowAsync<GeoprocessingValidationException>();
     }
 
@@ -121,7 +121,7 @@ public sealed class JobInputLayerBinderTests
 
         var grant = () => GrantAsync(services, EnrichmentPlan(null), [new(DatasetNumber, "blue")]);
 
-        (await grant.Should().ThrowAsync<GeoprocessingValidationException>()).Which.Message.Should().Contain("different datasets");
+        (await grant.Should().ThrowAsync<GeoprocessingValidationException>()).Which.Message.Should().Contain("cannot be read together");
     }
 
     [UnitTest]

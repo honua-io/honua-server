@@ -129,6 +129,7 @@ internal static class WebAppFixtureMetadataV2Mixin
                 [
                     MetadataV2ServiceProtocols.ImageServer,
                     MetadataV2ServiceProtocols.Wcs,
+                    MetadataV2ServiceProtocols.OgcApiCoverages,
                     MetadataV2ServiceProtocols.Elevation,
                     MetadataV2ServiceProtocols.Terrain,
                 ],

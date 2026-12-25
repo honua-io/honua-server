@@ -143,7 +143,7 @@ internal sealed partial class JobInputLayerBinder(
         (string LayerId, string? OtherDatasetId) input)
         => new(snapshot.Index.PublicationsById[input.LayerId].ResourceId == input.OtherDatasetId
             ? $"{name} and another input are layers of the same dataset. A job reads a dataset through one layer."
-            : $"{name} and another input are layers of different datasets with the same storage layer number. Read them in separate jobs.");
+            : $"{name} and another input cannot be read together in one job. Name each input as 'service/layer number', or use separate jobs.");
 
     // A request is identified by the layers it named, and a stored proposal keeps the names, so both use the plan as it was written.
     public static AnalysisPlan WithRequestedNames(AnalysisPlan plan, AnalysisPlan requested, IProcessCatalog catalog)

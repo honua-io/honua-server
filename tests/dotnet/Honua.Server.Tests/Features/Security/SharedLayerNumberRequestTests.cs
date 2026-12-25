@@ -30,7 +30,7 @@ namespace Honua.Server.Tests.Features.Security;
 [Collection("Database")]
 [Protocol(TestProtocols.Infrastructure)]
 [Operation(Operations.Query)]
-public sealed class SharedLayerNumberRequestTests : IAsyncLifetime
+public sealed partial class SharedLayerNumberRequestTests : IAsyncLifetime
 {
     private const string Reader = "layer-reader";
     private const string Owner = "dataset-owner";
@@ -123,10 +123,14 @@ public sealed class SharedLayerNumberRequestTests : IAsyncLifetime
     [Endpoint("GET /elevation/{datasetId}/profile")]
     [Endpoint("POST /elevation/{datasetId}/line-of-sight")]
     [Endpoint("GET /terrain/{datasetId}/{z}/{x}/{y}.terrain")]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}")]
+    [Endpoint("GET /edr/collections/{collectionId}")]
     [InlineData("/elevation/{0}/value?x=1&y=1", null)]
     [InlineData("/elevation/{0}/profile?line=LINESTRING(0 0,1 1)", null)]
     [InlineData("/elevation/{0}/line-of-sight", Sight)]
     [InlineData("/terrain/{0}/0/0/0.terrain", null)]
+    [InlineData("/ogc/coverages/collections/{0}", null)]
+    [InlineData("/edr/collections/{0}", null)]
     public async Task RasterRequest_ByName_IsAnsweredOnlyForARaster(string path, string? body)
     {
         await using var rasters = await TerrainTestRasters.HoldFullWorldAsync(_fixture, 321);

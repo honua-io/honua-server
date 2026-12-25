@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
@@ -48,19 +49,22 @@ internal static partial class LayerValidationHelpers
     }
 
     // For the protocols that show both kinds (maps, tiles, catalogs) the number means the features. Of several datasets of one
-    // kind it means the one that a read by the number leads to. OData reads through the storage binding of the layer it was given,
-    // so there the number can also mean another dataset, when no layer of the first one is served.
+    // kind it means the one that a read by the number leads to. An OData read goes through the storage binding of the layer it was
+    // given, so there the number can mean any of them. An OData write goes by the number.
     private static List<MetadataV2Layer> OfTheNumberedDataset(StorageCandidateLookup lookup, List<MetadataV2Layer> layers)
     {
         var (snapshot, storageLayerId) = (lookup.Snapshot, lookup.LayerId);
         var featureLayers = layers.FindAll(layer => !IsRaster(snapshot.ResolveResource(layer)));
         var ofOneKind = featureLayers.Count > 0 ? featureLayers : layers;
+        if (lookup.Operation == AuthorizationOperation.Query
+            && string.Equals(lookup.RequiredProtocol, MetadataV2ServiceProtocols.OData, StringComparison.OrdinalIgnoreCase))
+        {
+            return ofOneKind;
+        }
+
         var numbered = (featureLayers.Count > 0 ? snapshot.Index.ResourcesByStorageLayerId : snapshot.Index.RastersByStorageLayerId)
             .GetValueOrDefault(storageLayerId);
-        var ofTheNumbered = ofOneKind.FindAll(layer => layer.ResourceId == numbered?.Metadata.Id);
-        return ofTheNumbered.Count > 0 || !string.Equals(lookup.RequiredProtocol, MetadataV2ServiceProtocols.OData, StringComparison.OrdinalIgnoreCase)
-            ? ofTheNumbered
-            : ofOneKind.FindAll(layer => layer.ResourceId == ofOneKind[0].ResourceId);
+        return ofOneKind.FindAll(layer => layer.ResourceId == numbered?.Metadata.Id);
     }
 
     private static string? NumberedDatasetId(MetadataV2GraphSnapshot snapshot, int storageLayerId, string? protocol)

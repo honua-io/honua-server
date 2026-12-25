@@ -45,9 +45,9 @@ public sealed class OgcCoveragesAuthorizationDenialTests
 
         await using var fixture = CreateFixture().ReplaceService(rasterStore);
         await fixture.InitializeAsync();
-        fixture.UpdateV2ResourceMetadata(
-            WebAppFixture.TestLayerId,
-            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
+        RestrictRasterDataset(
+            fixture,
+            new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
 
         var token = await IssueAsync(fixture, "query-token-reader", EntitledRole);
         var encodedToken = Uri.EscapeDataString(token);
@@ -104,8 +104,9 @@ public sealed class OgcCoveragesAuthorizationDenialTests
         }
 
         await fixture.InitializeAsync();
-        fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId,
-            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
+        RestrictRasterDataset(
+            fixture,
+            new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
         var entitled = await IssueAsync(fixture, "coverage-query-reader", EntitledRole);
         var unentitled = await IssueAsync(fixture, "coverage-query-visitor", "other-role");
         using var client = fixture.CreateClient();
@@ -156,9 +157,9 @@ public sealed class OgcCoveragesAuthorizationDenialTests
 
         await using var fixture = CreateFixture().ReplaceService(rasterStore);
         await fixture.InitializeAsync();
-        fixture.UpdateV2ResourceMetadata(
-            WebAppFixture.TestLayerId,
-            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
+        RestrictRasterDataset(
+            fixture,
+            new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
 
         var entitled = await IssueAsync(fixture, "coverage-analyst", EntitledRole);
         var unentitled = await IssueAsync(fixture, "coverage-visitor", "unrelated-role");
@@ -193,6 +194,17 @@ public sealed class OgcCoveragesAuthorizationDenialTests
         allowed.StatusCode.Should().Be(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync());
         exportQueries.Should().NotBeEmpty("the entitled read reaches the raster export path");
     }
+
+    private static void RestrictRasterDataset(WebAppFixture fixture, AccessPolicy accessPolicy)
+        => fixture.MutateV2Graph(graph => graph with
+        {
+            Resources =
+            [
+                .. graph.Resources.Select(resource => resource.Metadata.Id == "res-image-test"
+                    ? resource with { AccessPolicy = accessPolicy }
+                    : resource),
+            ],
+        });
 
     private static WebAppFixture CreateFixture()
         => new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ConfigureWebHost(builder =>
