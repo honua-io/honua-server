@@ -79,12 +79,10 @@ internal static class OpsExternalEventMapper
         };
     }
 
-    private static string WithReason(string explanation, string reason) => reason.Length switch
-    {
-        0 => explanation,
-        _ when reason[^1] is '.' or '!' or '?' or '…' => $"AWS reported: {reason} {explanation}",
-        _ => $"AWS reported: {reason}. {explanation}",
-    };
+    private static string WithReason(string explanation, string reason)
+        => reason.Length == 0 ? explanation : $"AWS reported: {AsSentence(reason)} {explanation}";
+
+    private static string AsSentence(string text) => text[^1] is '.' or '!' or '?' or '…' ? text : text + ".";
 
     internal static IReadOnlyList<OpsFinding> MapRecent(IReadOnlyList<OpsExternalEvent> events, DateTimeOffset now)
         => Consolidate(MapEach(events.DistinctBy(e => e.Id), now).ToArray(), now);
@@ -172,6 +170,7 @@ internal static class OpsExternalEventMapper
     {
         "rds-storage-extended",
         "rds-key-accessible",
+        "rds-deleted",
         "certificate-available",
     };
 
@@ -179,7 +178,7 @@ internal static class OpsExternalEventMapper
     private static readonly Dictionary<string, string[]> ClosingRules = new(StringComparer.Ordinal)
     {
         ["rds-storage"] = ["rds-storage-extended"],
-        ["rds-key-inaccessible"] = ["rds-key-accessible", "rds-recovered"],
+        ["rds-key-inaccessible"] = ["rds-key-accessible", "rds-deleted"],
         ["certificate-expiring"] = ["certificate-available", "certificate-expired"],
         ["certificate-renewal-action-required"] = ["certificate-available", "certificate-expired"],
         ["certificate-expired"] = ["certificate-available"],
@@ -235,7 +234,7 @@ internal static class OpsExternalEventMapper
             ? Warning("backup-copy-failed", "A backup copy did not finish", "The backup copy failed. The source recovery point may still exist; check the destination vault and copy-job permissions.")
             : null),
         new(new("aws.batch", "Batch Job State Change"), BatchJobTemplate),
-        new(new("aws.rds"), OpsDatabaseEventTemplates.Select),
+        new(OpsExternalEventKind.Database, OpsDatabaseEventTemplates.Select),
         new(new("aws.acm", "ACM Certificate Approaching Expiration"), _ =>
             Warning("certificate-expiring", "A TLS certificate is approaching expiration", "Check the certificate's renewal status and DNS validation. Imported or customer-supplied certificates do not automatically renew through ACM.")),
         new(new("aws.acm", "ACM Certificate Renewal Action Required"), _ =>
@@ -291,7 +290,7 @@ internal static class OpsExternalEventMapper
         var alarm = name.Length == 0 ? "An infrastructure alarm" : $"Alarm {name}";
         var configuration = detail.TryGetProperty("configuration", out var value) ? value : default;
         var description = OpsPlatformEventReason.Clean(Text(configuration, "description"));
-        var purpose = description.Length == 0 ? "" : $"The alarm's description: {description} ";
+        var purpose = description.Length == 0 ? "" : $"The alarm's description: {AsSentence(description)} ";
         var state = detail.TryGetProperty("state", out var current) ? Text(current, "value") : "";
         return state switch
         {

@@ -14,18 +14,26 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
 {
     private readonly IAdoNetDatabaseConnectionProvider _connections;
     private readonly string _table;
-    private readonly string _latestEventOfEachAlarm;
+    private readonly string _latestEventOfEachCondition;
 
     public PostgresOpsExternalEventStore(IAdoNetDatabaseConnectionProvider connections, string? schemaName = null)
     {
         _connections = connections;
         _table = SchemaSearchPath.QualifyTable("ops_external_events", schemaName);
-        _latestEventOfEachAlarm = $"""
-            SELECT DISTINCT ON (body->'resources'->>0) event_id, occurred_at, body FROM {_table}
-            WHERE body->>'source' = '{OpsExternalEventKind.CloudWatchAlarm.Source}'
-              AND body->>'detail-type' = '{OpsExternalEventKind.CloudWatchAlarm.DetailType}'
-            ORDER BY body->'resources'->>0, occurred_at DESC, event_id
+        _latestEventOfEachCondition = $"""
+            SELECT DISTINCT ON (body->>'source', body->'resources'->>0) event_id, occurred_at, body FROM {_table}
+            WHERE {string.Join(" OR ", OpsLastingCondition.All.Select(ReportsCondition))}
+            ORDER BY body->>'source', body->'resources'->>0, occurred_at DESC, event_id
             """;
+    }
+
+    private static string ReportsCondition(OpsLastingCondition condition)
+    {
+        var source = $"body->>'source' = '{condition.Kind.Source}'";
+        var detailType = condition.Kind.DetailType is { } type ? $" AND body->>'detail-type' = '{type}'" : "";
+        var eventIds = condition.EventIds.Count > 0
+            ? $" AND body->'detail'->>'EventID' IN ({string.Join(", ", condition.EventIds.Select(static id => $"'{id}'"))})" : "";
+        return $"({source}{detailType}{eventIds})";
     }
 
     public async Task<OpsExternalEvent> AppendAsync(OpsExternalEvent externalEvent, CancellationToken cancellationToken = default)
@@ -50,7 +58,7 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
 
         await using var prune = new NpgsqlCommand($"""
             DELETE FROM {_table} WHERE received_at < now() - interval '30 days'
-              AND event_id NOT IN (SELECT event_id FROM ({_latestEventOfEachAlarm}) AS alarm)
+              AND event_id NOT IN (SELECT event_id FROM ({_latestEventOfEachCondition}) AS condition)
             """, connection, transaction);
         await prune.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
@@ -80,11 +88,11 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
         return await ReadEventsAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<OpsExternalEvent>> ReadUnchangedAlarmsAsync(DateTimeOffset unchangedSince, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<OpsExternalEvent>> ReadUnchangedConditionsAsync(DateTimeOffset unchangedSince, CancellationToken cancellationToken = default)
     {
         await using var connection = await _connections.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"""
-            SELECT event_id, occurred_at, body::text FROM ({_latestEventOfEachAlarm}) AS alarm
+            SELECT event_id, occurred_at, body::text FROM ({_latestEventOfEachCondition}) AS condition
             WHERE occurred_at < @unchanged_since
             """, connection);
         command.Parameters.AddWithValue("unchanged_since", NpgsqlDbType.TimestampTz, unchangedSince);

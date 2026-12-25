@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.TestKit.Attributes;
@@ -50,6 +51,44 @@ public sealed class OpsPlatformEventFindingsTests
 
         explanation.Should().Contain("bad setting Host=db;Password=").And.NotContain("hunter2").And.NotContain("\n");
         explanation.Length.Should().BeLessThan(800);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_LongReason_IsNeverCutInsideACharacter()
+    {
+        for (var padding = 480; padding < 500; padding++)
+        {
+            var detail = $$"""{"state":"FAILED","statusMessage":"{{new string('x', padding)}}{{string.Concat(Enumerable.Repeat("🗺", 20))}}"}""";
+
+            var explanation = Findings(Start.AddMinutes(1), Report("aws.backup", "Backup Job State Change", detail)).Single().Explanation;
+
+            explanation.EnumerateRunes().Should().NotContain(Rune.ReplacementChar);
+        }
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_AlarmNameAndDescriptionWithACredential_AreRedacted()
+    {
+        const string detail = """{"alarmName":"stack Password=hunter2;","state":{"value":"ALARM"},"configuration":{"description":"Watches Host=db;Password=hunter3; for errors"}}""";
+
+        var finding = Findings(Start.AddMinutes(1), Report("aws.cloudwatch", "CloudWatch Alarm State Change", detail)).Should().ContainSingle().Subject;
+
+        finding.Title.Should().Contain("Alarm stack Password=").And.NotContain("hunter");
+        finding.Explanation.Should().Contain("Watches Host=db;Password=").And.NotContain("hunter");
+    }
+
+    [UnitTheory]
+    [InlineData("Watches the queue")]
+    [InlineData("Watches the queue.")]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_AlarmDescription_EndsBeforeTheNextSentence(string description)
+    {
+        var detail = $$$"""{"state":{"value":"ALARM"},"configuration":{"description":"{{{description}}}"}}""";
+
+        Findings(Start.AddMinutes(1), Report("aws.cloudwatch", "CloudWatch Alarm State Change", detail))
+            .Should().ContainSingle().Which.Explanation.Should().Contain("description: Watches the queue. Review");
     }
 
     [UnitTest]

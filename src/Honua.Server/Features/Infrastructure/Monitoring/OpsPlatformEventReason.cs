@@ -47,8 +47,11 @@ internal static class OpsPlatformEventReason
         var printable = string.Concat(text.Select(static character => char.IsControl(character) ? ' ' : character));
         var singleLine = string.Join(' ', printable.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         var redacted = DiagnosticTextRedactor.ScrubText(singleLine);
-        return redacted.Length <= MaxLength ? redacted : redacted[..(MaxLength - 1)] + "…";
+        return redacted.Length <= MaxLength ? redacted : Cut(redacted, MaxLength - 1) + "…";
     }
+
+    private static string Cut(string text, int length)
+        => text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
 
     private static string ContainerFact(JsonElement container)
     {

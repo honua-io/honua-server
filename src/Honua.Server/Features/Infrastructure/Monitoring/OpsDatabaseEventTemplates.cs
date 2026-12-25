@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using Honua.Core.Features.Observability.Domain;
 
 namespace Honua.Infrastructure.Monitoring;
 
@@ -17,8 +18,9 @@ internal static class OpsDatabaseEventTemplates
         "RDS-EVENT-0219" or "RDS-EVENT-0220" or "RDS-EVENT-0237" => OpsExternalEventTemplate.Info("rds-storage-scaling-deferred", "Automatic database storage scaling will retry later", "No action is needed; RDS retries on its own."),
         "RDS-EVENT-0221" => OpsExternalEventTemplate.Critical("rds-storage", "The database ran out of storage and shut down", "RDS stopped the instance because its storage is full. Requests that need the database fail until the storage is extended. Capacity changes require operator approval."),
         "RDS-EVENT-0223" or "RDS-EVENT-0224" => new("rds-storage", "The database reached its storage autoscaling limit", "RDS stopped or paused automatic storage scaling. Review free storage and the maximum allocated storage limit; capacity changes require operator approval."),
-        "RDS-EVENT-0418" or "RDS-EVENT-0419" => OpsExternalEventTemplate.Critical("rds-key-inaccessible", "The database cannot use its encryption key", "RDS makes the database inaccessible when this lasts. Check that the KMS key is enabled and that its policy still allows RDS to use it."),
-        "RDS-EVENT-0420" => OpsExternalEventTemplate.Info("rds-key-accessible", "The database can use its encryption key again", "RDS reports the encryption key is accessible."),
+        OpsDatabaseKeyEventIds.LosingAccess or OpsDatabaseKeyEventIds.Inaccessible => OpsExternalEventTemplate.Critical("rds-key-inaccessible", "The database cannot use its encryption key", "RDS makes the database inaccessible when this lasts. Check that the KMS key is enabled and that its policy still allows RDS to use it."),
+        OpsDatabaseKeyEventIds.Accessible => OpsExternalEventTemplate.Info("rds-key-accessible", "The database can use its encryption key again", "RDS reports the encryption key is accessible."),
+        OpsDatabaseKeyEventIds.DatabaseDeleted => OpsExternalEventTemplate.Info("rds-deleted", "The database was deleted", "RDS reports the instance was deleted."),
         _ => null,
     };
 
