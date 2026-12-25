@@ -93,6 +93,18 @@ public static class ServiceProtocols
         Elevation
     ];
 
+    // Protocols that read or edit features and have nothing to answer from a raster.
+    public static readonly string[] ServingOnlyFeatures =
+    [
+        FeatureServer,
+        VectorTileServer,
+        OgcFeatures,
+        Wfs20,
+        OData,
+        Grpc,
+        SensorThings
+    ];
+
     public static readonly string[] WithoutRasterStorage = All.Except(RequiringRasterStorage, StringComparer.Ordinal).ToArray();
 
     public static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)

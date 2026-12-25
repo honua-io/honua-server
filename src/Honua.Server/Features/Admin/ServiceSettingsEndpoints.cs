@@ -233,7 +233,8 @@ internal static partial class ServiceSettingsEndpoints
             var refreshed = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
             TryResolveVisibleServicesByName(context, refreshed, serviceName, out var updatedServices);
             var response = BuildSettingsResponse(serviceName, updatedServices ?? Array.Empty<MetadataV2Service>());
-            return TypedResults.Ok(ApiResponse<ServiceSettingsResponse>.CreateSuccess(response));
+            return TypedResults.Ok(ApiResponse<ServiceSettingsResponse>.CreateSuccess(
+                response, DescribeWithheldProtocols(updatedServices ?? [], normalizedProtocols)));
         }
         catch (ServiceMutationValidationException ex)
         {
@@ -256,20 +257,17 @@ internal static partial class ServiceSettingsEndpoints
         => new(
             graphStore,
             request.ServiceName,
-            svc => svc with { Protocols = request.NormalizedProtocols },
+            (graph, svc) => svc with { Protocols = ProtocolsFor(graph, svc, request.NormalizedProtocols) },
             svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
         {
-#if !HONUA_EXCLUDE_GEOSERVICES
             Validate = (current, candidate) =>
             {
-                var serviceIds = candidate.Graph.Services
+                var services = candidate.Graph.Services
                     .Where(svc => string.Equals(svc.Metadata.Name, request.ServiceName, StringComparison.OrdinalIgnoreCase)
                         && ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
-                    .Select(static svc => svc.Metadata.Id)
-                    .ToHashSet(StringComparer.Ordinal);
-                return ServiceRelationshipIdRule.DescribeIntroducedProtocolClash(current, candidate, serviceIds);
+                    .ToArray();
+                return DescribeUnservableProtocols(services) ?? DescribeProtocolClash(current, candidate, services);
             }
-#endif
         };
 
     private static Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>>
@@ -317,7 +315,7 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             var mutated = await MutateServicesByNameAsync(
-                new ServiceMutation(graphStore, serviceName, svc =>
+                new ServiceMutation(graphStore, serviceName, (_, svc) =>
                 {
                     var existing = svc.AccessPolicy ?? new AccessPolicy();
                     return svc with
