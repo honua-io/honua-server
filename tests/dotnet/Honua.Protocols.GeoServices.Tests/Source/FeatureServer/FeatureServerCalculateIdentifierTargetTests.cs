@@ -156,7 +156,7 @@ public sealed class FeatureServerCalculateIdentifierTargetTests : IAsyncLifetime
         using var document = JsonDocument.Parse(body);
         document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(body);
         error.GetProperty("code").GetInt32().Should().Be(400);
-        error.GetProperty("message").GetString().Should().Contain($"'{field}'");
+        error.GetProperty("details")[0].GetString().Should().Contain($"'{field}'", body);
     }
 
     private async Task<string> PostFormAsync(CalculateRequest request)
