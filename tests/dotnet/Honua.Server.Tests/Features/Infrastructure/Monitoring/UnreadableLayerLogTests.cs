@@ -4,6 +4,7 @@
 using System.Net;
 using Honua.Server.Tests.Infrastructure;
 using Honua.ServiceDefaults;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging;
@@ -40,7 +41,7 @@ public sealed class UnreadableLayerLogTests(UnreadableLayerHost host) : IClassFi
         var errorsBefore = CountErrors(HonuaTelemetry.Protocols.OgcMaps);
 
         using var response = await host.App.Client.GetAsync(
-            $"{path}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=1&STYLES=&CRS=CRS:84&BBOX=-158,21,-157,22" +
+            $"{path}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={WebAppFixture.TestServiceId}:Related_Test_Layer_1&STYLES=&CRS=CRS:84&BBOX=-158,21,-157,22" +
             $"&WIDTH=64&HEIGHT=64&FORMAT=image/png&EXCEPTIONS={exceptions}");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
