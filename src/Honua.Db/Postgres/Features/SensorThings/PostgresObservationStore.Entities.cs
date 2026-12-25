@@ -639,6 +639,8 @@ internal sealed partial class PostgresObservationStore
                     throw new SensorThingsValidationException($"{name} must be an ordered ISO 8601 interval.");
     }
 
+    private static readonly string[] NavigationAnnotations = ["@iot.navigationLink", "@iot.nextLink", "@iot.count"];
+
     private static readonly HashSet<string> SupportedObservationTypes =
     [
         "http://www.opengis.net/def/observationType/OGC-OM/2.0/OM_Measurement",
@@ -776,7 +778,7 @@ internal sealed partial class PostgresObservationStore
     {
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await VerifySchemaFloorAsync(lease.Connection, cancellationToken).ConfigureAwait(false);
-        var patch = ParseBody(body); patch.Remove("@iot.id"); ValidateMembers(entitySet, patch);
+        var patch = ParseBody(body); RemoveControlInformation(entitySet, patch); ValidateMembers(entitySet, patch);
         foreach (var relation in SensorThingsRelationships.For(entitySet))
         {
             if (!patch.TryGetPropertyValue(relation.Key, out var reference)) continue;
@@ -910,6 +912,14 @@ internal sealed partial class PostgresObservationStore
         if (entitySet == "HistoricalLocations") await SynchronizeCurrentLocationAsync(tables, lease.Connection, transaction, id, cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    private static void RemoveControlInformation(string set, JsonObject body)
+    {
+        body.Remove("@iot.id");
+        body.Remove("@iot.selfLink");
+        foreach (var navigation in SensorThingsRelationships.For(set).Keys)
+            foreach (var annotation in NavigationAnnotations) body.Remove(navigation + annotation);
     }
 
     private static bool ShouldMergePatchMember(string name) =>
