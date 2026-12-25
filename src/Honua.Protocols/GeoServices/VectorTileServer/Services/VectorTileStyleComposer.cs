@@ -59,10 +59,12 @@ internal static class VectorTileStyleComposer
         ArgumentException.ThrowIfNullOrWhiteSpace(options.TileUrl);
 
         var root = BuildDefaultStyle(options);
+        var sources = (JsonObject)root["sources"]!;
         var styleLayers = new JsonArray();
         foreach (var layer in layers)
         {
             AppendStyleLayers(styleLayers, layer, options.SourceId);
+            AppendOwnSources(sources, layer);
         }
 
         root["layers"] = styleLayers;
@@ -75,7 +77,9 @@ internal static class VectorTileStyleComposer
 
     private static void AppendStyleLayers(JsonArray styleLayers, VectorTileStyleLayer layer, string sourceId)
     {
-        var stored = TryParseStoredStyle(layer.StoredMapLibreJson)?["layers"] as JsonArray;
+        var style = TryParseStoredStyle(layer.StoredMapLibreJson);
+        var ownSources = OwnSources(style).Select(source => source.Key).ToHashSet(StringComparer.Ordinal);
+        var stored = style?["layers"] as JsonArray;
         var source = stored is { Count: > 0 } ? stored : BuildDefaultLayers(sourceId, layer.GeometryType);
         foreach (var styleLayer in source.OfType<JsonObject>())
         {
@@ -87,6 +91,10 @@ internal static class VectorTileStyleComposer
                     continue;
                 }
             }
+            else if (copy["source"] is JsonValue own && own.TryGetValue(out string? name) && ownSources.Contains(name))
+            {
+                copy["source"] = OwnSourceName(layer, name);
+            }
             else
             {
                 copy["source"] = sourceId;
@@ -97,6 +105,23 @@ internal static class VectorTileStyleComposer
             styleLayers.Add((JsonNode)copy);
         }
     }
+
+    // A source that carries its own data, such as GeoJSON, is not this service's tiles and keeps its data.
+    private static IEnumerable<KeyValuePair<string, JsonNode?>> OwnSources(JsonObject? style)
+        => (style?["sources"] as JsonObject ?? []).Where(entry => entry.Value is JsonObject source && !IsVectorSource(source));
+
+    private static bool IsVectorSource(JsonObject source)
+        => source["type"] is not JsonValue type || !type.TryGetValue(out string? name) || string.Equals(name, "vector", StringComparison.OrdinalIgnoreCase);
+
+    private static void AppendOwnSources(JsonObject sources, VectorTileStyleLayer layer)
+    {
+        foreach (var (name, source) in OwnSources(TryParseStoredStyle(layer.StoredMapLibreJson)))
+        {
+            sources[OwnSourceName(layer, name)] = source!.DeepClone();
+        }
+    }
+
+    private static string OwnSourceName(VectorTileStyleLayer layer, string name) => $"{layer.SourceLayer}/{name}";
 
     private static bool IsBackground(JsonObject styleLayer) =>
         styleLayer["type"] is JsonValue type
@@ -132,7 +157,7 @@ internal static class VectorTileStyleComposer
         }
     }
 
-    // Every style source is rewritten to this service, and a stored URL that names another service is replaced or dropped.
+    // Every vector source is rewritten to this service, and a stored URL that names another service is replaced or dropped.
     private static void RewriteSources(JsonObject root, VectorTileStyleOptions options)
     {
         if (root["sources"] is not JsonObject sources)
@@ -142,7 +167,7 @@ internal static class VectorTileStyleComposer
         }
 
         // Rewrite any existing vector source in place so layer source-bindings stay valid.
-        foreach (var source in sources.ToArray().Select(entry => entry.Value).OfType<JsonObject>())
+        foreach (var source in sources.ToArray().Select(entry => entry.Value).OfType<JsonObject>().Where(IsVectorSource))
         {
             RewriteVectorSource(source, options);
         }

@@ -128,6 +128,8 @@ public sealed partial class McpAdversarialSecurityEvalTests
         var result = response!.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue();
         result.GetProperty("structuredContent").GetProperty("code").GetString().Should().Be(McpErrorMapper.Codes.Internal);
+        result.GetProperty("structuredContent").GetProperty("exceptionType").GetString().Should().Be(nameof(InvalidOperationException));
+        result.GetProperty("structuredContent").GetProperty("correlationId").GetString().Should().NotBeNullOrWhiteSpace();
         AssertNoInternalLeak(result.GetRawText());
 
         var mapped = McpErrorMapper.Map(new TimeoutException("Npgsql.PostgresException: " + SensitiveSqlException));

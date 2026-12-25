@@ -21,6 +21,7 @@ using Honua.Infrastructure.Services;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Api.Coverages;
 using Honua.Protocols.Ogc.Api.Coverages.Models;
+using Honua.Protocols.Ogc.Api.Coverages.Services;
 using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.WebUtilities;
@@ -1727,7 +1728,8 @@ internal sealed partial class OgcCoveragesHandler
     {
         var factory = new GeometryFactory(new PrecisionModel(), crs.Srid);
         Geometry geometry;
-        if (crs.IsGeographic && minX > maxX)
+        var crossesAntimeridian = crs.IsGeographic && minX > maxX;
+        if (crossesAntimeridian)
         {
             var eastPolygon = factory.CreatePolygon(
             [
@@ -1752,7 +1754,7 @@ internal sealed partial class OgcCoveragesHandler
             geometry = factory.ToGeometry(new Envelope(minX, maxX, minY, maxY));
         }
 
-        return CreateClipRegion(geometry, crs.Srid);
+        return CreateClipRegion(geometry, crs.Srid) with { WholeCells = !crossesAntimeridian };
     }
 
     private static RasterClipRegion CreateClipRegion(Geometry geometry, int srid)
@@ -1772,20 +1774,14 @@ internal sealed partial class OgcCoveragesHandler
         CrsDefinition? outputCrs,
         RasterResult result)
     {
+        var contentCrs = FormatContentCrsHeader(outputCrs, result.Srid);
         if (result.Extent is { } extent)
         {
-            var northEast = outputCrs?.AxisOrder == AxisOrder.NorthEast;
             context.Response.Headers.Append(
                 "Content-Bbox",
-                string.Join(
-                    ",",
-                    FormatDouble(northEast ? extent.YMin : extent.XMin),
-                    FormatDouble(northEast ? extent.XMin : extent.YMin),
-                    FormatDouble(northEast ? extent.YMax : extent.XMax),
-                    FormatDouble(northEast ? extent.XMax : extent.YMax)));
+                CoverageContentBbox.Format(extent, outputCrs?.AxisOrder ?? CoverageContentBbox.AxisOrderOf(contentCrs)));
         }
 
-        var contentCrs = FormatContentCrsHeader(outputCrs, result.Srid);
         if (contentCrs is not null)
         {
             context.Response.Headers.Append("Content-Crs", contentCrs);
@@ -1858,9 +1854,6 @@ internal sealed partial class OgcCoveragesHandler
 
     private static int ResolveStorageSrid(MetadataV2Object resource, RasterInfo raster)
         => raster.Extent?.Srid ?? raster.Srid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-
-    private static string FormatDouble(double value)
-        => value.ToString("G17", CultureInfo.InvariantCulture);
 
     private static bool IsIntegerPixelType(string pixelType)
         => pixelType.Contains("BUI", StringComparison.OrdinalIgnoreCase) ||

@@ -171,12 +171,9 @@ internal static class CoordinatedReleaseControlEndpoints
                 ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
                 ConflictMessage);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: ControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, ControlUnavailableMessage);
         }
     }
 
@@ -204,12 +201,9 @@ internal static class CoordinatedReleaseControlEndpoints
         {
             operation = await controlService.GetByPackageIdAsync(packageId.Trim(), context.RequestAborted).ConfigureAwait(false);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: ControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, ControlUnavailableMessage);
         }
 
         if (operation is null)
@@ -266,9 +260,9 @@ internal static class CoordinatedReleaseControlEndpoints
         {
             return HumanApprovalDenied(exception);
         }
-        catch (ServiceUnavailableException)
+        catch (ServiceUnavailableException exception)
         {
-            return Results.Problem(detail: ControlUnavailableMessage, statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, ControlUnavailableMessage);
         }
         catch (InvalidOperationException)
         {
@@ -312,9 +306,9 @@ internal static class CoordinatedReleaseControlEndpoints
         {
             return HumanApprovalDenied(exception);
         }
-        catch (ServiceUnavailableException)
+        catch (ServiceUnavailableException exception)
         {
-            return Results.Problem(detail: ControlUnavailableMessage, statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, ControlUnavailableMessage);
         }
     }
 
@@ -352,7 +346,7 @@ internal static class CoordinatedReleaseControlEndpoints
                 context.RequestAborted)
             .ConfigureAwait(false);
 
-        if (handle.Status != OperationHandleStatus.Completed)
+        if (!WorkflowRollbackOperations.ReachedWorkflow(handle))
         {
             return CreateRollbackHandleProblem(handle, operationId);
         }

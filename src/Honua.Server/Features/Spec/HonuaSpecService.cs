@@ -12,6 +12,7 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Server.Features.Spec;
 
+[BindServiceMethod(typeof(HonuaSpecServiceBinding), nameof(HonuaSpecServiceBinding.BindService))]
 internal sealed class HonuaSpecService : Proto.SpecService.SpecServiceBase
 {
     private readonly ISpecPlanner _planner;

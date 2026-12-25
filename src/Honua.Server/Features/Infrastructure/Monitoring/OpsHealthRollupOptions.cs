@@ -40,6 +40,9 @@ public sealed class OpsHealthRollupOptions
         HourlyRetention = TimeSpan.FromDays(HourlyRetentionDays),
     };
 
+    // A row is stamped with the start of its minute, and one missed flush must not hide a running process.
+    internal TimeSpan ReplicaPresenceWindow => TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(2 * FlushIntervalSeconds);
+
     public string ResolveReplicaId()
         => string.IsNullOrWhiteSpace(ReplicaId)
             ? string.Create(CultureInfo.InvariantCulture, $"{Environment.MachineName}-{Environment.ProcessId}")

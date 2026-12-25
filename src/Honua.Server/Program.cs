@@ -1365,10 +1365,10 @@ app.UseSerilogRequestLogging(options =>
 
     options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
     {
-        // PA-059: Query-string parameters are intentionally excluded from every
-        // diagnostic property below. For the generateToken endpoint in particular,
-        // "password" and "token" values in the URL must never reach log sinks.
-        // The RequestPath property above carries only the path component.
+        // Query-string values are intentionally excluded from every diagnostic property
+        // below. For the generateToken endpoint in particular, "password" and "token"
+        // values in the URL must never reach log sinks. The RequestPath property above
+        // carries only the path component, and QueryParameters only parameter names.
         diagnosticContext.Set("RequestHost", httpContext.Request.Host.Value);
         diagnosticContext.Set("UserAgent", LogValueRedactor.SanitizeForLog(httpContext.Request.Headers.UserAgent.ToString(), 256));
         diagnosticContext.Set("Protocol", httpContext.Request.Protocol);
@@ -1413,6 +1413,12 @@ app.UseSerilogRequestLogging(options =>
         {
             diagnosticContext.Set("AuthenticatedUser", true);
             diagnosticContext.Set("AuthenticationType", httpContext.User.Identity.AuthenticationType ?? "unknown");
+            diagnosticContext.Set("CallerId", RequestLogDetails.CallerId(httpContext));
+        }
+
+        if (RequestLogDetails.QueryParameterNames(httpContext.Request.Query) is { Length: > 0 } queryParameters)
+        {
+            diagnosticContext.Set("QueryParameters", queryParameters);
         }
     };
 

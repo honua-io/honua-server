@@ -106,6 +106,7 @@ public sealed class RasterExecutionTelemetryTests
     [InlineData("placement")]
     [InlineData("admission")]
     [InlineData("outcome")]
+    [InlineData("failure_class")]
     [InlineData("phase")]
     [InlineData("backend_family")]
     [InlineData("io_operation")]
@@ -135,6 +136,7 @@ public sealed class RasterExecutionTelemetryTests
             RasterExecutionPlacement.Local,
             RasterTelemetryAdmissionClass.Accepted,
             RasterTelemetryOutcome.Succeeded),
+        RasterExecutionTelemetry.CreateFailureMetricTags(RasterExecutionPlacement.Batch, RasterTelemetryFailureClass.Input),
         RasterExecutionTelemetry.CreatePromotionMetricTags(
             RasterExecutionPlacement.Batch,
             RasterTelemetryOutcome.Promoted),
@@ -145,9 +147,7 @@ public sealed class RasterExecutionTelemetryTests
         RasterExecutionTelemetry.CreateQueueAgeMetricTags(
             RasterExecutionPlacement.Batch,
             RasterTelemetryBackendFamily.AwsBatch),
-        RasterExecutionTelemetry.CreateEstimateMetricTags(
-            RasterExecutionPlacement.Local,
-            RasterTelemetryBackendFamily.LocalNative),
+        RasterExecutionTelemetry.CreateEstimateMetricTags(RasterExecutionPlacement.Local, RasterTelemetryBackendFamily.LocalNative),
         RasterExecutionTelemetry.CreateArtifactIoMetricTags(
             RasterExecutionPlacement.Batch,
             RasterTelemetryIoOperation.RangeRead,
@@ -182,6 +182,8 @@ public sealed class RasterExecutionTelemetryTests
             RasterExecutionTelemetry.AdmissionValue((RasterTelemetryAdmissionClass)999));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             RasterExecutionTelemetry.OutcomeValue((RasterTelemetryOutcome)999));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            RasterExecutionTelemetry.FailureClassValue((RasterTelemetryFailureClass)999));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             RasterExecutionTelemetry.PhaseValue((RasterTelemetryPhase)999));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
@@ -226,6 +228,7 @@ public sealed class RasterExecutionTelemetryTests
     private static string[] AllMetricNames() =>
     [
         RasterExecutionTelemetry.Metrics.AdmissionRejections,
+        RasterExecutionTelemetry.Metrics.Failures,
         RasterExecutionTelemetry.Metrics.SyncToAsyncPromotions,
         RasterExecutionTelemetry.Metrics.PhaseDuration,
         RasterExecutionTelemetry.Metrics.QueueAge,
@@ -241,6 +244,7 @@ public sealed class RasterExecutionTelemetryTests
         RasterExecutionTelemetry.Metrics.CacheOperations,
         RasterExecutionTelemetry.Metrics.WorkerPeakRss,
         RasterExecutionTelemetry.Metrics.WorkerPeakScratch,
+        RasterExecutionTelemetry.Metrics.WorkerScratchAvailableRatio,
         RasterExecutionTelemetry.Metrics.BatchRequestedVcpus,
         RasterExecutionTelemetry.Metrics.BatchRequestedMemory,
         RasterExecutionTelemetry.Metrics.BatchRequestedGpus,
@@ -327,6 +331,28 @@ public sealed class RasterExecutionTelemetryTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void Record_ImplausibleDeclaredGrid_IsLeftOutOfTheCounters()
+    {
+        var recorded = new List<long>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Name == RasterExecutionTelemetry.Metrics.EstimatedCells)
+            {
+                current.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, _, _) => recorded.Add(value));
+        listener.Start();
+        var summary = CreateBatchSummary();
+
+        RasterExecutionMetrics.Record(summary with { Estimate = summary.Estimate with { InputCells = long.MaxValue } });
+
+        recorded.Should().NotBeEmpty().And.NotContain(long.MaxValue);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void Deserialize_UnsupportedVersion_ThrowsJsonException()
     {
         var unsupported = CreateBatchSummary() with { Version = 99 };
@@ -358,7 +384,7 @@ public sealed class RasterExecutionTelemetryTests
         OutputCells = 1_000_000,
         DecodedBytes = 16_000_000,
         ExpectedScratchBytes = 64_000_000,
-        UsesConservativeValues = false,
+        UsesMeasuredInput = false,
     };
 
     private static RasterExecutionActualSummary CreateSampleActual() => new()

@@ -29,19 +29,24 @@ namespace Honua.Server.Tests.Features.Mobile.FieldCollection;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Features)]
-public sealed class ScopedChangeFeedEndpointsTests : IAsyncLifetime
+public sealed class ScopedChangeFeedEndpointsTests(ScopedChangeFeedEndpointsTests.FeedHost host)
+    : IClassFixture<ScopedChangeFeedEndpointsTests.FeedHost>
 {
-    private readonly WebAppFixture _fixture = new WebAppFixture()
-        .WithTestLicense(HonuaEdition.Pro);
-    private HttpClient _client = null!;
+    private readonly WebAppFixture _fixture = host.Fixture;
+    private readonly HttpClient _client = host.Fixture.Client;
 
-    public async Task InitializeAsync()
+    // The feed asks for a resync once the database's change log passes the retention window, so the
+    // host needs a change log that other tests do not write to.
+    public sealed class FeedHost : IAsyncLifetime
     {
-        await _fixture.InitializeAsync();
-        _client = _fixture.Client;
-    }
+        internal WebAppFixture Fixture { get; } = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .UsePrivateDatabase();
 
-    public Task DisposeAsync() => _fixture.DisposeAsync();
+        public Task InitializeAsync() => Fixture.InitializeAsync();
+
+        public Task DisposeAsync() => Fixture.DisposeAsync();
+    }
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/fieldcollection/layers/{layerId}/change-feed")]

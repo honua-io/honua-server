@@ -48,6 +48,11 @@ internal sealed partial class DeploymentSettledCdnConsumer
         };
     }
 
+    private async Task<bool> IsServedByThisServerAsync(Deployment deployment, CancellationToken cancellationToken)
+        => IsConfiguredTarget(deployment, await purgeable.Targets.ListAsync(cancellationToken).ConfigureAwait(false)) ||
+            await purgeable.ServingTask.GetAddressAsync(cancellationToken).ConfigureAwait(false) is { ServiceArn: { } ownService } &&
+            ownService == deployment.ServiceArn;
+
     // Targets come from the registry the deploy backends use, and parameters are read the way the ECS/ALB
     // backend reads them: trimmed, blank as missing, the canary defaulting to the target name, the region
     // optional (the backend then uses the SDK default, so any event region matches).

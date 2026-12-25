@@ -21,7 +21,6 @@ internal static class OperationProgressTenantReader
     {
         var progressStore = context.RequestServices.GetRequiredService<IUniversalProgressStore>();
         var reader = new ExecutionJobProgressReader(progressStore, context.RequestServices.GetService<IExecutionJobStore>());
-        var signer = ProgressLinkSigner.From(context.RequestServices);
         var operationIds = await progressStore.GetActiveOperationIdsAsync(operationType, cancellationToken).ConfigureAwait(false);
         var visible = new List<IOperationProgress>(operationIds.Count);
         await foreach (var stored in ProgressStoreReader.ReadAvailableAsync(progressStore, operationIds, cancellationToken))
@@ -29,7 +28,7 @@ internal static class OperationProgressTenantReader
             var progress = await reader.RepairAsync(stored, cancellationToken).ConfigureAwait(false);
             if (await OperationTenantAuthorization.CanAccessOperationAsync(context, progress, cancellationToken).ConfigureAwait(false))
             {
-                visible.Add(await ProgressDownloadLinks.SignAsync(signer, progress, cancellationToken).ConfigureAwait(false));
+                visible.Add(await OperationProgressView.ForCallerAsync(context, progress, cancellationToken).ConfigureAwait(false));
             }
         }
 

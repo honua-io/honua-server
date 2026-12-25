@@ -262,4 +262,26 @@ public class OpsHealthRollupAggregationTests
     {
         OpsHealthRollupAggregation.StatusRank(status).Should().Be(expected);
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData(null, 0.04, 0.04)]
+    [InlineData(0.0, null, 0.0)]
+    [InlineData(0.02, 0.04, 0.03)]
+    public void MergeVitalsAcrossReplicas_ErrorRate_AveragesOnlyMeasuredReplicas(double? first, double? second, double? expected)
+    {
+        var merged = OpsHealthRollupAggregation.MergeVitalsAcrossReplicas([VitalsWithErrorRate(first), VitalsWithErrorRate(second)]);
+
+        merged.ErrorRate.Should().Be(expected);
+    }
+
+    private static OpsHealthVitalsPoint VitalsWithErrorRate(double? errorRate) => new()
+    {
+        OverallStatus = "Healthy",
+        GpQueueTotal = 0,
+        DbActiveConnections = 0,
+        CacheHitRatio = 0,
+        ErrorRate = errorRate,
+    };
 }

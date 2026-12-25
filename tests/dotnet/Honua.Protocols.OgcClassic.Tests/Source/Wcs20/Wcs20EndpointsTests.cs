@@ -985,7 +985,7 @@ public sealed partial class Wcs20EndpointsTests : IClassFixture<Wcs20EndpointsTe
     public async Task Wcs_GetCoverage_MalformedSubset_ReturnsInvalidSubsettingException()
     {
         var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestLayerId}/ImageServer/WCS?SERVICE=WCS&REQUEST=GetCoverage&VERSION=2.0.1&COVERAGEID=0&SUBSET=Long(-122.4)");
+            $"/rest/services/{WebAppFixture.TestLayerId}/ImageServer/WCS?SERVICE=WCS&REQUEST=GetCoverage&VERSION=2.0.1&COVERAGEID=0&SUBSET=Long(-122.4,west)");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.NotFound, content);

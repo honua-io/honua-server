@@ -1,1 +1,1 @@
-src/Honua.Server/Migrations/297_AddReplicaResyncOriginGeneration.sql
+src/Honua.Server/Migrations/299_AddOpsHealthErrorRateMeasured.sql

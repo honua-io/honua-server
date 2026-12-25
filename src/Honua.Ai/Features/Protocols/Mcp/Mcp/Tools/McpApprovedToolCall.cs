@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Operations.Abstractions;
@@ -37,8 +35,6 @@ internal static class McpApprovedToolCall
     // The full arguments live only in the request parameters and the replay payload, so a proposal
     // carries a call, not a dataset.
     public const int MaxProposedArgumentsBytes = 256 * 1024;
-
-    public const int ArgumentsPreviewChars = 1024;
 
     private const string ApprovedReplayItemKey = "honua.mcp.approved-tool-call";
 
@@ -108,7 +104,7 @@ internal static class McpApprovedToolCall
     {
         var arguments = CanonicalArguments(proposal.Arguments);
         EnsureWithinProposalLimit(arguments);
-        EnsureReplayCanRecheckJobRead(httpContext, proposal.Tool, arguments);
+        await EnsureReplayCanActOnSourceJobAsync(httpContext, proposal, cancellationToken).ConfigureAwait(false);
         var handle = await SubmitProposalAsync(httpContext, new ProposedCall(proposal.Tool.Name, arguments), cancellationToken)
             .ConfigureAwait(false);
         if (handle.Status != OperationHandleStatus.RequiresApproval || string.IsNullOrWhiteSpace(handle.ProposalId))
@@ -127,20 +123,33 @@ internal static class McpApprovedToolCall
     }
 
     // After approval, the replay checks again that the proposer still reads the source job, from the grants
-    // stored with its API key. Another credential's grants live only in its token, so its proposal could
-    // never run and is refused before anyone is asked to approve it.
-    private static void EnsureReplayCanRecheckJobRead(HttpContext httpContext, IMcpApprovedReplayTool tool, string canonicalArguments)
+    // stored with its API key. A proposal that check would refuse is refused before anyone is asked to approve it.
+    private static async Task EnsureReplayCanActOnSourceJobAsync(
+        HttpContext httpContext, McpToolCallProposal proposal, CancellationToken cancellationToken)
     {
-        using var document = JsonDocument.Parse(canonicalArguments);
-        if (tool.SourceJobId(document.RootElement) is null
-            || AuthenticationExtensions.IsApiKeyActor(McpAuthorizationHelper.ResolveActorId(httpContext.User)))
+        var tool = proposal.Tool;
+        if (proposal.Arguments is not { } arguments || tool.SourceJobId(arguments) is not { } jobId)
         {
             return;
         }
 
-        throw new GeoprocessingPreconditionFailedException(
-            $"{tool.Name} acts on a job, and its proposal can run after approval only when the agent signs in with an "
-            + "agent API key (X-API-Key). Call it again signed in with an agent API key from your Honua administrator.");
+        if (!AuthenticationExtensions.IsApiKeyActor(McpAuthorizationHelper.ResolveActorId(httpContext.User)))
+        {
+            throw new GeoprocessingPreconditionFailedException(
+                $"{tool.Name} acts on a job, and its proposal can run after approval only when the agent signs in with an "
+                + "agent API key (X-API-Key). Call it again signed in with an agent API key from your Honua administrator.");
+        }
+
+        var refusal = httpContext.RequestServices.GetService<IMcpSourceJobAccess>() is { } access
+            ? await access.RefusalAsync(jobId, PublishServiceTool.PolicyContext(httpContext, AuthorizationOutcome), cancellationToken)
+                .ConfigureAwait(false)
+            : null;
+        if (refusal is not null)
+        {
+            throw new GeoprocessingPreconditionFailedException(
+                $"No proposal was filed for {tool.Name}: the proposing agent {refusal}. "
+                + "Call it with the API key that submitted the job, or run the work again with this key and use the new job.");
+        }
     }
 
     private sealed record ProposedCall(string ToolName, string Arguments);
@@ -175,24 +184,6 @@ internal static class McpApprovedToolCall
     {
         using var document = JsonDocument.Parse(canonicalArguments);
         return tool.DescribeProposal(document.RootElement);
-    }
-
-    // Status reads and receipts show a bounded preview; the digest names the exact arguments that replay.
-    public static string PreviewArguments(string canonicalArguments)
-    {
-        if (canonicalArguments.Length <= ArgumentsPreviewChars)
-        {
-            return canonicalArguments;
-        }
-
-        var bytes = Encoding.UTF8.GetBytes(canonicalArguments);
-        var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        var previewLength = char.IsHighSurrogate(canonicalArguments[ArgumentsPreviewChars - 1])
-            ? ArgumentsPreviewChars - 1
-            : ArgumentsPreviewChars;
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"{canonicalArguments[..previewLength]}... ({bytes.Length:N0} bytes in all, sha256 {digest})");
     }
 
     private sealed class ItemScope(HttpContext httpContext, string[] keys) : IDisposable

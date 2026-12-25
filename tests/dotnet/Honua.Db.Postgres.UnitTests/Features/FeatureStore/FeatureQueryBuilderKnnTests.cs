@@ -11,6 +11,23 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class FeatureQueryBuilderKnnTests
 {
+    [Theory]
+    [InlineData(4326)]
+    [InlineData(26904)]
+    public void BuildSelectQuery_Knn_OrdersEqualDistancesByObjectId(int srid)
+    {
+        var stringBuilderPool = new DefaultObjectPoolProvider().Create(new FeatureStoreStringBuilderPooledObjectPolicy());
+        var query = new FeatureQuery
+        {
+            SpatialReferenceSrid = srid,
+            SpatialFilter = SpatialFilter.CreateKnnFilter(new byte[] { 1, 2, 3 }, count: 5, srid: srid)
+        };
+
+        var result = new FeatureQueryBuilder(stringBuilderPool, new GeometryProcessor()).BuildSelectQuery(layerId: 1, query);
+
+        result.Sql[result.Sql.LastIndexOf(" ORDER BY ", StringComparison.Ordinal)..].Should().MatchRegex(", objectid( LIMIT| OFFSET|$)");
+    }
+
     [Fact]
     public void BuildSelectQuery_WithGeographicNonWgs84Knn_UsesGeodesicOrdering()
     {

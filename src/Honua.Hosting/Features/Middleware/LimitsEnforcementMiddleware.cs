@@ -333,7 +333,7 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
             return (_limits.Edits.MaxPayloadSize, true);
         }
 
-        if (ShouldClampAnonymousNonEditBody(context))
+        if (ShouldClampAnonymousBody(context))
         {
             return (LimitsEnforcementMiddleware.ResolveReadOnlyCeiling(_limits), true);
         }
@@ -347,12 +347,13 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
         return null;
     }
 
-    private static bool ShouldClampAnonymousNonEditBody(HttpContext context)
+    private static bool ShouldClampAnonymousBody(HttpContext context)
         => context.GetEndpoint() is { } endpoint
            && (!LimitsEnforcementMiddleware.HasRequestBody(context)
                || endpoint.Metadata.GetMetadata<ReadOnlyRequestMetadata>() is not null
                || (LimitsEnforcementMiddleware.IsAnonymousAccessibleEndpoint(endpoint)
-                   && !LimitsEnforcementMiddleware.IsEditOrUploadPath(context.Request.Path.Value)));
+                   && (endpoint.Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>() is not null
+                       || !LimitsEnforcementMiddleware.IsEditOrUploadPath(context.Request.Path.Value))));
 
     private static bool IsAuthorizationProtectedEndpoint(HttpContext context)
         => context.GetEndpoint() is { } endpoint

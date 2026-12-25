@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 
 namespace Honua.Server.Features.Identity.Saml;
 
@@ -14,6 +15,8 @@ internal static class SamlSignatureVerifier
 {
     private const string DsigNs = "http://www.w3.org/2000/09/xmldsig#";
     private const string ExcC14nNs = "http://www.w3.org/2001/10/xml-exc-c14n#";
+
+    private const int MaxInclusivePrefixes = 256;
 
     internal readonly record struct VerificationResult(bool Verified, string? Reason)
     {
@@ -39,6 +42,12 @@ internal static class SamlSignatureVerifier
             return VerificationResult.Fail(referenceError);
         }
 
+        var prefixError = ValidateInclusivePrefixCount(signed);
+        if (prefixError is not null)
+        {
+            return VerificationResult.Fail(prefixError);
+        }
+
         var digestError = VerifyAssertionDigest(assertion, signed.Reference);
         if (digestError is not null)
         {
@@ -53,7 +62,7 @@ internal static class SamlSignatureVerifier
 
     private static (SignedElements? Elements, string? Error) ResolveSignedElements(XElement assertion)
     {
-        var (signature, signatureError) = FindSingleChild(assertion, "Signature");
+        var (signature, signatureError) = FindSingleChild(assertion, XName.Get("Signature", DsigNs));
         if (signatureError is not null)
         {
             return (null, signatureError);
@@ -65,7 +74,7 @@ internal static class SamlSignatureVerifier
             return (null, "SAML assertion is not signed.");
         }
 
-        var (signedInfo, signedInfoError) = FindSingleChild(signature, "SignedInfo");
+        var (signedInfo, signedInfoError) = FindSingleChild(signature, XName.Get("SignedInfo", DsigNs));
         if (signedInfoError is not null)
         {
             return (null, signedInfoError);
@@ -76,7 +85,7 @@ internal static class SamlSignatureVerifier
             return (null, "Signature is missing SignedInfo.");
         }
 
-        var (reference, referenceError) = FindSingleChild(signedInfo, "Reference");
+        var (reference, referenceError) = FindSingleChild(signedInfo, XName.Get("Reference", DsigNs));
         if (referenceError is not null)
         {
             return (null, referenceError);
@@ -108,6 +117,13 @@ internal static class SamlSignatureVerifier
             ? "Signature reference does not target the assertion."
             : null;
     }
+
+    private static string? ValidateInclusivePrefixCount(SignedElements signed)
+        => Math.Max(
+            ReadInclusiveNamespacePrefixes(signed.Reference).Length,
+            ReadCanonicalizationMethodPrefixes(signed.SignedInfo).Length) > MaxInclusivePrefixes
+            ? $"A signature PrefixList may name at most {MaxInclusivePrefixes} prefixes."
+            : null;
 
     private static string? VerifyAssertionDigest(XElement assertion, XElement reference)
     {
@@ -189,22 +205,9 @@ internal static class SamlSignatureVerifier
         {
             foreach (var attribute in ancestor.Attributes())
             {
-                if (!attribute.IsNamespaceDeclaration)
-                {
-                    continue;
-                }
-
-                var alreadyDeclared = false;
-                foreach (var existing in copy.Attributes())
-                {
-                    if (existing.IsNamespaceDeclaration && existing.Name == attribute.Name)
-                    {
-                        alreadyDeclared = true;
-                        break;
-                    }
-                }
-
-                if (!alreadyDeclared)
+                if (attribute.DeclaresNamespace() &&
+                    !copy.Attributes().Any(existing =>
+                        existing.DeclaresNamespace() && existing.DeclaredPrefix() == attribute.DeclaredPrefix()))
                 {
                     copy.Add(new XAttribute(attribute));
                 }
@@ -257,37 +260,30 @@ internal static class SamlSignatureVerifier
     }
 
     // A PrefixList on a Reference transform governs the referenced element, never SignedInfo itself.
-    private static List<string> ReadCanonicalizationMethodPrefixes(XElement signedInfo)
+    private static string[] ReadCanonicalizationMethodPrefixes(XElement signedInfo)
     {
         var canonicalizationMethod = signedInfo.Element(XName.Get("CanonicalizationMethod", DsigNs));
         return canonicalizationMethod is null ? [] : ReadInclusiveNamespacePrefixes(canonicalizationMethod);
     }
 
-    private static List<string> ReadInclusiveNamespacePrefixes(XElement signedElementParent)
-    {
-        // The CanonicalizationMethod/Transform may carry an <ec:InclusiveNamespaces
-        // PrefixList="..."/> child. Collect prefixes from any such descendant.
-        var prefixes = new List<string>();
-        foreach (var list in signedElementParent.Descendants()
-                     .Where(e => e.Name.LocalName == "InclusiveNamespaces" &&
-                                 string.Equals(e.Name.NamespaceName, ExcC14nNs, StringComparison.Ordinal))
-                     .Select(e => e.Attribute("PrefixList")?.Value)
-                     .Where(list => !string.IsNullOrWhiteSpace(list)))
-        {
-            prefixes.AddRange(list!.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        }
+    // The CanonicalizationMethod/Transform may carry an <ec:InclusiveNamespaces PrefixList="..."/> child.
+    private static string[] ReadInclusiveNamespacePrefixes(XElement signedElementParent)
+        => signedElementParent.Descendants()
+            .Where(e => e.Name.LocalName == "InclusiveNamespaces" &&
+                        string.Equals(e.Name.NamespaceUri(), ExcC14nNs, StringComparison.Ordinal))
+            .Select(e => e.Attribute("PrefixList")?.Value ?? string.Empty)
+            .SelectMany(static list => list.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
-        return prefixes;
-    }
-
-    private static (XElement? Element, string? Error) FindSingleChild(XElement parent, string localName)
+    private static (XElement? Element, string? Error) FindSingleChild(XElement parent, XName name)
     {
-        var matches = parent.Elements(XName.Get(localName, DsigNs)).Take(2).ToArray();
+        var matches = parent.Elements(name).Take(2).ToArray();
         return matches.Length switch
         {
             0 => (null, null),
             1 => (matches[0], null),
-            _ => (null, $"Signature contains multiple {localName} elements."),
+            _ => (null, $"Signature contains multiple {name.LocalName} elements."),
         };
     }
 

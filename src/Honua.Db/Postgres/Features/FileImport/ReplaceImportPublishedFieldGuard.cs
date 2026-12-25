@@ -54,9 +54,7 @@ internal static class ReplaceImportPublishedFieldGuard
                 ON staged.table_schema = @schema
                AND staged.table_name = @stagingTable
                AND staged.column_name = field.field_name
-            WHERE layer.table_schema = @schema
-              AND layer.table_name = ANY(@tables)
-              AND COALESCE(layer.storage_options ->> 'managedStore', 'false') <> 'true'
+            WHERE {PublishedImportLayers.ReadsTheTable}
               AND field.field_type NOT IN ('Geometry', 'Geography')
             ORDER BY layer.layer_name, field.field_order;
             """;

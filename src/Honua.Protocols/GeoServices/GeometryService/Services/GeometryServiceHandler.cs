@@ -35,6 +35,7 @@ internal sealed partial class GeometryServiceHandler(
     private const int MaxRelationPairsPerRequest = 100_000;
     private const double MaxSampledDistancePairs = 10_000_000;
     private const long MaxGeneralizeDistanceChecks = 50_000_000;
+    internal const long MaxDistanceComparisons = 200_000_000;
     private const double MeanEarthRadiusMeters = 6_371_000d;
 
     private const double PreserveShapeSegmentMeters = 10_000d;
@@ -609,7 +610,8 @@ internal sealed partial class GeometryServiceHandler(
             SR = srInput.Srid,
             DistanceUnit = GeometryServiceRequestParser.GetValue(request.Values, "distanceUnit"),
             CalculationType = calculationType,
-            VertexBudget = GeometryServiceVertexBudget.Create(request.Context)
+            VertexBudget = GeometryServiceVertexBudget.Create(request.Context),
+            Comparisons = new GeometryWorkBudget(MaxDistanceComparisons, ct)
         };
 
         var spatialContext = await ResolveMeasurementSpatialContextAsync(
@@ -2571,7 +2573,7 @@ internal sealed partial class GeometryServiceHandler(
         double distance;
         if (parameters.CalculationType == MeasurementCalculationType.Planar)
         {
-            distance = ConvertPlanarLengthFromNativeUnits(geometry1.Distance(geometry2), spatialContext, parameters.DistanceUnit);
+            distance = ConvertPlanarLengthFromNativeUnits(GeometryDistance.Between(geometry1, geometry2, parameters.Comparisons), spatialContext, parameters.DistanceUnit);
         }
         else
         {
@@ -3645,7 +3647,7 @@ internal sealed partial class GeometryServiceHandler(
 
     // A limit refusal says what to change; other invalid input stays generic.
     private static string ClientMessage(ArgumentException exception)
-        => exception is GeometryServiceLimitException ? exception.Message : InvalidGeometryInputMessage;
+        => exception is GeometryServiceLimitException or GeometryWorkLimitException ? exception.Message : InvalidGeometryInputMessage;
 
     private static IResult CreateError(HttpContext context, int code, string message)
     {

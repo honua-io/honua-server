@@ -59,8 +59,7 @@ internal static partial class OperationsProgressEndpoints
                 $"Operation '{operationId}' not found");
         }
 
-        progress = await ProgressDownloadLinks.SignAsync(
-            ProgressLinkSigner.From(httpContext.RequestServices), progress, cancellationToken).ConfigureAwait(false);
+        progress = await OperationProgressView.ForCallerAsync(httpContext, progress, cancellationToken).ConfigureAwait(false);
 
         return CreateOperationStatusResult(progress);
     }

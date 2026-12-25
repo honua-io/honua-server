@@ -27,14 +27,16 @@ public sealed partial class FormPackageValidator
         return scopes;
     }
 
-    private sealed record XlsSubmissionTarget(FormSubmissionRequest Request, MetadataV2Object Resource)
+    private sealed record XlsSubmissionTarget(SubmittedAnswers Answers, MetadataV2Object Resource)
     {
+        public FormSubmissionRequest Request => Answers.Request;
         public bool RequireVirtualAnswers { get; init; } = true;
     }
 
     private static void NormalizeXlsSubmission(
-        FormPackageDocument package, XlsSubmissionTarget target, List<FormValidationIssue> issues)
+        XlsSubmissionTarget target, List<FormValidationIssue> issues)
     {
+        var package = target.Answers.Package;
         var request = target.Request;
         var scopes = GetXlsScopes(package);
         var mainFields = scopes[string.Empty];
@@ -47,7 +49,7 @@ public sealed partial class FormPackageValidator
 
         var root = NormalizeXlsScope(mainFields, new(request.Values, new(StringComparer.Ordinal), issues)
         {
-            Submission = request,
+            Answers = target.Answers,
             RequireVirtualAnswers = target.RequireVirtualAnswers
         });
         foreach (var field in mainFields.Where(static field => !IsXlsLocation(field) && !IsAttachmentField(field)))
@@ -150,7 +152,7 @@ public sealed partial class FormPackageValidator
 
         NormalizeXlsScope(repeat.Fields, new(answers, new(context.Parent, StringComparer.Ordinal), context.Issues)
         {
-            Submission = context.Target.Request,
+            Answers = context.Target.Answers,
             RequireVirtualAnswers = context.Target.RequireVirtualAnswers,
             RepeatFieldId = repeat.SectionId,
             RepeatRowId = rowContext.RepeatRowId
@@ -183,7 +185,8 @@ public sealed partial class FormPackageValidator
         Dictionary<string, object?> Context,
         List<FormValidationIssue> Issues)
     {
-        public FormSubmissionRequest? Submission { get; init; }
+        public SubmittedAnswers? Answers { get; init; }
+        public FormSubmissionRequest? Submission => Answers?.Request;
         public bool RequireVirtualAnswers { get; init; }
         public string? RepeatFieldId { get; init; }
         public string? RepeatRowId { get; init; }
@@ -215,14 +218,13 @@ public sealed partial class FormPackageValidator
             EvaluateXlsCondition(FormXlsFormExpressions.Compile(field.RelevanceExpression, scope.Allowed), scope, field);
         if (IsXlsLocation(field) || IsAttachmentField(field))
         {
-            var supplied = HasXlsVirtualAnswer(field, scope);
-            if (values.ContainsKey(id) || (!visible && supplied))
+            if (visible)
             {
-                AddError(issues, "xlsFormUnexpectedAnswer", "Send visible location and media answers in their dedicated submission properties.", id);
+                ValidateVisibleXlsVirtualAnswer(field, scope);
             }
-            else if (scope.RequireVirtualAnswers && visible && field.Required && !supplied)
+            else
             {
-                AddError(issues, "requiredFieldMissing", $"Required field '{id}' is missing.", id);
+                ValidateHiddenXlsVirtualAnswer(field, scope);
             }
             return;
         }
@@ -235,6 +237,32 @@ public sealed partial class FormPackageValidator
 
         ApplyXlsCalculation(field, scope);
         CompleteXlsAnswer(field, scope);
+    }
+
+    private static void ValidateVisibleXlsVirtualAnswer(FormFieldDefinition field, XlsAnswerScope scope)
+    {
+        var id = field.FieldId!;
+        var supplied = HasXlsVirtualAnswer(field, scope);
+        scope.Answers?.MarkAttachmentRelevant(field, scope.RepeatRowId);
+        if (scope.Values.ContainsKey(id))
+        {
+            AddError(scope.Issues, "xlsFormUnexpectedAnswer", "Send visible location and media answers in their dedicated submission properties.", id);
+        }
+        else if (scope.RequireVirtualAnswers && field.Required && !supplied)
+        {
+            AddError(scope.Issues, "requiredFieldMissing", $"Required field '{id}' is missing.", id);
+        }
+    }
+
+    private static void ValidateHiddenXlsVirtualAnswer(FormFieldDefinition field, XlsAnswerScope scope)
+    {
+        var id = field.FieldId!;
+        var supplied = HasXlsVirtualAnswer(field, scope);
+        scope.Answers?.MarkAttachmentHidden(field, scope.RepeatRowId);
+        if (scope.Values.ContainsKey(id) || supplied)
+        {
+            AddError(scope.Issues, "xlsFormUnexpectedAnswer", "Send visible location and media answers in their dedicated submission properties.", id);
+        }
     }
 
     private static void RemoveHiddenXlsAnswer(FormFieldDefinition field, XlsAnswerScope scope)

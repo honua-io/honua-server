@@ -19,6 +19,18 @@ internal static class ProblemDetailsHelpers
     public static IResult CreateAdminProblem(HttpContext context, int statusCode, string title, string detail)
         => CreateProblem(context, AdminType, statusCode, title, detail);
 
+    public static IResult CreateAdminUnavailable(HttpContext context, Exception cause, string detail)
+    {
+        ServerErrorLog.Record(context, cause, StatusCodes.Status503ServiceUnavailable);
+        return CreateAdminProblem(context, StatusCodes.Status503ServiceUnavailable, detail);
+    }
+
+    public static IResult CreateAdminServerError(HttpContext context, Exception cause, string detail)
+    {
+        ServerErrorLog.Record(context, cause, StatusCodes.Status500InternalServerError);
+        return CreateAdminProblem(context, StatusCodes.Status500InternalServerError, detail);
+    }
+
     public static ProblemDetailsResponse CreateAdminProblemDetails(HttpContext context, int statusCode, string detail)
         => CreateProblemDetails(AdminType, statusCode, GetTitle(statusCode), detail, BuildInstance(context), context);
 
@@ -156,7 +168,7 @@ internal static class ProblemDetailsHelpers
             contentType: ContentType);
     }
 
-    private static string? BuildInstance(HttpContext context)
+    internal static string? BuildInstance(HttpContext context)
     {
         if (!context.Request.Path.HasValue)
         {
@@ -166,7 +178,7 @@ internal static class ProblemDetailsHelpers
         return context.Request.Path.Value ?? string.Empty;
     }
 
-    private static ProblemDetailsResponse CreateProblemDetails(
+    internal static ProblemDetailsResponse CreateProblemDetails(
         string type,
         int statusCode,
         string title,

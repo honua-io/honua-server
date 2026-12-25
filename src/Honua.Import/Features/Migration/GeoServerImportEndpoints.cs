@@ -101,6 +101,12 @@ internal static partial class GeoServerImportEndpoints
             return;
         }
 
+        if (MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds") is { } timeoutError)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
+            return;
+        }
+
         var allowUnsafeLocalUrls = GeoServerImportExecutionSettings.ShouldAllowUnsafeLocalUrls(context.RequestServices);
         var allowedHostSuffixes = context.RequestServices.GetAllowedMigrationServiceHostSuffixes();
         var discoverUrlValidation = await GeoServerServiceUrlValidation.ValidateAsync(
@@ -198,6 +204,12 @@ internal static partial class GeoServerImportEndpoints
         if (string.IsNullOrWhiteSpace(request.GeoServerRestUrl))
         {
             await AdminResponseWriter.WriteErrorAsync(context, "GeoServerRestUrl is required", StatusCodes.Status400BadRequest);
+            return;
+        }
+
+        if (MigrationTimeoutValidation.Validate(request.RequestTimeoutSeconds, "RequestTimeoutSeconds") is { } timeoutError)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
             return;
         }
 
@@ -461,6 +473,8 @@ internal static partial class GeoServerImportEndpoints
                 return;
             }
 
+            await context.RequestServices.GetRequiredService<ImportRunTerminalCallback>()
+                .EndRunAsync(jobId, MigrationRunStatus.Cancelled).ConfigureAwait(false);
             Log.ImportJobCancelled(GetLogger(context), jobId);
 
             var response = new GeoServerImportCancelResponse

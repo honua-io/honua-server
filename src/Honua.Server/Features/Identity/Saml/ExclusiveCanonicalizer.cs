@@ -4,6 +4,7 @@
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 
 namespace Honua.Server.Features.Identity.Saml;
 
@@ -24,7 +25,10 @@ internal static class ExclusiveCanonicalizer
                 string.Equals(prefix, "#default", StringComparison.Ordinal) ? string.Empty : prefix),
             StringComparer.Ordinal);
 
-        var state = new CanonicalizeState(builder, inclusive, Depth: 0);
+        var state = new CanonicalizeState(
+            new CanonicalOutput(builder, inclusive),
+            element.Parent is { } parent ? XmlPrefixScope.Of(parent) : XmlPrefixScope.Outermost,
+            Depth: 0);
 
         // Rendered-namespace context inherited from ancestors: maps prefix -> URI that has
         // already been output by an enclosing (already-rendered) element. For a detached or
@@ -35,10 +39,26 @@ internal static class ExclusiveCanonicalizer
         return Encoding.UTF8.GetBytes(builder.ToString());
     }
 
+    private readonly record struct CanonicalOutput(StringBuilder Builder, HashSet<string> InclusivePrefixes);
+
     private readonly record struct CanonicalizeState(
-        StringBuilder Builder,
-        HashSet<string> InclusivePrefixes,
+        CanonicalOutput Output,
+        XmlPrefixScope EnclosingScope,
         int Depth);
+
+    private readonly record struct QualifiedName(string? Prefix, string LocalName, string NamespaceUri)
+    {
+        public static QualifiedName Of(XName name, XmlPrefixScope scope)
+        {
+            var namespaceUri = name.NamespaceUri();
+            return new QualifiedName(scope.PrefixOf(namespaceUri), name.LocalName, namespaceUri);
+        }
+
+        public override string ToString()
+            => NamespaceUri.Length == 0 || string.IsNullOrEmpty(Prefix) ? LocalName : $"{Prefix}:{LocalName}";
+    }
+
+    private readonly record struct QualifiedAttribute(QualifiedName Name, string Value);
 
     private static void WriteElement(
         CanonicalizeState state,
@@ -50,8 +70,13 @@ internal static class ExclusiveCanonicalizer
             throw new XmlException($"XML element nesting depth exceeds the maximum allowed depth of {MaxElementDepth}.");
         }
 
-        var builder = state.Builder;
-        var inclusivePrefixes = state.InclusivePrefixes;
+        var (builder, inclusivePrefixes) = state.Output;
+        var scope = state.EnclosingScope.Enter(element);
+        var elementName = QualifiedName.Of(element.Name, scope);
+        var attributes = element.Attributes()
+            .Where(static attribute => !attribute.DeclaresNamespace())
+            .Select(attribute => new QualifiedAttribute(QualifiedName.Of(attribute.Name, scope), attribute.Value))
+            .ToArray();
         // Determine the namespaces this element must render. Under Exclusive C14N an element
         // renders a namespace node when (a) it is "visibly utilized" by the element name or one
         // of its attributes and not already rendered with the same value by an ancestor, or
@@ -60,20 +85,12 @@ internal static class ExclusiveCanonicalizer
         var namespacesToOutput = new SortedDictionary<string, string>(PrefixComparer.Instance);
 
         // (a) the element's own namespace.
-        ConsiderNamespace(element.Name, element, localRendered, namespacesToOutput);
+        ConsiderNamespace(elementName, localRendered, namespacesToOutput);
 
         // (a) namespaces used by qualified attributes.
-        foreach (var attribute in element.Attributes())
+        foreach (var attribute in attributes.Where(static attribute => attribute.Name.NamespaceUri.Length != 0))
         {
-            if (attribute.IsNamespaceDeclaration)
-            {
-                continue;
-            }
-
-            if (attribute.Name.Namespace != XNamespace.None)
-            {
-                ConsiderNamespace(attribute.Name, element, localRendered, namespacesToOutput);
-            }
+            ConsiderNamespace(attribute.Name, localRendered, namespacesToOutput);
         }
 
         // (b) InclusiveNamespaces PrefixList entries that are in scope on this element.
@@ -81,7 +98,7 @@ internal static class ExclusiveCanonicalizer
         {
             foreach (var prefix in inclusivePrefixes)
             {
-                var uri = ResolveInScopeNamespace(element, prefix);
+                var uri = ResolveInScopeNamespace(scope, prefix);
                 if (uri is null)
                 {
                     if (prefix.Length == 0 &&
@@ -104,7 +121,7 @@ internal static class ExclusiveCanonicalizer
             }
         }
 
-        var qualifiedName = QualifiedName(element.Name, element);
+        var qualifiedName = elementName.ToString();
 
         builder.Append('<').Append(qualifiedName);
 
@@ -125,11 +142,9 @@ internal static class ExclusiveCanonicalizer
             builder.Append('"');
         }
 
-        foreach (var attribute in element.Attributes()
-                     .Where(a => !a.IsNamespaceDeclaration)
-                     .OrderBy(a => a, AttributeComparer.Instance))
+        foreach (var attribute in attributes.OrderBy(static attribute => attribute.Name, AttributeNameComparer.Instance))
         {
-            builder.Append(' ').Append(QualifiedAttributeName(attribute, element)).Append("=\"");
+            builder.Append(' ').Append(attribute.Name.ToString()).Append("=\"");
             AppendEscapedAttributeValue(builder, attribute.Value);
             builder.Append('"');
         }
@@ -141,7 +156,7 @@ internal static class ExclusiveCanonicalizer
             switch (node)
             {
                 case XElement childElement:
-                    WriteElement(state with { Depth = state.Depth + 1 }, childElement, localRendered);
+                    WriteElement(state with { EnclosingScope = scope, Depth = state.Depth + 1 }, childElement, localRendered);
                     break;
                 case XText text:
                     AppendEscapedText(builder, text.Value);
@@ -157,12 +172,11 @@ internal static class ExclusiveCanonicalizer
     }
 
     private static void ConsiderNamespace(
-        XName name,
-        XElement scope,
+        QualifiedName name,
         Dictionary<string, string> rendered,
         SortedDictionary<string, string> toOutput)
     {
-        var uri = name.NamespaceName;
+        var uri = name.NamespaceUri;
 
         // The XML namespace is implicitly declared and never rendered.
         if (string.Equals(uri, XmlNs.NamespaceName, StringComparison.Ordinal))
@@ -170,10 +184,8 @@ internal static class ExclusiveCanonicalizer
             return;
         }
 
-        // Resolve the real prefix from the element scope. XName does not carry the prefix, so a
-        // prefixed name (e.g. a root <samlp:LogoutRequest>) must render xmlns:<prefix>, not the
-        // default namespace — resolving via the scope is what distinguishes the two.
-        var prefix = scope.GetPrefixOfNamespace(name.Namespace) ?? string.Empty;
+        // A name whose namespace no prefix in scope declares is in the default namespace.
+        var prefix = name.Prefix ?? string.Empty;
 
         // Attributes in no namespace contribute nothing; an element in no namespace only needs
         // a default-namespace undeclaration if an ancestor rendered one (handled below).
@@ -198,35 +210,12 @@ internal static class ExclusiveCanonicalizer
         rendered[prefix] = uri;
     }
 
-    private static string? ResolveInScopeNamespace(XElement element, string prefix)
+    private static string? ResolveInScopeNamespace(XmlPrefixScope scope, string prefix)
     {
-        var xname = prefix.Length == 0
-            ? element.GetDefaultNamespace()
-            : element.GetNamespaceOfPrefix(prefix);
-        var uri = xname?.NamespaceName;
+        var uri = prefix.Length == 0
+            ? scope.DefaultNamespaceUri
+            : scope.NamespaceUriOf(prefix);
         return string.IsNullOrEmpty(uri) ? null : uri;
-    }
-
-    private static string QualifiedName(XName name, XElement scope)
-    {
-        if (name.Namespace == XNamespace.None)
-        {
-            return name.LocalName;
-        }
-
-        var prefix = scope.GetPrefixOfNamespace(name.Namespace);
-        return string.IsNullOrEmpty(prefix) ? name.LocalName : prefix + ":" + name.LocalName;
-    }
-
-    private static string QualifiedAttributeName(XAttribute attribute, XElement scope)
-    {
-        if (attribute.Name.Namespace == XNamespace.None)
-        {
-            return attribute.Name.LocalName;
-        }
-
-        var prefix = scope.GetPrefixOfNamespace(attribute.Name.Namespace);
-        return string.IsNullOrEmpty(prefix) ? attribute.Name.LocalName : prefix + ":" + attribute.Name.LocalName;
     }
 
     private static void AppendEscapedAttributeValue(StringBuilder builder, string value)
@@ -268,20 +257,15 @@ internal static class ExclusiveCanonicalizer
         public int Compare(string? x, string? y) => string.CompareOrdinal(x, y);
     }
 
-    private sealed class AttributeComparer : IComparer<XAttribute>
+    private sealed class AttributeNameComparer : IComparer<QualifiedName>
     {
-        public static readonly AttributeComparer Instance = new();
+        public static readonly AttributeNameComparer Instance = new();
 
-        public int Compare(XAttribute? x, XAttribute? y)
+        public int Compare(QualifiedName x, QualifiedName y)
         {
-            if (x is null || y is null)
-            {
-                return Comparer<object?>.Default.Compare(x, y);
-            }
-
             // Attributes in no namespace sort before namespaced attributes; otherwise by URI.
-            var nsCompare = string.CompareOrdinal(x.Name.NamespaceName, y.Name.NamespaceName);
-            return nsCompare != 0 ? nsCompare : string.CompareOrdinal(x.Name.LocalName, y.Name.LocalName);
+            var nsCompare = string.CompareOrdinal(x.NamespaceUri, y.NamespaceUri);
+            return nsCompare != 0 ? nsCompare : string.CompareOrdinal(x.LocalName, y.LocalName);
         }
     }
 }

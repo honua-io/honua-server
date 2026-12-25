@@ -370,8 +370,8 @@ internal static partial class SamlEndpoints
         {
             await context.RequestServices.GetRequiredService<AdminAuthSessionStore>()
                 .RemoveAuthenticatedSessionAsync(session.SessionId, context.RequestAborted).ConfigureAwait(false);
-            return StandardErrorHelpers.CreateServiceUnavailable(
-                context, "Sign-in could not be completed. Retry when the session store is available.", retryable: true);
+            return StandardErrorHelpers.CreateRetryableUnavailable(
+                context, storeFailure, "Sign-in could not be completed. Retry when the session store is available.");
         }
     }
 

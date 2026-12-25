@@ -1,11 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
-using Honua.Db.Postgres.Features.Admin;
 using Honua.Db.Postgres.Features.FileImport;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -26,68 +25,46 @@ internal sealed partial class OgcWfsImportService
     internal static void LogPublishedLayersNotRefreshed(ILogger<OgcWfsImportService> logger, string tableName, Exception exception)
         => Log.PublishedLayersNotRefreshed(logger, tableName, exception);
 
-    private static async Task RequirePublishedLayersKeepTheirContractAsync(
+    // Throws LayerPublishingException when this caller could not refresh a layer published from the table.
+    internal Func<ImportCommitScope, CancellationToken, Task>? RequirePublishedLayersAccessible { get; set; }
+
+    private async Task RequirePublishedLayersKeepTheirContractAsync(
         NpgsqlTransaction transaction, StagingPromotion promotion, CancellationToken cancellationToken)
     {
+        await RequireRefreshableLayersAsync(transaction, promotion, cancellationToken).ConfigureAwait(false);
         var live = new PublishedImportLayers.Table(promotion.MetadataSchema, promotion.Schema, promotion.TargetTable);
-        var layers = await PublishedImportLayers.ReadAsync(transaction, live, cancellationToken).ConfigureAwait(false);
-        if (layers.Count == 0)
+        var problems = await ImportReplacementContract.DescribeProblemsAsync(
+            transaction, new(live, promotion.StagingTable, promotion.Srid), cancellationToken).ConfigureAwait(false);
+        if (problems.Count > 0)
+        {
+            throw new WfsPublishedContractException(problems);
+        }
+    }
+
+    private async Task RequireRefreshableLayersAsync(
+        NpgsqlTransaction transaction, StagingPromotion promotion, CancellationToken cancellationToken)
+    {
+        if (RequirePublishedLayersAccessible is null)
         {
             return;
         }
 
-        var differences = new List<string>();
-        var liveGeometry = await ReadGeometryTypeAsync(transaction, promotion.Schema, promotion.TargetTable).ConfigureAwait(false);
-        var newGeometry = await ReadGeometryTypeAsync(transaction, promotion.Schema, promotion.StagingTable).ConfigureAwait(false);
-        if (liveGeometry is not null && liveGeometry != newGeometry && (newGeometry is null || liveGeometry != "GEOMETRY"))
+        var scope = new ImportCommitScope
         {
-            differences.Add($"the geometry changes from {liveGeometry} to {newGeometry ?? "none"}");
-        }
-
-        if (newGeometry is not null)
-        {
-            differences.AddRange(layers.Where(layer => layer.Srid != promotion.Srid).Select(layer => string.Create(
-                CultureInfo.InvariantCulture,
-                $"layer '{layer.Name}': coordinate system changes from EPSG:{layer.Srid} to EPSG:{promotion.Srid}")));
-        }
-
-        differences.AddRange(await ReplaceImportPublishedFieldGuard.DescribeBrokenFieldsAsync(
-            transaction, new ImportPublishedGeometryGuard.StagedGeometry(live, promotion.StagingTable), cancellationToken).ConfigureAwait(false));
-        if (differences.Count > 0)
-        {
-            throw new WfsPublishedContractException(differences);
-        }
-
-        if (newGeometry is not null)
-        {
-            await RequireServableRowsAsync(transaction, promotion, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task RequireServableRowsAsync(
-        NpgsqlTransaction transaction, StagingPromotion promotion, CancellationToken cancellationToken)
-    {
+            Transaction = transaction,
+            Schema = promotion.Schema,
+            PhysicalTable = promotion.TargetTable,
+            StagingTable = promotion.StagingTable,
+            FeatureCount = 0,
+            ReplacesExistingTable = true
+        };
         try
         {
-            await PostgreSqlLayerPublishingService.RequireServableByLayersOfAsync(
-                new(transaction, promotion.Schema, promotion.StagingTable) { GeometryColumn = "geom" },
-                new(promotion.MetadataSchema, promotion.Schema, promotion.TargetTable),
-                cancellationToken).ConfigureAwait(false);
+            await RequirePublishedLayersAccessible(scope, cancellationToken).ConfigureAwait(false);
         }
         catch (LayerPublishingException ex)
         {
             throw new WfsPublishedContractException([ex.Message]);
         }
-    }
-
-    private static async Task<string?> ReadGeometryTypeAsync(NpgsqlTransaction transaction, string schema, string table)
-    {
-        await using var command = new NpgsqlCommand("""
-            SELECT replace(upper(type), 'MULTI', '') FROM geometry_columns
-            WHERE f_table_schema = @schema AND f_table_name = @table AND f_geometry_column = 'geom'
-            """, transaction.Connection, transaction);
-        command.Parameters.AddWithValue("schema", schema);
-        command.Parameters.AddWithValue("table", table);
-        return await command.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false) as string;
     }
 }

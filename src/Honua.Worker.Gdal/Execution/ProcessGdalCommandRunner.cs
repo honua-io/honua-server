@@ -79,15 +79,18 @@ internal sealed partial class ProcessGdalCommandRunner(
         process.OutputDataReceived += (_, e) => stdout.AppendLine(e.Data);
         process.ErrorDataReceived += (_, e) => stderr.AppendLine(e.Data);
 
-        await RunProcessAsync(process, nativeEntry, cancellationToken).ConfigureAwait(false);
-
-        // Ensure async stream readers flush before the buffers are read.
-        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-
-        var result = BoundedProcessOutputBuffer.BuildCommandResult(process.ExitCode, stdout, stderr);
-
+        var result = await GdalToolUsageMonitor.ObserveAsync(RunToExitAsync(), workingDirectory, process).ConfigureAwait(false);
         Log.ToolCompleted(logger, tool, result.ExitCode);
         return result;
+
+        async Task<GdalCommandResult> RunToExitAsync()
+        {
+            await RunProcessAsync(process, nativeEntry, cancellationToken).ConfigureAwait(false);
+
+            // Ensure async stream readers flush before the buffers are read.
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            return BoundedProcessOutputBuffer.BuildCommandResult(process.ExitCode, stdout, stderr);
+        }
     }
 
     internal static async Task RunProcessAsync(

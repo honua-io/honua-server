@@ -10,6 +10,7 @@ using Honua.Core.Features.ObjectStorage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Infrastructure.AuditLog;
 
@@ -53,9 +54,12 @@ internal static class AuditChainVerificationServiceCollectionExtensions
     {
         var options = new AuditChainVerificationOptions();
         configuration.GetSection(AuditChainVerificationOptions.SectionName).Bind(options);
+        services.TryAddSingleton(static sp => new AuditChainHeadPublication(
+            sp.GetRequiredService<IOptions<AuditChainVerificationOptions>>(),
+            sp.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddSingleton(static sp => new AuditChainAnchorPublisher(
-            sp.GetService<IAuditChainAnchorStore>(),
-            sp.GetRequiredService<AuditChainKeySnapshot>(),
+            new(sp.GetService<IAuditChainAnchorStore>(), sp.GetRequiredService<AuditChainKeySnapshot>()),
+            sp.GetRequiredService<AuditChainHeadPublication>(),
             sp.GetRequiredService<ILogger<AuditChainAnchorPublisher>>()));
 
         // Local file storage shares the server's disk and may not outlive the container, so it is not an anchor.

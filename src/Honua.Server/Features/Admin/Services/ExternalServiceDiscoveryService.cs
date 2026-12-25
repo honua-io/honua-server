@@ -10,6 +10,7 @@ using System.Xml.Linq;
 using System.Xml;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Import.FileImport;
 using Honua.Import.RasterImport;
 using Honua.Import;
@@ -786,7 +787,7 @@ internal sealed partial class ExternalServiceDiscoveryService(
         using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
         using var innerReader = XmlReader.Create(stream, CreateSecureXmlReaderSettings());
         using var reader = new BoundedDepthXmlReader(innerReader, RemoteXmlDocumentParser.DefaultMaxElementDepth);
-        return await XDocument.LoadAsync(reader, LoadOptions.None, timeoutCts.Token).ConfigureAwait(false);
+        return await XmlDocumentLoader.LoadAsync(reader, timeoutCts.Token).ConfigureAwait(false);
     }
 
     private static XmlReaderSettings CreateSecureXmlReaderSettings()

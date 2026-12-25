@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Query;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 
@@ -22,6 +23,12 @@ internal static class GeoServicesStatisticsOrderBy
         if (string.IsNullOrWhiteSpace(orderByFields))
         {
             return true;
+        }
+
+        if (RequestedSort.ExceedsMaxTerms(orderByFields))
+        {
+            error = RequestedSort.TooManyTermsMessage("orderByFields");
+            return false;
         }
 
         var clauses = new List<OrderByClause>();

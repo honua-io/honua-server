@@ -127,6 +127,8 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/ogc/features/collections/1/spatial-join", "spatialJoin")]
     [InlineData("/ogc/features/collections/1/buffer-aggregate", "queryBufferAggregate")]
     [InlineData("/ogc/features/collections/1/aggregate", "aggregate")]
+    [InlineData("/ogc/features/query", "items")]
+    [InlineData("/ogc/features/query/", "items")]
     [InlineData("/api/v1/routing/travel-time-areas", "solveTravelTimeAreas")]
     [InlineData("/ogc/coverages", "landing")]
     [InlineData("/ogc/coverages/conformance", "conformance")]

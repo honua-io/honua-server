@@ -47,6 +47,9 @@ public sealed record RasterWindowRequest
     public IReadOnlyList<int>? BandIndexes { get; init; }
     public required RasterResampling Resampling { get; init; }
     public double? NoDataOverride { get; init; }
+
+    // A pixel is normally valid when any band has data there; a calculation over the bands needs all of them.
+    public bool RequireEveryBand { get; init; }
     public int BufferPixels { get; init; }
     public IReadOnlyDictionary<string, string>? Dimensions { get; init; }
 }

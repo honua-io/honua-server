@@ -391,12 +391,72 @@ The sign-in throttles are sized for an office behind one address: password sign-
 
 A refused request gets `429` with `Retry-After` and an error body that names the limit and the setting that controls it. MCP answers with HTTP 200 and a JSON-RPC error carrying the same text, `retryable` and `retryAfterSeconds`; gRPC answers with status 8 (`RESOURCE_EXHAUSTED`), the text in `grpc-message`, and the retry delay in response metadata. With PostgreSQL configured, policies persist across restarts and counters enforce one shared budget across replicas using database time for fixed windows, returning HTTP 503 with `Retry-After` when the shared policy or counter store is unavailable. Deployments without PostgreSQL use process-local policies and counters (a limit of N admits up to N requests per window on each replica). The removed keys `RateLimiting__Enabled`, `RateLimiting__GlobalRequestsPerMinute`, `RateLimiting__QueryRequestsPerMinute`, `RateLimiting__MetadataRequestsPerMinute`, `RateLimiting__UploadRequestsPerMinute` and `RateLimiting__StatusCode` are ignored: their values are not applied, and the server logs one startup configuration warning per key naming its replacement (`RateLimiting__General__*` or `RateLimiting__Throttles__*`; refusals always use `429`). Invalid values in the two new groups still stop startup.
 
+### Scene limits
+
+These limits are fixed. A scene over one of them is still served as 3D Tiles.
+
+- **Scene tilesets served as I3S:** at most 2,000,000 JSON names, values and brackets in the tilesets of one scene. The I3S layer description names the limit. If the server uses its own geometry provider, the tileset file can also hold at most 32 MiB, and the node page error names the limit.
+- **Scene height range:** the server reads it from tileset files of at most 128 MiB, in which one name or value can hold at most 1 MiB. Over a limit, the I3S layer document uses the heights stored with the scene, if any, and the server names the limit in its debug log.
+
 ### Fixed request limits
 
-Two request limits are fixed. A request over either one returns a 400 error that names the limit.
+These request limits are fixed. Unless a limit says otherwise, a request over it returns a 400 error that names the limit.
 
-- **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
+- **Sort terms:** at most 100 in one request, on every protocol: `orderByFields` in GeoServices, `sortby` in OGC API Features and STAC, `sortBy` in WFS, `$orderby` in OData and SensorThings, and `order_by` in gRPC.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
+- **Geometry Service `distance`:** a planar distance makes at most 200,000,000 comparisons of vertices and segments. Two lines of 50,000 vertices that run side by side fit.
+- **ImageServer `measure`:** a geodesic area is measured in at most 500,000 steps of up to 10 km, with at least one for each edge. The number of rings times the vertices of the first ring may be at most 100,000,000.
+- **Form submission lists:** at most 100 `attachments`, 5,000 `values` and 10,000 row IDs and sections in `repeatRowIds`.
+
+These limits follow the named settings:
+
+- **Entries in a gRPC request message:** one per 16 bytes of the largest message the caller may send: 1,048,576 at the default `Grpc__MaxReceiveMessageSize` of 16 MB, and 65,536 at the default 1 MB without a credential. Each list element, attribute, coordinate and undefined field is one entry; packed number lists do not count. The call ends with `INVALID_ARGUMENT` and a text that names the limit.
+- **gRPC health check request:** at most 4,096 bytes (fixed), also after decompression. The call ends with `RESOURCE_EXHAUSTED`.
+- **gRPC message size after decompression:** `Grpc__MaxReceiveMessageSize` (16 MB) with a credential, and `Limits__Query__MaxReadOnlyPayloadSize` (1 MB) without one. The call ends with `RESOURCE_EXHAUSTED`.
+- **Edits without a credential:** the request body is at most `Limits__Query__MaxReadOnlyPayloadSize` (1 MB) on FeatureServer `applyEdits`, `addFeatures`, `updateFeatures` and `deleteFeatures`, GPServer `submitJob`, and every gRPC edit and plan call. HTTP routes answer with status 413, GeoServices routes with an error body that has code 413, and gRPC with `RESOURCE_EXHAUSTED`, or with HTTP status 413 if the request declares its length.
+
+### ImageServer training areas
+
+Merging the areas of one class in `computeClassStatistics` may add at most 100,000 vertices where segments cross, and all classes of a request at most 400,000. One class may count `Limits__Geometry__MaxOverlayCandidatePairs` pairs of segments that could cross, and all classes four times that; both are a quarter for callers that are not signed in. All areas together may have at most 100,000 vertices. The areas of a request may cross or touch themselves in at most 5,000 places in total; places where two areas meet do not count. A class of one area is not merged and does not count. A request over a limit returns a 400 error.
+
+For each class, the number of areas is multiplied by the sum of its areas and 15 for each hole that merging them can leave. All classes of a request together may come to at most 450,000,000. These holes are counted:
+
+- the holes of the areas
+- one for each two vertices that merging adds
+- one for each segment by which the different segments of the areas outnumber their different corners, because areas with matching corners can close a gap between them; flat areas, which enclose nothing, do not lower this count
+
+If a request with many areas, such as those of an image segmentation, is refused, send fewer areas per class or fewer classes per request.
+
+### Import limits
+
+These limits apply to every file import. A refused file ends the import with an error that names the limit. A rejected row is listed in the import report, and the other rows are imported. A limit without a setting is fixed.
+
+| Applies to | Limit | Over the limit | Setting |
+| --- | --- | --- | --- |
+| CSV header, or attributes of one feature | 10,000 columns | File refused | |
+| Vertices in the geometry of one row | 100,000; a GeoJSON, CSV, WKT, KML, GML or GPX geometry is counted while it is read | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxVertices` |
+| Rings in the geometry of one row | 1,000 | Row rejected; a FlatGeobuf or GeoServices JSON file is refused | `Import__Limits__MaxRings` |
+| Text of one KML or GML coordinate list | 16,777,216 characters | Row rejected | |
+| Attributes of one KML, GML or GPX feature | 64 MiB, at two bytes per character | File refused | `Import__Limits__MaxSingleFeatureBytes` |
+| Invalid geometry of one row that needs repair | 10,000 places where its boundary crosses itself, and 20,000,000 segment comparisons to find them | Row rejected | |
+| Assigning the holes of one polygon to its outer rings | 10,000,000 comparisons | Row rejected | |
+| Key field of an import | 10,000,000 different values | File refused | |
+| Archive (zipped shapefile, geodatabase or KMZ) | 10,000 entries | File refused | `Import__Limits__MaxArchiveEntries` |
+| Folders in a geodatabase archive | 1,000 folders, 16 levels deep | File refused | |
+| `.prj` and `.cpg` file of a shapefile | 64 KiB each | File refused | |
+| Table definitions of a GeoPackage | 16 MiB | File refused | |
+| One row group of a GeoParquet file | 100 MiB in memory | File refused | `Import__Limits__MaxMemoryBytes` |
+| Decoded text, binary, list and struct values of a GeoParquet file | 1 GiB, or 200 times the file size when that is more | File refused | `Import__Limits__MaxArchiveExtractedBytes`, `Import__Limits__MaxArchiveCompressionRatio` |
+| Tile package | 100,000 archive entries and 10,000,000 tiles in the imported zoom levels | File refused | |
+
+A GeoParquet file can be uncompressed or use Snappy, GZIP, Brotli, Zstandard or LZ4_RAW compression. LZO compression is refused, and so is the older LZ4 compression when a column is delta-encoded; the error names the compression.
+
+### XML limits
+
+These limits are fixed.
+
+- **XML requests:** in the XML of an OGC, SOAP or style request, a sign-in response or a GPX file, a name or a namespace may have at most 1,024 characters, and one element at most 1,024 attributes. XML read from another server has the same limits. Some protocols answer with their general error for XML that is not valid.
+- **SAML signatures:** a `PrefixList` may name at most 256 different prefixes. A sign-in response or sign-out request over it is refused.
 
 ## Admission and pooling
 
@@ -498,10 +558,11 @@ The response is never larger than the budget. A tile that already fits retains i
 geometry and attributes. On a retry, only `objectid` is guaranteed as an attribute;
 clients should use it to fetch detail, and styles requiring other properties need
 a higher zoom or a tile that fits without retries.
-OGC API Tiles returns HTTP 413 with an `application/problem+json` body
-(`status: 413`, `title: Payload Too Large`), and GeoServices MVT routes return the
-documented HTTP 200 error envelope with `error.code: 413`, when the complete result
-cannot fit after the final retry. A tile that was empty on the first pass still returns
+When a GeoServices tile holds several layers that together pass the budget, the larger
+layers are rendered again within a share of it, in the same steps, so that every layer
+stays in the tile. OGC API Tiles and GeoServices MVT routes return HTTP 413 when a layer
+cannot fit after the final retry; the OGC API Tiles body is `application/problem+json`
+(`status: 413`, `title: Payload Too Large`). A tile that was empty on the first pass still returns
 204. Request a higher zoom level for a tile that cannot fit. An operator-defined
 gridset uses its own resolution for simplification; the Web Mercator zoom table is
 only a floor for the built-in pyramid.

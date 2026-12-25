@@ -578,7 +578,7 @@ internal static partial class I3sSceneServerEndpoints
         // Advertise layer.nodePages only when the tileset actually projects to
         // fetchable node pages, so a conformant client never requests a
         // node URL that 404s.
-        var advertiseNodePages = I3sNodeStore.TryBuildNodePages(scene, out _);
+        var advertiseNodePages = I3sNodeStore.ReadNodePages(scene, cancellationToken).Pages.Count > 0;
 
         if (layerId is null)
         {
@@ -612,6 +612,7 @@ internal static partial class I3sSceneServerEndpoints
 
         IReadOnlyList<I3sNodePageDocument>? pages;
         I3sSceneAvailability? availability = null;
+        var notFound = "Scene node page was not found.";
         if (UsesPersistedResources(context))
         {
             availability = await ResolveResourcesAsync(context, gate.Scene!, cancellationToken).ConfigureAwait(false);
@@ -619,14 +620,16 @@ internal static partial class I3sSceneServerEndpoints
         }
         else
         {
-            pages = I3sNodeStore.TryBuildNodePages(gate.Scene!, out var legacyPages) ? legacyPages : null;
+            var tilesetPages = I3sNodeStore.ReadNodePages(gate.Scene!, cancellationToken);
+            pages = tilesetPages.Pages;
+            notFound = tilesetPages.LimitExceeded ?? notFound;
         }
 
         if (pages is null || pageId >= pages.Count)
         {
             // No loadable tileset (descriptor-only scene) or a page index past the
             // projected node tree: a deterministic 404 rather than an empty body.
-            return ResourceNotFound(context, availability, "Scene node page was not found.");
+            return ResourceNotFound(context, availability, notFound);
         }
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(
@@ -677,7 +680,7 @@ internal static partial class I3sSceneServerEndpoints
             return StandardErrorHelpers.CreateNotFound(context, "Scene statistics field was not found.");
         }
 
-        var stats = I3sSceneStatisticsBuilder.Build(scene, field);
+        var stats = I3sSceneStatisticsBuilder.Build(scene, field, cancellationToken);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(
             stats,
             I3sAttributeStatisticsJsonContext.Default.I3sAttributeStatisticsDocument);
@@ -825,8 +828,6 @@ internal static partial class I3sSceneServerEndpoints
             horizontal = record?.Extent;
         }
 
-        var verticalRange = TryReadTilesetVerticalRange(scene);
-
         if (horizontal is null)
         {
             // No persisted horizontal extent: a vertical range alone is not a
@@ -834,45 +835,9 @@ internal static partial class I3sSceneServerEndpoints
             return null;
         }
 
-        if (verticalRange is not { } range)
-        {
-            return horizontal;
-        }
-
-        return horizontal with { ZMin = range.MinHeight, ZMax = range.MaxHeight };
-    }
-
-    private static (double MinHeight, double MaxHeight)? TryReadTilesetVerticalRange(SceneDataset scene)
-    {
-        if (!SceneAssetResolver.TryResolve(scene, scene.TilesetFileName, out var resolved, out _))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var stream = resolved.File.OpenRead();
-            var document = JsonSerializer.Deserialize(
-                stream,
-                TilesetJsonContext.Default.TilesetDocument);
-
-            var region = document?.Root.BoundingVolume.Region;
-            if (region is not { Length: >= 6 }
-                || !double.IsFinite(region[4])
-                || !double.IsFinite(region[5])
-                || region[4] > region[5])
-            {
-                return null;
-            }
-
-            return (region[4], region[5]);
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            // A missing/locked/corrupt tileset is not fatal to descriptor
-            // serving: fall back to a horizontal-only fullExtent rather than
-            // failing the request.
-            return null;
-        }
+        var logger = context.RequestServices.GetRequiredService<ILogger<TilesetVerticalRange>>();
+        return await TilesetVerticalRange.TryReadAsync(scene, logger, cancellationToken).ConfigureAwait(false) is { } range
+            ? horizontal with { ZMin = range.MinHeight, ZMax = range.MaxHeight }
+            : horizontal;
     }
 }

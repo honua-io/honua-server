@@ -45,7 +45,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
 
                     try
                     {
-                        codesReadMidTransfer = ReadCodesWithLockTimeout(schemaName);
+                        codesReadMidTransfer = ReadCodes(schemaName, lockTimeout: "2s");
                     }
                     catch (PostgresException ex)
                     {
@@ -499,6 +499,16 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
     };
 
     private GeoservicesImportService CreateService(HttpMessageHandler handler, string? applicationName = null, string? targetSchema = null)
+        => CreateService(handler, new FixtureConnectionProvider(fixture, applicationName), targetSchema);
+
+    private static GeoservicesImportService CreateService(
+        HttpMessageHandler handler, IAdoNetDatabaseConnectionProvider connections, string? targetSchema)
+        => CreateService(new(NullLogger<GeoservicesLayerPublicationService>.Instance), handler, (connections, targetSchema));
+
+    private static GeoservicesImportService CreateService(
+        GeoservicesLayerPublicationService publication,
+        HttpMessageHandler handler,
+        (IAdoNetDatabaseConnectionProvider Provider, string? TargetSchema) connection)
     {
         var restClient = new GeoServicesRestClient(
             new HttpClient(handler),
@@ -507,12 +517,12 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
 
         return new GeoservicesImportService(
             restClient,
-            new FixtureConnectionProvider(fixture, applicationName),
+            connection.Provider,
             new Mock<ICrsRegistry>(MockBehavior.Loose).Object,
             new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors),
             NullLogger<GeoservicesImportService>.Instance,
-            new GeoservicesLayerPublicationService(NullLogger<GeoservicesLayerPublicationService>.Instance),
-            schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(targetSchema));
+            publication,
+            schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(connection.TargetSchema));
     }
 
     private async Task SeedPriorTargetAsync(string schemaName)
@@ -550,10 +560,10 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
     }
 
     // Synchronous on purpose: it runs inside the mock source's request handler, mid-transfer.
-    private string[] ReadCodesWithLockTimeout(string schemaName)
+    private string[] ReadCodes(string schemaName, string lockTimeout)
     {
         using var connection = fixture.DataSource.OpenConnection();
-        using (var setTimeout = new NpgsqlCommand("SET lock_timeout = '2s'", connection))
+        using (var setTimeout = new NpgsqlCommand($"SET lock_timeout = '{lockTimeout}'", connection))
         {
             setTimeout.ExecuteNonQuery();
         }
@@ -604,6 +614,8 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
         public Action<long>? OnObjectIdWindow { get; init; }
 
         public int? FeaturesReturned { get; init; }
+
+        public long? EmptyObjectIdWindow { get; init; }
 
         public int? CountAfterDiscovery { get; init; }
 
@@ -668,7 +680,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
             else if (TryReadObjectIdWindow(pathAndQuery, out var objectId))
             {
                 OnObjectIdWindow?.Invoke(objectId);
-                payload = FeaturePage(FeaturesReturned == 0 ? [] : [objectId]);
+                payload = FeaturePage(FeaturesReturned == 0 || objectId == EmptyObjectIdWindow ? [] : [objectId]);
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {

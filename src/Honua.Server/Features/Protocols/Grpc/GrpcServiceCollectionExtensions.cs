@@ -2,8 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.IO.Compression;
+using Grpc.AspNetCore.Server;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Infrastructure.Grpc;
 using Honua.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -52,6 +54,9 @@ internal static class GrpcServiceCollectionExtensions
             options.ResponseCompressionLevel = CompressionLevel.Fastest;
         });
 
+        services.AddHttpContextAccessor();
+        services.PostConfigure<GrpcServiceOptions>(BoundDecompressedMessages);
+
         services.Configure<GrpcOptions>(options =>
         {
             options.StreamBatchSize = configuration.GetValue<int?>("Grpc:StreamBatchSize") ?? 1000;
@@ -74,6 +79,14 @@ internal static class GrpcServiceCollectionExtensions
         }
 
         return services;
+    }
+
+    private static void BoundDecompressedMessages(GrpcServiceOptions options)
+    {
+        for (var index = 0; index < options.CompressionProviders.Count; index++)
+        {
+            options.CompressionProviders[index] = new BoundedDecompressionProvider(options.CompressionProviders[index]);
+        }
     }
 
     private static bool IsDevelopmentEnvironment(IConfiguration configuration, string? hostEnvironmentName)

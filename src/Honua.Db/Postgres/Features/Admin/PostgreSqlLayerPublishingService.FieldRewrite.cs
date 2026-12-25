@@ -116,6 +116,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var settings = await ReadFieldSettingsAsync(transaction, layerId, cancellationToken).ConfigureAwait(false);
         await ReplaceLayerFieldRowsAsync(connection, transaction, layerId, fields, cancellationToken)
             .ConfigureAwait(false);
+        layer = layer with { GeometryType = RewrittenGeometryType(geometryColumn, geometryType) ?? layer.GeometryType };
+        await StoreGeometryTypeAsync(transaction, layer, cancellationToken).ConfigureAwait(false);
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
         var carried = settings.CarryToRebuilt(settings.StoredFields, schemaFields);
@@ -149,6 +151,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
             ServiceName = NormalizeServiceName(request.ServiceName),
             Warnings = carried.Warnings.Count > 0 ? carried.Warnings : null
         };
+    }
+
+    // Null when the source does not say.
+    private static string? RewrittenGeometryType(string? geometryColumn, string? geometryType)
+        => string.IsNullOrWhiteSpace(geometryColumn) ? "None"
+            : string.IsNullOrWhiteSpace(geometryType) ? null
+            : NormalizeGeometryType(geometryType);
+
+    private async Task StoreGeometryTypeAsync(
+        NpgsqlTransaction transaction, LayerFieldRewriteTarget layer, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"UPDATE {LayersTable} SET geometry_type = @geometryType WHERE layer_id = @layerId", transaction.Connection, transaction);
+        command.Parameters.AddWithValue("@geometryType", layer.GeometryType);
+        command.Parameters.AddWithValue("@layerId", layer.LayerId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     internal static MetadataV2Object ApplyReplacementFieldMetadata(

@@ -834,7 +834,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
 
         const string geometry = "\"geom\"::geometry";
         sql.Should().Contain(
-            $"CASE WHEN {FiniteGeometrySql.IsFinitePoint(geometry)} AND {FiniteGeometrySql.IsInsideGeographicRange(geometry)} THEN (ST_Transform({geometry}, 32604))::pg_catalog.point WHEN {geometry} IS NOT NULL THEN {FiniteGeometrySql.OmittedPointSentinel} END");
+            $"CASE WHEN {FiniteGeometrySql.IsFinitePoint(geometry)} AND {FiniteGeometrySql.IsNearGeographicRange(geometry)} THEN (ST_Transform({DatumTransformSql.TurnPointIntoLongitudeRange(geometry)}, 32604))::pg_catalog.point WHEN {geometry} IS NOT NULL THEN {FiniteGeometrySql.OmittedPointSentinel} END");
         sql.Should().NotContain("ST_3DPerimeter");
     }
 

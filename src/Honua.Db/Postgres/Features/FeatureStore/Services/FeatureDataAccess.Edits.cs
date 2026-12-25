@@ -101,7 +101,7 @@ internal sealed partial class FeatureDataAccess
                 var current = await ReadFeatureForUpdateAsync(policy.LayerId, feature.Id, connection, transaction!, ct).ConfigureAwait(false);
                 if (current.HasValue)
                 {
-                    update = PreserveOmittedAttributes(feature, current.Value);
+                    update = KeepOmittedAttributes(feature, current.Value);
                 }
             }
             return await UpdateCheckedAsync(policy.LayerId, update, policy.RowFilter, connection, transaction, null, ct).ConfigureAwait(false);
@@ -649,7 +649,7 @@ internal sealed partial class FeatureDataAccess
                 !feature.PreservedAttributeNames.IsDefaultOrEmpty || feature.PreserveOmittedGeometry || policy.Filter is not null).ConfigureAwait(false);
         if (hasPrecondition)
         {
-            preconditions![updated.Value.Id] = precondition with { ExpectedStateToken = FeatureStateToken.Compute(updated.Value) };
+            preconditions![updated.Value.Id] = precondition with { ExpectedStateToken = ComputeWrittenStateToken(updated.Value) };
         }
         return updated;
     }
@@ -709,10 +709,12 @@ internal sealed partial class FeatureDataAccess
             current = await ReadFeatureForUpdateAsync(row.Target.LayerId, update.Id,
                 row.Connection, row.Transaction!, cancellationToken).ConfigureAwait(false);
         }
-        return current.HasValue ? PreserveOmittedAttributes(update, current.Value) : update;
+        return current.HasValue ? KeepOmittedAttributes(update, current.Value) : update;
     }
 
-    internal static Feature PreserveOmittedAttributes(Feature update, Feature current)
+    // Lists the stored attributes the update keeps. Their values stay in the database: a value read into
+    // .NET and written back would round every number that Int64 and double cannot hold.
+    internal static Feature KeepOmittedAttributes(Feature update, Feature current)
     {
         // A partial update that omitted geometry takes it from the row locked in this
         // transaction, not from the caller's earlier unlocked read.
@@ -726,28 +728,34 @@ internal sealed partial class FeatureDataAccess
             return update;
         }
 
-        var preserved = update.PreservedAttributeNames.IsDefaultOrEmpty
-            ? null
-            : update.PreservedAttributeNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var preserved = ToNameSet(update.PreservedAttributeNames);
         var supplied = update.Attributes.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var removals = update.ExplicitAttributeRemovals.IsDefaultOrEmpty
-            ? null
-            : update.ExplicitAttributeRemovals.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var attributes = update.Attributes.ToBuilder();
-        foreach (var (name, value) in current.Attributes)
-        {
-            // Reads project the physical feature ID into attributes. It is not
-            // an omitted JSON property to persist during a partial update.
-            if (!name.Equals("objectid", StringComparison.OrdinalIgnoreCase) && !supplied.Contains(name) &&
-                (preserved?.Contains(name) == true ||
-                 (update.PreserveOmittedMaskedAttributes && removals?.Contains(name) != true)))
-            {
-                attributes[name] = value;
-            }
-        }
+        var removals = ToNameSet(update.ExplicitAttributeRemovals);
 
-        return update with { Attributes = attributes.ToImmutable() };
+        // Reads project the physical feature ID into attributes. It is not
+        // an omitted JSON property to persist during a partial update.
+        return update with
+        {
+            PreservedAttributeNames = [.. current.Attributes.Keys.Where(name =>
+                !name.Equals("objectid", StringComparison.OrdinalIgnoreCase) && !supplied.Contains(name) &&
+                (preserved.Contains(name) || (update.PreserveOmittedMaskedAttributes && !removals.Contains(name))))]
+        };
     }
+
+    private static HashSet<string> ToNameSet(ImmutableArray<string> names)
+        => (names.IsDefault ? [] : names).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static string KeptAttributesExpression(string storedAttributes, int namesParameter)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"COALESCE((SELECT jsonb_object_agg(kept.key, kept.value) FROM jsonb_each({storedAttributes}) AS kept(key, value) WHERE kept.key = ANY(${namesParameter})), '{{}}'::jsonb)");
+
+    private static NpgsqlParameter KeptAttributeNames(Feature? update)
+        => new()
+        {
+            Value = update is { PreservedAttributeNames: { IsDefault: false } names } ? names.ToArray() : Array.Empty<string>(),
+            NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text
+        };
 
     private async Task<FeatureEditResult> ApplyOrderedEditsAsync(
         int layerId,
@@ -1567,7 +1575,7 @@ internal sealed partial class FeatureDataAccess
                 throw new InvalidOperationException("Failed to create feature: no result returned");
             }
 
-            return ReadFeature(reader);
+            return ReadFeature(reader, _writtenRow);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -1629,11 +1637,11 @@ internal sealed partial class FeatureDataAccess
         }
 
         var geometrySelect = _geometryProcessor.GetGeometrySelectExpression(geometryStorageType, new FeatureQuery());
-        var ownerMatch = OwnerMatchExpression(ownerGuard, "attributes", 5, 6);
+        var ownerMatch = OwnerMatchExpression(ownerGuard, "attributes", 6, 7);
         var ownerClause = ownerMatch is null ? string.Empty : " AND " + ownerMatch;
         var sql = $@"
             UPDATE {_tableName}
-            SET geometry = {geometryValueExpression}, attributes = $4
+            SET geometry = {geometryValueExpression}, attributes = {KeptAttributesExpression("attributes", 5)} || $4
             WHERE layer_id = $1 AND objectid = $2{ownerClause}
             RETURNING objectid, {geometrySelect}, attributes";
 
@@ -1655,6 +1663,7 @@ internal sealed partial class FeatureDataAccess
         var attributesJson = SerializeToJsonString(attributesDictionary);
         var attributesParam = new NpgsqlParameter { Value = attributesJson, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Jsonb };
         command.Parameters.Add(attributesParam);
+        command.Parameters.Add(KeptAttributeNames(feature));
         AddOwnerGuardParameters(command, ownerGuard);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -1664,7 +1673,7 @@ internal sealed partial class FeatureDataAccess
             throw new ResourceNotFoundException($"Feature with ID {feature.Id} not found in layer {layerId}");
         }
 
-        return ReadFeature(reader);
+        return ReadFeature(reader, _writtenRow);
     }
 
     private async Task<DeleteOutcome> DeleteWithConnectionAsync(
@@ -1711,7 +1720,7 @@ internal sealed partial class FeatureDataAccess
                 return new DeleteOutcome(false, null);
             }
 
-            var snapshot = ReadFeature(reader);
+            var snapshot = ReadFeature(reader, _writtenRow);
             return new DeleteOutcome(true, snapshot);
         }
 

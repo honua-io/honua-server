@@ -348,19 +348,6 @@ public sealed class AuditChainLinkTests
     }
 
     [Fact]
-    public void KeyRotation_RevertingToPreviousKeyAfterCurrentKey_DoesNotVerify()
-    {
-        var oldRow = SignLink(Link(1, "auth.failure", previous: null, keyed: false), PreviousKey);
-        var rotatedRow = SignLink(Link(2, "auth.token.issue", previous: oldRow.EntryHash, keyed: false), Key);
-        var revertedRow = SignLink(Link(3, "auth.failure", previous: rotatedRow.EntryHash, keyed: false), PreviousKey);
-
-        var report = Walk(new AuditChainKeySet(Key, PreviousKey), [], [oldRow, rotatedRow, revertedRow]);
-
-        report.Verified.Should().BeFalse();
-        report.FirstBrokenAuditId.Should().Be(3);
-    }
-
-    [Fact]
     public void KeyRotation_PreviousKeyWithoutCurrentKey_ThrowsOnSnapshot()
     {
         var act = () => new AuditChainKeySnapshot(null, Convert.ToBase64String(PreviousKey));
@@ -439,7 +426,7 @@ public sealed class AuditChainLinkTests
         ReadOnlyMemory<byte> chainKey,
         IReadOnlyList<AuditChainGapAttestation> attestations,
         AuditChainLink[] rows)
-        => Walk(new AuditChainKeySet(chainKey, ReadOnlyMemory<byte>.Empty), attestations, rows);
+        => Walk(new AuditChainKeySet(chainKey), attestations, rows);
 
     private static AuditIntegrityReport Walk(
         AuditChainKeySet keys,

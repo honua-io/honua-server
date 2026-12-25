@@ -8,6 +8,8 @@ using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Shared.Services;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Helpers;
 using Microsoft.Net.Http.Headers;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -26,6 +28,13 @@ internal static class ImportRejectedRowsDownload
 
     public static async Task HandleAsync(HttpContext context)
     {
+        if (!AdminDataReadAuthority.CoversEveryLayer(context))
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, AdminDataReadAuthority.RefusalMessage, StatusCodes.Status403Forbidden)
+                .ConfigureAwait(false);
+            return;
+        }
+
         if (await ImportReportEndpoints.RequireStoreAsync(context).ConfigureAwait(false) is not { } store
             || await ImportReportEndpoints.FindVisibleReportAsync(context, store).ConfigureAwait(false) is not { } report)
         {
@@ -81,13 +90,19 @@ internal static class ImportRejectedRowsDownload
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static string[] CsvValues(ImportRejectedRow row, IReadOnlyList<string> names)
+    internal static string[] CsvValues(ImportRejectedRow row, IReadOnlyList<string> names)
     {
         var values = new string[names.Count + 4];
         using var properties = row.SourcePropertiesJson is null ? null : JsonDocument.Parse(row.SourcePropertiesJson);
+        var valuesByName = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var property in properties?.RootElement.EnumerateObject() ?? default)
+        {
+            valuesByName[property.Name] = property.Value;
+        }
+
         for (var index = 0; index < names.Count; index++)
         {
-            values[index] = properties?.RootElement.TryGetProperty(names[index], out var value) == true ? CsvText(value) : string.Empty;
+            values[index] = valuesByName.TryGetValue(names[index], out var value) ? CsvText(value) : string.Empty;
         }
 
         values[names.Count] = row.SourceGeometryWkt ?? string.Empty;

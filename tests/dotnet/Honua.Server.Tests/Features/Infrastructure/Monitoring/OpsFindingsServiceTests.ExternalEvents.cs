@@ -3,6 +3,7 @@
 
 using Honua.ControlPlane;
 using Honua.Core.Features.Observability.Abstractions;
+using Honua.Core.Features.Observability.Domain;
 using Honua.Db.Postgres.Features.Observability;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit;
@@ -26,6 +27,9 @@ public sealed partial class OpsFindingsServiceTests
     private const string ActiveAlarm =
         """{"source":"aws.cloudwatch","detail-type":"CloudWatch Alarm State Change","detail":{"state":{"value":"ALARM"}}}""";
 
+    private const string OtherActiveAlarm =
+        """{"source":"aws.cloudwatch","detail-type":"CloudWatch Alarm State Change","resources":["arn:other-alarm"],"detail":{"state":{"value":"ALARM"}}}""";
+
     private const string LowDatabaseStorage =
         """{"source":"aws.rds","detail-type":"RDS DB Instance Event","detail":{"EventCategories":["low storage"]}}""";
 
@@ -37,6 +41,9 @@ public sealed partial class OpsFindingsServiceTests
 
     private const string CertificateAvailable =
         """{"source":"aws.acm","detail-type":"ACM Certificate Available","detail":{}}""";
+
+    private static string DatabaseKeyEvent(string eventId)
+        => $$$"""{"source":"aws.rds","detail-type":"RDS DB Instance Event","detail":{"EventCategories":["failure"],"EventID":"{{{eventId}}}"}}""";
 
     [IntegrationTheory]
     [InlineData(WatchdogObservation)]
@@ -72,6 +79,69 @@ public sealed partial class OpsFindingsServiceTests
 
             Assert.Equal(["certificate-expired", "cloudwatch-alarm", "rds-storage"], ExternalEventRules(whileBroken));
             Assert.Equal(["cloudwatch-alarm"], ExternalEventRules(onceFixed));
+        });
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public Task Evaluate_AlarmUnchangedLongerThanTheEventWindow_StaysOpenUntilItRecovers()
+        => WithExternalEventStoreAsync(async database =>
+        {
+            await database.SeedAsync(ActiveAlarm, count: 1, age: TimeSpan.FromDays(40));
+            await database.SeedAsync(OtherActiveAlarm, count: 1, age: TimeSpan.FromDays(30));
+            await database.SeedAsync(FailedBatchJob, count: 1, age: TimeSpan.FromDays(40));
+            await database.Store.AppendAsync(new OpsExternalEvent("later", DateTimeOffset.UtcNow, WatchdogObservation));
+            var whileActive = await EvaluateExternalEventsAsync(database.Store);
+            await database.SeedAsync(ActiveAlarm.Replace("ALARM", "OK", StringComparison.Ordinal), count: 1, age: TimeSpan.FromDays(20));
+            var onceOneRecovered = await EvaluateExternalEventsAsync(database.Store);
+
+            Assert.Equal(["cloudwatch-alarm", "cloudwatch-alarm"], ExternalEventRules(whileActive));
+            Assert.Equal(EvidencePostureVocabulary.Completeness.Complete, ExternalEventCompleteness(whileActive));
+            Assert.Equal("arn:other-alarm", Assert.Single(onceOneRecovered.Findings, f => f.Rule == "cloudwatch-alarm").Subject.TargetId);
+        });
+
+    [IntegrationTheory]
+    [InlineData(OpsDatabaseKeyEventIds.LosingAccess, OpsDatabaseKeyEventIds.Accessible)]
+    [InlineData(OpsDatabaseKeyEventIds.Inaccessible, OpsDatabaseKeyEventIds.Accessible)]
+    [InlineData(OpsDatabaseKeyEventIds.Inaccessible, OpsDatabaseKeyEventIds.DatabaseDeleted)]
+    [Operation(Operations.TestInfrastructure)]
+    public Task Evaluate_DatabaseKeyLostLongerThanTheEventWindow_StaysOpenUntilItIsAccessibleOrTheDatabaseIsDeleted(string lost, string closing)
+        => WithExternalEventStoreAsync(async database =>
+        {
+            await database.SeedAsync(DatabaseKeyEvent(lost), count: 1, age: TimeSpan.FromDays(40));
+            await database.SeedAsync(LowDatabaseStorage, count: 1, age: TimeSpan.FromDays(30));
+            await database.Store.AppendAsync(new OpsExternalEvent("later", DateTimeOffset.UtcNow, WatchdogObservation));
+            var whileLost = await EvaluateExternalEventsAsync(database.Store);
+            await database.SeedAsync(DatabaseKeyEvent(closing), count: 1, age: TimeSpan.FromDays(20));
+            var onceClosed = await EvaluateExternalEventsAsync(database.Store);
+
+            Assert.Equal(["rds-key-inaccessible"], ExternalEventRules(whileLost));
+            Assert.Empty(ExternalEventRules(onceClosed));
+        });
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public Task Evaluate_FailedDeployment_ShowsItsReasonInTheInboxAndTheNotice()
+        => WithExternalEventStoreAsync(async database =>
+        {
+            const string reason = "ECS deployment circuit breaker: tasks failed to start.";
+            await database.SeedAsync(
+                $$$"""{"source":"aws.ecs","detail-type":"ECS Deployment State Change","detail":{"eventName":"SERVICE_DEPLOYMENT_FAILED","reason":"{{{reason}}}"}}""",
+                count: 1, age: TimeSpan.FromMinutes(5));
+
+            var finding = Assert.Single((await EvaluateExternalEventsAsync(database.Store)).Findings, f => f.Rule == "ecs-deployment-failed");
+            var schedule = new OpsNotificationSchedule
+            {
+                Source = "finding",
+                SubjectId = finding.Id,
+                EpisodeId = Guid.NewGuid(),
+                FirstSeenAt = finding.DetectedAt,
+                Severity = finding.Severity,
+                NoticeNumber = 0,
+                Revision = 1,
+            };
+
+            Assert.Contains(reason, OpsFindingResponseMapper.Map(finding).Explanation, StringComparison.Ordinal);
+            Assert.Contains(reason, OpsReminderNotices.ForFinding(schedule, finding).Body, StringComparison.Ordinal);
         });
 
     [IntegrationTest]
@@ -129,14 +199,14 @@ public sealed partial class OpsFindingsServiceTests
 
     private sealed class ExternalEventDatabase(PostgresFixture fixture, string schema)
     {
-        public IOpsExternalEventStore Store { get; } = new PostgresOpsExternalEventStore(
+        public PostgresOpsExternalEventStore Store { get; } = new(
             new TestDatabaseConnectionProvider(fixture.DataSource, () => schema), schema);
 
         public async Task SeedAsync(string envelope, int count, TimeSpan age)
         {
             await using var command = fixture.DataSource.CreateCommand($"""
-                INSERT INTO "{schema}".ops_external_events (event_id, occurred_at, body)
-                SELECT id, occurred_at, @envelope::jsonb || jsonb_build_object('id', id, 'time', occurred_at, 'resources', jsonb_build_array('arn:test'))
+                INSERT INTO "{schema}".ops_external_events (event_id, occurred_at, received_at, body)
+                SELECT id, occurred_at, occurred_at, jsonb_build_object('resources', jsonb_build_array('arn:test')) || @envelope::jsonb || jsonb_build_object('id', id, 'time', occurred_at)
                 FROM (
                     SELECT gen_random_uuid()::text AS id, now() - @age + make_interval(secs => number) AS occurred_at
                     FROM generate_series(1, @count) AS number

@@ -27,7 +27,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
     private readonly IAlertDispatchHealth _alertHealth;
     private readonly ProductionMetricsCollector _metricsCollector;
     private readonly IOptions<OpsHealthRollupOptions> _rollupOptions;
-    private readonly IExecutionJobStore? _jobStore;
+    private readonly OpsGpQueueReader _gpQueueReader;
     private readonly IOpsHealthRollupStore? _rollupStore;
     private readonly TimeProvider _timeProvider;
     private readonly IManagedComposeObserver? _managedComposeObserver;
@@ -40,7 +40,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
         ProductionMetricsCollector metricsCollector,
         IOptions<OpsHealthRollupOptions> rollupOptions,
         TimeProvider timeProvider,
-        IExecutionJobStore? jobStore = null,
+        OpsGpQueueReader gpQueueReader,
         IOpsHealthRollupStore? rollupStore = null,
         IManagedComposeObserver? managedComposeObserver = null)
     {
@@ -52,7 +52,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
         _metricsCollector = metricsCollector;
         _rollupOptions = rollupOptions;
         _timeProvider = timeProvider;
-        _jobStore = jobStore;
+        _gpQueueReader = gpQueueReader;
         _rollupStore = rollupStore;
     }
 
@@ -63,7 +63,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             .ProbeAsync(DeployPreflightProbe.BackgroundMigrationPlanMaxAge, cancellationToken)
             .ConfigureAwait(false);
         var generatedAt = _timeProvider.GetUtcNow();
-        var gpQueue = await BuildGpQueueViewAsync(generatedAt, cancellationToken).ConfigureAwait(false);
+        var (gpQueue, gpQueueSource) = await _gpQueueReader.ReadAsync(generatedAt, cancellationToken).ConfigureAwait(false);
         var healthMetrics = _metricsCollector.GetHealthMetrics();
         var servingLatencyResult = await BuildServingLatencyViewAsync(cancellationToken).ConfigureAwait(false);
         var servingLatency = servingLatencyResult.View;
@@ -75,6 +75,8 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
         var alertDispatch = BuildAlertDispatchView();
         var database = new OpsDatabaseView
         {
+            ReplicaId = _rollupOptions.Value.ResolveReplicaId(),
+            ClusterReplicaCount = await CountReplicasAsync(cancellationToken).ConfigureAwait(false),
             ConnectionPoolUtilization = healthMetrics.HasDatabaseConnectionPoolUtilization
                 ? healthMetrics.DatabaseConnectionPoolUtilization
                 : null,
@@ -96,32 +98,10 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
                 generatedAt,
                 SectionValidity),
             BuildServingLatencySource(servingLatencyResult, generatedAt),
-            gpQueue.Available
-                ? EvidencePostureFactory.Complete(
-                    EvidencePostureVocabulary.SourceIds.GpQueue,
-                    EvidencePostureVocabulary.BackendKinds.DurableStore,
-                    "execution-job-store",
-                    generatedAt,
-                    SectionValidity)
-                : EvidencePostureFactory.NotConfigured(
-                    EvidencePostureVocabulary.SourceIds.GpQueue,
-                    EvidencePostureVocabulary.BackendKinds.DurableStore,
-                    "execution-job-store"),
+            gpQueueSource,
             BuildAlertDispatchSource(alertDispatch),
             release.EvidencePosture!.Sources.Single(source => source.SourceId == EvidencePostureVocabulary.SourceIds.DeployRelease),
-            database.HasConnectionPoolData
-                ? EvidencePostureFactory.Complete(
-                    EvidencePostureVocabulary.SourceIds.DatabaseCache,
-                    EvidencePostureVocabulary.BackendKinds.InProcess,
-                    "production-metrics",
-                    generatedAt,
-                    SectionValidity)
-                : EvidencePostureFactory.Unavailable(
-                    EvidencePostureVocabulary.SourceIds.DatabaseCache,
-                    EvidencePostureVocabulary.BackendKinds.InProcess,
-                    "production-metrics",
-                    EvidencePostureVocabulary.ReasonCodes.SourceUnavailable,
-                    maximumAge: SectionValidity),
+            BuildDatabaseSource(database, generatedAt),
         };
 
         if (managedTargets.Count > 0) sectionSources.Add(ManagedComposeObserver.Source(managedTargets));
@@ -143,7 +123,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             EvidencePosture = EvidencePostureFactory.Build(generatedAt, [aggregate, .. validatedSections]),
             GeneratedAt = generatedAt,
             OverallStatus = managedTargets.Any(target => target.Status == "Unhealthy") ? "Unhealthy"
-                : (managedTargets.Any(target => target.Status == "Unknown") || gpQueue.FailedLast24h > 0)
+                : (managedTargets.Any(target => target.Status == "Unknown") || gpQueue.FailedLast24h > 0 || OpsGpQueueReader.CouldNotRead([gpQueueSource]))
                     && healthReport.Status == HealthStatus.Healthy
                     ? "Degraded" : healthReport.Status.ToString(),
             ManagedTargets = managedTargets,
@@ -156,7 +136,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
         };
     }
 
-    private static readonly TimeSpan SectionValidity = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan SectionValidity = TimeSpan.FromMinutes(2);
 
     // A failed cluster read leaves this replica reporting only its own samples, never a complete cluster posture.
     private static EvidenceSourceEnvelope BuildServingLatencySource(
@@ -185,6 +165,63 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
                 generatedAt,
                 SectionValidity,
                 coverage);
+    }
+
+    // The pool, cache and error figures come from the replica that answers; peers are not read.
+    private static EvidenceSourceEnvelope BuildDatabaseSource(OpsDatabaseView database, DateTimeOffset generatedAt)
+    {
+        if (!database.HasConnectionPoolData)
+        {
+            return EvidencePostureFactory.Unavailable(
+                EvidencePostureVocabulary.SourceIds.DatabaseCache,
+                EvidencePostureVocabulary.BackendKinds.InProcess,
+                "production-metrics",
+                EvidencePostureVocabulary.ReasonCodes.SourceUnavailable,
+                maximumAge: SectionValidity);
+        }
+
+        var coverage = new EvidenceSourceCoverage { ObservedReplicaCount = 1, ExpectedReplicaCount = database.ClusterReplicaCount };
+        return database.ClusterReplicaCount == 1
+            ? EvidencePostureFactory.Complete(
+                EvidencePostureVocabulary.SourceIds.DatabaseCache,
+                EvidencePostureVocabulary.BackendKinds.InProcess,
+                "production-metrics",
+                generatedAt,
+                SectionValidity,
+                coverage)
+            : EvidencePostureFactory.Partial(
+                EvidencePostureVocabulary.SourceIds.DatabaseCache,
+                EvidencePostureVocabulary.BackendKinds.InProcess,
+                "production-metrics",
+                generatedAt,
+                SectionValidity,
+                EvidencePostureVocabulary.ReasonCodes.IncompleteCoverage,
+                coverage);
+    }
+
+    // Every process stores its vitals on each flush, also when it served no requests. Until this process finds its own
+    // row, the store does not show who is running, so the count stays unknown.
+    private async Task<int?> CountReplicasAsync(CancellationToken cancellationToken)
+    {
+        if (_rollupStore is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var options = _rollupOptions.Value;
+            var now = _timeProvider.GetUtcNow();
+            var vitals = await _rollupStore
+                .ReadVitalsAsync(OpsHealthRollupTier.OneMinute, now - options.ReplicaPresenceWindow, now.AddMinutes(1), cancellationToken)
+                .ConfigureAwait(false);
+            var replicas = vitals.Select(row => row.ReplicaId).ToHashSet(StringComparer.Ordinal);
+            return replicas.Contains(options.ResolveReplicaId()) ? replicas.Count : null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     // A dispatcher that has not completed a poll leaves its observation time missing.
@@ -347,44 +384,6 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
                 ClusterReplicaCount = clusterReplicaCount,
             },
             rollupDegraded);
-    }
-
-    private async Task<OpsGpQueueView> BuildGpQueueViewAsync(DateTimeOffset generatedAt, CancellationToken cancellationToken)
-    {
-        if (_jobStore is null)
-        {
-            return new OpsGpQueueView { TotalActive = 0, Available = false, Buckets = [] };
-        }
-
-        var activeJobs = await _jobStore.ListActiveAsync(kind: null, cancellationToken: cancellationToken).ConfigureAwait(false);
-        var queueDepth = ControlPlaneTelemetry.ComputeQueueDepth(activeJobs);
-        var buckets = queueDepth
-            .Select(entry => new OpsGpQueueBucketView
-            {
-                Status = entry.Status,
-                Backend = entry.Backend,
-                Count = entry.Count,
-            })
-            .OrderBy(bucket => bucket.Status, StringComparer.Ordinal)
-            .ThenBy(bucket => bucket.Backend, StringComparer.Ordinal)
-            .ToList();
-
-        var recentFailures = (await OpsFindingsService
-            .QueryRecentFailedJobsAsync(_jobStore, generatedAt, cancellationToken)
-            .ConfigureAwait(false)).Jobs;
-        var failedByKind = recentFailures
-            .GroupBy(static job => job.Spec.Kind.ToString(), StringComparer.Ordinal)
-            .OrderBy(static group => group.Key, StringComparer.Ordinal)
-            .ToDictionary(static group => group.Key, static group => group.Count(), StringComparer.Ordinal);
-
-        return new OpsGpQueueView
-        {
-            TotalActive = buckets.Sum(bucket => bucket.Count),
-            Available = true,
-            Buckets = buckets,
-            FailedLast24h = recentFailures.Count,
-            FailedByKindLast24h = failedByKind,
-        };
     }
 
     private OpsAlertDispatchView BuildAlertDispatchView()

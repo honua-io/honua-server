@@ -26,27 +26,33 @@ internal sealed class RecentErrorBuffer
     public string InstanceId => _instanceId;
 
     public void Record(HttpContext context, StandardErrorResponse errorResponse)
-        => Record(context, errorResponse.StatusCode, errorResponse.Title, errorResponse.Detail);
-
-    public void Record(
-        HttpContext context,
-        int statusCode,
-        string title,
-        string detail,
-        bool includeClientErrors = false)
     {
-        var minimumStatusCode = includeClientErrors
-            ? StatusCodes.Status400BadRequest
-            : StatusCodes.Status500InternalServerError;
-        if (_capacity <= 0 || statusCode < minimumStatusCode)
+        if (errorResponse.StatusCode >= StatusCodes.Status500InternalServerError)
+        {
+            Append(context, errorResponse, RecentErrorClassification.ErrorTypeOf(errorResponse));
+        }
+    }
+
+    // The title of an OGC exception is its exception code. Client errors are recorded too.
+    public void RecordOgcException(HttpContext context, StandardErrorResponse exception)
+    {
+        if (exception.StatusCode >= StatusCodes.Status400BadRequest)
+        {
+            Append(context, exception, RecentErrorClassification.ErrorTypeOf(exception.Title, exception.StatusCode));
+        }
+    }
+
+    private void Append(HttpContext context, StandardErrorResponse errorResponse, string errorType)
+    {
+        if (_capacity <= 0)
         {
             return;
         }
 
-        var message = RecentErrorSanitizer.Sanitize(detail);
+        var message = RecentErrorSanitizer.Sanitize(errorResponse.Detail);
         if (string.IsNullOrWhiteSpace(message))
         {
-            message = RecentErrorSanitizer.Sanitize(title);
+            message = RecentErrorSanitizer.Sanitize(errorResponse.Title);
         }
 
         var entry = new RecentErrorEntry
@@ -54,8 +60,10 @@ internal sealed class RecentErrorBuffer
             Timestamp = DateTimeOffset.UtcNow,
             CorrelationId = string.IsNullOrWhiteSpace(context.TraceIdentifier) ? "unknown" : context.TraceIdentifier,
             Path = RedactRequestPath(context),
-            StatusCode = statusCode,
-            Message = message
+            StatusCode = errorResponse.StatusCode,
+            Message = message,
+            ErrorType = errorType,
+            RouteTemplate = RecentErrorClassification.RouteTemplateOf(context)
         };
 
         lock (_lock)

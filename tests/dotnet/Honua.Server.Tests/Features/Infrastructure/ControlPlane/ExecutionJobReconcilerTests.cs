@@ -782,6 +782,7 @@ public sealed partial class ExecutionJobReconcilerTests
         {
             AttemptCount = 1,
             ProviderOperationId = "provider-failed",
+            RasterExecutionJson = "{}",
             RetryPolicy = retryPolicy
         };
 
@@ -811,6 +812,7 @@ public sealed partial class ExecutionJobReconcilerTests
         stored.ProviderOperationId.Should().BeNull();
         stored.PercentComplete.Should().BeNull();
         stored.ErrorMessage.Should().BeNull();
+        stored.RasterExecutionJson.Should().BeNull("it describes the failed attempt");
         stored.CurrentPhase.Should().Be("Retrying (attempt 2/3)");
         stored.NextRetryAt.Should().NotBeNull();
         stored.NextRetryAt!.Value.Should().BeCloseTo(before.AddSeconds(15), TimeSpan.FromSeconds(3));

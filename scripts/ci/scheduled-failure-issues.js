@@ -4,7 +4,7 @@
 // repositories: opened on the first failure, a comment per later failing run, closed on green and
 // reopened (not duplicated) when the job fails again. A workflow listed in `stopTheLine` also keeps
 // one owner issue for the whole red run. Called by .github/workflows/scheduled-failure-issues.yml.
-// Plain REST calls only; no model is involved. This repository is public, so logs and the
+// Plain API calls only; no model is involved. This repository is public, so logs and the
 // job summary never name a private repository.
 
 const LABEL = 'scheduled-failure';
@@ -19,6 +19,17 @@ const DEFAULT_RUNS_PER_WORKFLOW = 6;
 const DEFAULT_LOOKBACK_HOURS = 72;
 const SHORT_SHA = 10;
 const PRIVATE_LABEL = 'a private repository';
+const TIME_LIMIT = /^The job has exceeded the maximum execution time of /;
+const CANCELLED_JOBS_QUERY = `query($suite: ID!) {
+  node(id: $suite) {
+    ... on CheckSuite {
+      checkRuns(first: 100, filterBy: { checkType: LATEST, conclusions: [CANCELLED] }) {
+        pageInfo { hasNextPage }
+        nodes { databaseId annotations(first: 50) { pageInfo { hasNextPage } nodes { message } } }
+      }
+    }
+  }
+}`;
 
 const markerFor = key => `<!-- ${LABEL} key=${key} -->`;
 const runMarkerFor = run => `<!-- ${LABEL} run=${run.id} -->`;
@@ -59,14 +70,43 @@ function isSweptRun(ctx, run) {
   return run.event === 'schedule' || isRuledBotDispatch(ctx, run);
 }
 
+// GitHub reports a job stopped by its own time limit as cancelled, like one stopped by a person or
+// by a newer run; only the job's annotation tells them apart. One request covers all of a run's jobs.
+async function timedOutJobIds(ctx, run) {
+  const { node } = await ctx.github.graphql(CANCELLED_JOBS_QUERY, { suite: run.check_suite_node_id });
+  if (!node?.checkRuns) throw new Error('no check results returned');
+  const { nodes: jobs, pageInfo } = node.checkRuns;
+  const timedOut = jobs.filter(job => job.annotations.nodes.some(({ message }) => TIME_LIMIT.test(message)));
+  const incomplete = pageInfo.hasNextPage || jobs.some(job => job.annotations.pageInfo.hasNextPage);
+  if (!timedOut.length && incomplete) throw new Error('the list of annotations is incomplete');
+  return new Set(timedOut.map(job => job.databaseId));
+}
+
+// A cancelled run whose reason cannot be read is no result: neither a failure nor a pass.
+async function hitTimeLimit(ctx, run) {
+  try {
+    const jobIds = await timedOutJobIds(ctx, run);
+    ctx.timedOutJobs.set(run.id, jobIds);
+    return jobIds.size > 0;
+  } catch (error) {
+    const which = ctx.isPrivate ? `a run in ${ctx.label}` : `${ctx.label} run ${run.id}`;
+    const detail = ctx.isPrivate ? `HTTP ${error.status || 'error'}` : error.message;
+    ctx.core.warning(`cannot read why ${which} was cancelled, so it counts as no result: ${detail}`);
+    return false;
+  }
+}
+
+const jobFailed = (ctx, run, job) =>
+  FAILED.has(job.conclusion) || Boolean(ctx.timedOutJobs.get(run.id)?.has(job.id));
+
 // Settled swept runs per workflow path, oldest first.
-function runsByWorkflow(ctx, runs) {
+async function runsByWorkflow(ctx, runs) {
   const byPath = new Map();
   const seen = new Set();
   for (const run of runs) {
-    if (seen.has(run.id) || run.status !== 'completed' || !SETTLED.has(run.conclusion)) continue;
-    if (!isSweptRun(ctx, run)) continue;
+    if (seen.has(run.id) || run.status !== 'completed' || !isSweptRun(ctx, run)) continue;
     seen.add(run.id);
+    if (!SETTLED.has(run.conclusion) && !(run.conclusion === 'cancelled' && await hitTimeLimit(ctx, run))) continue;
     if (!byPath.has(run.path)) byPath.set(run.path, []);
     byPath.get(run.path).push(run);
   }
@@ -126,11 +166,11 @@ function redactLogs(github, privateNames) {
 }
 
 // Gate and summary jobs fail because a job they need failed; they get an issue only when nothing else
-// failed. A job cancelled by its own timeout stands in when no job concluded failed.
+// failed. Cancelled jobs stand in when a failed run has no failed job.
 async function failedJobs(ctx, run) {
   const jobs = await jobsOf(ctx, run);
   const failed = jobs
-    .filter(job => FAILED.has(job.conclusion))
+    .filter(job => jobFailed(ctx, run, job))
     .sort((a, b) => Date.parse(a.started_at || 0) - Date.parse(b.started_at || 0));
   const downstream = new RegExp(ctx.config.downstreamJobPattern || '^$');
   const causes = failed.filter(job => !downstream.test(job.name));
@@ -369,7 +409,7 @@ async function latestJobVerdict(ctx, { path, runs, key, after }) {
     if (run.id <= after) return null;
     const job = (await jobsOf(ctx, run)).find(item => jobKeyOf(path, item.name) === key);
     if (job?.conclusion === 'success') return { run, job };
-    if (FAILED.has(job?.conclusion)) return null;
+    if (job && jobFailed(ctx, run, job)) return null;
   }
   return null;
 }
@@ -404,7 +444,7 @@ async function sweepWorkflow(ctx, { path, runs, issues }) {
 
 async function sweepRepo(ctx) {
   const since = isoSeconds(new Date(ctx.now.getTime() - (ctx.config.lookbackHours || DEFAULT_LOOKBACK_HOURS) * HOUR));
-  const byPath = runsByWorkflow(ctx, await listRuns(ctx, since));
+  const byPath = await runsByWorkflow(ctx, await listRuns(ctx, since));
   const known = await knownIssues(ctx, since);
   for (const [path, swept] of byPath) {
     const runs = await withoutHandoffs(ctx, path, swept);
@@ -426,7 +466,7 @@ async function sweep({ github, core, config, owner, now = new Date() }) {
     const label = repo.private ? PRIVATE_LABEL : repo.name;
     const ctx = {
       ...shared, repo: repo.name, defaultBranch: repo.default_branch, isPrivate: Boolean(repo.private), label,
-      commentCache: new Map(), workflowNames: new Map(), jobCache: new Map(),
+      commentCache: new Map(), workflowNames: new Map(), jobCache: new Map(), timedOutJobs: new Map(),
     };
     try {
       await sweepRepo(ctx);

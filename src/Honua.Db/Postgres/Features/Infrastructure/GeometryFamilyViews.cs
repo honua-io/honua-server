@@ -62,19 +62,24 @@ internal static class GeometryFamilyViews
         _ => throw new ArgumentOutOfRangeException(nameof(family), family, "Unknown geometry family.")
     };
 
+    // Rows without geometry belong to no family, so every family keeps them rather than losing them from all layers.
+    internal static string RowPredicate(FamilyFilter filter)
+    {
+        var geometryColumn = SqlIdentifier.QuoteIdentifier(filter.GeometryColumn);
+        return $"{geometryColumn} IS NULL OR GeometryType({geometryColumn}) IN ({TypeList(filter.Family)})";
+    }
+
     // The comment marks the view as Honua's and records the column it filters on, so an
-    // import can recreate it without reading the layer catalog. Rows without geometry belong
-    // to no family, so every family view keeps them rather than losing them from all layers.
+    // import can recreate it without reading the layer catalog.
     internal static string CreateSql(string schema, string table, FamilyFilter filter)
     {
         var view = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(ViewName(table, filter.Family))}";
         var marker = (MarkerPrefix + filter.GeometryColumn).Replace("'", "''", StringComparison.Ordinal);
-        var geometryColumn = SqlIdentifier.QuoteIdentifier(filter.GeometryColumn);
         return $"""
             CREATE OR REPLACE VIEW {view} AS
             SELECT *
             FROM {SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}
-            WHERE {geometryColumn} IS NULL OR GeometryType({geometryColumn}) IN ({TypeList(filter.Family)})
+            WHERE {RowPredicate(filter)}
             WITH LOCAL CHECK OPTION;
             COMMENT ON VIEW {view} IS '{marker}';
             """;

@@ -89,6 +89,31 @@ public enum RasterTelemetryOutcome
     Refused,
 }
 
+// What ended a failed execution. Capacity is split by resource because each needs a different fix.
+public enum RasterTelemetryFailureClass
+{
+    [JsonStringEnumMemberName("scratch-capacity")]
+    ScratchCapacity,
+
+    [JsonStringEnumMemberName("memory-capacity")]
+    MemoryCapacity,
+
+    [JsonStringEnumMemberName("time-limit")]
+    TimeLimit,
+
+    [JsonStringEnumMemberName("artifact-storage")]
+    ArtifactStorage,
+
+    [JsonStringEnumMemberName("algorithm")]
+    Algorithm,
+
+    [JsonStringEnumMemberName("input")]
+    Input,
+
+    [JsonStringEnumMemberName("other")]
+    Other,
+}
+
 public enum RasterTelemetryPhase
 {
     [JsonStringEnumMemberName("queue")]

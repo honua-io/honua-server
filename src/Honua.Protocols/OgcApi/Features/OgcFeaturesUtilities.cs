@@ -96,6 +96,7 @@ internal static class OgcFeaturesUtilities
 
     // CRS constants
     public const string Crs84Uri = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
+    public const string Crs84hUri = "http://www.opengis.net/def/crs/OGC/0/CRS84h";
     public const string Epsg4326Uri = "http://www.opengis.net/def/crs/EPSG/0/4326";
     public const string Epsg3857Uri = "http://www.opengis.net/def/crs/EPSG/0/3857";
     public const string WfsNamespace = "http://www.opengis.net/wfs/2.0";
@@ -129,6 +130,11 @@ internal static class OgcFeaturesUtilities
             }
         }
 
+        if (resource.Display?.HasZ == true && definitions.TryGetValue(Crs84Uri, out var crs84))
+        {
+            definitions[Crs84hUri] = crs84 with { Uri = Crs84hUri };
+        }
+
         var srid = resource.ReadSrid();
         if (srid.HasValue)
         {
@@ -158,6 +164,11 @@ internal static class OgcFeaturesUtilities
     public static string NormalizeCrsUri(string crs)
     {
         var trimmed = crs.Trim();
+        if (CrsIdentifier.IsCrs84h(trimmed))
+        {
+            return Crs84hUri;
+        }
+
         return SpatialReferenceHelpers.TryParseCrsDefinition(trimmed, out var definition)
             ? definition.Uri
             : trimmed;

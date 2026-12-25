@@ -112,6 +112,50 @@ public sealed class McpAccessAuditTests
         details.Should().Be($$$"""{"targets":{"serviceId":"{{{new string('s', 128)}}}"}}""");
     }
 
+    [UnitTest]
+    public void ToolDetails_NamesTheLayersOfAMapAndTheAdministrativeTargets()
+    {
+        using var map = JsonDocument.Parse(
+            """{"layers":[{"serviceId":"parcels","serviceLayerIndex":0,"filter":"owner = 'x'"},{"serviceId":"roads","serviceLayerIndex":2}],"width":400}""");
+        using var admin = JsonDocument.Parse(
+            """{"storageLayerId":7,"serviceName":"parcels","processId":"buffer","proposalId":"p-1","id":"role-1","description":"x"}""");
+
+        McpAccessAudit.ToolDetails(map.RootElement, errorCode: null).Should().Be(
+            """{"targets":{"layers":[{"serviceId":"parcels","serviceLayerIndex":0},{"serviceId":"roads","serviceLayerIndex":2}]}}""");
+        McpAccessAudit.ToolDetails(admin.RootElement, errorCode: null).Should().Be(
+            """{"targets":{"storageLayerId":7,"serviceName":"parcels","processId":"buffer","proposalId":"p-1","id":"role-1"}}""");
+    }
+
+    [UnitTest]
+    public async Task CancelledToolCall_LeavesOneRecord()
+    {
+        var auditLog = new RecordingAuditLog();
+
+        var call = () => DispatchAsync(
+            Surface(),
+            Context(auditLog),
+            ("tools/call",
+            """{"name":"honua_query_features","arguments":{"serviceId":"svc-a","fail":"cancelled"}}"""));
+
+        await call.Should().ThrowAsync<OperationCanceledException>();
+        auditLog.Events.Should().ContainSingle().Which.Details.Should()
+            .Be("""{"targets":{"serviceId":"svc-a"},"code":"cancelled"}""");
+    }
+
+    [UnitTest]
+    public async Task OperationResultWithStatusDenied_IsRecordedAsDenied()
+    {
+        var auditLog = new RecordingAuditLog();
+
+        await DispatchAsync(
+            Surface(),
+            Context(auditLog),
+            ("tools/call",
+            """{"name":"honua_query_features","arguments":{"serviceId":"svc-a","fail":"operation-denied"}}"""));
+
+        auditLog.Events.Should().ContainSingle().Which.Outcome.Should().Be(AuditOutcome.Denied);
+    }
+
     private static McpDataAccessSurface Surface() =>
         new(
             [new StubTool("honua_list_layers"), new StubTool("honua_query_features")],
@@ -172,9 +216,19 @@ public sealed class McpAccessAuditTests
         public Task<McpToolsCallResult> InvokeAsync(
             HttpContext httpContext, JsonElement? arguments, CancellationToken cancellationToken)
         {
-            if (arguments is { ValueKind: JsonValueKind.Object } supplied && supplied.TryGetProperty("fail", out _))
+            var failure = arguments is { ValueKind: JsonValueKind.Object } supplied && supplied.TryGetProperty("fail", out var fail)
+                ? fail.GetString()
+                : null;
+            switch (failure)
             {
-                throw new GeoprocessingAuthorizationException(requiresAuthentication: false, "denied");
+                case "denied":
+                    throw new GeoprocessingAuthorizationException(requiresAuthentication: false, "denied");
+                case "cancelled":
+                    throw new OperationCanceledException();
+                case "operation-denied":
+                    var denied = McpToolHelpers.SuccessJsonElement(JsonElement.Parse("""{"status":"Denied"}"""));
+                    denied.IsError = true;
+                    return Task.FromResult(denied);
             }
 
             return Task.FromResult(McpToolHelpers.SuccessJsonElement(JsonElement.Parse("{}")));

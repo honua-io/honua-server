@@ -193,6 +193,28 @@ public static class StartupDatabaseResilience
         return TransientSqlStates.Contains(sqlState, StringComparer.Ordinal);
     }
 
+    // The driver reports a full pool and a server that does not answer as the same exception type; only its texts differ.
+    public static bool IsConnectionPoolExhausted(Exception? exception)
+        => FindDriverTimeout(exception) is { } timeout
+            && timeout.Message.Contains("connection pool has been exhausted", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsDatabaseAnswerTimeout(Exception? exception)
+        => FindDriverTimeout(exception) is { InnerException: { } cause }
+            && cause.Message.Contains("timeout during reading", StringComparison.OrdinalIgnoreCase);
+
+    private static Exception? FindDriverTimeout(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (IsBareNpgsqlException(current) && current.InnerException is TimeoutException)
+            {
+                return current;
+            }
+        }
+
+        return null;
+    }
+
     // The description never includes the provider message, which can carry host names and ports.
     public static string DescribeFailureClass(Exception? exception)
     {
@@ -206,7 +228,7 @@ public static class StartupDatabaseResilience
             return DescribeFailureClass(aggregate.InnerExceptions[0]);
         }
 
-        string? fallback = null;
+        var fallback = DescribeDriverTimeout(exception);
         for (var current = exception; current is not null; current = current.InnerException)
         {
             var typeName = current.GetType().FullName ?? current.GetType().Name;
@@ -241,6 +263,16 @@ public static class StartupDatabaseResilience
         return (exception.GetType().FullName ?? outerName).StartsWith("Npgsql.", StringComparison.Ordinal)
             ? "connection failure (" + outerName + ")"
             : "failure (" + outerName + ")";
+    }
+
+    private static string? DescribeDriverTimeout(Exception exception)
+    {
+        if (IsConnectionPoolExhausted(exception))
+        {
+            return "connection pool exhausted";
+        }
+
+        return IsDatabaseAnswerTimeout(exception) ? "no answer in time" : null;
     }
 
     private static string DescribeSqlStateClass(string sqlState)

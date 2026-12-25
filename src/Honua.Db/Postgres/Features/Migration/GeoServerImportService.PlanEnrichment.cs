@@ -27,6 +27,8 @@ internal sealed partial class GeoServerImportService
         public required Dictionary<string, GeoServerStyleInfo> StylesById { get; init; }
         public required Dictionary<StyleReferenceKey, string[]> StyleIdsByReference { get; init; }
         public required GeoServerSecurityRule[] SecurityRules { get; init; }
+        public required bool SecurityRulesUnavailable { get; init; }
+        public required ILookup<string, MigrationManifestReviewItem> SourceReview { get; init; }
         public required List<MigrationManifestReviewItem> ExtraReview { get; init; }
     }
 
@@ -77,6 +79,8 @@ internal sealed partial class GeoServerImportService
             StylesById = filteredResources.Styles.ToDictionary(GetStyleId, StringComparer.Ordinal),
             StyleIdsByReference = BuildStyleReferenceLookup(filteredResources.Styles),
             SecurityRules = serviceInfo.SecurityRules,
+            SecurityRulesUnavailable = serviceInfo.SecurityRulesUnavailable,
+            SourceReview = filteredResources.SourceReview,
             ExtraReview = extraReview
         };
 
@@ -92,22 +96,24 @@ internal sealed partial class GeoServerImportService
 
         var layerStyles = ResolveLayerStyles(layer, context.StylesById, context.StyleIdsByReference);
         var styleDiff = GeoServerStyleDiffBuilder.BuildForLayer(step.SourceId, layerStyles, _sldConverter);
-        var security = GeoServerSecurityRuleTranslator.TranslateForLayer(layer, context.SecurityRules, step.SourceId);
-        if (styleDiff.Diffs.Length == 0 && security.Dispositions.Length == 0)
+        var security = context.SecurityRulesUnavailable
+            ? GeoServerSecurityRuleTranslator.HoldForUnavailableRules(step.SourceId)
+            : GeoServerSecurityRuleTranslator.TranslateForLayer(layer, context.SecurityRules, step.SourceId);
+        var sourceReview = context.SourceReview[step.SourceId].ToArray();
+        if (styleDiff.Diffs.Length == 0 && security.Dispositions.Length == 0 && security.ReviewItems.Length == 0 && sourceReview.Length == 0)
         {
             return (step, false);
         }
 
-        context.ExtraReview.AddRange(styleDiff.ReviewItems);
-        context.ExtraReview.AddRange(security.ReviewItems);
+        MigrationManifestReviewItem[] reviewItems = [.. styleDiff.ReviewItems, .. security.ReviewItems, .. sourceReview];
+        context.ExtraReview.AddRange(reviewItems);
         var reviewCodes = step.ReviewCodes
-            .Concat(styleDiff.ReviewItems.Select(static item => item.Code))
-            .Concat(security.ReviewItems.Select(static item => item.Code))
+            .Concat(reviewItems.Select(static item => item.Code))
             .Distinct(StringComparer.Ordinal)
             .OrderBy(static code => code, StringComparer.Ordinal)
             .ToArray();
 
-        var holdForReview = security.RequiresManualReview
+        var holdForReview = (security.RequiresManualReview || sourceReview.Length > 0)
             && string.Equals(step.Disposition, "ready", StringComparison.Ordinal);
         return (step with
         {

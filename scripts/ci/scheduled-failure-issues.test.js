@@ -18,7 +18,7 @@ function run(id, file, conclusion) {
     id, workflow_id: file, name: `${file} run ${id}`, path: `.github/workflows/${file}`, status: 'completed', conclusion,
     event: 'schedule', head_branch: 'trunk', head_sha: `${id}`.padEnd(40, 'a'),
     created_at: new Date(Date.parse('2026-11-23T00:00:00Z') + id * 60000).toISOString(),
-    html_url: `https://github.com/honua-io/app/actions/runs/${id}`,
+    html_url: `https://github.com/honua-io/app/actions/runs/${id}`, check_suite_node_id: `suite-${id}`,
   };
 }
 const withRun = (base, extra) => ({ ...base, ...extra });
@@ -87,9 +87,23 @@ function fakeWrites(state) {
   };
 }
 
-function fakeGithub({ runs = [], dispatchRuns = [], jobs = {}, issues = [], comments = {}, labels = ['bug'], repos = REPOS, search = [] }) {
-  const state = { calls: [], nextIssue: 100, runs, dispatchRuns, jobs, issues, comments, labels, repos, search };
-  return { calls: state.calls, issues, comments, paginate: fakeReads(state), request: fakeWrites(state) };
+// `cancelReasons` maps a run to its cancelled jobs' annotations, or to the error the read ends in.
+function fakeGraphql(state) {
+  return async (query, { suite }) => {
+    state.calls.push(['graphql', suite]);
+    const reasons = state.cancelReasons[suite.replace('suite-', '')] || {};
+    if (reasons instanceof Error) throw reasons;
+    if (reasons.node !== undefined) return reasons;
+    const nodes = Object.entries(reasons).map(([id, messages]) => ({
+      databaseId: Number(id), annotations: { pageInfo: { hasNextPage: false }, nodes: messages.map(message => ({ message })) },
+    }));
+    return { node: { checkRuns: { pageInfo: { hasNextPage: false }, nodes } } };
+  };
+}
+
+function fakeGithub({ cancelReasons = {}, runs = [], dispatchRuns = [], jobs = {}, issues = [], comments = {}, labels = ['bug'], repos = REPOS, search = [] }) {
+  const state = { cancelReasons, calls: [], nextIssue: 100, runs, dispatchRuns, jobs, issues, comments, labels, repos, search };
+  return { calls: state.calls, issues, comments, paginate: fakeReads(state), request: fakeWrites(state), graphql: fakeGraphql(state) };
 }
 const core = { info() {}, warning() {} };
 const go = github => sweep({ github, core, config, owner: 'honua-io', now: NOW });
@@ -450,4 +464,87 @@ test('trunk full CI runs are swept whoever dispatched them; affected runs and ot
   const report = await sweep({ github, core, config: ciConfig, owner: 'honua-io', now: NOW });
   assert.deepEqual(report.opened, ['app#100']);
   assert.match(github.issues[0].body, /runs\/1 /);
+});
+
+const TIME_LIMIT = ['The job has exceeded the maximum execution time of 15m0s', 'The operation was canceled.'];
+const BY_NEWER_RUN = ['Canceling since a higher priority waiting request for nightly exists', 'The operation was canceled.'];
+const BY_PERSON = ['The run was canceled by @someone.', 'The operation was canceled.'];
+const openBuildIssue = () => [{ number: 7, state: 'open', body: '<!-- scheduled-failure key=.github/workflows/nightly.yml::Build -->' }];
+const cancelledJob = (id, name, minute) => ({ ...job(name, 'cancelled', minute), id });
+
+test('a run cancelled by a job time limit counts as failed and names only the job that reached it', async () => {
+  const github = fakeGithub({
+    runs: [run(1, 'nightly.yml', 'success'), run(2, 'nightly.yml', 'cancelled')],
+    jobs: { 2: [cancelledJob(20, 'Sibling', 1), cancelledJob(21, 'Soak', 2), job('Lint', 'success', 0)] },
+    cancelReasons: { 2: { 20: ['The operation was canceled.'], 21: TIME_LIMIT } },
+  });
+  assert.deepEqual((await go(github)).opened, ['app#100']);
+  assert.deepEqual(github.issues.map(issue => issue.title), ['Scheduled run failing: nightly / Soak']);
+});
+
+test('a time limit updates the open issue of its job and an older success does not close it', async () => {
+  const issues = openBuildIssue();
+  const github = fakeGithub({
+    runs: [run(1, 'nightly.yml', 'success'), run(2, 'nightly.yml', 'cancelled')], issues,
+    jobs: { 1: [job('Build', 'success', 1)], 2: [cancelledJob(20, 'Build', 1)] }, cancelReasons: { 2: { 20: TIME_LIMIT } },
+  });
+  const report = await go(github);
+  assert.deepEqual([report.opened, report.updated, report.closed], [[], ['app#7'], []]);
+});
+
+test('a time limit is filed next to a job that failed in the same run', async () => {
+  const github = fakeGithub({
+    runs: [run(1, 'nightly.yml', 'cancelled')], cancelReasons: { 1: { 11: TIME_LIMIT } },
+    jobs: { 1: [{ ...job('Build', 'failure', 1), id: 10 }, cancelledJob(11, 'Soak', 2)] },
+  });
+  await go(github);
+  assert.deepEqual(github.issues.map(issue => issue.title),
+    ['Scheduled run failing: nightly / Build', 'Scheduled run failing: nightly / Soak']);
+});
+
+for (const [who, annotations] of [['a newer run', BY_NEWER_RUN], ['a person', BY_PERSON]]) {
+  test(`a run cancelled by ${who} is no result`, async () => {
+    const issues = openBuildIssue();
+    const github = fakeGithub({
+      runs: [run(1, 'nightly.yml', 'cancelled')], issues,
+      jobs: { 1: [cancelledJob(10, 'Build', 1)] }, cancelReasons: { 1: { 10: annotations } },
+    });
+    const report = await go(github);
+    assert.deepEqual([report.opened, report.updated, report.closed, report.errors], [[], [], [], []]);
+  });
+}
+
+const incompleteList = { node: { checkRuns: { pageInfo: { hasNextPage: true }, nodes: [] } } };
+for (const [what, reason] of [['is refused', new Error('Resource not accessible')], ['returns nothing', { node: null }],
+  ['returns part of the list', incompleteList]]) {
+  test(`a cancelled run is logged and is no result when reading its reason ${what}`, async () => {
+    const issues = openBuildIssue();
+    const github = fakeGithub({
+      runs: [run(1, 'nightly.yml', 'cancelled'), run(2, 'other.yml', 'failure')], issues,
+      jobs: { 1: [cancelledJob(10, 'Build', 1)], 2: [job('Test', 'failure', 1)] }, cancelReasons: { 1: reason },
+    });
+    const warnings = [];
+    const report = await sweep({ github, core: { info() {}, warning: text => warnings.push(text) }, config, owner: 'honua-io', now: NOW });
+    assert.deepEqual([report.opened, report.updated, report.closed, report.errors], [['app#100'], [], [], []]);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /^cannot read why app run 1 was cancelled, so it counts as no result: /);
+  });
+}
+
+test('an unreadable cancellation in a private repository is logged without its name, run or error text', async () => {
+  const github = fakeGithub({ repos: [{ ...REPOS[0], private: true }], runs: [run(123, 'nightly.yml', 'cancelled')],
+    cancelReasons: { 123: new Error('app is out of reach') } });
+  const warnings = [];
+  await sweep({ github, core: { info() {}, warning: text => warnings.push(text) }, config, owner: 'honua-io', now: NOW });
+  assert.deepEqual(warnings, ['cannot read why a run in a private repository was cancelled, so it counts as no result: HTTP error']);
+});
+
+test('cancellation reasons are read once per swept cancelled run and for no other run', async () => {
+  const github = fakeGithub({
+    runs: [run(1, 'nightly.yml', 'cancelled'), run(1, 'nightly.yml', 'cancelled'), run(2, 'nightly.yml', 'success'),
+      run(3, 'watchdog.yml', 'cancelled'), run(4, 'other.yml', 'failure')],
+    jobs: { 4: [job('Build', 'failure', 1)] },
+  });
+  await go(github);
+  assert.deepEqual(github.calls.filter(([kind]) => kind === 'graphql'), [['graphql', 'suite-1']]);
 });

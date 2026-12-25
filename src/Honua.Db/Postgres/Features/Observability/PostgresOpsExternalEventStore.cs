@@ -14,11 +14,26 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
 {
     private readonly IAdoNetDatabaseConnectionProvider _connections;
     private readonly string _table;
+    private readonly string _latestEventOfEachCondition;
 
     public PostgresOpsExternalEventStore(IAdoNetDatabaseConnectionProvider connections, string? schemaName = null)
     {
         _connections = connections;
         _table = SchemaSearchPath.QualifyTable("ops_external_events", schemaName);
+        _latestEventOfEachCondition = $"""
+            SELECT DISTINCT ON (body->>'source', body->'resources'->>0) event_id, occurred_at, body FROM {_table}
+            WHERE {string.Join(" OR ", OpsLastingCondition.All.Select(ReportsCondition))}
+            ORDER BY body->>'source', body->'resources'->>0, occurred_at DESC, event_id
+            """;
+    }
+
+    private static string ReportsCondition(OpsLastingCondition condition)
+    {
+        var source = $"body->>'source' = '{condition.Kind.Source}'";
+        var detailType = condition.Kind.DetailType is { } type ? $" AND body->>'detail-type' = '{type}'" : "";
+        var eventIds = condition.EventIds.Count > 0
+            ? $" AND body->'detail'->>'EventID' IN ({string.Join(", ", condition.EventIds.Select(static id => $"'{id}'"))})" : "";
+        return $"({source}{detailType}{eventIds})";
     }
 
     public async Task<OpsExternalEvent> AppendAsync(OpsExternalEvent externalEvent, CancellationToken cancellationToken = default)
@@ -41,9 +56,11 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
             canonical = new OpsExternalEvent(reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetString(2));
         }
 
-        command.CommandText = $"DELETE FROM {_table} WHERE received_at < now() - interval '30 days'";
-        command.Parameters.Clear();
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await using var prune = new NpgsqlCommand($"""
+            DELETE FROM {_table} WHERE received_at < now() - interval '30 days'
+              AND event_id NOT IN (SELECT event_id FROM ({_latestEventOfEachCondition}) AS condition)
+            """, connection, transaction);
+        await prune.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return canonical;
     }
@@ -68,6 +85,22 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
         command.Parameters.AddWithValue("sources", NpgsqlDbType.Array | NpgsqlDbType.Text, query.Kinds.Select(static kind => kind.Source).ToArray());
         command.Parameters.AddWithValue("detail_types", NpgsqlDbType.Array | NpgsqlDbType.Text, query.Kinds.Select(static kind => kind.DetailType).ToArray());
         command.Parameters.AddWithValue("page_size", NpgsqlDbType.Integer, query.PageSize);
+        return await ReadEventsAsync(command, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<OpsExternalEvent>> ReadUnchangedConditionsAsync(DateTimeOffset unchangedSince, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connections.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand($"""
+            SELECT event_id, occurred_at, body::text FROM ({_latestEventOfEachCondition}) AS condition
+            WHERE occurred_at < @unchanged_since
+            """, connection);
+        command.Parameters.AddWithValue("unchanged_since", NpgsqlDbType.TimestampTz, unchangedSince);
+        return await ReadEventsAsync(command, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<List<OpsExternalEvent>> ReadEventsAsync(NpgsqlCommand command, CancellationToken cancellationToken)
+    {
         var events = new List<OpsExternalEvent>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

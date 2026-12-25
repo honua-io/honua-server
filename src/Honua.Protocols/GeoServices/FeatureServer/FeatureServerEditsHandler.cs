@@ -904,12 +904,10 @@ internal sealed partial class FeatureServerEditsHandler(
                 CaptureOwnerGuard(context, resource, ownerSnapshots, internalObjectId);
                 context.UpdateFeatures.Add(updateFeature);
                 // The full merged row above serves rules, validation, hooks and events. The
-                // DEFAULT writer receives only what this request changes, so the row it locks
-                // supplies every other field and the omitted geometry. The versioned
-                // overlay writer persists the payload verbatim and keeps the merged row.
-                context.UpdateWriteFeatures.Add(versionContext is { IsDefault: false }
-                    ? updateFeature
-                    : CreatePartialUpdateWritePayload(updateFeature, existingFeature.Value, update, requestHasGeometry, resource));
+                // writer receives only what this request changes, so the row it locks
+                // supplies every other field and the omitted geometry.
+                context.UpdateWriteFeatures.Add(
+                    CreatePartialUpdateWritePayload(updateFeature, existingFeature.Value, update, requestHasGeometry, resource));
                 context.UpdateIndexes.Add(i);
                 context.UpdateObjectIds.Add(objectId);
                 context.UpdateGlobalIds.Add(slotGlobalIds[i]
@@ -2224,7 +2222,7 @@ internal sealed partial class FeatureServerEditsHandler(
     {
         if (request.ReplaceAttributes || !merged.PreserveOmittedMaskedAttributes)
         {
-            return merged;
+            return OmitUnchangedReadOnlyFields(merged, snapshot, resource);
         }
 
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
@@ -2269,6 +2267,18 @@ internal sealed partial class FeatureServerEditsHandler(
             PreserveOmittedGeometry = !requestHasGeometry
         };
     }
+
+    // The writer keeps the stored value of a read-only field that a replacement does not name.
+    private static Feature OmitUnchangedReadOnlyFields(Feature replacement, Feature snapshot, MetadataV2Object resource)
+        => replacement with
+        {
+            Attributes = replacement.Attributes.RemoveRange(resource.SchemaFields
+                .Where(field => AttributeMutationPolicy.IsReadOnlyOnUpdate(resource, field) &&
+                    replacement.Attributes.TryGetValue(field.Name, out var value) &&
+                    snapshot.Attributes.TryGetValue(field.Name, out var stored) &&
+                    Equals(value, stored))
+                .Select(static field => field.Name))
+        };
 
     private static FeatureEditBatch WithDeleteRuleGuards(
         FeatureEditBatch batch,

@@ -102,8 +102,8 @@ public sealed partial class StreamingFileImportStagingTableTests
         using var command = new NpgsqlCommand("""
             INSERT INTO honua.services (service_name) VALUES (@service);
             WITH layer AS (
-                INSERT INTO honua.layers (layer_id, layer_name, table_schema, table_name, geometry_type, srid, storage_srid)
-                SELECT COALESCE(max(layer_id), 0) + 100000, @service, @schema, @relation, 'Geometry', 4326, 4326 FROM honua.layers
+                INSERT INTO honua.layers (layer_id, layer_name, table_schema, table_name, geometry_type, srid, storage_srid, primary_key_column)
+                SELECT COALESCE(max(layer_id), 0) + 100000, @service, @schema, @relation, 'Geometry', 4326, 4326, 'id' FROM honua.layers
                 RETURNING layer_id)
             INSERT INTO honua.service_layers (service_name, layer_id, layer_order) SELECT @service, layer_id, 0 FROM layer;
             """, connection);

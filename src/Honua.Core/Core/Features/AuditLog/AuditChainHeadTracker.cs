@@ -13,6 +13,9 @@ internal sealed record AuditChainVerificationContext
 
     // Already checked against the chain key by the caller.
     public AuditChainAnchor? Anchor { get; init; }
+
+    // Age of the key that signed the anchor: 0 for the current key.
+    public int AnchorKeyAge { get; init; }
 }
 
 internal readonly record struct AuditChainBreak(long? AuditId, string Reason);
@@ -24,6 +27,9 @@ internal readonly record struct AuditChainObservedRow(AuditChainLink Link, strin
 
     // True when the chain key covers the row: its own digest is keyed, or a keyed attestation names it.
     public bool CoveredByKey { get; init; }
+
+    // True when the key that signed the published head is closed at this point of the chain.
+    public bool AnchorKeyClosed { get; init; }
 }
 
 // Row links prove that every row between two survivors is still present. Numbered rows, retention markers and the anchor
@@ -190,7 +196,7 @@ internal sealed class AuditChainHeadTracker
         if (row.Link.AuditId == anchor.AuditId)
         {
             _anchorReached = true;
-            return string.Equals(row.EntryHash, anchor.EntryHash, StringComparison.Ordinal) ? null : Rewritten(row, anchor);
+            return string.Equals(row.EntryHash, anchor.EntryHash, StringComparison.Ordinal) ? CheckAnchorKey(row, anchor) : Rewritten(row, anchor);
         }
 
         _startedAfterAnchor |= !_started && _startedAfterRemovedRows;
@@ -205,8 +211,15 @@ internal sealed class AuditChainHeadTracker
         }
 
         _anchorReached = true;
-        return sequence > anchor.Sequence ? null : Rewritten(row, anchor);
+        return sequence > anchor.Sequence ? CheckAnchorKey(row, anchor) : Rewritten(row, anchor);
     }
+
+    private static AuditChainBreak? CheckAnchorKey(in AuditChainObservedRow row, AuditChainAnchor anchor)
+        => row.AnchorKeyClosed
+            ? new AuditChainBreak(
+                row.Link.AuditId,
+                $"the published chain head at chain_seq {anchor.Sequence}, audit_id {anchor.AuditId} is signed with a retired audit chain key after the overlap for that key ended.")
+            : null;
 
     private static AuditChainBreak Rewritten(in AuditChainObservedRow row, AuditChainAnchor anchor)
         => new(

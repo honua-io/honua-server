@@ -13,6 +13,7 @@ using Honua.Ai.Protocols.Mcp.Views;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 
@@ -146,7 +147,7 @@ internal sealed partial class McpDataAccessSurface
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             McpLog.DispatchFailed(_logger, request.Method, ex);
-            return ErrorResponse(request.Id, McpUntrustedDataFrame.FailureError(ex));
+            return ErrorResponse(request.Id, McpFailureTrace.AddTo(McpUntrustedDataFrame.FailureError(ex), ex, httpContext));
         }
     }
 
@@ -595,6 +596,9 @@ internal sealed partial class McpDataAccessSurface
         catch (OperationCanceledException)
         {
             RecordToolCancellation(execution);
+            await AuditAsync(
+                httpContext,
+                McpAccessAudit.ToolCall(tool.Name, parameters.Arguments, McpErrorMapper.Codes.Cancelled)).ConfigureAwait(false);
             throw;
         }
         // Intentionally generic: this is the top-level MCP tool-invocation boundary. Per MCP
@@ -603,7 +607,7 @@ internal sealed partial class McpDataAccessSurface
         // without parsing protocol-level JSON-RPC errors.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            result = RecordToolException(execution, ex);
+            result = RecordToolException(execution, ex, httpContext);
         }
         finally
         {
@@ -676,9 +680,9 @@ internal sealed partial class McpDataAccessSurface
         McpTelemetry.RecordToolDuration(execution.MetricToolName, McpTelemetry.Status.Cancelled, elapsedMs);
     }
 
-    private McpToolsCallResult RecordToolException(McpToolExecutionScope execution, Exception ex)
+    private McpToolsCallResult RecordToolException(McpToolExecutionScope execution, Exception ex, HttpContext httpContext)
     {
-        var result = McpToolHelpers.ErrorResult(ex);
+        var result = McpToolHelpers.ErrorResult(ex, httpContext);
         var code = ExtractErrorCode(result);
         var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(execution.StartTimestamp).TotalMilliseconds;
         McpTelemetry.ToolCallCount.Add(
@@ -897,7 +901,7 @@ internal sealed partial class McpDataAccessSurface
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var error = McpUntrustedDataFrame.FailureError(ex);
+            var error = McpFailureTrace.AddTo(McpUntrustedDataFrame.FailureError(ex), ex, httpContext);
             McpTelemetry.ResourceReadCount.Add(
                 1,
                 new KeyValuePair<string, object?>("resource_family", resourceFamily),
@@ -944,6 +948,14 @@ internal sealed partial class McpDataAccessSurface
             && codeElement.ValueKind == JsonValueKind.String)
         {
             return codeElement.GetString() ?? McpErrorMapper.Codes.Internal;
+        }
+
+        if (structured.ValueKind == JsonValueKind.Object
+            && structured.TryGetProperty("status", out var status)
+            && status.ValueKind == JsonValueKind.String
+            && status.ValueEquals(nameof(OperationHandleStatus.Denied)))
+        {
+            return McpErrorMapper.Codes.PermissionDenied;
         }
 
         return McpErrorMapper.Codes.Internal;

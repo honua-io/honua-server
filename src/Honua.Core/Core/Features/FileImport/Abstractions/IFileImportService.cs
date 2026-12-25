@@ -22,6 +22,10 @@ public interface IFileImportService
 
     Task<ImportResult> ImportFileAsync(ImportRequest request, IProgress<ImportProgress>? progress, CancellationToken cancellationToken = default);
 
+    // Reads the data and looks at the target without writing anything. Returns the failure the import would report, or null.
+    Task<ImportResult?> CheckImportAsync(ImportRequest request, CancellationToken cancellationToken = default)
+        => Task.FromResult<ImportResult?>(null);
+
     Task<FilePreview> PreviewFileAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default);
 
     // Samples the chosen layer of a GeoPackage or File Geodatabase, or CSV with the named columns.

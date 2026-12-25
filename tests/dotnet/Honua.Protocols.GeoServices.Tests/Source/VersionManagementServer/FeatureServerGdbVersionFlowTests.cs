@@ -107,6 +107,52 @@ public sealed class FeatureServerGdbVersionFlowTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_PartialUpdateInVersion_LeavesTheOtherNumbersAsStored()
+    {
+        const string numbers = "123456789012345678901234|0.123456789012345678901|9223372036854775808";
+        var marker = "vnum_" + Guid.NewGuid().ToString("N")[..8];
+        var seed = await PostFormAsync($"{LayerBase}/applyEdits", ("adds", BuildAddsJson(marker)), ("f", "json"));
+        var objectId = await FirstAddObjectIdAsync(seed);
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($$"""
+            UPDATE "{{_fixture.CurrentSchema}}".features
+            SET attributes = attributes || '{"pin":123456789012345678901234,"rate":0.123456789012345678901,"serial":9223372036854775808}'
+            WHERE objectid = {{objectId}};
+            """);
+        var versionGuid = await CreateVersionAsync("admin." + marker);
+
+        foreach (var name in new[] { marker + "_1", marker + "_2" })
+        {
+            var update = await PostFormAsync($"{LayerBase}/applyEdits",
+                ("updates", BuildUpdateJson(objectId, name)), ("gdbVersion", versionGuid), ("f", "json"));
+            var body = await update.Content.ReadAsStringAsync();
+            using var reply = JsonDocument.Parse(body);
+            reply.RootElement.GetProperty("updateResults")[0].GetProperty("success").GetBoolean().Should().BeTrue(body);
+            (await ReadNumbersAsync($"(SELECT * FROM honua.version_edits WHERE version_id = '{versionGuid}') AS edits", objectId)).Should().Be(numbers);
+        }
+
+        (await PostFormAsync($"{VmsBase}/versions/{versionGuid}/reconcile", ("f", "json"))).EnsureSuccessStatusCode();
+        (await PostFormAsync($"{VmsBase}/versions/{versionGuid}/post", ("f", "json"))).EnsureSuccessStatusCode();
+        (await QueryCountAsync(marker + "_2", gdbVersion: null)).Should().Be(1);
+        (await ReadNumbersAsync($"\"{_fixture.CurrentSchema}\".features", objectId)).Should().Be(numbers);
+        (await ReadNumbersAsync(
+            "(SELECT DISTINCT objectid, committed_attributes AS attributes FROM honua.feature_changes WHERE committed_attributes ? 'pin') AS history",
+            objectId)).Should().Be(numbers);
+    }
+
+    private async Task<string> ReadNumbersAsync(string table, long objectId)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT string_agg(DISTINCT concat_ws('|', attributes->>'pin', attributes->>'rate', attributes->>'serial'), ' and ')
+            FROM {table} WHERE objectid = {objectId};
+            """;
+        return (string)(await command.ExecuteScalarAsync())!;
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Calculate)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/calculate")]
     public async Task Calculate_WithGdbVersion_ReadsAndWritesBranchOnly()

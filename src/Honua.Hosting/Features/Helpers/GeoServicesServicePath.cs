@@ -56,8 +56,8 @@ internal sealed record GeoServicesServicePath(
         }
         catch (Exception exception) when (ServiceResourceValidationHelpers.IsCatalogStorageUnavailable(exception))
         {
-            await StandardErrorHelpers.CreateServiceUnavailable(context,
-                ServiceResourceValidationHelpers.ServiceCatalogUnavailableMessage, retryable: true)
+            await StandardErrorHelpers.CreateRetryableUnavailable(
+                context, exception, ServiceResourceValidationHelpers.ServiceCatalogUnavailableMessage)
                 .ExecuteAsync(context).ConfigureAwait(false);
             return;
         }

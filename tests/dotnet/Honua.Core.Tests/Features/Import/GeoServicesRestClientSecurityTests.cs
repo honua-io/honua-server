@@ -413,13 +413,13 @@ public sealed class GeoServicesRestClientSecurityTests
         // the feature-count query is best-effort enrichment and its failures are
         // swallowed into a null count — but a genuine cancellation must still propagate to
         // the caller instead of being reported as "count unavailable".
-        var handler = new CancelingSecondRequestHandler("""
+        using var cts = new CancellationTokenSource();
+        var handler = new CancelingSecondRequestHandler(cts, """
             { "id": 0, "name": "Layer 0" }
             """);
         var client = CreateClient(handler, (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
-        using var cts = new CancellationTokenSource();
 
-        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             client.GetLayerInfoAsync(
                 "https://example.com/arcgis/rest/services/Test/FeatureServer",
                 layerId: 0,
@@ -523,11 +523,13 @@ public sealed class GeoServicesRestClientSecurityTests
 
     private sealed class CancelingSecondRequestHandler : HttpMessageHandler
     {
+        private readonly CancellationTokenSource _cancellation;
         private readonly string _firstResponse;
         private int _requestCount;
 
-        public CancelingSecondRequestHandler(string firstResponse)
+        public CancelingSecondRequestHandler(CancellationTokenSource cancellation, string firstResponse)
         {
+            _cancellation = cancellation;
             _firstResponse = firstResponse;
         }
 
@@ -543,7 +545,8 @@ public sealed class GeoServicesRestClientSecurityTests
                 });
             }
 
-            // Simulate the feature-count query observing its own cancellation.
+            // Simulate the feature-count query observing cancellation by the caller.
+            _cancellation.Cancel();
             throw new OperationCanceledException("Simulated cancellation of the feature-count query.");
         }
     }

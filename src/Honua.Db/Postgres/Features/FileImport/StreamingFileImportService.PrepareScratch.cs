@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.IO.Compression;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -68,8 +69,7 @@ internal sealed partial class StreamingFileImportService
                 zipStream = File.OpenRead(zipPath);
             }
 
-            using var archive = OpenUploadedZip(zipStream);
-            EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
+            using var archive = OpenUploadedZip(zipStream, _limits.MaxArchiveEntries);
             var entries = ShapefileArchiveDatasets.Select(archive, source.SourceLayer);
             var extractionBudget = CreateArchiveExtractionBudget();
 
@@ -91,12 +91,12 @@ internal sealed partial class StreamingFileImportService
 
             if (entries.PrjEntry != null)
             {
-                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.PrjEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".prj")), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.PrjEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".prj")), CreateSidecarExtractionBudget(), cancellationToken);
             }
 
             if (entries.CpgEntry != null)
             {
-                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.CpgEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".cpg")), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.CpgEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".cpg")), CreateSidecarExtractionBudget(), cancellationToken);
             }
 
             succeeded = true;
@@ -205,8 +205,7 @@ internal sealed partial class StreamingFileImportService
                 zipStream = File.OpenRead(zipPath);
             }
 
-            using var archive = OpenUploadedZip(zipStream);
-            EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
+            using var archive = OpenUploadedZip(zipStream, _limits.MaxArchiveEntries);
             var kmlEntry = SelectKmzKmlEntry(archive)
                 ?? throw new InvalidDataException("KMZ does not contain a .kml file.");
             var extractionBudget = CreateArchiveExtractionBudget();
@@ -329,9 +328,9 @@ internal sealed partial class StreamingFileImportService
                 zipStream = File.OpenRead(zipPath);
             }
 
-            using var archive = OpenUploadedZip(zipStream);
-            EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
+            using var archive = OpenUploadedZip(zipStream, _limits.MaxArchiveEntries);
             var extractionBudget = CreateArchiveExtractionBudget();
+            var folders = new ArchiveFolderLimits();
 
             // Extract all entries, maintaining directory structure
             foreach (var entry in archive.Entries)
@@ -352,6 +351,7 @@ internal sealed partial class StreamingFileImportService
 
                 var entryPath = CombineScratchComponentPath(scratchDir, entry.FullName);
 
+                folders.Add(Path.GetRelativePath(scratchDir, Path.GetDirectoryName(entryPath)!));
                 Directory.CreateDirectory(Path.GetDirectoryName(entryPath)!);
                 await ExtractEntryAsync(new ArchiveEntryExtraction(entry, entryPath), extractionBudget, cancellationToken);
             }
@@ -402,20 +402,20 @@ internal sealed partial class StreamingFileImportService
     }
 
     // Callers own the stream and dispose it themselves, so the archive never closes it.
-    private static ZipArchive OpenUploadedZip(Stream zipStream)
+    private static ZipArchive OpenUploadedZip(Stream zipStream, int maxEntries)
     {
         if (zipStream.Length == 0)
         {
             throw new InvalidDataException(EmptyUploadMessage);
         }
 
+        ZipDirectoryLimits.Ensure(zipStream, maxEntries);
         ZipArchive? archive = null;
         try
         {
             archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
             // The central directory is only fully read when the entries are first listed.
             _ = archive.Entries.Count;
-            return archive;
         }
         catch (InvalidDataException ex)
         {
@@ -423,7 +423,13 @@ internal sealed partial class StreamingFileImportService
             throw new InvalidDataException(
                 "The file is not a valid zip archive, or it is incomplete. Create the zip again and upload it again.", ex);
         }
+
+        EnsureArchiveEntryCount(archive, maxEntries);
+        return archive;
     }
+
+    // The definition of one coordinate system, or the name of one text encoding; both are normally below 10 KB.
+    private const long MaxShapefileSidecarBytes = 64 * 1024;
 
     private const string EmptyUploadMessage = "The uploaded file is empty.";
 
@@ -465,6 +471,12 @@ internal sealed partial class StreamingFileImportService
                 $"Archive contains {archive.Entries.Count} entries, which exceeds the maximum of {maxEntries}.");
         }
     }
+
+    private ArchiveExtractionBudget CreateSidecarExtractionBudget()
+        => new(MaxShapefileSidecarBytes, MaxShapefileSidecarBytes, _limits.MaxArchiveCompressionRatio)
+        {
+            RatioCheckedEntryBytes = MaxShapefileSidecarBytes
+        };
 
     private ArchiveExtractionBudget CreateArchiveExtractionBudget()
     {
@@ -517,6 +529,30 @@ internal sealed partial class StreamingFileImportService
         }
 
         return fullPath;
+    }
+
+    // A geodatabase is one folder of files, usually at most a few levels deep in its archive.
+    private sealed class ArchiveFolderLimits
+    {
+        private const int MaxDepth = 16;
+        private const int MaxFolders = 1_000;
+
+        private readonly HashSet<string> _folders = new(StringComparer.Ordinal);
+
+        public void Add(string relativeFolder)
+        {
+            if (relativeFolder.Count(static character => character == Path.DirectorySeparatorChar) >= MaxDepth)
+            {
+                throw new InvalidDataException($"The archive nests folders more than {MaxDepth} levels deep, the most an import accepts.");
+            }
+
+            _folders.Add(relativeFolder);
+            if (_folders.Count > MaxFolders)
+            {
+                throw new InvalidDataException(string.Create(
+                    CultureInfo.InvariantCulture, $"The archive holds files in more than {MaxFolders:N0} folders, the most an import accepts."));
+            }
+        }
     }
 
     private sealed record ArchiveEntryExtraction(ZipArchiveEntry Entry, string DestinationPath);

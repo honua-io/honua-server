@@ -12,6 +12,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using Honua.Server.Tests.Features.Protocols.Grpc;
 using Proto = Geospatial.V1;
 
 namespace Honua.Server.Tests.Admin;
@@ -57,6 +58,26 @@ public sealed partial class LayerPublishingIntegrationTests
         (await grpc.ReadVerticesAsync(_serviceName, _layerIndex.Value, objectId)).Should().Equal(Vertices(shapes.Added));
         await grpc.UpdateAsync(_serviceName, _layerIndex.Value, new Proto.Feature { Id = objectId, Geometry = ProtoGeometry(shapes.Updated) });
         (await grpc.ReadVerticesAsync(_serviceName, _layerIndex.Value, objectId)).Should().Equal(Vertices(shapes.Updated));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Protocol(TestProtocols.Grpc)]
+    [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task ApplyEdits_FeatureLimitWithLargeGeometries_StoresEveryFeature()
+    {
+        const int featureLimit = 500;
+        await CreateDimensionTableAsync(_tableName, "Polygon", "POLYGON ((0 0, 1 0, 1 1, 0 0))");
+        await UseServerFeatureStoreConnectionAsync();
+        TrackPublishedLayer(await PublishLayerAsync(DimensionLayer(_tableName, "Polygon", "managed")));
+        using var grpc = LayerGrpcClient.Create(_fixture);
+
+        var response = await grpc.ApplyAsync(_serviceName, _layerIndex.Value, GrpcLargeEdits.Create(featureLimit));
+
+        response.AddResults.Should().HaveCount(featureLimit).And.OnlyContain(static added => added.Success);
+        (await grpc.ReadVerticesAsync(_serviceName, _layerIndex.Value, response.AddResults[^1].ObjectId))
+            .Should().HaveCount(GrpcLargeEdits.VerticesPerFeature);
     }
 
     private PublishLayerRequest DimensionLayer(string table, string geometryType, string storageMode)
@@ -206,6 +227,13 @@ public sealed partial class LayerPublishingIntegrationTests
             };
             var response = await _client.QueryFeaturesAsync(query, _headers);
             return response.Count;
+        }
+
+        public async Task<Proto.ApplyEditsResponse> ApplyAsync(string service, int layer, Proto.ApplyEditsRequest request)
+        {
+            request.ServiceId = service;
+            request.LayerId = layer;
+            return await _client.ApplyEditsAsync(request, _headers);
         }
 
         public async Task<long> AddAsync(string service, int layer, Proto.Geometry geometry)

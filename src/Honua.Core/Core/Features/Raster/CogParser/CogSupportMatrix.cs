@@ -104,10 +104,22 @@ public static class CogSupportMatrix
                 $"{metadata.PixelType} samples cannot be encoded as {format} without a rendering rule. Request format=tiff to receive the sample values.");
     }
 
-    public static CogSupportEvaluation RenderParametersOnWarpedTile { get; } = Unsupported(
-        CogSupportDisposition.UnsupportedOutputFormat,
-        "COG_WARPED_RENDER_UNSUPPORTED",
-        "Render parameters apply only to tiles stored on the WebMercatorQuad grid; this tile has to be reprojected. Request it without render parameters.");
+    // Render parameters map any readable samples to colours, so the source needs no display layout of its own.
+    public static CogSupportEvaluation EvaluateForRender(CogMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        return EvaluateContainerStructure(metadata)
+            ?? EvaluateCodecAndLayout(metadata)
+            ?? EvaluateJpegLayout(metadata)
+            ?? EvaluateSampleType(metadata)
+            ?? Supported();
+    }
+
+    public static CogSupportEvaluation EvaluateForWarpedRender(CogMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        return EvaluateWarpedLayout(metadata) ?? Supported();
+    }
 
     // Whether any tile of the source can be served, directly or reprojected, whatever format a request asks for.
     public static CogSupportEvaluation EvaluateSource(CogMetadata metadata)
@@ -149,6 +161,9 @@ public static class CogSupportMatrix
         => level is { TileWidth: > 0, TileHeight: > 0 } ? (level.TileWidth, level.TileHeight) : (metadata.TileWidth, metadata.TileHeight);
 
     private static CogSupportEvaluation? EvaluateWarpedSource(CogMetadata metadata)
+        => EvaluateWarpedLayout(metadata) ?? EvaluateWarpedBands(metadata);
+
+    private static CogSupportEvaluation? EvaluateWarpedLayout(CogMetadata metadata)
     {
         if (EvaluateTiling(metadata) is { } untiled)
         {
@@ -168,7 +183,7 @@ public static class CogSupportMatrix
             ?? EvaluateMasks(metadata)
             ?? EvaluateCodecAndLayout(metadata)
             ?? EvaluateJpegLayout(metadata)
-            ?? EvaluateWarpedSamples(metadata);
+            ?? EvaluateSampleType(metadata);
     }
 
     // Drawing a file without its mask would show hidden pixels as data.
@@ -193,18 +208,17 @@ public static class CogSupportMatrix
                 "The file has no geotransform, so its pixels cannot be placed on a map. Warp files that only carry ground control points, for example with gdalwarp -of COG.");
     }
 
-    private static CogSupportEvaluation? EvaluateWarpedSamples(CogMetadata metadata)
-    {
-        var supportedType = metadata.PixelType is "uint8" or "int8" or "uint16" or "int16" or "uint32" or "int32" or "float32" or "float64";
-        if (!supportedType)
-        {
-            return Unsupported(
+    private static CogSupportEvaluation? EvaluateSampleType(CogMetadata metadata)
+        => metadata.PixelType is "uint8" or "int8" or "uint16" or "int16" or "uint32" or "int32" or "float32" or "float64"
+            ? null
+            : Unsupported(
                 CogSupportDisposition.UnsupportedSampleLayout,
                 "COG_UNSUPPORTED_SAMPLE_TYPE",
-                $"Sample type {metadata.PixelType} cannot be reprojected without losing precision. " +
+                $"Sample type {metadata.PixelType} cannot be drawn or reprojected without losing precision. " +
                 "Convert the file to an 8-, 16- or 32-bit integer or a floating-point type, for example with gdal_translate -ot Float64 -of COG.");
-        }
 
+    private static CogSupportEvaluation? EvaluateWarpedBands(CogMetadata metadata)
+    {
         var supportedBands = IsJpeg(metadata)
             || (metadata.BandCount == 1 && metadata.PhotometricInterpretation is 0 or 1)
             || (metadata.BandCount == 3 && metadata.PhotometricInterpretation == 2);

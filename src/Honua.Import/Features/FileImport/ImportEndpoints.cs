@@ -1655,12 +1655,15 @@ internal static partial class ImportEndpoints
         {
             if (await OperationTenantAuthorization.CanAccessOperationAsync(context, job, cancellationToken).ConfigureAwait(false))
             {
-                visible.Add(job);
+                visible.Add(ForCaller(context, job));
             }
         }
 
         return visible;
     }
+
+    private static ImportProgress ForCaller(HttpContext context, ImportProgress progress)
+        => AdminDataReadAuthority.CoversEveryLayer(context) ? progress : progress.WithoutSourceValues();
 
     private static async Task<bool> CanAccessImportJobAsync(HttpContext context, IImportJobService jobService, string jobId)
     {
@@ -1704,7 +1707,7 @@ internal static partial class ImportEndpoints
 
             progress = await EnrichImportReceiptAsync(context.RequestServices, progress, cancellationToken);
             progress = await ImportReportEndpoints.LinkReportAsync(context, progress);
-            IResult result = Results.Json(progress, ImportJsonContext.Default.ImportProgress);
+            IResult result = Results.Json(ForCaller(context, progress), ImportJsonContext.Default.ImportProgress);
             await result.ExecuteAsync(context);
         }
         // Intentionally generic: top-level endpoint boundary; any unexpected failure from the

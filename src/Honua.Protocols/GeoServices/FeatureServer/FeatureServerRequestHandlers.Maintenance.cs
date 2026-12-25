@@ -602,6 +602,12 @@ internal static partial class FeatureServerEndpoints
                 return StandardErrorHelpers.CreateBadRequest(context, $"Field '{field}' does not exist in layer {layerId}.");
             }
 
+            if (IsFeatureIdentifier(resource, field))
+            {
+                return StandardErrorHelpers.CreateBadRequest(
+                    context, $"Field '{field}' identifies the feature and cannot be calculated.");
+            }
+
             if (sqlExpression is null)
             {
                 continue;

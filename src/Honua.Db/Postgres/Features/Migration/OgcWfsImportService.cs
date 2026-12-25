@@ -214,8 +214,9 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
                 if (!await RefreshReplacedLayersAsync(request, outcome).ConfigureAwait(false))
                 {
-                    targetFailure ??= ImportFailureCodes.PublishedLayerNotRefreshedMessage;
-                    targetFailureCode ??= ImportFailureCodes.PublishedLayerNotRefreshed;
+                    // Committed rows that a layer does not serve yet outrank an earlier type whose table was kept.
+                    targetFailure = ImportFailureCodes.PublishedLayerNotRefreshedMessage;
+                    targetFailureCode = ImportFailureCodes.PublishedLayerNotRefreshed;
                     outcome = outcome with { Warnings = [.. outcome.Warnings, ImportFailureCodes.PublishedLayerNotRefreshedMessage] };
                 }
 
@@ -544,9 +545,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
         if (!string.IsNullOrWhiteSpace(request.Username))
         {
-            var headerValue = Convert.ToBase64String(
-                Encoding.ASCII.GetBytes($"{request.Username}:{request.Password ?? string.Empty}"));
-            requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Basic", headerValue);
+            requestMessage.Headers.Authorization = BasicAuthenticationHeader.Create(request.Username, request.Password);
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -789,7 +788,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         await SessionAdvisoryLock.ReleaseAsync(connection, $"wfs-overwrite:{schemaName}.{tableName}").ConfigureAwait(false);
     }
 
-    private static async Task PromoteStagingTableAsync(
+    private async Task PromoteStagingTableAsync(
         NpgsqlConnection connection,
         StagingPromotion promotion,
         CancellationToken cancellationToken)
@@ -837,9 +836,13 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
     private static async Task CreateSpatialIndexAsync(NpgsqlConnection connection, string schemaName, string tableName, CancellationToken cancellationToken)
     {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
+        cmd.CommandTimeout = ImportStatementBudget.CommandTimeoutSeconds;
         cmd.CommandText = $"CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(tableName))} ON {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} USING GIST (geom)";
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 
     internal static string BuildSpatialIndexName(string tableName)

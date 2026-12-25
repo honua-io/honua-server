@@ -25,6 +25,8 @@ internal static class BatchAndDeployBackendsRegistration
         services.AddSingleton<IAwsDeploymentAlarmClient, AwsSdkDeploymentAlarmClient>();
         services.AddSingleton<IAwsDeploymentAlarmAdmission, AwsDeploymentAlarmAdmission>();
         services.AddSingleton<IAwsEcsClient, AwsSdkEcsClient>();
+        services.AddEcsTaskDeploymentProbe();
+        services.AddSingleton<PurgeableEcsServices>();
         services.AddScoped<IOpsExternalEventConsumer, DeploymentSettledCdnConsumer>();
         services.AddSingleton<IEcsWorkloadControl, AwsSdkEcsWorkloadControl>();
         services.AddSingleton<ILambdaAliasRecycle, AwsSdkLambdaAliasRecycle>();

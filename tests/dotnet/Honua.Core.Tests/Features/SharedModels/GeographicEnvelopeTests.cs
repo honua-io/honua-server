@@ -45,16 +45,34 @@ public sealed class GeographicEnvelopeTests
         normalized.East.Should().Be(10d);
     }
 
-    [UnitTest]
-    public void TryNormalize_SpanWiderThanTheWorld_IsRejected()
+    [UnitTheory]
+    [InlineData(new[] { -230d, -125d, 230d, 125d }, new[] { -180d, -90d, 180d, 90d })]
+    [InlineData(new[] { -170d, -95d, 170d, 95d }, new[] { -170d, -90d, 170d, 90d })]
+    [InlineData(new[] { -10d, 40d, 10d, 95d }, new[] { -10d, 40d, 10d, 90d })]
+    public void TryNormalize_EnvelopeLargerThanTheWorld_IsClampedToTheWorld(double[] envelope, double[] expected)
     {
-        var ok = GeographicEnvelope.TryNormalize(-200d, -10d, 200d, 10d, out _, out var error);
+        var ok = GeographicEnvelope.TryNormalize(envelope[0], envelope[1], envelope[2], envelope[3], out var normalized, out _);
 
-        ok.Should().BeFalse();
-        error.Should().Contain("360");
+        ok.Should().BeTrue();
+        normalized.Should().Be(new GeographicEnvelope.Normalized(expected[0], expected[1], expected[2], expected[3], false));
     }
 
     [UnitTheory]
+    [InlineData(new[] { double.NaN, -10d, 10d, 10d })]
+    [InlineData(new[] { -10d, double.NegativeInfinity, 10d, 10d })]
+    [InlineData(new[] { -10d, 10d, 10d, -10d })]
+    [InlineData(new[] { 37d, -123d, 38d, -122d })]
+    [InlineData(new[] { -10d, 91d, 10d, 95d })]
+    [InlineData(new[] { 200d, -10d, 190d, 10d })]
+    public void TryNormalize_InvalidEnvelope_IsRejected(double[] envelope)
+    {
+        GeographicEnvelope.TryNormalize(envelope[0], envelope[1], envelope[2], envelope[3], out _, out var error).Should().BeFalse();
+
+        error.Should().NotBeNullOrEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData(-200d, 200d)]
     [InlineData(-180d, 180d)]
     [InlineData(0d, 360d)]
     [InlineData(180d, 540d)]
@@ -76,14 +94,5 @@ public sealed class GeographicEnvelopeTests
         normalized.CrossesAntimeridian.Should().BeTrue();
         normalized.West.Should().Be(0d);
         normalized.East.Should().BeLessThan(0d);
-    }
-
-    [UnitTest]
-    public void TryNormalize_ImmediatelyAboveFullWorld_IsRejected()
-    {
-        var ok = GeographicEnvelope.TryNormalize(0d, -10d, Math.BitIncrement(360d), 10d, out _, out var error);
-
-        ok.Should().BeFalse();
-        error.Should().Contain("360");
     }
 }

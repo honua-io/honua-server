@@ -34,6 +34,7 @@ internal static class McpErrorMapper
         public const string InvalidRequestState = "invalid_request_state";
         public const string Unavailable = "unavailable";
         public const string AlreadyExists = "already_exists";
+        public const string Cancelled = "cancelled";
         public const string Internal = "internal";
     }
 
@@ -42,7 +43,7 @@ internal static class McpErrorMapper
     {
         Code = -32800,
         Message = "Request cancelled before completion.",
-        Data = new McpErrorData { Code = "cancelled" }
+        Data = new McpErrorData { Code = Codes.Cancelled }
     };
 
     public static McpJsonRpcError RequestRegistryUnavailable() => new()
@@ -389,7 +390,9 @@ internal static class McpErrorMapper
     public static McpJsonRpcError InvalidRequestState() => new()
     {
         Code = JsonRpcInvalidParams,
-        Message = "The requestState is invalid, expired or does not match this request. Start the call again without it.",
+        Message = "The requestState is invalid, expired or does not match this request. "
+            + "If the first call filed a proposal, read honua://proposals/{proposalId} for its result. "
+            + "Otherwise start the call again without requestState.",
         Data = new McpErrorData { Code = Codes.InvalidRequestState }
     };
 

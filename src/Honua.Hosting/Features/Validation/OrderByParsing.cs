@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 
 namespace Honua.Infrastructure.Validation;
 
@@ -42,6 +43,11 @@ internal static class OrderByParsing
         if (string.IsNullOrWhiteSpace(orderBy))
         {
             return null;
+        }
+
+        if (RequestedSort.ExceedsMaxTerms(orderBy))
+        {
+            throw new InvalidOperationException(RequestedSort.TooManyTermsMessage("orderByFields"));
         }
 
         var clauses = new List<OrderByClause>();

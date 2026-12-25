@@ -22,7 +22,7 @@ public sealed class TileRendererSeamTests
     [Fact]
     public void BufferForQuery_ExtendsTheTileBySixteenPixelsOnEverySide()
     {
-        var buffered = TileRenderer.BufferForQuery(Tile, 3857);
+        var buffered = TileRenderer.BufferForQuery(Tile, 3857, TileRenderer.DefaultSize);
 
         buffered.Should().Be(new TileBounds(-16, -16, 272, 272));
     }
@@ -30,7 +30,7 @@ public sealed class TileRendererSeamTests
     [Fact]
     public void BufferForQuery_GeographicWorldTile_StaysInsideValidRange()
     {
-        var buffered = TileRenderer.BufferForQuery(new TileBounds(-180, -90, 0, 90), 4326);
+        var buffered = TileRenderer.BufferForQuery(new TileBounds(-180, -90, 0, 90), 4326, TileRenderer.DefaultSize);
 
         buffered.Should().Be(new TileBounds(-180, -90, 11.25, 90));
     }
