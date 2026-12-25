@@ -34,7 +34,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var projection = string.Join(", ", columns.Append(_geometryColumn).Distinct(StringComparer.Ordinal));
         sql.Append(CultureInfo.InvariantCulture, $" FROM (SELECT {projection} FROM {BuildFeatureSource(query, sql)}");
         AppendFilter(sql, query);
-        var rows = (long)ResolveRowLimit(query, sql.ProbesNextPage)!.Value + query.Offset.GetValueOrDefault();
+        var limit = sql.ProbesNextPage ? ResolveRowLimitWithProbe(query) : ResolveRowLimit(query);
+        var rows = (long)limit!.Value + query.Offset.GetValueOrDefault();
         sql.Append(CultureInfo.InvariantCulture,
             $" ORDER BY {BuildNearestNeighborOrderExpression(query, sql)} FETCH FIRST ({sql.AddParameter(rows)}) ROWS WITH TIES) AS nearest_rows");
     }

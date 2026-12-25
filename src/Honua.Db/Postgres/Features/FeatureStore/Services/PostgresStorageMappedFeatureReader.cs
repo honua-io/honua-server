@@ -1689,7 +1689,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private static void AppendPagination(SqlBuilder sql, FeatureQuery query, bool probeLimit = false)
     {
-        if (ResolveRowLimit(query, probeLimit) is { } limit)
+        if ((probeLimit ? ResolveRowLimitWithProbe(query) : ResolveRowLimit(query)) is { } limit)
         {
             sql.Append(CultureInfo.InvariantCulture, $" LIMIT {sql.AddParameter(limit)}");
         }
@@ -1700,17 +1700,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
     }
 
-    private static int? ResolveRowLimit(FeatureQuery query, bool probeLimit)
-    {
-        var isNearestNeighbor = IsNearestNeighborQuery(query);
-        var limit = isNearestNeighbor
-            ? query.ResolveNearestNeighborRowLimit()
-            : query.Limit;
+    private static int? ResolveRowLimit(FeatureQuery query)
+        => IsNearestNeighborQuery(query) ? query.ResolveNearestNeighborRowLimit() : query.Limit;
 
-        // A nearest-neighbour page needs the probe row only when its count reaches past the page.
-        var probe = probeLimit && (!isNearestNeighbor || query.NearestNeighborCountExceedsLimit());
-        return probe ? checked(limit + 1) : limit;
-    }
+    // A nearest-neighbour page needs the probe row only when its count reaches past the page.
+    private static int? ResolveRowLimitWithProbe(FeatureQuery query)
+        => IsNearestNeighborQuery(query) && !query.NearestNeighborCountExceedsLimit()
+            ? ResolveRowLimit(query)
+            : checked(ResolveRowLimit(query) + 1);
 
     private string ParseWhereClause(string whereClause, SqlBuilder sql)
     {

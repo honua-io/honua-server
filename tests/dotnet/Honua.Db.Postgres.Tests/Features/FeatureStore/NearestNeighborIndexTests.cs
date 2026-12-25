@@ -34,7 +34,7 @@ public sealed class NearestNeighborIndexTests(Fixture fixture) : IClassFixture<F
     {
         SpatialReferenceSrid = Fixture.Srid,
         Limit = 7,
-        SpatialFilter = NearestToOrigin(returnDistance: false)
+        SpatialFilter = NearestToOrigin()
     };
 
     public enum Reads
@@ -93,7 +93,7 @@ public sealed class NearestNeighborIndexTests(Fixture fixture) : IClassFixture<F
         {
             Limit = null,
             ObjectIds = [100_000, 99_990, 99_980],
-            SpatialFilter = NearestToOrigin(returnDistance: true)
+            SpatialFilter = NearestToOrigin() with { ReturnDistance = true }
         });
 
         features.Select(feature => feature.Id).Should().Equal(100_000, 99_990, 99_980);
@@ -101,9 +101,9 @@ public sealed class NearestNeighborIndexTests(Fixture fixture) : IClassFixture<F
             .Should().BeInAscendingOrder().And.ContainInOrder(0d);
     }
 
-    private static SpatialFilter NearestToOrigin(bool returnDistance)
+    private static SpatialFilter NearestToOrigin()
         => SpatialFilter.CreateKnnFilter(
-            new WKBWriter().Write(new Point(Fixture.OriginX, Fixture.OriginY)), count: 40, returnDistance, srid: Fixture.Srid);
+            new WKBWriter().Write(new Point(Fixture.OriginX, Fixture.OriginY)), count: 40, srid: Fixture.Srid);
 
     // The single pooled connection hands over its own counters, so no read races with their collection.
     private async Task<long> CountIndexScansAsync(string index)
