@@ -5,6 +5,7 @@ using System.Text.Json;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
@@ -95,14 +96,9 @@ internal static class StyleEndpoints
         }
 
         var visibleStyle = await VisibleStyleAsync(context, layerValidation.Resource, styleElement.Value);
-        var generation = await TileGeneration.AdvertiseAsync(
-            context,
-            new TileGenerationTarget(layerValidation.Snapshot!, layerValidation.Publication!, storageLayerId.Value),
-            cancellationToken).ConfigureAwait(false);
-        var urlContext = StyleUrlContext.From(context) with
-        {
-            OwnedLayerGeneration = generation is null ? null : new LayerTileGeneration(storageLayerId.Value, generation),
-        };
+        var urlContext = await BuildStyleUrlContextAsync(
+            context, layerValidation.Snapshot!, layerValidation.Publication!, storageLayerId.Value, cancellationToken)
+            .ConfigureAwait(false);
 
         if (themeProfile == ThemeProfile.Default)
         {
@@ -131,6 +127,37 @@ internal static class StyleEndpoints
 
         var resolvedThemedStyle = StyleEndpointUrlResolver.Resolve(themedElement.Value, urlContext);
         return Results.Json(resolvedThemedStyle, StyleJsonContext.Default.JsonElement, contentType: MediaTypes.Json);
+    }
+
+    private static async Task<StyleUrlContext> BuildStyleUrlContextAsync(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        int storageLayerId,
+        CancellationToken cancellationToken)
+    {
+        var baseContext = StyleUrlContext.From(context);
+        if (SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication))
+        {
+            var generation = await TileGeneration.AdvertiseAsync(
+                context,
+                new TileGenerationTarget(snapshot, publication, storageLayerId),
+                cancellationToken).ConfigureAwait(false);
+            return baseContext with
+            {
+                OwnedLayerGeneration = generation is null ? null : new LayerTileGeneration(storageLayerId, generation),
+            };
+        }
+
+        // The storage number leads back to another layer (for example the primary one), so point
+        // the style at this publication's OGC API Tiles route instead.
+        var collectionId = Uri.EscapeDataString(publication.Metadata.Id);
+        return baseContext with
+        {
+            OwnedLayerTile = new OwnedLayerTileTemplate(
+                storageLayerId,
+                $"/ogc/tiles/collections/{collectionId}/tiles/WebMercatorQuad/{{z}}/{{y}}/{{x}}?f=mvt"),
+        };
     }
 
     // A saved presentation (the Console drawingInfo override) is what the layer's rendered outputs
