@@ -352,7 +352,7 @@ internal static class CoordinatedReleaseControlEndpoints
                 context.RequestAborted)
             .ConfigureAwait(false);
 
-        if (handle.Status != OperationHandleStatus.Completed)
+        if (!WorkflowRollbackOperations.ReachedWorkflow(handle))
         {
             return CreateRollbackHandleProblem(handle, operationId);
         }

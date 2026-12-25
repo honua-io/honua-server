@@ -21,6 +21,7 @@ internal static class WorkflowRollbackOperations
     public const string CoordinatedRelease = "control-plane.coordinated-release.rollback";
     public const string TargetOperationId = "targetOperationId";
     public const string Reason = "reason";
+    internal const string WorkflowOperationId = "workflowOperationId";
     public const string ApprovedDataAffecting = "approvedDataAffecting";
     public const string ApprovedRequiresApproval = "approvedRequiresApproval";
     internal const string PlatformAuthorityActorPin = "_platformAuthorityActor";
@@ -98,6 +99,12 @@ internal static class WorkflowRollbackOperations
         => handle.Status == OperationHandleStatus.Failed
             && handle.Result?.Details.TryGetValue("errorKind", out var errorKind) == true
             && string.Equals(errorKind, "conflict", StringComparison.Ordinal);
+
+    // The rollback reached its workflow, whose live record tells the caller more than the operation status does.
+    public static bool ReachedWorkflow(OperationHandle handle)
+        => handle.Status is OperationHandleStatus.Completed or OperationHandleStatus.Queued
+                or OperationHandleStatus.Running or OperationHandleStatus.Failed
+            && handle.ResourceIds.ContainsKey(WorkflowOperationId);
 }
 
 internal abstract class WorkflowRollbackOperationExecutor(IServiceProvider services, TimeProvider clock)
@@ -209,57 +216,94 @@ internal abstract class WorkflowRollbackOperationExecutor(IServiceProvider servi
         }
 
         var now = Clock.GetUtcNow();
-        var failed = result is null;
-        return new OperationHandle
+        var handle = new OperationHandle
         {
             OperationInstanceId = context.OperationInstanceId
                 ?? throw new InvalidOperationException("Workflow rollback requires a canonical operation instance."),
             OperationId = OperationId,
             CorrelationId = context.CorrelationId
                 ?? throw new InvalidOperationException("Workflow rollback requires a canonical correlation identity."),
-            Status = failed ? OperationHandleStatus.Failed : OperationHandleStatus.Completed,
+            Status = OperationHandleStatus.Failed,
             CreatedAt = now,
             UpdatedAt = now,
-            Reason = failureReason ?? (failed ? $"Workflow operation '{targetId}' was not found." : null),
-            ResourceIds = failed
-                ? new Dictionary<string, string>(StringComparer.Ordinal)
-                : new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["workflowOperationId"] = result!.OperationId,
-                },
-            Result = new OperationResultSummary
+        };
+        if (result is null)
+        {
+            var reason = failureReason ?? $"Workflow operation '{targetId}' was not found.";
+            return handle with { Reason = reason, Result = Summary(reason, "errorKind", errorKind ?? "not-found") };
+        }
+
+        var outcome = RollbackOutcome.Of(result);
+        return handle with
+        {
+            Status = outcome.Status,
+            JobId = result.OperationId,
+            Reason = outcome.Reason,
+            ResourceIds = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                Summary = failed
-                    ? failureReason ?? $"Workflow operation '{targetId}' was not found."
-                    : $"Rollback requested for workflow operation '{result!.OperationId}'.",
-                Details = failed
-                    ? new Dictionary<string, string>(StringComparer.Ordinal)
-                    {
-                        ["errorKind"] = errorKind ?? "not-found",
-                    }
-                    : new Dictionary<string, string>(StringComparer.Ordinal),
+                [WorkflowRollbackOperations.WorkflowOperationId] = result.OperationId,
             },
+            Result = Summary(outcome.Summary, "workflowStatus", result.Status.ToString()),
         };
     }
 
-    public Task<OperationStatus> GetStatusAsync(OperationHandle handle, CancellationToken cancellationToken = default)
-        => Task.FromResult(new OperationStatus
+    public async Task<OperationStatus> GetStatusAsync(OperationHandle handle, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        var current = OperationStatusProjection.FromHandle(handle);
+        if (handle.Status is not (OperationHandleStatus.Queued or OperationHandleStatus.Running)
+            || string.IsNullOrWhiteSpace(handle.JobId))
         {
-            OperationInstanceId = handle.OperationInstanceId,
-            OperationId = handle.OperationId,
-            CorrelationId = handle.CorrelationId,
-            AuditId = handle.AuditId,
-            ProposalId = handle.ProposalId,
-            CreatedAt = handle.CreatedAt,
-            UpdatedAt = handle.UpdatedAt,
-            AuthorizationOutcome = handle.AuthorizationOutcome,
-            PolicyDecision = handle.PolicyDecision,
-            Status = handle.Status,
-            Result = handle.Result,
-            Reason = handle.Reason,
-            ResourceIds = handle.ResourceIds,
-            EvidenceRefs = handle.EvidenceRefs,
-        });
+            return current;
+        }
+
+        var workflow = await GetWorkflowAsync(handle.JobId, cancellationToken).ConfigureAwait(false);
+        if (workflow is null)
+        {
+            var reason = $"Workflow operation '{handle.JobId}' is no longer recorded, so the outcome of its rollback is unknown.";
+            return current with
+            {
+                Status = OperationHandleStatus.Indeterminate,
+                Reason = reason,
+                Result = Summary(reason, "errorKind", "not-found"),
+            };
+        }
+
+        var outcome = RollbackOutcome.Of(workflow);
+        return current with
+        {
+            Status = outcome.Status,
+            Reason = outcome.Reason,
+            UpdatedAt = workflow.UpdatedAt,
+            Result = Summary(outcome.Summary, "workflowStatus", workflow.Status.ToString()),
+        };
+    }
+
+    private static OperationResultSummary Summary(string summary, string detail, string value) => new()
+    {
+        Summary = summary,
+        Details = new Dictionary<string, string>(StringComparer.Ordinal) { [detail] = value },
+    };
+
+    private sealed record RollbackOutcome(OperationHandleStatus Status, string Summary, string? Reason)
+    {
+        // A requested rollback only ever ends rolled back, failed or waiting for an operator, so a workflow
+        // in any other state is not being rolled back.
+        public static RollbackOutcome Of(WorkflowOperationRecord workflow) => workflow.Status switch
+        {
+            WorkflowOperationStatus.RolledBack => new(
+                OperationHandleStatus.Completed, $"Workflow operation '{workflow.OperationId}' was rolled back.", null),
+            WorkflowOperationStatus.RollbackRequested => new(
+                OperationHandleStatus.Queued, $"Rollback requested for workflow operation '{workflow.OperationId}'.", null),
+            WorkflowOperationStatus.ManualInterventionRequired or WorkflowOperationStatus.Failed => NotRolledBack(
+                workflow.ErrorMessage ?? workflow.CurrentPhase
+                    ?? $"Workflow operation '{workflow.OperationId}' ended as {workflow.Status}."),
+            _ => NotRolledBack(
+                $"Workflow operation '{workflow.OperationId}' is {workflow.Status}; its rollback was not recorded. Request it again."),
+        };
+
+        private static RollbackOutcome NotRolledBack(string reason) => new(OperationHandleStatus.Failed, reason, reason);
+    }
 
     private OperationHandle CreatePlatformAuthorityDeniedHandle(OperationPolicyContext context, string targetId)
     {
@@ -292,6 +336,8 @@ internal abstract class WorkflowRollbackOperationExecutor(IServiceProvider servi
         OperationPolicyContext context,
         string targetOperationId,
         CancellationToken cancellationToken);
+
+    protected abstract Task<WorkflowOperationRecord?> GetWorkflowAsync(string workflowOperationId, CancellationToken cancellationToken);
 
     protected virtual void ValidateAdditionalParameters(OperationRequest request)
     {
@@ -336,6 +382,9 @@ internal sealed class DeployRollbackOperationExecutor(
             cancellationToken).ConfigureAwait(false);
     }
 
+    protected override Task<WorkflowOperationRecord?> GetWorkflowAsync(string workflowOperationId, CancellationToken cancellationToken)
+        => Services.GetRequiredService<DeployWorkflowService>().GetAsync(workflowOperationId, cancellationToken);
+
     private static bool RequiredBoolean(OperationRequest request, string name)
         => bool.TryParse(Required(request, name), out var value)
             ? value
@@ -357,4 +406,7 @@ internal sealed class CoordinatedReleaseRollbackOperationExecutor(
             context.PrincipalId,
             Optional(request, WorkflowRollbackOperations.Reason),
             cancellationToken);
+
+    protected override Task<WorkflowOperationRecord?> GetWorkflowAsync(string workflowOperationId, CancellationToken cancellationToken)
+        => Services.GetRequiredService<CoordinatedReleaseControlService>().GetAsync(workflowOperationId, cancellationToken);
 }
