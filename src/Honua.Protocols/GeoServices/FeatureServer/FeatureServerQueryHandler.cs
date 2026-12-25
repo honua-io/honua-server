@@ -1530,8 +1530,10 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             // RFC 7946 section 4 fixes GeoJSON coordinates to WGS84, so f=geojson answers in
             // WGS84 whatever outSR asks for. GSR clients pair f=geojson with the service's own
-            // spatial reference (3857 on MapServer) and must still get features.
+            // spatial reference (3857 on MapServer) and must still get features. Declare the
+            // actual coordinate system in Content-Crs rather than returning WGS84 silently.
             outputSrid = wgs84Srid;
+            context.Response.Headers["Content-Crs"] = $"<{CrsIdentifier.Crs84Uri}>";
         }
 
         var isCloudNativeFormat = string.Equals(format, "parquet", StringComparison.OrdinalIgnoreCase)
