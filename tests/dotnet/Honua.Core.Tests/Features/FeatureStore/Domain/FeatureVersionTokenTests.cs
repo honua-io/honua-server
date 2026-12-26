@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
@@ -154,6 +155,61 @@ public sealed class FeatureVersionTokenTests
 
         string TokenFor(object area) => FeatureVersionToken.Compute(
             Feature.Create(3, null, ImmutableDictionary<string, object?>.Empty.Add("area", area)), resource);
+    }
+
+    // protects=arbitrary-precision and extreme-exponent decimals hash by mathematical value across text, number and JSON encodings without rounding or DoS expansion; fails_when=trailing zeros, scientific notation or -0 diverge, >28-digit values collide, or invalid/huge exponents throw; no_claim=non-decimal schema fields
+    [UnitTest]
+    public void Compute_HighPrecisionAndExtremeDecimals_HashCanonicalValueWithoutRounding()
+    {
+        var resource = new MetadataV2Object { SchemaFields = [new MetadataV2Field { Name = "area", Type = MetadataV2FieldType.Decimal }] };
+        using var highPrecDoc = JsonDocument.Parse("0.1234567890123456789012345678901");
+        using var tinyDoc = JsonDocument.Parse("1e-30");
+
+        TokenFor("12.500000000000000000000000000000").Should().Be(TokenFor(12.5d));
+        TokenFor("000000000000000000000000000012.5").Should().Be(TokenFor(12.50m));
+        TokenFor("0.12345678901234567890123456789010").Should().Be(TokenFor("1.234567890123456789012345678901e-1"));
+        TokenFor("0.12345678901234567890123456789010").Should().Be(TokenFor(highPrecDoc.RootElement.Clone()));
+        TokenFor("0.1234567890123456789012345678901").Should().NotBe(TokenFor("0.1234567890123456789012345678902"));
+        TokenFor(1E-30d).Should().Be(TokenFor("0.000000000000000000000000000001"));
+        TokenFor(1E-30d).Should().Be(TokenFor("1.00E-30"));
+        TokenFor(1E-30d).Should().Be(TokenFor(tinyDoc.RootElement.Clone()));
+        TokenFor("1E-9999999999").Should().Be(TokenFor("10E-10000000000"));
+        TokenFor("1.5E-2147483647").Should().Be(TokenFor("0.15e-2147483646"));
+        TokenFor("-0.0").Should().Be(TokenFor("0"));
+        TokenFor("-0.000000000000000000000000000000").Should().Be(TokenFor(0m));
+        TokenFor("0e99999999999999999999999").Should().Be(TokenFor("0"));
+        TokenFor("8999999999999999999999999999.1").Should().NotBe(TokenFor("8999999999999999999999999999.2"));
+        TokenFor("79228162514264337593543950335").Should().NotBe(TokenFor("79228162514264337593543950335.1"));
+        TokenFor("NaN").Should().NotBe(TokenFor("1eabc"));
+        TokenFor("1e99999999999999999999999").Should().NotBe(TokenFor("2e99999999999999999999999"));
+        TokenFor("1." + new string('0', 4100) + "1").Should().NotBe(TokenFor("1." + new string('0', 4100) + "2"));
+
+        string TokenFor(object area) => FeatureVersionToken.Compute(
+            Feature.Create(3, null, ImmutableDictionary<string, object?>.Empty.Add("area", area)), resource);
+    }
+
+    // protects=WFS-private reserved GML attributes do not change feature ETags across raw and schema-projected readers; fails_when=reserved metadata keys affect the hash or non-reserved lookalikes are ignored; no_claim=declared name or description schema columns
+    [UnitTest]
+    public void Compute_ReservedWfsGmlAttributes_DoNotChangeToken()
+    {
+        var resource = new MetadataV2Object { SchemaFields = [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }] };
+        var baseline = Feature.Create(5, SampleWkb(1), ImmutableDictionary<string, object?>.Empty.Add("name", "alpha"));
+        var withGml = baseline with
+        {
+            Attributes = baseline.Attributes
+                .Add(FeatureMutationAttributes.WfsGmlNameAttributeName, "gml-name")
+                .Add(FeatureMutationAttributes.WfsGmlDescriptionAttributeName, "gml-description")
+                .Add(FeatureMutationAttributes.WfsGmlIdentifierAttributeName, "gml-id")
+                .Add(FeatureMutationAttributes.WfsGmlIdentifierCodeSpaceAttributeName, "https://example.test/cs")
+        };
+        var withLookalike = baseline with
+        {
+            Attributes = baseline.Attributes.Add("__honua_wfs_gml_name_extra", "visible")
+        };
+
+        FeatureVersionToken.Compute(withGml).Should().Be(FeatureVersionToken.Compute(baseline));
+        FeatureVersionToken.Compute(withGml, resource).Should().Be(FeatureVersionToken.Compute(baseline, resource));
+        FeatureVersionToken.Compute(withLookalike, resource).Should().NotBe(FeatureVersionToken.Compute(baseline, resource));
     }
 
     private static MetadataV2Object ResourceKeyedBy(string keyName) => new()
