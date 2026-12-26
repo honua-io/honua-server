@@ -42,7 +42,7 @@ public sealed class LayerValidationHelpersStorageCollisionTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public async Task ValidateLayerWithAccessV2_SharedStorageIdWriteOperation_SelectsWritableResourceOverReadOnlyResource()
+    public async Task ValidateLayerWithAccessV2_SharedStorageIdWriteOperation_IsDecidedForTheNumberedResource()
     {
         var graph = BuildSharedStorageWriteGraph();
         var context = BuildHttpContext(graph);
@@ -54,8 +54,8 @@ public sealed class LayerValidationHelpersStorageCollisionTests
             AccessScope.Write,
             requiredProtocol: ServiceProtocols.OData);
 
-        result.IsValid.Should().BeTrue();
-        result.Resource!.Metadata.Id.Should().Be("res-writable");
+        result.IsValid.Should().BeFalse();
+        result.Resource!.Metadata.Id.Should().Be("res-readonly");
     }
 
     [Theory]

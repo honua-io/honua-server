@@ -20,6 +20,7 @@ public sealed partial class MetadataV2GraphIndex
         StorageBindingsByResource = new FrozenLookup<string, MetadataV2StorageBinding>(state.StorageBindingsByResourceMap);
         StorageBindingsByStorageLayerId = state.StorageBindingsByStorageLayerId;
         ResourcesByStorageLayerId = state.ResourcesByStorageLayerId;
+        RastersByStorageLayerId = state.RastersByStorageLayerId;
         ServicesById = state.ServicesById;
         ServicesByName = state.ServicesByName;
         PublicationsById = state.PublicationsById;
@@ -53,9 +54,13 @@ public sealed partial class MetadataV2GraphIndex
 
     public ILookup<string, MetadataV2StorageBinding> StorageBindingsByResource { get; }
 
+    // A raster and a feature dataset can have the same storage layer number. These two lookups then give the feature
+    // dataset, whatever the order of the bindings; RastersByStorageLayerId gives the raster.
     public IReadOnlyDictionary<int, MetadataV2StorageBinding> StorageBindingsByStorageLayerId { get; }
 
     public IReadOnlyDictionary<int, MetadataV2Object> ResourcesByStorageLayerId { get; }
+
+    public IReadOnlyDictionary<int, MetadataV2Object> RastersByStorageLayerId { get; }
 
     public IReadOnlyDictionary<string, MetadataV2Service> ServicesById { get; }
 
@@ -114,6 +119,8 @@ public sealed partial class MetadataV2GraphIndex
         public required FrozenDictionary<int, MetadataV2StorageBinding> StorageBindingsByStorageLayerId { get; init; }
 
         public required FrozenDictionary<int, MetadataV2Object> ResourcesByStorageLayerId { get; init; }
+
+        public required FrozenDictionary<int, MetadataV2Object> RastersByStorageLayerId { get; init; }
 
         public required FrozenDictionary<string, MetadataV2Service> ServicesById { get; init; }
 

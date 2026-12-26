@@ -7,6 +7,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -126,6 +127,10 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
         catch (TransformInputException ex)
         {
             return LayerComputationBudget.Refusal($"Invalid {ProcessId} inputs: {ex.PublicMessage}");
+        }
+        catch (DagSourceSelectionException ex)
+        {
+            return LayerComputationBudget.Refusal($"Invalid {ProcessId} inputs: {ex.Message}");
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -572,8 +577,8 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
 
         var metadata = services.GetService<IMetadataV2GraphProvider>();
         var snapshot = metadata is null ? null : await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (snapshot is null || !snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resource)
-            || resource.SchemaFields.Count == 0)
+        var resource = snapshot is null ? null : LayerDefinitionFilterScope.ResolveJobInputDataset(snapshot, layerId);
+        if (resource is null || resource.SchemaFields.Count == 0)
         {
             if (references.Any(reference => reference.Parameter == "carryFields"))
             {

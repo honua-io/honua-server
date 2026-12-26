@@ -62,6 +62,41 @@ public sealed class ElevationAccessGuardTests
         (await act.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
     }
 
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnforceReadAccessAsync_NumberSharedWithFeatures_IsAnsweredForTheRaster(bool rasterFirst)
+    {
+        var readable = CreateSharedNumberContext(rasterFirst, isRasterOpen: true);
+        var hidden = CreateSharedNumberContext(rasterFirst, isRasterOpen: false);
+
+        var authorized = await ElevationAccessGuard.EnforceReadAccessAsync(readable, layerId: 1, CancellationToken.None);
+        var refused = () => ElevationAccessGuard.EnforceReadAccessAsync(hidden, layerId: 1, CancellationToken.None);
+
+        authorized.Resource.Metadata.Id.Should().Be("dem");
+        (await refused.Should().ThrowAsync<RpcException>()).Which.StatusCode
+            .Should().BeOneOf(StatusCode.Unauthenticated, StatusCode.PermissionDenied, StatusCode.NotFound);
+    }
+
+    private static TestServerCallContext CreateSharedNumberContext(bool rasterFirst, bool isRasterOpen)
+    {
+        var builder = new TestMetadataV2GraphBuilder().AddService("imagery", "imagery", protocols: [ServiceProtocols.Elevation]);
+        foreach (var isRaster in new[] { rasterFirst, !rasterFirst })
+        {
+            var id = isRaster ? "dem" : "parcels";
+            builder
+                .AddResource(
+                    id,
+                    id,
+                    isRaster ? MetadataV2ObjectType.RasterDataset : MetadataV2ObjectType.FeatureDataset,
+                    accessPolicy: isRaster == isRasterOpen ? new AccessPolicy { AllowAnonymous = true } : new AccessPolicy { AllowedRoles = ["owner"] })
+                .AddStorageBinding($"{id}-binding", id, id, storageLayerId: 1)
+                .AddPublication($"{id}-publication", "imagery", id, layerIndex: isRaster ? 7 : 1);
+        }
+
+        return ContextFor(builder.BuildProvider());
+    }
+
     private static TestServerCallContext CreateCallContext(string protocol, int storageLayerId = 1, string? disabledOnLayer = null)
     {
         var provider = new TestMetadataV2GraphBuilder()
@@ -83,6 +118,11 @@ public sealed class ElevationAccessGuardTests
             });
         }
 
+        return ContextFor(provider);
+    }
+
+    private static TestServerCallContext ContextFor(TestMetadataV2GraphProvider provider)
+    {
         var services = new ServiceCollection()
             .AddSingleton<IMetadataV2GraphProvider>(provider)
             .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()

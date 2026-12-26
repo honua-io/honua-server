@@ -39,10 +39,10 @@ public sealed class EdrAuthorizationDenialTests
             .ReplaceService(rasterStore);
         await fixture.InitializeAsync();
 
-        // EDR reads the raster published at the canonical test layer, so restrict that one here.
-        fixture.UpdateV2ResourceMetadata(
-            WebAppFixture.TestLayerId,
-            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
+        // EDR reads the raster dataset published at the canonical test layer (not the co-numbered feature dataset).
+        RestrictRasterDataset(
+            fixture,
+            new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
 
         var entitled = await IssueAsync(fixture, "edr-analyst", EntitledRole);
         var unentitled = await IssueAsync(fixture, "edr-visitor", "unrelated-role");
@@ -82,6 +82,17 @@ public sealed class EdrAuthorizationDenialTests
         using var collections = await SendAsync(fixture, unentitled, "/edr/collections");
         (await collections.Content.ReadAsStringAsync()).Should().NotContain("\"id\":\"0\"");
     }
+
+    private static void RestrictRasterDataset(WebAppFixture fixture, AccessPolicy accessPolicy)
+        => fixture.MutateV2Graph(graph => graph with
+        {
+            Resources =
+            [
+                .. graph.Resources.Select(resource => resource.Metadata.Id == "res-image-test"
+                    ? resource with { AccessPolicy = accessPolicy }
+                    : resource),
+            ],
+        });
 
     private static WebAppFixture CreateFixture(Action<IWebHostBuilder> configure)
         => new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ConfigureWebHost(builder =>

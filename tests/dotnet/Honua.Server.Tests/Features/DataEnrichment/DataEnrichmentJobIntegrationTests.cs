@@ -25,7 +25,7 @@ namespace Honua.Server.Tests.Features.DataEnrichment;
 
 [Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(ProtocolNames.OgcApiProcesses)]
-public sealed class DataEnrichmentJobIntegrationTests(DatabaseFixtureAdapter database)
+public sealed partial class DataEnrichmentJobIntegrationTests(DatabaseFixtureAdapter database)
 {
     private const string DatasetKey = "test-boundaries";
     private const string ProcessId = "enrichment.enrich";

@@ -261,11 +261,9 @@ internal sealed class GeoprocessingJobAuthorizer
                     AuthorizationDenialReason.InsufficientScope);
             }
 
-            var decision = await _layerAccessAuthorizer.AuthorizeLayerAsync(
-                principal,
-                reference.LayerId,
-                operation,
-                cancellationToken).ConfigureAwait(false);
+            var decision = await (reference.IsRaster
+                ? _layerAccessAuthorizer.AuthorizeRasterLayerAsync(principal, reference.LayerId, operation, cancellationToken)
+                : _layerAccessAuthorizer.AuthorizeLayerAsync(principal, reference.LayerId, operation, cancellationToken)).ConfigureAwait(false);
 
             if (decision.IsAllowed)
             {

@@ -9,6 +9,7 @@ using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
+using Honua.Server.Tests.Features.Protocols.Terrain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Extensions;
@@ -39,9 +40,7 @@ public sealed class VisibilityAnalysisEndpointTests : IAsyncLifetime
     public async Task LineOfSight_ProtectedDataset_AnonymousRequestIsUnauthorized()
     {
         await using var heldRasters = await HoldFullWorldRasterAsync(50);
-        _fixture.UpdateV2ResourceMetadata(
-            WebAppFixture.TestLayerId,
-            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["admin"] });
+        TerrainTestRasters.RestrictToAdministrators(_fixture);
         using var client = _fixture.CreateClient();
         using var response = await client.PostAsJsonAsync(
             "/elevation/0/line-of-sight",
@@ -63,9 +62,7 @@ public sealed class VisibilityAnalysisEndpointTests : IAsyncLifetime
     public async Task Viewshed_ProtectedDataset_AnonymousRequestIsUnauthorized()
     {
         await using var heldRasters = await HoldFullWorldRasterAsync(50);
-        _fixture.UpdateV2ResourceMetadata(
-            WebAppFixture.TestLayerId,
-            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["admin"] });
+        TerrainTestRasters.RestrictToAdministrators(_fixture);
         using var client = _fixture.CreateClient();
         using var response = await client.PostAsJsonAsync(
             "/elevation/0/viewshed",

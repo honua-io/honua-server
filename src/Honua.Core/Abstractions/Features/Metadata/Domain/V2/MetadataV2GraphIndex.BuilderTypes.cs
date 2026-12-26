@@ -42,6 +42,8 @@ public sealed partial class MetadataV2GraphIndex
         public required Dictionary<int, MetadataV2StorageBinding> ByStorageLayerId { get; init; }
 
         public required Dictionary<int, MetadataV2Object> ResourcesByStorageLayerId { get; init; }
+
+        public required Dictionary<int, MetadataV2Object> RastersByStorageLayerId { get; init; }
     }
 
     private sealed class ServiceIndexes

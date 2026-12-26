@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
+using Honua.Core.Features.Tiles.Services;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
@@ -69,6 +70,16 @@ internal static class TileJsonEndpoints
         }
         var resource = layerValidation.Resource!;
         var publication = layerValidation.Publication!;
+        if (layerValidation.Snapshot is { } validated && TileFeatureProviderResolver.NumberLeadsToAnotherDataset(validated, publication, resource))
+        {
+            return ProblemDetailsHelpers.CreateProblem(
+                context,
+                "about:blank",
+                StatusCodes.Status404NotFound,
+                "Not Found",
+                $"Layer '{resource.Metadata.Name}' is not bound to a storage layer.");
+        }
+
         var extentLayerId = ResolveExtentStorageLayerId(layerValidation.Snapshot, publication, resource, layerId);
         var publicLayerId = SharedLayerName.PublicNumber(layerValidation.Snapshot, publication, layerId);
 
