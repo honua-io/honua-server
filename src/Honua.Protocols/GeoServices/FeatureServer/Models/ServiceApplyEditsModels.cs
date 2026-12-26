@@ -43,6 +43,10 @@ public sealed class ServiceLayerEdits
     // Asset-map edits are recognized so they are not silently dropped.
     [JsonPropertyName("assetMaps")]
     public JsonElement? AssetMaps { get; set; }
+
+    // Splits are recognized so service-level applyEdits rejects them instead of dropping them.
+    [JsonPropertyName("splits")]
+    public JsonElement? Splits { get; set; }
 }
 
 public sealed class ServiceLayerEditResult

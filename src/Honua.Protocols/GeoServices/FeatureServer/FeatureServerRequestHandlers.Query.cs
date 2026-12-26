@@ -460,6 +460,9 @@ internal static partial class FeatureServerEndpoints
             return false;
         }
 
+        var defaultSr = NullIfWhiteSpace(GetValueString(values, "defaultSR"));
+        var inSr = NullIfWhiteSpace(GetValueString(values, "inSR"));
+        var outSr = NullIfWhiteSpace(GetValueString(values, "outSR"));
         parameters = new QueryParameters
         {
             Where = GetValueString(values, "where"),
@@ -467,12 +470,12 @@ internal static partial class FeatureServerEndpoints
             OrderByFields = GetValueString(values, "orderByFields"),
             Geometry = GetValueString(values, "geometry"),
             // defaultSR stands in for whichever of inSR and outSR the request leaves out.
-            InSr = GetValueString(values, "inSR") ?? GetValueString(values, "defaultSR"),
-            InSrSpecified = values.ContainsKey("inSR") || values.ContainsKey("defaultSR"),
-            OutSr = GetValueString(values, "outSR") ?? GetValueString(values, "defaultSR"),
-            OutSrSpecified = values.ContainsKey("outSR") || values.ContainsKey("defaultSR"),
+            InSr = inSr ?? defaultSr,
+            InSrSpecified = inSr is not null || defaultSr is not null,
+            OutSr = outSr ?? defaultSr,
+            OutSrSpecified = outSr is not null || defaultSr is not null,
             GeometryType = GetValueString(values, "geometryType"),
-            SpatialRel = GetValueString(values, "spatialRel"),
+            SpatialRel = NullIfWhiteSpace(GetValueString(values, "spatialRel")),
             Units = GetValueString(values, "units"),
             F = GetValueString(values, "f") ?? "json",
             FormatSpecified = values.ContainsKey("f"),
@@ -511,6 +514,9 @@ internal static partial class FeatureServerEndpoints
 
         return true;
     }
+
+    private static string? NullIfWhiteSpace(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value;
 
     private static string? NormalizeOutFields(string? outFields)
     {

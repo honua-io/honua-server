@@ -3339,6 +3339,27 @@ public sealed partial class FeatureServerEndpointTests
 
     [IntegrationTest]
     [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/applyEdits")]
+    public async Task ApplyEdits_ServiceLevel_SplitsPayload_IsRejectedInsteadOfDropped()
+    {
+        await UseIsolatedApplicationAsync();
+        var request = """
+            [{
+              "id": 0,
+              "splits": [{"objectId": 1, "splitGeometry": {"paths": [[[0,0],[1,1]]]}}]
+            }]
+            """;
+        using var content = new StringContent(request, Encoding.UTF8, "application/json");
+
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/applyEdits", content);
+
+        await response.AssertGeoServicesErrorAsync(400);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("splits edits are not supported");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task ApplyEdits_RejectsEditKindMissingFromDeclaredCapabilities()
     {
