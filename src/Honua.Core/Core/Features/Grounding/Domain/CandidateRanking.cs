@@ -19,6 +19,10 @@ public sealed record GroundingCandidate
 
     // A feature-service candidate must not be drafted as a feature-layer publish source.
     public DatasetSubtype? DatasetSubtype { get; init; }
+
+    public string? ServiceId { get; init; }
+
+    public int? ServiceLayerIndex { get; init; }
 }
 
 public sealed record CandidateRanking

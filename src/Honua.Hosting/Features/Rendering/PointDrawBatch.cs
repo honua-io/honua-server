@@ -43,6 +43,30 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
         if (WkbToSkiaConverter.TryConvertPoint(geometry, transform, out var point))
         {
             Add(point);
+            return;
+        }
+
+        if (geometry.Length < 5)
+        {
+            return;
+        }
+
+        var result = WkbToSkiaConverter.Convert(geometry.ToArray(), transform);
+        try
+        {
+            if (result.Points is not { Length: > 0 } convertedPoints)
+            {
+                return;
+            }
+
+            foreach (var member in convertedPoints)
+            {
+                Add(member);
+            }
+        }
+        finally
+        {
+            result.Path?.Dispose();
         }
     }
 
