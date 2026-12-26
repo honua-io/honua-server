@@ -39,8 +39,14 @@ DATA = REPO_ROOT / "docs" / "gis" / "data"
 KEYS_PATH = DATA / "capability-keys.v1.json"
 MATRIX_PATH = DATA / "capability-matrix.v1.json"
 CROSSWALK_PATH = DATA / "capability-manifest-crosswalk.v1.json"
+REGISTRY_PATH = REPO_ROOT / "src" / "Honua.Core" / "Core" / "Features" / "Capabilities" / "CapabilityRegistry.cs"
 OUT_DIR = REPO_ROOT / "docs" / "okf" / "capabilities"
 BUNDLE_PATH = REPO_ROOT / "scripts" / "ci" / "okf-bundle.v1.json"
+
+REQUIRES_OPT_IN_EXEMPT_BLOCK = re.compile(
+    r"RequiresOptIn\s*=\s*id\s+is\s+not\s*\((?P<body>[^)]+)\)", re.S
+)
+QUOTED_ID = re.compile(r'"([^"]+)"')
 
 GENERATED = "<!-- GENERATED FILE - DO NOT EDIT. Regenerate with scripts/ci/generate-capability-concepts.py -->"
 
@@ -322,6 +328,17 @@ def render(entry: dict, facts: dict, documented: list[tuple[str, str]] | None = 
     return "\n".join(lines).rstrip() + "\n"
 
 
+def opt_in_exempt_manifest_ids() -> frozenset[str]:
+    """Read runtime IDs with RequiresOptIn = false from CapabilityRegistry.cs."""
+    text = REGISTRY_PATH.read_text(encoding="utf-8")
+    match = REQUIRES_OPT_IN_EXEMPT_BLOCK.search(text)
+    if not match:
+        raise SystemExit(
+            f"Could not parse 'RequiresOptIn = id is not (...)' from {REGISTRY_PATH}."
+        )
+    return frozenset(QUOTED_ID.findall(match.group("body")))
+
+
 def availability_note(key: str, status: str) -> list[str]:
     """Tell a reader or agent how to find out whether a not-GA capability is on."""
     manifest_ids = sorted({
@@ -334,6 +351,30 @@ def availability_note(key: str, status: str) -> list[str]:
             "This capability has no runtime manifest ID in the published crosswalk. "
             "Do not infer a per-capability experimental switch from its licensing key.",
         ]
+    exempt = opt_in_exempt_manifest_ids()
+    always_on_ids = [mid for mid in manifest_ids if mid in exempt]
+    opt_in_ids = [mid for mid in manifest_ids if mid not in exempt]
+    if always_on_ids and not opt_in_ids:
+        lines += [
+            "These runtime IDs are **enabled by default** (no "
+            "`Capabilities:Experimental:*:Enabled` switch is required). Check "
+            "`GET /api/v1/capabilities/manifest` for runtime availability; edition "
+            "licensing still applies.",
+            "",
+        ]
+        for manifest_id in always_on_ids:
+            lines.append(f"- `{manifest_id}`: enabled by default.")
+        return lines
+    if always_on_ids:
+        lines += [
+            "These runtime IDs are **enabled by default** (no "
+            "`Capabilities:Experimental:*:Enabled` switch is required); edition "
+            "licensing still applies:",
+            "",
+        ]
+        for manifest_id in always_on_ids:
+            lines.append(f"- `{manifest_id}`: enabled by default.")
+        lines.append("")
     lines += [
         "Read the following runtime IDs in `GET /api/v1/capabilities/manifest` before "
         "calling their routes. `available: true` means the routes are served. "
@@ -342,7 +383,7 @@ def availability_note(key: str, status: str) -> list[str]:
         "`Capabilities:Experimental:Enabled`). Edition licensing still applies.",
         "",
     ]
-    for manifest_id in manifest_ids:
+    for manifest_id in opt_in_ids:
         lines.append(
             f"- `{manifest_id}`: `Capabilities:Experimental:{manifest_id}:Enabled`, "
             f"or container environment variable `Capabilities__Experimental__{manifest_id}__Enabled`."
