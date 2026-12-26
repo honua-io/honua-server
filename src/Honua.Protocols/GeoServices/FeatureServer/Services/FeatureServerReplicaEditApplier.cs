@@ -15,6 +15,7 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
     private readonly FeatureServerEditsHandler _editsHandler;
     private readonly EditLimits _editLimits;
     private readonly List<ServiceLayerEditResult> _addResults = [];
+    private readonly List<ServiceLayerEditResult> _layerEditResults = [];
     private bool _trackingLayer;
 
     public FeatureServerReplicaEditApplier(FeatureServerEditsHandler editsHandler, EditLimits editLimits)
@@ -24,6 +25,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
     }
 
     public IReadOnlyList<ServiceLayerEditResult> AddResults => _addResults;
+
+    public IReadOnlyList<ServiceLayerEditResult> LayerEditResults => _layerEditResults;
 
     public bool LastApplyDispatched { get; private set; }
 
@@ -93,12 +96,24 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             _addResults.Add(addResults);
         }
 
+        _layerEditResults.Add(EditResultsOf(publicLayerId, response));
         return DescribeLayer(batch, partitioned, response);
     }
 
     private EditReceipt? LayerReceipt(ReplicaLayerEditBatch batch, PartitionedEdits partitioned)
         => ReceiptTracker?.ReceiptFor(batch.PublicLayerId, response => new ReplicaUploadLayerReceipts.LayerOutcome(
-            DescribeLayer(batch, partitioned, response), AddResultsOf(batch.PublicLayerId, response)));
+            DescribeLayer(batch, partitioned, response),
+            AddResultsOf(batch.PublicLayerId, response),
+            EditResultsOf(batch.PublicLayerId, response)));
+
+    private static ServiceLayerEditResult EditResultsOf(int publicLayerId, ApplyEditsResponse response)
+        => new()
+        {
+            Id = publicLayerId,
+            AddResults = response.AddResults,
+            UpdateResults = response.UpdateResults,
+            DeleteResults = response.DeleteResults,
+        };
 
     private static ServiceLayerEditResult? AddResultsOf(int publicLayerId, ApplyEditsResponse response)
         => response.AddResults is { Length: > 0 } addResults

@@ -71,7 +71,8 @@ internal sealed class ReplicaLayerReceiptTracker(
         if (CommittedAnyRow(result))
         {
             var addResults = applier.AddResults.LastOrDefault(layer => layer.Id == publicLayerId);
-            var recorded = await receipts.RecordAsync(publicLayerId, reservation, new(result, addResults)).ConfigureAwait(false);
+            var editResults = applier.LayerEditResults.LastOrDefault(layer => layer.Id == publicLayerId);
+            var recorded = await receipts.RecordAsync(publicLayerId, reservation, new(result, addResults, editResults)).ConfigureAwait(false);
             HasUnrecordedDispatch = priorUnrecorded || !recorded;
             return result;
         }

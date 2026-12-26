@@ -1233,10 +1233,9 @@ internal static partial class FeatureServerEndpoints
                 appliedUpdates = replayedUpload.AppliedUpdates;
                 appliedDeletes = replayedUpload.AppliedDeletes;
                 conflicts = replayedUpload.Conflicts;
-                if (returnIdsForAdds)
-                {
-                    addEditResults = replayedUpload.AddResults ?? [];
-                }
+                addEditResults = replayedUpload.EditResults is { Length: > 0 } replayedEditResults
+                    ? replayedEditResults
+                    : returnIdsForAdds ? replayedUpload.AddResults ?? [] : null;
 
                 // The download half of a replay is assembled fresh from the live change log, so it must be
                 // acknowledged at the live generation; the recorded upload generation would make the client
@@ -1345,7 +1344,10 @@ internal static partial class FeatureServerEndpoints
                         }
                     }
 
-                    if (!report.Success)
+                    var partialResults = !report.Success && !rollbackOnFailure
+                        ? CollectPerRowFailureResults(report, CombineEditResults(applier, layerReceipts.Recorded))
+                        : null;
+                    if (!report.Success && partialResults is null)
                     {
                         // Every layer that committed rows holds its own receipt, so the upload key is freed: a retry
                         // replays each layer whose edits are unchanged and re-attempts the others.
@@ -1366,6 +1368,7 @@ internal static partial class FeatureServerEndpoints
                         AppliedUpdates = report.AppliedUpdates,
                         AppliedDeletes = report.AppliedDeletes,
                         AddResults = CombineAddResults(applier, layerReceipts.Recorded),
+                        EditResults = partialResults,
                         Conflicts = conflicts,
                         ServerGeneration = report.ServerGeneration
                     };
@@ -1391,10 +1394,7 @@ internal static partial class FeatureServerEndpoints
                     appliedAdds = report.AppliedAdds;
                     appliedUpdates = report.AppliedUpdates;
                     appliedDeletes = report.AppliedDeletes;
-                    if (returnIdsForAdds)
-                    {
-                        addEditResults = uploadRecord.AddResults;
-                    }
+                    addEditResults = partialResults ?? (returnIdsForAdds ? uploadRecord.AddResults : null);
                     uploadServerGen = report.ServerGeneration;
                     didUpload = true;
                 }
