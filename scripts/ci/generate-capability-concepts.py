@@ -339,6 +339,43 @@ def opt_in_exempt_manifest_ids() -> frozenset[str]:
     return frozenset(QUOTED_ID.findall(match.group("body")))
 
 
+def _enabled_by_default_lines(always_on_ids: list[str], opt_in_ids: list[str]) -> list[str]:
+    if not opt_in_ids:
+        return [
+            "These runtime IDs are **enabled by default** (no "
+            "`Capabilities:Experimental:*:Enabled` switch is required). Check "
+            "`GET /api/v1/capabilities/manifest` for runtime availability; edition "
+            "licensing still applies.",
+            "",
+            *[f"- `{manifest_id}`: enabled by default." for manifest_id in always_on_ids],
+        ]
+    return [
+        "These runtime IDs are **enabled by default** (no "
+        "`Capabilities:Experimental:*:Enabled` switch is required); edition "
+        "licensing still applies:",
+        "",
+        *[f"- `{manifest_id}`: enabled by default." for manifest_id in always_on_ids],
+        "",
+    ]
+
+
+def _opt_in_switch_lines(opt_in_ids: list[str]) -> list[str]:
+    lines = [
+        "Read the following runtime IDs in `GET /api/v1/capabilities/manifest` before "
+        "calling their routes. `available: true` means the routes are served. "
+        "`available: false` with `reasonCode: experimental-disabled` means they return "
+        "404 until the corresponding switch below is `true` (or the global "
+        "`Capabilities:Experimental:Enabled`). Edition licensing still applies.",
+        "",
+    ]
+    for manifest_id in opt_in_ids:
+        lines.append(
+            f"- `{manifest_id}`: `Capabilities:Experimental:{manifest_id}:Enabled`, "
+            f"or container environment variable `Capabilities__Experimental__{manifest_id}__Enabled`."
+        )
+    return lines + ["", "A POSIX shell cannot `export` a name containing `.` or `-`."]
+
+
 def availability_note(key: str, status: str) -> list[str]:
     """Tell a reader or agent how to find out whether a not-GA capability is on."""
     manifest_ids = sorted({
@@ -354,41 +391,11 @@ def availability_note(key: str, status: str) -> list[str]:
     exempt = opt_in_exempt_manifest_ids()
     always_on_ids = [mid for mid in manifest_ids if mid in exempt]
     opt_in_ids = [mid for mid in manifest_ids if mid not in exempt]
-    if always_on_ids and not opt_in_ids:
-        lines += [
-            "These runtime IDs are **enabled by default** (no "
-            "`Capabilities:Experimental:*:Enabled` switch is required). Check "
-            "`GET /api/v1/capabilities/manifest` for runtime availability; edition "
-            "licensing still applies.",
-            "",
-        ]
-        for manifest_id in always_on_ids:
-            lines.append(f"- `{manifest_id}`: enabled by default.")
-        return lines
     if always_on_ids:
-        lines += [
-            "These runtime IDs are **enabled by default** (no "
-            "`Capabilities:Experimental:*:Enabled` switch is required); edition "
-            "licensing still applies:",
-            "",
-        ]
-        for manifest_id in always_on_ids:
-            lines.append(f"- `{manifest_id}`: enabled by default.")
-        lines.append("")
-    lines += [
-        "Read the following runtime IDs in `GET /api/v1/capabilities/manifest` before "
-        "calling their routes. `available: true` means the routes are served. "
-        "`available: false` with `reasonCode: experimental-disabled` means they return "
-        "404 until the corresponding switch below is `true` (or the global "
-        "`Capabilities:Experimental:Enabled`). Edition licensing still applies.",
-        "",
-    ]
-    for manifest_id in opt_in_ids:
-        lines.append(
-            f"- `{manifest_id}`: `Capabilities:Experimental:{manifest_id}:Enabled`, "
-            f"or container environment variable `Capabilities__Experimental__{manifest_id}__Enabled`."
-        )
-    return lines + ["", "A POSIX shell cannot `export` a name containing `.` or `-`."]
+        lines += _enabled_by_default_lines(always_on_ids, opt_in_ids)
+    if opt_in_ids:
+        lines += _opt_in_switch_lines(opt_in_ids)
+    return lines
 
 
 
