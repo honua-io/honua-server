@@ -685,12 +685,7 @@ internal sealed partial class ODataSearchService
             var metadataName = ODataUtilityService.BuildRelationshipMetadataNameForV2(
                 relationship.Name,
                 relationship.Id);
-            if (!TryGetExpandRelationshipOptions(
-                    relationshipOptions,
-                    relationship.Name,
-                    sanitizedName,
-                    metadataName,
-                    out var expandOptions))
+            if (FindExpandRelationshipOptions(relationshipOptions, (relationship.Name, sanitizedName, metadataName)) is not { } expandOptions)
             {
                 continue;
             }
@@ -887,33 +882,21 @@ internal sealed partial class ODataSearchService
             : null;
     }
 
-    private static bool TryGetExpandRelationshipOptions(
-        IReadOnlyDictionary<string, ExpandRelationshipOptions> optionsByName,
-        string relationshipName,
-        string sanitizedName,
-        string metadataName,
-        out ExpandRelationshipOptions options)
+    private static ExpandRelationshipOptions? FindExpandRelationshipOptions(
+        Dictionary<string, ExpandRelationshipOptions> optionsByName,
+        (string RelationshipName, string SanitizedName, string MetadataName) names)
     {
-        if (optionsByName.TryGetValue(relationshipName, out var relationshipOptions))
+        if (optionsByName.TryGetValue(names.RelationshipName, out var relationshipOptions))
         {
-            options = relationshipOptions;
-            return true;
+            return relationshipOptions;
         }
 
-        if (optionsByName.TryGetValue(sanitizedName, out var sanitizedOptions))
+        if (optionsByName.TryGetValue(names.SanitizedName, out var sanitizedOptions))
         {
-            options = sanitizedOptions;
-            return true;
+            return sanitizedOptions;
         }
 
-        if (optionsByName.TryGetValue(metadataName, out var metadataOptions))
-        {
-            options = metadataOptions;
-            return true;
-        }
-
-        options = null!;
-        return false;
+        return optionsByName.TryGetValue(names.MetadataName, out var metadataOptions) ? metadataOptions : null;
     }
 
     [GeneratedRegex(@"""[^""]+""|\(|\)|[^\s()""]+", RegexOptions.CultureInvariant)]
