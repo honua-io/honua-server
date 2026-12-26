@@ -71,7 +71,9 @@ public sealed partial class PublishServiceToolTests
                 ResolutionReason = LayerPublicationBaseChanged.ProposalReason,
             });
         var context = PublishProposalContext(
-            new Dictionary<string, string>(StringComparer.Ordinal), OperationProposalStatus.AwaitingApproval, settlement);
+            new Dictionary<string, string>(StringComparer.Ordinal),
+            OperationProposalStatus.AwaitingApproval,
+            new ProposalContextOptions { Settlement = settlement });
 
         var status = await ReadProposalAsync(context);
 
@@ -132,6 +134,7 @@ public sealed partial class PublishServiceToolTests
 
     private sealed class ProposalContextOptions
     {
+        public IOperationProposalSettlement? Settlement { get; init; }
         public string? ExecutionPayload { get; init; }
         public string? RequestedBy { get; init; }
         public bool AuthorizeAdmin { get; init; }
@@ -147,7 +150,6 @@ public sealed partial class PublishServiceToolTests
     private static Microsoft.AspNetCore.Http.DefaultHttpContext PublishProposalContext(
         IReadOnlyDictionary<string, string> publishedIds,
         OperationProposalStatus status = OperationProposalStatus.Succeeded,
-        IOperationProposalSettlement? settlement = null,
         ProposalContextOptions? options = null)
     {
         var operation = PublishOperation(publishedIds);
@@ -159,36 +161,46 @@ public sealed partial class PublishServiceToolTests
             services.AddSingleton(store);
             services.AddSingleton(instances);
             services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
-            if (settlement is not null)
+            if (options?.Settlement is { } settlement)
             {
                 services.AddSingleton(settlement);
             }
             if (options?.AuthorizeAdmin == true)
             {
-                var authorization = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
-                authorization.AuthorizeAsync(
-                        Arg.Any<System.Security.Claims.ClaimsPrincipal>(),
-                        Arg.Any<object?>(),
-                        Arg.Any<string>())
-                    .Returns(Microsoft.AspNetCore.Authorization.AuthorizationResult.Success());
-                services.AddSingleton(authorization);
+                RegisterAdminAuthorization(services);
             }
         });
-        var proposal = new OperationProposal
-        {
-            ProposalId = PublishProposalId,
-            OperationId = PublishServiceTool.PublishOperationId,
-            Kind = OperationClass.AdminConfigChange,
-            Status = status,
-            RequestedBy = options?.RequestedBy ?? McpAuthorizationHelper.ResolveActorId(context.User),
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            Audit = new() { OperationInstanceId = operation.OperationInstanceId },
-            Plan = new OperationProposalPlan { ExecutionPayload = options?.ExecutionPayload },
-        };
-        store.GetAsync(PublishProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
+        store.GetAsync(PublishProposalId, Arg.Any<CancellationToken>())
+            .Returns(BuildProposal(context, (operation.OperationInstanceId, status), options));
         return context;
     }
+
+    private static void RegisterAdminAuthorization(IServiceCollection services)
+    {
+        var authorization = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+        authorization.AuthorizeAsync(
+                Arg.Any<System.Security.Claims.ClaimsPrincipal>(),
+                Arg.Any<object?>(),
+                Arg.Any<string>())
+            .Returns(Microsoft.AspNetCore.Authorization.AuthorizationResult.Success());
+        services.AddSingleton(authorization);
+    }
+
+    private static OperationProposal BuildProposal(
+        Microsoft.AspNetCore.Http.HttpContext context,
+        (string OperationInstanceId, OperationProposalStatus Status) target,
+        ProposalContextOptions? options) => new()
+    {
+        ProposalId = PublishProposalId,
+        OperationId = PublishServiceTool.PublishOperationId,
+        Kind = OperationClass.AdminConfigChange,
+        Status = target.Status,
+        RequestedBy = options?.RequestedBy ?? McpAuthorizationHelper.ResolveActorId(context.User),
+        CreatedAt = DateTimeOffset.UtcNow,
+        UpdatedAt = DateTimeOffset.UtcNow,
+        Audit = new() { OperationInstanceId = target.OperationInstanceId },
+        Plan = new OperationProposalPlan { ExecutionPayload = options?.ExecutionPayload },
+    };
 
     private static OperationHandle PublishOperation(IReadOnlyDictionary<string, string> publishedIds) => new()
     {
