@@ -93,6 +93,50 @@ public sealed partial class PublishServiceToolTests
         status.GetProperty("requiresReproposal").GetBoolean().Should().BeFalse();
     }
 
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    [Endpoint("POST /mcp resources/read honua://proposals/{proposalId}")]
+    public async Task ProposalStatus_Proposer_ReadsExecutionPayload()
+    {
+        const string payload = "{\"arguments\":\"{\\\"serviceName\\\":\\\"parcels\\\"}\"}";
+        var context = PublishProposalContext(
+            new Dictionary<string, string>(StringComparer.Ordinal),
+            OperationProposalStatus.AwaitingApproval,
+            options: new ProposalContextOptions { ExecutionPayload = payload });
+
+        var status = await ReadProposalAsync(context);
+
+        status.GetProperty("executionPayload").GetString().Should().Be(payload);
+    }
+
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    [Endpoint("POST /mcp resources/read honua://proposals/{proposalId}")]
+    public async Task ProposalStatus_NonProposerAdmin_DoesNotExposeExecutionPayload()
+    {
+        const string payload = "{\"arguments\":\"{\\\"serviceName\\\":\\\"parcels\\\"}\"}";
+        var context = PublishProposalContext(
+            new Dictionary<string, string>(StringComparer.Ordinal),
+            OperationProposalStatus.AwaitingApproval,
+            options: new ProposalContextOptions
+            {
+                ExecutionPayload = payload,
+                RequestedBy = "other-agent",
+                AuthorizeAdmin = true
+            });
+
+        var status = await ReadProposalAsync(context);
+
+        status.TryGetProperty("executionPayload", out _).Should().BeFalse();
+    }
+
+    private sealed class ProposalContextOptions
+    {
+        public string? ExecutionPayload { get; init; }
+        public string? RequestedBy { get; init; }
+        public bool AuthorizeAdmin { get; init; }
+    }
+
     private static async Task<JsonElement> ReadProposalAsync(Microsoft.AspNetCore.Http.HttpContext context)
     {
         var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
@@ -103,7 +147,8 @@ public sealed partial class PublishServiceToolTests
     private static Microsoft.AspNetCore.Http.DefaultHttpContext PublishProposalContext(
         IReadOnlyDictionary<string, string> publishedIds,
         OperationProposalStatus status = OperationProposalStatus.Succeeded,
-        IOperationProposalSettlement? settlement = null)
+        IOperationProposalSettlement? settlement = null,
+        ProposalContextOptions? options = null)
     {
         var operation = PublishOperation(publishedIds);
         var instances = Substitute.For<IOperationInstanceStore>();
@@ -118,6 +163,16 @@ public sealed partial class PublishServiceToolTests
             {
                 services.AddSingleton(settlement);
             }
+            if (options?.AuthorizeAdmin == true)
+            {
+                var authorization = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+                authorization.AuthorizeAsync(
+                        Arg.Any<System.Security.Claims.ClaimsPrincipal>(),
+                        Arg.Any<object?>(),
+                        Arg.Any<string>())
+                    .Returns(Microsoft.AspNetCore.Authorization.AuthorizationResult.Success());
+                services.AddSingleton(authorization);
+            }
         });
         var proposal = new OperationProposal
         {
@@ -125,10 +180,11 @@ public sealed partial class PublishServiceToolTests
             OperationId = PublishServiceTool.PublishOperationId,
             Kind = OperationClass.AdminConfigChange,
             Status = status,
-            RequestedBy = McpAuthorizationHelper.ResolveActorId(context.User),
+            RequestedBy = options?.RequestedBy ?? McpAuthorizationHelper.ResolveActorId(context.User),
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow,
             Audit = new() { OperationInstanceId = operation.OperationInstanceId },
+            Plan = new OperationProposalPlan { ExecutionPayload = options?.ExecutionPayload },
         };
         store.GetAsync(PublishProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
         return context;

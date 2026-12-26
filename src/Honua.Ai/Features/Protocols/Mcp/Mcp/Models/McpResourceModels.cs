@@ -42,6 +42,10 @@ internal sealed class McpProposalResource
     [JsonPropertyName("diff")]
     public IReadOnlyList<string> Diff { get; set; } = [];
 
+    [JsonPropertyName("executionPayload")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExecutionPayload { get; set; }
+
     [JsonPropertyName("dryRun")]
     public IReadOnlyList<string> DryRun { get; set; } = [];
 
