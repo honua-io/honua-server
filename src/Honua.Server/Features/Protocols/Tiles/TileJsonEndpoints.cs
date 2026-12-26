@@ -21,12 +21,20 @@ using Honua.Infrastructure.SharedCaching;
 
 namespace Honua.Server.Features.Protocols.Tiles;
 
-internal static class TileJsonEndpoints
+internal static partial class TileJsonEndpoints
 {
     private const string TileJsonVersion = "3.0.0";
     private const string TileScheme = "xyz";
     private const string JsonContentType = "application/json";
     private const string FeatureServerProtocolName = "FeatureServer";
+
+    private static partial class Log
+    {
+        [LoggerMessage(
+            Level = LogLevel.Warning,
+            Message = "Failed to read spatial extent for TileJSON layer {LayerId}; omitting bounds.")]
+        public static partial void ExtentReadFailed(ILogger logger, int layerId, Exception exception);
+    }
 
     public static IEndpointRouteBuilder MapTileJsonEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -78,9 +86,11 @@ internal static class TileJsonEndpoints
 
         var layerReader = await ResolveSourceReaderAsync(context, layerValidation.ToServiceLayer(), cancellationToken);
         using var layerScope = LayerDefinitionFilterScope.Push(publication);
-        var extent = layerReader is null
-            ? await ResolveExtentAsync(resource, extentLayerId, featureReader, cancellationToken)
-            : await layerReader.GetExtentAsync(extentLayerId, CreateExtentQuery(resource), cancellationToken);
+        var extent = await TryReadExtentAsync(
+            context,
+            resource,
+            (layerReader, featureReader, extentLayerId),
+            cancellationToken).ConfigureAwait(false);
         var bounds = extent.HasValue ? ToTileBounds(extent.Value, maxZoom) : null;
 
         var center = bounds == null
@@ -139,6 +149,35 @@ internal static class TileJsonEndpoints
         var (west, south, east, north) = TileExtent.ExpandDegenerateAxes(
             (extent.MinX, extent.MinY, extent.MaxX, extent.MaxY), maxZoom);
         return west > east ? [-180, south, 180, north] : [west, south, east, north];
+    }
+
+    [RequiresPublishedLayerScope]
+    private static async Task<FeatureExtent?> TryReadExtentAsync(
+        HttpContext context,
+        MetadataV2Object resource,
+        (IFeatureReader? LayerReader, IFeatureReader DefaultReader, int LayerId) source,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return source.LayerReader is null
+                ? await ResolveExtentAsync(resource, source.LayerId, source.DefaultReader, cancellationToken).ConfigureAwait(false)
+                : await source.LayerReader.GetExtentAsync(source.LayerId, CreateExtentQuery(resource), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (
+            !cancellationToken.IsCancellationRequested
+            && ex is not OutOfMemoryException
+            and not OperationCanceledException
+            and not TimeoutException
+            && ex.InnerException is not TimeoutException)
+        {
+            if (context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Honua.Server.Features.Protocols.Tiles.TileJsonEndpoints") is { } logger)
+            {
+                Log.ExtentReadFailed(logger, source.LayerId, ex);
+            }
+
+            return null;
+        }
     }
 
     [RequiresPublishedLayerScope]

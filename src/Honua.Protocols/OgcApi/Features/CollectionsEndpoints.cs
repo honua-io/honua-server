@@ -24,6 +24,7 @@ using Honua.Protocols.Ogc.Api.Features.Models;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Honua.Infrastructure.SharedCaching;
 
 namespace Honua.Protocols.Ogc.Api.Features;
@@ -767,10 +768,16 @@ internal static class CollectionsEndpoints
         if (storageLayerId.HasValue)
         {
             using var layerScope = LayerDefinitionFilterScope.Push(publication);
-            temporalExtent = await OgcFeaturesUtilities.BuildTemporalExtentAsync(
-                resource,
-                storageLayerId.Value,
-                featureReader,
+            var logger = context.RequestServices.GetService<ILoggerFactory>()
+                ?.CreateLogger("Honua.Protocols.OgcApi.Features.CollectionsEndpoints");
+            temporalExtent = await OgcQueryablesUtilities.BuildTemporalExtentAsync(
+                new OgcQueryablesUtilities.TemporalExtentRead
+                {
+                    Resource = resource,
+                    LayerIndex = storageLayerId.Value,
+                    FeatureReader = featureReader,
+                    Logger = logger
+                },
                 cancellationToken).ConfigureAwait(false);
         }
 

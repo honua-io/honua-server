@@ -71,4 +71,42 @@ public sealed class OgcTemporalFieldSpellingTests
         extent!.Interval[0][0].Should().Be("2024-01-01T00:00:00Z");
         extent.Interval[0][1].Should().Be("2024-12-31T00:00:00Z");
     }
+
+    [UnitTest]
+    public async Task BuildTemporalExtentAsync_SourceReadFails_ReturnsNullAndLogsWarning()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetTemporalExtentAsync(LayerIndex, "Observed_At", TemporalPropertyType.DateTime, Arg.Any<CancellationToken>())
+            .Returns<TemporalExtentResult?>(_ => throw new IOException("source offline"));
+        var logger = Substitute.For<Microsoft.Extensions.Logging.ILogger>();
+
+        var extent = await OgcQueryablesUtilities.BuildTemporalExtentAsync(
+            new OgcQueryablesUtilities.TemporalExtentRead
+            {
+                Resource = Resource,
+                LayerIndex = LayerIndex,
+                FeatureReader = reader,
+                Logger = logger
+            },
+            CancellationToken.None);
+
+        extent.Should().BeNull();
+        logger.ReceivedCalls().Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public async Task BuildTemporalExtentAsync_CancelledOrTimedOut_Rethrows()
+    {
+        var cancelledReader = Substitute.For<IFeatureReader>();
+        cancelledReader.GetTemporalExtentAsync(LayerIndex, "Observed_At", TemporalPropertyType.DateTime, Arg.Any<CancellationToken>())
+            .Returns<TemporalExtentResult?>(_ => throw new OperationCanceledException());
+        var timeoutReader = Substitute.For<IFeatureReader>();
+        timeoutReader.GetTemporalExtentAsync(LayerIndex, "Observed_At", TemporalPropertyType.DateTime, Arg.Any<CancellationToken>())
+            .Returns<TemporalExtentResult?>(_ => throw new TimeoutException("timed out"));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => OgcQueryablesUtilities.BuildTemporalExtentAsync(
+            Resource, LayerIndex, cancelledReader, CancellationToken.None));
+        await Assert.ThrowsAsync<TimeoutException>(() => OgcQueryablesUtilities.BuildTemporalExtentAsync(
+            Resource, LayerIndex, timeoutReader, CancellationToken.None));
+    }
 }
