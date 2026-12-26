@@ -42,7 +42,7 @@ internal static partial class MapServerEndpoints
             return true;
         }
 
-        var storageFormat = GetValue(values, "storageFormat") ?? GetValue(values, "exportBy");
+        var storageFormat = GetValue(values, "storageFormat");
         return storageFormat?.Trim().ToLowerInvariant() is "tpkx" or "compact" or "compactv2";
     }
 

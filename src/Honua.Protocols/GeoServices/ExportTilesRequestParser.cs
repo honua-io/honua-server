@@ -6,48 +6,68 @@ using Honua.Core.Configuration;
 
 namespace Honua.Protocols.GeoServices;
 
+internal enum ExportTilesFormatMode
+{
+    Export,
+    Estimate
+}
+
+internal readonly record struct ExportTilesPackageResult(
+    bool TilePackage,
+    string StorageFormat,
+    string ContentType,
+    string? Error);
+
 internal static class ExportTilesRequestParser
 {
-    internal static bool TryResolveExportTilesPackage(
+    internal static string? ValidateExportBy(string? exportByValue)
+    {
+        if (string.IsNullOrWhiteSpace(exportByValue))
+        {
+            return null;
+        }
+
+        if (string.Equals(exportByValue.Trim(), "levelId", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return $"exportBy '{exportByValue}' is not supported. Use levelId.";
+    }
+
+    internal static ExportTilesPackageResult ResolveExportTilesPackage(
         string? tilePackageValue,
         string? storageFormatValue,
-        out bool tilePackage,
-        out string? error)
+        ExportTilesFormatMode mode)
     {
-        tilePackage = false;
-        error = null;
-
-        if (!string.IsNullOrWhiteSpace(tilePackageValue) &&
-            bool.TryParse(tilePackageValue.Trim(), out var parsedFlag))
-        {
-            tilePackage = parsedFlag;
-        }
+        var tilePackage = !string.IsNullOrWhiteSpace(tilePackageValue)
+            && bool.TryParse(tilePackageValue.Trim(), out var parsedFlag)
+            && parsedFlag;
 
         if (string.IsNullOrWhiteSpace(storageFormatValue))
         {
-            return true;
+            return ZipOrTpkResult(tilePackage);
         }
 
-        switch (storageFormatValue.Trim().ToLowerInvariant())
+        var normalized = storageFormatValue.Trim().ToLowerInvariant();
+        return normalized switch
         {
-            case "tpk":
-            case "esritpk":
-            case "exploded":
-                tilePackage = true;
-                return true;
-            case "zip":
-            case "":
-                return true;
-            case "tpkx":
-            case "compact":
-            case "compactv2":
-                error = "storageFormat 'tpkx'/'compact' (Esri compact bundle cache) is not supported. Use storageFormat=tpk for an exploded tile package or storageFormat=zip for a flat archive.";
-                return false;
-            default:
-                error = $"storageFormat '{storageFormatValue}' is not supported. Use tpk or zip.";
-                return false;
-        }
+            "tpk" or "esritpk" or "exploded" => new(true, "tpk", "application/octet-stream", null),
+            "zip" or "" => ZipOrTpkResult(tilePackage),
+            "tpkx" or "compact" or "compactv2" when mode == ExportTilesFormatMode.Estimate
+                => new(true, normalized, "application/octet-stream", null),
+            "tpkx" or "compact" or "compactv2"
+                => new(tilePackage, "zip", "application/zip",
+                    "storageFormat 'tpkx'/'compact' (Esri compact bundle cache) is not supported. Use storageFormat=tpk for an exploded tile package or storageFormat=zip for a flat archive."),
+            _ => new(tilePackage, "zip", "application/zip",
+                $"storageFormat '{storageFormatValue}' is not supported. Use tpk or zip.")
+        };
     }
+
+    private static ExportTilesPackageResult ZipOrTpkResult(bool tilePackage)
+        => tilePackage
+            ? new(true, "tpk", "application/octet-stream", null)
+            : new(false, "zip", "application/zip", null);
 
     internal static bool TryParseExportTileLevels(
         string? levelsValue,

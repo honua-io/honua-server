@@ -58,7 +58,15 @@ internal sealed class ImageServerExportTilesHandler
         string TileExtension,
         DateTimeOffset? Timestamp,
         DateTimeOffset? TimeStart,
-        bool TilePackage);
+        bool TilePackage,
+        string StorageFormat,
+        string ContentType);
+
+    private readonly record struct ExportTilesPlanRequest(
+        int LayerId,
+        IReadOnlyDictionary<string, StringValues> Values,
+        string? PublicationId,
+        ExportTilesFormatMode FormatMode);
 
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly IRasterStore _rasterStore;
@@ -88,9 +96,7 @@ internal sealed class ImageServerExportTilesHandler
     {
         var (plan, error) = await TryBuildExportTilesPlanAsync(
                 context,
-                layerId,
-                values,
-                publicationId: null,
+                new ExportTilesPlanRequest(layerId, values, null, ExportTilesFormatMode.Estimate),
                 cancellationToken)
             .ConfigureAwait(false);
         if (error is not null)
@@ -111,8 +117,8 @@ internal sealed class ImageServerExportTilesHandler
             MinZoom = plan.MinZoom,
             MaxZoom = plan.MaxZoom,
             TilePackage = plan.TilePackage,
-            StorageFormat = plan.TilePackage ? ExportTilesTpkStorageFormat : ExportTilesStorageFormat,
-            ContentType = plan.TilePackage ? ExportTilesTpkContentType : ExportTilesContentType,
+            StorageFormat = plan.StorageFormat,
+            ContentType = plan.ContentType,
             ExceededTransferLimit = plan.ExceededTransferLimit,
         };
 
@@ -175,9 +181,7 @@ internal sealed class ImageServerExportTilesHandler
 
         var (plan, error) = await TryBuildExportTilesPlanAsync(
                 context,
-                layerId,
-                values,
-                publicationId,
+                new ExportTilesPlanRequest(layerId, values, publicationId, ExportTilesFormatMode.Export),
                 cancellationToken)
             .ConfigureAwait(false);
         if (error is not null)
@@ -426,11 +430,10 @@ internal sealed class ImageServerExportTilesHandler
 
     private async Task<(ExportTilesPlan? Plan, IResult? Error)> TryBuildExportTilesPlanAsync(
         HttpContext context,
-        int layerId,
-        IReadOnlyDictionary<string, StringValues> values,
-        string? publicationId,
+        ExportTilesPlanRequest request,
         CancellationToken cancellationToken)
     {
+        var (layerId, values, publicationId) = (request.LayerId, request.Values, request.PublicationId);
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resolved = publicationId is null
             ? ImageServerV2Lookups.FindByStorageLayerId(snapshot, layerId, context)
@@ -565,13 +568,18 @@ internal sealed class ImageServerExportTilesHandler
             return (null, StandardErrorHelpers.CreateBadRequest(context, "exportTiles selected no tiles."));
         }
 
-        if (!ExportTilesRequestParser.TryResolveExportTilesPackage(
-                ImageServerRequestValues.GetString(values, "tilePackage"),
-                ImageServerRequestValues.GetString(values, "storageFormat") ?? ImageServerRequestValues.GetString(values, "exportBy"),
-                out var tilePackage,
-                out var packageError))
+        if (ExportTilesRequestParser.ValidateExportBy(ImageServerRequestValues.GetString(values, "exportBy")) is { } exportByError)
         {
-            return (null, StandardErrorHelpers.CreateBadRequest(context, packageError!));
+            return (null, StandardErrorHelpers.CreateBadRequest(context, exportByError));
+        }
+
+        var package = ExportTilesRequestParser.ResolveExportTilesPackage(
+            ImageServerRequestValues.GetString(values, "tilePackage"),
+            ImageServerRequestValues.GetString(values, "storageFormat"),
+            request.FormatMode);
+        if (package.Error is not null)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, package.Error));
         }
 
         return (new ExportTilesPlan(
@@ -587,7 +595,9 @@ internal sealed class ImageServerExportTilesHandler
             tileExtension,
             timestamp,
             timeStart,
-            tilePackage), null);
+            package.TilePackage,
+            package.StorageFormat,
+            package.ContentType), null);
     }
 
 
@@ -704,7 +714,7 @@ internal sealed class ImageServerExportTilesHandler
             return true;
         }
 
-        var storageFormat = ImageServerRequestValues.GetString(values, "storageFormat") ?? ImageServerRequestValues.GetString(values, "exportBy");
+        var storageFormat = ImageServerRequestValues.GetString(values, "storageFormat");
         return storageFormat?.Trim().ToLowerInvariant() is "tpkx" or "compact" or "compactv2";
     }
 

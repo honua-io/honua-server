@@ -16,6 +16,19 @@ internal static partial class MapServerEndpoints
 {
     private const int DynamicJoinKeyBatchSize = 500;
 
+    private readonly record struct DynamicJoinLookupRequest(
+        DynamicJoinRightSource Right,
+        IReadOnlyCollection<object?> LeftKeyValues,
+        int MaxRows);
+
+    private readonly record struct DynamicJoinRightSource(
+        IFeatureReader Reader,
+        int StorageLayerId,
+        MetadataV2Object Resource,
+        IReadOnlySet<string> HiddenFields,
+        string KeyField,
+        IFilterExpressionService FilterService);
+
     private sealed class DynamicJoinLookup
     {
         private readonly Dictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>> _rowsByKey;
@@ -51,27 +64,10 @@ internal static partial class MapServerEndpoints
 
         [RequiresPublishedLayerScope]
         public static async Task<DynamicJoinLookup> BuildAsync(
-            IFeatureReader featureReader,
-            int rightStorageLayerId,
-            IReadOnlySet<string> rightHiddenFields,
-            string rightKeyField,
-            IReadOnlyCollection<object?> leftKeyValues,
-            int maxRows,
+            DynamicJoinLookupRequest request,
             CancellationToken cancellationToken)
         {
-            var distinctKeys = new List<object>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var value in leftKeyValues)
-            {
-                var normalized = NormalizeJoinKey(value);
-                if (normalized is null || !seen.Add(normalized))
-                {
-                    continue;
-                }
-
-                distinctKeys.Add(value!);
-            }
-
+            var distinctKeys = CollectDistinctJoinKeys(request.LeftKeyValues);
             if (distinctKeys.Count == 0)
             {
                 return Empty;
@@ -80,92 +76,177 @@ internal static partial class MapServerEndpoints
             var rowsByKey = new Dictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>>(StringComparer.Ordinal);
             var materialized = 0;
 
-            for (var offset = 0; offset < distinctKeys.Count; offset += DynamicJoinKeyBatchSize)
+            for (var offset = 0; offset < distinctKeys.Count && materialized < request.MaxRows; offset += DynamicJoinKeyBatchSize)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                var batch = distinctKeys
-                    .Skip(offset)
-                    .Take(DynamicJoinKeyBatchSize)
-                    .ToArray();
-
-                var sqlFilter = BuildKeyInFilter(rightKeyField, batch);
-                var query = new FeatureQuery
+                var batch = distinctKeys.Skip(offset).Take(DynamicJoinKeyBatchSize).ToArray();
+                var sqlFilter = BuildKeyInFilter(request.Right, batch);
+                if (sqlFilter is null)
                 {
-                    SqlFilter = sqlFilter,
-                    Limit = maxRows,
-                };
+                    continue;
+                }
 
-                var result = await featureReader
-                    .QueryAsync(rightStorageLayerId, query, cancellationToken)
+                var query = new FeatureQuery { SqlFilter = sqlFilter, Limit = request.MaxRows };
+                var result = await request.Right.Reader
+                    .QueryAsync(request.Right.StorageLayerId, query, cancellationToken)
                     .ConfigureAwait(false);
-
-                foreach (var feature in result.Items)
-                {
-                    if (feature.Attributes is null)
-                    {
-                        continue;
-                    }
-
-                    if (!feature.Attributes.TryGetValue(rightKeyField, out var keyValue))
-                    {
-                        TryGetAttributeCaseInsensitive(feature.Attributes, rightKeyField, out keyValue);
-                    }
-
-                    var normalized = NormalizeJoinKey(keyValue);
-                    if (normalized is null)
-                    {
-                        continue;
-                    }
-
-                    var attributes = new Dictionary<string, object?>(feature.Attributes.Count, StringComparer.Ordinal);
-                    foreach (var kvp in feature.Attributes)
-                    {
-                        // Publisher-hidden right-side fields never reach the joined output.
-                        if (!IsPublicAttribute(kvp.Key, rightHiddenFields))
-                        {
-                            continue;
-                        }
-
-                        attributes[kvp.Key] = kvp.Value;
-                    }
-
-                    if (!rowsByKey.TryGetValue(normalized, out var list))
-                    {
-                        list = new List<IReadOnlyDictionary<string, object?>>();
-                        rowsByKey[normalized] = list;
-                    }
-
-                    ((List<IReadOnlyDictionary<string, object?>>)list).Add(attributes);
-                    materialized++;
-                    if (materialized >= maxRows)
-                    {
-                        break;
-                    }
-                }
-
-                if (materialized >= maxRows)
-                {
-                    break;
-                }
+                materialized = IndexJoinedRows(rowsByKey, result.Items, (request.Right, materialized, request.MaxRows));
             }
 
             return new DynamicJoinLookup(rowsByKey);
         }
 
-        private static SqlFragment BuildKeyInFilter(string keyField, object[] keys)
+        private static List<object> CollectDistinctJoinKeys(IReadOnlyCollection<object?> leftKeyValues)
         {
-            var placeholders = new string[keys.Length];
-            var parameters = new object?[keys.Length];
-            for (var i = 0; i < keys.Length; i++)
+            var distinctKeys = new List<object>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var value in leftKeyValues)
             {
-                placeholders[i] = "@p" + i.ToString(CultureInfo.InvariantCulture);
-                parameters[i] = keys[i];
+                var normalized = NormalizeJoinKey(value);
+                if (normalized is not null && seen.Add(normalized))
+                {
+                    distinctKeys.Add(value!);
+                }
             }
 
-            var sql = $"\"{keyField}\" IN ({string.Join(", ", placeholders)})";
-            return new SqlFragment(sql, parameters);
+            return distinctKeys;
         }
+
+        private static int IndexJoinedRows(
+            Dictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>> rowsByKey,
+            System.Collections.Immutable.ImmutableArray<Feature> items,
+            (DynamicJoinRightSource Right, int Materialized, int MaxRows) state)
+        {
+            var (right, materialized, maxRows) = state;
+            foreach (var feature in items)
+            {
+                if (feature.Attributes is null)
+                {
+                    continue;
+                }
+
+                if (!feature.Attributes.TryGetValue(right.KeyField, out var keyValue))
+                {
+                    TryGetAttributeCaseInsensitive(feature.Attributes, right.KeyField, out keyValue);
+                }
+
+                var normalized = NormalizeJoinKey(keyValue);
+                if (normalized is null)
+                {
+                    continue;
+                }
+
+                var attributes = FilterPublicAttributes(feature.Attributes, right.HiddenFields);
+                if (!rowsByKey.TryGetValue(normalized, out var list))
+                {
+                    list = new List<IReadOnlyDictionary<string, object?>>();
+                    rowsByKey[normalized] = list;
+                }
+
+                ((List<IReadOnlyDictionary<string, object?>>)list).Add(attributes);
+                if (++materialized >= maxRows)
+                {
+                    break;
+                }
+            }
+
+            return materialized;
+        }
+
+        private static Dictionary<string, object?> FilterPublicAttributes(
+            IReadOnlyDictionary<string, object?> source,
+            IReadOnlySet<string> hiddenFields)
+        {
+            var attributes = new Dictionary<string, object?>(source.Count, StringComparer.Ordinal);
+            foreach (var kvp in source)
+            {
+                // Publisher-hidden right-side fields never reach the joined output.
+                if (IsPublicAttribute(kvp.Key, hiddenFields))
+                {
+                    attributes[kvp.Key] = kvp.Value;
+                }
+            }
+
+            return attributes;
+        }
+
+        private static SqlFragment? BuildKeyInFilter(DynamicJoinRightSource right, object[] keys)
+        {
+            var fieldType = right.Resource.SchemaFields
+                .FirstOrDefault(field => string.Equals(field.Name, right.KeyField, StringComparison.OrdinalIgnoreCase))
+                ?.Type;
+            var literals = new List<FilterExpression>(keys.Length);
+            foreach (var key in keys)
+            {
+                if (ToJoinKeyLiteral(key, fieldType) is { } literal)
+                {
+                    literals.Add(literal);
+                }
+            }
+
+            if (literals.Count == 0)
+            {
+                return null;
+            }
+
+            var expression = new BinaryExpression(
+                new PropertyReference(right.KeyField),
+                BinaryOperator.In,
+                new ValueList(literals));
+            var translated = right.FilterService.Translate(expression, right.Resource);
+            return translated.IsSuccess ? translated.SqlFilter : null;
+        }
+
+        private static Literal? ToJoinKeyLiteral(object rawKey, MetadataV2FieldType? targetType)
+        {
+            var value = rawKey is System.Text.Json.JsonElement element ? ConvertJoinKeyJsonElement(element) : rawKey;
+            if (value is null)
+            {
+                return null;
+            }
+
+            return targetType switch
+            {
+                MetadataV2FieldType.String => new Literal(Convert.ToString(value, CultureInfo.InvariantCulture)!, LiteralType.Text),
+                MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => TryToLongKey(value) is { } integer
+                    ? new Literal(integer, LiteralType.Number)
+                    : null,
+                MetadataV2FieldType.Double or MetadataV2FieldType.Float or MetadataV2FieldType.Decimal => TryToDecimalKey(value) is { } number
+                    ? new Literal(number, LiteralType.Number)
+                    : null,
+                MetadataV2FieldType.Boolean => value is bool b ? new Literal(b, LiteralType.Boolean)
+                    : bool.TryParse(value.ToString(), out var parsedBool) ? new Literal(parsedBool, LiteralType.Boolean) : null,
+                _ => value switch
+                {
+                    bool b => new Literal(b, LiteralType.Boolean),
+                    byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal
+                        => new Literal(Convert.ToDecimal(value, CultureInfo.InvariantCulture), LiteralType.Number),
+                    _ => new Literal(Convert.ToString(value, CultureInfo.InvariantCulture)!, LiteralType.Text)
+                }
+            };
+        }
+
+        private static long? TryToLongKey(object value)
+            => value switch
+            {
+                byte or sbyte or short or ushort or int or uint or long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+                ulong u when u <= long.MaxValue => (long)u,
+                decimal d when d == decimal.Truncate(d) && d is >= long.MinValue and <= long.MaxValue => (long)d,
+                double d when double.IsFinite(d) && double.IsInteger(d) && d is >= long.MinValue and <= long.MaxValue => (long)d,
+                float f when float.IsFinite(f) && float.IsInteger(f) && f is >= long.MinValue and <= long.MaxValue => (long)f,
+                string s when long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => parsed,
+                _ => null
+            };
+
+        private static decimal? TryToDecimalKey(object value)
+            => value switch
+            {
+                byte or sbyte or short or ushort or int or uint or long or ulong or decimal => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+                double d when double.IsFinite(d) => Convert.ToDecimal(d, CultureInfo.InvariantCulture),
+                float f when float.IsFinite(f) => Convert.ToDecimal(f, CultureInfo.InvariantCulture),
+                string s when decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed) => parsed,
+                _ => null
+            };
     }
 
     // Numeric join keys are compared by invariant decimal form so an integer matches a long or decimal.

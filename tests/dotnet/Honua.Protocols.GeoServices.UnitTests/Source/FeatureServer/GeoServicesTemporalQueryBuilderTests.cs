@@ -64,8 +64,11 @@ public sealed class GeoServicesTemporalQueryBuilderTests
     [InlineData("esriTimeRelationBeforeStartTime", Honua.Core.Queries.Filters.BinaryOperator.LessThan)]
     [InlineData("esriTimeRelationAfterEndTime", Honua.Core.Queries.Filters.BinaryOperator.GreaterThan)]
     [InlineData("esriTimeRelationBeforeEndTime", Honua.Core.Queries.Filters.BinaryOperator.LessThan)]
-    [InlineData("esriTimeRelationOverlaps", Honua.Core.Queries.Filters.BinaryOperator.Or)]
+    [InlineData("esriTimeRelationOverlaps", Honua.Core.Queries.Filters.BinaryOperator.And)]
     [InlineData("esriTimeRelationOverlapsStartWithinEnd", Honua.Core.Queries.Filters.BinaryOperator.And)]
+    [InlineData("esriTimeRelationOverlapsEndWithinStart", Honua.Core.Queries.Filters.BinaryOperator.And)]
+    [InlineData("esriTimeRelationAfterStartOverlapsEnd", Honua.Core.Queries.Filters.BinaryOperator.And)]
+    [InlineData("afterStartOverlapsEnd", Honua.Core.Queries.Filters.BinaryOperator.And)]
     [Operation(Operations.Query)]
     public void BuildTemporalExpression_StandardGsrTimeRelations_ProduceAPredicate(
         string timeRelation,
@@ -195,6 +198,55 @@ public sealed class GeoServicesTemporalQueryBuilderTests
         bracketed.Should().NotBeNull();
         bracketed.Should().BeEquivalentTo(plain, options => options.RespectingRuntimeTypes());
     }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(
+        "esriTimeRelationOverlaps",
+        Honua.Core.Queries.Filters.BinaryOperator.GreaterThanOrEqual,
+        Honua.Core.Queries.Filters.BinaryOperator.LessThanOrEqual)]
+    [InlineData(
+        "esriTimeRelationAfterStartOverlapsEnd",
+        Honua.Core.Queries.Filters.BinaryOperator.GreaterThan,
+        Honua.Core.Queries.Filters.BinaryOperator.LessThanOrEqual)]
+    [InlineData(
+        "esriTimeRelationOverlapsStartWithinEnd",
+        Honua.Core.Queries.Filters.BinaryOperator.GreaterThanOrEqual,
+        Honua.Core.Queries.Filters.BinaryOperator.LessThan)]
+    [Operation(Operations.Query)]
+    public void BuildTemporalExpression_OverlapRelations_UseExpectedEndpointInclusivityForIntervalAndStartOnlyLayers(
+        string timeRelation,
+        Honua.Core.Queries.Filters.BinaryOperator expectedStartBoundOp,
+        Honua.Core.Queries.Filters.BinaryOperator expectedEndBoundOp)
+    {
+        foreach (var resource in new[] { BuildTemporalResource(), BuildStartOnlyTemporalResource() })
+        {
+            var expression = GeoServicesTemporalQueryBuilder.BuildTemporalExpression(
+                "0,86400000", timeRelation, resource);
+
+            var and = expression.Should().BeOfType<Honua.Core.Queries.Filters.BinaryExpression>().Subject;
+            and.Operator.Should().Be(Honua.Core.Queries.Filters.BinaryOperator.And);
+            var startBound = and.Left.Should().BeOfType<Honua.Core.Queries.Filters.BinaryExpression>().Subject;
+            var endBound = and.Right.Should().BeOfType<Honua.Core.Queries.Filters.BinaryExpression>().Subject;
+            startBound.Operator.Should().Be(expectedStartBoundOp);
+            endBound.Operator.Should().Be(expectedEndBoundOp);
+        }
+    }
+
+    private static MetadataV2Object BuildStartOnlyTemporalResource()
+        => new()
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-start-only", Name = "start_only_layer" },
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "start_time", Type = MetadataV2FieldType.DateTime },
+            ],
+            Extensions = new Dictionary<string, System.Text.Json.JsonElement>
+            {
+                ["timeInfo"] = System.Text.Json.JsonDocument.Parse(
+                    """{"startTimeField":"start_time"}""").RootElement.Clone(),
+            },
+        };
 
     private static MetadataV2Object BuildNonTemporalResource()
         => new()

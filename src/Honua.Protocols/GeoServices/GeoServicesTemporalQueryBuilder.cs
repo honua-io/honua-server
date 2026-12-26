@@ -192,7 +192,8 @@ internal static class GeoServicesTemporalQueryBuilder
             "esritimerelationmeets" or "meets" => TimeRelation.Meets,
             "esritimerelationmetby" or "metby" => TimeRelation.MetBy,
             "esritimerelationoverlapsstartwithinend" or "overlapsstartwithinend" => TimeRelation.OverlapsStartWithinEnd,
-            "esritimerelationoverlapsendwithinstart" or "overlapsendwithinstart" => TimeRelation.OverlapsEndWithinStart,
+            "esritimerelationoverlapsendwithinstart" or "overlapsendwithinstart"
+                or "esritimerelationafterstartoverlapsend" or "afterstartoverlapsend" => TimeRelation.OverlapsEndWithinStart,
             "esritimerelationafterstarttime" or "afterstarttime" => TimeRelation.AfterStartTime,
             "esritimerelationbeforestarttime" or "beforestarttime" => TimeRelation.BeforeStartTime,
             "esritimerelationafterendtime" or "afterendtime" => TimeRelation.AfterEndTime,
@@ -248,9 +249,10 @@ internal static class GeoServicesTemporalQueryBuilder
                 relation),
             TimeRelation.Meets => CompareRequired(endExpression, BinaryOperator.Equal, queryStart, relation, "start"),
             TimeRelation.MetBy => CompareRequired(startExpression, BinaryOperator.Equal, queryEnd, relation, "end"),
-            TimeRelation.Overlaps => Or(
-                BuildOverlapStartWithinEnd(startExpression, endExpression, queryStart, queryEnd, relation),
-                BuildOverlapEndWithinStart(startExpression, endExpression, queryStart, queryEnd, relation)),
+            TimeRelation.Overlaps => AndRequired(
+                CompareRequired(endExpression, BinaryOperator.GreaterThanOrEqual, queryStart, relation, "start"),
+                CompareRequired(startExpression, BinaryOperator.LessThanOrEqual, queryEnd, relation, "end"),
+                relation),
             TimeRelation.OverlapsStartWithinEnd => BuildOverlapStartWithinEnd(startExpression, endExpression, queryStart, queryEnd, relation),
             TimeRelation.OverlapsEndWithinStart => BuildOverlapEndWithinStart(startExpression, endExpression, queryStart, queryEnd, relation),
             TimeRelation.AfterStartTime => CompareRequired(startExpression, BinaryOperator.GreaterThan, queryStart, relation, "start"),
@@ -269,11 +271,8 @@ internal static class GeoServicesTemporalQueryBuilder
         TimeRelation relation)
     {
         return AndRequired(
-            CompareRequired(startExpression, BinaryOperator.LessThan, queryStart, relation, "start"),
-            AndRequired(
-                CompareRequired(endExpression, BinaryOperator.GreaterThan, queryStart, relation, "start"),
-                CompareRequired(endExpression, BinaryOperator.LessThan, queryEnd, relation, "end"),
-                relation),
+            CompareRequired(endExpression, BinaryOperator.GreaterThanOrEqual, queryStart, relation, "start"),
+            CompareRequired(startExpression, BinaryOperator.LessThan, queryEnd, relation, "end"),
             relation);
     }
 
@@ -285,11 +284,8 @@ internal static class GeoServicesTemporalQueryBuilder
         TimeRelation relation)
     {
         return AndRequired(
-            CompareRequired(startExpression, BinaryOperator.GreaterThan, queryStart, relation, "start"),
-            AndRequired(
-                CompareRequired(startExpression, BinaryOperator.LessThan, queryEnd, relation, "end"),
-                CompareRequired(endExpression, BinaryOperator.GreaterThan, queryEnd, relation, "end"),
-                relation),
+            CompareRequired(endExpression, BinaryOperator.GreaterThan, queryStart, relation, "start"),
+            CompareRequired(startExpression, BinaryOperator.LessThanOrEqual, queryEnd, relation, "end"),
             relation);
     }
 

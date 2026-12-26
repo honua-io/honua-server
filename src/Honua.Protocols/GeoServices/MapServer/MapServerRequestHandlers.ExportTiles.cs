@@ -50,12 +50,21 @@ internal static partial class MapServerEndpoints
         int MinZoom,
         int MaxZoom,
         bool ExceededTransferLimit,
-        bool TilePackage);
+        bool TilePackage,
+        string StorageFormat,
+        string ContentType);
+
+    private readonly record struct ExportTilesPlanRequest(
+        (Dictionary<string, StringValues>? Values, string? Error)? PreReadValues,
+        ExportTilesFormatMode FormatMode);
 
     private static async Task<IResult> HandleEstimateExportTilesSize(HttpContext context)
     {
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        var (plan, error) = await TryBuildExportTilesPlanAsync(context, cancellationToken).ConfigureAwait(false);
+        var (plan, error) = await TryBuildExportTilesPlanAsync(
+            context,
+            cancellationToken,
+            new ExportTilesPlanRequest(null, ExportTilesFormatMode.Estimate)).ConfigureAwait(false);
         if (error is not null)
         {
             return error;
@@ -74,8 +83,8 @@ internal static partial class MapServerEndpoints
             MinZoom = plan.MinZoom,
             MaxZoom = plan.MaxZoom,
             TilePackage = plan.TilePackage,
-            StorageFormat = plan.TilePackage ? ExportTilesTpkStorageFormat : ExportTilesStorageFormat,
-            ContentType = plan.TilePackage ? ExportTilesTpkContentType : ExportTilesContentType,
+            StorageFormat = plan.StorageFormat,
+            ContentType = plan.ContentType,
             ExceededTransferLimit = plan.ExceededTransferLimit
         };
 
@@ -105,8 +114,7 @@ internal static partial class MapServerEndpoints
         var (plan, error) = await TryBuildExportTilesPlanAsync(
             context,
             cancellationToken,
-            preRead,
-            rejectExceededTransferLimit: true).ConfigureAwait(false);
+            new ExportTilesPlanRequest(preRead, ExportTilesFormatMode.Export)).ConfigureAwait(false);
         if (error is not null)
         {
             return error;
@@ -316,8 +324,7 @@ internal static partial class MapServerEndpoints
     private static async Task<(ExportTilesPlan? Plan, IResult? Error)> TryBuildExportTilesPlanAsync(
         HttpContext context,
         CancellationToken cancellationToken,
-        (Dictionary<string, StringValues>? Values, string? Error)? preReadValues = null,
-        bool rejectExceededTransferLimit = false)
+        ExportTilesPlanRequest request)
     {
         var serviceError = RouteValidationHelpers.ValidateServiceId(context, out var serviceId);
         if (serviceError is not null)
@@ -325,7 +332,7 @@ internal static partial class MapServerEndpoints
             return (null, serviceError);
         }
 
-        var (values, readError) = preReadValues ?? await TryReadMapServerRequestValuesAsync(context).ConfigureAwait(false);
+        var (values, readError) = request.PreReadValues ?? await TryReadMapServerRequestValuesAsync(context).ConfigureAwait(false);
         if (values == null)
         {
             if (GeoServicesRequestValueHelpers.TryGetUnsupportedMediaType(readError, out var receivedContentType))
@@ -346,16 +353,22 @@ internal static partial class MapServerEndpoints
         }
 
         // GSR exportTiles selects the package format via tilePackage=true (TPK)
-        // or storageFormat=tpk/compact/zip. compact/tpkx is not implemented; see
-        // the parity matrix for the documented deferral.
-        if (!ExportTilesRequestParser.TryResolveExportTilesPackage(
-                GetValue(values, "tilePackage"),
-                GetValue(values, "storageFormat") ?? GetValue(values, "exportBy"),
-                out var tilePackage,
-                out var packageError))
+        // or storageFormat=tpk/compact/tpkx/zip; exportBy selects tiling scheme mode (levelId).
+        if (ExportTilesRequestParser.ValidateExportBy(GetValue(values, "exportBy")) is { } exportByError)
         {
-            return (null, StandardErrorHelpers.CreateBadRequest(context, packageError!));
+            return (null, StandardErrorHelpers.CreateBadRequest(context, exportByError));
         }
+
+        var package = ExportTilesRequestParser.ResolveExportTilesPackage(
+            GetValue(values, "tilePackage"),
+            GetValue(values, "storageFormat"),
+            request.FormatMode);
+        if (package.Error is not null)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, package.Error));
+        }
+
+        var tilePackage = package.TilePackage;
 
         var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles;
         if (!ExportTilesRequestParser.TryParseExportTileLevels(
@@ -396,7 +409,7 @@ internal static partial class MapServerEndpoints
 
         // Synchronous export must not cut the package to maxTiles and report success.
         // estimateExportTilesSize keeps the bounded build so it can report the true count.
-        if (rejectExceededTransferLimit && exceededTransferLimit)
+        if (request.FormatMode == ExportTilesFormatMode.Export && exceededTransferLimit)
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
                 context,
@@ -445,7 +458,9 @@ internal static partial class MapServerEndpoints
             minZoom,
             maxZoom,
             exceededTransferLimit,
-            tilePackage), null);
+            tilePackage,
+            package.StorageFormat,
+            package.ContentType), null);
     }
 
 
