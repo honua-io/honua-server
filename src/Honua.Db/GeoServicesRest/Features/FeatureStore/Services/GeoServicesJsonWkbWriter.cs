@@ -213,7 +213,9 @@ internal static class GeoServicesJsonWkbWriter
     // Reads all rings from the GSR rings[] array into flat coordinate arrays.
     // Returns a parallel array of (coords, ringBuffer) tuples together with
     // a pre-computed signed area for each ring.
-    private readonly record struct RingBounds(double MinX, double MinY, double MaxX, double MaxY)
+    private readonly record struct AxisBounds(double Min, double Max);
+
+    private readonly record struct RingBounds(AxisBounds X, AxisBounds Y)
     {
         public static RingBounds From(ReadOnlySpan<(double X, double Y)> coords)
         {
@@ -232,17 +234,17 @@ internal static class GeoServicesJsonWkbWriter
                 maxY = Math.Max(maxY, coords[i].Y);
             }
 
-            return new RingBounds(minX, minY, maxX, maxY);
+            return new RingBounds(new AxisBounds(minX, maxX), new AxisBounds(minY, maxY));
         }
 
         public bool Contains(RingBounds inner)
         {
             var scale = Math.Max(
-                Math.Max(Math.Abs(MinX), Math.Abs(MaxX)),
-                Math.Max(Math.Abs(MinY), Math.Abs(MaxY)));
+                Math.Max(Math.Abs(X.Min), Math.Abs(X.Max)),
+                Math.Max(Math.Abs(Y.Min), Math.Abs(Y.Max)));
             var eps = 1e-12 * scale;
-            return inner.MinX >= MinX - eps && inner.MaxX <= MaxX + eps
-                && inner.MinY >= MinY - eps && inner.MaxY <= MaxY + eps;
+            return inner.X.Min >= X.Min - eps && inner.X.Max <= X.Max + eps
+                && inner.Y.Min >= Y.Min - eps && inner.Y.Max <= Y.Max + eps;
         }
     }
 
