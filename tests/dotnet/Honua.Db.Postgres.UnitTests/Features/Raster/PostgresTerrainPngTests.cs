@@ -248,7 +248,7 @@ public sealed class PostgresTerrainPngTests
         public override void RemoveAt(int index) => _items.RemoveAt(index);
         public override void RemoveAt(string parameterName) { }
         protected override System.Data.Common.DbParameter GetParameter(int index) => (System.Data.Common.DbParameter)_items[index];
-        protected override System.Data.Common.DbParameter GetParameter(string parameterName) => throw new IndexOutOfRangeException();
+        protected override System.Data.Common.DbParameter GetParameter(string parameterName) => throw new ArgumentOutOfRangeException(nameof(parameterName));
         protected override void SetParameter(int index, System.Data.Common.DbParameter value) => _items[index] = value;
         protected override void SetParameter(string parameterName, System.Data.Common.DbParameter value) { }
     }
