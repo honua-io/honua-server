@@ -71,19 +71,14 @@ public sealed class LayerOpenApiContractTests
     [UnitTest]
     public void LayerPublishWire_RoundTripsNullableServiceLayerIndexAndMetadataRevision()
     {
-        var summary = new PublishedLayerSummary
-        {
-            StorageLayerId = 1,
-            LayerName = "Roads",
-            Schema = "public",
-            Table = "roads",
-            GeometryType = "LineString",
-            ServiceName = "roads",
-        };
-        using var summaryJson = JsonDocument.Parse(
-            JsonSerializer.Serialize(summary, LayerPublishingJsonContext.Default.PublishedLayerSummary));
-        Assert.Equal(JsonValueKind.Null, summaryJson.RootElement.GetProperty("serviceLayerIndex").ValueKind);
-        Assert.Equal(JsonValueKind.Null, summaryJson.RootElement.GetProperty("metadataRevision").ValueKind);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = LayerPublishingJsonContext.Default };
+        using var nullJson = JsonDocument.Parse(JsonSerializer.Serialize(CreateSummary(null, null), options));
+        Assert.Equal(JsonValueKind.Null, nullJson.RootElement.GetProperty("serviceLayerIndex").ValueKind);
+        Assert.Equal(JsonValueKind.Null, nullJson.RootElement.GetProperty("metadataRevision").ValueKind);
+
+        using var populatedJson = JsonDocument.Parse(JsonSerializer.Serialize(CreateSummary(2, 9), options));
+        Assert.Equal(2, populatedJson.RootElement.GetProperty("serviceLayerIndex").GetInt32());
+        Assert.Equal(9, populatedJson.RootElement.GetProperty("metadataRevision").GetInt64());
 
         var withIndex = JsonSerializer.Deserialize(
             """{"schema":"public","table":"roads","layerName":"Roads","serviceLayerIndex":3}""",
@@ -95,6 +90,18 @@ public sealed class LayerOpenApiContractTests
             LayerPublishingJsonContext.Default.PublishLayerRequest);
         Assert.Null(withoutIndex?.ServiceLayerIndex);
     }
+
+    private static PublishedLayerSummary CreateSummary(int? serviceLayerIndex, long? metadataRevision) => new()
+    {
+        StorageLayerId = 1,
+        ServiceLayerIndex = serviceLayerIndex,
+        MetadataRevision = metadataRevision,
+        LayerName = "Roads",
+        Schema = "public",
+        Table = "roads",
+        GeometryType = "LineString",
+        ServiceName = "roads",
+    };
 
     private static string[] WirePropertyNames(Type modelType)
         => modelType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
