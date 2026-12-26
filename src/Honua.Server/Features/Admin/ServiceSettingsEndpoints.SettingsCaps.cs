@@ -48,12 +48,9 @@ internal static partial class ServiceSettingsEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
             }
 
-            var matchesList = matches.ToArray();
-            var settings = matchesList.Select(static s => s.Settings).FirstOrDefault(static s => s is not null);
-            var syncEnabled = matchesList.Any(HasSyncCapability);
             context.Response.Headers.ETag = snapshot.Etag;
             return TypedResults.Ok(ApiResponse<ServiceSettingsCapsResponse>.CreateSuccess(
-                BuildSettingsCapsResponse(serviceName, settings, syncEnabled)));
+                BuildSettingsCapsResponse(serviceName, matches)));
         }
         catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
@@ -182,13 +179,14 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             var nextOptions = services[i].Options;
-            if (patch.Request.SyncEnabled is { } syncEnabled)
+            if (patch.Request.SyncEnabled == true && IsFeatureServerService(graph, services[i]))
             {
-                // Enabling adds Sync only to FeatureServer services; disabling removes any stale Sync token.
-                if (!syncEnabled || IsFeatureServerService(graph, services[i]))
-                {
-                    nextOptions = ApplySyncCapability(nextOptions, syncEnabled);
-                }
+                nextOptions = AddSyncCapability(nextOptions);
+            }
+            else if (patch.Request.SyncEnabled == false)
+            {
+                // Disabling removes any stale Sync token across matching visible services.
+                nextOptions = RemoveSyncCapability(nextOptions);
             }
 
             services[i] = services[i] with { Settings = merged, Options = nextOptions };
@@ -216,28 +214,46 @@ internal static partial class ServiceSettingsEndpoints
         var replicableLayerCount = 0;
         foreach (var service in featureServices)
         {
-            foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
+            var (count, error) = ValidateServiceLayersForSync(snapshot, service, resourcesById, serviceName);
+            if (error is not null)
             {
-                if (!resourcesById.TryGetValue(publication.ResourceId, out var resource)
-                    || resource.Type is not (MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table))
-                {
-                    continue;
-                }
-
-                replicableLayerCount++;
-                var binding = snapshot.ResolveStorageBinding(publication);
-                if (binding is not null && !FeatureStorageMapping.IsServerManagedTable(resource, binding))
-                {
-                    var layerLabel = publication.LayerIndex?.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                        ?? publication.Metadata.Name;
-                    return $"Layer {layerLabel} in service '{serviceName}' is published from a table in a connected database or non-managed storage and cannot be replicated, because changes to that table are not tracked for sync.";
-                }
+                return error;
             }
+
+            replicableLayerCount += count;
         }
 
         return replicableLayerCount == 0
             ? $"Service '{serviceName}' has no feature or table layers that can be replicated."
             : null;
+    }
+
+    private static (int LayerCount, string? Error) ValidateServiceLayersForSync(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service service,
+        Dictionary<string, MetadataV2Object> resourcesById,
+        string serviceName)
+    {
+        var count = 0;
+        foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
+        {
+            if (!resourcesById.TryGetValue(publication.ResourceId, out var resource)
+                || resource.Type is not (MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table))
+            {
+                continue;
+            }
+
+            count++;
+            var binding = snapshot.ResolveStorageBinding(publication);
+            if (binding is not null && !FeatureStorageMapping.IsServerManagedTable(resource, binding))
+            {
+                var layerLabel = publication.LayerIndex?.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    ?? publication.Metadata.Name;
+                return (count, $"Layer {layerLabel} in service '{serviceName}' is published from a table in a connected database or non-managed storage and cannot be replicated, because changes to that table are not tracked for sync.");
+            }
+        }
+
+        return (count, null);
     }
 
     private static bool HasSyncCapability(MetadataV2Service service)
@@ -265,27 +281,35 @@ internal static partial class ServiceSettingsEndpoints
         return ["Query"];
     }
 
-    private static Dictionary<string, JsonElement> ApplySyncCapability(
-        IReadOnlyDictionary<string, JsonElement>? existingOptions,
-        bool enabled)
+    private static Dictionary<string, JsonElement> AddSyncCapability(
+        IReadOnlyDictionary<string, JsonElement>? existingOptions)
     {
         var capabilities = ReadServiceCapabilities(existingOptions);
-        if (enabled)
+        if (!capabilities.Any(static c => c.Equals("Sync", StringComparison.OrdinalIgnoreCase)))
         {
-            if (!capabilities.Any(static c => c.Equals("Sync", StringComparison.OrdinalIgnoreCase)))
-            {
-                capabilities.Add("Sync");
-            }
-        }
-        else
-        {
-            capabilities.RemoveAll(static c => c.Equals("Sync", StringComparison.OrdinalIgnoreCase));
-            if (capabilities.Count == 0)
-            {
-                capabilities.Add("Query");
-            }
+            capabilities.Add("Sync");
         }
 
+        return WriteServiceCapabilities(existingOptions, capabilities);
+    }
+
+    private static Dictionary<string, JsonElement> RemoveSyncCapability(
+        IReadOnlyDictionary<string, JsonElement>? existingOptions)
+    {
+        var capabilities = ReadServiceCapabilities(existingOptions);
+        capabilities.RemoveAll(static c => c.Equals("Sync", StringComparison.OrdinalIgnoreCase));
+        if (capabilities.Count == 0)
+        {
+            capabilities.Add("Query");
+        }
+
+        return WriteServiceCapabilities(existingOptions, capabilities);
+    }
+
+    private static Dictionary<string, JsonElement> WriteServiceCapabilities(
+        IReadOnlyDictionary<string, JsonElement>? existingOptions,
+        List<string> capabilities)
+    {
         var nextOptions = existingOptions is null
             ? new Dictionary<string, JsonElement>(StringComparer.Ordinal)
             : new Dictionary<string, JsonElement>(existingOptions, StringComparer.Ordinal);
@@ -304,14 +328,10 @@ internal static partial class ServiceSettingsEndpoints
         await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger).ConfigureAwait(false);
         var refreshed = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
         TryResolveVisibleServicesByName(context, refreshed, serviceName, out var updatedServices);
-        var refreshedList = (updatedServices ?? Array.Empty<MetadataV2Service>()).ToArray();
-        var updatedSettings = refreshedList
-            .Select(static s => s.Settings)
-            .FirstOrDefault(static s => s is not null);
-        var updatedSyncEnabled = refreshedList.Any(HasSyncCapability);
+        var refreshedList = updatedServices ?? Array.Empty<MetadataV2Service>();
         context.Response.Headers.ETag = refreshed.Etag;
         return TypedResults.Ok(ApiResponse<ServiceSettingsCapsResponse>.CreateSuccess(
-            BuildSettingsCapsResponse(serviceName, updatedSettings, updatedSyncEnabled)));
+            BuildSettingsCapsResponse(serviceName, refreshedList)));
     }
 
     private static string? ValidateSettingsCapsRequest(UpdateServiceSettingsCapsRequest request)
@@ -377,10 +397,10 @@ internal static partial class ServiceSettingsEndpoints
 
     private static ServiceSettingsCapsResponse BuildSettingsCapsResponse(
         string serviceName,
-        MetadataV2ServiceSettings? settings,
-        bool syncEnabled)
+        IReadOnlyList<MetadataV2Service> matches)
     {
-        var s = settings ?? new MetadataV2ServiceSettings();
+        var s = matches.Select(static service => service.Settings).FirstOrDefault(static settings => settings is not null)
+            ?? new MetadataV2ServiceSettings();
         return new ServiceSettingsCapsResponse
         {
             ServiceName = serviceName,
@@ -395,7 +415,7 @@ internal static partial class ServiceSettingsEndpoints
             DefaultTileMatrixSet = s.DefaultTileMatrixSet,
             SupportsAttachments = s.SupportsAttachments,
             MaxAttachmentSizeBytes = s.MaxAttachmentSizeBytes,
-            SyncEnabled = syncEnabled,
+            SyncEnabled = matches.Any(HasSyncCapability),
         };
     }
 }

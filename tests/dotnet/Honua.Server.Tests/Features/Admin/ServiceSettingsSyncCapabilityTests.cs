@@ -45,27 +45,7 @@ public sealed class ServiceSettingsSyncCapabilityTests
             $"/api/v1/admin/services/{WebAppFixture.TestServiceId}/settings-caps",
             new UpdateServiceSettingsCapsRequest { SyncEnabled = true });
         enableResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        using (var enableDoc = JsonDocument.Parse(await enableResponse.Content.ReadAsStringAsync()))
-        {
-            enableDoc.RootElement.GetProperty("data").GetProperty("syncEnabled").GetBoolean().Should().BeTrue();
-        }
-
-        using var getResponse = await admin.GetAsync(
-            $"/api/v1/admin/services/{WebAppFixture.TestServiceId}/settings-caps");
-        getResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        using (var getDoc = JsonDocument.Parse(await getResponse.Content.ReadAsStringAsync()))
-        {
-            getDoc.RootElement.GetProperty("data").GetProperty("syncEnabled").GetBoolean().Should().BeTrue();
-        }
-
-        using var metadataResponse = await fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer?f=json");
-        metadataResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        using (var metadataDoc = JsonDocument.Parse(await metadataResponse.Content.ReadAsStringAsync()))
-        {
-            metadataDoc.RootElement.GetProperty("syncEnabled").GetBoolean().Should().BeTrue();
-            metadataDoc.RootElement.GetProperty("capabilities").GetString().Should().Contain("Sync");
-        }
+        await AssertSyncEnabledAsync(admin, fixture.Client, enableResponse);
 
         using var createResponse = await CreateReplicaAsync(fixture.Client, "AfterSyncEnabled");
         var createBody = await createResponse.Content.ReadAsStringAsync();
@@ -73,6 +53,25 @@ public sealed class ServiceSettingsSyncCapabilityTests
         using var createDoc = JsonDocument.Parse(createBody);
         createDoc.RootElement.TryGetProperty("replicaID", out var replicaId).Should().BeTrue(createBody);
         replicaId.GetString().Should().NotBeNullOrWhiteSpace();
+    }
+
+    private static async Task AssertSyncEnabledAsync(HttpClient admin, HttpClient client, HttpResponseMessage enableResponse)
+    {
+        using var enableDoc = JsonDocument.Parse(await enableResponse.Content.ReadAsStringAsync());
+        enableDoc.RootElement.GetProperty("data").GetProperty("syncEnabled").GetBoolean().Should().BeTrue();
+
+        using var getResponse = await admin.GetAsync(
+            $"/api/v1/admin/services/{WebAppFixture.TestServiceId}/settings-caps");
+        getResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var getDoc = JsonDocument.Parse(await getResponse.Content.ReadAsStringAsync());
+        getDoc.RootElement.GetProperty("data").GetProperty("syncEnabled").GetBoolean().Should().BeTrue();
+
+        using var metadataResponse = await client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer?f=json");
+        metadataResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var metadataDoc = JsonDocument.Parse(await metadataResponse.Content.ReadAsStringAsync());
+        metadataDoc.RootElement.GetProperty("syncEnabled").GetBoolean().Should().BeTrue();
+        metadataDoc.RootElement.GetProperty("capabilities").GetString().Should().Contain("Sync");
     }
 
     [IntegrationTest]
@@ -167,27 +166,5 @@ public sealed class ServiceSettingsSyncCapabilityTests
     }
 
     private static void MarkTestLayerSourceBacked(WebAppFixture fixture)
-    {
-        var snapshot = fixture.GetCurrentV2GraphSnapshot();
-        var resourceIds = snapshot.Graph.Publications
-            .Where(publication => publication.LayerIndex == WebAppFixture.TestLayerId)
-            .Select(publication => publication.ResourceId)
-            .ToHashSet(StringComparer.Ordinal);
-        resourceIds.Should().NotBeEmpty();
-        var sourceBacked = JsonElement.Parse("true");
-        var provider = (TestMetadataV2GraphProvider)fixture.GetService<IMetadataV2GraphProvider>();
-        provider.SetGraph(snapshot.Graph with
-        {
-            Revision = snapshot.Graph.Revision + 1,
-            StorageBindings = snapshot.Graph.StorageBindings.Select(binding => resourceIds.Contains(binding.ResourceId)
-                ? binding with
-                {
-                    Options = new Dictionary<string, JsonElement>(binding.Options, StringComparer.Ordinal)
-                    {
-                        [FeatureStorageMapping.SourceBackedOption] = sourceBacked
-                    }
-                }
-                : binding).ToArray()
-        });
-    }
+        => SourceBackedLayerTestHelper.MarkLayerSourceBacked(fixture, WebAppFixture.TestLayerId);
 }
