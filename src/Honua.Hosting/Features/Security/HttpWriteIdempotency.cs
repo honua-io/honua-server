@@ -62,7 +62,18 @@ internal static partial class HttpWriteIdempotency
             Store = new IdempotencyPayloadStore(context.RequestServices.GetRequiredService<IIdempotencyReservationStore>()),
             Logger = context.RequestServices.GetRequiredService<ILogger<HttpWriteIdempotencyLog>>(),
         };
-        await RunReservedAsync(context, scope, cancellationToken).ConfigureAwait(false);
+        var run = new ReservedIdempotencyRun
+        {
+            Store = scope.Store,
+            Key = scope.Key,
+            Window = ReservationWindow(context),
+            LogUnavailable = scope.LogUnavailable,
+            ReplayAsync = stored => ReplayAsync(context, scope, stored),
+            AnswerInProgressAsync = () => StandardErrorHelpers.CreateConflict(context, InProgressMessage).ExecuteAsync(context),
+            CaptureAsync = () => CaptureAsync(context, scope.Write.ExecuteAsync, cancellationToken),
+            RecordOrReleaseAsync = (reservation, body) => RecordOrReleaseAsync(context, scope, new CapturedWrite(reservation, body)),
+        };
+        await RunReservedAsync(context, run, cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task<string> HashUploadAsync(
@@ -105,54 +116,53 @@ internal static partial class HttpWriteIdempotency
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
-    private static async Task RunReservedAsync(
+    public static async Task RunReservedAsync(
         HttpContext context,
-        WriteIdempotencyScope scope,
+        ReservedIdempotencyRun run,
         CancellationToken cancellationToken)
     {
-        if (await scope.Store.TryGetAsync(scope.Key, scope.LogUnavailable, cancellationToken).ConfigureAwait(false) is { } stored)
+        if (await run.Store.TryGetAsync(run.Key, run.LogUnavailable, cancellationToken).ConfigureAwait(false) is { } stored)
         {
-            await ReplayAsync(context, scope, stored).ConfigureAwait(false);
+            await run.ReplayAsync(stored).ConfigureAwait(false);
             return;
         }
 
-        var token = await scope.Store
-            .TryReserveAsync(new IdempotencyReservationRequest(scope.Key, ReservationWindow(context)), scope.LogUnavailable, cancellationToken)
+        var token = await run.Store
+            .TryReserveAsync(new IdempotencyReservationRequest(run.Key, run.Window), run.LogUnavailable, cancellationToken)
             .ConfigureAwait(false);
         if (token is null)
         {
-            await AnswerLostReservationAsync(context, scope, cancellationToken).ConfigureAwait(false);
+            await AnswerLostReservationAsync(run, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        var reservation = new IdempotencyReservation(scope.Key, token);
+        var reservation = new IdempotencyReservation(run.Key, token);
         byte[] body;
         try
         {
-            body = await CaptureAsync(context, scope.Write.ExecuteAsync, cancellationToken).ConfigureAwait(false);
+            body = await run.CaptureAsync().ConfigureAwait(false);
         }
         catch
         {
-            await scope.Store.ReleaseAsync(reservation, scope.LogUnavailable).ConfigureAwait(false);
+            await run.Store.ReleaseAsync(reservation, run.LogUnavailable).ConfigureAwait(false);
             throw;
         }
 
-        await RecordOrReleaseAsync(context, scope, new CapturedWrite(reservation, body)).ConfigureAwait(false);
+        await run.RecordOrReleaseAsync(reservation, body).ConfigureAwait(false);
         await context.Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task AnswerLostReservationAsync(
-        HttpContext context,
-        WriteIdempotencyScope scope,
+        ReservedIdempotencyRun run,
         CancellationToken cancellationToken)
     {
-        if (await scope.Store.TryGetAsync(scope.Key, scope.LogUnavailable, cancellationToken).ConfigureAwait(false) is { } stored)
+        if (await run.Store.TryGetAsync(run.Key, run.LogUnavailable, cancellationToken).ConfigureAwait(false) is { } stored)
         {
-            await ReplayAsync(context, scope, stored).ConfigureAwait(false);
+            await run.ReplayAsync(stored).ConfigureAwait(false);
             return;
         }
 
-        await StandardErrorHelpers.CreateConflict(context, InProgressMessage).ExecuteAsync(context).ConfigureAwait(false);
+        await run.AnswerInProgressAsync().ConfigureAwait(false);
     }
 
     private static async Task RecordOrReleaseAsync(
@@ -279,6 +289,18 @@ internal static partial class HttpWriteIdempotency
 
         public void LogUnavailable(Exception exception) => StoreUnavailable(Logger, Write.ScopePrefix, exception);
     }
+}
+
+internal sealed class ReservedIdempotencyRun
+{
+    public required IdempotencyPayloadStore Store { get; init; }
+    public required string Key { get; init; }
+    public required TimeSpan Window { get; init; }
+    public required Action<Exception> LogUnavailable { get; init; }
+    public required Func<byte[], Task> ReplayAsync { get; init; }
+    public required Func<Task> AnswerInProgressAsync { get; init; }
+    public required Func<Task<byte[]>> CaptureAsync { get; init; }
+    public required Func<IdempotencyReservation, byte[], Task> RecordOrReleaseAsync { get; init; }
 }
 
 internal sealed class AttachmentUploadMetadata
