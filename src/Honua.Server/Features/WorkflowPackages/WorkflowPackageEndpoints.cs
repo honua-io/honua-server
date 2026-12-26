@@ -188,23 +188,43 @@ internal static class WorkflowPackageEndpoints
 
         if (string.IsNullOrWhiteSpace(request.PackageId) && idempotencyRead.Key is not null)
         {
-            return await SaveIdempotentPackageAsync(context, request, (service, idempotencyRead.Key), cancellationToken)
+            return await SaveIdempotentPackageAsync(context, request, (service, idempotencyRead.Key, cancellationToken))
                 .ConfigureAwait(false);
         }
 
-        if (!string.IsNullOrWhiteSpace(request.PackageId))
+        if (await ValidateRequestedPackageIdAsync(context, request, (service, cancellationToken)).ConfigureAwait(false) is { } idError)
         {
-            var trimmedId = request.PackageId.Trim();
-            if (!WorkflowPackageRequestLimits.IsValidIdentifier(trimmedId)
-                && await service.GetPackageAsync(trimmedId, cancellationToken).ConfigureAwait(false) is null)
-            {
-                return BadRequest(context, WorkflowPackageRequestLimits.IdentifierRule("packageId"));
-            }
+            return idError;
         }
 
+        return await SaveNonIdempotentPackageAsync(context, request, (service, cancellationToken)).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult?> ValidateRequestedPackageIdAsync(
+        HttpContext context,
+        SaveWorkflowPackageRequest request,
+        (WorkflowPackageService Service, CancellationToken CancellationToken) target)
+    {
+        if (string.IsNullOrWhiteSpace(request.PackageId))
+        {
+            return null;
+        }
+
+        var trimmedId = request.PackageId.Trim();
+        return !WorkflowPackageRequestLimits.IsValidIdentifier(trimmedId)
+            && await target.Service.GetPackageAsync(trimmedId, target.CancellationToken).ConfigureAwait(false) is null
+                ? BadRequest(context, WorkflowPackageRequestLimits.IdentifierRule("packageId"))
+                : null;
+    }
+
+    private static async Task<IResult> SaveNonIdempotentPackageAsync(
+        HttpContext context,
+        SaveWorkflowPackageRequest request,
+        (WorkflowPackageService Service, CancellationToken CancellationToken) target)
+    {
         try
         {
-            var package = await service.SavePackageAsync(request, context.User, cancellationToken).ConfigureAwait(false);
+            var package = await target.Service.SavePackageAsync(request, context.User, target.CancellationToken).ConfigureAwait(false);
             context.Response.Headers.ETag = AdminPreconditions.ComputeWorkflowPackageETag(package);
             return TypedResults.Created(
                 $"/api/v1/console/workflow-packages/{package.PackageId}",
@@ -227,8 +247,7 @@ internal static class WorkflowPackageEndpoints
     private static async Task<IResult> SaveIdempotentPackageAsync(
         HttpContext context,
         SaveWorkflowPackageRequest request,
-        (WorkflowPackageService Service, string Key) target,
-        CancellationToken cancellationToken)
+        (WorkflowPackageService Service, string Key, CancellationToken CancellationToken) target)
     {
         var actorHash = AdminPreconditions.HashActor(context);
         var packageId = $"pkg-idem-{AdminPreconditions.HashSha256Hex($"{actorHash}|{target.Key}")[..32]}";
@@ -238,8 +257,8 @@ internal static class WorkflowPackageEndpoints
             [IdempotencyHashMetadataKey] = requestHash
         };
         var created = await target.Service.TryCreateIdempotentPackageAsync(
-            request with { PackageId = packageId, Metadata = metadata }, context.User, cancellationToken).ConfigureAwait(false);
-        var resolved = created ?? await target.Service.GetPackageAsync(packageId, cancellationToken).ConfigureAwait(false);
+            request with { PackageId = packageId, Metadata = metadata }, context.User, target.CancellationToken).ConfigureAwait(false);
+        var resolved = created ?? await target.Service.GetPackageAsync(packageId, target.CancellationToken).ConfigureAwait(false);
         if (resolved is null)
         {
             return Conflict(context, "The idempotent workflow package could not be created or read back.");
@@ -321,20 +340,25 @@ internal static class WorkflowPackageEndpoints
                 context, StatusCodes.Status412PreconditionFailed, "The workflow package changed since it was read. Reload and retry.");
         }
 
-        return await SaveUpdatedPackageAsync(context, (request with { PackageId = packageId }, existing.UpdatedAt), service, cancellationToken)
+        return await SaveUpdatedPackageAsync(
+                context,
+                request with { PackageId = packageId },
+                (service, existing.UpdatedAt, cancellationToken))
             .ConfigureAwait(false);
     }
 
     private static async Task<IResult> SaveUpdatedPackageAsync(
         HttpContext context,
-        (SaveWorkflowPackageRequest Request, DateTimeOffset ExpectedUpdatedAt) update,
-        WorkflowPackageService service,
-        CancellationToken cancellationToken)
+        SaveWorkflowPackageRequest request,
+        (WorkflowPackageService Service, DateTimeOffset ExpectedUpdatedAt, CancellationToken CancellationToken) target)
     {
         try
         {
-            var package = await service
-                .TryUpdatePackageAsync(update.Request, update.ExpectedUpdatedAt, context.User, cancellationToken)
+            var package = await target.Service
+                .TryUpdatePackageAsync(
+                    request,
+                    new WorkflowPackageService.PackageUpdateContext(context.User, target.ExpectedUpdatedAt),
+                    target.CancellationToken)
                 .ConfigureAwait(false);
             if (package is null)
             {

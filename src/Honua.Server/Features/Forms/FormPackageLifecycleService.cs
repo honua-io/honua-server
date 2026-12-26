@@ -65,10 +65,22 @@ internal sealed class FormPackageLifecycleService
             return idempotencyRead.Error;
         }
 
+        return await FinalizeCreateDraftAsync(context, package, idempotencyRead.Key).ConfigureAwait(false);
+    }
+
+    private async Task<IResult> FinalizeCreateDraftAsync(
+        HttpContext context,
+        FormPackageDocument package,
+        string? idempotencyKey)
+    {
         var actor = ActorResolver.Resolve(context, ActorResolution.SubjectOrName);
-        var idempotency = BuildDraftIdempotency(context, idempotencyRead.Key, package);
         var created = await _store.SaveDraftIdempotentAsync(
-            new FormDraftCreateRequest { Package = package, Actor = actor, Idempotency = idempotency },
+            new FormDraftCreateRequest
+            {
+                Package = package,
+                Actor = actor,
+                Idempotency = BuildDraftIdempotency(context, idempotencyKey, package)
+            },
             context.RequestAborted).ConfigureAwait(false);
         if (created.IsConflict || created.Version is null)
         {
@@ -80,7 +92,6 @@ internal sealed class FormPackageLifecycleService
         ApplyVersionHeaders(context.Response, version, noStore: true);
         await RecordAuditAsync(context, "forms.package.save_draft", version.FormId, AuditOutcome.Success, $"{{\"version\":{version.Version}}}")
             .ConfigureAwait(false);
-
         FormPackageLog.DraftSaved(_logger, version.FormId, version.Version);
         return Results.Json(version, FormPackageJsonContext.Default.FormPackageVersion, statusCode: StatusCodes.Status201Created);
     }
@@ -180,11 +191,9 @@ internal sealed class FormPackageLifecycleService
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, $"Form package '{formId}' version {version} was not found.");
         }
 
-        var expectedIfMatch = AdminPreconditions.ReadIfMatch(context);
-        if (expectedIfMatch is not null && !AdminPreconditions.ETagMatches(expectedIfMatch, packageVersion.ETag))
+        if (CheckPublishIfMatch(context, packageVersion) is { } preconditionError)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context, StatusCodes.Status412PreconditionFailed, "The form draft changed since it was read. Reload and retry publish.");
+            return preconditionError;
         }
 
         var validation = await _validator.ValidateForPublishAsync(packageVersion.Package, context.RequestAborted).ConfigureAwait(false);
@@ -216,6 +225,15 @@ internal sealed class FormPackageLifecycleService
             .ConfigureAwait(false);
         FormPackageLog.PackagePublished(_logger, formId, version);
         return WriteVersion(context, published, noStore: true);
+    }
+
+    private static IResult? CheckPublishIfMatch(HttpContext context, FormPackageVersion packageVersion)
+    {
+        var expected = AdminPreconditions.ReadIfMatch(context);
+        return expected is not null && !AdminPreconditions.ETagMatches(expected, packageVersion.ETag)
+            ? ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status412PreconditionFailed, "The form draft changed since it was read. Reload and retry publish.")
+            : null;
     }
 
     public async Task<IResult> ReopenAsync(HttpContext context, string formId, int version)

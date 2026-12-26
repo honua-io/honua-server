@@ -58,12 +58,8 @@ internal static partial class AdminLayerAuthoringEndpoints
         var setDrawing = AdminHttpOperationRouteBinding.ForApi("admin.layer.drawing-info.set", "/metadata/layers", "/{storageLayerId:int}/drawing-info");
         _ = group.MapMethods(setDrawing.RoutePattern, setDrawing.Methods, HandleSetDrawingInfo).WithAdminOperation(setDrawing.Definition);
         _ = group.MapGet("/{storageLayerId:int}/relationships", HandleGetRelationships).WithName("GetAdminLayerRelationships");
-        _ = group.MapPut("/{storageLayerId:int}/relationships", HandleSetRelationships)
-            .WithName("SetAdminLayerRelationships")
-            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
-        _ = group.MapPut("/relationships/batch", HandleSetRelationshipsBatch)
-            .WithName("SetAdminLayerRelationshipsBatch")
-            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
+        _ = group.MapPut("/{storageLayerId:int}/relationships", HandleSetRelationships).WithName("SetAdminLayerRelationships").ProducesProblem(StatusCodes.Status412PreconditionFailed);
+        _ = group.MapPut("/relationships/batch", HandleSetRelationshipsBatch).WithName("SetAdminLayerRelationshipsBatch").ProducesProblem(StatusCodes.Status412PreconditionFailed);
         _ = group.MapGet("/{storageLayerId:int}/foreign-keys", HandleGetForeignKeys).WithName("GetAdminLayerForeignKeys");
     }
 

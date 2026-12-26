@@ -42,17 +42,18 @@ internal sealed partial class WorkflowPackageService
         return saved;
     }
 
+    internal sealed record PackageUpdateContext(ClaimsPrincipal Principal, DateTimeOffset ExpectedUpdatedAt);
+
     public async Task<WorkflowPackage?> TryUpdatePackageAsync(
         SaveWorkflowPackageRequest request,
-        DateTimeOffset expectedUpdatedAt,
-        ClaimsPrincipal principal,
+        PackageUpdateContext context,
         CancellationToken cancellationToken)
     {
         EnsureSaveRequestIsValid(request);
         var packageId = Normalize(request.PackageId)
             ?? throw new ArgumentException("packageId is required when updating a workflow package.", nameof(request));
         var existing = await store.GetPackageAsync(packageId, cancellationToken).ConfigureAwait(false);
-        if (existing is null || existing.UpdatedAt != expectedUpdatedAt)
+        if (existing is null || existing.UpdatedAt != context.ExpectedUpdatedAt)
         {
             return null;
         }
@@ -66,13 +67,13 @@ internal sealed partial class WorkflowPackageService
             Graph = request.Graph,
             CreatedAt = existing.CreatedAt,
             UpdatedAt = clock.GetUtcNow(),
-            CreatedBy = existing.CreatedBy ?? ResolveActor(principal),
-            UpdatedBy = ResolveActor(principal),
+            CreatedBy = existing.CreatedBy ?? ResolveActor(context.Principal),
+            UpdatedBy = ResolveActor(context.Principal),
             LatestVersion = existing.LatestVersion,
             Metadata = PreserveIdempotencyHash(existing.Metadata, NormalizeMetadata(request.Metadata))
         };
         var saved = await store.TryUpdatePackageAsync(
-            new WorkflowPackageUpdateRequest { Package = package, ExpectedUpdatedAt = expectedUpdatedAt },
+            new WorkflowPackageUpdateRequest { Package = package, ExpectedUpdatedAt = context.ExpectedUpdatedAt },
             cancellationToken).ConfigureAwait(false);
         if (saved is not null)
         {

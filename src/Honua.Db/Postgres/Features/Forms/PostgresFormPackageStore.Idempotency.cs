@@ -91,7 +91,7 @@ internal sealed partial class PostgresFormPackageStore
             await UpsertPackageFamilyAsync(connection, transaction, spec.Normalized, version, cancellationToken).ConfigureAwait(false);
             await InsertIdempotentVersionRowAsync(
                 (connection, transaction),
-                new VersionRowSpec(spec, version, contentHash, policyHash),
+                new VersionRowSpec(spec, version, (contentHash, policyHash)),
                 cancellationToken).ConfigureAwait(false);
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -131,7 +131,7 @@ internal sealed partial class PostgresFormPackageStore
         command.Parameters.AddWithValue("form_id", NpgsqlDbType.Text, row.Spec.Normalized.FormId ?? string.Empty);
         command.Parameters.AddWithValue("version", NpgsqlDbType.Integer, row.Version);
         command.Parameters.AddWithValue("status", NpgsqlDbType.Text, FormPackageStatus.Draft);
-        AddVersionMutationParameters(command, row.Spec.Normalized, row.ContentHash, row.PolicyHash, row.Spec.ETag);
+        AddVersionMutationParameters(command, row.Spec.Normalized, row.Hashes.ContentHash, row.Hashes.PolicyHash, row.Spec.ETag);
         command.Parameters.AddWithValue("created_by", NpgsqlDbType.Text, row.Spec.Actor);
         command.Parameters.AddWithValue("reopened_from_version", NpgsqlDbType.Integer, (object?)row.Spec.ReopenedFromVersion ?? DBNull.Value);
         command.Parameters.AddWithValue("idempotency_scope", NpgsqlDbType.Text, row.Spec.Idempotency.Scope);
@@ -145,29 +145,8 @@ internal sealed partial class PostgresFormPackageStore
         FormCreateIdempotency idempotency,
         CancellationToken cancellationToken)
     {
-        var sql = SelectVersionSql() + """
-
-            WHERE idempotency_scope = @idempotency_scope
-              AND idempotency_actor_hash = @idempotency_actor_hash
-              AND idempotency_key = @idempotency_key
-            """;
-        // Fetch request hash in a single round-trip via a lightweight check before reading the version.
-        var hashSql = $"""
-            SELECT idempotency_request_hash
-            FROM {_versionsTable}
-            WHERE idempotency_scope = @idempotency_scope
-              AND idempotency_actor_hash = @idempotency_actor_hash
-              AND idempotency_key = @idempotency_key
-            """;
-
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        string? storedHash;
-        await using (var hashCommand = new NpgsqlCommand(hashSql, connection))
-        {
-            BindIdempotencyLookup(hashCommand, idempotency);
-            storedHash = (string?)await hashCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        }
-
+        var storedHash = await ReadIdempotencyHashAsync(connection, idempotency, cancellationToken).ConfigureAwait(false);
         if (storedHash is null)
         {
             return null;
@@ -178,12 +157,35 @@ internal sealed partial class PostgresFormPackageStore
             return new(null) { IsConflict = true };
         }
 
+        var sql = SelectVersionSql() + """
+
+            WHERE idempotency_scope = @idempotency_scope
+              AND idempotency_actor_hash = @idempotency_actor_hash
+              AND idempotency_key = @idempotency_key
+            """;
         await using var command = new NpgsqlCommand(sql, connection);
         BindIdempotencyLookup(command, idempotency);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
             ? new(ReadVersion(reader))
             : null;
+    }
+
+    private async Task<string?> ReadIdempotencyHashAsync(
+        NpgsqlConnection connection,
+        FormCreateIdempotency idempotency,
+        CancellationToken cancellationToken)
+    {
+        var hashSql = $"""
+            SELECT idempotency_request_hash
+            FROM {_versionsTable}
+            WHERE idempotency_scope = @idempotency_scope
+              AND idempotency_actor_hash = @idempotency_actor_hash
+              AND idempotency_key = @idempotency_key
+            """;
+        await using var hashCommand = new NpgsqlCommand(hashSql, connection);
+        BindIdempotencyLookup(hashCommand, idempotency);
+        return (string?)await hashCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static void BindIdempotencyLookup(NpgsqlCommand command, FormCreateIdempotency idempotency)
@@ -205,6 +207,5 @@ internal sealed partial class PostgresFormPackageStore
     private sealed record VersionRowSpec(
         IdempotentInsertSpec Spec,
         int Version,
-        string ContentHash,
-        string PolicyHash);
+        (string ContentHash, string PolicyHash) Hashes);
 }
