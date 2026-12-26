@@ -105,20 +105,28 @@ internal sealed partial class ExternalServiceDiscoveryService
 
         using (response)
         {
-            if (!response.IsSuccessStatusCode)
-            {
-                var statusCode = (int)response.StatusCode;
-                return IsTransientTokenStatus(statusCode)
-                    ? FormPostOutcome<T>.RetryableFailure(
-                        $"Authentication token endpoint is temporarily unavailable (status {statusCode}).")
-                    : throw new ExternalServiceDiscoveryRequestException(
-                        $"Authentication token endpoint returned status {statusCode}.");
-            }
-
-            using var buffered = await ReadBoundedContentAsync(response.Content, timeoutCts.Token).ConfigureAwait(false);
-            var result = JsonSerializer.Deserialize(buffered, spec.JsonTypeInfo)
-                ?? throw new ExternalServiceDiscoveryRemoteException("Authentication token endpoint returned an empty response.");
-            return FormPostOutcome<T>.Succeeded(result);
+            return await ReadFormResponseAsync(response, spec.JsonTypeInfo, timeoutCts.Token).ConfigureAwait(false);
         }
+    }
+
+    private static async Task<FormPostOutcome<T>> ReadFormResponseAsync<T>(
+        HttpResponseMessage response,
+        JsonTypeInfo<T> jsonTypeInfo,
+        CancellationToken timeoutToken)
+    {
+        if (!response.IsSuccessStatusCode)
+        {
+            var statusCode = (int)response.StatusCode;
+            return IsTransientTokenStatus(statusCode)
+                ? FormPostOutcome<T>.RetryableFailure(
+                    $"Authentication token endpoint is temporarily unavailable (status {statusCode}).")
+                : throw new ExternalServiceDiscoveryRequestException(
+                    $"Authentication token endpoint returned status {statusCode}.");
+        }
+
+        using var buffered = await ReadBoundedContentAsync(response.Content, timeoutToken).ConfigureAwait(false);
+        var result = JsonSerializer.Deserialize(buffered, jsonTypeInfo)
+            ?? throw new ExternalServiceDiscoveryRemoteException("Authentication token endpoint returned an empty response.");
+        return FormPostOutcome<T>.Succeeded(result);
     }
 }
