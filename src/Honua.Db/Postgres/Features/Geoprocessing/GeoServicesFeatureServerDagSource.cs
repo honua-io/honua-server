@@ -121,7 +121,7 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
                 throw new DagSourceSelectionException("'watermarkField' must name a single layer field.");
             }
 
-            clauses.Add($"{request.WatermarkField} >= TIMESTAMP '{EscapeSqlLiteral(request.Since)}'");
+            clauses.Add($"{request.WatermarkField} >= TIMESTAMP '{EscapeSqlLiteral(request.Since!)}'");
         }
 
         // Bbox is expressed as a geometry envelope filter via the where clause for the
