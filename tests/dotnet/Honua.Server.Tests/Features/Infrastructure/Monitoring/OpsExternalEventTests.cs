@@ -238,20 +238,48 @@ public sealed class OpsExternalEventTests
         ingest.Should().Throw<JsonException>();
     }
 
-    [UnitTheory]
-    [InlineData("SERVICE_DEPLOYMENT_COMPLETED", "ecs-deployment-completed")]
-    [InlineData("SERVICE_DEPLOYMENT_ROLLBACK_COMPLETED", "ecs-deployment-rollback-completed")]
+    [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void MapRecent_RecoveredDeployment_RetiresFailureForOnlyThatService(string outcome, string rule)
+    public void MapRecent_CompletedDeployment_RetiresFailureForOnlyThatService()
     {
         var failed = OpsExternalEventMapper.Parse(Envelope("aws.ecs", "ECS Deployment State Change", "{\"eventName\":\"SERVICE_DEPLOYMENT_FAILED\"}"));
         var recovered = OpsExternalEventMapper.Parse(failed.Body.Replace("7a92fa24", "8a92fa24", StringComparison.Ordinal)
-            .Replace("00:00:00Z", "00:01:00Z", StringComparison.Ordinal).Replace("SERVICE_DEPLOYMENT_FAILED", outcome, StringComparison.Ordinal));
+            .Replace("00:00:00Z", "00:01:00Z", StringComparison.Ordinal).Replace("SERVICE_DEPLOYMENT_FAILED", "SERVICE_DEPLOYMENT_COMPLETED", StringComparison.Ordinal));
         var other = OpsExternalEventMapper.Parse(failed.Body.Replace("7a92fa24", "9a92fa24", StringComparison.Ordinal)
             .Replace("service/stack/server", "service/stack/other", StringComparison.Ordinal));
         var findings = OpsExternalEventMapper.MapRecent([recovered, other, failed], DateTimeOffset.Parse("2026-11-14T00:05:00Z", CultureInfo.InvariantCulture));
         findings.Should().ContainSingle().Which.Subject.TargetId.Should().EndWith("/other");
-        findings.Should().NotContain(f => f.Rule == rule);
+        findings.Should().NotContain(f => f.Rule == "ecs-deployment-completed");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_RollbackAfterFailedDeployment_KeepsFailureFindingOpen()
+    {
+        var failed = OpsExternalEventMapper.Parse(Envelope("aws.ecs", "ECS Deployment State Change", "{\"eventName\":\"SERVICE_DEPLOYMENT_FAILED\"}"));
+        var rollback = OpsExternalEventMapper.Parse(failed.Body.Replace("7a92fa24", "8a92fa24", StringComparison.Ordinal)
+            .Replace("00:00:00Z", "00:01:00Z", StringComparison.Ordinal).Replace("SERVICE_DEPLOYMENT_FAILED", "SERVICE_DEPLOYMENT_ROLLBACK_COMPLETED", StringComparison.Ordinal));
+
+        var findings = OpsExternalEventMapper.MapRecent([rollback, failed], DateTimeOffset.Parse("2026-11-14T00:05:00Z", CultureInfo.InvariantCulture));
+
+        findings.Should().ContainSingle().Which.Rule.Should().Be("ecs-deployment-failed");
+    }
+
+    [UnitTheory]
+    [InlineData("UPDATE_ROLLBACK_COMPLETE", "cloudformation-update-rollback", OpsFindingSeverity.Warning)]
+    [InlineData("UPDATE_ROLLBACK_FAILED", "cloudformation-update-rollback-failed", OpsFindingSeverity.Critical)]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_CloudFormationRollback_RaisesFindingWithReason(string status, string rule, OpsFindingSeverity severity)
+    {
+        var detail = $"{{\"status-details\":{{\"status\":\"{status}\",\"status-reason\":\"Health check failed\"}}}}";
+        var stackEvent = OpsExternalEventMapper.Parse(Envelope("aws.cloudformation", "CloudFormation Stack Status Change", detail));
+
+        var findings = OpsExternalEventMapper.MapRecent([stackEvent], DateTimeOffset.Parse("2026-11-14T00:05:00Z", CultureInfo.InvariantCulture));
+
+        var finding = findings.Should().ContainSingle().Subject;
+        finding.Rule.Should().Be(rule);
+        finding.Severity.Should().Be(severity);
+        finding.Explanation.Should().Contain("Health check failed");
     }
 
     [UnitTheory]
