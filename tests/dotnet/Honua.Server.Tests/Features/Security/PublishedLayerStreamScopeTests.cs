@@ -87,21 +87,32 @@ public sealed class PublishedLayerStreamScopeTests(PublishedLayerScopeMatrixFixt
     public async Task Stream_CallerMayReadOnlyTheOtherLayer_IsRefusedAndTheOtherLayerIsServed(string primaryLayer)
     {
         const string Stream = "/api/v1/streaming/features?mode=delta&";
+        fixture.App.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Query", "Create"]);
         var previous = fixture.ShowOnlyTheFilteredLayerToEveryone();
         try
         {
             fixture.ShowLayersToBackgroundWork();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var visitor = fixture.App.CreateClient();
             visitor.DefaultRequestHeaders.Accept.ParseAdd("text/event-stream");
+            using var admin = fixture.App.CreateAdminClient();
 
-            using var refused = await visitor.GetAsync(Stream + primaryLayer, HttpCompletionOption.ResponseHeadersRead);
+            using var refused = await visitor.GetAsync(Stream + primaryLayer, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             using var served = await visitor.GetAsync(
                 Stream + $"serviceId={PublishedLayerScopeMatrixFixture.FilteredService}&layers={PublishedLayerScopeMatrixFixture.FilteredIndex}",
-                HttpCompletionOption.ResponseHeadersRead);
+                HttpCompletionOption.ResponseHeadersRead,
+                timeout.Token);
 
             refused.StatusCode.Should().BeOneOf(
                 System.Net.HttpStatusCode.Unauthorized, System.Net.HttpStatusCode.Forbidden, System.Net.HttpStatusCode.NotFound);
             served.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
+
+            using var reader = new StreamReader(await served.Content.ReadAsStreamAsync(timeout.Token), Encoding.UTF8);
+            await ReadThroughAsync(reader, "subscribed", timeout.Token);
+            await AddThroughTheUnfilteredLayerAsync(admin, LaterHiddenRow, PublishedLayerScopeMatrixFixture.ShownRow);
+            var changes = await ReadThroughAsync(reader, PublishedLayerScopeMatrixFixture.ShownRow, timeout.Token);
+            changes.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow)
+                .And.NotContain(LaterHiddenRow);
         }
         finally
         {
