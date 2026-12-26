@@ -108,15 +108,15 @@ public sealed class PlatformAdminEndpointsTests : IAsyncLifetime
         const string prefix = "/api/v1/admin/performance/enhanced";
         var endpoints = new[]
         {
-            $"{prefix}/database/query-performance",
-            $"{prefix}/database/slow-queries",
-            $"{prefix}/resources/tracking",
-            $"{prefix}/resources/potential-leaks",
-            $"{prefix}/exceptions/statistics",
-            $"{prefix}/exceptions/recent",
-            $"{prefix}/cache/statistics",
-            $"{prefix}/cache/effectiveness",
-            $"{prefix}/summary"
+            "/api/v1/admin/performance/enhanced/database/query-performance",
+            "/api/v1/admin/performance/enhanced/database/slow-queries",
+            "/api/v1/admin/performance/enhanced/resources/tracking",
+            "/api/v1/admin/performance/enhanced/resources/potential-leaks",
+            "/api/v1/admin/performance/enhanced/exceptions/statistics",
+            "/api/v1/admin/performance/enhanced/exceptions/recent",
+            "/api/v1/admin/performance/enhanced/cache/statistics",
+            "/api/v1/admin/performance/enhanced/cache/effectiveness",
+            "/api/v1/admin/performance/enhanced/summary"
         };
 
         foreach (var endpoint in endpoints)
@@ -170,7 +170,7 @@ public sealed class PlatformAdminEndpointsTests : IAsyncLifetime
             case "/summary":
                 root.GetProperty("overallHealthScore").GetDouble().Should().BeInRange(0d, 100d);
                 root.GetProperty("cacheStatistics").GetProperty("hitRatio").GetDouble().Should().BeInRange(0d, 1d);
-                root.GetProperty("collectedAt").GetDateTime().Should().BeAfter(DateTime.UtcNow.AddMinutes(-5));
+                root.GetProperty("collectedAt").GetDateTimeOffset().Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(-5));
                 break;
             default:
                 throw new InvalidOperationException($"Unexpected route: {route}");
@@ -225,7 +225,7 @@ public sealed class PlatformAdminEndpointsTests : IAsyncLifetime
         var items = root.GetProperty(arrayProperty);
         items.ValueKind.Should().Be(JsonValueKind.Array);
         root.GetProperty("totalCount").GetInt32().Should().Be(items.GetArrayLength());
-        root.GetProperty("collectedAt").GetDateTime().Should().BeAfter(DateTime.UtcNow.AddMinutes(-5));
+        root.GetProperty("collectedAt").GetDateTimeOffset().Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(-5));
     }
 
     [IntegrationTest]
