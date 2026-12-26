@@ -196,7 +196,13 @@ internal sealed partial class FeatureDataAccess
                 CreateSequentialReadRequest(connection, query.Sql, cmd => AddQueryParameters(cmd, featureQuery, layerId, query.WhereParameters)),
                 "select_raw_geojson");
 
-            var features = await ReadRawGeoJsonRowsAsync(readRequest, featureQuery, cancellationToken).ConfigureAwait(false);
+            var rowsRequest = new RawGeoJsonReadRequest
+            {
+                ReadRequest = readRequest,
+                Capacity = ResolveBuilderCapacity(featureQuery),
+                UseCustomPagePlan = connection.Transaction is null && ShouldUseCustomPagePlan(featureQuery),
+            };
+            var features = await ReadRawGeoJsonRowsAsync(rowsRequest, cancellationToken).ConfigureAwait(false);
 
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics("select_raw_geojson", stopwatch.ElapsedMilliseconds, features.Length);
@@ -213,15 +219,21 @@ internal sealed partial class FeatureDataAccess
         }
     }
 
+    private sealed class RawGeoJsonReadRequest
+    {
+        public required Honua.Db.Postgres.Features.Infrastructure.Caching.CachedPlanReadRequest ReadRequest { get; init; }
+        public required int Capacity { get; init; }
+        public required bool UseCustomPagePlan { get; init; }
+    }
+
     private async Task<ImmutableArray<RawGeoJsonFeature>> ReadRawGeoJsonRowsAsync(
-        Honua.Db.Postgres.Features.Infrastructure.Caching.CachedPlanReadRequest readRequest,
-        FeatureQuery featureQuery,
+        RawGeoJsonReadRequest request,
         CancellationToken cancellationToken)
     {
-        var features = ImmutableArray.CreateBuilder<RawGeoJsonFeature>(ResolveBuilderCapacity(featureQuery));
-        if (readRequest.Connection.Transaction is null && ShouldUseCustomPagePlan(featureQuery))
+        var features = ImmutableArray.CreateBuilder<RawGeoJsonFeature>(request.Capacity);
+        if (request.UseCustomPagePlan)
         {
-            var (batch, batchReader) = await ExecuteCustomPageReaderAsync(readRequest, cancellationToken).ConfigureAwait(false);
+            var (batch, batchReader) = await ExecuteCustomPageReaderAsync(request.ReadRequest, cancellationToken).ConfigureAwait(false);
             await using (batch)
             await using (batchReader)
             {
@@ -234,7 +246,7 @@ internal sealed partial class FeatureDataAccess
             return features.DrainToImmutable();
         }
 
-        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(request.ReadRequest, cancellationToken).ConfigureAwait(false);
         while (await ownedReader.Reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             features.Add(ReadRawGeoJsonFeature(ownedReader.Reader));
