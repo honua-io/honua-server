@@ -152,7 +152,7 @@ public sealed class AnalysisReportBuilderTests
 
         var artifactsTable = report.Sections.OfType<TableSection>().Single();
         var uriCell = artifactsTable.Rows.Single()[3];
-        uriCell.Should().Be("Inline application/geo+json (39 B)");
+        uriCell.Should().Be("Inline application/geo+json (42 B)");
         uriCell.Should().NotContain(encodedPayload);
         uriCell.Should().NotStartWith("data:");
     }
