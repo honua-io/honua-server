@@ -10,6 +10,13 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal sealed partial class PostgresElevationService
 {
+    internal const int DefaultMaxIntersectingRasters = 1_000;
+    internal const int DefaultQueryCommandTimeoutSeconds = 30;
+
+    internal int MaxIntersectingRasters { get; init; } = DefaultMaxIntersectingRasters;
+
+    internal int QueryCommandTimeoutSeconds { get; init; } = DefaultQueryCommandTimeoutSeconds;
+
     private readonly struct RasterSelectionRequest
     {
         public required int LayerId { get; init; }
@@ -60,6 +67,7 @@ internal sealed partial class PostgresElevationService
             },
             cancellationToken).ConfigureAwait(false);
 
+        EnsureWithinIntersectingRasterLimit(matching.Length, MaxIntersectingRasters);
         var rasterIds = new long[matching.Length];
         for (var i = 0; i < matching.Length; i++)
         {
@@ -98,6 +106,7 @@ internal sealed partial class PostgresElevationService
         try
         {
             await using var summaryCommand = connection.CreateCommand();
+            summaryCommand.CommandTimeout = QueryCommandTimeoutSeconds;
             summaryCommand.CommandText = $"""
                 SELECT COUNT(*) AS raster_count,
                        COALESCE(BOOL_OR(srid IS NULL OR srid <= 0), false) AS has_invalid_srid,
@@ -172,27 +181,45 @@ internal sealed partial class PostgresElevationService
         }
     }
 
+    internal static string BuildIntersectingRasterIdsSql(string rasterDataTable) => $"""
+        SELECT id
+        FROM {rasterDataTable}
+        WHERE layer_id = @layerId
+          AND ST_Intersects(
+              convex_hull,
+              CASE
+                  WHEN srid = @selectionGeomSrid THEN ST_GeomFromWKB(@selectionGeom, @selectionGeomSrid)
+                  ELSE ST_Transform(ST_GeomFromWKB(@selectionGeom, @selectionGeomSrid), srid)
+              END)
+        ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
+        LIMIT @maxRastersPlusOne
+        """;
+
+    internal static void EnsureWithinIntersectingRasterLimit(int count, int maxIntersectingRasters)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxIntersectingRasters);
+        if (count > maxIntersectingRasters)
+        {
+            throw new ElevationQueryException(
+                ElevationFailureKind.InvalidGeometry,
+                $"Selection intersects more than {maxIntersectingRasters} rasters; narrow the query geometry to reduce the mosaic size.");
+        }
+    }
+
     private async Task<long[]> QueryIntersectingRasterIdsAsync(
         DbConnection connection,
         RasterSelectionRequest request,
         CancellationToken cancellationToken)
     {
+        var maxRasters = MaxIntersectingRasters;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxRasters);
         await using var idsCommand = connection.CreateCommand();
-        idsCommand.CommandText = $"""
-            SELECT id
-            FROM {_rasterDataTable}
-            WHERE layer_id = @layerId
-              AND ST_Intersects(
-                  convex_hull,
-                  CASE
-                      WHEN srid = @selectionGeomSrid THEN ST_GeomFromWKB(@selectionGeom, @selectionGeomSrid)
-                      ELSE ST_Transform(ST_GeomFromWKB(@selectionGeom, @selectionGeomSrid), srid)
-                  END)
-            ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
-            """;
+        idsCommand.CommandTimeout = QueryCommandTimeoutSeconds;
+        idsCommand.CommandText = BuildIntersectingRasterIdsSql(_rasterDataTable);
         idsCommand.AddParameter("@layerId", request.LayerId);
         idsCommand.AddParameter("@selectionGeom", request.GeometryWkb);
         idsCommand.AddParameter("@selectionGeomSrid", request.GeometrySrid);
+        idsCommand.AddParameter("@maxRastersPlusOne", maxRasters + 1);
 
         var ids = new List<long>();
         await using var idsReader = await idsCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -201,6 +228,7 @@ internal sealed partial class PostgresElevationService
             ids.Add(idsReader.GetInt64(0));
         }
 
+        EnsureWithinIntersectingRasterLimit(ids.Count, maxRasters);
         return ids.ToArray();
     }
 
