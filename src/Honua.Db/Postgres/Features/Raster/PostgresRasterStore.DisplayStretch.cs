@@ -44,6 +44,10 @@ internal sealed partial class PostgresRasterStore
 
     private static string BuildDefaultDisplayExpression(
         string rasterExpression, RasterStatistics[] stats, RasterFormat format)
+        => BuildDefaultDisplayExpression(rasterExpression, stats, new StretchedDisplayOptions { Format = format });
+
+    private static string BuildDefaultDisplayExpression(
+        string rasterExpression, RasterStatistics[] stats, StretchedDisplayOptions options)
     {
         if (stats.Length == 0)
         {
@@ -51,8 +55,15 @@ internal sealed partial class PostgresRasterStore
         }
 
         return DefaultDisplayStretch.Resolve(stats) is { } bounds
-            ? BuildStretchedDisplayExpression(rasterExpression, bounds, format)
-            : BuildByteDisplayExpression(rasterExpression, stats.Length, format);
+            ? BuildStretchedDisplayExpression(rasterExpression, bounds, options)
+            : BuildByteDisplayExpression(rasterExpression, stats.Length, options.Format);
+    }
+
+    internal readonly record struct StretchedDisplayOptions
+    {
+        public required RasterFormat Format { get; init; }
+
+        public string? SourceNoDataCondition { get; init; }
     }
 
     // A 16-bit PNG scales samples to 65535, so samples already inside the 8-bit range would be nearly
@@ -175,8 +186,14 @@ internal sealed partial class PostgresRasterStore
         string rasterExpression,
         IReadOnlyList<StretchBounds> bounds,
         RasterFormat format = RasterFormat.TIFF)
+        => BuildStretchedDisplayExpression(rasterExpression, bounds, new StretchedDisplayOptions { Format = format });
+
+    internal static string BuildStretchedDisplayExpression(
+        string rasterExpression,
+        IReadOnlyList<StretchBounds> bounds,
+        StretchedDisplayOptions options)
     {
-        if (format != RasterFormat.PNG)
+        if (options.Format != RasterFormat.PNG)
         {
             return bounds.Count != DefaultDisplayStretch.ColorBands
                 ? BuildStretchedRasterExpression(rasterExpression, bounds)
@@ -198,9 +215,10 @@ internal sealed partial class PostgresRasterStore
             var colors = ClearBandNoData("colors", DefaultDisplayStretch.ColorBands);
             var recordedAlpha = $"ST_SetBandNoDataValue({BuildByteAlphaExpression("rast", 4)}, 1, NULL::double precision)";
             var validityAlpha = BuildValidMaskAlphaBand("rast");
-            var hasNoData = "ST_BandNoDataValue(rast, 1) IS NOT NULL "
-                + "OR ST_BandNoDataValue(rast, 2) IS NOT NULL "
-                + "OR ST_BandNoDataValue(rast, 3) IS NOT NULL";
+            var hasNoData = options.SourceNoDataCondition
+                ?? "ST_BandNoDataValue(rast, 1) IS NOT NULL "
+                    + "OR ST_BandNoDataValue(rast, 2) IS NOT NULL "
+                    + "OR ST_BandNoDataValue(rast, 3) IS NOT NULL";
             return $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast), "
                 + $"display_colors AS MATERIALIZED (SELECT rast, {BuildStretchedRasterExpression("display_source.rast", bounds)} AS colors FROM display_source) "
                 + $"SELECT CASE WHEN ST_NumBands(rast) = 4 THEN ST_AddBand({colors}, {recordedAlpha}) "

@@ -1989,13 +1989,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
             if (stretchBounds is { Count: > 0 })
             {
-                postMergeRasterExpr = BuildStretchedDisplayExpression(postMergeRasterExpr, stretchBounds, query.OutputFormat);
+                postMergeRasterExpr = BuildStretchedDisplayExpression(
+                    postMergeRasterExpr,
+                    stretchBounds,
+                    new StretchedDisplayOptions { Format = query.OutputFormat, SourceNoDataCondition = "source_has_nodata" });
             }
         }
 
         if (displayPlan.IsUnrenderedPicture && !framedGray)
         {
-            postMergeRasterExpr = BuildDefaultDisplayExpression(postMergeRasterExpr, displayPlan.DisplayStats, query.OutputFormat);
+            postMergeRasterExpr = BuildDefaultDisplayExpression(
+                postMergeRasterExpr,
+                displayPlan.DisplayStats,
+                new StretchedDisplayOptions { Format = query.OutputFormat, SourceNoDataCondition = "source_has_nodata" });
         }
 
         // Apply pseudocolour colormap (renderingRule Colormap) to band 1.
@@ -2049,7 +2055,12 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 {mosaicSource}
             ),
             merged AS (
-                SELECT {mosaicAggregateExpr} AS rast
+                SELECT {mosaicAggregateExpr} AS rast,
+                       COALESCE(bool_or(
+                           ST_BandNoDataValue(rast, 1) IS NOT NULL
+                           OR (ST_NumBands(rast) >= 2 AND ST_BandNoDataValue(rast, 2) IS NOT NULL)
+                           OR (ST_NumBands(rast) >= 3 AND ST_BandNoDataValue(rast, 3) IS NOT NULL)
+                       ), FALSE) AS source_has_nodata
                 FROM source
                 WHERE rast IS NOT NULL
             ),

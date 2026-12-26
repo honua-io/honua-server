@@ -295,6 +295,22 @@ public sealed class PostgresRasterStoreStretchTests
     }
 
     [UnitTest]
+    public void BuildStretchedDisplayExpression_PngThreeBandMosaic_UsesSourceNoDataCondition()
+    {
+        var sql = PostgresRasterStore.BuildStretchedDisplayExpression(
+            "raster",
+            [new StretchBounds(10, 200), new StretchBounds(10, 200), new StretchBounds(10, 200)],
+            new PostgresRasterStore.StretchedDisplayOptions
+            {
+                Format = RasterFormat.PNG,
+                SourceNoDataCondition = "source_has_nodata"
+            });
+
+        sql.Should().Contain("WHEN source_has_nodata THEN ST_AddBand(");
+        sql.Should().NotContain("ST_BandNoDataValue(rast, 1) IS NOT NULL");
+    }
+
+    [UnitTest]
     public void BuildStretchedDisplayExpression_Jpeg_DoesNotAddAlphaMask()
     {
         var sql = PostgresRasterStore.BuildStretchedDisplayExpression(
