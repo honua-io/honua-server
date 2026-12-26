@@ -270,53 +270,46 @@ class QuickWorkflowCheck:
         self.workflow = read_yaml(self.root / self.WORKFLOW)
         self.job = self.workflow['jobs'][self.JOB]
 
-    def run_steps_after(self, marker_name, step_env_resolver, post_failure_note=None):
-        """Run every `run` step after the named setup step verbatim via bash."""
-        steps = self.job['steps']
-        start = 0
-        for index, step in enumerate(steps):
-            if step.get('name') == marker_name or step.get('uses', '').startswith(marker_name):
-                start = index + 1
-                break
-        outputs = {}
+    def _env_files(self):
         env_files = {}
         for name in ('GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STEP_SUMMARY'):
             path = self.workspace / f'{self.JOB}.{name}'
             path.touch()
             env_files[name] = str(path)
+        return env_files
+
+    def _prepare_script(self, script):
+        if not self.USE_VIEW_ENV:
+            return script
+        # Test fixtures initialize their own temp git repos; keep the private
+        # MergeView GIT_DIR/GIT_WORK_TREE out of those subprocesses.
+        return re.sub(
+            r'^(\s*)(python3\s+(?:.*test\.py|.*test_[^/\s]+\.py)\b.*)$',
+            r'\1env -u GIT_DIR -u GIT_WORK_TREE \2',
+            script,
+            flags=re.MULTILINE,
+        )
+
+    def run_steps_after(self, marker_name, step_env_resolver, post_failure_note=None):
+        """Run every `run` step after the named setup step verbatim via bash."""
+        steps = self.job['steps']
+        start = next((i + 1 for i, s in enumerate(steps)
+                      if s.get('name') == marker_name or s.get('uses', '').startswith(marker_name)), 0)
+        outputs, env_files = {}, self._env_files()
         view_env = self.runner.view.environment if self.USE_VIEW_ENV else {}
-        for step in steps[start:]:
-            if 'run' not in step:
-                continue
-            step_id = step.get('id')
+        for step in (s for s in steps[start:] if 'run' in s):
             output_file = Path(env_files['GITHUB_OUTPUT'])
             output_file.write_text('')
-            step_env = (
-                self.runner.environment
-                | view_env
-                | env_files
-                | {'RUNNER_TEMP': str(self.workspace)}
-                | step_env_resolver(step, outputs)
-            )
-            script = step['run']
-            if self.USE_VIEW_ENV:
-                # Test fixtures initialize their own temp git repos; keep the private
-                # MergeView GIT_DIR/GIT_WORK_TREE out of those subprocesses.
-                script = re.sub(
-                    r'^(\s*)(python3\s+\S*test\.py\b.*)$',
-                    r'\1env -u GIT_DIR -u GIT_WORK_TREE \2',
-                    script,
-                    flags=re.MULTILINE,
-                )
-            arguments = ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script]
+            step_env = (self.runner.environment | view_env | env_files
+                        | {'RUNNER_TEMP': str(self.workspace)} | step_env_resolver(step, outputs))
+            arguments = ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', self._prepare_script(step['run'])]
             if not self.runner.execute(self.NAME, Command(arguments, step_env, self.root)):
-                if post_failure_note and (not callable(post_failure_note) or post_failure_note(step)):
-                    message = post_failure_note(step) if callable(post_failure_note) else post_failure_note
-                    print(message, flush=True)
+                note = post_failure_note(step) if callable(post_failure_note) else post_failure_note
+                if note:
+                    print(note, flush=True)
                 return False
-            if step_id:
-                for key, value in _read_github_output(output_file).items():
-                    outputs[f'steps.{step_id}.outputs.{key}'] = value
+            if step.get('id'):
+                outputs |= {f'steps.{step["id"]}.outputs.{k}': v for k, v in _read_github_output(output_file).items()}
         return True
 
 
