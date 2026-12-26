@@ -618,6 +618,20 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverages_BboxCombinedWithSubset_Returns400ExplainingWhichToUse()
+    {
+        using var response = await _fixture.Client.GetAsync(
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?subset=Lon(0:1),Lat(0:1)&bbox=0,0,1,1");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("bbox").And.Contain("bbox-crs").And.Contain("subset").And.Contain("storage-CRS");
+        _exportQueries.Should().BeEmpty();
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Metadata)]
     [Endpoint("GET /ogc/coverages/collections/{collectionId}")]
     public async Task Coverages_SignedByteRange_ReportsEightBitType()
