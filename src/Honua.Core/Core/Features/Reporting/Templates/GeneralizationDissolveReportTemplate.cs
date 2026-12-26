@@ -69,7 +69,7 @@ internal sealed class GeneralizationDissolveReportTemplate : IAnalysisReportTemp
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = package.Status == GeoprocessingWorkflowStatus.Succeeded
+            DeterministicText = package.Status == GeoprocessingWorkflowStatus.Completed
                 ? BuildDeterministicSummary(inputCount, outputCount, groupByFields)
                 : TemplateBuildHelpers.BuildIncompleteSummary("Dissolve", package)
         };

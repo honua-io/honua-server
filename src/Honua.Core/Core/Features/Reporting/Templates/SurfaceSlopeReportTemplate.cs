@@ -79,7 +79,7 @@ internal sealed class SurfaceSlopeReportTemplate : IAnalysisReportTemplate
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = package.Status == GeoprocessingWorkflowStatus.Succeeded
+            DeterministicText = package.Status == GeoprocessingWorkflowStatus.Completed
                 ? BuildDeterministicSummary(units, zFactor, meanSlope, maxSlope)
                 : TemplateBuildHelpers.BuildIncompleteSummary("Slope analysis", package)
         };
