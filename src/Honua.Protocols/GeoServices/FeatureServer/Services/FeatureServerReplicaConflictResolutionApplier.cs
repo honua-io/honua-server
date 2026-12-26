@@ -174,20 +174,29 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
             return new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null);
         }
 
-        // Check existence only outside the layer filter without surfacing any attribute or geometry values.
-        using var wholeResourceScope = LayerDefinitionFilterScope.PushWholeResource();
-        var existsOutsideFilter = await GeoServicesFeatureObjectIdResolver.ResolveAsync(
-                _featureReader,
-                _filterExpressionService,
-                identity.Value.Resource,
-                row.StorageLayerId,
-                row.ObjectId,
-                cancellationToken)
-            .ConfigureAwait(false) is not null;
+        var existsOutsideFilter = await RowExistsOutsideFilterAsync(identity.Value, row, cancellationToken)
+            .ConfigureAwait(false);
         return new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null)
         {
             HiddenByLayerFilter = existsOutsideFilter,
         };
+    }
+
+    // Check existence only outside the layer filter without surfacing any attribute or geometry values.
+    private async Task<bool> RowExistsOutsideFilterAsync(
+        LayerIdentity identity,
+        ReplicaConflictRow row,
+        CancellationToken cancellationToken)
+    {
+        using var wholeResourceScope = LayerDefinitionFilterScope.PushWholeResource();
+        return await GeoServicesFeatureObjectIdResolver.ResolveAsync(
+                _featureReader,
+                _filterExpressionService,
+                identity.Resource,
+                row.StorageLayerId,
+                row.ObjectId,
+                cancellationToken)
+            .ConfigureAwait(false) is not null;
     }
 
     private readonly record struct LayerIdentity(

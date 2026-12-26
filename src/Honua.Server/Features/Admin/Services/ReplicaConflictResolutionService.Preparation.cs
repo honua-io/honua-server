@@ -13,18 +13,29 @@ internal sealed partial class ReplicaConflictResolutionService
     private const string HiddenByLayerFilterMessage =
         "This feature no longer matches the published layer's filter, so the client edit cannot be applied through this layer. Resolve the conflict with keepServer to close it.";
 
-    private sealed record ResolutionPreparationContext(
-        ReplicaConflictRecord Claimed,
-        ReplicaConflictResolutionPlan Plan,
-        ReplicaConflictResolutionServiceRequest Request,
-        Activity? Activity);
+    private enum RowPresenceExpectation
+    {
+        Present,
+        Absent,
+    }
 
-    private sealed record PreparedResolution(
-        ReplicaConflictRecord Claimed,
-        ReplicaConflictResolutionPlan Plan,
-        string? ExpectedStateToken,
-        bool ExpectedRowAbsent,
-        ReplicaConflictResolutionResult? EarlyResult);
+    private sealed class ResolutionPreparationContext
+    {
+        public required ReplicaConflictRecord Claimed { get; init; }
+        public required ReplicaConflictResolutionPlan Plan { get; init; }
+        public required ReplicaConflictResolutionServiceRequest Request { get; init; }
+        public Activity? Activity { get; init; }
+    }
+
+    private sealed class PreparedResolution
+    {
+        public required ReplicaConflictRecord Claimed { get; init; }
+        public required ReplicaConflictResolutionPlan Plan { get; init; }
+        public string? ExpectedStateToken { get; init; }
+        public RowPresenceExpectation ExpectedRowPresence { get; init; }
+        public ReplicaConflictResolutionResult? EarlyResult { get; init; }
+        public bool ExpectedRowAbsent => ExpectedRowPresence == RowPresenceExpectation.Absent;
+    }
 
     private static bool IsKeepServerAction(ReplicaConflictResolutionAction action)
         => action is ReplicaConflictResolutionAction.KeepServer or ReplicaConflictResolutionAction.RejectClient;
@@ -41,49 +52,44 @@ internal sealed partial class ReplicaConflictResolutionService
         ResolutionPreparationContext ctx,
         CancellationToken cancellationToken)
     {
-        var claimed = ctx.Claimed;
-        var plan = ctx.Plan;
-        string? expectedStateToken = null;
-        var expectedRowAbsent = false;
-        var tokenPersisted = true;
-        bool stale;
+        var candidate = new PreparedResolution
+        {
+            Claimed = ctx.Claimed,
+            Plan = ctx.Plan,
+        };
         try
         {
             if (_applier is not null &&
-                plan.Effect != ReplicaConflictResolutionEffect.None &&
-                claimed.StorageLayerId is { } tokenLayerId)
+                ctx.Plan.Effect != ReplicaConflictResolutionEffect.None &&
+                ctx.Claimed.StorageLayerId is { } tokenLayerId)
             {
-                var captured = await CapturePreWriteTokenAsync(ctx, tokenLayerId, cancellationToken)
+                candidate = await CapturePreWriteTokenAsync(ctx, tokenLayerId, cancellationToken)
                     .ConfigureAwait(false);
-                if (captured.EarlyResult is not null || captured.Plan.Effect == ReplicaConflictResolutionEffect.None)
+                if (candidate.EarlyResult is not null || candidate.Plan.Effect == ReplicaConflictResolutionEffect.None)
                 {
-                    return captured;
+                    return candidate;
                 }
-
-                claimed = captured.Claimed;
-                expectedStateToken = captured.ExpectedStateToken;
-                expectedRowAbsent = captured.ExpectedRowAbsent;
-                tokenPersisted = true;
             }
 
-            stale = await IsStaleAndVisibleAsync(claimed, plan, ctx.Request.Action, cancellationToken)
-                .ConfigureAwait(false);
+            return await CheckStalenessAsync(ctx, candidate, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            await ReleaseClaimAsync(claimed, CancellationToken.None).ConfigureAwait(false);
+            await ReleaseClaimAsync(candidate.Claimed, CancellationToken.None).ConfigureAwait(false);
             ctx.Activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             throw;
         }
+    }
 
-        if (!tokenPersisted)
-        {
-            return ClaimLost(claimed, plan, ctx.Activity);
-        }
-
+    private async Task<PreparedResolution> CheckStalenessAsync(
+        ResolutionPreparationContext ctx,
+        PreparedResolution candidate,
+        CancellationToken cancellationToken)
+    {
+        var stale = await IsStaleAndVisibleAsync(ctx, candidate.Claimed, cancellationToken).ConfigureAwait(false);
         return stale
-            ? await RejectStaleResolutionAsync(claimed, plan, ctx.Activity).ConfigureAwait(false)
-            : new(claimed, plan, expectedStateToken, expectedRowAbsent, EarlyResult: null);
+            ? await RejectStaleResolutionAsync(candidate.Claimed, candidate.Plan, ctx.Activity).ConfigureAwait(false)
+            : candidate;
     }
 
     private async Task<PreparedResolution> CapturePreWriteTokenAsync(
@@ -107,23 +113,29 @@ internal sealed partial class ReplicaConflictResolutionService
             PreWriteRowAbsent = !snapshot.Exists,
         };
         return tokenPersisted
-            ? new(updated, ctx.Plan, snapshot.StateToken, !snapshot.Exists, EarlyResult: null)
+            ? new PreparedResolution
+            {
+                Claimed = updated,
+                Plan = ctx.Plan,
+                ExpectedStateToken = snapshot.StateToken,
+                ExpectedRowPresence = snapshot.Exists ? RowPresenceExpectation.Present : RowPresenceExpectation.Absent,
+            }
             : ClaimLost(updated, ctx.Plan, ctx.Activity);
     }
 
     private async Task<bool> IsStaleAndVisibleAsync(
+        ResolutionPreparationContext ctx,
         ReplicaConflictRecord claimed,
-        ReplicaConflictResolutionPlan plan,
-        ReplicaConflictResolutionAction action,
         CancellationToken cancellationToken)
     {
+        var action = ctx.Request.Action;
         if (action == ReplicaConflictResolutionAction.Defer ||
             !await HasPostConflictEditAsync(claimed, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
 
-        if (plan.Effect == ReplicaConflictResolutionEffect.None &&
+        if (ctx.Plan.Effect == ReplicaConflictResolutionEffect.None &&
             IsKeepServerAction(action) &&
             _applier is not null &&
             claimed.StorageLayerId is { } hiddenLayerId)
@@ -144,8 +156,14 @@ internal sealed partial class ReplicaConflictResolutionService
     {
         Log.ResolutionClaimLost(_logger, claimed.ConflictId);
         activity?.SetStatus(ActivityStatusCode.Error, "claim-lost");
-        return new(claimed, plan, claimed.PreWriteStateToken, claimed.PreWriteRowAbsent == true,
-            Failure(ReplicaConflictResolutionStatus.AlreadyResolved, message: null));
+        return new PreparedResolution
+        {
+            Claimed = claimed,
+            Plan = plan,
+            ExpectedStateToken = claimed.PreWriteStateToken,
+            ExpectedRowPresence = claimed.PreWriteRowAbsent == true ? RowPresenceExpectation.Absent : RowPresenceExpectation.Present,
+            EarlyResult = Failure(ReplicaConflictResolutionStatus.AlreadyResolved, message: null),
+        };
     }
 
     private async Task<PreparedResolution> RejectStaleResolutionAsync(
@@ -161,10 +179,16 @@ internal sealed partial class ReplicaConflictResolutionService
 
         Log.ResolutionStale(_logger, claimed.ConflictId, claimed.ServiceId, claimed.LayerId, claimed.ObjectId);
         activity?.SetStatus(ActivityStatusCode.Error, "stale");
-        return new(claimed, plan, claimed.PreWriteStateToken, claimed.PreWriteRowAbsent == true,
-            Failure(
+        return new PreparedResolution
+        {
+            Claimed = claimed,
+            Plan = plan,
+            ExpectedStateToken = claimed.PreWriteStateToken,
+            ExpectedRowPresence = claimed.PreWriteRowAbsent == true ? RowPresenceExpectation.Absent : RowPresenceExpectation.Present,
+            EarlyResult = Failure(
                 ReplicaConflictResolutionStatus.Stale,
-                "This feature was edited after the conflict was recorded, so applying the conflict-time resolution would overwrite that newer edit. Re-review the conflict against the current server state."));
+                "This feature was edited after the conflict was recorded, so applying the conflict-time resolution would overwrite that newer edit. Re-review the conflict against the current server state."),
+        };
     }
 
     private async Task<PreparedResolution> ResolveHiddenRowAsync(
@@ -174,13 +198,21 @@ internal sealed partial class ReplicaConflictResolutionService
     {
         if (IsKeepServerAction(request.Action))
         {
-            return new(claimed, NoWritePlan(), null, false, EarlyResult: null);
+            return new PreparedResolution
+            {
+                Claimed = claimed,
+                Plan = NoWritePlan(),
+            };
         }
 
         await ReleaseClaimAsync(claimed, CancellationToken.None).ConfigureAwait(false);
         activity?.SetStatus(ActivityStatusCode.Error, "hidden-by-layer-filter");
-        return new(claimed, NoWritePlan(), null, false,
-            Failure(ReplicaConflictResolutionStatus.NotApplicable, HiddenByLayerFilterMessage));
+        return new PreparedResolution
+        {
+            Claimed = claimed,
+            Plan = NoWritePlan(),
+            EarlyResult = Failure(ReplicaConflictResolutionStatus.NotApplicable, HiddenByLayerFilterMessage),
+        };
     }
 
     private Task<bool> PersistPreWriteTokenAsync(

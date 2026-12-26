@@ -205,7 +205,14 @@ internal sealed partial class ReplicaConflictResolutionService
         // afterwards would already describe an edit the probe did not see, and the write would then
         // accept the very change the probe exists to reject; binding both to one snapshot makes them a
         // single decision.
-        var prepared = await PrepareResolutionPlanAsync(new ResolutionPreparationContext(claimed, plan, request, activity), cancellationToken)
+        var preparation = new ResolutionPreparationContext
+        {
+            Claimed = claimed,
+            Plan = plan,
+            Request = request,
+            Activity = activity,
+        };
+        var prepared = await PrepareResolutionPlanAsync(preparation, cancellationToken)
             .ConfigureAwait(false);
         if (prepared.EarlyResult is { } earlyResult)
         {
