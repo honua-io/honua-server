@@ -94,12 +94,13 @@ internal sealed partial class FeatureDataAccess
         }
     }
 
-    private static NpgsqlBatchCommand CreateCustomPageQueryCommand(CachedPlanReadRequest request)
+    internal static NpgsqlBatchCommand CreateCustomPageQueryCommand(CachedPlanReadRequest request)
     {
         var queryCommand = new NpgsqlBatchCommand(PrefixCustomPageSelect(request.Sql));
         if (request.ConfigureParameters is { } configure)
         {
-            using var adapter = new NpgsqlCommand();
+            // Seed CommandText so parameter binders that inspect emitted SQL (e.g. OFFSET gating) see it.
+            using var adapter = new NpgsqlCommand(request.Sql);
             configure(adapter);
             while (adapter.Parameters.Count > 0)
             {

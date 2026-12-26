@@ -6,6 +6,8 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Honua.Db.Postgres.Features.Infrastructure.Caching;
+using Npgsql;
 
 namespace Honua.Db.Postgres.UnitTests.Features.FeatureStore;
 
@@ -68,5 +70,33 @@ public sealed class FeatureDataAccessPagePlanTests
     {
         FeatureDataAccess.PrefixCustomPageSelect("SELECT objectid FROM features WHERE layer_id = $1")
             .Should().Be("SELECT /* honua:custom-layer-page */ objectid FROM features WHERE layer_id = $1");
+    }
+
+    [Fact]
+    public void CreateCustomPageQueryCommand_PreservesSqlTextForParameterBinders()
+    {
+        const string sql = "SELECT objectid FROM honua.features WHERE layer_id = $1 ORDER BY objectid ASC LIMIT $2 OFFSET $3";
+        using var connection = new NpgsqlConnection();
+        var request = new CachedPlanReadRequest
+        {
+            Connection = connection,
+            Sql = sql,
+            Behavior = System.Data.CommandBehavior.Default,
+            CommandTimeoutSeconds = 30,
+            Operation = "select_raw_geojson",
+            ConfigureParameters = command =>
+            {
+                command.CommandText.Should().Be(sql);
+                command.Parameters.AddWithValue(1);
+                command.Parameters.AddWithValue(3);
+                if (command.CommandText.Contains("OFFSET", StringComparison.Ordinal))
+                {
+                    command.Parameters.AddWithValue(0);
+                }
+            }
+        };
+
+        var batchCommand = FeatureDataAccess.CreateCustomPageQueryCommand(request);
+        batchCommand.Parameters.Should().HaveCount(3);
     }
 }
