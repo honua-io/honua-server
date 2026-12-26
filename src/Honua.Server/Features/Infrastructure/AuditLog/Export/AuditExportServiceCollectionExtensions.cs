@@ -113,6 +113,12 @@ internal static class AuditExportServiceCollectionExtensions
             services.AddSingleton<IAuditSink>(_ => new SyslogAuditSink(options.Syslog));
         }
 
+        if (options.Splunk.Enabled || options.Sentinel.Enabled || options.S3.Enabled || options.Syslog.Enabled)
+        {
+            services.TryAddSingleton<AuditExportBackgroundService>();
+            services.AddHostedService(static sp => sp.GetRequiredService<AuditExportBackgroundService>());
+        }
+
         return services;
     }
 
