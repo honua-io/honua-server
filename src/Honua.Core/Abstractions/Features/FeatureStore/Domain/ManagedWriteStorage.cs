@@ -11,8 +11,8 @@ public static class ManagedWriteStorage
 {
     // Returned to callers on some surfaces, so it never names the table, which is internal.
     public const string WriteRefusal =
-        "This layer is published over a source table, which this server cannot write through. " +
-        "Edit the source table directly and refresh the layer, or republish the data into the managed feature store.";
+        "This server cannot edit this layer, because it is a raster layer or is published over a source table. " +
+        "For a source table, edit that table directly and refresh the layer, or republish the data into the managed feature store.";
 
     private static readonly HashSet<string> _editCapabilities = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -22,13 +22,19 @@ public static class ManagedWriteStorage
         MetadataV2EditCapabilities.Editing
     };
 
-    // The source table behind the publication when the managed writer cannot serve it, otherwise null.
+    // The table behind the publication when the managed writer cannot serve it, otherwise null. A raster is never written
+    // as features.
     public static string? SourceTableOf(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(publication);
 
         var binding = snapshot.ResolveStorageBinding(publication);
+        if (snapshot.ResolveResource(publication) is { Type: MetadataV2ObjectType.RasterDataset } raster)
+        {
+            return binding?.Locator ?? raster.Metadata.Name;
+        }
+
         if (binding is not { StorageType: MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView }
             || !snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var resource))
         {

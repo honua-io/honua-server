@@ -180,9 +180,8 @@ public static partial class VersionManagementServerEndpoints
         RouteVersionCall call,
         DifferencesExecution execution)
     {
-        var (gate, service, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
-            call.ServiceId, call.VersionGuid, call.Context, execution.VersionManager, execution.CancellationToken)
-            .ConfigureAwait(false);
+        var (gate, service, values, versionId) = await AuthorizeVersionEditAsync(
+            call, execution.VersionManager, execution.CancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return (default, null, gate);

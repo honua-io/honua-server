@@ -9,6 +9,7 @@ using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Honua.Infrastructure.Validation;
@@ -103,7 +104,8 @@ internal sealed partial class HonuaFeatureService
             new ServiceDataEditorAuthorization.ResourceWriteRequest(layer.Resource, layer.Service, operation),
             context.CancellationToken).ConfigureAwait(false);
         ThrowIfAccessDenied(decision);
-        if (LayerValidationHelpers.FindUndeclaredEditCapability(layer.Service, layer.Publication, operation) is not null ||
+        if (layer.Resource.Type is MetadataV2ObjectType.RasterDataset ||
+            LayerValidationHelpers.FindUndeclaredEditCapability(layer.Service, layer.Publication, operation) is not null ||
             layer.Resource.Editing is { CanModify: false } || layer.Resource.Editing?.SupportsAttachments != true)
         {
             throw AttachmentError(StatusCode.FailedPrecondition, "Attachment editing is not enabled for this layer.");

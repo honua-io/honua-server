@@ -21,11 +21,54 @@ internal static partial class ServiceSettingsEndpoints
     private sealed record ServiceMutation(
         IMetadataV2GraphStore Store,
         string ServiceName,
-        Func<MetadataV2Service, MetadataV2Service> Apply,
+        Func<MetadataV2Graph, MetadataV2Service, MetadataV2Service> Apply,
         Func<MetadataV2Service, bool> IsVisible)
     {
         public Func<MetadataV2GraphSnapshot, MetadataV2GraphSnapshot, string?>? Validate { get; init; }
     }
+
+    // Services of one name are saved together. One that publishes only rasters is not given protocols that serve only features.
+    private static string[] ProtocolsFor(MetadataV2Graph graph, MetadataV2Service service, string[] requested)
+        => PublishesOnlyRasters(graph, service)
+            ? [.. requested.Except(ServiceProtocols.ServingOnlyFeatures.Except(service.Protocols, StringComparer.Ordinal), StringComparer.Ordinal)]
+            : requested;
+
+    private static string? DescribeWithheldProtocols(IReadOnlyList<MetadataV2Service> services, string[] requested)
+    {
+        var withheld = services
+            .Select(service => (service.Metadata.Id, Protocols: requested.Except(service.Protocols, StringComparer.Ordinal).ToArray()))
+            .Where(static service => service.Protocols.Length > 0)
+            .Select(static service => $"Service '{service.Id}' publishes only rasters, so these were not enabled for it: {string.Join(", ", service.Protocols)}.")
+            .ToArray();
+        return withheld.Length == 0 ? null : string.Join(" ", withheld);
+    }
+
+    private static bool PublishesOnlyRasters(MetadataV2Graph graph, MetadataV2Service service)
+    {
+        var published = graph.Publications
+            .Where(publication => string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal))
+            .Select(static publication => publication.ResourceId)
+            .ToHashSet(StringComparer.Ordinal);
+        return published.Count > 0
+            && graph.Resources
+                .Where(resource => published.Contains(resource.Metadata.Id))
+                .All(static resource => resource.Type == MetadataV2ObjectType.RasterDataset);
+    }
+
+    private static string? DescribeUnservableProtocols(IReadOnlyCollection<MetadataV2Service> services)
+        => services.All(static service => service.Protocols.Count == 0)
+            ? "This service publishes only rasters, and the requested protocols serve only features. Enable at least one of: "
+                + $"{string.Join(", ", ServiceProtocols.LayerServices.Except(ServiceProtocols.ServingOnlyFeatures, StringComparer.Ordinal))}."
+            : null;
+
+    private static string? DescribeProtocolClash(
+        MetadataV2GraphSnapshot current, MetadataV2GraphSnapshot candidate, IEnumerable<MetadataV2Service> services)
+#if HONUA_EXCLUDE_GEOSERVICES
+        => null;
+#else
+        => ServiceRelationshipIdRule.DescribeIntroducedProtocolClash(
+            current, candidate, services.Select(static service => service.Metadata.Id).ToHashSet(StringComparer.Ordinal));
+#endif
 
     private sealed class ServiceMutationValidationException(string message) : Exception(message);
 
@@ -74,7 +117,7 @@ internal static partial class ServiceSettingsEndpoints
     private static MetadataV2Graph? MutateServiceGraph(
         MetadataV2Graph graph,
         string serviceName,
-        Func<MetadataV2Service, MetadataV2Service> mutate,
+        Func<MetadataV2Graph, MetadataV2Service, MetadataV2Service> mutate,
         Func<MetadataV2Service, bool> isVisible)
     {
         var services = graph.Services.ToArray();
@@ -84,7 +127,7 @@ internal static partial class ServiceSettingsEndpoints
             if (string.Equals(services[i].Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) &&
                 isVisible(services[i]))
             {
-                services[i] = mutate(services[i]);
+                services[i] = mutate(graph, services[i]);
                 mutatedAny = true;
             }
         }

@@ -5,6 +5,7 @@ using System.Data;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 
@@ -77,24 +78,23 @@ public sealed class SourceBackedWriteGuardFeatureWriter(IFeatureWriter inner, IM
             return;
         }
 
+        if (LayerDefinitionFilterScope.Current is { } edited && !snapshot.Index.PublicationsById.ContainsKey(edited.Metadata.Id))
+        {
+            throw new ReadOnlyFeatureWriteException("This layer is no longer published.");
+        }
+
         if (FindSourceTable(snapshot, layerId) is not null)
         {
             throw new ReadOnlyFeatureWriteException(ManagedWriteStorage.WriteRefusal);
         }
     }
 
-    // The source table behind this storage layer when every publication of it is bound to one, or null when
-    // the managed writer serves it (managed binding, no binding, or no publication at all).
+    // The table behind the layer being edited when the managed writer cannot serve it, otherwise null.
     internal static string? FindSourceTable(MetadataV2GraphSnapshot snapshot, int layerId)
     {
         string? source = null;
-        foreach (var publication in snapshot.Graph.Publications)
+        foreach (var publication in FindEditedPublications(snapshot, layerId))
         {
-            if (snapshot.ResolveStorageLayerId(publication, resource: null) != layerId)
-            {
-                continue;
-            }
-
             var table = ManagedWriteStorage.SourceTableOf(snapshot, publication);
             if (table is null)
             {
@@ -105,6 +105,16 @@ public sealed class SourceBackedWriteGuardFeatureWriter(IFeatureWriter inner, IM
         }
 
         return source;
+    }
+
+    private static MetadataV2Layer[] FindEditedPublications(MetadataV2GraphSnapshot snapshot, int layerId)
+    {
+        var publications = snapshot.Graph.Publications
+            .Where(publication => snapshot.ResolveStorageLayerId(publication, resource: null) == layerId)
+            .ToArray();
+        var named = Array.FindAll(publications, publication => snapshot.ResolveResource(publication) is { } resource
+            && LayerDefinitionFilterScope.CurrentFor(resource)?.Metadata.Id == publication.Metadata.Id);
+        return named.Length > 0 ? named : publications;
     }
 
     private sealed class GuardedTransaction(SourceBackedWriteGuardFeatureWriter owner, IFeatureWriterTransaction transaction)
