@@ -12,7 +12,9 @@ internal sealed partial class Cql2FilterProcessor
         BinaryExpression binary,
         string? collectionId)
     {
-        if (!IsCollectionReference(binary.Left) || binary.Right is not ValueList list)
+        if (binary.Operator is not (BinaryOperator.In or BinaryOperator.NotIn) ||
+            !IsCollectionReference(binary.Left) ||
+            binary.Right is not ValueList list)
         {
             return null;
         }

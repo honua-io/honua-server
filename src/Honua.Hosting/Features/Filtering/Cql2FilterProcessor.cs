@@ -965,8 +965,13 @@ internal sealed partial class Cql2FilterProcessor(
         switch (expression)
         {
             case BinaryExpression binary:
-                // Fold a `collection <op> '<literal>'` comparison against the known target
-                // collection id, since `collection` is not a per-row storage column.
+                // Fold a `collection <op> '<literal>'` comparison or `IN`/`NOT IN` membership against
+                // the known target collection id, since `collection` is not a per-row storage column.
+                if (TryFoldCollectionMembership(binary, collectionId) is { } membership)
+                {
+                    return membership;
+                }
+
                 if (TryFoldCollectionComparison(binary, collectionId, out var folded))
                 {
                     return folded;
@@ -1155,18 +1160,6 @@ internal sealed partial class Cql2FilterProcessor(
         string? collectionId,
         out FilterExpression folded)
     {
-        if (binary.Operator is BinaryOperator.In or BinaryOperator.NotIn)
-        {
-            if (TryFoldCollectionMembership(binary, collectionId) is { } membership)
-            {
-                folded = membership;
-                return true;
-            }
-
-            folded = binary;
-            return false;
-        }
-
         folded = binary;
 
         // Only fold direct comparison operators that pair the `collection` queryable with a
