@@ -343,6 +343,9 @@ public sealed class McpPromotionResourceTests
 
         var body = McpTestFactory.ParseJson(result.Contents[0].Text);
         body.GetProperty("count").GetInt32().Should().Be(2);
+        body.GetProperty("totalCount").GetInt32().Should().Be(3);
+        body.GetProperty("omittedCount").GetInt32().Should().Be(1);
+        body.GetProperty("note").GetString().Should().Contain("2 of 3");
         body.GetProperty("truncated").GetBoolean().Should().BeTrue();
         body.GetProperty("items").GetArrayLength().Should().Be(2);
         body.GetProperty("items")[0].GetProperty("resourceUri").GetString()

@@ -101,6 +101,38 @@ public sealed partial class McpSkillsTests
     }
 
     [UnitTest]
+    public void Describe_GivesEverySkillFileADescription()
+    {
+        var descriptors = OperatingSkillsResource.Instance.Describe();
+        Assert.NotEmpty(descriptors);
+        Assert.All(descriptors, descriptor => Assert.False(string.IsNullOrWhiteSpace(descriptor.Description)));
+    }
+
+    [UnitTest]
+    public async Task FeatureCatalog_StandardRead_ReturnsCompleteJson()
+    {
+        var jobService = NSubstitute.Substitute.For<Honua.Geoprocessing.IGeoprocessingJobService>();
+        var catalog = new FeatureCatalogResource(jobService, NullLogger<FeatureCatalogResource>.Instance);
+        var surface = new McpDataAccessSurface([], [catalog],
+            NullLogger<McpDataAccessSurface>.Instance, limits: new McpSurfaceLimits(2, 20));
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        context.Items[McpModernProtocol.RequestItemKey] = true;
+        var request = JsonSerializer.Deserialize(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"honua://catalog/features\"}}",
+            McpJsonContext.Default.McpJsonRpcRequest)!;
+        var response = (await surface.DispatchAsync(context, request, CancellationToken.None))!;
+        Assert.Null(response.Error);
+        var result = response.Result!.Value;
+        Assert.False(result.TryGetProperty("nextCursor", out _));
+        var jsonContent = result.GetProperty("contents").EnumerateArray()
+            .Single(item => item.TryGetProperty("mimeType", out var mime) && mime.GetString() == "application/json");
+        var text = jsonContent.GetProperty("text").GetString()!;
+        Assert.True(text.Length > McpPagination.MaxResourceReadChars);
+        using var parsed = JsonDocument.Parse(text);
+        Assert.True(parsed.RootElement.TryGetProperty("entries", out _));
+    }
+
+    [UnitTest]
     public async Task ServedSkills_QuoteTheProposalArgumentLimit()
     {
         var services = OperatingSkillsResource.Instance.Skills.Single(skill => skill.Uri == "skill://honua-services/SKILL.md");

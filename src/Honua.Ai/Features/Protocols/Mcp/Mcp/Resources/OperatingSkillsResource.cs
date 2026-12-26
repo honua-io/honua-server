@@ -15,6 +15,7 @@ internal sealed class OperatingSkillsResource : IMcpResource
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     public static OperatingSkillsResource Instance { get; } = new();
     private readonly Dictionary<string, SkillFile> _files;
+    private readonly Dictionary<string, string> _descriptions;
     public IReadOnlyList<McpSkill> Skills { get; }
     public string Family => "skills";
 
@@ -22,6 +23,7 @@ internal sealed class OperatingSkillsResource : IMcpResource
     {
         var assembly = typeof(OperatingSkillsResource).Assembly;
         _files = new Dictionary<string, SkillFile>(StringComparer.Ordinal);
+        _descriptions = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var name in assembly.GetManifestResourceNames()
                      .Where(static name => name.StartsWith(ResourcePrefix, StringComparison.Ordinal)))
         {
@@ -66,19 +68,27 @@ internal sealed class OperatingSkillsResource : IMcpResource
             || !frontmatter.TryGetProperty("description", out var description)
             || description.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(description.GetString()))
             throw new InvalidOperationException("Skill frontmatter must name its directory and describe its purpose.");
+        var skillDescription = description.GetString()!.Trim();
         var resources = _files.Values.Where(file => file.Metadata.Uri.StartsWith(root, StringComparison.Ordinal))
             .Select(static file => file.Metadata).OrderBy(static file => file.Uri, StringComparer.Ordinal).ToArray();
         if (resources.Length > 512 || resources.Sum(static file => file.Size) > 16_777_216)
             throw new InvalidOperationException("An embedded skill exceeds the MCP skills extension limits.");
+        foreach (var resource in resources)
+        {
+            _descriptions[resource.Uri] = string.Equals(resource.Uri, entry.Metadata.Uri, StringComparison.Ordinal)
+                ? skillDescription
+                : $"Supporting file for skill '{directoryName}': {skillDescription}";
+        }
         return new McpSkill(entry.Metadata.Uri, frontmatter.Clone(), resources);
     }
 
     public IReadOnlyList<McpResourceDescriptor> Describe() => _files.Values
         .OrderBy(static file => file.Metadata.Uri, StringComparer.Ordinal)
-        .Select(static file => new McpResourceDescriptor
+        .Select(file => new McpResourceDescriptor
         {
             Uri = file.Metadata.Uri,
             Name = file.Metadata.Uri["skill://".Length..],
+            Description = _descriptions.GetValueOrDefault(file.Metadata.Uri),
             MimeType = file.Text is null ? "application/octet-stream" : "text/plain"
         }).ToArray();
 
