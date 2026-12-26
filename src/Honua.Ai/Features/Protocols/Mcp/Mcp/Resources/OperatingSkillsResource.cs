@@ -88,7 +88,7 @@ internal sealed class OperatingSkillsResource : IMcpResource
         {
             Uri = file.Metadata.Uri,
             Name = file.Metadata.Uri["skill://".Length..],
-            Description = _descriptions.GetValueOrDefault(file.Metadata.Uri),
+            Description = _descriptions.GetValueOrDefault(file.Metadata.Uri) ?? string.Empty,
             MimeType = file.Text is null ? "application/octet-stream" : "text/plain"
         }).ToArray();
 
