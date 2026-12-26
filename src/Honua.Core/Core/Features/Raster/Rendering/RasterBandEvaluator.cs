@@ -43,19 +43,27 @@ internal sealed class RasterOutputPlanes
 // Selects bands or evaluates the expression, and marks the pixels that have a value.
 internal static class RasterBandEvaluator
 {
-    public static RasterOutputPlanes Evaluate(RasterBlock block, RasterRenderSpec spec, RasterBandSelection held)
-        => spec.Expression is not null
-            ? EvaluateExpression(block, spec, held)
-            : SelectBands(block, spec, held);
+    private const int CancellationCheckMask = 63;
 
-    private static RasterOutputPlanes SelectBands(RasterBlock block, RasterRenderSpec spec, RasterBandSelection held)
+    public static RasterOutputPlanes Evaluate(RasterRenderInput input, CancellationToken cancellationToken = default)
+        => input.Spec.Expression is not null
+            ? EvaluateExpression(input, cancellationToken)
+            : SelectBands(input, cancellationToken);
+
+    private static RasterOutputPlanes SelectBands(RasterRenderInput input, CancellationToken cancellationToken)
     {
+        var (block, spec, held) = input;
         var selected = spec.Bands is { Count: > 0 } bands
             ? bands.Select(band => block.Bands[held.IndexOf(band)]).ToArray()
             : block.Bands.ToArray();
         var visible = new bool[block.Mask.Length];
         for (var pixel = 0; pixel < visible.Length; pixel++)
         {
+            if ((pixel & CancellationCheckMask) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             visible[pixel] = block.Mask[pixel] != 0 && HasDrawableValue(selected, pixel, block.NoData);
         }
 
@@ -80,8 +88,9 @@ internal static class RasterBandEvaluator
     }
 
     // A pixel has a result only where every band the expression names has a value.
-    private static RasterOutputPlanes EvaluateExpression(RasterBlock block, RasterRenderSpec spec, RasterBandSelection held)
+    private static RasterOutputPlanes EvaluateExpression(RasterRenderInput input, CancellationToken cancellationToken)
     {
+        var (block, spec, held) = input;
         var pixelCount = block.Mask.Length;
         var expression = spec.Expression!;
         var operands = RasterRenderRules.ReferencedBands(spec)!.Select(band => block.Bands[held.IndexOf(band)]).ToArray();
@@ -92,6 +101,11 @@ internal static class RasterBandEvaluator
         Func<string?, int, double> readOperand = ReadOperand;
         for (; pixel < pixelCount; pixel++)
         {
+            if ((pixel & CancellationCheckMask) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             visible[pixel] = block.Mask[pixel] != 0 && Array.TrueForAll(operands, hasValue);
             for (var output = 0; output < outputs.Length && visible[pixel]; output++)
             {

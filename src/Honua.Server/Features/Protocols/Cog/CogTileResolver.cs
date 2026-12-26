@@ -420,12 +420,16 @@ internal sealed partial class CogTileResolver : ICogTileResolver
 
         var tileData = await ReadValidatedTileBytesAsync(reader, (spec, range.Offset, range.Length), cancellationToken)
             .ConfigureAwait(false);
-        var decoded = tileData is null ? null : DecodeResolvedTile(serve, source, tileData);
+        var decoded = tileData is null ? null : DecodeResolvedTile((serve, source), tileData, cancellationToken);
         return new CogStandaloneTileOutcome { Tile = decoded, ObjectETag = serve.Pinned.ETag, ReadFailed = decoded is null };
     }
 
-    private RasterResult? DecodeResolvedTile(PinnedServeRequest serve, CogTileSource source, byte[] tileData)
+    private RasterResult? DecodeResolvedTile(
+        (PinnedServeRequest Serve, CogTileSource Source) target,
+        byte[] tileData,
+        CancellationToken cancellationToken)
     {
+        var (serve, source) = target;
         return CogTileDecoder.DecodeAndFormat(
             new CogTileDecodeContext
             {
@@ -438,6 +442,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
                 Quadrant = source.Quadrant,
                 MetadataSource = serve.MetadataSource,
                 RenderSpec = serve.Request.RenderSpec,
+                CancellationToken = cancellationToken,
             },
             tileData,
             _logger);
