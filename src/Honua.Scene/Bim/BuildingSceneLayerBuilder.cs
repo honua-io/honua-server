@@ -82,6 +82,31 @@ public static class BuildingSceneLayerBuilder
                         if (height > maxHeight) maxHeight = height;
                     }
 
+                    var interiorRings = new List<IReadOnlyList<SceneVertex>>(surface.InteriorRings.Count);
+                    foreach (var hole in surface.InteriorRings)
+                    {
+                        if (hole.Count < 3)
+                        {
+                            continue;
+                        }
+
+                        var holeVertices = new List<SceneVertex>(hole.Count);
+                        foreach (var v in hole)
+                        {
+                            var (lon, lat, height) = transform(v.X, v.Y, v.Z);
+                            if (!double.IsFinite(lon) || !double.IsFinite(lat) || !double.IsFinite(height))
+                            {
+                                throw new ArgumentException(
+                                    "CityGML transform produced non-finite coordinates.",
+                                    nameof(transform));
+                            }
+
+                            holeVertices.Add(new SceneVertex(lon, lat, height));
+                        }
+
+                        interiorRings.Add(holeVertices);
+                    }
+
                     var attributes = BuildAttributeBag(
                         building, storey, surface, genericKeys, seenGenericKeys);
 
@@ -91,7 +116,9 @@ public static class BuildingSceneLayerBuilder
                         Geometry = new SceneFeatureGeometry
                         {
                             Kind = SceneGeometryKind.Polygon,
-                            Vertices = vertices
+                            Vertices = vertices,
+                            InteriorRings = interiorRings.Count > 0 ? interiorRings : null,
+                            InteriorRingCount = interiorRings.Count
                         },
                         Attributes = attributes
                     });

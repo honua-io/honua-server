@@ -101,6 +101,14 @@ internal static partial class SceneWorkflowEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        _ = jobsGroup.MapDelete("/{jobId}", HandleCancelJob)
+            .WithName("CancelSceneJob")
+            .WithSummary("Request cancellation of an asynchronous scene generation or ingest job.")
+            .Produces<SceneJobStatusResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         var assetsGroup = endpoints.MapGroup("/api/v{version:apiVersion}/admin/scenes/assets")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
@@ -384,34 +392,36 @@ internal static partial class SceneWorkflowEndpoints
         }
     }
 
-    private static IResult HandleListJobs(
+    private static async Task<IResult> HandleListJobs(
         HttpContext context,
         [FromServices] SceneJobCoordinator coordinator,
         [FromQuery] string? sceneId,
-        [FromQuery] string? status)
+        [FromQuery] string? status,
+        CancellationToken cancellationToken)
     {
         if (!SceneIngestRequestHelpers.IsExperimentalAsyncEnabled(context))
         {
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var jobs = coordinator.ListJobs(sceneId, status)
+        var jobs = (await coordinator.ListJobsAsync(sceneId, status, cancellationToken).ConfigureAwait(false))
             .Select(SceneIngestRequestHelpers.ToStatusResponse)
             .ToArray();
         return Results.Json(jobs, SceneWorkflowJsonContext.Default.SceneJobStatusResponseArray);
     }
 
-    private static IResult HandleGetJob(
+    private static async Task<IResult> HandleGetJob(
         string jobId,
         HttpContext context,
-        [FromServices] SceneJobCoordinator coordinator)
+        [FromServices] SceneJobCoordinator coordinator,
+        CancellationToken cancellationToken)
     {
         if (!SceneIngestRequestHelpers.IsExperimentalAsyncEnabled(context))
         {
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var job = coordinator.GetJob(jobId);
+        var job = await coordinator.GetJobAsync(jobId, cancellationToken).ConfigureAwait(false);
         if (job is null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound,
@@ -421,6 +431,30 @@ internal static partial class SceneWorkflowEndpoints
         return Results.Json(
             SceneIngestRequestHelpers.ToStatusResponse(job),
             SceneWorkflowJsonContext.Default.SceneJobStatusResponse);
+    }
+
+    private static async Task<IResult> HandleCancelJob(
+        string jobId,
+        HttpContext context,
+        [FromServices] SceneJobCoordinator coordinator,
+        CancellationToken cancellationToken)
+    {
+        if (!SceneIngestRequestHelpers.IsExperimentalAsyncEnabled(context))
+        {
+            return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
+        }
+
+        var result = await coordinator.CancelJobAsync(jobId, cancellationToken).ConfigureAwait(false);
+        return result.Outcome switch
+        {
+            SceneJobCancelOutcome.NotFound => ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status404NotFound, "Scene job not found."),
+            SceneJobCancelOutcome.AlreadyTerminal => ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status409Conflict, "Scene job has already finished and cannot be cancelled."),
+            _ => Results.Json(
+                SceneIngestRequestHelpers.ToStatusResponse(result.Job!),
+                SceneWorkflowJsonContext.Default.SceneJobStatusResponse),
+        };
     }
 
     private static async Task<IResult> HandleListAssets(

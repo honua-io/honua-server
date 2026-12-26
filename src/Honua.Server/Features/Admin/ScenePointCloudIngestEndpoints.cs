@@ -252,6 +252,12 @@ internal static partial class ScenePointCloudIngestEndpoints
             var (status, detail) = ClassifyValidationError(vex.Message);
             return ProblemDetailsHelpers.CreateAdminProblem(context, status, detail);
         }
+        catch (SceneOutputUnwritableException ex)
+        {
+            ScenePointCloudIngestLog.IngestFailed(logger, ex);
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
+                $"{ex.Code}: {ex.Message}");
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
@@ -336,6 +342,12 @@ internal static partial class ScenePointCloudIngestEndpoints
         {
             var (status, detail) = ClassifyValidationError(vex.Message);
             return ProblemDetailsHelpers.CreateAdminProblem(context, status, detail);
+        }
+        catch (SceneOutputUnwritableException ex)
+        {
+            ScenePointCloudIngestLog.IngestFailed(logger, ex);
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
+                $"{ex.Code}: {ex.Message}");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

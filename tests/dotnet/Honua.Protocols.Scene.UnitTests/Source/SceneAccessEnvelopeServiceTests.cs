@@ -358,6 +358,58 @@ public sealed class SceneAccessEnvelopeServiceTests
             .WithMessage("*RefreshAfterFractionOfTtl*");
     }
 
+    [UnitTest]
+    public void Validate_SecondarySigningKeyAndKeyId_SupportsZeroDowntimeRollover()
+    {
+        const string oldKey = "old-signing-key-value-please-keep-safe-1234";
+        const string newKey = "new-signing-key-value-please-keep-safe-5678";
+
+        var oldIssuer = new SceneAccessEnvelopeService(
+            Monitor(new SceneAccessSigningOptions { SigningKey = oldKey, KeyId = "k1" }),
+            new TestTimeProvider());
+        var envelope = oldIssuer.Issue(SceneId);
+
+        var rotatedVerifier = new SceneAccessEnvelopeService(
+            Monitor(new SceneAccessSigningOptions
+            {
+                SigningKey = newKey,
+                KeyId = "k2",
+                SecondarySigningKey = oldKey,
+                SecondaryKeyId = "k1",
+            }),
+            new TestTimeProvider());
+
+        rotatedVerifier.Validate(envelope.Token, SceneId)
+            .Should().Be(EnvelopeValidationResult.Allowed);
+        rotatedVerifier.Validate(rotatedVerifier.Issue(SceneId).Token, SceneId)
+            .Should().Be(EnvelopeValidationResult.Allowed);
+    }
+
+    [UnitTest]
+    public void Validate_PrincipalFingerprint_RejectsDifferentAuthenticatedUserButAllowsDelegatedTokenOnlyRead()
+    {
+        var service = CreateService();
+        var alice = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim("sub", "alice-123")],
+                authenticationType: "Bearer"));
+        var bob = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim("sub", "bob-456")],
+                authenticationType: "Bearer"));
+        var anonymous = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity());
+
+        var envelope = service.Issue(SceneId, accessPolicy: null, baseUrl: null, principal: alice);
+
+        service.Validate(envelope.Token, SceneId, currentAccessPolicy: null, currentPrincipal: alice)
+            .Should().Be(EnvelopeValidationResult.Allowed);
+        service.Validate(envelope.Token, SceneId, currentAccessPolicy: null, currentPrincipal: bob)
+            .Should().Be(EnvelopeValidationResult.Tampered);
+        service.Validate(envelope.Token, SceneId, currentAccessPolicy: null, currentPrincipal: anonymous)
+            .Should().Be(EnvelopeValidationResult.Allowed);
+    }
+
     private sealed class TestTimeProvider : TimeProvider
     {
         private DateTimeOffset _now = new(2026, 5, 3, 12, 0, 0, TimeSpan.Zero);

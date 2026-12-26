@@ -4,19 +4,25 @@
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Scene.Assets;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Scene;
 
 // Deletes stored scene output that no scene can serve any more: the objects of jobs that failed after
 // their upload, of scenes that were deleted or replaced, and of jobs whose process stopped before it
-// closed them.
+// closed them, plus orphaned server-owned directories under OutputRoot past the grace period.
 internal sealed partial class SceneStorageReclaimer(
     ISceneJobLedger ledger,
     TimeProvider clock,
     ILogger<SceneStorageReclaimer> logger,
-    ICloudFileStorage? storage = null) : BackgroundService
+    ICloudFileStorage? storage = null,
+    IOptions<SceneGenerationServerOptions>? generationOptions = null,
+    IHostEnvironment? environment = null,
+    IServiceScopeFactory? scopeFactory = null) : BackgroundService
 {
     internal static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
 
@@ -24,12 +30,14 @@ internal sealed partial class SceneStorageReclaimer(
 
     private const int ObjectsPerPage = 1000;
 
+    private const string StagingPrefix = ".staging-";
+
     // Readers that resolved a scene just before it stopped being served finish within this time.
     public TimeSpan Grace { get; init; } = TimeSpan.FromHours(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (storage is null)
+        if (storage is null && (generationOptions is null || environment is null))
         {
             return;
         }
@@ -50,11 +58,18 @@ internal sealed partial class SceneStorageReclaimer(
 
     internal async Task<int> SweepAsync(CancellationToken cancellationToken)
     {
-        if (storage is null)
+        var reclaimed = 0;
+        if (storage is not null)
         {
-            return 0;
+            reclaimed += await SweepObjectStoreAsync(storage, cancellationToken).ConfigureAwait(false);
         }
 
+        reclaimed += await ReclaimOrphanedLocalDirectoriesAsync(cancellationToken).ConfigureAwait(false);
+        return reclaimed;
+    }
+
+    private async Task<int> SweepObjectStoreAsync(ICloudFileStorage objects, CancellationToken cancellationToken)
+    {
         IReadOnlyList<SceneStoredOutput> outputs;
         try
         {
@@ -69,13 +84,134 @@ internal sealed partial class SceneStorageReclaimer(
         var reclaimed = 0;
         foreach (var output in outputs)
         {
-            if (await TryReclaimAsync(storage, output, cancellationToken).ConfigureAwait(false))
+            if (await TryReclaimAsync(objects, output, cancellationToken).ConfigureAwait(false))
             {
                 reclaimed++;
             }
         }
 
         return reclaimed;
+    }
+
+    internal async Task<int> ReclaimOrphanedLocalDirectoriesAsync(CancellationToken cancellationToken)
+    {
+        if (generationOptions?.Value.OutputRoot is not { Length: > 0 } outputRoot
+            || environment is null)
+        {
+            return 0;
+        }
+
+        var rooted = Path.IsPathRooted(outputRoot)
+            ? outputRoot
+            : Path.Join(environment.ContentRootPath, outputRoot);
+        var canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rooted));
+        if (!Directory.Exists(canonicalRoot))
+        {
+            return 0;
+        }
+
+        var referencedRoots = await LoadReferencedAssetRootsAsync(cancellationToken).ConfigureAwait(false);
+        if (referencedRoots is null)
+        {
+            return 0;
+        }
+
+        var rootPrefix = canonicalRoot + Path.DirectorySeparatorChar;
+        var cutoff = clock.GetUtcNow() - Grace;
+        var deleted = 0;
+
+        foreach (var candidate in Directory.EnumerateDirectories(canonicalRoot))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (TryReclaimLocalDirectory(candidate, rootPrefix, referencedRoots, cutoff))
+            {
+                deleted++;
+            }
+        }
+
+        return deleted;
+    }
+
+    private async Task<HashSet<string>?> LoadReferencedAssetRootsAsync(CancellationToken cancellationToken)
+    {
+        if (scopeFactory is null || environment is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var registration = scope.ServiceProvider.GetService<ISceneRegistrationService>();
+            if (registration is null)
+            {
+                return null;
+            }
+
+            var records = await registration.ListAsync(includeInactive: false, cancellationToken).ConfigureAwait(false);
+            var active = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var record in records)
+            {
+                if (string.IsNullOrWhiteSpace(record.AssetRoot))
+                {
+                    continue;
+                }
+
+                var rooted = Path.IsPathRooted(record.AssetRoot)
+                    ? record.AssetRoot
+                    : Path.Join(environment.ContentRootPath, record.AssetRoot);
+                active.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(rooted)));
+            }
+
+            return active;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            LogSweepFailed(logger, ex);
+            return null;
+        }
+    }
+
+    private bool TryReclaimLocalDirectory(
+        string candidate,
+        string rootPrefix,
+        HashSet<string> referencedRoots,
+        DateTimeOffset cutoff)
+    {
+        try
+        {
+            var info = new DirectoryInfo(candidate);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                return false;
+            }
+
+            var canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+            if (!canonical.StartsWith(rootPrefix, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (referencedRoots.Contains(canonical))
+            {
+                return false;
+            }
+
+            var isStaging = info.Name.StartsWith(StagingPrefix, StringComparison.Ordinal);
+            var isServerOwned = isStaging || File.Exists(Path.Join(canonical, SceneAssetHydration.MarkerFileName));
+            if (!isServerOwned || new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero) > cutoff)
+            {
+                return false;
+            }
+
+            Directory.Delete(canonical, recursive: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LogLocalReclaimFailed(logger, ex);
+            return false;
+        }
     }
 
     private async Task<bool> TryReclaimAsync(
@@ -148,4 +284,8 @@ internal sealed partial class SceneStorageReclaimer(
     [LoggerMessage(EventId = 8537, Level = LogLevel.Warning,
         Message = "Some stored output of scene job {JobId} was not deleted; the next sweep tries again.")]
     private static partial void LogObjectsRemain(ILogger logger, Guid jobId);
+
+    [LoggerMessage(EventId = 8539, Level = LogLevel.Warning,
+        Message = "Orphaned local scene directory could not be deleted; the next sweep tries again.")]
+    private static partial void LogLocalReclaimFailed(ILogger logger, Exception exception);
 }

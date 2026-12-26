@@ -47,6 +47,7 @@ internal static class SceneGenerationServiceCollectionExtensions
         services.TryAddSingleton<SceneJobAdmissionControl>();
         services.TryAddScoped<SceneJobBudget>();
         services.TryAddSingleton<SceneJobCoordinator>();
+        services.AddHostedService<SceneJobRecoveryHostedService>();
         services.AddHostedService<SceneUsageSampler>();
         services.AddHostedService<SceneStorageReclaimer>();
         if (scene3dTilesEnabled)

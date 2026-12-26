@@ -340,6 +340,52 @@ public sealed class CityGmlReaderTests
         surfaces[0].Ring[0].Z.Should().Be(2.0);
     }
 
+    [UnitTest]
+    public void Read_PolygonWithInteriorHole_PreservesInteriorRing()
+    {
+        const string xml = """
+<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel
+    xmlns:core="http://www.opengis.net/citygml/2.0"
+    xmlns:bldg="http://www.opengis.net/citygml/building/2.0"
+    xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember>
+    <bldg:Building gml:id="HOLE_1">
+      <bldg:boundedBy>
+        <bldg:RoofSurface gml:id="ROOF_WITH_COURTYARD">
+          <bldg:lod2MultiSurface>
+            <gml:MultiSurface>
+              <gml:surfaceMember>
+                <gml:Polygon>
+                  <gml:exterior>
+                    <gml:LinearRing>
+                      <gml:posList srsDimension="3">0 0 10 10 0 10 10 10 10 0 10 10 0 0 10</gml:posList>
+                    </gml:LinearRing>
+                  </gml:exterior>
+                  <gml:interior>
+                    <gml:LinearRing>
+                      <gml:posList srsDimension="3">3 3 10 3 7 10 7 7 10 7 3 10 3 3 10</gml:posList>
+                    </gml:LinearRing>
+                  </gml:interior>
+                </gml:Polygon>
+              </gml:surfaceMember>
+            </gml:MultiSurface>
+          </bldg:lod2MultiSurface>
+        </bldg:RoofSurface>
+      </bldg:boundedBy>
+    </bldg:Building>
+  </core:cityObjectMember>
+</core:CityModel>
+""";
+        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+        var surface = model.Buildings[0].Storeys[0].Surfaces.Should().ContainSingle().Subject;
+
+        surface.Ring.Should().HaveCount(5);
+        surface.InteriorRings.Should().ContainSingle();
+        surface.InteriorRings[0].Should().HaveCount(5);
+        surface.InteriorRings[0][0].Should().Be(new CityGmlVertex(3, 3, 10));
+    }
+
     [UnitTheory]
     [InlineData("urn:ogc:def:crs:EPSG:6.11.2:4326")]
     [InlineData("https://www.opengis.net/def/crs/EPSG/0/4326")]

@@ -153,6 +153,115 @@ public sealed class SceneOpenUsdManifestReaderTests
         }
     }
 
+    [UnitTest]
+    public async Task ReadAsync_RecordExtentWithVerticalBounds_PreservesZMinAndZMax()
+    {
+        var root = CreateTempSceneRoot(
+            """
+            {
+              "asset": { "version": "1.1" }
+            }
+            """);
+
+        try
+        {
+            var extent = new SceneExtent(-157.9, 21.2, -157.8, 21.3, ZMin: 12.5, ZMax: 148.75);
+            var input = await OpenUsdSceneManifestReader.ReadAsync(
+                CreateDataset(root),
+                new OpenUsdSceneManifestReader.SceneDatasetRecordView(extent, "EPSG:4979"),
+                manifestUrl: "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
+                tilesetUrl: "https://example.test/scenes/scene-1/tileset.json",
+                accessEnvelopeUrl: null,
+                CancellationToken.None);
+
+            input.Extent.Should().NotBeNull();
+            input.Extent!.MinHeight.Should().Be(12.5);
+            input.Extent.MaxHeight.Should().Be(148.75);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [UnitTest]
+    public async Task ReadAsync_ObjectStoreAuthoritativeScene_ReadsTilesetWithoutLocalFiles()
+    {
+        var missingRoot = Path.Join(Path.GetTempPath(), "honua-openusd-missing-" + Guid.NewGuid().ToString("N"));
+        var dataset = new SceneDataset
+        {
+            Id = "scene-obj",
+            Name = "Object Scene",
+            AssetRoot = missingRoot,
+            AssetStoragePrefix = "scenes/scene-obj",
+            TilesetFileName = "tileset.json",
+        };
+        var tilesetBytes = System.Text.Encoding.UTF8.GetBytes("""
+            {
+              "asset": { "version": "1.1" },
+              "extras": { "bounds": { "west": -1, "south": 1, "east": 2, "north": 3, "minHeight": 5, "maxHeight": 50 } }
+            }
+            """);
+        var reader = new StubOriginReader(new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["tileset.json"] = tilesetBytes,
+        });
+
+        var input = await OpenUsdSceneManifestReader.ReadAsync(
+            dataset,
+            record: null,
+            manifestUrl: "https://example.test/scenes/scene-obj/exports/openusd/stage.usda",
+            tilesetUrl: "https://example.test/scenes/scene-obj/tileset.json",
+            accessEnvelopeUrl: null,
+            reader,
+            CancellationToken.None);
+
+        input.Extent.Should().NotBeNull();
+        input.Extent!.MinHeight.Should().Be(5);
+        input.Extent.MaxHeight.Should().Be(50);
+    }
+
+    private sealed class StubOriginReader(IReadOnlyDictionary<string, byte[]> files)
+        : Honua.Core.Features.Scene.Abstractions.ISceneObjectOriginReader
+    {
+        public bool IsObjectStoreAuthoritative(SceneDataset scene) => true;
+
+        public Task<Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata?> GetMetadataAsync(
+            SceneDataset scene,
+            string relativeAssetPath,
+            CancellationToken cancellationToken = default)
+        {
+            if (!files.TryGetValue(relativeAssetPath, out var bytes))
+            {
+                return Task.FromResult<Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata?>(null);
+            }
+
+            return Task.FromResult<Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata?>(
+                new Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata
+                {
+                    RelativePath = relativeAssetPath,
+                    ContentType = "application/json",
+                    ContentLength = bytes.Length,
+                    ETag = "\"stub\"",
+                    LastModifiedUtc = DateTimeOffset.UtcNow,
+                });
+        }
+
+        public Task<Honua.Core.Features.Scene.Domain.SceneObjectAssetReadResult> OpenReadAsync(
+            SceneDataset scene,
+            Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata metadata,
+            Honua.Core.Features.Scene.Domain.SceneByteRange? range = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (!files.TryGetValue(metadata.RelativePath, out var bytes))
+            {
+                return Task.FromResult(Honua.Core.Features.Scene.Domain.SceneObjectAssetReadResult.NotFound());
+            }
+
+            return Task.FromResult(Honua.Core.Features.Scene.Domain.SceneObjectAssetReadResult.Found(metadata, new MemoryStream(bytes)));
+        }
+    }
+
     private static SceneDataset CreateDataset(string root) => new()
     {
         Id = "scene-1",

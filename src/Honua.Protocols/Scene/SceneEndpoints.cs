@@ -191,16 +191,16 @@ internal static partial class SceneEndpoints
         SceneAccessEnvelope envelope;
         try
         {
-            // Resolve the envelope service lazily inside the try block.
-            // SceneAccessEnvelopeService throws InvalidOperationException
-            // from its constructor when any binding option is invalid
-            // (SigningKey unset, TokenTtlMinutes or RefreshAfterFractionOfTtl
-            // out of range); routing the resolve through [FromServices]
-            // would surface that exception during parameter binding before
-            // the catch could intercept it.
+            // SceneAccessEnvelopeService validates Honua:SceneAccessSigning options
+            // on Issue() (not in its constructor), throwing InvalidOperationException
+            // when keys or TTL bounds are misconfigured.
             var envelopeService = context.RequestServices
                 .GetRequiredService<SceneAccessEnvelopeService>();
-            envelope = envelopeService.Issue(scene.Id, accessPolicy, BaseUrlResolver.GetBaseUrl(context));
+            envelope = envelopeService.Issue(
+                scene.Id,
+                accessPolicy,
+                BaseUrlResolver.GetBaseUrl(context),
+                context.User);
         }
         catch (InvalidOperationException ex)
         {
@@ -299,13 +299,14 @@ internal static partial class SceneEndpoints
                 : null;
             var recordView = await ResolveSceneDatasetRecordViewAsync(context, scene.Id, cancellationToken)
                 .ConfigureAwait(false);
-            await EnsureLocalAssetsAsync(context, scene, cancellationToken).ConfigureAwait(false);
+            var originReader = context.RequestServices.GetService<ISceneObjectOriginReader>();
             var input = await OpenUsdSceneManifestReader.ReadAsync(
                 scene,
                 recordView,
                 manifestUrl,
                 tilesetUrl,
                 accessEnvelopeUrl,
+                originReader,
                 cancellationToken).ConfigureAwait(false);
             var manifest = OpenUsdSceneManifestWriter.Write(input);
 
@@ -493,10 +494,12 @@ internal static partial class SceneEndpoints
         try
         {
             var envelopeService = context.RequestServices.GetRequiredService<SceneAccessEnvelopeService>();
-            validation = envelopeService.Validate(rawToken, sceneId, accessPolicy);
+            validation = envelopeService.Validate(rawToken, sceneId, accessPolicy, context.User);
         }
         catch (InvalidOperationException ex)
         {
+            // Refuse unaccepted tokens as 401 when verification is misconfigured
+            // without leaking option internals.
             SceneAccessLog.OptionsMisconfigured(logger, sceneId, ex.Message);
             return (StandardErrorHelpers.CreateUnauthorized(context, "Scene access credential is invalid."),
                 SceneAccessTokenTransport.None);

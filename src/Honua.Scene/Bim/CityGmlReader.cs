@@ -313,6 +313,36 @@ public static class CityGmlReader
         var baseId = GmlId(element) ?? $"{surfaceType}-{context.Sink.Count}";
         var attributes = ReadSurfaceAttributes(element);
         var isOpening = IsOpeningType(surfaceType);
+
+        var candidatePolygons = element.Descendants()
+            .Where(e => e.Name.LocalName == "Polygon")
+            .Where(e => isOpening || !IsInsideOpening(e, element))
+            .ToList();
+
+        if (candidatePolygons.Count > 0)
+        {
+            var polygonLod = context.TargetLod ?? SelectHighestLod(candidatePolygons, context.BuildingRoot);
+            var polygonIndex = 0;
+            foreach (var polygon in candidatePolygons)
+            {
+                if (polygonLod is { } lod && GetElementLod(polygon, context.BuildingRoot) is { } pLod && pLod != lod)
+                {
+                    continue;
+                }
+
+                if (ReadPolygonSurface(polygon, polygonIndex == 0 ? baseId : $"{baseId}-{polygonIndex}", surfaceType, discipline, attributes) is { } surface)
+                {
+                    context.Sink.Add(surface);
+                    polygonIndex++;
+                }
+            }
+
+            if (polygonIndex > 0)
+            {
+                return;
+            }
+        }
+
         var candidateRings = element.Descendants()
             .Where(e => e.Name.LocalName == "LinearRing")
             .Where(e => !IsInteriorRing(e))
@@ -342,6 +372,45 @@ public static class CityGmlReader
         }
     }
 
+    private static CityGmlBoundarySurface? ReadPolygonSurface(
+        XElement polygon,
+        string id,
+        string surfaceType,
+        string discipline,
+        Dictionary<string, string> attributes)
+    {
+        var exteriorRingElement = polygon.Elements()
+            .Where(e => e.Name.LocalName == "exterior")
+            .SelectMany(e => e.Descendants())
+            .FirstOrDefault(e => e.Name.LocalName == "LinearRing");
+        if (exteriorRingElement is null || ReadLinearRing(exteriorRingElement) is not { Count: >= 3 } exterior)
+        {
+            return null;
+        }
+
+        var interiorRings = new List<IReadOnlyList<CityGmlVertex>>();
+        foreach (var interiorElement in polygon.Elements().Where(e => e.Name.LocalName == "interior"))
+        {
+            foreach (var ringElement in interiorElement.Descendants().Where(e => e.Name.LocalName == "LinearRing"))
+            {
+                if (ReadLinearRing(ringElement) is { Count: >= 3 } hole)
+                {
+                    interiorRings.Add(hole);
+                }
+            }
+        }
+
+        return new CityGmlBoundarySurface
+        {
+            Id = id,
+            SurfaceType = surfaceType,
+            Discipline = discipline,
+            Attributes = attributes,
+            Ring = exterior,
+            InteriorRings = interiorRings
+        };
+    }
+
     private static void ReadHighestLodSolids(List<XElement> ownedElements, string buildingId, SurfaceReadContext context)
     {
         var solidWrappers = ownedElements
@@ -364,6 +433,25 @@ public static class CityGmlReader
     private static int AppendSolidRings(XElement wrapper, string buildingId, (int Index, List<CityGmlBoundarySurface> Sink) state)
     {
         var ringIndex = state.Index;
+        var polygons = wrapper.Descendants().Where(e => e.Name.LocalName == "Polygon").ToList();
+        if (polygons.Count > 0)
+        {
+            foreach (var polygon in polygons)
+            {
+                var id = ringIndex == 0 ? $"{buildingId}-solid" : $"{buildingId}-solid-{ringIndex}";
+                if (ReadPolygonSurface(polygon, id, "SolidSurface", "Architectural", new Dictionary<string, string>(StringComparer.Ordinal)) is { } surface)
+                {
+                    state.Sink.Add(surface);
+                    ringIndex++;
+                }
+            }
+
+            if (ringIndex > state.Index)
+            {
+                return ringIndex;
+            }
+        }
+
         foreach (var ringElement in wrapper.Descendants().Where(e => e.Name.LocalName == "LinearRing" && !IsInteriorRing(e)))
         {
             if (ReadLinearRing(ringElement) is { Count: >= 3 } ring)

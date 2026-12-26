@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Bim;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.PointCloud;
@@ -22,10 +23,13 @@ namespace Honua.Server.Features.Admin.Scene;
 internal sealed partial class SceneJobCoordinator : IDisposable
 {
     private const int MaxRetainedJobs = 500;
+    private static readonly TimeSpan OrphanStaleAfter = TimeSpan.FromMinutes(15);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly ILogger<SceneJobCoordinator> _logger;
+    private readonly ISceneJobStore? _jobStore;
+    private readonly string _ownerInstanceId = $"{Environment.MachineName}:{Guid.NewGuid():N}";
     private readonly SemaphoreSlim _concurrencyGate;
     private readonly ConcurrentDictionary<string, SceneJobEntry> _jobs = new(StringComparer.Ordinal);
 
@@ -33,11 +37,13 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         IServiceScopeFactory scopeFactory,
         IHostApplicationLifetime lifetime,
         SceneJobAdmissionControl admission,
-        ILogger<SceneJobCoordinator> logger)
+        ILogger<SceneJobCoordinator> logger,
+        ISceneJobStore? jobStore = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _lifetime = lifetime ?? throw new ArgumentNullException(nameof(lifetime));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _jobStore = jobStore;
         ArgumentNullException.ThrowIfNull(admission);
         var maxRunningJobs = admission.Budgets.MaxRunningJobs;
         _concurrencyGate = new SemaphoreSlim(maxRunningJobs, maxRunningJobs);
@@ -57,10 +63,12 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         {
             SourceReference = lease.SourceReference,
             Schema = SchemaContext.AmbientCurrentSchema,
+            OwnerInstanceId = _ownerInstanceId,
         };
 
         _jobs[entry.JobId] = entry;
         TrimOldTerminalJobs();
+        PersistBestEffort(entry);
 
         SceneJobCoordinatorLog.JobQueued(_logger, entry.JobId, entry.SourceKind, submission.RequestedSceneId ?? "<auto>");
 
@@ -89,6 +97,119 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         => !string.IsNullOrWhiteSpace(jobId) && _jobs.TryGetValue(jobId, out var entry)
             ? entry.ToSnapshot()
             : null;
+
+    public async Task<SceneJobSnapshot?> GetJobAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(jobId))
+        {
+            return null;
+        }
+
+        if (_jobs.TryGetValue(jobId, out var local))
+        {
+            return local.ToSnapshot();
+        }
+
+        if (_jobStore is null)
+        {
+            return null;
+        }
+
+        var persisted = await _jobStore.GetAsync(jobId, cancellationToken).ConfigureAwait(false);
+        return persisted is null ? null : ToSnapshot(persisted);
+    }
+
+    public async Task<IReadOnlyList<SceneJobSnapshot>> ListJobsAsync(
+        string? sceneId = null,
+        string? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        var merged = new Dictionary<string, SceneJobSnapshot>(StringComparer.Ordinal);
+        if (_jobStore is not null)
+        {
+            var persisted = await _jobStore.ListAsync(sceneId, status, cancellationToken).ConfigureAwait(false);
+            foreach (var record in persisted)
+            {
+                merged[record.JobId] = ToSnapshot(record);
+            }
+        }
+
+        foreach (var snapshot in ListJobs(sceneId, status))
+        {
+            merged[snapshot.JobId] = snapshot;
+        }
+
+        var results = merged.Values.ToList();
+        results.Sort((a, b) => b.CreatedAt.CompareTo(a.CreatedAt));
+        return results;
+    }
+
+    public async Task<SceneJobCancelResult> CancelJobAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(jobId))
+        {
+            return new SceneJobCancelResult(SceneJobCancelOutcome.NotFound, null);
+        }
+
+        if (_jobs.TryGetValue(jobId, out var entry))
+        {
+            var current = entry.ToSnapshot();
+            if (current.Status == SceneJobStatusNames.Cancelled)
+            {
+                return new SceneJobCancelResult(SceneJobCancelOutcome.AlreadyCancelled, current);
+            }
+
+            if (current.Status is SceneJobStatusNames.Succeeded or SceneJobStatusNames.Failed)
+            {
+                return new SceneJobCancelResult(SceneJobCancelOutcome.AlreadyTerminal, current);
+            }
+
+            entry.RequestCancel();
+            await PersistAsync(entry, cancellationToken).ConfigureAwait(false);
+            if (_jobStore is not null)
+            {
+                await _jobStore.RequestCancelAsync(jobId, cancellationToken).ConfigureAwait(false);
+            }
+
+            return new SceneJobCancelResult(SceneJobCancelOutcome.Cancelled, entry.ToSnapshot());
+        }
+
+        if (_jobStore is null)
+        {
+            return new SceneJobCancelResult(SceneJobCancelOutcome.NotFound, null);
+        }
+
+        var existing = await _jobStore.GetAsync(jobId, cancellationToken).ConfigureAwait(false);
+        if (existing is null)
+        {
+            return new SceneJobCancelResult(SceneJobCancelOutcome.NotFound, null);
+        }
+
+        if (existing.Status == SceneJobStatusNames.Cancelled)
+        {
+            return new SceneJobCancelResult(SceneJobCancelOutcome.AlreadyCancelled, ToSnapshot(existing));
+        }
+
+        if (existing.Status is SceneJobStatusNames.Succeeded or SceneJobStatusNames.Failed)
+        {
+            return new SceneJobCancelResult(SceneJobCancelOutcome.AlreadyTerminal, ToSnapshot(existing));
+        }
+
+        await _jobStore.RequestCancelAsync(jobId, cancellationToken).ConfigureAwait(false);
+        var updated = await _jobStore.GetAsync(jobId, cancellationToken).ConfigureAwait(false) ?? existing;
+        return new SceneJobCancelResult(SceneJobCancelOutcome.Cancelled, ToSnapshot(updated));
+    }
+
+    public async Task<int> RecoverOrphanedJobsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_jobStore is null)
+        {
+            return 0;
+        }
+
+        return await _jobStore.FailOrphanedJobsAsync(_ownerInstanceId, OrphanStaleAfter, cancellationToken)
+            .ConfigureAwait(false);
+    }
 
     public IReadOnlyList<SceneJobSnapshot> ListJobs(string? sceneId = null, string? status = null)
     {
@@ -184,7 +305,8 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         Func<IServiceProvider, CancellationToken, Task<SceneJobExecutionResult>> work,
         SceneJobLease lease)
     {
-        var token = _lifetime.ApplicationStopping;
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.ApplicationStopping, entry.CancellationToken);
+        var token = linkedCts.Token;
         var acquired = false;
         var isRefusedByLimit = false;
         try
@@ -192,59 +314,78 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             await lease.WaitForSlotAsync(_concurrencyGate, lease.QueueRenewalInterval, token).ConfigureAwait(false);
             acquired = true;
 
+            if (await IsCancelRequestedRemotelyAsync(entry.JobId, token).ConfigureAwait(false))
+            {
+                entry.MarkCancelled();
+                await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
+                SceneJobCoordinatorLog.JobCancelled(_logger, entry.JobId, entry.SourceKind);
+                return;
+            }
+
             entry.MarkRunning();
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobStarted(_logger, entry.JobId, entry.SourceKind);
 
-            var result = await RunWorkAsync(entry, work, lease).ConfigureAwait(false);
+            var result = await RunWorkAsync(entry, work, lease, token).ConfigureAwait(false);
             entry.MarkSucceeded(result);
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobCompleted(_logger, entry.JobId, entry.SourceKind, result.SceneId);
         }
         catch (OperationCanceledException)
         {
             entry.MarkCancelled();
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobCancelled(_logger, entry.JobId, entry.SourceKind);
         }
         catch (SceneLimitExceededException lex)
         {
             isRefusedByLimit = true;
             entry.MarkLimitExceeded(lex.Diagnostic);
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, lex.Diagnostic.Code, lex.Message);
         }
         catch (StagedUploadException upload)
         {
             var code = StagedUploadProblems.Describe(upload.Failure).Code;
             entry.MarkFailed(code, upload.Message);
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, code, upload.Message);
         }
         catch (ValidationException vex)
         {
             var code = ExtractErrorCode(vex.Message, SceneGenerationErrorCodes.OptionsInvalid);
             entry.MarkFailed(code, vex.Message);
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, code, vex.Message);
         }
         catch (CityGmlFormatException fex)
         {
             entry.MarkFailed(fex.Code, $"{fex.Code}: {fex.Message}");
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, fex.Code, fex.Message);
         }
         catch (LasFormatException lex)
         {
             entry.MarkFailed(lex.Code, $"{lex.Code}: {lex.Message}");
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, lex.Code, lex.Message);
         }
         catch (SceneOutputUnwritableException ex)
         {
             entry.MarkFailed(ex.Code, ex.Message);
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobFailed(_logger, entry.JobId, entry.SourceKind, ex);
         }
         // Top-level background job boundary: log and record a sanitized failure message without leaking internals.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             entry.MarkFailed("SCENE_JOB_FAILED", "Scene job failed unexpectedly; see server logs for diagnostic detail.");
+            await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
             SceneJobCoordinatorLog.JobFailed(_logger, entry.JobId, entry.SourceKind, ex);
         }
         finally
         {
+            entry.Dispose();
             try
             {
                 if (acquired)
@@ -263,9 +404,9 @@ internal sealed partial class SceneJobCoordinator : IDisposable
     private async Task<SceneJobExecutionResult> RunWorkAsync(
         SceneJobEntry entry,
         Func<IServiceProvider, CancellationToken, Task<SceneJobExecutionResult>> work,
-        SceneJobLease lease)
+        SceneJobLease lease,
+        CancellationToken token)
     {
-        var token = _lifetime.ApplicationStopping;
         await using var scope = _scopeFactory.CreateAsyncScope();
         // Services read the schema when they are resolved.
         if (scope.ServiceProvider.GetService<ISchemaContext>() is SchemaContext schema)
@@ -292,6 +433,86 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         }
 
         return result;
+    }
+
+    private void PersistBestEffort(SceneJobEntry entry)
+    {
+        if (_jobStore is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(() => PersistAsync(entry, CancellationToken.None), CancellationToken.None);
+    }
+
+    private async Task PersistAsync(SceneJobEntry entry, CancellationToken cancellationToken)
+    {
+        if (_jobStore is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _jobStore.UpsertAsync(entry.ToRecord(), cancellationToken).ConfigureAwait(false);
+        }
+        // Persistence is best-effort for in-flight status transitions so transient DB blips do not abort a publish.
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            SceneJobCoordinatorLog.PersistFailed(_logger, entry.JobId, ex);
+        }
+    }
+
+    private async Task<bool> IsCancelRequestedRemotelyAsync(string jobId, CancellationToken cancellationToken)
+    {
+        if (_jobStore is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await _jobStore.IsCancelRequestedAsync(jobId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException)
+        {
+            SceneJobCoordinatorLog.PersistFailed(_logger, jobId, ex);
+            return false;
+        }
+    }
+
+    private static SceneJobSnapshot ToSnapshot(SceneJobRecord record)
+    {
+        string? tilesetUrl = null;
+        string? i3sUrl = null;
+        if (record.Status == SceneJobStatusNames.Succeeded && !string.IsNullOrWhiteSpace(record.SceneId))
+        {
+            tilesetUrl = SceneUrls.AbsoluteTilesetUrl(record.BaseUrl, record.SceneId);
+            i3sUrl = string.Concat(record.BaseUrl, "/rest/services/", Uri.EscapeDataString(record.SceneId), "/SceneServer");
+        }
+
+        return new SceneJobSnapshot
+        {
+            JobId = record.JobId,
+            SourceKind = record.SourceKind,
+            Status = record.Status,
+            SceneId = record.SceneId,
+            DisplayName = record.DisplayName,
+            SourceReference = record.SourceReference,
+            StatusUrl = $"/api/v1/admin/scenes/jobs/{record.JobId}",
+            TilesetUrl = tilesetUrl,
+            I3sUrl = i3sUrl,
+            TileCount = record.TileCount,
+            FileCount = record.FileCount,
+            ByteSize = record.ByteSize,
+            Warnings = record.Warnings.ToArray(),
+            ErrorCode = record.ErrorCode,
+            ErrorMessage = record.ErrorMessage,
+            Limit = record.Limit,
+            CreatedAt = record.CreatedAt,
+            StartedAt = record.StartedAt,
+            CompletedAt = record.CompletedAt,
+        };
     }
 
     private void TrimOldTerminalJobs()
@@ -331,9 +552,12 @@ internal sealed partial class SceneJobCoordinator : IDisposable
 
     public void Dispose() => _concurrencyGate.Dispose();
 
-    private sealed class SceneJobEntry
+    private sealed class SceneJobEntry : IDisposable
     {
         private readonly object _gate = new();
+        private readonly CancellationTokenSource _cancellation = new();
+        private bool _cancelRequested;
+        private bool _disposed;
         private string _status = SceneJobStatusNames.Queued;
         private string? _sceneId;
         private DateTimeOffset? _startedAt;
@@ -365,7 +589,72 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         public string BaseUrl { get; }
         public string? SourceReference { get; init; }
         public string? Schema { get; init; }
+        public string? OwnerInstanceId { get; init; }
         public DateTimeOffset CreatedAt { get; }
+        public CancellationToken CancellationToken => _cancellation.Token;
+
+        public void RequestCancel()
+        {
+            lock (_gate)
+            {
+                _cancelRequested = true;
+                if (_status == SceneJobStatusNames.Queued)
+                {
+                    _status = SceneJobStatusNames.Cancelled;
+                    _completedAt = DateTimeOffset.UtcNow;
+                }
+
+                if (!_disposed)
+                {
+                    _cancellation.Cancel();
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                _cancellation.Dispose();
+            }
+        }
+
+        public SceneJobRecord ToRecord()
+        {
+            lock (_gate)
+            {
+                return new SceneJobRecord
+                {
+                    JobId = JobId,
+                    SourceKind = SourceKind,
+                    Status = _status,
+                    SceneId = _sceneId,
+                    DisplayName = DisplayName,
+                    SourceReference = SourceReference,
+                    BaseUrl = BaseUrl,
+                    SchemaName = Schema,
+                    OwnerInstanceId = OwnerInstanceId,
+                    TileCount = _tileCount,
+                    FileCount = _fileCount,
+                    ByteSize = _byteSize,
+                    Warnings = _warnings.ToArray(),
+                    ErrorCode = _errorCode,
+                    ErrorMessage = _errorMessage,
+                    Limit = _limit,
+                    CancelRequested = _cancelRequested,
+                    CreatedAt = CreatedAt,
+                    StartedAt = _startedAt,
+                    CompletedAt = _completedAt,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                };
+            }
+        }
 
         public void MarkRunning()
         {
@@ -486,7 +775,40 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         [LoggerMessage(EventId = 8516, Level = LogLevel.Warning,
             Message = "Scene async job cache invalidation failed for scene {SceneId}.")]
         public static partial void CacheInvalidationFailed(ILogger logger, string sceneId, Exception exception);
+
+        [LoggerMessage(EventId = 8517, Level = LogLevel.Warning,
+            Message = "Scene async job state persistence failed for job {JobId}.")]
+        public static partial void PersistFailed(ILogger logger, string jobId, Exception exception);
     }
+}
+
+internal enum SceneJobCancelOutcome
+{
+    NotFound,
+    Cancelled,
+    AlreadyCancelled,
+    AlreadyTerminal,
+}
+
+internal sealed record SceneJobCancelResult(SceneJobCancelOutcome Outcome, SceneJobSnapshot? Job);
+
+internal sealed class SceneJobRecoveryHostedService(
+    SceneJobCoordinator coordinator,
+    ILogger<SceneJobRecoveryHostedService> logger) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await coordinator.RecoverOrphanedJobsAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            SceneJobCoordinator.SceneJobCoordinatorLog.PersistFailed(logger, "<recovery>", ex);
+        }
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 internal sealed record SceneJobSubmission
