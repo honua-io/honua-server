@@ -1433,6 +1433,9 @@ internal sealed partial class JobExecutionService : BackgroundService
             // the stale-claim reconciler will repair the queue state.
             cancellationTokens.Remove(latestBeforeRequeue.OperationId, workerId);
 
+            // Keep one log entry per failed attempt with its number, reason, and error code.
+            await RecordFailedAttemptAsync(latestBeforeRequeue, end, retryPolicy.MaxAttempts).ConfigureAwait(false);
+
             await jobQueue.RequeueAsync(
                 latestBeforeRequeue.OperationId,
                 latestBeforeRequeue.Priority,
@@ -1605,6 +1608,9 @@ internal sealed partial class JobExecutionService : BackgroundService
 
         [LoggerMessage(9065, LogLevel.Warning, "Failed to persist per-attempt warnings for job {OperationId}; requeue/terminal transition will proceed")]
         public static partial void WarningLogAppendFailed(ILogger logger, string operationId, Exception exception);
+
+        [LoggerMessage(9099, LogLevel.Warning, "Failed-attempt event could not be written for job {OperationId}; the attempt history omits it")]
+        public static partial void FailedAttemptLogFailed(ILogger logger, string operationId, Exception exception);
 
         [LoggerMessage(9066, LogLevel.Error, "Failed to requeue job {OperationId} during pre-execution shutdown; stale-claim reconciliation will recover")]
         public static partial void PreExecShutdownCleanupFailed(ILogger logger, string operationId, Exception exception);

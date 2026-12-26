@@ -118,6 +118,8 @@ public sealed record OperateEventFilter
     public string? ResourceRef { get; init; }
 
     public int PageSize { get; init; } = 50;
+
+    public string? Cursor { get; init; }
 }
 
 public sealed record OperateEventPage
@@ -127,6 +129,8 @@ public sealed record OperateEventPage
     public bool PartialResult { get; init; }
 
     public bool Truncated { get; init; }
+
+    public string? NextCursor { get; init; }
 
     public IReadOnlyDictionary<OperateEventKind, string>? SourceErrors { get; init; }
 }

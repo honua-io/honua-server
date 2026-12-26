@@ -107,67 +107,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         => (await EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false)).Findings;
 
     public async Task<OpsFindingsEvaluation> EvaluateWithEvidenceAsync(CancellationToken cancellationToken = default)
-    {
-        var now = _clock.GetUtcNow();
-        var options = _options.CurrentValue;
-        var findings = new List<OpsFinding>();
-
-        var managedTargets = _managedComposeObserver is null ? []
-            : await _managedComposeObserver.ReadAsync(cancellationToken).ConfigureAwait(false);
-        EvaluateManagedComposeServices(now, managedTargets, findings);
-        var alertObservation = _alertHealth.LastObservation;
-        var alertSource = BuildAlertDispatchSource(alertObservation);
-        // The workflow store's posture is derived from the reads the deployment rules perform below,
-        // never from the store merely being registered.
-        var workflowCollection = _workflowStore is null
-            ? null
-            : new OpsFindingsStoreCollection(
-                EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
-                EvidencePostureVocabulary.BackendKinds.DurableStore,
-                WorkflowOperationStoreBackendId,
-                _clock);
-        EvaluateAlertDispatchBacklog(now, options, findings, alertObservation?.Backlog);
-        EvaluateAlertDispatchChannelFailures(now, options, findings, alertObservation?.Backlog);
-        EvaluateLocalBackendSubstrate(now, findings);
-        EvaluatePlatformReleaseSkew(now, findings);
-        EvaluateDbBoundedAdmissionPressure(now, options, findings);
-        EvaluateAnonymousAdmissionPressure(now, findings);
-        await EvaluatePendingContractMigrationsAsync(now, findings, cancellationToken).ConfigureAwait(false);
-        await EvaluateGpQueueDepthAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
-        var failedJobSource = await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
-        await EvaluateDeployManualInterventionAsync(now, findings, workflowCollection, cancellationToken).ConfigureAwait(false);
-        var rollupDegraded = await EvaluateServingLatencySloAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
-        await EvaluatePlatformReleaseRuntimeDivergenceAsync(now, findings, workflowCollection, managedTargets, cancellationToken).ConfigureAwait(false);
-        var selfCheckEvaluation = _selfChecks is null ? null
-            : await _selfChecks.EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false);
-        if (selfCheckEvaluation is not null)
-        {
-            findings.AddRange(selfCheckEvaluation.Findings);
-        }
-        var cacheSource = await EvaluateCacheSignalsAsync(new CacheEvaluationContext(now, options, findings), cancellationToken).ConfigureAwait(false);
-        var catalogSource = await EvaluateCatalogRollbacksAsync(findings, cancellationToken).ConfigureAwait(false);
-        var layerSourceDrift = await EvaluateLayerSourceDriftAsync(now, findings, cancellationToken).ConfigureAwait(false);
-        var workflowSource = workflowCollection?.Publish(_collectionLedger, SignalValidity)
-            ?? EvidencePostureFactory.NotConfigured(
-                EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
-                EvidencePostureVocabulary.BackendKinds.DurableStore,
-                WorkflowOperationStoreBackendId);
-
-        var storeSources = new List<EvidenceSourceEnvelope> { failedJobSource, workflowSource, catalogSource, layerSourceDrift.Source };
-        if (cacheSource is not null) storeSources.Add(cacheSource);
-        if (selfCheckEvaluation is not null)
-        {
-            storeSources.AddRange(selfCheckEvaluation.Sources);
-        }
-        var externalSource = await EvaluateExternalEventsAsync(now, findings, cancellationToken).ConfigureAwait(false);
-        if (externalSource is not null)
-        {
-            storeSources.Add(externalSource);
-        }
-
-        var posture = BuildEvidencePosture(now, options, rollupDegraded, alertSource, storeSources, managedTargets);
-        return CreateEvaluation(now, findings, posture) with { UncheckedFindingIds = layerSourceDrift.UncheckedFindingIds };
-    }
+        => await EvaluateWithEvidenceIsolatedAsync(cancellationToken).ConfigureAwait(false);
 
     private static OpsFindingsEvaluation CreateEvaluation(
         DateTimeOffset now, IReadOnlyList<OpsFinding> findings, EvidencePosture posture)
@@ -186,34 +126,35 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
     private EvidencePosture BuildEvidencePosture(
         DateTimeOffset now,
         OpsFindingsOptions options,
-        bool rollupDegraded,
-        EvidenceSourceEnvelope alertSource,
-        IReadOnlyList<EvidenceSourceEnvelope> storeSources,
-        IReadOnlyList<OpsManagedTargetHealthView> managedTargets)
+        PostureReadStatus status)
     {
         List<EvidenceSourceEnvelope> sections =
         [
-            alertSource,
+            status.AlertSource,
             EvidencePostureFactory.Complete(
                 EvidencePostureVocabulary.SourceIds.FindingsControlPlane,
                 EvidencePostureVocabulary.BackendKinds.ConfigProjection,
                 "control-plane-options",
                 now,
                 SignalValidity),
-            EvidencePostureFactory.Complete(
-                EvidencePostureVocabulary.SourceIds.FindingsDeployPreflight,
-                EvidencePostureVocabulary.BackendKinds.InProcess,
-                "deploy-preflight-probe",
-                now,
-                SignalValidity),
-            BuildStoreSource(
-                EvidencePostureVocabulary.SourceIds.FindingsGpQueue,
-                JobStoreBackendId,
-                _jobStore is not null,
-                now),
-            .. storeSources,
+            status.PreflightFailed
+                ? UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsDeployPreflight, "deploy-preflight-probe")
+                : EvidencePostureFactory.Complete(
+                    EvidencePostureVocabulary.SourceIds.FindingsDeployPreflight,
+                    EvidencePostureVocabulary.BackendKinds.InProcess,
+                    "deploy-preflight-probe",
+                    now,
+                    SignalValidity),
+            status.GpQueueFailed
+                ? UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, JobStoreBackendId)
+                : BuildStoreSource(
+                    EvidencePostureVocabulary.SourceIds.FindingsGpQueue,
+                    JobStoreBackendId,
+                    _jobStore is not null,
+                    now),
+            .. status.StoreSources,
             BuildAdmissionPressureSource(now),
-            BuildServingLatencyRollupSource(now, options, rollupDegraded),
+            BuildServingLatencyRollupSource(now, options, status.RollupDegraded),
             BuildStoreSource(
                 EvidencePostureVocabulary.SourceIds.FindingsDatabasePressure,
                 "database-pressure-signal",
@@ -227,7 +168,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 EvidencePostureVocabulary.BackendKinds.InProcess),
         ];
 
-        if (managedTargets.Count > 0) sections.Add(ManagedComposeObserver.Source(managedTargets));
+        if (status.ManagedTargets.Count > 0) sections.Add(ManagedComposeObserver.Source(status.ManagedTargets));
         var validated = sections.Select(source => EvidencePostureFactory.Validate(source, now)).ToArray();
         var aggregate = EvidencePostureFactory.Aggregate(
             EvidencePostureVocabulary.SourceIds.Findings,
@@ -825,6 +766,11 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         }
 
         var activeJobs = await _jobStore.ListActiveAsync(kind: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+        EvaluateStalledQueuedJobs(now, new StalledQueueCheck
+        {
+            ActiveJobs = activeJobs,
+            ThresholdMinutes = options.QueuedJobStartThresholdMinutes,
+        }, findings);
         var queueDepth = ControlPlaneTelemetry.ComputeQueueDepth(activeJobs);
         var totalActive = queueDepth.Sum(entry => entry.Count);
         if (totalActive < options.GpQueueDepthThreshold)

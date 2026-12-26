@@ -12,6 +12,8 @@ internal sealed record LayerSourceDriftCheck(LayerSourceDriftEntry? Drift)
     public static LayerSourceDriftCheck Inconclusive { get; } = NoDrift with { Conclusive = false };
 
     public bool Conclusive { get; init; } = true;
+
+    public DateTimeOffset? ObservedAt { get; init; }
 }
 
 // Keeps the last result for every storage layer, so a scan that stops early continues with the remaining layers on the next pass.
@@ -20,8 +22,8 @@ internal sealed class LayerSourceDriftSweep(TimeProvider clock)
     internal static readonly TimeSpan UnreachableConnectionRetry = TimeSpan.FromMinutes(5);
 
     private readonly ConcurrentDictionary<int, LayerSourceDriftCheck> _checks = new();
-    private readonly Dictionary<string, DateTimeOffset> _connectionRetryAt = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<int, long> _inspectionOrder = [];
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _connectionRetryAt = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<int, long> _inspectionOrder = new();
     private long _inspectionCount;
     private int _passRunning;
 
@@ -36,11 +38,17 @@ internal sealed class LayerSourceDriftSweep(TimeProvider clock)
 
     public void RecordInspection(int storageLayerId, LayerSourceDriftCheck check)
     {
-        _inspectionOrder[storageLayerId] = ++_inspectionCount;
+        var order = Interlocked.Increment(ref _inspectionCount);
+        _inspectionOrder[storageLayerId] = order;
+        var timestamped = check.Conclusive && check.ObservedAt is null
+            ? check with { ObservedAt = clock.GetUtcNow() }
+            : check;
         _checks.AddOrUpdate(
             storageLayerId,
-            check,
-            (_, previous) => check.Conclusive ? check : previous with { Conclusive = false });
+            timestamped,
+            (_, previous) => check.Conclusive
+                ? timestamped
+                : previous with { Conclusive = false });
     }
 
     // A skipped layer keeps its place in the order, so it is inspected before the layer that made its connection wait.
@@ -68,7 +76,7 @@ internal sealed class LayerSourceDriftSweep(TimeProvider clock)
         foreach (var removed in _checks.Keys.Where(id => !storageLayerIds.Contains(id)))
         {
             _checks.TryRemove(removed, out _);
-            _inspectionOrder.Remove(removed);
+            _inspectionOrder.TryRemove(removed, out _);
         }
     }
 
@@ -77,11 +85,16 @@ internal sealed class LayerSourceDriftSweep(TimeProvider clock)
         var results = storageLayerIds
             .Select(id => (Id: id, Check: _checks.GetValueOrDefault(id)))
             .ToArray();
+        var observedTimestamps = results
+            .Select(static result => result.Check?.ObservedAt)
+            .OfType<DateTimeOffset>()
+            .ToArray();
         return new LayerSourceDriftScanResult(results.Select(result => result.Check?.Drift).OfType<LayerSourceDriftEntry>().ToArray())
         {
             Truncated = results.Any(result => result.Check is null),
             FailedLayerChecks = results.Count(result => result.Check is { Conclusive: false }),
             UncheckedLayerIds = results.Where(result => result.Check is not { Conclusive: true }).Select(result => result.Id).ToArray(),
+            OldestObservedAt = observedTimestamps.Length > 0 ? observedTimestamps.Min() : null,
         };
     }
 }

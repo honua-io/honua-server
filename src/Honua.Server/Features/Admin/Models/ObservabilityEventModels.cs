@@ -65,6 +65,8 @@ internal sealed class OperateEventPageResponse
 
     public bool PartialResult { get; init; }
 
+    public string? NextCursor { get; init; }
+
     public IReadOnlyDictionary<string, string>? SourceErrors { get; init; }
 }
 
