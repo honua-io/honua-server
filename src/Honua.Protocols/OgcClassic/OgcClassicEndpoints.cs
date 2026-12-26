@@ -16,6 +16,7 @@ internal static class OgcClassicEndpoints
 
         endpoints.MapWps20Endpoint();
 
+        // Per-service and per-layer access checks run in ResolveAccessibleWmtsLayersAsync.
         endpoints.MapGet("/rest/services/{serviceId}/MapServer/WMTS",
                 static (HttpContext context, CancellationToken cancellationToken) => WmtsRequestHandlers.HandleWmts(context))
             .WithDisplayName("WMTS Service")
@@ -23,9 +24,11 @@ internal static class OgcClassicEndpoints
             .WithSummary("OGC WMTS endpoint")
             .WithDescription("Provides OGC WMTS GetCapabilities, GetTile, and GetFeatureInfo operations")
             .WithTags("WMTS", "OGC", "MapServer")
+            .AllowAnonymous()
             .CacheOutput(policy => policy.NoCache())
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
+        // Per-service and per-layer access checks run in ResolveAccessibleWmtsLayersAsync.
         endpoints.MapGet("/rest/services/{serviceId}/MapServer/WMTS/{**restPath}",
                 static (HttpContext context, CancellationToken cancellationToken) => WmtsRequestHandlers.HandleWmtsRestful(context))
             .WithDisplayName("WMTS RESTful Resource")
@@ -33,9 +36,11 @@ internal static class OgcClassicEndpoints
             .WithSummary("OGC WMTS RESTful endpoint")
             .WithDescription("Provides OGC WMTS RESTful resources for capabilities, tiles, and feature info")
             .WithTags("WMTS", "OGC", "MapServer")
+            .AllowAnonymous()
             .CacheOutput(policy => policy.NoCache())
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
+        // Per-service and per-layer access checks run in ResolveAccessibleWmtsLayersAsync.
         endpoints.MapGet("/ogc/services/{serviceId}/wmts",
                 static (HttpContext context, CancellationToken cancellationToken) => WmtsRequestHandlers.HandleWmts(context))
             .WithDisplayName("WMTS Service (OGC Alias)")
@@ -43,6 +48,7 @@ internal static class OgcClassicEndpoints
             .WithSummary("OGC WMTS endpoint (service-scoped alias)")
             .WithDescription("Service-scoped OGC WMTS endpoint")
             .WithTags("WMTS", "OGC")
+            .AllowAnonymous()
             .CacheOutput(policy => policy.NoCache())
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
@@ -80,6 +86,7 @@ internal static class OgcClassicEndpoints
             .WithTags("WMS", "OGC")
             .CacheOutput(policy => policy.NoCache());
 
+        // Per-layer access checks run in CollectAccessibleCatalogWmtsLayersAsync.
         endpoints.MapGet("/ogc/wmts",
                 static (HttpContext context, CancellationToken cancellationToken) => WmtsRequestHandlers.HandleCatalogWmts(context))
             .WithDisplayName("WMTS Catalog Capabilities")
@@ -87,6 +94,7 @@ internal static class OgcClassicEndpoints
             .WithSummary("Catalog-wide OGC WMTS GetCapabilities endpoint")
             .WithDescription("Publishes one OGC WMTS capabilities document listing every visible tile layer across services")
             .WithTags("WMTS", "OGC")
+            .AllowAnonymous()
             .CacheOutput(policy => policy.NoCache());
     }
 }
