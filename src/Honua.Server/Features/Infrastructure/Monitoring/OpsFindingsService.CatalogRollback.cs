@@ -10,6 +10,7 @@ internal sealed partial class OpsFindingsService
 {
     private readonly ICatalogActivationWatchStore? _catalogActivationWatches;
     internal const string RuleCatalogActivationRolledBack = "catalog-activation-rolled-back";
+    internal const string RuleCatalogActivationUnjudged = "catalog-activation-watch-unjudged";
     internal const string CatalogRollbackSourceId = EvidencePostureVocabulary.SourceIds.FindingsCatalogRollbacks;
     private const string CatalogRollbackBackendId = "catalog-activation-watch-store";
 
@@ -22,9 +23,11 @@ internal sealed partial class OpsFindingsService
         }
 
         IReadOnlyList<CatalogActivationWatch> watches;
+        IReadOnlyList<CatalogActivationWatch> unjudged;
         try
         {
             watches = await _catalogActivationWatches.ReadRecentRollbacksAsync(cancellationToken).ConfigureAwait(false);
+            unjudged = await _catalogActivationWatches.ReadRecentUnjudgedAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
         {
@@ -34,6 +37,7 @@ internal sealed partial class OpsFindingsService
         }
 
         AddCatalogRollbackFindings(findings, watches);
+        AddCatalogUnjudgedFindings(findings, unjudged);
         if (watches.Count >= ICatalogActivationWatchStore.ReadLimit)
         {
             return BuildTruncatedStoreSource(CatalogRollbackSourceId, CatalogRollbackBackendId, _clock.GetUtcNow());
@@ -60,6 +64,25 @@ internal sealed partial class OpsFindingsService
                 DetectedAt = watch.ActivatedAt,
                 Subject = subject,
                 EvidenceRefs = [$"catalog-activation:{watch.Id}"],
+            });
+        }
+    }
+
+    private static void AddCatalogUnjudgedFindings(List<OpsFinding> findings, IReadOnlyList<CatalogActivationWatch> watches)
+    {
+        foreach (var watch in watches)
+        {
+            var subject = new OpsFindingSubject { OperationId = $"catalog-watch-{watch.Id}" };
+            findings.Add(new OpsFinding
+            {
+                Id = OpsFindingId.Create(RuleCatalogActivationUnjudged, subject),
+                Rule = RuleCatalogActivationUnjudged,
+                Severity = OpsFindingSeverity.Info,
+                Title = $"Not enough requests to judge catalog revision {watch.Revision}",
+                Explanation = watch.Reason ?? $"Catalog revision {watch.Revision} watch ended without enough requests to compare.",
+                DetectedAt = watch.ActivatedAt,
+                Subject = subject,
+                EvidenceRefs = [$"catalog-activation:{watch.Id}", $"catalog-revision:{watch.Revision}"],
             });
         }
     }

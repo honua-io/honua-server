@@ -23,6 +23,11 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
             "state = 'rolled_back' AND (purge_completed_at IS NULL OR activated_at > clock_timestamp() - interval '24 hours')",
             cancellationToken);
 
+    public Task<IReadOnlyList<CatalogActivationWatch>> ReadRecentUnjudgedAsync(CancellationToken cancellationToken = default)
+        => ReadWatchesAsync(
+            "state = 'expired' AND rollback_reason IS NOT NULL AND activated_at > clock_timestamp() - interval '24 hours'",
+            cancellationToken);
+
     private async Task<IReadOnlyList<CatalogActivationWatch>> ReadWatchesAsync(string statePredicate, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -102,6 +107,18 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
 
     public Task ExpireAsync(long activationId, CancellationToken cancellationToken = default) =>
         UpdateWatchAsync(activationId, "SET state = 'expired' WHERE state = 'watching'", cancellationToken);
+
+    public async Task ExpireInsufficientTrafficAsync(long activationId, string reason, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            $"UPDATE {ActivationWatchesTable} SET state = 'expired', rollback_reason = @reason WHERE state = 'watching' AND id = @id AND environment = @environment",
+            connection);
+        command.Parameters.AddWithValue("id", activationId);
+        command.Parameters.AddWithValue("environment", _environment);
+        command.Parameters.AddWithValue("reason", reason);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     public Task CompletePurgeAsync(long activationId, CancellationToken cancellationToken = default) =>
         UpdateWatchAsync(activationId, "SET purge_completed_at = clock_timestamp() WHERE state = 'rolled_back'", cancellationToken);

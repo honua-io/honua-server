@@ -7,9 +7,42 @@ namespace Honua.Core.Features.Metadata.Domain.V2;
 
 public sealed record CatalogActivationEvidence(DateTimeOffset ActivatedAt, TimeSpan ServingWindow);
 
+public sealed record CatalogWatchCoverage(bool HadEnoughRequests, long MaxBeforeRequests, long MaxAfterRequests);
+
 public static class CatalogActivationErrorWatch
 {
+    public const int MinimumSampleCount = 20;
     public static readonly TimeSpan BakePeriod = TimeSpan.FromMinutes(30);
+
+    public static CatalogWatchCoverage MeasureCoverage(
+        CatalogActivationEvidence activation,
+        DateTimeOffset now,
+        IReadOnlyList<OpsHealthLatencyRow> rows)
+    {
+        var baseline = rows.Where(row => row.BucketStart.AddMinutes(1) <= activation.ActivatedAt
+                && row.BucketStart >= activation.ActivatedAt.AddMinutes(-3))
+            .GroupBy(row => (row.ReplicaId, row.Point.Protocol))
+            .ToDictionary(group => group.Key, group => group.MaxBy(row => row.BucketStart)!.Point);
+        var after = rows.Where(row => row.BucketStart >= activation.ActivatedAt + activation.ServingWindow
+                && row.BucketStart <= now)
+            .GroupBy(row => (row.ReplicaId, row.Point.Protocol));
+        long maxBefore = baseline.Count == 0 ? 0 : baseline.Values.Max(point => point.RequestCount);
+        long maxAfter = 0;
+        var hadEnough = false;
+        foreach (var group in after)
+        {
+            var groupMaxAfter = group.Max(row => row.Point.RequestCount);
+            if (groupMaxAfter > maxAfter) maxAfter = groupMaxAfter;
+            if (baseline.TryGetValue(group.Key, out var before)
+                && before.RequestCount >= MinimumSampleCount
+                && groupMaxAfter >= MinimumSampleCount)
+            {
+                hadEnough = true;
+            }
+        }
+
+        return new CatalogWatchCoverage(hadEnough, maxBefore, maxAfter);
+    }
 
     public static string? Evaluate(CatalogActivationEvidence activation, DateTimeOffset now,
         IReadOnlyList<OpsHealthLatencyRow> rows)
