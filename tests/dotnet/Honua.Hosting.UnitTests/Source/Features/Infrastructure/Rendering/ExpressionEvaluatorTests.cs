@@ -83,6 +83,33 @@ public class ExpressionEvaluatorTests
             .Should().Be(true);
     }
 
+    [UnitTheory]
+    [MemberData(nameof(StoredSpellings))]
+    public void Evaluate_NestedToString_StillMatchesStoredSpelling(object stored, string label)
+    {
+        var props = Props(("code", stored));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["==", ["to-string", ["to-string", ["get", "code"]]], "{{label}}"]"""), props, _noZoom)
+            .Should().Be(true);
+    }
+
+    [UnitTest]
+    public void Evaluate_TextFunctions_SpellBooleansAndNumbersLikeToString()
+    {
+        var props = Props(("flag", true), ("off", false), ("code", 12.00m));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["to-string", ["get", "flag"]]"""), props, _noZoom)
+            .Should().Be("true");
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["to-string", ["get", "off"]]"""), props, _noZoom)
+            .Should().Be("false");
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["concat", ["get", "code"], "-", ["get", "flag"]]"""), props, _noZoom)
+            .Should().Be("12-true");
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["downcase", ["get", "code"]]"""), props, _noZoom)
+            .Should().Be("12");
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["downcase", ["get", "flag"]]"""), props, _noZoom)
+            .Should().Be("true");
+    }
+
     [UnitTest]
     public void Evaluate_TextCodesThatDifferOnlyInTrailingZeros_StayDistinct()
         => ExpressionEvaluator.Evaluate(

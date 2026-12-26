@@ -86,9 +86,9 @@ internal sealed class PackageReviewService : IPackageReviewService
             });
         }
 
-        if (request.Estimate != null)
+        if (estimate != null)
         {
-            AddEstimateWarnings(request.Estimate, findings);
+            AddEstimateWarnings(estimate, findings);
         }
 
         if (!request.IncludePassFindings)

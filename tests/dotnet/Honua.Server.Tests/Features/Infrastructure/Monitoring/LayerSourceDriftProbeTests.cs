@@ -224,6 +224,23 @@ public sealed class LayerSourceDriftProbeTests
         Assert.Empty(scan.UncheckedLayerIds);
     }
 
+    [UnitTest]
+    public async Task ScanAsync_CachedLayerResult_PreservesOriginalObservedAt()
+    {
+        var firstTime = _clock.Now;
+        var probe = CreateProbe([new(1)]);
+        var first = await probe.ScanAsync(CancellationToken.None);
+        Assert.Equal(firstTime, first.OldestObservedAt);
+
+        _clock.Now = firstTime.AddMinutes(10);
+        _discovery.DiscoverTableAsync(Arg.Any<DbConnection>(), Arg.Any<TableDiscoveryLookup>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<TableInfo?>(new TimeoutException()));
+
+        var second = await probe.ScanAsync(CancellationToken.None);
+
+        Assert.Equal(firstTime, second.OldestObservedAt);
+    }
+
     private LayerValidationSourceDriftProbe CreateProbe(IEnumerable<LayerSource> layers)
         => CreateProbe(new TestMetadataV2GraphProvider(BuildGraph(layers.ToArray())));
 

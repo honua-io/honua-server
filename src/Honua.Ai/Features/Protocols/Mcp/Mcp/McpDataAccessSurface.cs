@@ -866,6 +866,14 @@ internal sealed partial class McpDataAccessSurface
                         "Skill files must be read whole, without cursor or maxChars.");
                 }
             }
+            else if (handler is FeatureCatalogResource
+                && string.IsNullOrEmpty(parameters.Cursor)
+                && parameters.MaxChars is null)
+            {
+                // The embedded feature catalog exceeds MaxResourceReadChars; a standard
+                // read returns the complete JSON document rather than a cut fragment.
+                result = McpUntrustedDataFrame.FrameResourceResult(parameters.Uri, result);
+            }
             else
             {
                 try

@@ -198,8 +198,10 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
         }
 
         items.Sort(static (a, b) => string.CompareOrdinal(a.ServiceId, b.ServiceId));
-        var truncated = items.Count > _pageSize;
+        var totalCount = items.Count;
+        var truncated = totalCount > _pageSize;
         items = items.Take(_pageSize).ToList();
+        var omittedCount = totalCount - items.Count;
 
         McpLog.PromotionListRead(_logger, McpTelemetry.ResourceFamily.PublishedServices, items.Count, truncated);
 
@@ -207,6 +209,13 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
         {
             ResourceUri = uri,
             Count = items.Count,
+            TotalCount = totalCount,
+            OmittedCount = truncated ? omittedCount : null,
+            Note = truncated
+                ? $"Showing the first {items.Count} of {totalCount} published services ordered by serviceId ({omittedCount} omitted). "
+                    + "Use honua_list_layers to page published layers, honua_resolve_entity to look up a service by name, "
+                    + "or read honua://published-services/{serviceId} directly."
+                : null,
             Truncated = truncated,
             Items = items
         };

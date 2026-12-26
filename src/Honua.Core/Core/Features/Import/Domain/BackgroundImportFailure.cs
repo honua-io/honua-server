@@ -22,6 +22,8 @@ public sealed record BackgroundImportFailure(string? Code, string Message)
         ImportFailureCodes.ReplaceNotApplied,
         ImportFailureCodes.PublishedLayerNotRefreshed,
         ImportValidationErrorCodes.DuplicateKey,
+        ImportValidationErrorCodes.TargetExists,
+        ImportValidationErrorCodes.TargetPublishedElsewhere,
         ImportValidationErrorCodes.EmptyDataset,
         ImportValidationErrorCodes.InvalidGeoJson,
         ImportValidationErrorCodes.TargetSchemaNotOperational,

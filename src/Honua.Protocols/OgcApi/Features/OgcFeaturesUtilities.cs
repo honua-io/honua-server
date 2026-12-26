@@ -280,7 +280,14 @@ internal static class OgcFeaturesUtilities
         int layerIndex,
         IFeatureReader featureReader,
         CancellationToken cancellationToken)
-        => OgcQueryablesUtilities.BuildTemporalExtentAsync(resource, layerIndex, featureReader, cancellationToken);
+        => OgcQueryablesUtilities.BuildTemporalExtentAsync(
+            new OgcQueryablesUtilities.TemporalExtentRead
+            {
+                Resource = resource,
+                LayerIndex = layerIndex,
+                FeatureReader = featureReader
+            },
+            cancellationToken);
 
     // Resolves the start/end temporal field names + canonical types from a V2 resource.
     // Reads MetadataV2Object.Temporal for the configured field names and

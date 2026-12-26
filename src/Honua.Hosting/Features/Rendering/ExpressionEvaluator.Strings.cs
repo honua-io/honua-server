@@ -14,7 +14,7 @@ internal static partial class ExpressionEvaluator
             return string.Empty;
         }
 
-        return (Evaluate(array[1], properties, zoom)?.ToString() ?? string.Empty).ToLowerInvariant();
+        return (ToText(Evaluate(array[1], properties, zoom)) ?? string.Empty).ToLowerInvariant();
     }
 
     private static bool EvaluateIn(MapLibreExpression[] array, ImmutableDictionary<string, object?> properties, RenderZoom zoom)

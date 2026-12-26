@@ -254,7 +254,7 @@ internal sealed partial class PostgresOperationProposalStore(
         command.Parameters.Add(new NpgsqlParameter("proposal_id", NpgsqlDbType.Text) { Value = proposal.ProposalId });
         command.Parameters.Add(new NpgsqlParameter("version", NpgsqlDbType.Bigint) { Value = proposal.Version });
         command.Parameters.Add(new NpgsqlParameter("kind", NpgsqlDbType.Text) { Value = proposal.Kind.ToString() });
-        command.Parameters.Add(new NpgsqlParameter("active", NpgsqlDbType.Boolean) { Value = !OperationProposalStatuses.HasEnded(proposal.Status) });
+        command.Parameters.Add(new NpgsqlParameter("active", NpgsqlDbType.Boolean) { Value = IsActive(proposal) });
         command.Parameters.Add(new NpgsqlParameter("retention", NpgsqlDbType.Interval)
         {
             Value = ttl ?? retention.Value.Proposals
@@ -264,6 +264,10 @@ internal sealed partial class PostgresOperationProposalStore(
             Value = JsonSerializer.Serialize(proposal, OperationProposalJsonContext.Default.OperationProposal)
         });
     }
+
+    internal static bool IsActive(OperationProposal proposal)
+        => !OperationProposalStatuses.HasEnded(proposal.Status)
+            || proposal.PendingReconciliationAudit is not null;
 
     private static OperationProposal Read(NpgsqlDataReader reader)
     {

@@ -12,6 +12,7 @@ using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Geoprocessing;
 using Honua.Infrastructure.Middleware;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -339,7 +340,8 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
         {
             var primary = () => QueryThroughToolAsync(WebAppFixture.TestServiceId, 0, "analyst");
 
-            await primary.Should().ThrowAsync<Exception>();
+            await primary.Should().ThrowAsync<GeoprocessingAuthorizationException>()
+                .Where(ex => !ex.RequiresAuthentication && ex.Message.Contains("read access", StringComparison.OrdinalIgnoreCase));
             (await QueryThroughToolAsync(PublishedLayerScopeMatrixFixture.FilteredService, PublishedLayerScopeMatrixFixture.FilteredIndex, "analyst"))
                 .Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow).And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
             (await QueryThroughToolAsync(WebAppFixture.TestServiceId, 0, "dataset-owner"))

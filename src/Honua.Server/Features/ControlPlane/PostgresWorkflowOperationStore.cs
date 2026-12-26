@@ -108,16 +108,31 @@ internal sealed partial class PostgresWorkflowOperationStore(
     }
 
     // A deploy stays while an older deploy of its target is retained, so the retained deploys of a
-    // target always include every deploy later than any one of them.
+    // target always include every deploy later than any one of them, and each target keeps its two
+    // newest successful deploys regardless of age so convergence and rollback stay intact.
     public Task<int> DeleteExpiredAsync(int batchSize, CancellationToken cancellationToken)
         => _database.ExecuteAsync(
             async (connection, _, token) =>
             {
                 await using var command = new NpgsqlCommand(
                     $"""
-                    WITH expired AS (
+                    WITH latest_deploys AS (
+                        SELECT operation_id
+                        FROM (
+                            SELECT operation_id,
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY deploy_target_id
+                                       ORDER BY created_at DESC, operation_id DESC
+                                   ) AS rank
+                            FROM {_operations}
+                            WHERE kind = 'Deploy' AND status = 'Succeeded' AND deploy_target_id IS NOT NULL
+                        ) AS ranked
+                        WHERE rank <= 2
+                    ),
+                    expired AS (
                         SELECT operation_id FROM {_operations} AS candidate
                         WHERE NOT candidate.active AND candidate.expires_at <= now()
+                          AND NOT EXISTS (SELECT 1 FROM latest_deploys AS keep WHERE keep.operation_id = candidate.operation_id)
                           AND NOT (candidate.kind = 'Deploy' AND candidate.deploy_target_id IS NOT NULL AND EXISTS (
                               SELECT 1 FROM {_operations} AS older
                               WHERE older.kind = 'Deploy' AND older.deploy_target_id = candidate.deploy_target_id

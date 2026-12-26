@@ -33,7 +33,8 @@ internal sealed partial class ApprovedProposalReconciliation(
     internal required IServiceProvider Services { get; init; }
 
     internal static bool Applies(OperationProposal proposal)
-        => proposal.Status is OperationProposalStatus.Executing
+        => proposal.PendingReconciliationAudit is not null
+            || proposal.Status is OperationProposalStatus.Executing
             or OperationProposalStatus.Submitted
             or OperationProposalStatus.Reconciling;
 
@@ -43,6 +44,12 @@ internal sealed partial class ApprovedProposalReconciliation(
         var proposal = await proposalStore.GetAsync(proposalId, cancellationToken).ConfigureAwait(false);
         if (instances is null || proposal is null || !Applies(proposal))
         {
+            return;
+        }
+
+        if (proposal.PendingReconciliationAudit is not null)
+        {
+            await FlushPendingAuditAsync(proposal, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -189,12 +196,10 @@ internal sealed partial class ApprovedProposalReconciliation(
 
     private async Task WriteAsync(OperationProposal proposal, CancellationToken cancellationToken)
     {
-        var auditId = await Services.GetRequiredService<IAuditLog>().RecordAsync(new AuditEvent
+        var now = clock.GetUtcNow();
+        var pendingAudit = new PendingOperationAudit
         {
-            Timestamp = clock.GetUtcNow(),
-            EventType = AuditEventType.AdminAction,
             Actor = Actor,
-            ActorType = AuditActorType.System,
             ResourceType = "operation_proposal",
             ResourceId = proposal.ProposalId,
             Action = "operation.proposal.reconciled",
@@ -203,16 +208,74 @@ internal sealed partial class ApprovedProposalReconciliation(
                 : AuditOutcome.Failure,
             CorrelationId = proposal.Audit.CorrelationId ?? proposal.ProposalId,
             Details = $"operationInstanceId={proposal.Audit.OperationInstanceId};kind={proposal.Kind};status={proposal.Status}",
-        }, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(auditId))
+            OccurredAt = now,
+            RetryUntil = now + QueuedOperationReconciler.AuditRetryWindow,
+        };
+        var reconciled = proposal with { UpdatedAt = now, PendingReconciliationAudit = pendingAudit };
+        if (!await proposalStore.TrySetAsync(reconciled, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
-            throw new InvalidOperationException("The proposal reconciliation could not be audited.");
+            return;
         }
 
-        var reconciled = proposal with { UpdatedAt = clock.GetUtcNow() };
-        if (await proposalStore.TrySetAsync(reconciled, cancellationToken: cancellationToken).ConfigureAwait(false))
+        await FlushPendingAuditAsync(reconciled with { Version = proposal.Version + 1 }, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task FlushPendingAuditAsync(OperationProposal proposal, CancellationToken cancellationToken)
+    {
+        var pending = proposal.PendingReconciliationAudit;
+        if (pending is null)
+        {
+            return;
+        }
+
+        if (clock.GetUtcNow() > pending.RetryUntil)
+        {
+            await proposalStore.TrySetAsync(proposal with { PendingReconciliationAudit = null }, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var auditId = await TryRecordProposalAuditAsync(pending, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(auditId))
+        {
+            return;
+        }
+
+        if (await proposalStore.TrySetAsync(proposal with { PendingReconciliationAudit = null }, cancellationToken: cancellationToken)
+                .ConfigureAwait(false))
         {
             Log.Reconciled(logger, proposal.ProposalId, proposal.Status.ToString(), auditId);
+        }
+    }
+
+    private async Task<string?> TryRecordProposalAuditAsync(
+        PendingOperationAudit pending,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Services.GetRequiredService<IAuditLog>().RecordAsync(new AuditEvent
+            {
+                Timestamp = pending.OccurredAt,
+                EventType = AuditEventType.AdminAction,
+                Actor = pending.Actor,
+                ActorType = AuditActorType.System,
+                ResourceType = pending.ResourceType,
+                ResourceId = pending.ResourceId,
+                Action = pending.Action,
+                Outcome = pending.Outcome,
+                CorrelationId = pending.CorrelationId,
+                Details = pending.Details,
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null;
         }
     }
 

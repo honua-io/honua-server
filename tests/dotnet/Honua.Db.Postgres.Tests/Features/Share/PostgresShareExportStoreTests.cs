@@ -177,7 +177,7 @@ public sealed class PostgresShareExportStoreTests(PostgresFixture fixture)
             LastError = null
         };
 
-    private static string FindRepoRoot()
+    internal static string FindRepoRoot()
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);
         while (current is not null)
@@ -195,7 +195,7 @@ public sealed class PostgresShareExportStoreTests(PostgresFixture fixture)
         throw new DirectoryNotFoundException("Repository root could not be located.");
     }
 
-    private sealed class TestConnectionProvider(NpgsqlDataSource dataSource, string schemaName) : IAdoNetDatabaseConnectionProvider
+    internal sealed class TestConnectionProvider(NpgsqlDataSource dataSource, string schemaName) : IAdoNetDatabaseConnectionProvider
     {
         public string GetConnectionString() => dataSource.ConnectionString;
 
