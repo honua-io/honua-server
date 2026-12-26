@@ -1972,7 +1972,7 @@ jobs:
               echo "::error::Draft PR Gate failed: format=${FORMAT_RESULT}"
               exit 1
             fi
-            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}" "${POSTGRES_COMPAT_RESULT}" "${AOT_PUBLISH_SMOKE_RESULT}" "${PROTOCOL_PROFILES_RESULT}" "${PREVIOUS_IMAGE_RESULT}"; do
+            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}" "${POSTGRES_COMPAT_RESULT}" "${AOT_PUBLISH_SMOKE_RESULT}" "${PROTOCOL_PROFILES_RESULT}" "${JS_TYPECHECK_RESULT}" "${PREVIOUS_IMAGE_RESULT}"; do
               if [[ "${result}" != success && "${result}" != skipped ]]; then
                 echo "::error::Draft PR Gate failed: heavy dependency=${result}"
                 exit 1
