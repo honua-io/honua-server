@@ -98,7 +98,13 @@ public sealed class GeographicNearestNeighborIndexTests(Fixture fixture) : IClas
             """);
 
         var before = await CountIndexScansAsync("idx_geo_wells_geom");
-        var actual = await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, GeoWells, "geo_wells", Fixture.Srid)
+        var target = new NearestNeighborTestHarness.MappedReaderTarget
+        {
+            Resource = GeoWells,
+            Table = "geo_wells",
+            Srid = Fixture.Srid
+        };
+        var actual = await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, target)
             .QueryObjectIdsAsync(Fixture.LargeLayerId, query);
         var after = await CountIndexScansAsync("idx_geo_wells_geom");
 

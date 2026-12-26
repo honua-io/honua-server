@@ -16,15 +16,20 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 internal static class NearestNeighborTestHarness
 {
+    public sealed class MappedReaderTarget
+    {
+        public required MetadataV2Object Resource { get; init; }
+        public required string Table { get; init; }
+        public required int Srid { get; init; }
+    }
+
     public static PostgresStorageMappedFeatureReader CreateMappedReader(
         NpgsqlDataSource dataSource,
-        MetadataV2Object resource,
-        string table,
-        int srid)
+        MappedReaderTarget target)
         => new(CreateConnections(dataSource),
             new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
-            resource,
-            new FeatureStorageMapping(table, SchemaName: "public", PrimaryKeyColumn: "id", GeometryColumn: "geom", StorageSrid: srid),
+            target.Resource,
+            new FeatureStorageMapping(target.Table, SchemaName: "public", PrimaryKeyColumn: "id", GeometryColumn: "geom", StorageSrid: target.Srid),
             connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null));
 
     public static (FeatureQueryBuilder Builder, FeatureDataAccess Store) CreateManagedStore(NpgsqlDataSource dataSource)

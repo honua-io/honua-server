@@ -114,7 +114,7 @@ public sealed class NearestNeighborIndexTests(Fixture fixture) : IClassFixture<F
                 return await store.ExecuteSelectObjectIdsQueryAsync(
                     builder.BuildObjectIdsQuery(Fixture.LayerId, query), query, Fixture.LayerId, CancellationToken.None);
             case Reads.MappedObjectIds:
-                return await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, Wells, "wells", Fixture.Srid)
+                return await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, WellsTarget())
                     .QueryObjectIdsAsync(Fixture.LayerId, query);
             case Reads.ManagedGeobuf:
                 (await store.ExecuteSelectGeobufQueryAsync(
@@ -122,7 +122,7 @@ public sealed class NearestNeighborIndexTests(Fixture fixture) : IClassFixture<F
                     .Should().NotBeNullOrEmpty();
                 return [];
             case Reads.MappedGeobuf:
-                (await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, Wells, "wells", Fixture.Srid)
+                (await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, WellsTarget())
                     .QueryGeobufAsync(Fixture.LayerId, query)).Should().NotBeNullOrEmpty();
                 return [];
             default:
@@ -134,7 +134,7 @@ public sealed class NearestNeighborIndexTests(Fixture fixture) : IClassFixture<F
     {
         if (read == Reads.MappedFeatures)
         {
-            return (await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, Wells, "wells", Fixture.Srid)
+            return (await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, WellsTarget())
                 .QueryPageAsync(Fixture.LayerId, query)).Items;
         }
 
@@ -142,4 +142,11 @@ public sealed class NearestNeighborIndexTests(Fixture fixture) : IClassFixture<F
         return await store.ExecuteSelectQueryAsync(
             builder.BuildSelectQuery(Fixture.LayerId, query), query, Fixture.LayerId, CancellationToken.None);
     }
+
+    private static NearestNeighborTestHarness.MappedReaderTarget WellsTarget() => new()
+    {
+        Resource = Wells,
+        Table = "wells",
+        Srid = Fixture.Srid
+    };
 }

@@ -31,6 +31,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // For geographic layers, probe candidates with the geometry index (<->), bound the true k-th
     // spheroid ST_Distance, and fetch all rows inside that expanded geographic envelope so final
     // spheroid ordering stays exact. On shared mapped tables, skip the index probe for small layers.
+    private sealed class NearestRowsSpec
+    {
+        public required string Projection { get; init; }
+        public required long Rows { get; init; }
+    }
+
     private void AppendNearestRows(SqlBuilder sql, FeatureQuery query, IEnumerable<string> columns)
     {
         var projection = string.Join(", ", columns.Append(_geometryColumn).Distinct(StringComparer.Ordinal));
@@ -46,41 +52,47 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return;
         }
 
+        AppendGeodesicNearestRows(sql, query, new NearestRowsSpec { Projection = projection, Rows = rows });
+    }
+
+    private void AppendGeodesicNearestRows(SqlBuilder sql, FeatureQuery query, NearestRowsSpec spec)
+    {
         var source = BuildFeatureSource(query, sql);
         var conditions = BuildFilterConditions(sql, query);
         var where = conditions.Count > 0 ? $" WHERE {string.Join(" AND ", conditions)}" : string.Empty;
         var andPrefix = conditions.Count > 0 ? " AND " : " WHERE ";
         var geometryColumn = $"{_geometryColumn}::geometry";
         var filterGeometry = BuildFilterGeometryExpression(query, sql);
-        var geodesicDistance = BuildGeodesicDistanceExpression(geometryColumn, filterGeometry);
-        var distanceBound = FeatureQueryBuilder.BuildGeodesicDistanceBoundExpression($"MAX({geodesicDistance})");
-        var rowsParam = sql.AddParameter(rows);
-        var envelope = FeatureQueryBuilder.BuildGeographicEnvelopeCondition(
-            geometryColumn, filterGeometry, "__honua_probe.max_d", _storageSrid);
+        var distanceBound = FeatureQueryBuilder.BuildGeodesicDistanceBoundExpression($"MAX({BuildGeodesicDistanceExpression(geometryColumn, filterGeometry)})");
+        var rowsParam = sql.AddParameter(spec.Rows);
+        var envelope = BuildEnvelopeCondition(geometryColumn, filterGeometry);
 
+        var probeCte =
+            $"SELECT {distanceBound} AS max_d FROM (SELECT {_geometryColumn} FROM {source}{where}";
         if (_layerDiscriminatorColumn is not null && _layerDiscriminatorValue is not null)
         {
             var minRows = FeatureQueryBuilder.GeodesicIndexMinRows;
             sql.Append(CultureInfo.InvariantCulture,
-                " FROM (WITH __honua_is_large AS MATERIALIZED (" +
-                $"SELECT count(*) >= {minRows} AS large FROM (SELECT 1 FROM {source}{where} LIMIT {minRows}) AS __honua_size), " +
-                "__honua_probe AS MATERIALIZED (" +
-                $"SELECT {distanceBound} AS max_d FROM (" +
-                $"SELECT {_geometryColumn} FROM {source}{where}{andPrefix}(SELECT large FROM __honua_is_large) " +
-                $"ORDER BY {geometryColumn} <-> {filterGeometry} FETCH FIRST ({rowsParam}) ROWS WITH TIES) AS __honua_knn) " +
-                $"SELECT {projection} FROM {source}, __honua_probe{where}{andPrefix}(SELECT large FROM __honua_is_large) AND {envelope} " +
-                "UNION ALL " +
-                $"SELECT {projection} FROM {source}{where}{andPrefix}NOT (SELECT large FROM __honua_is_large)) AS nearest_rows");
+                $" FROM (WITH __honua_is_large AS MATERIALIZED (SELECT count(*) >= {minRows} AS large FROM (SELECT 1 FROM {source}{where} LIMIT {minRows}) AS __honua_size), " +
+                $"__honua_probe AS MATERIALIZED ({probeCte}{andPrefix}(SELECT large FROM __honua_is_large) ORDER BY {geometryColumn} <-> {filterGeometry} FETCH FIRST ({rowsParam}) ROWS WITH TIES) AS __honua_knn) " +
+                $"SELECT {spec.Projection} FROM {source}, __honua_probe{where}{andPrefix}(SELECT large FROM __honua_is_large) AND {envelope} " +
+                $"UNION ALL SELECT {spec.Projection} FROM {source}{where}{andPrefix}NOT (SELECT large FROM __honua_is_large)) AS nearest_rows");
             return;
         }
 
         sql.Append(CultureInfo.InvariantCulture,
-            " FROM (WITH __honua_probe AS MATERIALIZED (" +
-            $"SELECT {distanceBound} AS max_d FROM (" +
-            $"SELECT {_geometryColumn} FROM {source}{where} " +
-            $"ORDER BY {geometryColumn} <-> {filterGeometry} FETCH FIRST ({rowsParam}) ROWS WITH TIES) AS __honua_knn) " +
-            $"SELECT {projection} FROM {source}, __honua_probe{where}{andPrefix}{envelope}) AS nearest_rows");
+            $" FROM (WITH __honua_probe AS MATERIALIZED ({probeCte} ORDER BY {geometryColumn} <-> {filterGeometry} FETCH FIRST ({rowsParam}) ROWS WITH TIES) AS __honua_knn) " +
+            $"SELECT {spec.Projection} FROM {source}, __honua_probe{where}{andPrefix}{envelope}) AS nearest_rows");
     }
+
+    private string BuildEnvelopeCondition(string geometryColumn, string filterGeometry)
+        => FeatureQueryBuilder.BuildGeographicEnvelopeCondition(new FeatureQueryBuilder.GeographicEnvelopeRequest
+        {
+            GeometryExpression = geometryColumn,
+            FilterGeometry = filterGeometry,
+            MaxDistanceExpression = "__honua_probe.max_d",
+            StorageSrid = _storageSrid
+        });
 
     private void AppendNearestPage(SqlBuilder sql, FeatureQuery query, (PagedSourceColumns Page, List<string> InnerOrder) projection)
     {
