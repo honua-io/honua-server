@@ -33,7 +33,8 @@ internal sealed partial class GeoprocessingServiceSeeder(
         }
 
         var existingGpService = baseGraph.Services.FirstOrDefault(
-            existing => MetadataV2ServiceProtocols.IsProtocolEnabled(existing, MetadataV2ServiceProtocols.GPServer));
+            existing => MetadataV2ServiceProtocols.IsProtocolEnabled(existing, MetadataV2ServiceProtocols.GPServer)
+                        || MetadataV2ServiceProtocols.IsProtocolEnabled(existing, MetadataV2ServiceProtocols.OgcApiProcesses));
         if (existingGpService is not null)
         {
             Log.AlreadyPresent(logger, existingGpService.Metadata.Name);
@@ -53,7 +54,7 @@ internal sealed partial class GeoprocessingServiceSeeder(
             },
             ServiceType = MetadataV2ServiceType.Custom,
             Route = $"/rest/services/{ServiceName}/GPServer",
-            Protocols = [MetadataV2ServiceProtocols.GPServer],
+            Protocols = [MetadataV2ServiceProtocols.GPServer, MetadataV2ServiceProtocols.OgcApiProcesses],
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
             // Discovery/submit on the GP facade is anonymous by design (execution is
             // still authorized by the shared process-execute grant), matching the

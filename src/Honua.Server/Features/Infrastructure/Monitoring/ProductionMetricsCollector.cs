@@ -43,8 +43,8 @@ internal sealed class ProductionMetricsCollector : IDisposable
 
         _memoryUsage = _meter.CreateObservableGauge<double>(
             "honua_memory_usage_bytes",
-            () => GC.GetTotalMemory(false),
-            description: "Current memory usage in bytes");
+            () => Environment.WorkingSet,
+            description: "Current process working set memory in bytes");
 
         _cacheHitRatio = _meter.CreateObservableGauge<double>(
             "honua_cache_hit_ratio",
@@ -59,7 +59,7 @@ internal sealed class ProductionMetricsCollector : IDisposable
 
     public ProductionHealthMetrics GetHealthMetrics()
     {
-        var memoryUsage = GC.GetTotalMemory(false);
+        var memoryUsage = Environment.WorkingSet;
         var hasPoolUtilization = _connectionPoolMetrics.TryGetPoolUtilization(out var utilization);
         var cacheSnapshot = _cacheMetricsSnapshotProvider.GetCacheMetricsSnapshot();
         var cacheHitRatio = CalculateCacheHitRatio(cacheSnapshot);

@@ -500,8 +500,17 @@ internal sealed partial class JobExecutionService : BackgroundService
 
         if (ExecutionWorkerContractCompatibility.DescribeRefusal(job.Spec.ContractVersion) is { } contractRefusal)
         {
-            await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed, contractRefusal),
-                CancellationToken.None).ConfigureAwait(false);
+            if (job.Spec.ContractVersion > ExecutionWorkerLaunch.MaxSupportedContractVersion)
+            {
+                await AbandonJobAsync(job, workerId, contractRefusal,
+                    CancellationToken.None, forceRequeue: true).ConfigureAwait(false);
+            }
+            else
+            {
+                await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed, contractRefusal),
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
             cancellationTokens.Remove(operationId, workerId);
             return;
         }

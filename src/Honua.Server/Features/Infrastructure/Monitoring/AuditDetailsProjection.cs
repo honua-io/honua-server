@@ -76,6 +76,13 @@ internal static class AuditDetailsProjection
                 wrote |= WriteString(document.RootElement, writer, "operationId", 192);
                 var wroteMode = WriteString(document.RootElement, writer, "mode", 32);
                 var wroteStatus = WriteString(document.RootElement, writer, "status", 32);
+                var hasCurrentObject = document.RootElement.TryGetProperty("current", out var current)
+                    && current.ValueKind == JsonValueKind.Object;
+                if (!wroteMode && hasCurrentObject)
+                {
+                    wroteMode = WriteString(current, writer, "mode", 32);
+                }
+
                 wrote |= wroteMode || wroteStatus;
 
                 if (!wroteMode &&
@@ -92,10 +99,9 @@ internal static class AuditDetailsProjection
                     wrote = true;
                 }
 
-                if (document.RootElement.TryGetProperty("killSwitchEnabled", out var killSwitch) &&
-                    killSwitch.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                if (TryWriteBoolean(document.RootElement, writer, "killSwitchEnabled")
+                    || (hasCurrentObject && TryWriteBoolean(current, writer, "killSwitchEnabled")))
                 {
-                    writer.WriteBoolean("killSwitchEnabled", killSwitch.GetBoolean());
                     wrote = true;
                 }
 
@@ -151,6 +157,18 @@ internal static class AuditDetailsProjection
         writer.WriteEndObject();
         writer.Flush();
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static bool TryWriteBoolean(JsonElement root, Utf8JsonWriter writer, string propertyName)
+    {
+        if (!root.TryGetProperty(propertyName, out var property)
+            || property.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return false;
+        }
+
+        writer.WriteBoolean(propertyName, property.GetBoolean());
+        return true;
     }
 
     private static bool WriteString(

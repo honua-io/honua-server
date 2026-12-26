@@ -684,11 +684,54 @@ internal sealed partial class PostgreSqlLayerPublishingService
         };
     }
 
+    private enum FeatureServiceResolutionMode
+    {
+        RequireFeatureServerEnabled,
+        AllowDisabledFallback
+    }
+
+    private readonly record struct FeatureServiceLookup
+    {
+        public required string ServiceName { get; init; }
+
+        public int? LayerId { get; init; }
+
+        public required FeatureServiceResolutionMode Mode { get; init; }
+    }
+
     private static MetadataV2Service? ResolveUniquePublishedFeatureService(
         MetadataV2Graph graph,
         string serviceName,
         int? layerId)
+        => ResolveUniqueFeatureService(
+            graph,
+            new FeatureServiceLookup
+            {
+                ServiceName = serviceName,
+                LayerId = layerId,
+                Mode = FeatureServiceResolutionMode.RequireFeatureServerEnabled
+            });
+
+    private static MetadataV2Service? ResolveUniqueFeatureServiceForAdminRead(
+        MetadataV2Graph graph,
+        string serviceName,
+        int? layerId)
+        => ResolveUniqueFeatureService(
+            graph,
+            new FeatureServiceLookup
+            {
+                ServiceName = serviceName,
+                LayerId = layerId,
+                Mode = FeatureServiceResolutionMode.AllowDisabledFallback
+            });
+
+    private static MetadataV2Service? ResolveUniqueFeatureService(
+        MetadataV2Graph graph,
+        FeatureServiceLookup lookup)
     {
+        var serviceName = lookup.ServiceName;
+        var layerId = lookup.LayerId;
+        var requireFeatureServerEnabled = lookup.Mode == FeatureServiceResolutionMode.RequireFeatureServerEnabled;
         var matchingServices = graph.Services
             .Where(candidate =>
                 string.Equals(candidate.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) ||
@@ -698,10 +741,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
             string.Equals(candidate.Metadata.Id, serviceName, StringComparison.Ordinal));
         if (exactIdService is not null)
         {
+            var protocolEnabled = MetadataV2ServiceProtocols.IsProtocolEnabled(
+                exactIdService,
+                MetadataV2ServiceProtocols.FeatureServer);
             if (!IsFeatureServerService(graph, exactIdService) ||
-                !MetadataV2ServiceProtocols.IsProtocolEnabled(
-                    exactIdService,
-                    MetadataV2ServiceProtocols.FeatureServer))
+                (!protocolEnabled && (requireFeatureServerEnabled || matchingServices.Length > 1)))
             {
                 throw new LayerPublishingException(
                     LayerPublishingErrorKind.Conflict,
@@ -721,10 +765,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 candidate,
                 MetadataV2ServiceProtocols.FeatureServer))
             .ToArray();
-        // Protocol-disabled compatibility candidates can retain FeatureServer-shaped
-        // publications. Exclude them from name-based resolution even when none remain,
-        // so graph mutation and governance hydration match runtime routing.
-        matchingFeatureServices = protocolEnabledServices;
+        // Prefer candidates with FeatureServer enabled so runtime routing and mutation paths stay aligned.
+        // Admin layer listing/governance hydration may fall back to the sole matching FeatureServer-typed
+        // service even after the FeatureServer protocol is toggled off.
+        if (protocolEnabledServices.Length > 0 || requireFeatureServerEnabled)
+        {
+            matchingFeatureServices = protocolEnabledServices;
+        }
 
         MetadataV2Service? service = null;
         if (matchingFeatureServices.Length > 1)

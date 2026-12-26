@@ -1116,8 +1116,9 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void IndexSourceGovernanceByStorageLayer_WithDisabledNameOnly_ReturnsConflict()
+    public void IndexSourceGovernanceByStorageLayer_WithDisabledNameOnly_ResolvesService()
     {
+        var disabledMetadata = new MetadataV2ObjectMetadata { Id = "resource-disabled", License = "CC-BY-4.0" };
         var graph = new MetadataV2Graph
         {
             Services =
@@ -1131,7 +1132,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             ],
             Resources =
             [
-                new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "resource-disabled" } },
+                new MetadataV2Object { Metadata = disabledMetadata },
             ],
             StorageBindings =
             [
@@ -1154,11 +1155,10 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             ],
         };
 
-        var action = () => PostgreSqlLayerPublishingService.IndexSourceGovernanceByStorageLayer(graph, "shared");
+        var result = PostgreSqlLayerPublishingService.IndexSourceGovernanceByStorageLayer(graph, "shared");
 
-        var exception = action.Should().Throw<LayerPublishingException>().Which;
-        exception.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
-        AssertGeoServicesFeatureServerConflict(exception.Message);
+        result.Should().ContainSingle().Which.Should().Be(
+            new KeyValuePair<int, MetadataV2ObjectMetadata>(7, disabledMetadata));
     }
 
     [global::Xunit.Trait("Tier", "Fast")]

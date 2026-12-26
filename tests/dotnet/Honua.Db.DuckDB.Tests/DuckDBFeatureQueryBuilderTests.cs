@@ -255,6 +255,29 @@ public class DuckDBFeatureQueryBuilderTests
         Assert.DoesNotContain("ORDER BY", result.Sql);
     }
 
+    [Fact]
+    public void BuildStatisticsQuery_WithGroupsAndLimitWithoutOrderBy_OrdersByGroupFields()
+    {
+        var query = new FeatureQuery
+        {
+            OutStatistics = ImmutableArray.Create(
+                new StatisticDefinition
+                {
+                    StatisticType = StatisticType.Count,
+                    OnStatisticField = "name",
+                    OutStatisticFieldName = "count_name"
+                }),
+            GroupByFields = ImmutableArray.Create("type", "name"),
+            Limit = 50,
+            Offset = 10
+        };
+
+        var result = _builder.BuildStatisticsQuery(TestLayerId, query);
+
+        Assert.Contains("ORDER BY \"type\" ASC, \"name\" ASC LIMIT $1 OFFSET $2", result.Sql);
+        Assert.Equal(new object[] { 50, 10 }, result.WhereParameters);
+    }
+
     // An aggregate result set's columns are the declared statistic aliases plus the
     // group-by fields, so ORDER BY must be able to name them. Each clause is re-resolved
     // against those declarations, so only a declared name can reach the SQL.

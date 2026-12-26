@@ -1347,10 +1347,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         sql.Append(CultureInfo.InvariantCulture, $" HAVING {string.Join(" AND ", clauses)}");
     }
 
+    private static void AppendDefaultStatisticsOrderBy(SqlBuilder sql, FeatureQuery query)
+    {
+        if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query)
+            && query.GroupByFields is { IsDefaultOrEmpty: false } defaultGroups)
+        {
+            // Order by the group columns' output positions (see below) so JSONB keys
+            // reuse the exact grouped expression without binding duplicate parameters.
+            var positions = Enumerable.Range(1, defaultGroups.Length)
+                .Select(static position => $"{position.ToString(CultureInfo.InvariantCulture)} ASC");
+            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", positions)}");
+        }
+    }
+
     private void AppendStatisticsOrderBy(SqlBuilder sql, FeatureQuery query)
     {
         if (query.OrderBy is not { IsDefaultOrEmpty: false } orderBy)
         {
+            AppendDefaultStatisticsOrderBy(sql, query);
             return;
         }
 
