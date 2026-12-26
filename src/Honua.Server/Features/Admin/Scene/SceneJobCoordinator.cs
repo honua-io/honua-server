@@ -296,6 +296,12 @@ internal sealed partial class SceneJobCoordinator : IDisposable
 
     private async Task RecordFailureAsync(SceneJobEntry entry, Exception ex)
     {
+        ApplyFailure(entry, ex);
+        await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private void ApplyFailure(SceneJobEntry entry, Exception ex)
+    {
         switch (ex)
         {
             case OperationCanceledException:
@@ -306,35 +312,32 @@ internal sealed partial class SceneJobCoordinator : IDisposable
                 entry.MarkLimitExceeded(lex.Diagnostic);
                 SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, lex.Diagnostic.Code, lex.Message);
                 break;
-            case StagedUploadException upload:
-                var uploadCode = StagedUploadProblems.Describe(upload.Failure).Code;
-                entry.MarkFailed(uploadCode, upload.Message);
-                SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, uploadCode, upload.Message);
-                break;
-            case ValidationException vex:
-                var valCode = ExtractErrorCode(vex.Message, SceneGenerationErrorCodes.OptionsInvalid);
-                entry.MarkFailed(valCode, vex.Message);
-                SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, valCode, vex.Message);
-                break;
-            case CityGmlFormatException fex:
-                entry.MarkFailed(fex.Code, $"{fex.Code}: {fex.Message}");
-                SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, fex.Code, fex.Message);
-                break;
-            case LasFormatException lex:
-                entry.MarkFailed(lex.Code, $"{lex.Code}: {lex.Message}");
-                SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, lex.Code, lex.Message);
-                break;
             case SceneOutputUnwritableException unwritable:
                 entry.MarkFailed(unwritable.Code, unwritable.Message);
                 SceneJobCoordinatorLog.JobFailed(_logger, entry.JobId, entry.SourceKind, unwritable);
+                break;
+            case StagedUploadException or ValidationException or CityGmlFormatException or LasFormatException:
+                ApplyRejectedFailure(entry, ex);
                 break;
             default:
                 entry.MarkFailed("SCENE_JOB_FAILED", "Scene job failed unexpectedly; see server logs for diagnostic detail.");
                 SceneJobCoordinatorLog.JobFailed(_logger, entry.JobId, entry.SourceKind, ex);
                 break;
         }
+    }
 
-        await PersistAsync(entry, CancellationToken.None).ConfigureAwait(false);
+    private void ApplyRejectedFailure(SceneJobEntry entry, Exception ex)
+    {
+        var (code, message) = ex switch
+        {
+            StagedUploadException upload => (StagedUploadProblems.Describe(upload.Failure).Code, upload.Message),
+            ValidationException vex => (ExtractErrorCode(vex.Message, SceneGenerationErrorCodes.OptionsInvalid), vex.Message),
+            CityGmlFormatException fex => (fex.Code, $"{fex.Code}: {fex.Message}"),
+            LasFormatException lex => (lex.Code, $"{lex.Code}: {lex.Message}"),
+            _ => (SceneGenerationErrorCodes.OptionsInvalid, ex.Message),
+        };
+        entry.MarkFailed(code, message);
+        SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, code, message);
     }
 
     private async Task ReleaseJobAsync(

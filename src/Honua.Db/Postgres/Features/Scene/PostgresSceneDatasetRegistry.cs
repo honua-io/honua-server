@@ -318,7 +318,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         try
         {
             await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            var newRevision = await ExecuteRevisionCheckedUpdateAsync(connection, sql, record, cancellationToken)
+            var newRevision = await ExecuteRevisionCheckedUpdateAsync(new RevisionCheckedUpdate(connection, sql, record), cancellationToken)
                 .ConfigureAwait(false);
             _logUpdated(_logger, record.DatasetId, newRevision, null);
             return record with { Revision = newRevision, UpdatedAt = DateTimeOffset.UtcNow };
@@ -341,12 +341,16 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         }
     }
 
+    private readonly record struct RevisionCheckedUpdate(
+        DbConnection Connection,
+        string Sql,
+        SceneDatasetRecord Record);
+
     private static async Task<int> ExecuteRevisionCheckedUpdateAsync(
-        DbConnection connection,
-        string sql,
-        SceneDatasetRecord record,
+        RevisionCheckedUpdate update,
         CancellationToken cancellationToken)
     {
+        var (connection, sql, record) = update;
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         AddRecordParameters(command, record, includeInsertOnly: false);

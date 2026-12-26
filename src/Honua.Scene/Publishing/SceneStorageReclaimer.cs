@@ -181,9 +181,7 @@ internal sealed partial class SceneStorageReclaimer(
         try
         {
             var info = new DirectoryInfo(candidate);
-            var isServerOwned = info.Name.StartsWith(StagingPrefix, StringComparison.Ordinal)
-                || File.Exists(Path.Join(candidate, SceneAssetHydration.MarkerFileName));
-            if (!CanDeleteLocalDirectory(info, isServerOwned, sweep))
+            if (!IsServerOwnedDirectory(info) || !CanDeleteOwnedLocalDirectory(info, sweep))
             {
                 return false;
             }
@@ -198,9 +196,13 @@ internal sealed partial class SceneStorageReclaimer(
         }
     }
 
-    private static bool CanDeleteLocalDirectory(DirectoryInfo info, bool isServerOwned, LocalReclaimSweep sweep)
+    private static bool IsServerOwnedDirectory(DirectoryInfo info)
+        => info.Name.StartsWith(StagingPrefix, StringComparison.Ordinal)
+            || File.Exists(Path.Join(info.FullName, SceneAssetHydration.MarkerFileName));
+
+    private static bool CanDeleteOwnedLocalDirectory(DirectoryInfo info, LocalReclaimSweep sweep)
     {
-        if (!isServerOwned || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
         {
             return false;
         }

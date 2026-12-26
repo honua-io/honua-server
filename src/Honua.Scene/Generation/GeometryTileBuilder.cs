@@ -289,31 +289,38 @@ public static class GeometryTileBuilder
                 break;
 
             case SceneGeometryKind.Polygon:
-                var polygonTarget = new PolygonRingTarget
-                {
-                    Feature = feature,
-                    Ring = vertices,
-                    InteriorRings = feature.Geometry.InteriorRings,
-                    FeatureIndex = featureIndex,
-                    Extrusion = extrusion,
-                    Positions = positions,
-                    FeatureIds = featureIds,
-                };
-                if (feature.Geometry.Parts is { Count: > 0 } polygonParts)
-                {
-                    foreach (var ring in polygonParts)
-                    {
-                        ScenePolygonTriangulator.AppendPolygon(
-                            polygonTarget with { Ring = ring, InteriorRings = null },
-                            AppendPolygonVertex);
-                    }
-                }
-                else
-                {
-                    ScenePolygonTriangulator.AppendPolygon(polygonTarget, AppendPolygonVertex);
-                }
+                AppendPolygonGeometry(feature, extrusion, (featureIndex, positions, featureIds));
                 break;
         }
+    }
+
+    private static void AppendPolygonGeometry(
+        SceneFeature feature,
+        MetadataV2ExtrusionInfo? extrusion,
+        (float FeatureIndex, List<double> Positions, List<float> FeatureIds) buffer)
+    {
+        var polygonTarget = new PolygonRingTarget
+        {
+            Feature = feature,
+            Ring = feature.Geometry.Vertices,
+            InteriorRings = feature.Geometry.InteriorRings,
+            FeatureIndex = buffer.FeatureIndex,
+            Extrusion = extrusion,
+            Positions = buffer.Positions,
+            FeatureIds = buffer.FeatureIds,
+        };
+        if (feature.Geometry.Parts is { Count: > 0 } polygonParts)
+        {
+            foreach (var ring in polygonParts)
+            {
+                ScenePolygonTriangulator.AppendPolygon(
+                    polygonTarget with { Ring = ring, InteriorRings = null },
+                    AppendPolygonVertex);
+            }
+            return;
+        }
+
+        ScenePolygonTriangulator.AppendPolygon(polygonTarget, AppendPolygonVertex);
     }
 
     private static void AppendVertex(

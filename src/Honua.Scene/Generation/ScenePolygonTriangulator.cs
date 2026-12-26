@@ -39,62 +39,64 @@ internal static class ScenePolygonTriangulator
             return;
         }
 
+        var sink = new TriangulationSink(target, appendVertex);
         if (target.Extrusion is not { } extrusion)
         {
-            AppendTriangles(triangles, heightOverride: null, target, appendVertex);
+            AppendTriangles(triangles, heightOverride: null, sink);
             return;
         }
 
         var topHeight = SceneExtrusionResolver.ResolveTopHeightMeters(target.Feature, extrusion);
         var baseHeight = SceneExtrusionResolver.ResolveBaseHeightMeters(target.Feature, extrusion);
         var topZ = baseHeight + topHeight;
-        AppendTriangles(triangles, topZ, target, appendVertex);
+        AppendTriangles(triangles, topZ, sink);
         if (topHeight == 0)
         {
             return;
         }
 
-        AppendBottomTriangles(triangles, baseHeight, target, appendVertex);
-        AppendExtrusionWalls(new WallSpan(ringCount, baseHeight, topZ), target, appendVertex);
+        AppendBottomTriangles(triangles, baseHeight, sink);
+        AppendExtrusionWalls(new WallSpan(ringCount, baseHeight, topZ), sink);
     }
 
     private readonly record struct WallSpan(int RingCount, double BaseHeight, double TopZ);
 
+    private readonly record struct WallEdge(SceneVertex Current, SceneVertex Next, WallSpan Span);
+
+    private readonly record struct TriangulationSink(
+        PolygonRingTarget Target,
+        Action<SceneVertex, double?, PolygonRingTarget> AppendVertex);
+
     private static void AppendTriangles(
         List<(SceneVertex A, SceneVertex B, SceneVertex C)> triangles,
         double? heightOverride,
-        PolygonRingTarget target,
-        Action<SceneVertex, double?, PolygonRingTarget> appendVertex)
+        TriangulationSink sink)
     {
         foreach (var (a, b, c) in triangles)
         {
-            appendVertex(a, heightOverride, target);
-            appendVertex(b, heightOverride, target);
-            appendVertex(c, heightOverride, target);
+            sink.AppendVertex(a, heightOverride, sink.Target);
+            sink.AppendVertex(b, heightOverride, sink.Target);
+            sink.AppendVertex(c, heightOverride, sink.Target);
         }
     }
 
     private static void AppendBottomTriangles(
         List<(SceneVertex A, SceneVertex B, SceneVertex C)> triangles,
         double baseHeight,
-        PolygonRingTarget target,
-        Action<SceneVertex, double?, PolygonRingTarget> appendVertex)
+        TriangulationSink sink)
     {
         foreach (var (a, b, c) in triangles)
         {
-            appendVertex(a, baseHeight, target);
-            appendVertex(c, baseHeight, target);
-            appendVertex(b, baseHeight, target);
+            sink.AppendVertex(a, baseHeight, sink.Target);
+            sink.AppendVertex(c, baseHeight, sink.Target);
+            sink.AppendVertex(b, baseHeight, sink.Target);
         }
     }
 
-    private static void AppendExtrusionWalls(
-        WallSpan span,
-        PolygonRingTarget target,
-        Action<SceneVertex, double?, PolygonRingTarget> appendVertex)
+    private static void AppendExtrusionWalls(WallSpan span, TriangulationSink sink)
     {
-        AppendOuterWallRing(target.Ring, span, target, appendVertex);
-        if (target.InteriorRings is not { Count: > 0 } holes)
+        AppendOuterWallRing(sink.Target.Ring, span, sink);
+        if (sink.Target.InteriorRings is not { Count: > 0 } holes)
         {
             return;
         }
@@ -104,49 +106,37 @@ internal static class ScenePolygonTriangulator
             var holeCount = TrimClosingDuplicateCount(hole);
             if (holeCount >= 3)
             {
-                AppendHoleWallRing(hole, span with { RingCount = holeCount }, target, appendVertex);
+                AppendHoleWallRing(hole, span with { RingCount = holeCount }, sink);
             }
         }
     }
 
-    private static void AppendOuterWallRing(
-        IReadOnlyList<SceneVertex> ring,
-        WallSpan span,
-        PolygonRingTarget target,
-        Action<SceneVertex, double?, PolygonRingTarget> appendVertex)
+    private static void AppendOuterWallRing(IReadOnlyList<SceneVertex> ring, WallSpan span, TriangulationSink sink)
     {
         for (var i = 0; i < span.RingCount; i++)
         {
-            AppendWallQuad(ring[i], ring[(i + 1) % span.RingCount], span, target, appendVertex);
+            AppendWallQuad(new WallEdge(ring[i], ring[(i + 1) % span.RingCount], span), sink);
         }
     }
 
-    private static void AppendHoleWallRing(
-        IReadOnlyList<SceneVertex> ring,
-        WallSpan span,
-        PolygonRingTarget target,
-        Action<SceneVertex, double?, PolygonRingTarget> appendVertex)
+    private static void AppendHoleWallRing(IReadOnlyList<SceneVertex> ring, WallSpan span, TriangulationSink sink)
     {
         for (var i = 0; i < span.RingCount; i++)
         {
-            AppendWallQuad(ring[(i + 1) % span.RingCount], ring[i], span, target, appendVertex);
+            AppendWallQuad(new WallEdge(ring[(i + 1) % span.RingCount], ring[i], span), sink);
         }
     }
 
-    private static void AppendWallQuad(
-        SceneVertex current,
-        SceneVertex next,
-        WallSpan span,
-        PolygonRingTarget target,
-        Action<SceneVertex, double?, PolygonRingTarget> appendVertex)
+    private static void AppendWallQuad(WallEdge edge, TriangulationSink sink)
     {
-        appendVertex(current, span.BaseHeight, target);
-        appendVertex(next, span.BaseHeight, target);
-        appendVertex(next, span.TopZ, target);
+        var (current, next, span) = edge;
+        sink.AppendVertex(current, span.BaseHeight, sink.Target);
+        sink.AppendVertex(next, span.BaseHeight, sink.Target);
+        sink.AppendVertex(next, span.TopZ, sink.Target);
 
-        appendVertex(current, span.BaseHeight, target);
-        appendVertex(next, span.TopZ, target);
-        appendVertex(current, span.TopZ, target);
+        sink.AppendVertex(current, span.BaseHeight, sink.Target);
+        sink.AppendVertex(next, span.TopZ, sink.Target);
+        sink.AppendVertex(current, span.TopZ, sink.Target);
     }
 
     private static int TrimClosingDuplicateCount(IReadOnlyList<SceneVertex> ring)

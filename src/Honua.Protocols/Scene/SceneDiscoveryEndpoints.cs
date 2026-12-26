@@ -82,8 +82,8 @@ internal static partial class SceneDiscoveryEndpoints
 
         try
         {
-            var response = await BuildListResponseAsync(context, registry, options.Value ?? new SceneDatasetOptions(), cancellationToken)
-                .ConfigureAwait(false);
+            var request = new SceneListRequest(context, registry, options.Value ?? new SceneDatasetOptions());
+            var response = await BuildListResponseAsync(request, cancellationToken).ConfigureAwait(false);
             return response;
         }
         // Endpoint boundary: catch-all is intentional here, translated to a logged 500 below.
@@ -94,12 +94,16 @@ internal static partial class SceneDiscoveryEndpoints
         }
     }
 
+    private readonly record struct SceneListRequest(
+        HttpContext Context,
+        ISceneDatasetRegistry Registry,
+        SceneDatasetOptions Options);
+
     private static async Task<IResult> BuildListResponseAsync(
-        HttpContext context,
-        ISceneDatasetRegistry registry,
-        SceneDatasetOptions options,
+        SceneListRequest request,
         CancellationToken cancellationToken)
     {
+        var context = request.Context;
         var includeInactive = ParseBoolean(context.Request.Query["includeDisabled"].ToString());
         if (includeInactive)
         {
@@ -122,27 +126,36 @@ internal static partial class SceneDiscoveryEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, pagination.Error);
         }
 
-        var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-        var registration = context.RequestServices.GetService<ISceneRegistrationService>();
+        var payload = await BuildListPayloadAsync(request, (includeInactive, filters, pagination), cancellationToken)
+            .ConfigureAwait(false);
+        return Results.Json(payload, PublicSceneDiscoveryJsonContext.Default.PublicSceneListResponse);
+    }
+
+    private static async Task<PublicSceneListResponse> BuildListPayloadAsync(
+        SceneListRequest request,
+        (bool IncludeInactive, SceneDiscoveryListFilters Filters, PaginationParseResult Pagination) query,
+        CancellationToken cancellationToken)
+    {
+        var baseUrl = BaseUrlResolver.GetBaseUrl(request.Context);
+        var registration = request.Context.RequestServices.GetService<ISceneRegistrationService>();
         var entries = await EnumerateCatalogEntriesAsync(
-            context, registration, registry, options, includeInactive, cancellationToken).ConfigureAwait(false);
+            request.Context, registration, request.Registry, request.Options, query.IncludeInactive, cancellationToken).ConfigureAwait(false);
 
         var filtered = entries
-            .Where(entry => MatchesFilters(entry, filters))
+            .Where(entry => MatchesFilters(entry, query.Filters))
             .Select(entry => ToSummary(entry, baseUrl))
             .OrderBy(scene => scene.Id, StringComparer.Ordinal)
             .ToArray();
 
-        var page = pagination.IsRequested
-            ? filtered.Skip(pagination.Offset ?? 0).Take(pagination.Limit ?? MaxPageLimit).ToArray()
+        var page = query.Pagination.IsRequested
+            ? filtered.Skip(query.Pagination.Offset ?? 0).Take(query.Pagination.Limit ?? MaxPageLimit).ToArray()
             : filtered;
 
-        var payload = new PublicSceneListResponse
+        return new PublicSceneListResponse
         {
             Scenes = page,
-            TotalCount = pagination.IsRequested ? filtered.Length : null
+            TotalCount = query.Pagination.IsRequested ? filtered.Length : null
         };
-        return Results.Json(payload, PublicSceneDiscoveryJsonContext.Default.PublicSceneListResponse);
     }
 
     private static async Task<IResult> HandleGetScene(
