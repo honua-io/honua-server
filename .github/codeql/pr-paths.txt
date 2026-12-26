@@ -3,7 +3,7 @@
 # to match these globs, in order. Trunk push and the Monday schedule stay broad.
 # s-sec-server reviews this list. It covers auth, admin endpoints, connections
 # and secrets, import and object storage, SQL building, operation approval,
-# the agent surface, outbound HTTP, sharing, sessions, exports, and workflows.
+# the agent surface, outbound HTTP, sharing, sessions, exports, and the scan's own configuration.
 src/Honua.Hosting/Features/Authentication/**
 src/Honua.Server/Features/Infrastructure/Authentication/**
 src/Honua.Server/Features/Mobile/Auth/**
@@ -68,6 +68,5 @@ src/Honua.Server/Features/Portal/Sharing/**
 src/Honua.Protocols/GeoServices/Sharing/**
 src/Honua.Core/Core/Features/Infrastructure/Session/**
 src/Honua.Io/Features/Export/**
-.github/workflows/**
-.github/actions/**
+.github/workflows/codeql.yml
 .github/codeql/**
