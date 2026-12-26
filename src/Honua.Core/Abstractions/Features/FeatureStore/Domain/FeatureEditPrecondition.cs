@@ -208,7 +208,7 @@ public static class FeatureStateToken
                 return;
 
             case JsonValueKind.Number:
-                writer.WriteNumberValue(element.GetDouble());
+                writer.WriteRawValue(element.GetRawText(), skipInputValidation: true);
                 return;
 
             case JsonValueKind.True:

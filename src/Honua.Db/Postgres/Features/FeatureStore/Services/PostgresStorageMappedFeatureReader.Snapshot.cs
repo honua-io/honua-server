@@ -50,7 +50,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return null;
         }
 
-        var row = ReadManagedSnapshotFeature(reader, new ManagedSnapshotReadContext(ResolveSnapshotOrdinals(reader), FeatureAttributeReadContext.Uncached));
+        var row = ReadManagedSnapshotFeature(reader, new ManagedSnapshotReadContext(ResolveSnapshotOrdinals(reader), FeatureAttributeReadContext.ExactNumbers));
         ReportOmittedGeometries(row.GeometryOmitted ? 1 : 0, query);
         return row.Feature;
     }

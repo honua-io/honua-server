@@ -344,4 +344,24 @@ public sealed class AttributeRuleEngineTests
         public void OnUnsupported(MetadataV2Object resource, MetadataV2AttributeRule rule)
             => Unsupported.Add(rule.Name);
     }
+
+    [UnitTest]
+    public void Calculate_LongDecimalJoinedToText_PreservesEveryStoredDigit()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("{\"amount\":12345678901234567890.123456789012}");
+        var resource = ResourceWithRules(new MetadataV2AttributeRule
+        {
+            Name = "label",
+            Type = MetadataV2AttributeRuleType.Calculation,
+            FieldName = "label",
+            ScriptExpression = "return $feature.code + ':' + $feature.amount;",
+            IsEnabled = true,
+        });
+        var attrs = Attributes(("code", "ID"), ("amount", doc.RootElement.GetProperty("amount").Clone()));
+
+        var result = AttributeRuleEngine.Apply(resource, attrs, AttributeRuleEditEvent.Insert);
+
+        result.IsValid.Should().BeTrue();
+        result.Attributes["label"].Should().Be("ID:12345678901234567890.123456789012");
+    }
 }

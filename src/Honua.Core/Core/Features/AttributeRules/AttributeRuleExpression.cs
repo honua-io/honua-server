@@ -100,6 +100,21 @@ public static class AttributeRuleExpression
         return trimmed;
     }
 
+    internal static decimal? TryParseDecimal(object? value) => value switch
+    {
+        decimal m => m,
+        long l => l,
+        int i => i,
+        short s => s,
+        byte b => b,
+        string str when decimal.TryParse(str, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
+        System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } el
+            when el.TryGetDecimal(out var parsed) => parsed,
+        System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } el
+            when decimal.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
+        _ => null
+    };
+
     internal static bool TryToDouble(object? value, out double result)
     {
         switch (value)
@@ -124,6 +139,14 @@ public static class AttributeRuleExpression
                 return true;
             case byte b:
                 result = b;
+                return true;
+            case System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } el
+                when el.TryGetDouble(out var parsed):
+                result = parsed;
+                return true;
+            case System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } el
+                when double.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed):
+                result = parsed;
                 return true;
             case string str when double.TryParse(str, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed):
                 result = parsed;
@@ -553,6 +576,8 @@ public static class AttributeRuleExpression
                 string s => s,
                 bool b => b ? "true" : "false",
                 double d => d.ToString(CultureInfo.InvariantCulture),
+                System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } el => el.GetRawText(),
+                System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } el => el.GetString() ?? string.Empty,
                 _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty
             };
 
@@ -774,6 +799,18 @@ public static class AttributeRuleExpression
                 return op == "==" ? equal : !equal;
             }
 
+            if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)
+            {
+                return op switch
+                {
+                    "<" => ld < rd,
+                    "<=" => ld <= rd,
+                    ">" => ld > rd,
+                    ">=" => ld >= rd,
+                    _ => Fail()
+                };
+            }
+
             if (!TryToDouble(left, out var l) || !TryToDouble(right, out var r))
             {
                 return Fail();
@@ -794,6 +831,11 @@ public static class AttributeRuleExpression
             if (left is null || right is null)
             {
                 return left is null && right is null;
+            }
+
+            if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)
+            {
+                return ld == rd;
             }
 
             if (TryToDouble(left, out var l) && TryToDouble(right, out var r))
