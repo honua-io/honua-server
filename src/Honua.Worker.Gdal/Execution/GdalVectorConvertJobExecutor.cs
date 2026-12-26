@@ -145,12 +145,13 @@ internal sealed partial class GdalVectorConvertJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(80, "Encoding conversion artifact", cancellationToken).ConfigureAwait(false);
 
-            var (publishPath, publishContentType) = PreparePublishArtifact(workspace, outputPath, targetMeta);
-            var outputLength = new FileInfo(publishPath).Length;
-            if (outputLength == 0)
+            if (new FileInfo(outputPath).Length == 0)
             {
                 return JobExecutionResult.Failed("ogr2ogr produced an empty output dataset.");
             }
+
+            var (publishPath, publishContentType) = PreparePublishArtifact(workspace, outputPath, targetMeta);
+            var outputLength = new FileInfo(publishPath).Length;
 
             var publishError = await GdalArtifactPublisher.PublishFileAsync(
                 context,
