@@ -181,8 +181,17 @@ internal static partial class ServiceCollectionExtensions
         // Postgres provider, so the sink.honua-layer executor can load into a named catalog
         // layer via the catalog NpgsqlDataSource. Absent in lean deployments, where the
         // executor fails the node closed with a clear message.
-        services.TryAddScoped<Honua.Core.Features.Geoprocessing.Abstractions.IFeatureLayerCopyService,
-            Features.Geoprocessing.PostgresFeatureLayerCopyService>();
+        services.TryAddScoped<Honua.Core.Features.Geoprocessing.Abstractions.IFeatureLayerCopyService>(
+            serviceProvider => new Features.Geoprocessing.PostgresFeatureLayerCopyService(new Features.Geoprocessing.FeatureLayerCopyServices
+            {
+                Router = serviceProvider.GetRequiredService<FeatureProviderQueryRouter>(),
+                Connections = serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                Metadata = serviceProvider.GetRequiredService<IMetadataV2GraphStore>(),
+                Publisher = serviceProvider.GetRequiredService<ILayerPublishingService>(),
+                FieldMasks = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskSource>(),
+                RlsPolicies = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IRlsPolicyStore>(),
+                FieldMaskPolicies = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskPolicyStore>(),
+            }));
         services.TryAddSingleton<Honua.Core.Features.Geoprocessing.Abstractions.IHonuaLayerSink>(
             serviceProvider => new Features.Geoprocessing.PostgresHonuaLayerSink(
                 serviceProvider.GetRequiredService<NpgsqlDataSource>(),

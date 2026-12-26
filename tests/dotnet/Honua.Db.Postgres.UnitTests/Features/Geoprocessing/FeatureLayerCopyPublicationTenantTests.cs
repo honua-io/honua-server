@@ -174,7 +174,15 @@ public sealed class FeatureLayerCopyPublicationTenantTests
 #pragma warning restore CA2012
         _connections.OpenConnectionAsync(Arg.Any<CancellationToken>())
             .Returns(Task.FromException<System.Data.Common.DbConnection>(_checkpoint));
-        return new PostgresFeatureLayerCopyService(router, _connections, metadata, Substitute.For<ILayerPublishingService>(), null, rlsPolicies, fieldMaskPolicies);
+        return new PostgresFeatureLayerCopyService(new FeatureLayerCopyServices
+        {
+            Router = router,
+            Connections = _connections,
+            Metadata = metadata,
+            Publisher = Substitute.For<ILayerPublishingService>(),
+            RlsPolicies = rlsPolicies,
+            FieldMaskPolicies = fieldMaskPolicies,
+        });
     }
 
     private static MetadataV2GraphSnapshot CreateSnapshot(bool authorizedFirst, string alternateTenant)

@@ -112,13 +112,15 @@ internal sealed class AdminConnectImportOperationExecutor(
         // The replay reads the caller's isolated test schema; hosts honor the header only with HONUA_TEST_SCHEMA_HEADERS on.
         CopyHeader(current, message, "X-Honua-Test-Schema");
         AdminOperationLoopbackTls.PinServedCertificate(message, current);
-        var authorizedUrlImport = (OperationId is "admin.import.upload-url" or "admin.import.upload-object") &&
+        var importLoadMode = (OperationId is "admin.import.upload-url" or "admin.import.upload-object")
+            ? ResolveImportLoadMode(request)
+            : null;
+        var authorizedUrlImport = importLoadMode is { } resolvedLoadMode &&
             current.User.Identity?.IsAuthenticated == true &&
             !string.IsNullOrWhiteSpace(context.OperationInstanceId) &&
             !string.IsNullOrWhiteSpace(context.AuditId) &&
-            TryResolveImportLoadMode(request, out var importLoadMode) &&
             await ImportAdminAuthorization.IsAuthorizedAsync(
-                new ImportAuthorizationRequest(current, current.User, importLoadMode),
+                new ImportAuthorizationRequest(current, current.User, resolvedLoadMode),
                 cancellationToken).ConfigureAwait(false);
         AdminApiKeyRecord? executionCredential = null;
         if (!string.IsNullOrWhiteSpace(context.ApprovedProposalId) || authorizedUrlImport)
@@ -337,29 +339,19 @@ internal sealed class AdminConnectImportOperationExecutor(
         return content;
     }
 
-    private static bool TryResolveImportLoadMode(OperationRequest request, out ImportLoadMode loadMode)
+    private static ImportLoadMode? ResolveImportLoadMode(OperationRequest request)
     {
         var rawLoadMode = request.Parameters
             .FirstOrDefault(static pair => string.Equals(pair.Key, "loadMode", StringComparison.OrdinalIgnoreCase))
             .Value;
-        switch (rawLoadMode?.Trim().ToLowerInvariant())
+        return rawLoadMode?.Trim().ToLowerInvariant() switch
         {
-            case null or "" or "createonly":
-                loadMode = ImportLoadMode.CreateOnly;
-                return true;
-            case "createvalidated":
-                loadMode = ImportLoadMode.CreateValidated;
-                return true;
-            case "append":
-                loadMode = ImportLoadMode.Append;
-                return true;
-            case "replace":
-                loadMode = ImportLoadMode.Replace;
-                return true;
-            default:
-                loadMode = default;
-                return false;
-        }
+            null or "" or "createonly" => ImportLoadMode.CreateOnly,
+            "createvalidated" => ImportLoadMode.CreateValidated,
+            "append" => ImportLoadMode.Append,
+            "replace" => ImportLoadMode.Replace,
+            _ => null,
+        };
     }
 
     internal static Dictionary<string, string> ReadQueuedResources(string payload)

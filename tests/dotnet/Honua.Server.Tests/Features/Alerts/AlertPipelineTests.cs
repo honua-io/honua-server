@@ -161,59 +161,55 @@ public sealed class AlertPipelineTests
             ],
         Resources =
             [
-                CreateDatasetResource("res-ext", "ext", MetadataV2ObjectType.FeatureDataset, "bind-ext"),
-                CreateDatasetResource("res-img", "img", MetadataV2ObjectType.RasterDataset, "bind-img"),
-                CreateDatasetResource("res-mgd", "mgd", MetadataV2ObjectType.FeatureDataset, "bind-mgd")
+                CreateDatasetResource(("res-ext", "ext"), MetadataV2ObjectType.FeatureDataset, "bind-ext"),
+                CreateDatasetResource(("res-img", "img"), MetadataV2ObjectType.RasterDataset, "bind-img"),
+                CreateDatasetResource(("res-mgd", "mgd"), MetadataV2ObjectType.FeatureDataset, "bind-mgd")
             ],
         StorageBindings =
             [
-                CreateStorageBinding("bind-ext", "res-ext", "conn-other", "public.ext"),
-                CreateStorageBinding("bind-img", "res-img", null, "public.img"),
-                CreateStorageBinding("bind-mgd", "res-mgd", null, "honua.features")
+                CreateStorageBinding(("bind-ext", "res-ext"), ("conn-other", "public.ext")),
+                CreateStorageBinding(("bind-img", "res-img"), (null, "public.img")),
+                CreateStorageBinding(("bind-mgd", "res-mgd"), (null, "honua.features"))
             ],
         Publications =
             [
-                CreatePublication("pub-ext", "svc-ext", "res-ext", "bind-ext"),
-                CreatePublication("pub-img", "svc-img", "res-img", "bind-img"),
-                CreatePublication("pub-mgd", "svc-mgd", "res-mgd", "bind-mgd")
+                CreatePublication("pub-ext", ("svc-ext", "res-ext"), "bind-ext"),
+                CreatePublication("pub-img", ("svc-img", "res-img"), "bind-img"),
+                CreatePublication("pub-mgd", ("svc-mgd", "res-mgd"), "bind-mgd")
             ]
     };
 
     private static MetadataV2Object CreateDatasetResource(
-        string id,
-        string name,
+        (string Id, string Name) identity,
         MetadataV2ObjectType type,
         string bindingId) => new()
         {
-            Metadata = new MetadataV2ObjectMetadata { Id = id, Name = name },
+            Metadata = new MetadataV2ObjectMetadata { Id = identity.Id, Name = identity.Name },
             Type = type,
             PrimaryStorageBindingId = bindingId,
             StorageBindingIds = [bindingId]
         };
 
     private static MetadataV2StorageBinding CreateStorageBinding(
-        string id,
-        string resourceId,
-        string? connectionId,
-        string locator) => new()
+        (string Id, string ResourceId) identity,
+        (string? ConnectionId, string Locator) target) => new()
         {
-            Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id },
-            ResourceId = resourceId,
-            ConnectionId = connectionId,
+            Metadata = new MetadataV2ObjectMetadata { Id = identity.Id, Name = identity.Id },
+            ResourceId = identity.ResourceId,
+            ConnectionId = target.ConnectionId,
             StorageType = MetadataV2StorageType.RelationalTable,
-            Locator = locator,
+            Locator = target.Locator,
             StorageLayerId = 7
         };
 
     private static MetadataV2Layer CreatePublication(
         string id,
-        string serviceId,
-        string resourceId,
+        (string ServiceId, string ResourceId) target,
         string bindingId) => new()
         {
             Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id },
-            ServiceId = serviceId,
-            ResourceId = resourceId,
+            ServiceId = target.ServiceId,
+            ResourceId = target.ResourceId,
             StorageBindingId = bindingId,
             LayerIndex = 0
         };
