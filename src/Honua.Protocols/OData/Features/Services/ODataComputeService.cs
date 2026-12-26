@@ -237,7 +237,7 @@ internal static partial class ODataComputeService
         {
             ODataComputeFunction.Floor => Math.Floor(result),
             ODataComputeFunction.Ceiling => Math.Ceiling(result),
-            ODataComputeFunction.Round => Math.Round(result, MidpointRounding.ToEven),
+            ODataComputeFunction.Round => Math.Round(result, MidpointRounding.AwayFromZero),
             _ => result
         };
         return double.IsFinite(evaluated) ? evaluated : null;

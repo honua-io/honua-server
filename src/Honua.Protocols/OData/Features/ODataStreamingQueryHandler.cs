@@ -283,9 +283,13 @@ internal sealed partial class ODataStreamingQueryHandler(
 
                 var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
                 var result = await _querySearchService.HandleApplyAsync(
-                    new(resolvedLayerId.Value, apply, filter, baseUrl, context)
+                    new(resolvedLayerId.Value, apply, layerId.HasValue ? null : filter, baseUrl, context)
                     {
+                        Bbox = bboxFilter,
                         ResultOptions = new ODataApplyResultOptions(orderby, new ODataResultPage(skipValue, topValue), countValue == true ? ODataResultCount.Included : ODataResultCount.Omitted)
+                        {
+                            Filter = layerId.HasValue ? filter : null
+                        }
                     },
                     effectiveToken);
                 if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
@@ -352,7 +356,8 @@ internal sealed partial class ODataStreamingQueryHandler(
                     select,
                     expand,
                     context,
-                    effectiveToken);
+                    effectiveToken,
+                    bboxFilter);
                 if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
                 {
                     result = new ODataSearchResult
@@ -611,7 +616,8 @@ internal sealed partial class ODataStreamingQueryHandler(
                     IncludeContext = includeContext,
                     ComputeExpressions = computeExpressions,
                     GeometryService = _geometryService,
-                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.None
+                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.None,
+                    Ieee754Compatible = ODataProtocolHeaders.IsIeee754Compatible(context.Request, format)
                 },
                 effectiveToken);
 

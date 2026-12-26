@@ -174,6 +174,7 @@ internal sealed class ODataQueryParameterAdapter(
 
             if (allowedVirtualSelections.Contains(segment))
             {
+                AddComputeDependencyFields(segment, compute, availableFields, (seen, builder));
                 continue;
             }
 
@@ -190,6 +191,32 @@ internal sealed class ODataQueryParameterAdapter(
         }
 
         return builder.Count == 0 ? ImmutableArray<string>.Empty : builder.ToImmutable();
+    }
+
+    private static void AddComputeDependencyFields(
+        string selectedName,
+        string? compute,
+        Dictionary<string, MetadataV2Field> availableFields,
+        (HashSet<string> Seen, ImmutableArray<string>.Builder Builder) target)
+    {
+        if (string.IsNullOrWhiteSpace(compute) || !ODataComputeService.TryParse(compute, out var expressions, out _))
+        {
+            return;
+        }
+
+        foreach (var expr in expressions.Where(e => e.Alias.Equals(selectedName, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (availableFields.TryGetValue(expr.LeftOperand, out var leftField) && target.Seen.Add(leftField.Name))
+            {
+                target.Builder.Add(leftField.Name);
+            }
+
+            if (expr.HasOperator && !expr.RightIsLiteral &&
+                availableFields.TryGetValue(expr.RightOperand, out var rightField) && target.Seen.Add(rightField.Name))
+            {
+                target.Builder.Add(rightField.Name);
+            }
+        }
     }
 
     private static ImmutableArray<OrderByClause>? ParseOrderByV2(string? orderBy, MetadataV2Object resource)

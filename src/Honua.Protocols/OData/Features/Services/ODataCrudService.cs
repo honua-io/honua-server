@@ -174,7 +174,7 @@ internal sealed partial class ODataCrudService
             }
 
             var attributesResult = resource.ValidateAttributesV2(
-                ODataExactNumbers.Read(payload.Attributes, resource),
+                ODataExactNumbers.Read(payload.Attributes, resource, request.Ieee754Compatible),
                 ValidationExtensions.AttributeValidationMode.Strict);
             if (!attributesResult.IsValid)
             {
@@ -343,7 +343,7 @@ internal sealed partial class ODataCrudService
                 ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, object?>(existingFeatureValue.Attributes, StringComparer.OrdinalIgnoreCase);
             var submittedAttributes = UpdateEchoes.Omit(
-                resource, ODataExactNumbers.Read(payload.Attributes, resource), existingFeatureValue.Attributes);
+                resource, ODataExactNumbers.Read(payload.Attributes, resource, request.Ieee754Compatible), existingFeatureValue.Attributes);
             if (submittedAttributes.Count > 0)
             {
                 var attributesResult = resource.ValidateUpdateV2(

@@ -173,18 +173,19 @@ public sealed class ODataFilterParser
     {
         var expression = ParseUnaryExpression();
 
-        while (Match(ODataFilterTokenType.Mul) || Match(ODataFilterTokenType.Div) || Match(ODataFilterTokenType.Mod))
+        while (Match(ODataFilterTokenType.Mul) || Match(ODataFilterTokenType.Div) || Match(ODataFilterTokenType.DivBy) || Match(ODataFilterTokenType.Mod))
         {
             var opToken = Previous();
             var right = ParseUnaryExpression();
             var op = opToken.Type switch
             {
                 ODataFilterTokenType.Mul => BinaryOperator.Multiply,
-                ODataFilterTokenType.Div => BinaryOperator.Divide,
+                ODataFilterTokenType.Div => BinaryOperator.Div,
+                ODataFilterTokenType.DivBy => BinaryOperator.Divide,
                 ODataFilterTokenType.Mod => BinaryOperator.Modulo,
                 _ => throw new ODataFilterParseException("Unsupported arithmetic operator", opToken.Position)
             };
-            if (op is BinaryOperator.Divide or BinaryOperator.Modulo && FilterPredicateValidation.IsZeroNumericLiteral(right))
+            if (op is BinaryOperator.Divide or BinaryOperator.Div or BinaryOperator.Modulo && FilterPredicateValidation.IsZeroNumericLiteral(right))
             {
                 throw new ODataFilterParseException("Division or modulo by zero is not allowed.", opToken.Position);
             }
@@ -880,6 +881,12 @@ public sealed class ODataFilterParser
                 return inner.Operator == BinaryOperator.Equal
                     ? BuildNullSafeNotEqual(inner.Left, inner.Right)
                     : BuildNullSafeNegatedRelational(inner);
+            case BinaryOperator.Or:
+                // OData 4.01: not (a eq 1 or a eq 2) must keep null rows, matching not (a in (1, 2)).
+                return new BinaryExpression(
+                    RewriteNegatedComparison(binary.Left),
+                    BinaryOperator.And,
+                    RewriteNegatedComparison(binary.Right));
             default:
                 return new UnaryExpression(UnaryOperator.Not, operand);
         }

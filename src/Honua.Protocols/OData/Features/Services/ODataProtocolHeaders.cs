@@ -47,6 +47,35 @@ internal static class ODataProtocolHeaders
         => Version.TryParse(string.IsNullOrWhiteSpace(version) ? maxVersion : version, out var payloadVersion)
             && payloadVersion < CurrentParsedVersion;
 
+    // OData JSON 4.01 section 3.2: IEEE754Compatible=true serializes Edm.Int64, Edm.Decimal, and counts as strings.
+    public static bool IsIeee754Compatible(HttpRequest request, string? format)
+    {
+        if (!string.IsNullOrWhiteSpace(format))
+        {
+            return IsIeee754CompatibleMediaType(format);
+        }
+
+        return IsIeee754CompatibleMediaType(request.Headers.Accept.ToString());
+    }
+
+    public static bool IsIeee754CompatibleMediaType(string? mediaType)
+    {
+        if (string.IsNullOrWhiteSpace(mediaType))
+        {
+            return false;
+        }
+
+        return mediaType.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .SelectMany(static part => part.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Any(static param =>
+            {
+                var eq = param.IndexOf('=', StringComparison.Ordinal);
+                return eq > 0
+                    && param[..eq].Trim().Equals("IEEE754Compatible", StringComparison.OrdinalIgnoreCase)
+                    && param[(eq + 1)..].Trim().Trim('"').Equals("true", StringComparison.OrdinalIgnoreCase);
+            });
+    }
+
     private static void AppendVary(IHeaderDictionary headers, string value)
     {
         if (!headers.TryGetValue(VaryHeader, out var existing) || StringValues.IsNullOrEmpty(existing))

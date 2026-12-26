@@ -46,7 +46,8 @@ internal sealed partial class ODataAggregationHandler
         string? filter,
         string baseUrl,
         int? publicLayerId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        BoundingBox? bbox = null)
     {
         ArgumentNullException.ThrowIfNull(resource);
 
@@ -63,6 +64,18 @@ internal sealed partial class ODataAggregationHandler
         // plausible but incorrect aggregate. Apply the same bound to every transform.
         var query = new FeatureQuery { Limit = _maxInputRows + 1 };
         query = ApplyODataFilter(query, filter, resource, publicLayerId);
+        if (bbox is { } box)
+        {
+            query = query with
+            {
+                SpatialFilter = SpatialFilterHelpers.CreateBboxSpatialFilter(
+                    box.MinX,
+                    box.MinY,
+                    box.MaxX,
+                    box.MaxY,
+                    box.SpatialReferenceId ?? resource.ReadSrid() ?? 4326)
+            };
+        }
 
         var hiddenFields = resource.HiddenSchemaFieldNames();
 
@@ -644,8 +657,8 @@ internal sealed partial class ODataAggregationHandler
 
         private double _sum;
         private long _count;
-        private double? _min;
-        private double? _max;
+        private object? _minValue;
+        private object? _maxValue;
         private HashSet<string>? _distinct;
 
         public void Add(object? value)
@@ -664,11 +677,48 @@ internal sealed partial class ODataAggregationHandler
                     _distinct ??= new HashSet<string>(StringComparer.Ordinal);
                     _distinct.Add(GetDistinctKey(value));
                     return;
+                case "min":
+                case "max":
+                    UpdateExtremum(value);
+                    return;
             }
 
             if (NumericValue(value) is { } number)
             {
                 AddNumber(number);
+            }
+        }
+
+        private void UpdateExtremum(object value)
+        {
+            _count++;
+            var candidate = value is string text && ODataDecimalText.Parse(text) is { } exact ? (object)exact : value;
+            var current = Function == "min" ? _minValue : _maxValue;
+            if (current is null)
+            {
+                AssignExtremum(value);
+                return;
+            }
+
+            var currentComparable = current is string textCurrent && ODataDecimalText.Parse(textCurrent) is { } exactCurrent
+                ? (object)exactCurrent
+                : current;
+            var comparison = ODataApplyResultShaper.ResultValueComparer.Instance.Compare(candidate, currentComparable);
+            if ((Function == "min" && comparison < 0) || (Function == "max" && comparison > 0))
+            {
+                AssignExtremum(value);
+            }
+        }
+
+        private void AssignExtremum(object value)
+        {
+            if (Function == "min")
+            {
+                _minValue = value;
+            }
+            else
+            {
+                _maxValue = value;
             }
         }
 
@@ -682,12 +732,6 @@ internal sealed partial class ODataAggregationHandler
                 case "average":
                     _sum += number;
                     break;
-                case "min":
-                    _min = _min.HasValue ? Math.Min(_min.Value, number) : number;
-                    break;
-                case "max":
-                    _max = _max.HasValue ? Math.Max(_max.Value, number) : number;
-                    break;
                 default:
                     throw new ArgumentException($"Unsupported aggregate function: {Function}");
             }
@@ -700,8 +744,8 @@ internal sealed partial class ODataAggregationHandler
             {
                 "sum" => _count == 0 || !double.IsFinite(_sum) ? null : _sum,
                 "avg" or "average" => _count == 0 || !double.IsFinite(_sum / _count) ? null : _sum / _count,
-                "min" => _count == 0 ? null : _min,
-                "max" => _count == 0 ? null : _max,
+                "min" => _count == 0 ? null : _minValue,
+                "max" => _count == 0 ? null : _maxValue,
                 "count" => _count,
                 "countdistinct" => _distinct?.Count ?? 0,
                 _ => throw new ArgumentException($"Unsupported aggregate function: {Function}")

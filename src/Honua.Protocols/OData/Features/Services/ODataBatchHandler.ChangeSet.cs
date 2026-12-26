@@ -49,19 +49,36 @@ internal sealed partial class ODataBatchHandler
         // where we need the context but not per-operation auth (the per-request check above
         // already enforced it, and the feature writer enforces data-write access server-side).
         var layerMetaCache = new Dictionary<int, ODataBatchLayerContext>();
+        var contentIdState = new AtomicContentIdState();
+        var contentIdContext = new AtomicContentIdContext
+        {
+            HttpContext = context,
+            State = contentIdState,
+            CreateRequests = createRequests,
+            LayerCache = layerCache,
+            LayerMetaCache = layerMetaCache
+        };
 
         foreach (var request in requests)
         {
             try
             {
-                if (request.Url.TrimStart().StartsWith('$'))
+                if (request.If.HasValue && request.If.Value.ValueKind is not (System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined))
                 {
                     responses.Add(CreateErrorResponse(
-                        request.Id,
-                        400,
-                        "InvalidRequest",
-                        "Content-ID references are not supported inside atomicity groups."));
+                        request.Id, 400, "InvalidRequest", "Conditional 'if' members in batch requests are not supported."));
                     rollback = true;
+                    continue;
+                }
+
+                if (request.Url.TrimStart().StartsWith('$'))
+                {
+                    var refError = await ApplyAtomicContentIdReferenceAsync(contentIdContext, request, cancellationToken).ConfigureAwait(false);
+                    if (refError is not null)
+                    {
+                        responses.Add(refError);
+                        rollback = true;
+                    }
                     continue;
                 }
 
@@ -222,6 +239,7 @@ internal sealed partial class ODataBatchHandler
                             }
 
                             createList.Add((request.Id, feature, requestGeometryChanged));
+                            contentIdState.RecordCreate(request.Id, layerId.Value, createList.Count - 1);
                             writeLayerIds.Add(layer.PublicLayerId);
                             break;
                         }
@@ -516,9 +534,22 @@ internal sealed partial class ODataBatchHandler
 
                 var batch = new FeatureEditBatch { RollbackOnFailure = true };
 
-                createRequests.TryGetValue(layerId, out var layerCreates);
+                createRequests.TryGetValue(layerId, out var rawLayerCreates);
+                var layerCreates = rawLayerCreates?.Where(c => !contentIdState.DeletedCreateIds.Contains(c.requestId)).ToList();
+                if (rawLayerCreates is { Count: > 0 } && contentIdState.DeletedCreateIds.Count > 0)
+                {
+                    foreach (var (deletedId, _, _) in rawLayerCreates.Where(c => contentIdState.DeletedCreateIds.Contains(c.requestId)))
+                    {
+                        responses.Add(CreateSuccessResponse(deletedId, StatusCodes.Status201Created, null));
+                        AppendAtomicFollowUpResponses(contentIdState, (deletedId, null, baseUrl, layer.PublicLayerId), responses);
+                    }
+                }
                 updateRequests.TryGetValue(layerId, out var layerUpdates);
                 deleteRequests.TryGetValue(layerId, out var layerDeletes);
+                if ((layerCreates?.Count ?? 0) == 0 && (layerUpdates?.Count ?? 0) == 0 && (layerDeletes?.Count ?? 0) == 0)
+                {
+                    continue;
+                }
 
                 if (layerCreates is { Count: > 0 })
                 {
@@ -686,6 +717,7 @@ internal sealed partial class ODataBatchHandler
                                     BaseUrl = baseUrl
                                 },
                                 cancellationToken).ConfigureAwait(false));
+                            AppendAtomicFollowUpResponses(contentIdState, (requestId, createResult.ObjectId.Value, baseUrl, layer.PublicLayerId), responses);
                         }
                         else
                         {

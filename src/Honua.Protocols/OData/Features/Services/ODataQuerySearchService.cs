@@ -134,7 +134,8 @@ internal sealed class ODataQuerySearchService
         string? select = null,
         string? expand = null,
         HttpContext? context = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        BoundingBox? bbox = null)
     {
         return await _searchService.HandleSearchAsync(
             layerId,
@@ -148,7 +149,8 @@ internal sealed class ODataQuerySearchService
             select,
             expand,
             context,
-            cancellationToken);
+            cancellationToken,
+            bbox);
     }
 
     public async Task<ODataAggregationResult> HandleApplyAsync(

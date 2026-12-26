@@ -24,6 +24,7 @@ internal sealed partial class ODataStreamingQueryHandler
         public ImmutableArray<ODataComputeExpression> ComputeExpressions { get; init; }
         public required IGeometryService GeometryService { get; init; }
         public required ODataDynamicPropertyTypes PropertyTypes { get; init; }
+        public bool Ieee754Compatible { get; init; }
         public CancellationToken CancellationToken { get; init; }
     }
 
@@ -38,7 +39,14 @@ internal sealed partial class ODataStreamingQueryHandler
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             : null;
 
-        writer.WriteNumber("ObjectId", feature.Id);
+        if (context.Ieee754Compatible)
+        {
+            writer.WriteString("ObjectId", feature.Id.ToString(CultureInfo.InvariantCulture));
+        }
+        else
+        {
+            writer.WriteNumber("ObjectId", feature.Id);
+        }
         writer.WriteNumber("LayerId", context.LayerId);
         if (writtenProperties is not null)
         {
@@ -116,7 +124,7 @@ internal sealed partial class ODataStreamingQueryHandler
             if ((context.Select is null || context.Select.Contains(kvp.Key)) &&
                 (writtenProperties is null || writtenProperties.Add(kvp.Key)))
             {
-                WriteTypedAttribute(writer, context.PropertyTypes, kvp);
+                WriteTypedAttribute(writer, context.PropertyTypes, kvp, context.Ieee754Compatible);
             }
         }
 
@@ -126,7 +134,8 @@ internal sealed partial class ODataStreamingQueryHandler
     private static void WriteTypedAttribute(
         Utf8JsonWriter writer,
         ODataDynamicPropertyTypes propertyTypes,
-        KeyValuePair<string, object?> attribute)
+        KeyValuePair<string, object?> attribute,
+        bool ieee754Compatible)
     {
         var typed = propertyTypes.Convert(attribute.Key, attribute.Value);
         if (typed.TypeName is not null)
@@ -134,7 +143,7 @@ internal sealed partial class ODataStreamingQueryHandler
             writer.WriteString(ODataDynamicPropertyTypes.AnnotationName(attribute.Key), typed.TypeName);
         }
 
-        WriteODataJsonValue(writer, attribute.Key, typed.Value);
+        WriteODataJsonValue(writer, attribute.Key, typed.Value, ieee754Compatible);
     }
 
     private static Dictionary<string, object?> CreateComputeSource(Feature feature, int layerId)
@@ -165,7 +174,7 @@ internal sealed partial class ODataStreamingQueryHandler
 
             if (computeSource.TryGetValue(expression.Alias, out var computedValue))
             {
-                WriteODataJsonValue(writer, expression.Alias, computedValue);
+                WriteODataJsonValue(writer, expression.Alias, computedValue, context.Ieee754Compatible);
             }
             else
             {
@@ -174,16 +183,18 @@ internal sealed partial class ODataStreamingQueryHandler
         }
     }
 
-    private static void WriteODataJsonValue(Utf8JsonWriter writer, string propertyName, object? value)
+    private static void WriteODataJsonValue(Utf8JsonWriter writer, string propertyName, object? value, bool ieee754Compatible)
     {
         switch (value)
         {
             case null: writer.WriteNull(propertyName); break;
             case string s: writer.WriteString(propertyName, s); break;
             case int i: writer.WriteNumber(propertyName, i); break;
+            case long l when ieee754Compatible: writer.WriteString(propertyName, l.ToString(CultureInfo.InvariantCulture)); break;
             case long l: writer.WriteNumber(propertyName, l); break;
             case double d: writer.WriteNumber(propertyName, d); break;
             case float f: writer.WriteNumber(propertyName, f); break;
+            case decimal dec when ieee754Compatible: writer.WriteString(propertyName, dec.ToString(CultureInfo.InvariantCulture)); break;
             case decimal dec: writer.WriteNumber(propertyName, dec); break;
             case bool b: writer.WriteBoolean(propertyName, b); break;
             case DateTime dt: WriteFormattedDateTime(writer, propertyName, dt); break;

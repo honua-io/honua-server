@@ -65,9 +65,13 @@ internal sealed partial class ODataBatchHandler
 
     private sealed record BatchRun(HttpContext Context, string BaseUrl)
     {
+        public bool StopOnError { get; init; }
+
         public List<ODataBatchResponseItem> Responses { get; } = [];
 
         public Dictionary<string, ODataBatchResponseItem> ResponsesById { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, bool> GroupSucceeded { get; } = new(StringComparer.Ordinal);
 
         public List<ODataBatchRequestItem> ResolvedRequests { get; } = [];
 
@@ -100,7 +104,7 @@ internal sealed partial class ODataBatchHandler
         string baseUrl,
         CancellationToken cancellationToken)
     {
-        var run = new BatchRun(context, baseUrl);
+        var run = new BatchRun(context, baseUrl) { StopOnError = batchRequest.StopOnError };
         var ownAddress = new ODataBatchOwnAddress(context.Request, baseUrl);
         var requests = batchRequest.Requests
             .Select(request => request with { Headers = WithInheritedVersions(request.Headers, context.Request.Headers) })
@@ -110,15 +114,30 @@ internal sealed partial class ODataBatchHandler
         {
             if (segment.AtomicityGroup is null)
             {
-                await ProcessNonAtomicSegmentAsync(run, segment.Requests, cancellationToken);
+                var failed = await ProcessNonAtomicSegmentAsync(run, segment.Requests, cancellationToken);
+                if (run.StopOnError && failed)
+                {
+                    break;
+                }
                 continue;
             }
 
             run.ResolvedRequests.AddRange(segment.Requests);
             var groupResponses = await ProcessAtomicSegmentAsync(run, segment, cancellationToken);
+            var allSucceeded = true;
             foreach (var response in groupResponses)
             {
+                if (response.Status >= 400)
+                {
+                    allSucceeded = false;
+                }
                 run.Record(response with { AtomicityGroup = segment.AtomicityGroup });
+            }
+
+            run.GroupSucceeded[segment.AtomicityGroup] = allSucceeded;
+            if (run.StopOnError && !allSucceeded)
+            {
+                break;
             }
         }
 
@@ -170,29 +189,58 @@ internal sealed partial class ODataBatchHandler
             : await ProcessAtomicGroupAsync(run.Context, segment.Requests, run.BaseUrl, cancellationToken);
     }
 
-    private async Task ProcessNonAtomicSegmentAsync(
+    private async Task<bool> ProcessNonAtomicSegmentAsync(
         BatchRun run, ImmutableArray<ODataBatchRequestItem> requests, CancellationToken cancellationToken)
     {
-        var dependencyOrder = OrderRequestsByDependencies(requests, run.ResponsesById);
+        var anyFailed = false;
+        var dependencyOrder = OrderRequestsByDependencies(requests, run.ResponsesById, run.GroupSucceeded.Keys);
         foreach (var request in requests.DistinctBy(static request => request.Id, StringComparer.Ordinal))
         {
             if (dependencyOrder.ErrorsById.TryGetValue(request.Id, out var dependencyError))
             {
                 run.Record(dependencyError);
+                anyFailed = true;
             }
+        }
+
+        if (run.StopOnError && anyFailed)
+        {
+            return true;
         }
 
         foreach (var request in dependencyOrder.OrderedRequests)
         {
-            run.Record(await ProcessOrderedRequestAsync(run, request, cancellationToken));
+            var response = await ProcessOrderedRequestAsync(run, request, cancellationToken);
+            run.Record(response);
+            if (response.Status >= 400)
+            {
+                anyFailed = true;
+                if (run.StopOnError)
+                {
+                    break;
+                }
+            }
         }
+
+        return anyFailed;
     }
 
     private async Task<ODataBatchResponseItem> ProcessOrderedRequestAsync(
         BatchRun run, ODataBatchRequestItem request, CancellationToken cancellationToken)
     {
+        if (request.If.HasValue && request.If.Value.ValueKind is not (System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined))
+        {
+            run.ResolvedRequests.Add(request);
+            return CreateErrorResponse(
+                request.Id,
+                400,
+                "InvalidRequest",
+                "Conditional 'if' members in batch requests are not supported.");
+        }
+
         var failedDependency = request.DependsOn?.FirstOrDefault(dependency =>
-            run.ResponsesById.TryGetValue(dependency, out var dependencyResponse) && dependencyResponse.Status >= 400);
+            (run.ResponsesById.TryGetValue(dependency, out var dependencyResponse) && dependencyResponse.Status >= 400)
+            || (run.GroupSucceeded.TryGetValue(dependency, out var succeeded) && !succeeded));
         if (!string.IsNullOrWhiteSpace(failedDependency))
         {
             run.ResolvedRequests.Add(request);
