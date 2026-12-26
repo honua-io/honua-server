@@ -30,7 +30,7 @@ using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.VersionManagementServer;
 
-// startReading and startEditing do not hold a server session: each returns the branch generation as the moment, and startEditing answers 409 while a reconcile or post holds the version; providers without branches return 501 for mutations and an empty set for reads.
+// startReading and startEditing hold durable multi-reader/single-writer session rows in honua.version_sessions (returning sessionId and branch generation as moment); startEditing answers 409 on lock contention or while a reconcile/post holds the version, and purgeLock releases stuck sessions. Providers without branches return 501 for mutations and empty results for reads.
 public static partial class VersionManagementServerEndpoints
 {
     private const string BasePath = "/rest/services/{serviceId}/VersionManagementServer";

@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Data;
+using System.Diagnostics;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
@@ -20,37 +21,68 @@ internal sealed partial class PostgresVersionManager
         VersionDifferencesRequest request,
         CancellationToken cancellationToken = default)
     {
-        ValidateDifferencesRequest(request);
+        var started = Stopwatch.GetTimestamp();
+        using var activity = PostgresVersionManagerTelemetry.StartActivity("Version.Differences", request.VersionId, _lockScope);
 
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await BeginReadOnlySnapshotAsync(connection, cancellationToken).ConfigureAwait(false);
-
-        var scope = new VersionCommandScope(connection, transaction);
-        var version = await LoadVersionAsync(scope, request.VersionId, cancellationToken).ConfigureAwait(false);
-        if (version is null || version.Value.State == VersionState.Deleted)
+        try
         {
-            throw new InvalidOperationException($"Version {request.VersionId} does not exist.");
+            ValidateDifferencesRequest(request);
+
+            await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = await BeginReadOnlySnapshotAsync(connection, cancellationToken).ConfigureAwait(false);
+
+            var scope = new VersionCommandScope(connection, transaction);
+            var version = await LoadVersionAsync(scope, request.VersionId, cancellationToken).ConfigureAwait(false);
+            if (version is null || version.Value.State == VersionState.Deleted)
+            {
+                throw new InvalidOperationException($"Version {request.VersionId} does not exist.");
+            }
+
+            var fromMoment = request.FromMoment ?? version.Value.CommonAncestorGeneration;
+            var toMoment = version.Value.BranchGeneration;
+            var operations = ExpandDifferenceOperations(request.DifferenceTypes);
+            VersionDifferencesResult result;
+            string outcome;
+            if (operations.Length == 0 || request.LayerIds is { Count: 0 })
+            {
+                result = EmptyDifferences(fromMoment, toMoment);
+                outcome = "empty";
+            }
+            else
+            {
+                var filter = new DifferencesQueryFilter
+                {
+                    VersionId = request.VersionId,
+                    FromMoment = request.FromMoment,
+                    LayerIds = request.LayerIds,
+                    Operations = operations,
+                    Offset = request.Offset,
+                    Limit = request.Limit,
+                };
+                var page = new DifferencesPageContext(filter, fromMoment, toMoment);
+                result = await QueryDifferencesPageAsync(transaction, page, cancellationToken).ConfigureAwait(false);
+                outcome = "ok";
+            }
+
+            activity?.SetTag("honua.version.from_moment", result.FromMoment);
+            activity?.SetTag("honua.version.to_moment", result.ToMoment);
+            activity?.SetTag("honua.version.returned_count", result.Differences.Length);
+            activity?.SetTag("honua.version.total_count", result.TotalCount);
+            activity?.SetTag("honua.version.exceeded_transfer_limit", result.ExceededTransferLimit);
+            activity?.SetTag("honua.version.outcome", outcome);
+            activity?.SetStatus(ActivityStatusCode.Ok);
+            PostgresVersionManagerTelemetry.RecordOperation("differences", outcome, Stopwatch.GetElapsedTime(started));
+            PostgresVersionManagerTelemetry.RecordDifferencesReturned(result.Differences.Length);
+            PostgresVersionManagerTelemetry.LogDifferencesQueried(_logger, request.VersionId, result);
+            return result;
         }
-
-        var fromMoment = request.FromMoment ?? version.Value.CommonAncestorGeneration;
-        var toMoment = version.Value.BranchGeneration;
-        var operations = ExpandDifferenceOperations(request.DifferenceTypes);
-        if (operations.Length == 0 || request.LayerIds is { Count: 0 })
+        catch (Exception ex)
         {
-            return EmptyDifferences(fromMoment, toMoment);
+            activity?.SetTag("honua.version.outcome", "error");
+            activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
+            PostgresVersionManagerTelemetry.RecordOperation("differences", "error", Stopwatch.GetElapsedTime(started));
+            throw;
         }
-
-        var filter = new DifferencesQueryFilter
-        {
-            VersionId = request.VersionId,
-            FromMoment = request.FromMoment,
-            LayerIds = request.LayerIds,
-            Operations = operations,
-            Offset = request.Offset,
-            Limit = request.Limit,
-        };
-        var page = new DifferencesPageContext(filter, fromMoment, toMoment);
-        return await QueryDifferencesPageAsync(transaction, page, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<NpgsqlTransaction> BeginReadOnlySnapshotAsync(
