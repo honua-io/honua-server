@@ -1,0 +1,106 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Honua.Core.Features.Admin.Domain;
+using Honua.Server.Features.Admin;
+using Honua.Server.Features.Admin.Models;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+
+namespace Honua.Server.Tests.Admin;
+
+public sealed class LayerOpenApiContractTests
+{
+    public static TheoryData<string, Type> LayerModels() => new()
+    {
+        { "PublishLayerRequest", typeof(PublishLayerRequest) },
+        { "PublishedLayerSummary", typeof(PublishedLayerSummary) },
+        { "LayerPublishAcceptedResponse", typeof(LayerPublishAcceptedResponse) },
+        { "LayerPublishJobStatusResponse", typeof(LayerPublishJobStatusResponse) },
+        { "LayerExtentRefreshSummary", typeof(LayerExtentRefreshResult) },
+        { "LayerExtentRefreshLayerSummary", typeof(LayerExtentRefreshLayerResult) },
+        { "MaterializedFeatureRefreshSummary", typeof(MaterializedFeatureRefreshResult) },
+        { "LayerMetadataResponse", typeof(LayerMetadataResponse) },
+        { "LayerMetadataEditingPolicyResponse", typeof(LayerMetadataEditingPolicyResponse) },
+        { "LayerMetadataDisplayResponse", typeof(LayerMetadataDisplayResponse) },
+        { "LayerDisplayResponse", typeof(LayerDisplayResponse) },
+        { "LayerSpatialResponse", typeof(LayerSpatialResponse) },
+        { "LayerStatusResponse", typeof(LayerStatusResponse) },
+        { "LayerProtocolsResponse", typeof(LayerProtocolsResponse) },
+        { "LayerFieldConfigurationResponse", typeof(LayerFieldConfigurationResponse) },
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(LayerModels))]
+    public void AdminOpenApi_LayerModelProperties_MatchServerTypeInBothDirections(string schemaName, Type modelType)
+    {
+        using var spec = LoadSpec();
+        var documented = spec.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty(schemaName).GetProperty("properties")
+            .EnumerateObject()
+            .Select(property => property.Name)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        var actual = WirePropertyNames(modelType);
+
+        Assert.Equal(actual, documented);
+    }
+
+    [UnitTest]
+    public void AdminOpenApi_LayerNullableAndNestedFields_MatchWireContract()
+    {
+        using var spec = LoadSpec();
+        var schemas = spec.RootElement.GetProperty("components").GetProperty("schemas");
+        var summaryProps = schemas.GetProperty("PublishedLayerSummary").GetProperty("properties");
+        Assert.True(summaryProps.GetProperty("serviceLayerIndex").GetProperty("nullable").GetBoolean());
+        Assert.True(summaryProps.GetProperty("metadataRevision").GetProperty("nullable").GetBoolean());
+
+        var publishProps = schemas.GetProperty("PublishLayerRequest").GetProperty("properties");
+        Assert.True(publishProps.GetProperty("serviceLayerIndex").GetProperty("nullable").GetBoolean());
+
+        var refreshProps = schemas.GetProperty("MaterializedFeatureRefreshSummary").GetProperty("properties");
+        Assert.Equal("array", refreshProps.GetProperty("unpublishedSourceColumns").GetProperty("type").GetString());
+
+        var displayProps = schemas.GetProperty("LayerDisplayResponse").GetProperty("properties");
+        Assert.True(displayProps.GetProperty("timeInfo").GetProperty("nullable").GetBoolean());
+
+        var summary = new PublishedLayerSummary
+        {
+            StorageLayerId = 1,
+            LayerName = "Roads",
+            Schema = "public",
+            Table = "roads",
+            GeometryType = "LineString",
+            ServiceName = "roads",
+        };
+        using var summaryJson = JsonDocument.Parse(
+            JsonSerializer.Serialize(summary, LayerPublishingJsonContext.Default.PublishedLayerSummary));
+        Assert.Equal(JsonValueKind.Null, summaryJson.RootElement.GetProperty("serviceLayerIndex").ValueKind);
+        Assert.Equal(JsonValueKind.Null, summaryJson.RootElement.GetProperty("metadataRevision").ValueKind);
+
+        var withIndex = JsonSerializer.Deserialize(
+            """{"schema":"public","table":"roads","layerName":"Roads","serviceLayerIndex":3}""",
+            LayerPublishingJsonContext.Default.PublishLayerRequest);
+        Assert.Equal(3, withIndex?.ServiceLayerIndex);
+
+        var withoutIndex = JsonSerializer.Deserialize(
+            """{"schema":"public","table":"roads","layerName":"Roads"}""",
+            LayerPublishingJsonContext.Default.PublishLayerRequest);
+        Assert.Null(withoutIndex?.ServiceLayerIndex);
+    }
+
+    private static string[] WirePropertyNames(Type modelType)
+        => modelType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(property => property.GetMethod is not null)
+            .Where(property => property.GetCustomAttribute<JsonIgnoreAttribute>()?.Condition != JsonIgnoreCondition.Always)
+            .Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name
+                ?? JsonNamingPolicy.CamelCase.ConvertName(property.Name))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    private static JsonDocument LoadSpec()
+        => JsonDocument.Parse(File.ReadAllText(RepositoryPaths.Resolve("docs", "developer", "api-specs", "admin-api.json")));
+}
