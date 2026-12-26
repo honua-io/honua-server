@@ -386,19 +386,27 @@ public sealed class FeatureAttributeValidatorTests
     };
 
     [UnitTheory]
-    [InlineData("999.99", true)]
-    [InlineData("1.200", true)]
-    [InlineData("1000.00", false)]
-    [InlineData("1.234", false)]
-    public void DecimalPrecisionAndScale_RejectsOutOfRangeValues(string raw, bool expectedValid)
+    [InlineData("999.99")]
+    [InlineData("1.200")]
+    public void DecimalPrecisionAndScale_AcceptsInRangeValues(string raw)
     {
-        var resource = new MetadataV2Object
-        {
-            SchemaFields = [new() { Name = "amount", Type = MetadataV2FieldType.Decimal, Precision = 5, Scale = 2, Editable = true, Nullable = true }],
-        };
+        var result = FeatureAttributeValidator.Validate(DecimalResource(5, 2), new Dictionary<string, object?> { ["amount"] = raw });
 
-        var result = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["amount"] = raw });
-
-        result.IsValid.Should().Be(expectedValid);
+        result.IsValid.Should().BeTrue();
     }
+
+    [UnitTheory]
+    [InlineData("1000.00")]
+    [InlineData("1.234")]
+    public void DecimalPrecisionAndScale_RejectsOutOfRangeValues(string raw)
+    {
+        var result = FeatureAttributeValidator.Validate(DecimalResource(5, 2), new Dictionary<string, object?> { ["amount"] = raw });
+
+        result.IsValid.Should().BeFalse();
+    }
+
+    private static MetadataV2Object DecimalResource(int precision, int scale) => new()
+    {
+        SchemaFields = [new() { Name = "amount", Type = MetadataV2FieldType.Decimal, Precision = precision, Scale = scale, Editable = true, Nullable = true }],
+    };
 }

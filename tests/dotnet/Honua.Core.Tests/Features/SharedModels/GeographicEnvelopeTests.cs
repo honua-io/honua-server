@@ -97,17 +97,16 @@ public sealed class GeographicEnvelopeTests
     }
 
     [UnitTheory]
-    [InlineData(-179.6d, 180.0d, -179.6d, 180.0d)]
-    [InlineData(-180.0d, 179.9d, -180.0d, 179.9d)]
-    [InlineData(180.4d, 540.0d, -179.6d, 180.0d)]
-    public void TryNormalize_EnvelopeNarrowerThanWorld_KeepsRequestedEastBound(
-        double minX, double maxX, double expectedWest, double expectedEast)
+    [InlineData(new[] { -179.6d, 180.0d }, new[] { -179.6d, 180.0d })]
+    [InlineData(new[] { -180.0d, 179.9d }, new[] { -180.0d, 179.9d })]
+    [InlineData(new[] { 180.4d, 540.0d }, new[] { -179.6d, 180.0d })]
+    public void TryNormalize_EnvelopeNarrowerThanWorld_KeepsRequestedEastBound(double[] input, double[] expected)
     {
-        var ok = GeographicEnvelope.TryNormalize(minX, -10d, maxX, 10d, out var normalized, out _);
+        var ok = GeographicEnvelope.TryNormalize(input[0], -10d, input[1], 10d, out var normalized, out _);
 
         ok.Should().BeTrue();
         normalized.CrossesAntimeridian.Should().BeFalse();
-        normalized.West.Should().Be(expectedWest);
-        normalized.East.Should().Be(expectedEast);
+        normalized.West.Should().Be(expected[0]);
+        normalized.East.Should().Be(expected[1]);
     }
 }

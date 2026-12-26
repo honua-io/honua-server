@@ -98,11 +98,7 @@ internal static partial class GroundingTokenizer
 
         if (token.Length == 4)
         {
-            return token.EndsWith('s')
-                && !token.EndsWith("ss", StringComparison.Ordinal)
-                && !ShortWordsEndingInS.Contains(token)
-                    ? token[..^1]
-                    : token;
+            return StemFourLetterToken(token);
         }
 
         if (token.EndsWith("ies", StringComparison.Ordinal))
@@ -115,21 +111,18 @@ internal static partial class GroundingTokenizer
             return PreservedIngNouns.Contains(token) ? token : token[..^3];
         }
 
-        if (token.EndsWith("ed", StringComparison.Ordinal))
+        if (token.EndsWith("ed", StringComparison.Ordinal) || token.EndsWith("es", StringComparison.Ordinal))
         {
             return token[..^2];
         }
 
-        if (token.EndsWith("es", StringComparison.Ordinal))
-        {
-            return token[..^2];
-        }
-
-        if (token.EndsWith('s'))
-        {
-            return token[..^1];
-        }
-
-        return token;
+        return token.EndsWith('s') ? token[..^1] : token;
     }
+
+    private static string StemFourLetterToken(string token)
+        => token.EndsWith('s')
+            && !token.EndsWith("ss", StringComparison.Ordinal)
+            && !ShortWordsEndingInS.Contains(token)
+                ? token[..^1]
+                : token;
 }

@@ -117,45 +117,30 @@ public static class AttributeRuleExpression
 
     internal static bool TryToDouble(object? value, out double result)
     {
-        switch (value)
+        var parsed = value switch
         {
-            case double d:
-                result = d;
-                return true;
-            case float f:
-                result = f;
-                return true;
-            case decimal m:
-                result = (double)m;
-                return true;
-            case long l:
-                result = l;
-                return true;
-            case int i:
-                result = i;
-                return true;
-            case short s:
-                result = s;
-                return true;
-            case byte b:
-                result = b;
-                return true;
-            case System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } el
-                when el.TryGetDouble(out var parsed):
-                result = parsed;
-                return true;
-            case System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } el
-                when double.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed):
-                result = parsed;
-                return true;
-            case string str when double.TryParse(str, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed):
-                result = parsed;
-                return true;
-            default:
-                result = 0;
-                return false;
-        }
+            double d => d,
+            float f => f,
+            decimal m => (double)m,
+            long l => l,
+            int i => i,
+            short s => s,
+            byte b => b,
+            System.Text.Json.JsonElement el => ParseJsonDouble(el),
+            string str when double.TryParse(str, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) => d,
+            _ => (double?)null
+        };
+        result = parsed.GetValueOrDefault();
+        return parsed.HasValue;
     }
+
+    private static double? ParseJsonDouble(System.Text.Json.JsonElement element) => element.ValueKind switch
+    {
+        System.Text.Json.JsonValueKind.Number when element.TryGetDouble(out var parsed) => parsed,
+        System.Text.Json.JsonValueKind.String
+            when double.TryParse(element.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
+        _ => null
+    };
 
     // Recursive-descent parser/evaluator for the supported subset. Returns false from
     // TryParse for any token or construct outside the grammar.
@@ -801,14 +786,7 @@ public static class AttributeRuleExpression
 
             if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)
             {
-                return op switch
-                {
-                    "<" => ld < rd,
-                    "<=" => ld <= rd,
-                    ">" => ld > rd,
-                    ">=" => ld >= rd,
-                    _ => Fail()
-                };
+                return EvaluateOrder(ld.CompareTo(rd), op);
             }
 
             if (!TryToDouble(left, out var l) || !TryToDouble(right, out var r))
@@ -816,15 +794,17 @@ public static class AttributeRuleExpression
                 return Fail();
             }
 
-            return op switch
-            {
-                "<" => l < r,
-                "<=" => l <= r,
-                ">" => l > r,
-                ">=" => l >= r,
-                _ => Fail()
-            };
+            return EvaluateOrder(l.CompareTo(r), op);
         }
+
+        private object? EvaluateOrder(int comparison, string op) => op switch
+        {
+            "<" => comparison < 0,
+            "<=" => comparison <= 0,
+            ">" => comparison > 0,
+            ">=" => comparison >= 0,
+            _ => Fail()
+        };
 
         private static bool ValuesEqual(object? left, object? right)
         {
