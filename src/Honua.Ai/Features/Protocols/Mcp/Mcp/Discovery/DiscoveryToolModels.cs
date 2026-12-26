@@ -28,6 +28,12 @@ internal sealed class McpResolveEntityOutput
     [JsonPropertyName("matchCount")]
     public int MatchCount { get; set; }
 
+    [JsonPropertyName("returnedCount")]
+    public int ReturnedCount { get; set; }
+
+    [JsonPropertyName("truncated")]
+    public bool Truncated { get; set; }
+
     [JsonPropertyName("matches")]
     public IReadOnlyList<McpEntityMatch> Matches { get; set; } = [];
 }

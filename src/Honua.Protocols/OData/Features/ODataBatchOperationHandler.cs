@@ -65,6 +65,11 @@ internal sealed partial class ODataBatchOperationHandler(
                     parseError ?? "Failed to parse batch request body.");
             }
 
+            if (isMultipartRequest && !ODataUtilityService.HasContinueOnErrorPreference(context.Request.Headers["Prefer"].ToString()))
+            {
+                batchRequest = new ODataBatchRequest { Requests = batchRequest.Requests, StopOnError = true };
+            }
+
             if (batchRequest.Requests.IsDefaultOrEmpty)
             {
                 return ODataUtilityService.CreateODataError(context, "InvalidRequest",

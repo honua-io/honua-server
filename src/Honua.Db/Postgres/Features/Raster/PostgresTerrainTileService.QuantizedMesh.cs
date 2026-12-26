@@ -185,16 +185,19 @@ internal sealed partial class PostgresTerrainTileService
               AND (
                   (srid = 4326 AND ST_Intersects(convex_hull, tb.geom_4326))
                   OR (srid = 3857 AND tb.geom_3857 IS NOT NULL AND ST_Intersects(convex_hull, tb.geom_3857))
-                  OR (srid NOT IN (4326, 3857) AND ST_Intersects(convex_hull, ST_Transform(tb.geom_4326, srid)))
+                  OR (srid NOT IN (4326, 3857) AND ST_Intersects(ST_Transform(convex_hull, 4326), tb.geom_4326))
               )
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
             """;
 
-    // Web Mercator cannot place points beyond its latitude limit, so they are skipped untransformed.
+    // Web Mercator cannot place points beyond its latitude limit, and projected systems with limited
+    // areas of use cannot place points outside the raster's geographic envelope, so skip them untransformed.
     private const string GeographicPointInRasterCrs = """
         CASE WHEN r.srid = 4326 THEN p.geom
              WHEN r.srid = 3857 AND ABS(p.lat) > @mercatorMaxLat THEN NULL
-             ELSE ST_Transform(p.geom, r.srid)
+             WHEN r.srid = 3857 THEN ST_Transform(p.geom, 3857)
+             WHEN ST_Intersects(r.hull_env, p.geom) THEN ST_Transform(p.geom, r.srid)
+             ELSE NULL
         END
         """;
 
@@ -217,7 +220,10 @@ internal sealed partial class PostgresTerrainTileService
             {SampleCtes(new SampleGrid(
                 "projected",
                 ["gx", "gy"],
-                GeographicPointInRasterCrs))}
+                GeographicPointInRasterCrs)
+    {
+        HullEnvelopeExpression = "CASE WHEN r.srid IN (4326, 3857) THEN NULL ELSE ST_Envelope(ST_Transform(r.convex_hull, 4326)) END"
+    })}
             SELECT p.gx,
                    p.gy,
                    CASE @mergeStrategy

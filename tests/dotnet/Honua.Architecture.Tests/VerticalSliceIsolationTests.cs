@@ -128,6 +128,8 @@ public sealed class VerticalSliceIsolationTests
                                 // node; the MCP endpoints stay in Honua.Ai.
             "Models",          // Lives in Honua.Hosting under the preserved namespace.
             "MultiTenancy",
+            "Observability",    // Hosting-resident LayerUsageContext shared across protocol
+                                // handlers and request-sampling middleware.
             "Parsing",
             "Progress",
             "Raster",

@@ -28,40 +28,32 @@ internal sealed partial class ODataBatchHandler
     {
         var responses = new List<ODataBatchResponseItem>();
         var rollback = false;
-
-        // Collect all operations for atomic execution
         var createRequests = new Dictionary<int, List<(string requestId, Feature feature, bool geometryChanged)>>();
         var updateRequests = new Dictionary<int, List<(string requestId, long objectId, Feature feature, bool geometryChanged)>>();
         var deleteRequests = new Dictionary<int, List<(string requestId, long objectId, Feature existingFeature)>>();
-        // PATCH snapshot and If-Match preconditions re-validated inside the deferred
-        // ApplyEditsAsync transaction: the parse-time DescribeFailedPrecondition check
-        // above runs against a read snapshot, so a concurrent commit between that check
-        // and the batch write would otherwise be silently overwritten (TOCTOU).
         var preconditionsByLayer = new Dictionary<int, List<FeatureEditPrecondition>>();
         var preparedFeatures = new Dictionary<(int LayerId, long ObjectId), Feature?>();
         var writeLayerIds = new HashSet<int>();
-        // BH7-012: key by (layerId, normalizedMethod) so each distinct operation on the
-        // same layer triggers its own per-operation RBAC check via ResolveBatchLayerContextAsync.
-        // Caching only by layerId would let the second+ sub-request on the same layer skip the
-        // MapMethodToOperation / RequireResourceDataEditorAsync authorization check.
         var layerCache = new Dictionary<(int layerId, string normalizedMethod), ODataBatchLayerContext>();
-        // Separate metadata-only cache keyed by layerId for the write-execution phase below,
-        // where we need the context but not per-operation auth (the per-request check above
-        // already enforced it, and the feature writer enforces data-write access server-side).
         var layerMetaCache = new Dictionary<int, ODataBatchLayerContext>();
+        var contentIdState = new AtomicContentIdState();
+        var contentIdContext = new AtomicContentIdContext
+        {
+            HttpContext = context,
+            State = contentIdState,
+            CreateRequests = createRequests,
+            LayerCache = layerCache,
+            LayerMetaCache = layerMetaCache
+        };
 
         foreach (var request in requests)
         {
             try
             {
-                if (request.Url.TrimStart().StartsWith('$'))
+                var (prefixHandled, prefixError) = await TryHandleAtomicRequestPrefixAsync(contentIdContext, request, cancellationToken).ConfigureAwait(false);
+                if (prefixHandled)
                 {
-                    responses.Add(CreateErrorResponse(
-                        request.Id,
-                        400,
-                        "InvalidRequest",
-                        "Content-ID references are not supported inside atomicity groups."));
-                    rollback = true;
+                    if (prefixError is not null) { responses.Add(prefixError); rollback = true; }
                     continue;
                 }
 
@@ -222,6 +214,7 @@ internal sealed partial class ODataBatchHandler
                             }
 
                             createList.Add((request.Id, feature, requestGeometryChanged));
+                            contentIdState.RecordCreate(request.Id, layerId.Value, createList.Count - 1);
                             writeLayerIds.Add(layer.PublicLayerId);
                             break;
                         }
@@ -500,6 +493,7 @@ internal sealed partial class ODataBatchHandler
             return responses.ToImmutableArray();
         }
 
+        var pendingDeletedResponses = new List<ODataBatchResponseItem>();
         // Process writes in a batch with rollback on failure
         try
         {
@@ -516,9 +510,13 @@ internal sealed partial class ODataBatchHandler
 
                 var batch = new FeatureEditBatch { RollbackOnFailure = true };
 
-                createRequests.TryGetValue(layerId, out var layerCreates);
+                var layerCreates = FilterPendingCreates(createRequests, contentIdState, (layerId, baseUrl, layer.PublicLayerId, pendingDeletedResponses));
                 updateRequests.TryGetValue(layerId, out var layerUpdates);
                 deleteRequests.TryGetValue(layerId, out var layerDeletes);
+                if ((layerCreates?.Count ?? 0) == 0 && (layerUpdates?.Count ?? 0) == 0 && (layerDeletes?.Count ?? 0) == 0)
+                {
+                    continue;
+                }
 
                 if (layerCreates is { Count: > 0 })
                 {
@@ -686,6 +684,7 @@ internal sealed partial class ODataBatchHandler
                                     BaseUrl = baseUrl
                                 },
                                 cancellationToken).ConfigureAwait(false));
+                            AppendAtomicFollowUpResponses(contentIdState, (requestId, createResult.ObjectId.Value, baseUrl, layer.PublicLayerId), responses);
                         }
                         else
                         {
@@ -778,6 +777,8 @@ internal sealed partial class ODataBatchHandler
                     }
                 }
             }
+
+            responses.AddRange(pendingDeletedResponses);
         }
         catch (ResourceAccessDeniedException)
         {

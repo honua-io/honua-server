@@ -284,9 +284,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         // guard additionally resolves the indirect dataset layer and returns source/dataset
         // pins that close the publication-to-dispatch TOCTOU window.
         var requestedPlan = plan;
-        plan = (await _authorizer.InputLayers.ResolveNamesAsync(plan, new(_processCatalog, principal), cancellationToken)
-            .ConfigureAwait(false)).Plan;
-        await _authorizer.EnsurePlanLayerAccessAsync(principal, plan, _processCatalog, cancellationToken)
+        plan = await AuthorizePlanAndSinkLayersAsync(plan, principal, cancellationToken)
             .ConfigureAwait(false);
 
         if (!MayRouteToGpuRuntime(plan))
@@ -300,6 +298,20 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         plan = await _authorizer.EnsureLayerReadAccessAsync(plan, principal, cancellationToken)
             .ConfigureAwait(false);
         return JobInputLayerBinder.WithRequestedNames(plan, requestedPlan, _processCatalog);
+    }
+
+    private async Task<AnalysisPlan> AuthorizePlanAndSinkLayersAsync(
+        AnalysisPlan plan,
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken)
+    {
+        var resolved = (await _authorizer.InputLayers.ResolveNamesAsync(plan, new(_processCatalog, principal), cancellationToken)
+            .ConfigureAwait(false)).Plan;
+        await _authorizer.EnsurePlanLayerAccessAsync(principal, resolved, _processCatalog, cancellationToken)
+            .ConfigureAwait(false);
+        await _authorizer.EnsureSinkDestinationsAuthorizedAsync(resolved, principal, cancellationToken)
+            .ConfigureAwait(false);
+        return resolved;
     }
 
     public PlanValidationResult ValidatePlan(AnalysisPlan plan, ClaimsPrincipal principal)
@@ -900,6 +912,9 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             // cannot inherit the proposal-time decision.
             await _authorizer
                 .EnsurePlanLayerAccessAsync(authorizationPrincipal, plan, processCatalog, cancellationToken)
+                .ConfigureAwait(false);
+            await _authorizer
+                .EnsureSinkDestinationsAuthorizedAsync(plan, authorizationPrincipal, cancellationToken)
                 .ConfigureAwait(false);
 
             // The enrichment-specific guard additionally resolves its indirect dataset layer and
