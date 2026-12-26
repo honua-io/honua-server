@@ -105,7 +105,9 @@ public sealed class PortalGroupIdentityTests
         var tenant = Substitute.For<ITenantContext>();
         tenant.TenantId.Returns((string?)null);
         var entitlements = Substitute.For<ILicenseEntitlementService>();
-        entitlements.IsEntitled(Arg.Any<string>()).Returns(true);
+        entitlements.CheckEntitlement(Arg.Any<string>()).Returns(call =>
+            new LicenseEntitlementDecision(
+                call.Arg<string>(), true, HonuaEdition.Pro, LicenseValidationState.Valid, null, string.Empty));
         var services = new ServiceCollection()
             .AddSingleton<IConfiguration>(config)
             .AddSingleton(tenant)
