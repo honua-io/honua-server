@@ -59,6 +59,13 @@ internal sealed partial class PostgresRasterStore
             : BuildByteDisplayExpression(rasterExpression, stats.Length, options.Format);
     }
 
+    private const string MergedSourceHasNoDataColumn = "source_has_nodata";
+
+    private const string SourceHasNoDataSql =
+        "COALESCE(bool_or(ST_BandNoDataValue(rast, 1) IS NOT NULL "
+        + "OR (ST_NumBands(rast) >= 2 AND ST_BandNoDataValue(rast, 2) IS NOT NULL) "
+        + "OR (ST_NumBands(rast) >= 3 AND ST_BandNoDataValue(rast, 3) IS NOT NULL)), FALSE)";
+
     internal readonly record struct StretchedDisplayOptions
     {
         public required RasterFormat Format { get; init; }
