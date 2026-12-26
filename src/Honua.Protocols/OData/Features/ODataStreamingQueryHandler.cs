@@ -364,7 +364,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                     };
                 }
 
-                ODataUtilityService.SetODataHeaders(context);
+                ODataCrsUtilities.SetFeatureResponseHeaders(context, searchLayerValidation.Resource!.ReadSrid() ?? 4326);
                 return Results.Json(result, ODataJsonContext.Default.ODataSearchResult,
                     contentType: ODataUtilityService.GetODataContentType(context.Request, format));
             }
@@ -568,7 +568,7 @@ internal sealed partial class ODataStreamingQueryHandler(
             // frames the chunks, so the JSON would go out unframed and a client could not tell a
             // whole body from a cut one.
             context.Response.ContentType = ODataUtilityService.GetODataContentType(context.Request, format);
-            ODataUtilityService.SetODataHeaders(context);
+            ODataCrsUtilities.SetFeatureResponseHeaders(context, resource.ReadSrid() ?? 4326);
             if (applyTrackChangesPreference)
             {
                 ODataUtilityService.ApplyTrackChangesPreference(context);

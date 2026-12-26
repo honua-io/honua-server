@@ -81,11 +81,7 @@ internal sealed partial class ODataSearchService
         }
 
         if (context is not null && !await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                context,
-                resource,
-                service,
-                AuthorizationOperation.Query,
-                cancellationToken).ConfigureAwait(false))
+                context, resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
@@ -98,11 +94,14 @@ internal sealed partial class ODataSearchService
             return null;
         }
 
-        var storageLayerId = snapshot.ResolveStorageLayerId(publication)
-            ?? snapshot.ResolveStorageLayerId(visibleRelated);
-        return storageLayerId.HasValue
-            ? new ResolvedRelatedResource(visibleRelated, storageLayerId.Value, storageLayerId.Value) { Publication = publication }
-            : null;
+        var storageLayerId = snapshot.ResolveStorageLayerId(publication) ?? snapshot.ResolveStorageLayerId(visibleRelated);
+        if (!storageLayerId.HasValue)
+        {
+            return null;
+        }
+
+        var publicLayerId = SharedLayerName.PublicNumber(snapshot, publication, publication.LayerIndex ?? storageLayerId.Value);
+        return new ResolvedRelatedResource(visibleRelated, publicLayerId, storageLayerId.Value) { Publication = publication };
     }
 
     private static IReadOnlySet<string> ValidateRelatedSelectFields(

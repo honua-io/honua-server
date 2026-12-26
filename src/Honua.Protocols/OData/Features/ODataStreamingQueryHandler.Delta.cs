@@ -186,7 +186,7 @@ internal sealed partial class ODataStreamingQueryHandler
             writer.WriteEndObject();
             await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
-        ODataUtilityService.SetODataHeaders(context);
+        ODataCrsUtilities.SetFeatureResponseHeaders(context, resource.ReadSrid() ?? 4326);
         ODataUtilityService.ApplyTrackChangesPreference(context);
         HonuaTelemetry.SetSuccess(Activity.Current, (int)Math.Min(pageSize, SnapshotRows(snapshot).Length - offset));
         return Results.Bytes(response.ToArray(), ODataUtilityService.GetODataContentType(context.Request, query.Format));

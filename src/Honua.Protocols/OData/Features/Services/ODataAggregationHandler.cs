@@ -94,7 +94,11 @@ internal sealed partial class ODataAggregationHandler
 
         var decimalInputs = DecimalInputFields(terminal, resource);
         object[] aggregatedValues;
-        if (_streamingFeatureStore != null && terminal.Type is AggregationType.Aggregate or AggregationType.GroupBy)
+        if (await TryExecuteStatisticsAsync(BuildStatisticsRequest((layerId, query), (terminal, resource)), cancellationToken).ConfigureAwait(false) is { } pushedDown)
+        {
+            aggregatedValues = pushedDown;
+        }
+        else if (_streamingFeatureStore != null && terminal.Type is AggregationType.Aggregate or AggregationType.GroupBy)
         {
             var stream = BoundInputAsync(_streamingFeatureStore.StreamFeaturesAsync(layerId, query, cancellationToken), cancellationToken);
             aggregatedValues = await ApplyAggregationStreamingAsync(WithCanonicalDecimalsAsync(stream, decimalInputs), terminal);

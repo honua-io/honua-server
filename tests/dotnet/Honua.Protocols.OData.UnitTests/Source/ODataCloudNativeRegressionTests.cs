@@ -169,6 +169,48 @@ public sealed class ODataCloudNativeRegressionTests
             Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Apply_AggregateAboveMaxInputRows_UsesDatabaseStatisticsWithoutRowLimit()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        FeatureQuery? captured = null;
+        reader.QueryStatisticsAsync(41, Arg.Do<FeatureQuery>(q => captured = q), Arg.Any<CancellationToken>())
+            .Returns(System.Collections.Immutable.ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(
+                new Dictionary<string, object?> { ["agg_0"] = 25000.0, ["agg_1"] = 12500L }));
+        var stream = Substitute.For<IStreamingFeatureStore>();
+        var handler = new ODataAggregationHandler(reader, stream, null!, maxInputRows: 10000);
+        var resource = AmountResource();
+
+        var result = await handler.ProcessAggregationAsync(
+            41,
+            resource,
+            "aggregate(amount with sum as s, $count as n)",
+            filter: null,
+            "https://example.test",
+            publicLayerId: null,
+            CancellationToken.None);
+
+        captured.Should().NotBeNull();
+        var query = captured!.Value;
+        query.Limit.Should().BeNull();
+        query.OutStatistics.Should().NotBeNull();
+        query.OutStatistics!.Value.Should().HaveCount(2);
+        query.OutStatistics.Value[0].StatisticType.Should().Be(StatisticType.Sum);
+        query.OutStatistics.Value[0].OnStatisticField.Should().Be("amount");
+        query.OutStatistics.Value[1].StatisticType.Should().Be(StatisticType.Count);
+        var row = result.Value.Should().ContainSingle().Subject.Should().BeAssignableTo<IDictionary<string, object?>>().Subject;
+        row["s"].Should().Be(25000.0);
+        row["n"].Should().Be(12500L);
+        stream.DidNotReceiveWithAnyArgs().StreamFeaturesAsync(default, default!, default);
+    }
+
+    private static MetadataV2Object AmountResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res", Name = "test" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        SchemaFields = [new MetadataV2Field { Name = "amount", Type = MetadataV2FieldType.Double }]
+    };
+
     private static MetadataV2Object Resource() => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = "res", Name = "test" },

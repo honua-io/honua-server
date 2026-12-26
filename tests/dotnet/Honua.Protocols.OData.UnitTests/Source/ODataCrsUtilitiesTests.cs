@@ -7,6 +7,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
 
 namespace Honua.Server.Tests.Features.Protocols.OData;
 
@@ -108,6 +109,43 @@ public sealed class ODataCrsUtilitiesTests
         result.Definition.Should().NotBeNull();
         result.Definition!.Value.Srid.Should().Be(expectedSrid);
         result.Definition.Value.AxisOrder.Should().Be(AxisOrder.EastNorth);
+    }
+
+    [UnitTheory]
+    [InlineData(4326, "<http://www.opengis.net/def/crs/OGC/1.3/CRS84>")]
+    [InlineData(3857, "<http://www.opengis.net/def/crs/EPSG/0/3857>")]
+    [InlineData(2263, "<http://www.opengis.net/def/crs/EPSG/0/2263>")]
+    public void SetContentCrsHeader_WithPositiveSrid_EmitsOgcContentCrsHeader(int srid, string expectedHeader)
+    {
+        var context = new DefaultHttpContext();
+
+        ODataCrsUtilities.SetContentCrsHeader(context, srid);
+
+        context.Response.Headers["Content-Crs"].ToString().Should().Be(expectedHeader);
+    }
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void SetContentCrsHeader_WithNullOrNonPositiveSrid_OmitsHeader(int? srid)
+    {
+        var context = new DefaultHttpContext();
+
+        ODataCrsUtilities.SetContentCrsHeader(context, srid);
+
+        context.Response.Headers.ContainsKey("Content-Crs").Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void SetFeatureResponseHeaders_SetsODataVersionAndContentCrs()
+    {
+        var context = new DefaultHttpContext();
+
+        ODataCrsUtilities.SetFeatureResponseHeaders(context, 3857);
+
+        context.Response.Headers["OData-Version"].ToString().Should().Be(ODataProtocolHeaders.CurrentVersion);
+        context.Response.Headers["Content-Crs"].ToString().Should().Be("<http://www.opengis.net/def/crs/EPSG/0/3857>");
     }
 
     private sealed class SridOnlyCrsRegistry(int supportedSrid, CrsDefinition definition) : ICrsRegistry

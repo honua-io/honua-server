@@ -262,9 +262,12 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             CanTranslateAsGeography(spatial.Left) &&
             CanTranslateAsGeography(spatial.Right))
         {
-            var geographyLeft = TranslateGeographyExpression(spatial.Left, context);
-            var geographyRight = TranslateGeographyExpression(spatial.Right, context);
-            return $"ST_Intersects({geographyLeft}, {geographyRight})";
+            if (TryTranslateBracketedGeodesicIntersects(spatial, context) is { } bracketedSql)
+            {
+                return bracketedSql;
+            }
+
+            return TranslateGeodesicIntersectsFallback(spatial, context);
         }
 
         var left = TranslateGeometryExpression(spatial.Left, context);
