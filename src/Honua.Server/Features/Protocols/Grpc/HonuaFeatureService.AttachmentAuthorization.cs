@@ -21,14 +21,21 @@ internal sealed partial class HonuaFeatureService
     private readonly record struct AttachmentTarget(GrpcLayerContext Layer, long FeatureId);
 
     private async Task<AttachmentTarget> ResolveAttachmentParentAsync(
-        Proto.AttachmentParent? parent, ServerCallContext context)
+        Proto.AttachmentParent? parent, ServerCallContext context, AuthorizationOperation? writeOperation = null)
     {
         if (parent is null || string.IsNullOrWhiteSpace(parent.ServiceId) || parent.LayerId < 0)
         {
             throw AttachmentError(StatusCode.InvalidArgument, "An attachment parent is required.");
         }
         var layer = await ValidateGrpcLayerAsync(parent.ServiceId, parent.LayerId, context.CancellationToken).ConfigureAwait(false);
-        await EnsureReadAccessAsync(context, layer.Service, layer.Resource).ConfigureAwait(false);
+        if (writeOperation is { } operation)
+        {
+            await EnsureAttachmentLayerWriteAccessAsync(layer, context, operation).ConfigureAwait(false);
+        }
+        else
+        {
+            await EnsureReadAccessAsync(context, layer.Service, layer.Resource).ConfigureAwait(false);
+        }
         var request = new Proto.QueryFeaturesRequest
         {
             ServiceId = parent.ServiceId,
@@ -91,11 +98,10 @@ internal sealed partial class HonuaFeatureService
         }
     }
 
-    private async Task EnsureAttachmentEditAccessAsync(
-        AttachmentTarget target, ServerCallContext context, AuthorizationOperation operation)
+    private async Task EnsureAttachmentLayerWriteAccessAsync(
+        GrpcLayerContext layer, ServerCallContext context, AuthorizationOperation operation)
     {
         EnsureAttachmentWriteAllowed();
-        var layer = target.Layer;
         var httpContext = context.GetHttpContext();
         RememberValidatedSnapshot(httpContext, layer);
         var decision = await ServiceDataEditorAuthorization.EvaluateResourceDataEditorAsync(
@@ -108,13 +114,18 @@ internal sealed partial class HonuaFeatureService
         {
             throw AttachmentError(StatusCode.FailedPrecondition, "Attachment editing is not enabled for this layer.");
         }
-        if (layer.Resource.OwnerEditPolicy is { Enabled: true } policy)
+    }
+
+    private async Task EnsureAttachmentOwnerEditAccessAsync(
+        AttachmentTarget target, ServerCallContext context, AuthorizationOperation operation)
+    {
+        if (target.Layer.Resource.OwnerEditPolicy is { Enabled: true } policy)
         {
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
-            var reader = await ResolveReaderAsync(layer, FeatureProviderReadOperation.Query,
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(target.Layer.Publication);
+            var reader = await ResolveReaderAsync(target.Layer, FeatureProviderReadOperation.Query,
                 context.GetHttpContext().RequestServices, context.CancellationToken).ConfigureAwait(false);
             var ownerDecision = await OwnerEditPolicyFieldAccess.AuthorizeAsync(
-                reader, layer.StorageLayerId, target.FeatureId, policy,
+                reader, target.Layer.StorageLayerId, target.FeatureId, policy,
                 operation == AuthorizationOperation.Delete ? AttributeRuleEditEvent.Delete : AttributeRuleEditEvent.Update,
                 ServiceDataEditorAuthorization.ResolveEditPrincipal(context.GetHttpContext()),
                 context.CancellationToken).ConfigureAwait(false);
@@ -142,7 +153,7 @@ internal sealed partial class HonuaFeatureService
         {
             throw AttachmentError(StatusCode.FailedPrecondition, "The upload layer binding has changed.");
         }
-        await EnsureReadAccessAsync(context, layer.Service, layer.Resource).ConfigureAwait(false);
+        await EnsureAttachmentLayerWriteAccessAsync(layer, context, AuthorizationOperation.Update).ConfigureAwait(false);
         var queryContext = await CreateQueryContextAsync(new Proto.QueryFeaturesRequest
         {
             ServiceId = session.Request.ServiceId,
@@ -156,7 +167,7 @@ internal sealed partial class HonuaFeatureService
             ReturnPublicObjectIds = false,
             ExcludeAttributes = true
         }, context).ConfigureAwait(false);
-        await EnsureAttachmentEditAccessAsync(new AttachmentTarget(layer, session.Request.FeatureId),
+        await EnsureAttachmentOwnerEditAccessAsync(new AttachmentTarget(layer, session.Request.FeatureId),
             context, AuthorizationOperation.Update).ConfigureAwait(false);
         return session;
     }
