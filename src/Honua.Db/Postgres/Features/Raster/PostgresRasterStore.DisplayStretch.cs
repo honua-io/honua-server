@@ -277,9 +277,16 @@ internal sealed partial class PostgresRasterStore
             : await BackfillRasterStatisticsAsync(source.Connection, source.LayerId, rasterId, cancellationToken).ConfigureAwait(false);
     }
 
-    // The union of the sources' own ranges bounds whatever a merge produces, whichever source
-    // wins an overlap, without scanning the merged pixels.
-    private async Task<List<RasterStatistics>> ReadMosaicSourceRangeAsync(
+    private async Task<List<RasterStatistics>> ReadLayerSourceRangeAsync(
+        SourceRangeRequest source,
+        CancellationToken cancellationToken)
+    {
+        var backfilled = await BackfillMissingStatisticsAsync(source, cancellationToken).ConfigureAwait(false);
+        var persisted = await ReadPersistedLayerRangeAsync(source, cancellationToken).ConfigureAwait(false);
+        return backfilled.Count == 0 ? persisted : UnionRangesByBand(persisted.Concat(backfilled));
+    }
+
+    private async Task<List<RasterStatistics>> BackfillMissingStatisticsAsync(
         SourceRangeRequest source,
         CancellationToken cancellationToken)
     {
@@ -290,8 +297,40 @@ internal sealed partial class PostgresRasterStore
                 source.Connection, source.LayerId, rasterId, cancellationToken).ConfigureAwait(false));
         }
 
+        return backfilled;
+    }
+
+    // The union of the sources' own ranges bounds whatever a merge produces, whichever source
+    // wins an overlap, without scanning the merged pixels.
+    private async Task<List<RasterStatistics>> ReadMosaicSourceRangeAsync(
+        SourceRangeRequest source,
+        CancellationToken cancellationToken)
+    {
+        var backfilled = await BackfillMissingStatisticsAsync(source, cancellationToken).ConfigureAwait(false);
         var persisted = await ReadPersistedSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
         return backfilled.Count == 0 ? persisted : UnionRangesByBand(persisted.Concat(backfilled));
+    }
+
+    private string ReadPersistedLayerRangeSql() => $"""
+        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
+               NULL::bigint, NULL::bigint
+        FROM {_rasterStatisticsTable} rs
+        INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
+        WHERE rd.layer_id = @layerId
+        GROUP BY rs.band_number
+        ORDER BY rs.band_number
+        """;
+
+    private async Task<List<RasterStatistics>> ReadPersistedLayerRangeAsync(
+        SourceRangeRequest source,
+        CancellationToken cancellationToken)
+    {
+        await using var command = source.Connection.CreateCommand();
+        command.CommandText = ReadPersistedLayerRangeSql();
+        AddParameter(command, "@layerId", source.LayerId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadStatisticsRowsAsync(reader, cancellationToken).ConfigureAwait(false);
     }
 
     private static List<RasterStatistics> UnionRangesByBand(IEnumerable<RasterStatistics> ranges)

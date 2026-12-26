@@ -102,12 +102,9 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
             };
 
             // Add country filter if provided
-            if (!string.IsNullOrWhiteSpace(request.CountryCodes))
+            if (BuildFilterCountries(request.CountryCodes) is { Count: > 0 } filterCountries)
             {
-                searchRequest.FilterCountries = request.CountryCodes
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(c => c.Trim().ToUpperInvariant())
-                    .ToList();
+                searchRequest.FilterCountries = filterCountries;
             }
 
             // Add a bias position. An explicit proximity-bias location wins; otherwise fall back
@@ -248,12 +245,9 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
             };
 
             // Add country filter if provided
-            if (!string.IsNullOrWhiteSpace(request.CountryCodes))
+            if (BuildFilterCountries(request.CountryCodes) is { Count: > 0 } suggestFilterCountries)
             {
-                suggestRequest.FilterCountries = request.CountryCodes
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(c => c.Trim().ToUpperInvariant())
-                    .ToList();
+                suggestRequest.FilterCountries = suggestFilterCountries;
             }
 
             // Add bias position if provided
@@ -515,6 +509,30 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
             "PostalCodeType" => "PostalCode",
             _ => null
         };
+
+    internal static List<string>? BuildFilterCountries(string? countryCodes)
+    {
+        if (string.IsNullOrWhiteSpace(countryCodes))
+        {
+            return null;
+        }
+
+        var codes = new List<string>();
+        foreach (var raw in countryCodes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var alpha3 = GeocodeCountryCodes.ToIsoAlpha3(raw)
+                ?? throw new GeocodeRequestException($"Unsupported country code '{raw}' for Amazon Location filtering.")
+                {
+                    ParameterName = nameof(ForwardGeocodeRequest.CountryCodes)
+                };
+            if (!codes.Contains(alpha3, StringComparer.Ordinal))
+            {
+                codes.Add(alpha3);
+            }
+        }
+
+        return codes;
+    }
 
     private static StructuredAddress? ConvertPlace(Place? place)
     {

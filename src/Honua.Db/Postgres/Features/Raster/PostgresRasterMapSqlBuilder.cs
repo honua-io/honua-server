@@ -4,6 +4,7 @@
 using System.Collections.Frozen;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
@@ -21,7 +22,11 @@ internal static class PostgresRasterMapSqlBuilder
     private static readonly FrozenSet<string> _allowedOutputFormats =
         new[] { "GTiff", "PNG", "JPEG" }.ToFrozenSet(StringComparer.Ordinal);
 
-    internal static MapRenderSql BuildRenderSql(MapRenderTables tables, int[] layerIds, MapRenderRequest request)
+    internal static MapRenderSql BuildRenderSql(
+        MapRenderTables tables,
+        int[] layerIds,
+        MapRenderRequest request,
+        IReadOnlyList<StretchBounds>? stretchBounds = null)
     {
         var formatName = request.Format.ToGdalDriverName();
         if (!_allowedOutputFormats.Contains(formatName))
@@ -48,7 +53,7 @@ internal static class PostgresRasterMapSqlBuilder
                 ? BuildMultiLayerUnframedOutputCtes()
                 : BuildSingleLayerUnframedOutputCtes();
         var gdalOptionsExpr = AppendGdalOptionParameters(formatName, request, parameters);
-        var sql = FormatRenderSql(tables.RasterData, (timeAndWindowCtes, outputCtes), (formatName, gdalOptionsExpr));
+        var sql = FormatRenderSql(tables.RasterData, (timeAndWindowCtes, outputCtes), (formatName, gdalOptionsExpr), stretchBounds);
 
         return new MapRenderSql(sql, parameters, effectiveOutputSrid);
     }
@@ -56,7 +61,8 @@ internal static class PostgresRasterMapSqlBuilder
     private static string FormatRenderSql(
         string rasterDataTable,
         (string TimeAndWindowCtes, string OutputCtes) ctes,
-        (string FormatName, string GdalOptionsExpr) encoding)
+        (string FormatName, string GdalOptionsExpr) encoding,
+        IReadOnlyList<StretchBounds>? stretchBounds)
         => $$"""
             WITH requested_layers AS (
                 SELECT layer_id, MIN(layer_order) AS layer_order
@@ -80,7 +86,7 @@ internal static class PostgresRasterMapSqlBuilder
             ),
             {{ctes.TimeAndWindowCtes}},
             {{ctes.OutputCtes}}
-            SELECT ST_AsGDALRaster({{FormatEncodedRasterExpression(encoding.FormatName)}}, '{{encoding.FormatName}}', {{encoding.GdalOptionsExpr}}) AS data,
+            SELECT ST_AsGDALRaster({{FormatEncodedRasterExpression(encoding.FormatName, stretchBounds)}}, '{{encoding.FormatName}}', {{encoding.GdalOptionsExpr}}) AS data,
                    ST_SRID(rast) AS srid,
                    ST_XMin(ST_Envelope(rast)) AS xmin,
                    ST_YMin(ST_Envelope(rast)) AS ymin,
@@ -90,13 +96,24 @@ internal static class PostgresRasterMapSqlBuilder
             WHERE rast IS NOT NULL
             """;
 
-    private static string FormatEncodedRasterExpression(string formatName)
-        => formatName switch
+    private static string FormatEncodedRasterExpression(string formatName, IReadOnlyList<StretchBounds>? stretchBounds)
+    {
+        var selected = formatName switch
         {
             "PNG" => PostgresRasterStore.SelectDisplayBands("rast", RecordedAlphaSql.For("filtered", "TRUE").FourthBand),
             "JPEG" => PostgresRasterStore.SelectDisplayBands("rast", RecordedAlphaSql.None.FourthBand),
-            _ => "rast"
+            _ => null
         };
+        if (selected is null)
+        {
+            return "rast";
+        }
+
+        var format = formatName == "PNG" ? RasterFormat.PNG : RasterFormat.JPEG;
+        return stretchBounds is { Count: > 0 }
+            ? PostgresRasterStore.BuildStretchedDisplayExpression(selected, stretchBounds, format)
+            : selected;
+    }
 
     // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.
     private static (string SelectionPredicate, string RasterExpr) BuildClipAndProjectionExpressions(

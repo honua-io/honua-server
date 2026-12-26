@@ -55,4 +55,34 @@ public sealed class GeocodeCountryCodesTests
     {
         Assert.False(GeocodeCountryCodes.Matches("Canada", ["US"]));
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("US", "USA")]
+    [InlineData("ca", "CAN")]
+    [InlineData("DE", "DEU")]
+    [InlineData("GB", "GBR")]
+    [InlineData("USA", "USA")]
+    public void ToIsoAlpha3_ConvertsAlpha2AndPreservesAlpha3(string input, string expected)
+    {
+        Assert.Equal(expected, GeocodeCountryCodes.ToIsoAlpha3(input));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void AmazonLocation_BuildFilterCountries_ConvertsCommaSeparatedAlpha2Codes()
+    {
+        var result = Honua.Geocoding.Features.Geocoding.Providers.AmazonLocationGeocodeProvider
+            .BuildFilterCountries("us, ca, US");
+
+        Assert.Equal(["USA", "CAN"], result);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void AmazonLocation_BuildFilterCountries_RejectsUnknownAlpha2Code()
+    {
+        Assert.Throws<Honua.Geocoding.Features.Geocoding.Abstractions.GeocodeRequestException>(
+            () => Honua.Geocoding.Features.Geocoding.Providers.AmazonLocationGeocodeProvider.BuildFilterCountries("XX"));
+    }
 }

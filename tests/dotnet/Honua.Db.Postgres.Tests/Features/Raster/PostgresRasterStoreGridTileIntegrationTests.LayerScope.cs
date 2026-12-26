@@ -105,6 +105,60 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         return (ownRasterId, foreignRasterId);
     }
 
+    [IntegrationTest]
+    public async Task GetMosaicImageTileAsync_SubsetRasterIds_UsesFullLayerDisplayRange()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreGridTileIntegrationTests));
+        try
+        {
+            await CreateSchemaAsync(schemaName);
+            var raster1 = await SeedConstant3857RasterAsync(schemaName, "tile-a",
+                0, 1000000, 100000, -100000, 1000);
+            var raster2 = await SeedConstant3857RasterAsync(schemaName, "tile-b",
+                500000, 1000000, 100000, -100000, 2000);
+            await fixture.ExecuteAsync(
+                $"""
+                UPDATE raster_data SET rast = ST_AddBand(
+                    ST_MakeEmptyRaster(2, 2, 0, 1000000, 100000, -100000, 0, 0, 3857),
+                    '16BUI'::text, 1000, NULL)
+                WHERE id = {raster1};
+                UPDATE raster_data SET rast = ST_AddBand(
+                    ST_MakeEmptyRaster(2, 2, 500000, 1000000, 100000, -100000, 0, 0, 3857),
+                    '16BUI'::text, 2000, NULL)
+                WHERE id = {raster2};
+                INSERT INTO raster_statistics
+                    (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
+                VALUES
+                    ({raster1}, 1, 0, 1000, 1000, 0, 4, 0),
+                    ({raster2}, 1, 0, 2000, 2000, 0, 4, 0);
+                """,
+                schemaName);
+
+            var tile = await CreateStore(schemaName).GetMosaicImageTileAsync(
+                LayerId, [raster1], RasterMergeStrategy.Newest,
+                new RasterTileWindow
+                {
+                    MinX = 0,
+                    MinY = 800000,
+                    MaxX = 200000,
+                    MaxY = 1000000,
+                    Srid = 3857,
+                    TileWidth = 4,
+                    TileHeight = 4
+                },
+                RasterFormat.TIFF);
+
+            tile.Should().NotBeNull();
+            var value = await SampleGeoTiffAtWorldPointAsync(schemaName, tile!.Value.Data, lon: 0.9, lat: 8.1);
+            value.Should().BeApproximately(127.5, 1.0,
+                "a tile touching only raster1 [0..1000] must stretch over the full layer range [0..2000]");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private async Task SeedCurrentCachedTileAsync(string schemaName, long rasterId)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);

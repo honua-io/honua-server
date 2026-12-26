@@ -163,4 +163,22 @@ public sealed class PostgresRasterSqlCorrectnessTests
         tiffSql.Should().NotContain("ARRAY[1,2,3]");
         tiffSql.Should().Contain("ST_MapAlgebra(stretch_input.rast, 5,");
     }
+
+    [UnitTest]
+    public void PostgresRasterMapRenderer_BuildRenderSql_AppliesDisplayStretchForPngAndJpeg()
+    {
+        var bounds = new[] { new Honua.Core.Features.Raster.Rendering.StretchBounds(100, 1000) };
+        var tables = new MapRenderTables("public.raster_data", new RasterBlockSql("public"));
+
+        var pngSql = PostgresRasterMapRenderer.BuildRenderSql(
+            tables, [10], new MapRenderRequest { Width = 64, Height = 32, Format = RasterFormat.PNG }, bounds);
+        var jpegSql = PostgresRasterMapRenderer.BuildRenderSql(
+            tables, [10], new MapRenderRequest { Width = 64, Height = 32, Format = RasterFormat.JPEG }, bounds);
+        var tiffSql = PostgresRasterMapRenderer.BuildRenderSql(
+            tables, [10], new MapRenderRequest { Width = 64, Height = 32, Format = RasterFormat.TIFF }, bounds);
+
+        pngSql.CommandText.Should().Contain("display_source AS MATERIALIZED");
+        jpegSql.CommandText.Should().Contain("ST_MapAlgebra(");
+        tiffSql.CommandText.Should().NotContain("display_source AS MATERIALIZED");
+    }
 }

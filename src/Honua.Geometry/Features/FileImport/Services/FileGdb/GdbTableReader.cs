@@ -459,11 +459,22 @@ internal sealed class GdbTableReader : IDisposable
                 return ConvertFileGdbDate(dateDays);
 
             case GdbFieldType.TimeOnly:
-            case GdbFieldType.DateTimeOffset:
                 if (8 > rowData.Length - pos) return null;
                 var dtVal = BitConverter.ToDouble(rowData[pos..]);
                 pos += 8;
                 return ConvertFileGdbDateTime(dtVal);
+
+            case GdbFieldType.DateTimeOffset:
+                if (10 > rowData.Length - pos)
+                {
+                    pos = rowData.Length;
+                    return null;
+                }
+
+                var dtoDays = BitConverter.ToDouble(rowData[pos..]);
+                var offsetMinutes = BitConverter.ToInt16(rowData[(pos + 8)..]);
+                pos += 10;
+                return ConvertFileGdbDateTimeOffset(dtoDays, offsetMinutes);
 
             default:
                 return null;
@@ -530,6 +541,18 @@ internal sealed class GdbTableReader : IDisposable
 
     internal static DateOnly? ConvertFileGdbDate(double fileGdbDays)
         => ConvertFileGdbDateTime(fileGdbDays) is { } dateTime ? DateOnly.FromDateTime(dateTime) : null;
+
+    internal static DateTimeOffset? ConvertFileGdbDateTimeOffset(double fileGdbDays, short offsetMinutes)
+    {
+        if (Math.Abs(offsetMinutes) > 14 * 60)
+        {
+            return null;
+        }
+
+        return ConvertFileGdbDateTime(fileGdbDays) is { } dateTime
+            ? new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Unspecified), TimeSpan.FromMinutes(offsetMinutes))
+            : null;
+    }
 
     private static DateTime? ConvertFileGdbDateTime(double fileGdbDays)
     {
