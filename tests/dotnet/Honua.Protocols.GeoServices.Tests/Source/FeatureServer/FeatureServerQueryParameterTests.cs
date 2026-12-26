@@ -828,7 +828,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         payload.Should().NotBeEmpty();
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("parquet", "query?f=parquet&outSR=3857")]
     [InlineData("parquet", "query?f=parquet")]
     [InlineData("arrow", "query?f=arrow")]
