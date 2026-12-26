@@ -50,52 +50,18 @@ internal static partial class ImportIdempotency
             Store = new IdempotencyPayloadStore(context.RequestServices.GetRequiredService<IIdempotencyReservationStore>()),
             Logger = context.RequestServices.GetRequiredService<ILogger<ImportIdempotencyLog>>(),
         };
-        await RunReservedAsync(context, scope, cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task RunReservedAsync(HttpContext context, ImportIdempotencyScope scope, CancellationToken cancellationToken)
-    {
-        if (await scope.Store.TryGetAsync(scope.Key, scope.LogUnavailable, cancellationToken).ConfigureAwait(false) is { } stored)
+        var run = new ReservedIdempotencyRun
         {
-            await ReplayAsync(context, scope, stored).ConfigureAwait(false);
-            return;
-        }
-
-        var token = await scope.Store
-            .TryReserveAsync(new IdempotencyReservationRequest(scope.Key, ReservationWindow(context)), scope.LogUnavailable, cancellationToken)
-            .ConfigureAwait(false);
-        if (token is null)
-        {
-            await AnswerLostReservationAsync(context, scope, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        var reservation = new IdempotencyReservation(scope.Key, token);
-        byte[] body;
-        try
-        {
-            body = await CaptureAsync(context, scope).ConfigureAwait(false);
-        }
-        catch
-        {
-            await scope.Store.ReleaseAsync(reservation, scope.LogUnavailable).ConfigureAwait(false);
-            throw;
-        }
-
-        await RecordOrReleaseAsync(context, scope, new CapturedImport(reservation, body)).ConfigureAwait(false);
-        await context.Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
-    }
-
-    // The first request may have finished between the lookup and the reservation attempt.
-    private static async Task AnswerLostReservationAsync(HttpContext context, ImportIdempotencyScope scope, CancellationToken cancellationToken)
-    {
-        if (await scope.Store.TryGetAsync(scope.Key, scope.LogUnavailable, cancellationToken).ConfigureAwait(false) is { } stored)
-        {
-            await ReplayAsync(context, scope, stored).ConfigureAwait(false);
-            return;
-        }
-
-        await AdminResponseWriter.WriteErrorAsync(context, InProgressMessage, StatusCodes.Status409Conflict).ConfigureAwait(false);
+            Store = scope.Store,
+            Key = scope.Key,
+            Window = ReservationWindow(context),
+            LogUnavailable = scope.LogUnavailable,
+            ReplayAsync = stored => ReplayAsync(context, scope, stored),
+            AnswerInProgressAsync = () => AdminResponseWriter.WriteErrorAsync(context, InProgressMessage, StatusCodes.Status409Conflict),
+            CaptureAsync = () => CaptureAsync(context, scope),
+            RecordOrReleaseAsync = (reservation, body) => RecordOrReleaseAsync(context, scope, new CapturedImport(reservation, body)),
+        };
+        await HttpWriteIdempotency.RunReservedAsync(context, run, cancellationToken).ConfigureAwait(false);
     }
 
     // Only a successful answer is kept; after a refusal or failure the key is free for a corrected retry.
