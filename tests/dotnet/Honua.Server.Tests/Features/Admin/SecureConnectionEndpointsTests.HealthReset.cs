@@ -20,6 +20,11 @@ public partial class SecureConnectionEndpointsTests
         created.HealthStatus = ConnectionHealthStatus.Healthy;
         created.LastHealthCheck = checkedAt;
         await _registry.CreateConnectionAsync(created);
+        // CreateConnectionAsync leaves Postgres defaults; seed health state via UpdateConnectionAsync.
+        await _registry.UpdateConnectionAsync(created);
+        var seeded = await _registry.GetConnectionAsync(created.ConnectionId);
+        Assert.Equal(ConnectionHealthStatus.Healthy, seeded!.HealthStatus);
+        Assert.Equal(checkedAt, seeded.LastHealthCheck);
 
         using var response = await _client.PutAsJsonAsync(
             $"/api/v1/admin/connections/{created.ConnectionId}",
@@ -42,6 +47,10 @@ public partial class SecureConnectionEndpointsTests
         created.HealthStatus = ConnectionHealthStatus.Healthy;
         created.LastHealthCheck = checkedAt;
         await _registry.CreateConnectionAsync(created);
+        await _registry.UpdateConnectionAsync(created);
+        var seeded = await _registry.GetConnectionAsync(created.ConnectionId);
+        Assert.Equal(ConnectionHealthStatus.Healthy, seeded!.HealthStatus);
+        Assert.Equal(checkedAt, seeded.LastHealthCheck);
 
         using var response = await _client.PutAsJsonAsync(
             $"/api/v1/admin/connections/{created.ConnectionId}",
