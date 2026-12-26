@@ -656,8 +656,10 @@ internal static partial class DeployControlEndpoints
             var rollbackRequest = DeployControlRollbackResponses.BuildRollbackRequest(new() { OperationId = operationId, Reason = request?.Reason, ApprovalMode = approvalMode });
             var invocation = new DeployControlRollbackResponses.RollbackInvocation
             {
-                Invoker = operationInvoker, DeployWorkflowService = deployWorkflowService,
-                Request = rollbackRequest, PolicyContext = BuildRollbackPolicyContext(context, requestedBy, idempotencyKey),
+                Invoker = operationInvoker,
+                DeployWorkflowService = deployWorkflowService,
+                Request = rollbackRequest,
+                PolicyContext = BuildRollbackPolicyContext(context, requestedBy, idempotencyKey),
             };
             var (invoked, retryProblem) = await DeployControlRollbackResponses.InvokeRollbackAsync(
                 invocation, context.RequestAborted).ConfigureAwait(false);
