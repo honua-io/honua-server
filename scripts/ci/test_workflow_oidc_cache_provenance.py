@@ -101,6 +101,10 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
 
     def test_nightly_lambda_aot_guards_cache_to_and_target_repo(self) -> None:
         job = load_workflow("nightly-container-build.yml")["jobs"]["build-lambda-aot"]
+        self.assertEqual(
+            job.get("environment"),
+            "${{ needs.select-candidate.outputs.publish == 'true' && 'publish-images' || '' }}",
+        )
         policy = step_by_name(job, "Determine build cache export policy")
         self.assertEqual(policy.get("id"), "cache_policy")
         self.assertIn("PUBLISH_MODE", policy.get("env") or {})

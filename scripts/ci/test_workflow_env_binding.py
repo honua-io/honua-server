@@ -51,8 +51,10 @@ class WorkflowEnvBindingTests(unittest.TestCase):
         # rather than touching RELEASE_BUNDLE_TOKEN or falling back to read-only github.token.
         self.assertIn("release-context", jobs["integration"]["needs"])
         self.assertIn("release-context", jobs["sdk-cut"]["needs"])
+        self.assertIn("release-context", jobs["realtime-preview-qualification"]["needs"])
         self.assertIn("needs.release-context.outputs.candidate == 'true'", str(jobs["integration"].get("if", "")))
         self.assertIn("needs.release-context.outputs.candidate == 'true'", str(jobs["sdk-cut"].get("if", "")))
+        self.assertIn("needs.release-context.outputs.candidate == 'true'", str(jobs["realtime-preview-qualification"].get("if", "")))
 
         integ_step = step_by_name(jobs["integration"], "Run integration lanes against the RC image")
         integ_token = str((integ_step.get("env") or {}).get("GH_TOKEN", ""))
