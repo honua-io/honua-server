@@ -8,12 +8,16 @@ namespace Honua.Core.Features.Migration.Services;
 
 public sealed partial class OgcCoverageImportService
 {
-    private readonly record struct CoverageUriContext(
-        Uri ServiceUri,
-        string ServiceType,
-        MigrationSourceInventoryArtifact Inventory,
-        MigrationInventoryResource Resource)
+    private sealed record CoverageUriContext
     {
+        public required Uri ServiceUri { get; init; }
+
+        public required string ServiceType { get; init; }
+
+        public required MigrationSourceInventoryArtifact Inventory { get; init; }
+
+        public required MigrationInventoryResource Resource { get; init; }
+
         public string? Version { get; init; }
 
         public required string OutputFormat { get; init; }

@@ -9,6 +9,7 @@ using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Import;
 
@@ -17,7 +18,13 @@ public sealed class OgcCoverageImportCacheInvalidationTests
     [UnitTest]
     public async Task InvalidateImportedLayersAsync_EvictsOnlyDistinctImportedTargetLayers()
     {
-        var outputCacheStore = new RecordingOutputCacheStore();
+        var outputCacheStore = Substitute.For<IOutputCacheStore>();
+        var evictedTags = new List<string>();
+#pragma warning disable CA2012
+        outputCacheStore
+            .EvictByTagAsync(Arg.Do<string>(evictedTags.Add), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.CompletedTask);
+#pragma warning restore CA2012
 
         var services = new ServiceCollection();
         services.AddSingleton(provider => new OutputCacheInvalidationService(
@@ -42,9 +49,9 @@ public sealed class OgcCoverageImportCacheInvalidationTests
 
         await OgcCoverageImportEndpoints.InvalidateImportedLayersAsync(provider, records);
 
-        outputCacheStore.EvictedTags.Count(static tag => tag == "layer:7").Should().Be(1);
-        outputCacheStore.EvictedTags.Count(static tag => tag == "layer:9").Should().Be(1);
-        outputCacheStore.EvictedTags.Should().NotContain(static tag =>
+        evictedTags.Count(static tag => tag == "layer:7").Should().Be(1);
+        evictedTags.Count(static tag => tag == "layer:9").Should().Be(1);
+        evictedTags.Should().NotContain(static tag =>
             tag.Contains("11", StringComparison.Ordinal)
             || tag.Contains("12", StringComparison.Ordinal)
             || tag.Contains("13", StringComparison.Ordinal));
@@ -71,21 +78,4 @@ public sealed class OgcCoverageImportCacheInvalidationTests
         Action = action,
         TargetLayerId = layerId
     };
-
-    private sealed class RecordingOutputCacheStore : IOutputCacheStore
-    {
-        public List<string> EvictedTags { get; } = [];
-
-        public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken)
-        {
-            EvictedTags.Add(tag);
-            return ValueTask.CompletedTask;
-        }
-
-        public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
-            => ValueTask.FromResult<byte[]?>(null);
-
-        public ValueTask SetAsync(string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken)
-            => ValueTask.CompletedTask;
-    }
 }

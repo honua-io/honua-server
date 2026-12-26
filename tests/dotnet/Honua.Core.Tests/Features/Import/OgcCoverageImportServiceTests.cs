@@ -407,7 +407,16 @@ public sealed class OgcCoverageImportServiceTests
             .And.NotContain("coverageId=");
     }
 
-    private sealed record AxisSpec(string AxisType, string Lower, string Upper, string Resolution);
+    private sealed record AxisSpec
+    {
+        public required string AxisType { get; init; }
+
+        public required string Lower { get; init; }
+
+        public required string Upper { get; init; }
+
+        public required string Resolution { get; init; }
+    }
 
     private static MigrationSourceInventoryArtifact BuildWcs10Inventory(string coverageName)
     {
@@ -423,8 +432,8 @@ public sealed class OgcCoverageImportServiceTests
             },
             ExternalDependencies =
             [
-                AxisDependency(resource, new AxisSpec("x", "10", "20", "0.5")),
-                AxisDependency(resource, new AxisSpec("y", "30", "40", "0.25"))
+                AxisDependency(resource, new AxisSpec { AxisType = "x", Lower = "10", Upper = "20", Resolution = "0.5" }),
+                AxisDependency(resource, new AxisSpec { AxisType = "y", Lower = "30", Upper = "40", Resolution = "0.25" })
             ]
         };
     }

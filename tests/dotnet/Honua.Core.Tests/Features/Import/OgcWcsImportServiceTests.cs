@@ -178,27 +178,24 @@ public sealed class OgcWcsImportServiceTests
         handler.RequestCount.Should().Be(1);
     }
 
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public async Task ImportAsync_Wcs111Version_SendsIdentifierAndBoundingBox()
+    private static OgcWcsImportService CreateWcsService(CountingHandler handler, int rasterId)
     {
         var rasterImportMock = new Mock<IRasterImportService>();
         rasterImportMock
             .Setup(static s => s.ImportAsync(It.IsAny<RasterImportRequest>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync((RasterImportRequest req, IProgress<RasterImportProgress>? _, CancellationToken _) =>
-                new RasterImportResult
-                {
-                    Success = true,
-                    RasterId = 1,
-                    LayerId = req.LayerId,
-                    Name = req.Name,
-                    Format = req.Format
-                });
+                new RasterImportResult { Success = true, RasterId = rasterId, LayerId = req.LayerId, Name = req.Name, Format = req.Format });
+        return CreateService(handler, rasterImportMock.Object);
+    }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ImportAsync_Wcs111Version_SendsIdentifierAndBoundingBox()
+    {
         var handler = new CountingHandler(() => CreateGeoTiffResponse());
-        var service = CreateService(handler, rasterImportMock.Object);
+        var service = CreateWcsService(handler, rasterId: 1);
 
-        var request = new OgcWcsImportRequest
+        var result = await service.ImportAsync(new OgcWcsImportRequest
         {
             ServiceUrl = ServiceUrl,
             Version = "1.1.1",
@@ -209,40 +206,23 @@ public sealed class OgcWcsImportServiceTests
             },
             DryRun = false,
             ApplyMode = true
-        };
-
-        var result = await service.ImportAsync(request);
+        });
 
         result.ResolvedVersion.Should().Be("1.1.1");
         var query = Uri.UnescapeDataString(handler.LastRequest!.RequestUri!.Query);
-        query.Should().Contain("version=1.1.1");
-        query.Should().Contain("identifier=dem-tiff");
-        query.Should().Contain("boundingbox=-180,-90,180,90,EPSG:4326");
-        query.Should().NotContain("coverageId=");
-        query.Should().NotContain("coverage=");
+        query.Should().Contain("version=1.1.1").And.Contain("identifier=dem-tiff")
+            .And.Contain("boundingbox=-180,-90,180,90,EPSG:4326")
+            .And.NotContain("coverageId=").And.NotContain("coverage=");
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
     public async Task ImportAsync_Wcs100FromInventoryVersion_SendsCompleteGetCoverageRequest()
     {
-        var rasterImportMock = new Mock<IRasterImportService>();
-        rasterImportMock
-            .Setup(static s => s.ImportAsync(It.IsAny<RasterImportRequest>(), null, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((RasterImportRequest req, IProgress<RasterImportProgress>? _, CancellationToken _) =>
-                new RasterImportResult
-                {
-                    Success = true,
-                    RasterId = 2,
-                    LayerId = req.LayerId,
-                    Name = req.Name,
-                    Format = req.Format
-                });
-
         var handler = new CountingHandler(() => CreateGeoTiffResponse());
-        var service = CreateService(handler, rasterImportMock.Object);
+        var service = CreateWcsService(handler, rasterId: 2);
 
-        var request = new OgcWcsImportRequest
+        var result = await service.ImportAsync(new OgcWcsImportRequest
         {
             ServiceUrl = ServiceUrl,
             Version = null,
@@ -253,19 +233,13 @@ public sealed class OgcWcsImportServiceTests
             },
             DryRun = false,
             ApplyMode = true
-        };
-
-        var result = await service.ImportAsync(request);
+        });
 
         result.ResolvedVersion.Should().Be("1.0.0");
         var query = Uri.UnescapeDataString(handler.LastRequest!.RequestUri!.Query);
-        query.Should().Contain("version=1.0.0");
-        query.Should().Contain("coverage=dem-tiff");
-        query.Should().Contain("crs=EPSG:4326");
-        query.Should().Contain("bbox=-180,-90,180,90");
-        query.Should().Contain("resx=0.1");
-        query.Should().Contain("resy=0.1");
-        query.Should().NotContain("coverageId=");
+        query.Should().Contain("version=1.0.0").And.Contain("coverage=dem-tiff").And.Contain("crs=EPSG:4326")
+            .And.Contain("bbox=-180,-90,180,90").And.Contain("resx=0.1").And.Contain("resy=0.1")
+            .And.NotContain("coverageId=");
     }
 
     [Trait("Tier", "Fast")]
@@ -403,7 +377,18 @@ public sealed class OgcWcsImportServiceTests
             NullLogger<OgcWcsImportService>.Instance);
     }
 
-    private sealed record AxisSpec(string Name, string AxisType, string Lower, string Upper, string Resolution);
+    private sealed record AxisSpec
+    {
+        public required string Name { get; init; }
+
+        public required string AxisType { get; init; }
+
+        public required string Lower { get; init; }
+
+        public required string Upper { get; init; }
+
+        public required string Resolution { get; init; }
+    }
 
     private static MigrationExternalDependency AxisDependency(MigrationInventoryResource resource, AxisSpec axis) => new()
     {
@@ -438,8 +423,8 @@ public sealed class OgcWcsImportServiceTests
             },
             ExternalDependencies =
             [
-                AxisDependency(resource, new AxisSpec("Long", "x", "-180", "180", "0.1")),
-                AxisDependency(resource, new AxisSpec("Lat", "y", "-90", "90", "0.1"))
+                AxisDependency(resource, new AxisSpec { Name = "Long", AxisType = "x", Lower = "-180", Upper = "180", Resolution = "0.1" }),
+                AxisDependency(resource, new AxisSpec { Name = "Lat", AxisType = "y", Lower = "-90", Upper = "90", Resolution = "0.1" })
             ]
         };
     }

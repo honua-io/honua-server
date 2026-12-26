@@ -318,12 +318,12 @@ public sealed partial class OgcCoverageImportService
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, request.TimeoutSeconds)));
 
-            var coverageUri = BuildGetCoverageUri(new CoverageUriContext(
-                serviceUri,
-                serviceType,
-                request.Inventory,
-                resource)
+            var coverageUri = BuildGetCoverageUri(new CoverageUriContext
             {
+                ServiceUri = serviceUri,
+                ServiceType = serviceType,
+                Inventory = request.Inventory,
+                Resource = resource,
                 Version = request.Version,
                 OutputFormat = classification.OutputFormat
             });
