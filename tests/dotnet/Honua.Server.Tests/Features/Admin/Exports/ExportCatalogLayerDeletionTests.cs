@@ -29,8 +29,8 @@ public sealed class ExportCatalogLayerDeletionTests
     {
         var storage = new FakePublicStorage();
         var options = new CloudStorageOptions();
-        var deletedPointer = SeedExport(storage, options, "export-layer-1", DeletedPublicationId);
-        var siblingPointer = SeedExport(storage, options, "export-layer-2", SiblingPublicationId);
+        var deletedPointer = SeedExport(new SeedExportRequest { Storage = storage, Options = options, ExportId = "export-layer-1", PublicationId = DeletedPublicationId });
+        var siblingPointer = SeedExport(new SeedExportRequest { Storage = storage, Options = options, ExportId = "export-layer-2", PublicationId = SiblingPublicationId });
         var catalog = CreateCatalog(storage, options);
 
         var unpublished = await catalog.UnpublishDeletedSourcesAsync(
@@ -47,8 +47,8 @@ public sealed class ExportCatalogLayerDeletionTests
     {
         var storage = new FakePublicStorage();
         var options = new CloudStorageOptions();
-        var firstPointer = SeedExport(storage, options, "export-layer-1", DeletedPublicationId);
-        var secondPointer = SeedExport(storage, options, "export-layer-2", SiblingPublicationId);
+        var firstPointer = SeedExport(new SeedExportRequest { Storage = storage, Options = options, ExportId = "export-layer-1", PublicationId = DeletedPublicationId });
+        var secondPointer = SeedExport(new SeedExportRequest { Storage = storage, Options = options, ExportId = "export-layer-2", PublicationId = SiblingPublicationId });
         var catalog = CreateCatalog(storage, options);
 
         var unpublished = await catalog.UnpublishDeletedSourcesAsync(
@@ -65,7 +65,7 @@ public sealed class ExportCatalogLayerDeletionTests
     {
         var storage = new FakePublicStorage();
         var options = new CloudStorageOptions();
-        var pointer = SeedExport(storage, options, "export-legacy", publicationId: null);
+        var pointer = SeedExport(new SeedExportRequest { Storage = storage, Options = options, ExportId = "export-legacy" });
         var catalog = CreateCatalog(storage, options);
 
         var unpublished = await catalog.UnpublishDeletedSourcesAsync(
@@ -76,29 +76,33 @@ public sealed class ExportCatalogLayerDeletionTests
         storage.Objects.Should().NotContainKey(pointer);
     }
 
-    private static string SeedExport(
-        FakePublicStorage storage,
-        CloudStorageOptions options,
-        string exportId,
-        string? publicationId)
+    private static string SeedExport(SeedExportRequest request)
     {
-        var store = ExportStore.Create(storage.Storage.Object, options, exportId);
-        var pointer = new ExportPointer(exportId, StoredVersion, $"{StoredVersion}/{ExportCollectionDocument.FileName}", DateTimeOffset.UtcNow);
-        storage.Objects[store.PointerKey] = JsonSerializer.SerializeToUtf8Bytes(pointer, ExportVersionJsonContext.Default.ExportPointer);
+        var store = ExportStore.Create(request.Storage.Storage.Object, request.Options, request.ExportId);
+        var pointer = new ExportPointer(request.ExportId, StoredVersion, $"{StoredVersion}/{ExportCollectionDocument.FileName}", DateTimeOffset.UtcNow);
+        request.Storage.Objects[store.PointerKey] = JsonSerializer.SerializeToUtf8Bytes(pointer, ExportVersionJsonContext.Default.ExportPointer);
 
-        var version = CreateVersion(exportId);
+        var version = CreateVersion(request.ExportId);
         var collection = ExportCollectionDocument.Write(version, new ExportCollectionMetadata(null, "CC0-1.0"));
-        storage.Objects[store.VersionKey(StoredVersion, ExportCollectionDocument.FileName)] = Encoding.UTF8.GetBytes(collection.ToJsonString());
+        request.Storage.Objects[store.VersionKey(StoredVersion, ExportCollectionDocument.FileName)] = Encoding.UTF8.GetBytes(collection.ToJsonString());
 
         var archiveKey = store.VersionKey(StoredVersion, version.Artifacts.Pmtiles.Href);
-        storage.Objects[archiveKey] = [1, 2, 3];
-        if (publicationId is not null)
+        request.Storage.Objects[archiveKey] = [1, 2, 3];
+        if (request.PublicationId is not null)
         {
-            storage.Metadata[archiveKey] = ImmutableDictionary<string, string>.Empty
-                .Add(PMTilesProxySourceResolver.PublicationIdMetadataKey, publicationId);
+            request.Storage.Metadata[archiveKey] = ImmutableDictionary<string, string>.Empty
+                .Add(PMTilesProxySourceResolver.PublicationIdMetadataKey, request.PublicationId);
         }
 
         return store.PointerKey;
+    }
+
+    private sealed class SeedExportRequest
+    {
+        public required FakePublicStorage Storage { get; init; }
+        public required CloudStorageOptions Options { get; init; }
+        public required string ExportId { get; init; }
+        public string? PublicationId { get; init; }
     }
 
     private static ExportVersion CreateVersion(string exportId) => new()

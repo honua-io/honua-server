@@ -28,7 +28,13 @@ internal sealed partial class ExportCatalog
                 continue;
             }
 
-            if (await MatchesDeletedSourceAsync(store, exportId, deletedSources, cancellationToken)
+            var probe = new DeletedExportProbe
+            {
+                Store = store,
+                ExportId = exportId,
+                DeletedSources = deletedSources
+            };
+            if (await MatchesDeletedSourceAsync(probe, cancellationToken)
                     .ConfigureAwait(false)
                 && await UnpublishAsync(exportId, cancellationToken).ConfigureAwait(false))
             {
@@ -40,32 +46,51 @@ internal sealed partial class ExportCatalog
     }
 
     private async Task<bool> MatchesDeletedSourceAsync(
-        ExportStore store,
-        string exportId,
-        IReadOnlyCollection<ExportSourceLayer> deletedSources,
+        DeletedExportProbe probe,
         CancellationToken cancellationToken)
     {
-        var version = await FindReadableVersionAsync(store, exportId, cancellationToken).ConfigureAwait(false);
+        var version = await FindReadableVersionAsync(probe.Store, probe.ExportId, cancellationToken).ConfigureAwait(false);
         if (version is not null)
         {
-            var publicationId = await store.ReadPublicationIdAsync(version, cancellationToken).ConfigureAwait(false);
-            return MatchesSource(deletedSources, version.SourceLayer.Service, version.SourceLayer.Layer, publicationId);
+            var publicationId = await probe.Store.ReadPublicationIdAsync(version, cancellationToken).ConfigureAwait(false);
+            return MatchesSource(probe.DeletedSources, new ExportSourceCandidate
+            {
+                ServiceId = version.SourceLayer.Service,
+                ResourceId = version.SourceLayer.Layer,
+                PublicationId = publicationId
+            });
         }
 
-        var (serviceId, resourceId) = await ReadUnpublishedSourceAsync(store, exportId, cancellationToken)
+        var (serviceId, resourceId) = await ReadUnpublishedSourceAsync(probe.Store, probe.ExportId, cancellationToken)
             .ConfigureAwait(false);
-        return MatchesSource(deletedSources, serviceId, resourceId, publicationId: null);
+        return MatchesSource(probe.DeletedSources, new ExportSourceCandidate
+        {
+            ServiceId = serviceId,
+            ResourceId = resourceId
+        });
     }
 
     private static bool MatchesSource(
         IReadOnlyCollection<ExportSourceLayer> deletedSources,
-        string serviceId,
-        string resourceId,
-        string? publicationId)
+        ExportSourceCandidate candidate)
         => deletedSources.Any(source =>
-            string.Equals(source.Service, serviceId, StringComparison.Ordinal)
-            && string.Equals(source.Layer, resourceId, StringComparison.Ordinal)
-            && (publicationId is null
+            string.Equals(source.Service, candidate.ServiceId, StringComparison.Ordinal)
+            && string.Equals(source.Layer, candidate.ResourceId, StringComparison.Ordinal)
+            && (candidate.PublicationId is null
                 || source.PublicationId is null
-                || string.Equals(source.PublicationId, publicationId, StringComparison.Ordinal)));
+                || string.Equals(source.PublicationId, candidate.PublicationId, StringComparison.Ordinal)));
+
+    private sealed class DeletedExportProbe
+    {
+        public required ExportStore Store { get; init; }
+        public required string ExportId { get; init; }
+        public required IReadOnlyCollection<ExportSourceLayer> DeletedSources { get; init; }
+    }
+
+    private sealed class ExportSourceCandidate
+    {
+        public required string ServiceId { get; init; }
+        public required string ResourceId { get; init; }
+        public string? PublicationId { get; init; }
+    }
 }

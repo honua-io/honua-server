@@ -136,25 +136,8 @@ public sealed class PostgresMetadataV2GraphCacheTests(PostgresFixture fixture, I
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresMetadataV2GraphCacheTests));
         try
         {
-            await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, schema);
-            await CoreMigrationTestFixture.ApplyConfigurationGenerationAsync(fixture, schema);
-            var connectionProvider = new TestConnectionProvider(fixture.DataSource, schema);
-            var cache = new MetadataV2GraphSnapshotCache(
-                Options.Create(new CacheOptions { MetadataGraphCacheEnabled = true, MetadataGraphTtlSeconds = 3600 }));
-            var store = new PostgresMetadataV2GraphStore(
-                connectionProvider, Environment, FixtureBypassDatabaseSchemaGuard.Instance, schema, cache);
-            await using var services = new ServiceCollection()
-                .AddTransient(_ => new PostgresMetadataV2GraphStore(
-                    connectionProvider, Environment, FixtureBypassDatabaseSchemaGuard.Instance, schema, cache))
-                .BuildServiceProvider();
-            var polled = new PolledGeneration(fixture.DataSource, schema);
-            var provider = new CachingMetadataV2GraphProvider(store, cache, new MetadataV2GraphCacheConfiguration
-            {
-                Environment = Environment,
-                LoadScopeFactory = services.GetRequiredService<IServiceScopeFactory>(),
-                ResolveLoader = static scope => scope.GetRequiredService<PostgresMetadataV2GraphStore>(),
-                GenerationSource = polled,
-            });
+            var (store, services, polled, provider) = await CreatePolledProviderAsync(schema);
+            await using var _ = services;
 
             var initial = await store.SaveAsync(BuildGraph(revision: 1, serviceCount: 1), expectedEtag: null);
             await polled.PollAsync();
@@ -175,6 +158,31 @@ public sealed class PostgresMetadataV2GraphCacheTests(PostgresFixture fixture, I
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private async Task<(PostgresMetadataV2GraphStore Store, ServiceProvider Services, PolledGeneration Polled, CachingMetadataV2GraphProvider Provider)>
+        CreatePolledProviderAsync(string schema)
+    {
+        await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, schema);
+        await CoreMigrationTestFixture.ApplyConfigurationGenerationAsync(fixture, schema);
+        var connectionProvider = new TestConnectionProvider(fixture.DataSource, schema);
+        var cache = new MetadataV2GraphSnapshotCache(
+            Options.Create(new CacheOptions { MetadataGraphCacheEnabled = true, MetadataGraphTtlSeconds = 3600 }));
+        var store = new PostgresMetadataV2GraphStore(
+            connectionProvider, Environment, FixtureBypassDatabaseSchemaGuard.Instance, schema, cache);
+        var services = new ServiceCollection()
+            .AddTransient(_ => new PostgresMetadataV2GraphStore(
+                connectionProvider, Environment, FixtureBypassDatabaseSchemaGuard.Instance, schema, cache))
+            .BuildServiceProvider();
+        var polled = new PolledGeneration(fixture.DataSource, schema);
+        var provider = new CachingMetadataV2GraphProvider(store, cache, new MetadataV2GraphCacheConfiguration
+        {
+            Environment = Environment,
+            LoadScopeFactory = services.GetRequiredService<IServiceScopeFactory>(),
+            ResolveLoader = static scope => scope.GetRequiredService<PostgresMetadataV2GraphStore>(),
+            GenerationSource = polled,
+        });
+        return (store, services, polled, provider);
     }
 
     private async Task ExecuteSqlMetadataUpdateAsync(string schema, string documentJson, string etag)

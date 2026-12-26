@@ -267,6 +267,24 @@ public sealed class CompositeRelationshipMetadataTests
     [UnitTest]
     public void ResolveServiceRelationships_ReciprocalPairWithDifferentKeyFieldCase_MatchesAsOneClass()
     {
+        var (origin, destination) = CreateReciprocalCaseVariantPair();
+        var (_, snapshot) = RelationshipSnapshot(origin, destination);
+        var publications = snapshot.Graph.Publications
+            .Select(publication => (publication, snapshot.Index.ResourcesById[publication.ResourceId]))
+            .ToArray();
+
+        var resolved = FeatureServerEndpoints.ResolveServiceRelationships(publications, snapshot);
+
+        resolved.Clashes.Should().BeEmpty();
+        var relationship = resolved.Classes.Should().ContainSingle().Subject;
+        relationship.Id.Should().Be(0);
+        relationship.OriginPrimaryKey.Should().Be("PARCEL_ID");
+        relationship.OriginForeignKey.Should().Be("OWNER_ID");
+        relationship.BackwardPathLabel.Should().Be("Parcels");
+    }
+
+    private static (MetadataV2Object Origin, MetadataV2Object Destination) CreateReciprocalCaseVariantPair()
+    {
         var origin = new MetadataV2Object
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "parcels" },
@@ -303,19 +321,7 @@ public sealed class CompositeRelationshipMetadataTests
                 }
             ]
         };
-        var (_, snapshot) = RelationshipSnapshot(origin, destination);
-        var publications = snapshot.Graph.Publications
-            .Select(publication => (publication, snapshot.Index.ResourcesById[publication.ResourceId]))
-            .ToArray();
-
-        var resolved = FeatureServerEndpoints.ResolveServiceRelationships(publications, snapshot);
-
-        resolved.Clashes.Should().BeEmpty();
-        var relationship = resolved.Classes.Should().ContainSingle().Subject;
-        relationship.Id.Should().Be(0);
-        relationship.OriginPrimaryKey.Should().Be("PARCEL_ID");
-        relationship.OriginForeignKey.Should().Be("OWNER_ID");
-        relationship.BackwardPathLabel.Should().Be("Parcels");
+        return (origin, destination);
     }
 
     private static LayerResponse MapLayer(
