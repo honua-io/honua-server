@@ -21,7 +21,24 @@ public sealed class MapServerDynamicJoinLookupTests
     [Operation(Operations.Identify)]
     public async Task BuildAsync_NonObjectIdRightKey_TranslatesInFilterThroughFilterService()
     {
-        var rightResource = new MetadataV2Object
+        var rightResource = CreateRightResource();
+        var translatedFilter = new SqlFragment("(attributes->>'parcel_code') IN (@p0, @p1)", ["A-1", "B-2"]);
+        var filterService = CreateTranslatingFilterService(rightResource, translatedFilter);
+        FeatureQuery? capturedQuery = null;
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(99, Arg.Do<FeatureQuery>(q => capturedQuery = q), Arg.Any<CancellationToken>())
+            .Returns(SingleRightRow());
+
+        var lookup = await InvokeBuildAsync(reader, rightResource, filterService);
+
+        capturedQuery.Should().NotBeNull();
+        capturedQuery!.SqlFilter.Should().BeSameAs(translatedFilter);
+        filterService.Received(1).Translate(Arg.Any<FilterExpression>(), rightResource);
+        AssertFirstMatchOwner(lookup, "A-1", "Alice");
+    }
+
+    private static MetadataV2Object CreateRightResource()
+        => new()
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "res-right", Name = "right_parcels" },
             SchemaFields =
@@ -31,7 +48,11 @@ public sealed class MapServerDynamicJoinLookupTests
                 new MetadataV2Field { Name = "owner", Type = MetadataV2FieldType.String },
             ]
         };
-        var translatedFilter = new SqlFragment("(attributes->>'parcel_code') IN (@p0, @p1)", ["A-1", "B-2"]);
+
+    private static IFilterExpressionService CreateTranslatingFilterService(
+        MetadataV2Object rightResource,
+        SqlFragment translatedFilter)
+    {
         var filterService = Substitute.For<IFilterExpressionService>();
         filterService.Translate(Arg.Any<FilterExpression>(), rightResource)
             .Returns(call =>
@@ -41,24 +62,29 @@ public sealed class MapServerDynamicJoinLookupTests
                 expr.Left.Should().BeOfType<PropertyReference>().Which.PropertyName.Should().Be("parcel_code");
                 return FilterTranslationResult.Success(expr, translatedFilter);
             });
+        return filterService;
+    }
 
-        FeatureQuery? capturedQuery = null;
-        var reader = Substitute.For<IFeatureReader>();
-        reader.QueryAsync(99, Arg.Do<FeatureQuery>(q => capturedQuery = q), Arg.Any<CancellationToken>())
-            .Returns(new QueryResult<Feature>
-            {
-                Items =
-                [
-                    new Feature
-                    {
-                        Id = 1,
-                        Attributes = ImmutableDictionary<string, object?>.Empty
-                            .Add("parcel_code", "A-1")
-                            .Add("owner", "Alice")
-                    }
-                ]
-            });
+    private static QueryResult<Feature> SingleRightRow()
+        => new()
+        {
+            Items =
+            [
+                new Feature
+                {
+                    Id = 1,
+                    Attributes = ImmutableDictionary<string, object?>.Empty
+                        .Add("parcel_code", "A-1")
+                        .Add("owner", "Alice")
+                }
+            ]
+        };
 
+    private static async Task<object> InvokeBuildAsync(
+        IFeatureReader reader,
+        MetadataV2Object rightResource,
+        IFilterExpressionService filterService)
+    {
         var rightSourceType = typeof(MapServerEndpoints).GetNestedType("DynamicJoinRightSource", BindingFlags.NonPublic)!;
         var requestType = typeof(MapServerEndpoints).GetNestedType("DynamicJoinLookupRequest", BindingFlags.NonPublic)!;
         var lookupType = typeof(MapServerEndpoints).GetNestedType("DynamicJoinLookup", BindingFlags.NonPublic)!;
@@ -74,16 +100,15 @@ public sealed class MapServerDynamicJoinLookupTests
         var task = (Task)lookupType.GetMethod("BuildAsync", BindingFlags.Public | BindingFlags.Static)!
             .Invoke(null, [request, CancellationToken.None])!;
         await task.ConfigureAwait(false);
-        var lookup = task.GetType().GetProperty("Result")!.GetValue(task)!;
+        return task.GetType().GetProperty("Result")!.GetValue(task)!;
+    }
 
-        capturedQuery.Should().NotBeNull();
-        capturedQuery!.SqlFilter.Should().BeSameAs(translatedFilter);
-        filterService.Received(1).Translate(Arg.Any<FilterExpression>(), rightResource);
-
-        var args = new object?[] { "A-1", null };
-        var matched = (bool)lookupType.GetMethod("TryGetFirstMatch", BindingFlags.Public | BindingFlags.Instance)!
+    private static void AssertFirstMatchOwner(object lookup, string key, string expectedOwner)
+    {
+        var args = new object?[] { key, null };
+        var matched = (bool)lookup.GetType().GetMethod("TryGetFirstMatch", BindingFlags.Public | BindingFlags.Instance)!
             .Invoke(lookup, args)!;
         matched.Should().BeTrue();
-        ((IReadOnlyDictionary<string, object?>)args[1]!)["owner"].Should().Be("Alice");
+        ((IReadOnlyDictionary<string, object?>)args[1]!)["owner"].Should().Be(expectedOwner);
     }
 }

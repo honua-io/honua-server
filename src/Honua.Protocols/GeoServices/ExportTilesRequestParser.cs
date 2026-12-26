@@ -46,14 +46,14 @@ internal static class ExportTilesRequestParser
 
         if (string.IsNullOrWhiteSpace(storageFormatValue))
         {
-            return ZipOrTpkResult(tilePackage);
+            return tilePackage ? TpkResult : ZipResult;
         }
 
         var normalized = storageFormatValue.Trim().ToLowerInvariant();
         return normalized switch
         {
-            "tpk" or "esritpk" or "exploded" => new(true, "tpk", "application/octet-stream", null),
-            "zip" or "" => ZipOrTpkResult(tilePackage),
+            "tpk" or "esritpk" or "exploded" => TpkResult,
+            "zip" or "" => tilePackage ? TpkResult : ZipResult,
             "tpkx" or "compact" or "compactv2" when mode == ExportTilesFormatMode.Estimate
                 => new(true, normalized, "application/octet-stream", null),
             "tpkx" or "compact" or "compactv2"
@@ -64,10 +64,8 @@ internal static class ExportTilesRequestParser
         };
     }
 
-    private static ExportTilesPackageResult ZipOrTpkResult(bool tilePackage)
-        => tilePackage
-            ? new(true, "tpk", "application/octet-stream", null)
-            : new(false, "zip", "application/zip", null);
+    private static ExportTilesPackageResult TpkResult => new(true, "tpk", "application/octet-stream", null);
+    private static ExportTilesPackageResult ZipResult => new(false, "zip", "application/zip", null);
 
     internal static bool TryParseExportTileLevels(
         string? levelsValue,
