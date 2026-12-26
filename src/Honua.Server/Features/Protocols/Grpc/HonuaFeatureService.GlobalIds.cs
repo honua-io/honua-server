@@ -97,6 +97,10 @@ internal sealed partial class HonuaFeatureService
     private readonly record struct EditCall(Proto.ApplyEditsRequest Request, GrpcLayerContext Layer, ServerCallContext Context)
     {
         public bool HidesStoredValues { get; init; }
+
+        public bool ServiceRollbackOnFailure { get; init; }
+
+        public bool FailOnMissingTargets => Request.RollbackOnFailure || ServiceRollbackOnFailure;
     }
 
     // The layer's global-ID field when the caller may see it: not schema-hidden and not masked.

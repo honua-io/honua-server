@@ -622,7 +622,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                 .ConfigureAwait(false);
             if (existing is null)
             {
-                if (edit.Call.Request.RollbackOnFailure)
+                if (edit.Call.FailOnMissingTargets)
                 {
                     throw new RpcException(new Status(
                         StatusCode.NotFound,
@@ -635,7 +635,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             storedById[objectId] = existing.Value;
         }
 
-        var missingRows = edit.Call.Request.RollbackOnFailure
+        var missingRows = edit.Call.FailOnMissingTargets
             ? []
             : FindMissingTargetRejections(editBatch, edit.InvalidUpdates, storedById);
 
