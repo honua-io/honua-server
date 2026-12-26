@@ -95,6 +95,11 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
 
         await using var scope = _scopeFactory.CreateAsyncScope();
         var editionPolicy = scope.ServiceProvider.GetService<IAlertEditionPolicy>();
+        if (!_options.Ops.Enabled && editionPolicy is not null && !editionPolicy.IsChannelAllowed(AlertChannelType.Digest))
+        {
+            return;
+        }
+
         var dispatchStore = scope.ServiceProvider.GetRequiredService<IAlertDispatchStore>();
         var eventStore = scope.ServiceProvider.GetRequiredService<IAlertEventStore>();
         var lifecycleStore = scope.ServiceProvider.GetService<IAlertLifecycleStore>();
