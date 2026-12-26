@@ -192,7 +192,7 @@ internal sealed partial class SceneStorageReclaimer(
                 return false;
             }
 
-            if (referencedRoots.Contains(canonical))
+            if (IsReferencedOrContainsReferencedRoot(canonical, referencedRoots))
             {
                 return false;
             }
@@ -212,6 +212,27 @@ internal sealed partial class SceneStorageReclaimer(
             LogLocalReclaimFailed(logger, ex);
             return false;
         }
+    }
+
+    internal static bool IsReferencedOrContainsReferencedRoot(
+        string canonicalCandidate,
+        IReadOnlySet<string> referencedRoots)
+    {
+        if (referencedRoots.Contains(canonicalCandidate))
+        {
+            return true;
+        }
+
+        var nestedPrefix = canonicalCandidate + Path.DirectorySeparatorChar;
+        foreach (var root in referencedRoots)
+        {
+            if (root.StartsWith(nestedPrefix, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task<bool> TryReclaimAsync(

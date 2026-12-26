@@ -23,7 +23,7 @@ internal sealed partial class PostgresSceneJobStore(
         limit_requested, cancel_requested, created_at, started_at, completed_at, updated_at
         """;
 
-    private const string UpsertSql = """
+    internal const string UpsertSql = """
         INSERT INTO honua.scene_jobs (
             job_id, source_kind, status, scene_id, display_name, source_reference,
             base_url, schema_name, owner_instance_id, tile_count, file_count, byte_size,
@@ -52,6 +52,8 @@ internal sealed partial class PostgresSceneJobStore(
             started_at        = COALESCE(EXCLUDED.started_at, scene_jobs.started_at),
             completed_at      = COALESCE(EXCLUDED.completed_at, scene_jobs.completed_at),
             updated_at        = clock_timestamp()
+        WHERE scene_jobs.status NOT IN ('succeeded', 'failed', 'cancelled')
+          AND NOT (scene_jobs.status = 'running' AND EXCLUDED.status = 'queued')
         """;
 
     private const string RequestCancelSql = """
