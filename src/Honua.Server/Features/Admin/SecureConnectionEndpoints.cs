@@ -866,6 +866,17 @@ internal static partial class SecureConnectionEndpoints
                 secretType = null;
             }
 
+            var targetChanged = HasConnectionTargetChanged(existing, new ConnectionTargetValues(
+                host,
+                port,
+                databaseName,
+                username,
+                sslRequired,
+                sslMode,
+                !string.IsNullOrWhiteSpace(request.Password),
+                secretRef,
+                secretType));
+
             var updatedConnection = new DataConnection
             {
                 ConnectionId = existing.ConnectionId,
@@ -887,8 +898,8 @@ internal static partial class SecureConnectionEndpoints
                 UpdatedAt = DateTime.UtcNow,
                 CreatedBy = existing.CreatedBy,
                 IsActive = isActive,
-                LastHealthCheck = existing.LastHealthCheck,
-                HealthStatus = existing.HealthStatus
+                LastHealthCheck = targetChanged ? null : existing.LastHealthCheck,
+                HealthStatus = targetChanged ? ConnectionHealthStatus.Unknown : existing.HealthStatus
             };
 
             var saved = await registry.UpdateConnectionAsync(updatedConnection, context.RequestAborted);
@@ -1107,6 +1118,28 @@ internal static partial class SecureConnectionEndpoints
     {
         return connection.ConnectionStringEncrypted != null ? "managed" : "external";
     }
+
+    private sealed record ConnectionTargetValues(
+        string Host,
+        int Port,
+        string DatabaseName,
+        string Username,
+        bool SslRequired,
+        SslMode SslMode,
+        bool PasswordChanged,
+        string? SecretRef,
+        string? SecretType);
+
+    private static bool HasConnectionTargetChanged(DataConnection existing, ConnectionTargetValues next)
+        => next.PasswordChanged
+            || !string.Equals(existing.Host, next.Host, StringComparison.Ordinal)
+            || existing.Port != next.Port
+            || !string.Equals(existing.DatabaseName, next.DatabaseName, StringComparison.Ordinal)
+            || !string.Equals(existing.Username, next.Username, StringComparison.Ordinal)
+            || existing.SslRequired != next.SslRequired
+            || existing.SslMode != next.SslMode
+            || !string.Equals(existing.SecretRef, next.SecretRef, StringComparison.Ordinal)
+            || !string.Equals(existing.SecretType, next.SecretType, StringComparison.Ordinal);
 }
 
 // Extension method to get user identity from HTTP context
