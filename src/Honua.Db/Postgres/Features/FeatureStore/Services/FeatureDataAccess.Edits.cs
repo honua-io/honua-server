@@ -541,7 +541,7 @@ internal sealed partial class FeatureDataAccess
 
         var map = new Dictionary<long, FeatureEditPrecondition>(editBatch.Preconditions.Length);
         foreach (var precondition in editBatch.Preconditions.Where(
-                     p => p.ExpectedRowAbsent || !string.IsNullOrEmpty(p.ExpectedStateToken)))
+                     p => p.ExpectedRowAbsent || !string.IsNullOrEmpty(p.ExpectedStateToken) || p.ExpectedMaxGeneration.HasValue))
         {
             map[precondition.ObjectId] = precondition;
         }
@@ -567,7 +567,48 @@ internal sealed partial class FeatureDataAccess
             row.Connection,
             row.Transaction!,
             cancellationToken).ConfigureAwait(false);
-        return ValidatePreconditionAgainstRow(objectId, current, precondition);
+        var checkedRow = ValidatePreconditionAgainstRow(objectId, current, precondition);
+        if (precondition.ExpectedMaxGeneration is { } expectedMaxGeneration)
+        {
+            var currentGeneration = await ReadRowChangeGenerationAsync(row, cancellationToken).ConfigureAwait(false);
+            if (currentGeneration > expectedMaxGeneration)
+            {
+                throw new FeatureEditPreconditionFailedException(
+                    objectId, MaskConflictFeature(checkedRow, precondition));
+            }
+        }
+
+        return checkedRow;
+    }
+
+    private async Task<long> ReadRowChangeGenerationAsync(RowSecurityContext row, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT COALESCE(MAX(generation), 0)::bigint
+            FROM honua.feature_changes
+            WHERE layer_id = $1 AND objectid = $2 AND version_id IS NULL
+            """;
+        await using var command = new NpgsqlCommand(sql, row.Connection) { Transaction = row.Transaction };
+        ApplyCommandTimeout(command, _queryTimeoutSeconds);
+        command.Parameters.AddWithValue(row.Target.LayerId);
+        command.Parameters.AddWithValue(row.Target.Row.ObjectId);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long generation
+            ? generation
+            : 0L;
+    }
+
+    private static Feature? MaskConflictFeature(Feature? current, FeatureEditPrecondition precondition)
+    {
+        if (!current.HasValue || precondition.MaskedFields.IsDefaultOrEmpty)
+        {
+            return current;
+        }
+
+        var masked = precondition.MaskedFields.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return current.Value with
+        {
+            Attributes = current.Value.Attributes.RemoveRange(current.Value.Attributes.Keys.Where(masked.Contains))
+        };
     }
 
     internal static Feature? ValidatePreconditionAgainstRow(
@@ -586,19 +627,13 @@ internal sealed partial class FeatureDataAccess
         }
 
         if (precondition.ExpectedRowAbsent ||
-            !string.Equals(
-                FeatureStateToken.Compute(current.Value),
-                precondition.ExpectedStateToken,
-                StringComparison.Ordinal))
+            (!string.IsNullOrEmpty(precondition.ExpectedStateToken) &&
+             !string.Equals(
+                 FeatureStateToken.Compute(current.Value),
+                 precondition.ExpectedStateToken,
+                 StringComparison.Ordinal)))
         {
-            var masked = precondition.MaskedFields.IsDefaultOrEmpty
-                ? null
-                : precondition.MaskedFields.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var conflictFeature = masked is null ? current.Value : current.Value with
-            {
-                Attributes = current.Value.Attributes.RemoveRange(current.Value.Attributes.Keys.Where(masked.Contains))
-            };
-            throw new FeatureEditPreconditionFailedException(objectId, conflictFeature);
+            throw new FeatureEditPreconditionFailedException(objectId, MaskConflictFeature(current, precondition));
         }
 
         return current;
@@ -660,7 +695,11 @@ internal sealed partial class FeatureDataAccess
                 !feature.PreservedAttributeNames.IsDefaultOrEmpty || feature.PreserveOmittedGeometry || policy.Filter is not null).ConfigureAwait(false);
         if (hasPrecondition)
         {
-            preconditions![updated.Value.Id] = precondition with { ExpectedStateToken = ComputeWrittenStateToken(updated.Value) };
+            preconditions![updated.Value.Id] = precondition with
+            {
+                ExpectedStateToken = ComputeWrittenStateToken(updated.Value),
+                ExpectedMaxGeneration = null
+            };
         }
         return updated;
     }
@@ -2574,7 +2613,8 @@ internal sealed partial class FeatureDataAccess
     // a stale token instead of SQLSTATE 40001. The protocol can then re-read and merge
     // a partial request without overwriting unrelated concurrent changes.
     internal static IsolationLevel SelectEditIsolationLevel(FeatureEditBatch editBatch)
-        => IsSingleUpdate(editBatch) || editBatch.ExpectsAbsence || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
+        => IsSingleUpdate(editBatch) || editBatch.ExpectsAbsence ||
+           editBatch.Preconditions.Any(p => p.ExpectedRowAbsent || p.ExpectedMaxGeneration.HasValue)
             ? IsolationLevel.ReadCommitted
             : IsolationLevel.RepeatableRead;
 

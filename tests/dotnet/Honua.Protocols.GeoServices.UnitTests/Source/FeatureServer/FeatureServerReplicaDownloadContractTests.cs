@@ -65,10 +65,20 @@ public sealed class FeatureServerReplicaDownloadContractTests
         static string Material(string mode)
             => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"upload\n{mode}\nlastWriteWins\n{Edits}")));
 
-        FeatureServerEndpoints.ComputeReplicaUploadFingerprint("upload", rollbackOnFailure: true, lastWriteWins: true, Edits)
-            .Should().Be(Material("rollback"), "effective rollbackOnFailure=true must hash the rollback token");
-        FeatureServerEndpoints.ComputeReplicaUploadFingerprint("upload", rollbackOnFailure: false, lastWriteWins: true, Edits)
-            .Should().Be(Material("best-effort"), "effective rollbackOnFailure=false must hash the best-effort token");
+        FeatureServerEndpoints.ComputeReplicaUploadFingerprint(new FeatureServerEndpoints.ReplicaUploadFingerprintInput
+        {
+            SyncDirection = "upload",
+            RollbackOnFailure = true,
+            LastWriteWins = true,
+            EditsJson = Edits,
+        }).Should().Be(Material("rollback"), "effective rollbackOnFailure=true must hash the rollback token");
+        FeatureServerEndpoints.ComputeReplicaUploadFingerprint(new FeatureServerEndpoints.ReplicaUploadFingerprintInput
+        {
+            SyncDirection = "upload",
+            RollbackOnFailure = false,
+            LastWriteWins = true,
+            EditsJson = Edits,
+        }).Should().Be(Material("best-effort"), "effective rollbackOnFailure=false must hash the best-effort token");
     }
 
     [UnitTest]

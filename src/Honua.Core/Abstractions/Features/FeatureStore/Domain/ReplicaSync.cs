@@ -56,7 +56,12 @@ public readonly record struct ReplicaSyncRequest(
     string? SyncOperationId = null,
     string? DeviceId = null,
     string? UserId = null,
-    bool RollbackOnFailure = false);
+    bool RollbackOnFailure = false)
+{
+    // When supplied by the client, each uploaded update/delete checks inside the write transaction
+    // that the row's latest change generation has not moved past this value.
+    public long? ExpectedMaxGeneration { get; init; }
+}
 
 // Object identity is not enough when one payload carries several operations for the same object, so the conflict names its position in the upload.
 public readonly record struct ReplicaSyncConflict(
