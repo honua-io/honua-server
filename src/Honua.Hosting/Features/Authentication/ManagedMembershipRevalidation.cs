@@ -41,7 +41,7 @@ internal static class ManagedMembershipRevalidation
             return principal;
         }
 
-        return await RevalidatePrincipalAsync(principal, (identity, principalId), options, cancellationToken)
+        return await RevalidatePrincipalAsync((principal, identity, principalId), options, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -50,12 +50,11 @@ internal static class ManagedMembershipRevalidation
             || authType is LayerScopedWriteKey.AuthType or ScopedJobTokenIssuer.AuthTypeClaimValue;
 
     private static async Task<ClaimsPrincipal> RevalidatePrincipalAsync(
-        ClaimsPrincipal principal,
-        (ClaimsIdentity Identity, string PrincipalId) subject,
+        (ClaimsPrincipal Principal, ClaimsIdentity Identity, string PrincipalId) subject,
         (IPrincipalMembershipSource? Source, string? ExtraRoleClaimType) options,
         CancellationToken cancellationToken)
     {
-        var identity = subject.Identity;
+        var (principal, identity, principalId) = subject;
         var authType = identity.FindFirst("auth_type")?.Value;
         var issuer = CanonicalSecurityActor.FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim)
             ?? identity.FindFirst("iss")?.Value;
@@ -69,7 +68,7 @@ internal static class ManagedMembershipRevalidation
         try
         {
             membership = await options.Source!
-                .ResolveMembershipAsync(subject.PrincipalId, issuer, cancellationToken)
+                .ResolveMembershipAsync(principalId, issuer, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

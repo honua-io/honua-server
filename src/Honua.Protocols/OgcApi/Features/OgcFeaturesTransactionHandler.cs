@@ -451,7 +451,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             : null;
         return visibleResource is null || updated is not { } stored
             ? Results.NoContent()
-            : await BuildUpdateGeoJsonResultAsync(target, response, (visibleResource, stored), cancellationToken).ConfigureAwait(false);
+            : await BuildUpdateGeoJsonResultAsync((target, response), (visibleResource, stored), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task PublishUpdateMutationAsync(UpdateTarget target, UpdateResponse response, Feature? updated)
@@ -471,11 +471,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
     [RequiresPublishedLayerScope]
     private async Task<IResult> BuildUpdateGeoJsonResultAsync(
-        UpdateTarget target,
-        UpdateResponse response,
+        (UpdateTarget Target, UpdateResponse Response) call,
         (MetadataV2Object Resource, Feature Stored) payload,
         CancellationToken cancellationToken)
     {
+        var (target, response) = call;
         var (context, collectionId, crs) = response;
         var projected = await CommittedEditReadback.ReadOrFallbackAsync(
             () => OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
