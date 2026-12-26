@@ -163,11 +163,11 @@ public sealed class CronExpressionTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void GetNextOccurrence_SkipsInvalidTime_DuringSpringForwardGap()
+    public void GetNextOccurrence_DuringSpringForwardGap_RunsAtFirstValidInstant()
     {
-        // America/Los_Angeles springs forward on 2026-03-08: 2:00 AM → 3:00 AM.
-        // "30 2 * * *" (daily at 02:30) on Mar 8 would land in the gap.
-        // The cron evaluator should skip Mar 8 and fire Mar 9 at 02:30 local (10:30 UTC).
+        // America/Los_Angeles springs forward on 2026-03-08: 2:00 AM -> 3:00 AM.
+        // "30 2 * * *" (daily at 02:30) on Mar 8 lands in the gap and fires at 03:00 PDT
+        // instead of skipping Mar 8 completely.
         var tz = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
         var cron = CronExpression.Parse("30 2 * * *");
         var start = new DateTimeOffset(2026, 3, 8, 0, 0, 0, TimeSpan.FromHours(-8));
@@ -175,7 +175,9 @@ public sealed class CronExpressionTests
         var next = cron.GetNextOccurrence(start, tz);
 
         Assert.NotNull(next);
-        Assert.Equal(new DateTimeOffset(2026, 3, 9, 2, 30, 0, TimeSpan.FromHours(-7)).ToUniversalTime(), next);
+        Assert.Equal(new DateTimeOffset(2026, 3, 8, 3, 0, 0, TimeSpan.FromHours(-7)).ToUniversalTime(), next);
+        var following = cron.GetNextOccurrence(next!.Value, tz);
+        Assert.Equal(new DateTimeOffset(2026, 3, 9, 2, 30, 0, TimeSpan.FromHours(-7)).ToUniversalTime(), following);
     }
 
     [Trait("Tier", "Fast")]
@@ -193,5 +195,41 @@ public sealed class CronExpressionTests
 
         Assert.NotNull(next);
         Assert.Equal(new DateTimeOffset(2026, 11, 1, 1, 30, 0, TimeSpan.FromHours(-7)).ToUniversalTime(), next);
+        var following = cron.GetNextOccurrence(next!.Value, tz);
+        Assert.Equal(new DateTimeOffset(2026, 11, 2, 1, 30, 0, TimeSpan.FromHours(-8)).ToUniversalTime(), following);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void GetNextOccurrence_PublishedInRepeatedHour_UsesRemainingOccurrence()
+    {
+        // Published at 01:10 PST (-8, 09:10 UTC) during the repeated hour; 01:30 PDT (-7) is already past.
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+        var cron = CronExpression.Parse("30 1 * * *");
+        var publishedAt = new DateTimeOffset(2026, 11, 1, 1, 10, 0, TimeSpan.FromHours(-8));
+
+        var next = cron.GetNextOccurrence(publishedAt, tz);
+
+        Assert.NotNull(next);
+        Assert.Equal(new DateTimeOffset(2026, 11, 1, 1, 30, 0, TimeSpan.FromHours(-8)).ToUniversalTime(), next);
+        var following = cron.GetNextOccurrence(next!.Value, tz);
+        Assert.Equal(new DateTimeOffset(2026, 11, 2, 1, 30, 0, TimeSpan.FromHours(-8)).ToUniversalTime(), following);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void GetNextOccurrence_HourlyDuringFallBackOverlap_FiresBothOccurrences()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+        var cron = CronExpression.Parse("0 * * * *");
+        var start = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.FromHours(-7));
+
+        var first = cron.GetNextOccurrence(start, tz);
+        var second = cron.GetNextOccurrence(first!.Value, tz);
+        var third = cron.GetNextOccurrence(second!.Value, tz);
+
+        Assert.Equal(new DateTimeOffset(2026, 11, 1, 1, 0, 0, TimeSpan.FromHours(-7)).ToUniversalTime(), first);
+        Assert.Equal(new DateTimeOffset(2026, 11, 1, 1, 0, 0, TimeSpan.FromHours(-8)).ToUniversalTime(), second);
+        Assert.Equal(new DateTimeOffset(2026, 11, 1, 2, 0, 0, TimeSpan.FromHours(-8)).ToUniversalTime(), third);
     }
 }

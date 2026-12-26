@@ -44,6 +44,9 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
 
     public IOpsNoticeSink? Notices { get; init; }
 
+    internal Func<string, CancellationToken, Task<FeatureChangeWebhookUrlValidationResult>> UrlValidator { get; init; }
+        = FeatureChangeWebhookUrlValidation.ValidateAsync;
+
     // Null until read under the lease; cleared when the lease is lost, because another holder may have moved it.
     private long? _deliveredCursor;
 
@@ -164,14 +167,16 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
             return false;
         }
 
-        var validation = await FeatureChangeWebhookUrlValidation
-            .ValidateAsync(_options.Url, cancellationToken)
-            .ConfigureAwait(false);
+        var validation = await UrlValidator(_options.Url, cancellationToken).ConfigureAwait(false);
         if (!validation.IsValid || validation.Uri == null)
         {
-            LogWebhookUrlRejectedOnce(validation.ErrorMessage ?? FeatureChangeWebhookUrlValidation.InvalidHttpsUrlMessage);
+            await HandleValidationFailureAsync(
+                validation.ErrorMessage ?? FeatureChangeWebhookUrlValidation.InvalidHttpsUrlMessage,
+                cancellationToken).ConfigureAwait(false);
             return false;
         }
+
+        Interlocked.Exchange(ref _unsafeWebhookUrlLogged, 0);
 
         var cursor = await TryLoadDeliveredCursorAsync(cancellationToken).ConfigureAwait(false);
         if (cursor is null)
@@ -180,6 +185,12 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
         }
 
         var pending = await _store.QueryAsync(new(cursor, null, null, BatchSize), cancellationToken).ConfigureAwait(false);
+        if (pending.Count == 0)
+        {
+            _consecutiveFailedPasses = 0;
+            return false;
+        }
+
         foreach (var featureEvent in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -189,8 +200,29 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
             }
         }
 
-        return pending.Count > 0;
+        return true;
     }
+
+    private async Task HandleValidationFailureAsync(string reason, CancellationToken cancellationToken)
+    {
+        LogWebhookUrlRejectedOnce(reason);
+        _consecutiveFailedPasses++;
+        if (_consecutiveFailedPasses >= HeldHeadNoticeAfterFailedPasses)
+        {
+            await RaiseNoticeAsync(UrlValidationHeldNotice(reason), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    internal static OpsNotice UrlValidationHeldNotice(string reason)
+        => new()
+        {
+            Source = NoticeSource,
+            Severity = AlertSeverity.Warning,
+            Title = "Webhook deliveries are held",
+            Body = $"The feature change webhook destination could not be validated ({reason}). Deliveries remain held until the destination resolves safely again.",
+            WhatToDo = "Verify the configured webhook URL host name resolves in DNS and points to a permitted address. Delivery resumes on its own.",
+            DedupeIdentifier = "held:url-validation",
+        };
 
     // A rejected event is skipped like a delivered one; a failed event stays at the head for the next pass.
     private async Task<bool> DeliverAndAdvanceAsync(FeatureChangeEvent featureEvent, Uri webhookUri, CancellationToken cancellationToken)
@@ -319,8 +351,7 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
 
     private async Task<WebhookDeliveryOutcome> DeliverWithRetryAsync(FeatureChangeEvent featureEvent, Uri webhookUri, CancellationToken cancellationToken)
     {
-        var destinationValidation = await FeatureChangeWebhookUrlValidation
-            .ValidateAsync(webhookUri.AbsoluteUri, cancellationToken)
+        var destinationValidation = await UrlValidator(webhookUri.AbsoluteUri, cancellationToken)
             .ConfigureAwait(false);
         if (!destinationValidation.IsValid || destinationValidation.Uri == null)
         {

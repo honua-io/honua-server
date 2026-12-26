@@ -92,6 +92,12 @@ public sealed class AlertDispatchOptions
     // A heartbeat older than this threshold means the dispatcher loop is stuck inside a pass while still reporting that it is running.
     public TimeSpan HeartbeatStalenessThreshold { get; set; } = TimeSpan.FromMinutes(2);
 
+    // Bounds a single alert delivery attempt so a black-holed receiver cannot wedge the loop.
+    public TimeSpan DeliveryTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    // Renews claimed rows before PostgresAlertDispatchStore's 5-minute reclaim window elapses.
+    public TimeSpan ClaimLeaseRenewalInterval { get; set; } = TimeSpan.FromMinutes(1);
+
     public TimeSpan DeliveredRetention { get; set; } = TimeSpan.FromHours(24);
 
     public TimeSpan RetentionSweepInterval { get; set; } = TimeSpan.FromMinutes(5);

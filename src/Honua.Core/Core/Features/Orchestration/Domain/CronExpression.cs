@@ -86,18 +86,51 @@ public sealed class CronExpression
     {
         ArgumentNullException.ThrowIfNull(timeZone);
 
-        var local = TimeZoneInfo.ConvertTime(after, timeZone);
+        var afterUtc = after.ToUniversalTime();
+        var local = TimeZoneInfo.ConvertTime(afterUtc, timeZone);
+        var nextFirstPass = FindNextOccurrenceFrom(local, afterUtc, timeZone);
+        var nextRepeated = FindNextRepeatedOccurrence(local, afterUtc, timeZone);
+
+        if (nextRepeated is { } repeated && (nextFirstPass is null || repeated < nextFirstPass.Value))
+        {
+            return repeated;
+        }
+
+        return nextFirstPass;
+    }
+
+    private DateTimeOffset? FindNextOccurrenceFrom(DateTimeOffset local, DateTimeOffset afterUtc, TimeZoneInfo timeZone)
+    {
         // Advance to the next minute boundary with :00 seconds. Cron granularity is minutes.
         var candidate = new DateTime(
-            local.Year,
-            local.Month,
-            local.Day,
-            local.Hour,
-            local.Minute,
-            0,
-            DateTimeKind.Unspecified).AddMinutes(1);
+            local.Year, local.Month, local.Day, local.Hour, local.Minute, 0, DateTimeKind.Unspecified).AddMinutes(1);
 
         var limit = candidate.AddDays(1462);
+        while (candidate < limit)
+        {
+            var matched = AdvanceToMatchingMinute(candidate, limit);
+            if (matched is null)
+            {
+                return null;
+            }
+
+            candidate = matched.Value;
+            var resolved = timeZone.IsInvalidTime(candidate)
+                ? FirstValidInstantAfterGap(candidate, timeZone)
+                : ResolveAmbiguousOrExact(candidate, timeZone, afterUtc);
+            if (resolved is { } instant && instant > afterUtc)
+            {
+                return instant;
+            }
+
+            candidate = candidate.AddMinutes(1);
+        }
+
+        return null;
+    }
+
+    private DateTime? AdvanceToMatchingMinute(DateTime candidate, DateTime limit)
+    {
         while (candidate < limit)
         {
             if (!_months[candidate.Month])
@@ -124,19 +157,100 @@ public sealed class CronExpression
                 continue;
             }
 
-            if (timeZone.IsInvalidTime(candidate))
-            {
-                candidate = candidate.AddMinutes(1);
-                continue;
-            }
-
-            var offset = timeZone.IsAmbiguousTime(candidate)
-                ? timeZone.GetAmbiguousTimeOffsets(candidate).Max()
-                : timeZone.GetUtcOffset(candidate);
-            return new DateTimeOffset(candidate, offset).ToUniversalTime();
+            return candidate;
         }
 
         return null;
+    }
+
+    private DateTimeOffset? FindNextRepeatedOccurrence(DateTimeOffset local, DateTimeOffset afterUtc, TimeZoneInfo timeZone)
+    {
+        var currentMinute = new DateTime(
+            local.Year, local.Month, local.Day, local.Hour, local.Minute, 0, DateTimeKind.Unspecified);
+        if (!timeZone.IsAmbiguousTime(currentMinute))
+        {
+            return null;
+        }
+
+        var offsets = timeZone.GetAmbiguousTimeOffsets(currentMinute);
+        var earliestOffset = offsets.Max();
+        var standardOffset = offsets.Min();
+        var inSecondPass = local.Offset == standardOffset;
+        if (!inSecondPass && !AllowsMultipleHours())
+        {
+            return null;
+        }
+
+        for (var i = 0; i < 60; i++)
+        {
+            var probe = currentMinute.AddMinutes(i);
+            if (!timeZone.IsAmbiguousTime(probe))
+            {
+                break;
+            }
+
+            if (!MatchesDateAndTime(probe))
+            {
+                continue;
+            }
+
+            var instant = new DateTimeOffset(probe, standardOffset).ToUniversalTime();
+            if (instant > afterUtc && (inSecondPass || local.Offset == earliestOffset))
+            {
+                return instant;
+            }
+        }
+
+        return null;
+    }
+
+    private bool AllowsMultipleHours()
+    {
+        var count = 0;
+        for (var i = 0; i < _hours.Length; i++)
+        {
+            if (_hours[i] && ++count > 1)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool MatchesDateAndTime(DateTime candidate)
+        => _months[candidate.Month] && DayMatches(candidate) && _hours[candidate.Hour] && _minutes[candidate.Minute];
+
+    private static DateTimeOffset? ResolveAmbiguousOrExact(DateTime candidate, TimeZoneInfo timeZone, DateTimeOffset afterUtc)
+    {
+        if (!timeZone.IsAmbiguousTime(candidate))
+        {
+            var exact = new DateTimeOffset(candidate, timeZone.GetUtcOffset(candidate)).ToUniversalTime();
+            return exact > afterUtc ? exact : null;
+        }
+
+        // Larger offset means earlier UTC instant (e.g. -04:00 EDT precedes -05:00 EST).
+        foreach (var offset in timeZone.GetAmbiguousTimeOffsets(candidate).OrderByDescending(static o => o))
+        {
+            var instant = new DateTimeOffset(candidate, offset).ToUniversalTime();
+            if (instant > afterUtc)
+            {
+                return instant;
+            }
+        }
+
+        return null;
+    }
+
+    private static DateTimeOffset FirstValidInstantAfterGap(DateTime invalidLocal, TimeZoneInfo timeZone)
+    {
+        var probe = invalidLocal;
+        for (var i = 0; i < 180 && timeZone.IsInvalidTime(probe); i++)
+        {
+            probe = probe.AddMinutes(1);
+        }
+
+        return new DateTimeOffset(probe, timeZone.GetUtcOffset(probe)).ToUniversalTime();
     }
 
     private bool DayMatches(DateTime candidate)

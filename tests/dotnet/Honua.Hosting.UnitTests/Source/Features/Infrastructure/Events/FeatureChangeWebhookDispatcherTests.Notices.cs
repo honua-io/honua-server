@@ -84,6 +84,41 @@ public sealed partial class FeatureChangeWebhookDispatcherTests
         Assert.All(stores.Notices.Raised, notice => Assert.Equal("held:evt-1", notice.DedupeIdentifier));
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_WhenDnsValidationFailsRepeatedly_BacksOffAndRaisesHeldNotice()
+    {
+        var stores = new DispatcherStores(new ListFeatureChangeEventStore(CreateEvent(1)));
+        stores.Cursors.Seed(CursorName, 0);
+        using var handler = new StatusHandler(_ => HttpStatusCode.OK);
+        using var httpClient = new HttpClient(handler, disposeHandler: false);
+        using var dispatcher = CreateDispatcher(stores, CreateHttpClientFactory(httpClient));
+        var urlValidator = typeof(FeatureChangeWebhookDispatcher)
+            .GetProperty("UrlValidator", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        urlValidator.SetValue(
+            dispatcher,
+            (Func<string, CancellationToken, Task<FeatureChangeWebhookUrlValidationResult>>)((_, _) =>
+                Task.FromResult(FeatureChangeWebhookUrlValidationResult.Failure(
+                    FeatureChangeWebhookUrlValidation.DisallowedAddressMessage))));
+        typeof(FeatureChangeWebhookDispatcher)
+            .GetField("_consecutiveFailedPasses", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(dispatcher, FeatureChangeWebhookDispatcher.HeldHeadNoticeAfterFailedPasses - 1);
+
+        using var cts = new CancellationTokenSource();
+        var executeTask = InvokeExecuteAsync(dispatcher, cts.Token);
+        await WaitForConditionAsync(() => stores.Notices.Raised.Length > 0, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(20));
+        await CancelAndAwaitDispatcherShutdownAsync(cts, executeTask);
+
+        var notice = Assert.Single(stores.Notices.Raised);
+        Assert.Equal("held:url-validation", notice.DedupeIdentifier);
+        var failedPasses = (int)typeof(FeatureChangeWebhookDispatcher)
+            .GetField("_consecutiveFailedPasses", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(dispatcher)!;
+        Assert.True(failedPasses >= FeatureChangeWebhookDispatcher.HeldHeadNoticeAfterFailedPasses);
+        Assert.True(FeatureChangeWebhookDispatcher.ComputeFailedPassDelay(failedPasses) > TimeSpan.FromSeconds(1));
+        Assert.Empty(handler.SentEventIds);
+    }
+
     private sealed class RecordingOpsNoticeSink : IOpsNoticeSink
     {
         private readonly ConcurrentQueue<OpsNotice> _raised = new();
