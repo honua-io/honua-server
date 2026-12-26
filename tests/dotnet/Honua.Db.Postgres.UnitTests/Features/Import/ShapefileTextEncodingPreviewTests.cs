@@ -77,9 +77,9 @@ public sealed class ShapefileTextEncodingPreviewTests
 
     public static TheoryData<CutUtf8Case> CutUtf8Cases => new()
     {
-        new CutUtf8Case(null, [0x63, 0x61, 0x66, 0xC3], 4, "caf"),
-        new CutUtf8Case("UTF-8", [0x63, 0x61, 0x66, 0xC3], 4, "caf"),
-        new CutUtf8Case("UTF-8", [0xE6, 0x97, 0xA5, 0xE6, 0x9C], 5, "日"),
+        new CutUtf8Case(null, [0x63, 0x61, 0x66, 0xC3], "caf") { FieldWidth = 4 },
+        new CutUtf8Case("UTF-8", [0x63, 0x61, 0x66, 0xC3], "caf") { FieldWidth = 4 },
+        new CutUtf8Case("UTF-8", [0xE6, 0x97, 0xA5, 0xE6, 0x9C], "日") { FieldWidth = 5 },
     };
 
     [UnitTheory]
@@ -96,7 +96,10 @@ public sealed class ShapefileTextEncodingPreviewTests
         preview.Warnings.Should().BeEmpty();
     }
 
-    public sealed record CutUtf8Case(string? Cpg, byte[] NameBytes, int FieldWidth, string Expected);
+    public sealed record CutUtf8Case(string? Cpg, byte[] NameBytes, string Expected)
+    {
+        public required int FieldWidth { get; init; }
+    }
 
     [UnitTest]
     [Operation(Operations.Import)]
