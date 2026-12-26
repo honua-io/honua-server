@@ -80,32 +80,9 @@ public sealed class EdrAuthorizationDenialTests
 
         // The collection is also absent from both anonymous and unentitled listings, and
         // single-collection metadata is refused without disclosing collection details.
-        foreach (var (who, token) in new[] { ("an anonymous caller", (string?)null), ("an unentitled principal", unentitled) })
-        {
-            using var collections = await SendAsync(fixture, token, "/edr/collections");
-            collections.StatusCode.Should().Be(HttpStatusCode.OK, "{0} may list visible collections", who);
-            (await collections.Content.ReadAsStringAsync()).Should().NotContain(
-                "\"id\":\"0\"", "{0} must not discover the restricted collection", who);
-
-            using var collection = await SendAsync(fixture, token, "/edr/collections/0");
-            var collectionBody = await collection.Content.ReadAsStringAsync();
-            collection.StatusCode.Should().NotBe(
-                HttpStatusCode.OK, "{0} must not read metadata for the restricted collection; body: {1}", who, collectionBody);
-            collectionBody.Should().NotContain("parameter_names");
-        }
-
-        // Positive control: the entitled principal sees the collection in listing and metadata.
-        using (var entitledCollections = await SendAsync(fixture, entitled, "/edr/collections"))
-        {
-            entitledCollections.StatusCode.Should().Be(HttpStatusCode.OK);
-            (await entitledCollections.Content.ReadAsStringAsync()).Should().Contain("\"id\":\"0\"");
-        }
-
-        using (var entitledCollection = await SendAsync(fixture, entitled, "/edr/collections/0"))
-        {
-            entitledCollection.StatusCode.Should().Be(HttpStatusCode.OK);
-            (await entitledCollection.Content.ReadAsStringAsync()).Should().Contain("parameter_names");
-        }
+        await AssertListingAndMetadataDeniedAsync(fixture, "an anonymous caller", token: null);
+        await AssertListingAndMetadataDeniedAsync(fixture, "an unentitled principal", unentitled);
+        await AssertListingAndMetadataVisibleAsync(fixture, entitled);
     }
 
     [IntegrationTest]
@@ -133,30 +110,62 @@ public sealed class EdrAuthorizationDenialTests
         using var client = fixture.CreateClient();
         client.DefaultRequestHeaders.Referrer = new Uri(Referer);
 
-        using (var entitledList = await client.GetAsync($"/edr/collections?token={entitled}"))
-        {
-            entitledList.StatusCode.Should().Be(HttpStatusCode.OK);
-            (await entitledList.Content.ReadAsStringAsync()).Should().Contain("\"id\":\"0\"");
-        }
+        await AssertQueryTokenDiscoveryAccessAsync(client, entitled, unentitled);
+        await AssertQueryTokenDataAccessAsync(client, entitled, unentitled);
+    }
 
-        using (var unentitledList = await client.GetAsync($"/edr/collections?token={unentitled}"))
-        {
-            unentitledList.StatusCode.Should().Be(HttpStatusCode.OK);
-            (await unentitledList.Content.ReadAsStringAsync()).Should().NotContain("\"id\":\"0\"");
-        }
+    private static async Task AssertListingAndMetadataDeniedAsync(WebAppFixture fixture, string who, string? token)
+    {
+        using var collections = await SendAsync(fixture, token, "/edr/collections");
+        collections.StatusCode.Should().Be(HttpStatusCode.OK, "{0} may list visible collections", who);
+        (await collections.Content.ReadAsStringAsync()).Should().NotContain(
+            "\"id\":\"0\"", "{0} must not discover the restricted collection", who);
 
-        using (var entitledMeta = await client.GetAsync($"/edr/collections/0?token={entitled}"))
-        {
-            entitledMeta.StatusCode.Should().Be(HttpStatusCode.OK);
-            (await entitledMeta.Content.ReadAsStringAsync()).Should().Contain("parameter_names");
-        }
+        using var collection = await SendAsync(fixture, token, "/edr/collections/0");
+        var collectionBody = await collection.Content.ReadAsStringAsync();
+        collection.StatusCode.Should().NotBe(
+            HttpStatusCode.OK, "{0} must not read metadata for the restricted collection; body: {1}", who, collectionBody);
+        collectionBody.Should().NotContain("parameter_names");
+    }
 
-        using (var unentitledMeta = await client.GetAsync($"/edr/collections/0?token={unentitled}"))
-        {
-            unentitledMeta.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-            (await unentitledMeta.Content.ReadAsStringAsync()).Should().NotContain("parameter_names");
-        }
+    private static async Task AssertListingAndMetadataVisibleAsync(WebAppFixture fixture, string token)
+    {
+        using var collections = await SendAsync(fixture, token, "/edr/collections");
+        collections.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await collections.Content.ReadAsStringAsync()).Should().Contain("\"id\":\"0\"");
 
+        using var collection = await SendAsync(fixture, token, "/edr/collections/0");
+        collection.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await collection.Content.ReadAsStringAsync()).Should().Contain("parameter_names");
+    }
+
+    private static async Task AssertQueryTokenDiscoveryAccessAsync(
+        HttpClient client,
+        string entitled,
+        string unentitled)
+    {
+        using var entitledList = await client.GetAsync($"/edr/collections?token={entitled}");
+        entitledList.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await entitledList.Content.ReadAsStringAsync()).Should().Contain("\"id\":\"0\"");
+
+        using var unentitledList = await client.GetAsync($"/edr/collections?token={unentitled}");
+        unentitledList.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await unentitledList.Content.ReadAsStringAsync()).Should().NotContain("\"id\":\"0\"");
+
+        using var entitledMeta = await client.GetAsync($"/edr/collections/0?token={entitled}");
+        entitledMeta.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await entitledMeta.Content.ReadAsStringAsync()).Should().Contain("parameter_names");
+
+        using var unentitledMeta = await client.GetAsync($"/edr/collections/0?token={unentitled}");
+        unentitledMeta.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await unentitledMeta.Content.ReadAsStringAsync()).Should().NotContain("parameter_names");
+    }
+
+    private static async Task AssertQueryTokenDataAccessAsync(
+        HttpClient client,
+        string entitled,
+        string unentitled)
+    {
         foreach (var path in new[]
         {
             "/edr/collections/0/position?coords=POINT(-122.4%2037.8)",
