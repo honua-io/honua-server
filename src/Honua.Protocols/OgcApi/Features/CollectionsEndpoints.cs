@@ -345,7 +345,7 @@ internal static class CollectionsEndpoints
                 new CollectionResponseFormatArgs
                 {
                     CacheKey = CollectionsCacheHelper.BuildCollectionKey(
-                        snapshot, context, new OgcCollectionCacheEntry(publication, service, resource, editable)),
+                        snapshot, context, new OgcCollectionCacheEntry(publication, service, resource) { Editable = editable }),
                     BuildAsync = () => BuildSingleCollectionPayloadAsync(new SingleCollectionBuildArgs
                     {
                         Request = request,

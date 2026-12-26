@@ -15,8 +15,10 @@ namespace Honua.Protocols.Ogc.Api.Features;
 internal readonly record struct OgcCollectionCacheEntry(
     MetadataV2Layer Publication,
     MetadataV2Service? Service,
-    MetadataV2Object Resource,
-    bool? Editable = null);
+    MetadataV2Object Resource)
+{
+    internal bool? Editable { get; init; }
+}
 
 internal readonly record struct OgcCollectionsKeyScope(
     IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)> VisiblePublications,
