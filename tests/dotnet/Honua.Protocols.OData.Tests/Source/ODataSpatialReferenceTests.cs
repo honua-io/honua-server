@@ -109,4 +109,27 @@ public sealed class ODataSpatialReferenceTests : IAsyncLifetime
         values.Should().HaveCount(1);
         values[0].GetProperty("ObjectId").GetInt64().Should().Be(_pointObjectId);
     }
+
+    [IntegrationTheory]
+    [InlineData("/odata/Features({0})")]
+    [InlineData("/odata/Features({0})?$top=0")]
+    [InlineData("/odata/Features({0})?$top=1001")]
+    [InlineData("/odata/Features(LayerId={0},ObjectId={1})")]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /odata/Features({layerId})")]
+    public async Task FeatureReads_NameReturnedCoordinateSystemInContentCrsHeader(string pathTemplate)
+    {
+        var path = string.Format(
+            System.Globalization.CultureInfo.InvariantCulture,
+            pathTemplate,
+            SpatialReferenceTestLayerCatalog.PointLayerId,
+            _pointObjectId);
+
+        var response = await _fixture.Client.GetAsync(path);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Headers.TryGetValues("Content-Crs", out var values).Should().BeTrue(
+            "OData feature reads must name the coordinate system returned");
+        values!.Single().Should().Be($"<http://www.opengis.net/def/crs/EPSG/0/{SpatialReferenceTestLayerCatalog.LayerSrid}>");
+    }
 }

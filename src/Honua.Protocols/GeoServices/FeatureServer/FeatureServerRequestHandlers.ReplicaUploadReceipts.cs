@@ -51,6 +51,38 @@ internal static partial class FeatureServerEndpoints
             .Concat(applier.AddResults)
             .OrderBy(static layer => layer.Id)];
 
+    internal static ServiceLayerEditResult[] CombineEditResults(
+        FeatureServerReplicaEditApplier applier,
+        IReadOnlyDictionary<int, ReplicaUploadRecord> recordedLayers)
+        => [.. recordedLayers.Values
+            .SelectMany(static record => record.EditResults ?? (record.Failed ? [] : record.AddResults ?? []))
+            .Concat(applier.LayerEditResults)
+            .OrderBy(static layer => layer.Id)];
+
+    private static ServiceLayerEditResult[]? CollectPerRowFailureResults(
+        ReplicaSyncUploadReport report,
+        IReadOnlyList<ServiceLayerEditResult> layerEditResults)
+        => HasPerRowResultsForAllFailures(report, layerEditResults)
+            ? layerEditResults.OrderBy(static layer => layer.Id).ToArray()
+            : null;
+
+    private static bool HasPerRowResultsForAllFailures(
+        ReplicaSyncUploadReport report,
+        IReadOnlyList<ServiceLayerEditResult> layerEditResults)
+    {
+        if (report.LayerResults.IsDefaultOrEmpty)
+        {
+            return false;
+        }
+
+        var withResults = layerEditResults.Select(static result => result.Id).ToHashSet();
+        return report.LayerResults
+            .Where(static layer => layer.Failed)
+            .All(layer =>
+                withResults.Contains(layer.PublicLayerId) &&
+                string.Equals(layer.FailureMessage, GenericUploadFailureMessage, StringComparison.Ordinal));
+    }
+
     private static string[] DescribeUploadFailure(ReplicaSyncUploadReport report)
     {
         var details = new List<string>();

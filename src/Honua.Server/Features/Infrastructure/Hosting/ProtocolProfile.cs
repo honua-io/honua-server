@@ -203,6 +203,7 @@ internal static class ProtocolProfile
     [
         ("serve.geoservices-", "geoservices", false),
         ("edit.geoservices-", "geoservices", false),
+        ("identity.portal-sharing", "geoservices", true),
         ("versioning.branch", "geoservices", true),
         ("sync.offline", "geoservices", true),
         ("analysis.spatial", "geoservices", false),

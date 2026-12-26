@@ -180,10 +180,12 @@ public class RouteParameterValidatorTests
 
     [Theory]
     [InlineData("feature123", "feature123", true)]
-    [InlineData("feature%20with%20spaces", "feature with spaces", true)] // URL encoded
+    [InlineData("50%20percent", "50%20percent", true)] // Routing has already decoded the segment
+    [InlineData("roads%2fmain", "roads/main", true)] // Routing leaves an encoded slash
+    [InlineData("O'Brien--transcript", "O'Brien--transcript", true)]
     [InlineData("feature-456", "feature-456", true)]
     [InlineData("", "", false)] // Empty
-    [InlineData("feature<script>", "feature<script>", false)] // Dangerous characters
+    [InlineData("feature\u0000", "", false)] // Control character
     public void ValidateFeatureId_VariousInputs_ReturnsExpectedResult(string featureId, string expectedDecoded, bool shouldBeValid)
     {
         // Arrange

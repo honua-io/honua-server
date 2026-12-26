@@ -87,7 +87,7 @@ internal sealed class ServiceRelationshipIdAllocator
     private ServiceIdState[] CollectStates(HashSet<string> services)
         => [.. services.Where(_stateByService.ContainsKey).Select(serviceId => _stateByService[serviceId])];
 
-    private static bool IsUsedByAnotherClass(ServiceIdState[] states, RelationshipClassKey key, int candidateId)
+    private static bool IsUsedByAnotherClass(ServiceIdState[] states, RelationshipClassIdentity key, int candidateId)
         => states.Any(state => state.IsUsedByAnotherClass(key, candidateId));
 
     private HashSet<string> CollectServices(string originResourceId, string relatedResourceId)
@@ -165,14 +165,14 @@ internal sealed class ServiceRelationshipIdAllocator
             ? (relationship.RelatedResourceId, localResourceId, relationship.DestinationField, relationship.OriginField)
             : (localResourceId, relationship.RelatedResourceId, relationship.OriginField, relationship.DestinationField);
         return new RelationshipEntry(
-            new RelationshipClassKey
+            new RelationshipClassIdentity
             {
                 OriginResourceId = originRes,
                 DestinationResourceId = destRes,
-                OriginPrimaryKey = originKey.ToUpperInvariant(),
-                OriginForeignKey = destKey.ToUpperInvariant(),
-                Cardinality = relationship.Cardinality.ToUpperInvariant(),
-                Kind = relationship.Composite ? RelationshipKind.Composite : RelationshipKind.Simple
+                OriginPrimaryKey = originKey,
+                OriginForeignKey = destKey,
+                Cardinality = relationship.Cardinality,
+                Composite = relationship.Composite
             },
             side);
     }
@@ -184,14 +184,14 @@ internal sealed class ServiceRelationshipIdAllocator
             ? (allocation.RelatedResourceId, allocation.OriginResourceId, allocation.DestinationKeyField, allocation.OriginKeyField)
             : (allocation.OriginResourceId, allocation.RelatedResourceId, allocation.OriginKeyField, allocation.DestinationKeyField);
         return new RelationshipEntry(
-            new RelationshipClassKey
+            new RelationshipClassIdentity
             {
                 OriginResourceId = originRes,
                 DestinationResourceId = destRes,
-                OriginPrimaryKey = originKey.ToUpperInvariant(),
-                OriginForeignKey = destKey.ToUpperInvariant(),
-                Cardinality = allocation.CardinalityV2.ToUpperInvariant(),
-                Kind = allocation.Composite ? RelationshipKind.Composite : RelationshipKind.Simple
+                OriginPrimaryKey = originKey,
+                OriginForeignKey = destKey,
+                Cardinality = allocation.CardinalityV2,
+                Composite = allocation.Composite
             },
             side);
     }
@@ -224,13 +224,7 @@ internal sealed class ServiceRelationshipIdAllocator
         Destination
     }
 
-    private enum RelationshipKind
-    {
-        Simple,
-        Composite
-    }
-
-    private readonly record struct RelationshipEntry(RelationshipClassKey Key, RelationshipSide Side)
+    private readonly record struct RelationshipEntry(RelationshipClassIdentity Key, RelationshipSide Side)
     {
         public RelationshipEntry OtherSide => this with
         {
@@ -240,27 +234,12 @@ internal sealed class ServiceRelationshipIdAllocator
 
     private readonly record struct IdAssignment(int Id, int RequestedId);
 
-    private sealed record RelationshipClassKey
-    {
-        public required string OriginResourceId { get; init; }
-
-        public required string DestinationResourceId { get; init; }
-
-        public required string OriginPrimaryKey { get; init; }
-
-        public required string OriginForeignKey { get; init; }
-
-        public required string Cardinality { get; init; }
-
-        public required RelationshipKind Kind { get; init; }
-    }
-
     private sealed class ServiceIdState
     {
         public HashSet<int> UsedIds { get; } = [];
 
         private readonly Dictionary<RelationshipEntry, List<IdAssignment>> _assignments = [];
-        private readonly Dictionary<int, HashSet<RelationshipClassKey>> _classesById = [];
+        private readonly Dictionary<int, HashSet<RelationshipClassIdentity>> _classesById = [];
 
         public void Register(RelationshipEntry entry, IdAssignment assignment)
         {
@@ -283,7 +262,7 @@ internal sealed class ServiceRelationshipIdAllocator
         public List<IdAssignment> AssignmentsOf(RelationshipEntry entry)
             => _assignments.TryGetValue(entry, out var assignments) ? assignments : [];
 
-        public bool IsUsedByAnotherClass(RelationshipClassKey key, int id)
+        public bool IsUsedByAnotherClass(RelationshipClassIdentity key, int id)
             => _classesById.TryGetValue(id, out var classes)
                && classes.Any(other => other != key);
     }

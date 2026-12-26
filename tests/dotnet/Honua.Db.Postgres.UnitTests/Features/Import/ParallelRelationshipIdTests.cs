@@ -84,6 +84,40 @@ public sealed class ParallelRelationshipIdTests
         replay.Rejected.Should().BeEmpty();
     }
 
+    [UnitTest]
+    public void PlanCompositeRelationships_ReciprocalPairWithDifferentKeyFieldCase_PairsUnderOneId()
+    {
+        var graph = Graph();
+        graph = graph with
+        {
+            Resources = [.. graph.Resources.Select(resource => resource.Metadata.Id == "res-layer-10"
+                ? resource with
+                {
+                    Relationships =
+                    [
+                        new MetadataV2Relationship
+                        {
+                            Id = "existing-origin",
+                            Name = "Existing",
+                            RelatedResourceId = "res-layer-11",
+                            Role = "origin",
+                            OriginField = "ID",
+                            DestinationField = "PARENT_ID",
+                            Cardinality = "one-to-many",
+                            Composite = true,
+                            GeoServicesRelationshipId = 0
+                        }
+                    ]
+                }
+                : resource)]
+        };
+
+        var plan = PostgresMigrationCatalogWriter.PlanCompositeRelationships(graph, [Destination(5)]);
+
+        plan.Rejected.Should().BeEmpty();
+        AssignedIds(plan.Candidate, "res-layer-11").Should().Equal(("rel-11-5", 0));
+    }
+
     private static (string Id, int? GeoServicesId)[] AssignedIds(MetadataV2Graph graph, string resourceId)
         => [.. graph.Resources.Single(resource => resource.Metadata.Id == resourceId).Relationships
             .Select(relationship => (relationship.Id, relationship.GeoServicesRelationshipId))

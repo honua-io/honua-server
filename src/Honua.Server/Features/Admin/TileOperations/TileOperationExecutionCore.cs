@@ -170,10 +170,7 @@ internal sealed partial class TileOperationExecutionCore
         var warningList = new List<string>();
         var phase = warmMode ? "Warming tiles" : "Seeding tiles";
         var seedCache = await ResolveSeedCacheContextAsync(new SeedCacheResolveInput { GraphProvider = graphProvider, ServiceProvider = input.ServiceProvider, TileOptions = _tileOptions }, cancellationToken).ConfigureAwait(false);
-        if (seedCache is not null && layerIds.Where(layerId => !seedCache.CanStoreTilesOf(tileSources[layerId])).ToArray() is { Length: > 0 } unstoredLayerIds)
-        {
-            warningList.Add($"Tiles were not stored for layers read from a source table or published only with a filter, which are rendered on request: {string.Join(", ", unstoredLayerIds)}.");
-        }
+        AddInitialSeedWarnings(new SeedWarningInput { SeedCache = seedCache, LayerIds = layerIds, TileSources = tileSources }, warningList);
 
         // Metatiling: render tiles in aligned N×N metatile blocks per pass so neighbouring
         // tiles are produced together. With MetatileFactor=1 this degenerates to one tile per block
@@ -208,15 +205,12 @@ internal sealed partial class TileOperationExecutionCore
             : null;
 
         var completedBlocks = checkpoint?.CompletedMetatileBlocks ?? 0;
-        var priorFailedUnits = checkpoint is { FailedUnits.Count: > 0 }
-            ? new HashSet<string>(checkpoint.FailedUnits, StringComparer.Ordinal)
-            : null;
+        var (priorFailedUnits, remainingFailedUnits, untrackedPriorFailures) = CreateRetryState(checkpoint, warningList);
         var attempt = (checkpoint?.Attempt ?? 0) + 1;
 
         var successful = checkpoint?.CompletedUnitCount ?? 0L;
         var processed = successful;
-        var failed = 0L;
-        var newFailedUnits = new HashSet<string>(StringComparer.Ordinal);
+        var failed = untrackedPriorFailures;
 
         var current = progress with
         {
@@ -257,12 +251,13 @@ internal sealed partial class TileOperationExecutionCore
                     var unit = new TileSeedUnit { Source = source, Z = member.Z, X = member.X, Y = member.Y, Cache = seedCache?.CanStoreTilesOf(source) == true ? seedCache : null };
                     await (warmMode ? ProcessWarmUnitAsync(unit, cancellationToken) : ProcessSeedUnitAsync(unit, cancellationToken)).ConfigureAwait(false);
                     successful++;
+                    remainingFailedUnits.Remove(unitKey);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     TileOperationLog.TileGenerationFailed(_logger, layerId, member.Z, member.X, member.Y, ex);
                     failed++;
-                    newFailedUnits.Add(unitKey);
+                    remainingFailedUnits.Add(unitKey);
                     if (warningList.Count < 20)
                     {
                         warningList.Add($"Layer {layerId} tile {member.Z}/{member.X}/{member.Y}: tile generation failed.");
@@ -298,12 +293,15 @@ internal sealed partial class TileOperationExecutionCore
                     request.Operation,
                     highestCompletedBlock,
                     successful,
-                    failed,
-                    newFailedUnits,
+                    untrackedPriorFailures + remainingFailedUnits.Count,
+                    remainingFailedUnits,
                     attempt,
                     cancellationToken).ConfigureAwait(false);
             }
         }
+
+        var remainingFailureCount = untrackedPriorFailures + remainingFailedUnits.Count;
+        failed = Math.Max(failed, remainingFailureCount);
 
         if (processed > 0)
         {
@@ -328,7 +326,7 @@ internal sealed partial class TileOperationExecutionCore
             Warnings = warningList.ToArray()
         };
 
-        if (failed == 0)
+        if (remainingFailureCount == 0 && failed == 0)
         {
             // A clean generation leaves no resume state behind.
             if (checkpointEnabled)
@@ -354,6 +352,46 @@ internal sealed partial class TileOperationExecutionCore
             ErrorMessage = $"{failed} tiles failed to process.",
             CurrentPhase = $"{request.Operation} completed with failures"
         };
+    }
+
+    private readonly record struct SeedWarningInput
+    {
+        public TileSeedCacheContext? SeedCache { get; init; }
+        public required IReadOnlyList<int> LayerIds { get; init; }
+        public required IReadOnlyDictionary<int, TileSource> TileSources { get; init; }
+    }
+
+    private static void AddInitialSeedWarnings(SeedWarningInput input, List<string> warningList)
+    {
+        if (input.SeedCache is null)
+        {
+            warningList.Add("Tile cache storage is not configured or enabled; rendered tiles were not stored.");
+            return;
+        }
+
+        if (input.LayerIds.Where(layerId => !input.SeedCache.CanStoreTilesOf(input.TileSources[layerId])).ToArray() is { Length: > 0 } unstoredLayerIds)
+        {
+            warningList.Add($"Tiles were not stored for layers read from a source table or published only with a filter, which are rendered on request: {string.Join(", ", unstoredLayerIds)}.");
+        }
+    }
+
+    private static (HashSet<string>? PriorFailedUnits, HashSet<string> RemainingFailedUnits, long UntrackedPriorFailures) CreateRetryState(
+        TileCacheGenerationCheckpoint? checkpoint,
+        List<string> warningList)
+    {
+        var priorFailedUnits = checkpoint is { FailedUnits.Count: > 0 }
+            ? new HashSet<string>(checkpoint.FailedUnits, StringComparer.Ordinal)
+            : null;
+        var remainingFailedUnits = priorFailedUnits is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : new HashSet<string>(priorFailedUnits, StringComparer.Ordinal);
+        var untrackedPriorFailures = Math.Max(0L, (checkpoint?.FailedUnitCount ?? 0L) - (checkpoint?.FailedUnits.Count ?? 0));
+        if (untrackedPriorFailures > 0)
+        {
+            warningList.Add($"Checkpoint exceeded the {TileCacheGenerationCheckpointBounds.MaxFailedUnits} failed-tile retry limit; {untrackedPriorFailures} earlier failed tiles were not retried and may still be missing.");
+        }
+
+        return (priorFailedUnits, remainingFailedUnits, untrackedPriorFailures);
     }
 
     private static string BuildUnitKey(int layerId, int z, int x, int y) =>

@@ -213,13 +213,14 @@ internal sealed class CoordinatedMetadataStepExecutor(
         WorkflowOperationRecord metadata;
         try
         {
-            metadata = await metadataControlService.CreateAsync(
-                    context.MetadataPlan,
-                    operation.Audit.RequestedBy,
-                    $"Coordinated release {operation.OperationId} DB schema + metadata activation.",
-                    idempotencyKey: $"{operation.OperationId}-metadata",
-                    correlationId: operation.Audit.CorrelationId,
-                    cancellationToken: cancellationToken)
+            metadata = await metadataControlService.CreateForDeployAsync(
+                    new MetadataReleaseControlService.DeployMetadataReleaseRequest
+                    {
+                        Plan = context.MetadataPlan,
+                        Parent = operation,
+                        DeployOperationId = context.ContainerOperationId,
+                    },
+                    cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (ArgumentException ex)

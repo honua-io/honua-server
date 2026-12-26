@@ -67,13 +67,18 @@ public sealed record PluginManifest(
 
     private static Version ParseVersion(string text, string pluginId, string field)
     {
-        // Strip an optional semver pre-release/build suffix (e.g. "1.2.0-rc.1") to compare on the
-        // numeric core; the SDK only enforces >= on the numeric components.
+        // Strip optional pre-release or build metadata suffixes and pad short numeric forms
+        // so dependency checks compare on numeric components.
         var core = text;
-        var dash = core.IndexOf('-', StringComparison.Ordinal);
-        if (dash >= 0)
+        var suffixIndex = core.IndexOfAny(['-', '+']);
+        if (suffixIndex >= 0)
         {
-            core = core[..dash];
+            core = core[..suffixIndex];
+        }
+
+        if (core.IndexOf('.', StringComparison.Ordinal) < 0)
+        {
+            core += ".0.0";
         }
 
         if (!Version.TryParse(core, out var version))
@@ -82,7 +87,10 @@ public sealed record PluginManifest(
                 $"Plugin '{pluginId}' has an invalid {field}: '{text}'.");
         }
 
-        return version;
+        var build = Math.Max(0, version.Build);
+        return version.Revision < 0
+            ? new Version(version.Major, version.Minor, build)
+            : new Version(version.Major, version.Minor, build, version.Revision);
     }
 
     public string VersionString() => Version.ToString();

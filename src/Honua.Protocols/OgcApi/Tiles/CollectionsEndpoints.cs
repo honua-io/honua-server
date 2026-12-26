@@ -24,6 +24,8 @@ using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.Ogc.Api.Tiles;
@@ -459,10 +461,16 @@ internal static class CollectionsEndpoints
                     cancellationToken).ConfigureAwait(false)
                 : null;
             using var layerScope = LayerDefinitionFilterScope.Push(publication);
-            temporalExtent = await OgcFeaturesUtilities.BuildTemporalExtentAsync(
-                resource,
-                storageLayerId.Value,
-                layerReader ?? featureReader,
+            var logger = context.RequestServices.GetService<ILoggerFactory>()
+                ?.CreateLogger("Honua.Protocols.OgcApi.Tiles.CollectionsEndpoints");
+            temporalExtent = await OgcQueryablesUtilities.BuildTemporalExtentAsync(
+                new OgcQueryablesUtilities.TemporalExtentRead
+                {
+                    Resource = resource,
+                    LayerIndex = storageLayerId.Value,
+                    FeatureReader = layerReader ?? featureReader,
+                    Logger = logger
+                },
                 cancellationToken).ConfigureAwait(false);
         }
 

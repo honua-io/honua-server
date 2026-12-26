@@ -111,6 +111,23 @@ internal static class CloudTileCache
         }
     }
 
+    internal static async Task WriteOrThrowAsync(
+        CloudTileCacheWriteRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Storage is null || request.StorageOptions?.Enabled == false)
+        {
+            throw new InvalidOperationException("Tile cache storage is not configured or enabled.");
+        }
+
+        if (request.Data.Length == 0)
+        {
+            return;
+        }
+
+        await WriteIfAbsentOrExpiredAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
     internal static string BuildObjectKey(CloudStorageOptions? storageOptions, params string[] segments)
     {
         var normalized = new List<string>(segments.Length + 2);

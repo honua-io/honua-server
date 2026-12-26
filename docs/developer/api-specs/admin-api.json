@@ -32294,6 +32294,12 @@
             "description": "Deprecated alias of storageLayerId. Published clients still read this name.",
             "deprecated": true
           },
+          "serviceLayerIndex": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "description": "Zero-based layer index within the service; null when unset."
+          },
           "layerName": {
             "type": "string",
             "description": "Layer name"
@@ -32362,6 +32368,12 @@
           "serviceName": {
             "type": "string",
             "description": "Service name"
+          },
+          "metadataRevision": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Metadata revision at which the layer was read; null when unset."
           },
           "storageMode": {
             "type": "string",
@@ -32624,6 +32636,18 @@
           "publicName": {
             "type": "string",
             "maxLength": 64
+          },
+          "requireNewService": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, reject the publish if serviceName already names an existing service."
+          },
+          "serviceLayerIndex": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "nullable": true,
+            "description": "Optional explicit zero-based layer index within the service."
           }
         }
       },
@@ -35261,8 +35285,81 @@
           "editing": {
             "$ref": "#/components/schemas/MetadataV2ResourceEditing"
           },
+          "editingPolicy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LayerMetadataEditingPolicyResponse"
+              }
+            ],
+            "nullable": true,
+            "description": "Effective editing policy derived for the layer."
+          },
+          "display": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LayerMetadataDisplayResponse"
+              }
+            ],
+            "nullable": true,
+            "description": "Effective display defaults derived for the layer."
+          },
           "extrusion": {
             "$ref": "#/components/schemas/LayerExtrusion"
+          }
+        }
+      },
+      "LayerMetadataEditingPolicyResponse": {
+        "type": "object",
+        "properties": {
+          "allowCreate": {
+            "type": "boolean"
+          },
+          "allowUpdate": {
+            "type": "boolean"
+          },
+          "allowDelete": {
+            "type": "boolean"
+          },
+          "supportsAttachments": {
+            "type": "boolean"
+          },
+          "globalIdField": {
+            "type": "string",
+            "nullable": true
+          },
+          "canModify": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LayerMetadataDisplayResponse": {
+        "type": "object",
+        "properties": {
+          "minScale": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "maxScale": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "defaultVisibility": {
+            "type": "boolean"
+          },
+          "displayField": {
+            "type": "string",
+            "nullable": true
+          },
+          "queryable": {
+            "type": "boolean"
+          },
+          "hasZ": {
+            "type": "boolean"
+          },
+          "hasM": {
+            "type": "boolean"
           }
         }
       },
@@ -57567,6 +57664,13 @@
           "materializedFeatureCount": {
             "type": "integer",
             "format": "int32"
+          },
+          "unpublishedSourceColumns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Source table columns not published on the layer; refresh never publishes them unless requested by name."
           }
         }
       },
@@ -60664,6 +60768,14 @@
           "storageLayerId": {
             "type": "integer",
             "format": "int32"
+          },
+          "timeInfo": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeInfoResponse"
+              }
+            ],
+            "nullable": true
           }
         }
       },

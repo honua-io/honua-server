@@ -249,13 +249,12 @@ internal sealed partial class GeoservicesLayerPublicationService
             }
             : [];
 
-        // Import creates the geometry column as geom, independently of its source name (Shape,
-        // for example). Compare that expected physical field without dropping its type checks.
-        // Attribute fields keep their own names, including an ordinary attribute named Shape.
-        var hasGeometryColumn = !string.IsNullOrEmpty(layerInfo.GeometryType);
+        // Import creates the geometry column as geom, the object id column as objectid, and
+        // renames/sanitizes colliding or reserved attribute fields. Compare the physical column
+        // names without losing original casing when only case differs.
+        var columnMap = GeoservicesImportColumns.Map(layerInfo);
         var fields = layerInfo.Fields
-            .Select(field => BuildInventoryField(field,
-                hasGeometryColumn && GeoservicesImportService.IsGeometryField(field) ? "geom" : field.Name))
+            .Select(field => BuildInventoryField(field, MapInventoryFieldName(columnMap, field)))
             .ToArray();
 
         return new MigrationInventoryResource
@@ -275,6 +274,29 @@ internal sealed partial class GeoservicesLayerPublicationService
                 Reason = "Imported via the GeoServices apply path."
             }
         };
+    }
+
+    private static string MapInventoryFieldName(
+        GeoservicesImportColumnMap columnMap,
+        GeoservicesFieldInfo field)
+    {
+        if (columnMap.Spatial && GeoservicesImportService.IsGeometryField(field))
+        {
+            return "geom";
+        }
+
+        if (field.IsObjectId)
+        {
+            return "objectid";
+        }
+
+        var mapped = columnMap.Columns.FirstOrDefault(column => ReferenceEquals(column.Field, field));
+        if (mapped is null || string.Equals(mapped.ColumnName, field.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return field.Name;
+        }
+
+        return mapped.ColumnName;
     }
 
     private static MigrationInventoryField BuildInventoryField(GeoservicesFieldInfo field, string targetFieldName)

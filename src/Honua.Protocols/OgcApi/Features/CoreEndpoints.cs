@@ -32,7 +32,7 @@ internal static class CoreEndpoints
       <xs:extension base="gml:AbstractFeatureType">
         <xs:sequence>
           <xs:element name="geometry" type="gml:GeometryPropertyType" minOccurs="0" maxOccurs="1" />
-          <xs:element name="property" type="app:PropertyType" minOccurs="0" maxOccurs="unbounded" />
+          <xs:element name="property" type="app:PropertyType" minOccurs="0" maxOccurs="unbounded" nillable="true" />
         </xs:sequence>
       </xs:extension>
     </xs:complexContent>

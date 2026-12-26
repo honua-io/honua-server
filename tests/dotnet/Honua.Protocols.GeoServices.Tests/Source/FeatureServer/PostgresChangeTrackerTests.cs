@@ -235,6 +235,37 @@ public sealed class PostgresChangeTrackerTests : IClassFixture<WebAppFixture>
 
     [IntegrationTest]
     [Operation(Operations.ExtractChanges)]
+    public async Task GetChangesSince_FreshlyLoadedLayerWithoutObjectIds_CollapsesInSingleScan()
+    {
+        const int layerId = 990139;
+        var tracker = _fixture.GetService<IChangeTracker>();
+        var baseline = await tracker.GetCurrentGenerationAsync();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var insert = new Npgsql.NpgsqlCommand("""
+            INSERT INTO honua.feature_changes (generation, layer_id, objectid, operation)
+            SELECT nextval('honua.sync_generation'), 990139, objectid, 1
+            FROM generate_series(1, 2600) AS objectid;
+            INSERT INTO honua.feature_changes (generation, layer_id, objectid, operation)
+            VALUES (nextval('honua.sync_generation'), 990139, 1, 2),
+                   (nextval('honua.sync_generation'), 990139, 2, 3),
+                   (nextval('honua.sync_generation'), 990139, 3000, 2),
+                   (nextval('honua.sync_generation'), 990139, 3000, 3);
+            """, connection);
+        await insert.ExecuteNonQueryAsync();
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var changes = await tracker.GetChangesSinceAsync(baseline, [layerId], objectIds: null);
+        stopwatch.Stop();
+
+        changes.Should().HaveCount(2600);
+        changes.Single(change => change.ObjectId == 1).Operation.Should().Be(FeatureChangeOperation.Insert);
+        changes.Should().NotContain(change => change.ObjectId == 2);
+        changes.Single(change => change.ObjectId == 3000).Operation.Should().Be(FeatureChangeOperation.Delete);
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ExtractChanges)]
     public async Task GetChangesInWindow_WhenSameFeatureChangesLater_CollapsesOnlyInsideTheWindow()
     {
         const int layerId = 990136;

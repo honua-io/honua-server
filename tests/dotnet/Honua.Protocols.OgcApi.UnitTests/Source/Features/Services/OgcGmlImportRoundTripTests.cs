@@ -84,6 +84,82 @@ public sealed class OgcGmlImportRoundTripTests
         feature.Geometry.Coordinate.X.Should().Be(-157.8);
     }
 
+    [UnitTest]
+    public async Task OgcFeaturesGml_ArraysAndNulls_MatchGeoJsonAndRoundTrip()
+    {
+        using var tagsDoc = System.Text.Json.JsonDocument.Parse("""["civic","historic"]""");
+        using var nullDoc = System.Text.Json.JsonDocument.Parse("null");
+        var tagsElement = tagsDoc.RootElement.Clone();
+        var nullElement = nullDoc.RootElement.Clone();
+
+        var gml = OgcResponseFormatter.BuildGmlFeatureCollection(
+        [
+            GmlFeature.Create(1, PointGml, ImmutableDictionary<string, object?>.Empty
+                .Add("name", "Honolulu Hale")
+                .Add("tags", tagsElement)
+                .Add("clr_tags", RepeatedTags)
+                .Add("notes", null)
+                .Add("json_null", nullElement)),
+        ]);
+
+        var geoJson = BuildGeoJsonArraysAndNullsMarkup(tagsElement, nullElement);
+
+        AssertArraysAndNullsMarkup(gml);
+        AssertArraysAndNullsMarkup(geoJson);
+
+        var feature = (await ReadAsync(gml)).Should().ContainSingle().Subject;
+        feature.Attributes["name"].Should().Be("Honolulu Hale");
+        feature.Attributes["tags"].Should().BeEquivalentTo(RepeatedTags);
+        feature.Attributes["clr_tags"].Should().BeEquivalentTo(RepeatedTags);
+        feature.Attributes["notes"].Should().BeNull();
+        feature.Attributes["json_null"].Should().BeNull();
+    }
+
+    private static string BuildGeoJsonArraysAndNullsMarkup(
+        System.Text.Json.JsonElement tagsElement,
+        System.Text.Json.JsonElement nullElement)
+        => OgcResponseFormatter.BuildGmlFeatureCollection(
+        [
+            new Honua.Protocols.Ogc.Common.GeoJsonFeature
+            {
+                Id = 1,
+                Properties = new Dictionary<string, object?>
+                {
+                    ["name"] = "Honolulu Hale",
+                    ["tags"] = tagsElement,
+                    ["clr_tags"] = RepeatedTags,
+                    ["notes"] = null,
+                    ["json_null"] = nullElement,
+                },
+            },
+        ]);
+
+    private static void AssertArraysAndNullsMarkup(string xml)
+    {
+        xml.Should().Contain("""<app:property name="notes" xsi:nil="true" />""");
+        xml.Should().Contain("""<app:property name="json_null" xsi:nil="true" />""");
+        xml.Should().Contain("""<app:property name="tags">civic</app:property>""");
+        xml.Should().Contain("""<app:property name="tags">historic</app:property>""");
+        xml.Should().Contain("""<app:property name="clr_tags">civic</app:property>""");
+        xml.Should().Contain("""<app:property name="clr_tags">historic</app:property>""");
+        xml.Should().NotContain("""["civic","historic"]""");
+    }
+
+    [UnitTest]
+    public void OgcFeaturesGmlSingleFeature_WithNullAndArray_ProducesValidXml()
+    {
+        using var tagsDoc = System.Text.Json.JsonDocument.Parse("""["civic","historic"]""");
+        var singleFeatureGml = OgcResponseFormatter.BuildGmlSingleFeature(
+            GmlFeature.Create(1, PointGml, ImmutableDictionary<string, object?>.Empty
+                .Add("tags", tagsDoc.RootElement.Clone())
+                .Add("notes", null)));
+
+        System.Xml.Linq.XDocument.Parse(singleFeatureGml).Root.Should().NotBeNull();
+        singleFeatureGml.Should().Contain("""<app:property name="notes" xsi:nil="true" />""");
+        singleFeatureGml.Should().Contain("""<app:property name="tags">civic</app:property>""");
+        singleFeatureGml.Should().Contain("""<app:property name="tags">historic</app:property>""");
+    }
+
     private static async Task<List<IFeature>> ReadAsync(string gml)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(gml));

@@ -73,10 +73,8 @@ internal static class CapabilityManifestEmitter
         {
             [McpTelemetry.ResourceFamily.Workspaces] =
                 Resource("Workspace", "honua://workspaces/{workspace_id}"),
-            [McpTelemetry.ResourceFamily.Maps] =
-                Resource("Map", "honua://maps/{mapId}"),
-            [McpTelemetry.ResourceFamily.Apps] =
-                Resource("App", "honua://apps/{appId}"),
+            [McpTelemetry.ResourceFamily.Styles] =
+                Resource("Style", "honua://styles/{style_id}"),
             [McpTelemetry.ResourceFamily.PublishedServices] =
                 Resource("Published service", "honua://published-services/{published_service_id}"),
             [McpTelemetry.ResourceFamily.Deployments] =

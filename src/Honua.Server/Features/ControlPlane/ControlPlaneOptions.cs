@@ -251,6 +251,7 @@ internal sealed class ControlPlaneOptionsValidator : OptionsValidator<ControlPla
         ControlPlaneEnumValidation.Validate(options, failures);
         ValidateCustomCodeWorkloadsAreBatchOnly(options.ExecutionWorkloads, failures);
         ValidateWorkloadTargetKindsMatchBackends(options.ExecutionWorkloads, failures);
+        ValidateLocalWorkloadContractVersions(options.ExecutionWorkloads, failures);
 
         ValidateKubernetes(options.Kubernetes, failures);
         ValidateKubernetesWorkloadParameters(options.ExecutionWorkloads, failures);
@@ -411,6 +412,26 @@ internal sealed class ControlPlaneOptionsValidator : OptionsValidator<ControlPla
                 + "merge by array index across appsettings.json and environment variables, so an entry can inherit "
                 + $"TargetKind from the default at the same index: set ControlPlane__ExecutionWorkloads__{i}__TargetKind "
                 + $"to '{backendTargetKind}'.");
+        }
+    }
+
+    // A local workload with a contract version newer than the execution worker supports stays Queued forever.
+    private static void ValidateLocalWorkloadContractVersions(
+        List<ExecutionWorkloadOptions> workloads,
+        List<string> failures)
+    {
+        for (var i = 0; i < workloads.Count; i++)
+        {
+            var workload = workloads[i];
+            if (!string.Equals(workload.Backend?.Trim(), LocalBatchComputeBackend.BackendId, StringComparison.OrdinalIgnoreCase)
+                || workload.ContractVersion <= ExecutionWorkerLaunch.MaxSupportedContractVersion)
+            {
+                continue;
+            }
+
+            failures.Add(
+                $"ControlPlane:ExecutionWorkloads:{i}:ContractVersion ({workload.ContractVersion}) for local workload "
+                + $"'{workload.WorkloadId}' exceeds the supported maximum of {ExecutionWorkerLaunch.MaxSupportedContractVersion}.");
         }
     }
 

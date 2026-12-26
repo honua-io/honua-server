@@ -6,6 +6,7 @@ using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.Middleware;
 using Honua.Db.Postgres.Features.AuditLog;
+using Honua.Server.Features.Infrastructure.AuditLog.Export;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -37,7 +38,9 @@ internal static class AuditLogServiceCollectionExtensions
                 connectionProvider,
                 loggerFactory.CreateLogger<PostgresAuditLog>(),
                 chainKey: sp.GetService<AuditChainKeySnapshot>()?.Key ?? ReadOnlyMemory<byte>.Empty);
-            return new RequestTrackingAuditLog(sink, sp.GetRequiredService<RequestAuditRecords>());
+            var tracked = new RequestTrackingAuditLog(sink, sp.GetRequiredService<RequestAuditRecords>());
+            var exporter = sp.GetService<AuditExportBackgroundService>();
+            return exporter is { HasSinks: true } ? new ExportingAuditLog(tracked, exporter) : tracked;
         });
 
         return services;

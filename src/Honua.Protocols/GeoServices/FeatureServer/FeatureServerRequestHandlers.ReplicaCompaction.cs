@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -11,7 +12,7 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
 {
-    private static async Task<bool> ApplyCompactionResyncFloorAsync(
+    private static async Task<(bool ResyncRequired, long CompactedThrough)> ApplyCompactionResyncFloorAsync(
         IChangeTracker changeTracker,
         Dictionary<int, long> sinceByLayer,
         CancellationToken cancellationToken)
@@ -19,7 +20,7 @@ internal static partial class FeatureServerEndpoints
         var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
         if (compactedThrough <= 0)
         {
-            return false;
+            return (false, 0);
         }
 
         var resyncRequired = false;
@@ -32,7 +33,29 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        return resyncRequired;
+        return (resyncRequired, compactedThrough);
+    }
+
+    // Without a replicaID the server cannot persist resync progress, so returning a narrowed
+    // cursor below compactedThrough causes the next stateless extractChanges call to reset back
+    // to generation 0 forever.
+    private static IResult? TryCreateUncontinuableStatelessResyncError(
+        HttpContext context,
+        long compactedThrough,
+        ReplicaExtractResult extract)
+    {
+        if (compactedThrough <= 0 ||
+            !extract.ExceededTransferLimit ||
+            !extract.ThroughByLayer.Values.Any(through => through > 0 && through < compactedThrough))
+        {
+            return null;
+        }
+
+        var maxChangesPerLayer = Math.Max(1, EffectiveLimits.For(context.RequestServices).Replica.MaxChangesPerLayer);
+        return StandardErrorHelpers.CreateBadRequest(
+            context,
+            $"A stateless extractChanges resync exceeds the per-layer limit ({maxChangesPerLayer} changes) before reaching the compaction floor (generation {compactedThrough}).",
+            ["Without a replicaID, continuing from the returned serverGen would restart at generation 0. Register a replica with createReplica (syncModel=perReplica or perLayer) and pass its replicaID to page through the resync, narrow the extract with geometry or layerQueries, or raise Limits:Replica:MaxChangesPerLayer."]);
     }
 
     private static ExtractChangesResponse MarkFullResyncRequired(ExtractChangesResponse response)

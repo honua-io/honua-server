@@ -570,6 +570,36 @@ public sealed class ControlPlaneOptionsValidatorTests
         return cert.ExportCertificatePem() + Environment.NewLine;
     }
 
+    [UnitTest]
+    public void Validate_LocalWorkloadAboveMaxSupportedContractVersion_Fails()
+    {
+        var unsupported = ExecutionWorkerLaunch.MaxSupportedContractVersion + 1;
+        var options = BindWorkloads(new Dictionary<string, string?>
+        {
+            ["ControlPlane:ExecutionWorkloads:0:ContractVersion"] = unsupported.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        });
+
+        var result = new ControlPlaneOptionsValidator().Validate(null, options);
+
+        Assert.True(result.Failed);
+        Assert.Contains(result.Failures!, message =>
+            message.Contains("ControlPlane:ExecutionWorkloads:0:ContractVersion", StringComparison.Ordinal)
+            && message.Contains("geoprocessing-local", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public void Validate_LocalWorkloadAtMaxSupportedContractVersion_Passes()
+    {
+        var options = BindWorkloads(new Dictionary<string, string?>
+        {
+            ["ControlPlane:ExecutionWorkloads:0:ContractVersion"] = ExecutionWorkerLaunch.MaxSupportedContractVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        });
+
+        var result = new ControlPlaneOptionsValidator().Validate(null, options);
+
+        Assert.True(result.Succeeded);
+    }
+
     private static ControlPlaneOptions BindWorkloads(Dictionary<string, string?> environmentOverrides)
     {
         var imageDefaults = new Dictionary<string, string?>

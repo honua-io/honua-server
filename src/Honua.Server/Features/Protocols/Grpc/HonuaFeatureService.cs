@@ -8,9 +8,11 @@ using Honua.Infrastructure.Validation;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Infrastructure.Backpressure;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Caching;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -525,9 +527,15 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         internal required string Fingerprint { get; init; }
     }
 
-    private static RpcException OutcomeMayHaveCommitted() => new(new Status(
-        StatusCode.Aborted,
-        "A previous attempt with this idempotency key may have committed and will not be executed again."));
+    internal const string EditConflictErrorCode = GrpcExceptionInterceptor.EditConflictErrorCode;
+    internal const string CommitOutcomeUnknownErrorCode = "commit_outcome_unknown";
+
+    private static RpcException OutcomeMayHaveCommitted() => CommitOutcomeUnknown(
+        "A previous attempt with this idempotency key may have committed and will not be executed again.");
+
+    private static RpcException CommitOutcomeUnknown(string detail) => new(
+        new Status(StatusCode.Aborted, detail),
+        new Metadata { { BackpressureMetadata.ErrorCodeKey, CommitOutcomeUnknownErrorCode } });
 
     private static bool IsAmbiguousCommit(FeatureEditResult result)
     {
@@ -614,62 +622,27 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                 .ConfigureAwait(false);
             if (existing is null)
             {
-                throw new RpcException(new Status(
-                    StatusCode.NotFound,
-                    $"Feature with objectid {objectId} was not found."));
+                if (edit.Call.FailOnMissingTargets)
+                {
+                    throw new RpcException(new Status(
+                        StatusCode.NotFound,
+                        $"Feature with objectid {objectId} was not found."));
+                }
+
+                continue;
             }
 
             storedById[objectId] = existing.Value;
         }
 
-        var mergedUpdates = ImmutableArray.CreateBuilder<Feature>(editBatch.Updates.Length);
-        var preconditions = ImmutableArray.CreateBuilder<FeatureEditPrecondition>();
-        var guarded = new HashSet<long>();
-        if (!editBatch.Preconditions.IsDefaultOrEmpty)
+        var missingRows = edit.Call.FailOnMissingTargets
+            ? []
+            : FindMissingTargetRejections(editBatch, edit.InvalidUpdates, storedById);
+
+        return new VisibleEditTargets(BuildVisibleEditBatch(editBatch, storedById), storedById)
         {
-            foreach (var existing in editBatch.Preconditions)
-            {
-                preconditions.Add(existing);
-                guarded.Add(existing.ObjectId);
-            }
-        }
-
-        foreach (var update in editBatch.Updates)
-        {
-            if (!storedById.TryGetValue(update.Id, out var stored))
-            {
-                mergedUpdates.Add(update);
-                continue;
-            }
-
-            mergedUpdates.Add(MergePartialUpdate(update, stored));
-        }
-
-        // Both update and delete rules read these snapshots. Bind each target to the row
-        // the writer will lock so a concurrent change cannot bypass the validation.
-        foreach (var stored in storedById.Values)
-        {
-            if (guarded.Add(stored.Id))
-            {
-                preconditions.Add(new FeatureEditPrecondition
-                {
-                    ObjectId = stored.Id,
-                    ExpectedStateToken = FeatureStateToken.FromReadSnapshot(stored),
-                    MaskedFields = stored.EditValidationAttributes is { } full
-                        ? full.Keys.Except(stored.Attributes.Keys, StringComparer.OrdinalIgnoreCase).ToImmutableArray()
-                        : ImmutableArray<string>.Empty
-                });
-            }
-        }
-
-        return new VisibleEditTargets(
-            editBatch with
-            {
-                Updates = mergedUpdates.MoveToImmutable(),
-                // Count is not known up front, so this builder cannot use MoveToImmutable.
-                Preconditions = preconditions.ToImmutable()
-            },
-            storedById);
+            MissingRows = missingRows,
+        };
     }
 
     // Omitted geometry keeps the stored geometry because there is no protobuf signal for clearing it, and omitted attributes are merged from the locked row.

@@ -3,6 +3,7 @@
 
 using Honua.Alerts;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Infrastructure.Health;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Infrastructure.Monitoring;
 using Microsoft.Extensions.Options;
@@ -31,6 +32,14 @@ internal sealed partial class OpsHeartbeatHealthMetricsSampler(
     // What another task cannot report on behalf of this one.
     public OpsHeartbeatHealthMetrics SampleThisTaskOnly()
         => new() { MigrationFailed = services.GetService<MigrationState>() is { IsFailed: true } ? true : null };
+
+    public void LogSustainedNotReady(TimeSpan duration, ReadinessResult readiness)
+        => TaskSustainedNotReady(
+            logger,
+            Environment.MachineName,
+            (int)Math.Max(0, duration.TotalSeconds),
+            readiness.ReasonCode ?? "unspecified",
+            readiness.Message);
 
     private async Task<OpsHeartbeatHealthMetrics> SampleAsync(
         OpsReadinessStatus readiness,
@@ -144,4 +153,15 @@ internal sealed partial class OpsHeartbeatHealthMetricsSampler(
         Level = LogLevel.Warning,
         Message = "FailedJobsCount heartbeat metric reached the scan cap after {Count} recent failed job(s); value is a lower bound.")]
     private static partial void JobStoreFailedCountTruncated(ILogger logger, int count);
+
+    [LoggerMessage(
+        EventId = 8437,
+        Level = LogLevel.Warning,
+        Message = "Task {HostName} has stayed not ready for {DurationSeconds}s while another task is ready (reasonCode={ReasonCode}, reason={Reason}).")]
+    private static partial void TaskSustainedNotReady(
+        ILogger logger,
+        string hostName,
+        int durationSeconds,
+        string reasonCode,
+        string reason);
 }

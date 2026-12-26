@@ -884,13 +884,13 @@ public sealed partial class FeatureServerReplicaSyncTests : IAsyncLifetime
             .ToList();
     }
 
-    private async Task<string> CreateReplicaAsync(string name, string layers)
+    private async Task<string> CreateReplicaAsync(string name, string layers, string syncModel = "perReplica")
     {
         var payload = JsonSerializer.Serialize(new
         {
             replicaName = name,
             layers,
-            syncModel = "perReplica",
+            syncModel,
             f = "json"
         });
 
@@ -1334,13 +1334,60 @@ public sealed partial class FeatureServerReplicaSyncTests : IAsyncLifetime
         var payload = new { replicaID = replicaId, syncDirection = "upload", rollbackOnFailure = false, edits, f = "json" };
 
         var first = await PostSynchronizeReplicaAsync(payload);
-        first.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400, first.ToString());
+        first.GetProperty("success").GetBoolean().Should().BeTrue(first.ToString());
+        var firstLayer = first.GetProperty("editResults").EnumerateArray().Should().ContainSingle().Subject;
+        firstLayer.GetProperty("addResults")[0].GetProperty("success").GetBoolean().Should().BeTrue();
+        firstLayer.GetProperty("updateResults")[0].GetProperty("success").GetBoolean().Should().BeFalse();
         (await QueryObjectIdsByNameAsync(committedName)).Should().HaveCount(1, "best-effort mode commits the valid add");
 
         var retry = await PostSynchronizeReplicaAsync(payload);
-        retry.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400,
-            "the recorded failure is replayed rather than a 409 for a lingering reservation: {0}", retry);
+        retry.GetProperty("success").GetBoolean().Should().BeTrue(retry.ToString());
+        var retryLayer = retry.GetProperty("editResults").EnumerateArray().Should().ContainSingle().Subject;
+        retryLayer.GetProperty("addResults")[0].GetProperty("success").GetBoolean().Should().BeTrue();
+        retryLayer.GetProperty("updateResults")[0].GetProperty("success").GetBoolean().Should().BeFalse();
         (await QueryObjectIdsByNameAsync(committedName)).Should().HaveCount(1, "the retry must not insert the committed add again");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica, Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task SynchronizeReplica_PerLayerWithoutRollback_MixedUpdate_ReturnsPerRowResults()
+    {
+        var added = await SynchronizeUploadAsync(
+            await CreateReplicaAsync("PerLayerPartialSeed", "0"),
+            AddEdits("partial-existing-before"));
+        var existingObjectId = added.GetProperty("appliedAdds").GetInt32() == 1
+            ? (await QueryObjectIdsByNameAsync("partial-existing-before")).Single()
+            : throw new InvalidOperationException("seed feature was not created");
+        var replicaId = await CreateReplicaAsync("PerLayerPartialUpdate", "0", syncModel: "perLayer");
+
+        var edits = JsonSerializer.Serialize(new object[]
+        {
+            new
+            {
+                id = 0,
+                updates = new object[]
+                {
+                    new { attributes = new Dictionary<string, object?> { ["objectid"] = existingObjectId, ["name"] = "partial-existing-after" } },
+                    new { attributes = new Dictionary<string, object?> { ["objectid"] = 999_999_999L, ["name"] = "missing" } }
+                }
+            }
+        });
+        var payload = new { replicaID = replicaId, syncDirection = "upload", rollbackOnFailure = false, edits, f = "json" };
+
+        var result = await PostSynchronizeReplicaAsync(payload);
+
+        result.GetProperty("success").GetBoolean().Should().BeTrue(result.ToString());
+        result.GetProperty("appliedUpdates").GetInt32().Should().Be(1);
+        var layer = result.GetProperty("editResults").EnumerateArray().Should().ContainSingle().Subject;
+        var updateResults = layer.GetProperty("updateResults");
+        updateResults.GetArrayLength().Should().Be(2);
+        updateResults[0].GetProperty("success").GetBoolean().Should().BeTrue();
+        updateResults[0].GetProperty("objectId").GetInt64().Should().Be(existingObjectId);
+        updateResults[1].GetProperty("success").GetBoolean().Should().BeFalse();
+        updateResults[1].GetProperty("error").GetProperty("description").GetString().Should().Contain("not found");
+        (await QueryObjectIdsByNameAsync("partial-existing-after")).Should().ContainSingle().Which.Should().Be(existingObjectId);
     }
 
     [IntegrationTest]

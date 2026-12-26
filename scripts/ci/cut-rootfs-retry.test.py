@@ -93,5 +93,87 @@ class RootfsRetryTests(unittest.TestCase):
         self.assertEqual([], delays)
 
 
+DOWNLOAD_SCRIPT = Path(__file__).resolve().parents[2] / "docker/runtime/cut-rootfs-download.sh"
+CURL = r'''#!/bin/sh
+set -eu
+out=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --output) out=$2; shift 2 ;;
+        *) shift ;;
+    esac
+done
+printf 'x\n' >> "$MOCK_STATE/attempts"
+attempt=$(wc -l < "$MOCK_STATE/attempts")
+case "$MOCK_MODE" in
+    recover)
+        if [ "$attempt" -eq 1 ]; then
+            printf '503'
+            exit 0
+        fi
+        if [ "$attempt" -eq 2 ]; then
+            printf '000'
+            exit 28
+        fi
+        printf 'payload' > "$out"
+        printf '200'
+        ;;
+    exhausted_503)
+        printf '503'
+        exit 0
+        ;;
+    permanent_404)
+        printf '404'
+        exit 0
+        ;;
+esac
+'''
+
+
+class DownloadRetryTests(unittest.TestCase):
+    def run_download(self, mode):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            for name, body in {
+                "curl": CURL,
+                "sleep": '#!/bin/sh\nprintf "%s\\n" "$1" >> "$MOCK_STATE/delays"\n',
+            }.items():
+                command = state / name
+                command.write_text(body)
+                command.chmod(0o755)
+            output = state / "artifact"
+            result = subprocess.run(
+                ["sh", str(DOWNLOAD_SCRIPT), "https://example.invalid/tool", str(output)],
+                env=dict(os.environ, PATH=f"{state}:{os.environ['PATH']}",
+                         MOCK_STATE=str(state), MOCK_MODE=mode),
+                text=True, capture_output=True, timeout=5,
+            )
+            attempts = len((state / "attempts").read_text().splitlines())
+            delays_file = state / "delays"
+            delays = delays_file.read_text().splitlines() if delays_file.exists() else []
+            return result, attempts, delays, output.read_text() if output.exists() else None
+
+    def test_recovers_after_503_and_timeout(self):
+        result, attempts, delays, content = self.run_download("recover")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(3, attempts)
+        self.assertEqual(["2", "4"], delays)
+        self.assertEqual("payload", content)
+
+    def test_exhausted_503_fails_after_limit(self):
+        result, attempts, delays, content = self.run_download("exhausted_503")
+        self.assertEqual(22, result.returncode)
+        self.assertEqual(5, attempts)
+        self.assertEqual(["2", "4", "6", "8"], delays)
+        self.assertIsNone(content)
+
+    def test_permanent_404_fails_without_retry(self):
+        result, attempts, delays, content = self.run_download("permanent_404")
+        self.assertEqual(22, result.returncode)
+        self.assertEqual(1, attempts)
+        self.assertEqual([], delays)
+        self.assertIsNone(content)
+
+
 if __name__ == "__main__":
     unittest.main()

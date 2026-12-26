@@ -155,6 +155,7 @@ internal sealed class ODataCrudHandler(
                     select: select);
             }
 
+            ODataCrsUtilities.SetContentCrsHeader(context, resource.ReadSrid() ?? 4326);
             HonuaTelemetry.SetSuccess(activity);
         }
 
@@ -399,7 +400,10 @@ internal sealed class ODataCrudHandler(
                 new AuthorizedReadBinding(context, layerValidation, createStorageLayerId), effectiveToken).ConfigureAwait(false);
             result = await _crudService.CreateFeatureAsync(new ODataCreateRequest(
                 resolvedLayerId.Value, payload, baseUrl, createStorageLayerId,
-                layerValidation.Resource, reader), effectiveToken);
+                layerValidation.Resource, reader)
+            {
+                Ieee754Compatible = ODataProtocolHeaders.IsIeee754CompatibleMediaType(context.Request.ContentType)
+            }, effectiveToken);
         }
         if (result.IsSuccess)
         {
@@ -658,6 +662,7 @@ internal sealed class ODataCrudHandler(
                 replace, layerValidation.Resource, reader)
             {
                 BodyETag = ReadBodyETag(context.Request, payload),
+                Ieee754Compatible = ODataProtocolHeaders.IsIeee754CompatibleMediaType(context.Request.ContentType),
                 CallerSchema = replace
                     ? await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false)
                     : null

@@ -209,7 +209,7 @@ internal sealed partial class HonuaFeatureService
     {
         if (execution.Keyed is not { } keyed)
         {
-            throw new RpcException(new Status(StatusCode.Aborted, "The service edit commit outcome is unknown."));
+            throw CommitOutcomeUnknown("The service edit commit outcome is unknown.");
         }
         keyed.RetainAmbiguous();
         var recorded = await keyed.ReadCommittedAsync(CancellationToken.None).ConfigureAwait(false);

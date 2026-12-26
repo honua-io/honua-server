@@ -262,9 +262,12 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             CanTranslateAsGeography(spatial.Left) &&
             CanTranslateAsGeography(spatial.Right))
         {
-            var geographyLeft = TranslateGeographyExpression(spatial.Left, context);
-            var geographyRight = TranslateGeographyExpression(spatial.Right, context);
-            return $"ST_Intersects({geographyLeft}, {geographyRight})";
+            if (TryTranslateBracketedGeodesicIntersects(spatial, context) is { } bracketedSql)
+            {
+                return bracketedSql;
+            }
+
+            return TranslateGeodesicIntersectsFallback(spatial, context);
         }
 
         var left = TranslateGeometryExpression(spatial.Left, context);
@@ -624,7 +627,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             "FLOOR" => $"FLOOR({argString})",
             "ROUND" => args.Length == 2
                 ? $"ROUND(CAST({args[0]} AS numeric), CAST({args[1]} AS integer))"
-                : $"ROUND({argString})",
+                : $"ROUND(CAST({argString} AS numeric))",
             "NOW" => args.Length == 0
                 ? "NOW()"
                 : throw new ArgumentException("NOW does not accept arguments"),

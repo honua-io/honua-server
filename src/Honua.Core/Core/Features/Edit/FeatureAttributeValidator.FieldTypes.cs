@@ -79,7 +79,11 @@ public static partial class FeatureAttributeValidator
         {
             if (field.Type == MetadataV2FieldType.Decimal)
             {
-                _ = ExactAttributeValues.ParseDecimal(text);
+                var number = ExactAttributeValues.ParseDecimal(text);
+                if (!FitsDecimalPrecisionAndScale(number, field))
+                {
+                    return $"Field '{field.Name}' exceeds the declared decimal precision or scale.";
+                }
             }
             else
             {
@@ -91,6 +95,39 @@ public static partial class FeatureAttributeValidator
         {
             return $"Field '{field.Name}' contains an invalid or unsupported exact value.";
         }
+    }
+
+    private static bool FitsDecimalPrecisionAndScale(decimal value, MetadataV2Field field)
+    {
+        if (field.Precision is not { } precision)
+        {
+            return field.Scale is not { } onlyScale || onlyScale < 0 ||
+                decimal.Round(value, onlyScale, MidpointRounding.ToEven) == value;
+        }
+
+        var scale = field.Scale ?? 0;
+        if (precision <= 0 || scale < 0 || scale > precision)
+        {
+            return true;
+        }
+
+        if (decimal.Round(value, scale, MidpointRounding.ToEven) != value)
+        {
+            return false;
+        }
+
+        return CountIntegerDigits(value) <= precision - scale;
+    }
+
+    private static int CountIntegerDigits(decimal value)
+    {
+        var truncated = decimal.Truncate(Math.Abs(value));
+        if (truncated == 0m)
+        {
+            return 0;
+        }
+
+        return truncated.ToString("0", System.Globalization.CultureInfo.InvariantCulture).Length;
     }
 
     private static string? ValidateBinary(MetadataV2Field field, object value)

@@ -109,6 +109,31 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
     }
 
     [IntegrationTheory]
+    [InlineData("O'Brien & Sons")]
+    [InlineData("transcript--2026")]
+    [InlineData("50%25 slope")]
+    [InlineData("roads/main")]
+    [Operation(Operations.GetById)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task GetItem_WithPunctuationInTheId_ReturnsFeature(string id)
+    {
+        var stored = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("id", id).Add("name", "Named"));
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(StringIdLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, [stored]));
+        reader.GetAsync(StringIdLayerId, 1, Arg.Any<CancellationToken>()).Returns(stored);
+        using var factory = CreateFactory(reader);
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync(
+            $"/ogc/features/collections/{StringIdLayerId}/items/{Uri.EscapeDataString(id)}");
+
+        response.Be200Ok();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.GetProperty("id").GetString().Should().Be(id);
+    }
+
+    [IntegrationTheory]
     [InlineData(false, "alpha-1", 1)]
     [InlineData(true, "alpha-1", 0)]
     [InlineData(true, "other", 1)]

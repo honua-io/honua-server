@@ -188,6 +188,24 @@ public sealed class FeatureServerAnalyticsFilterTests
         query.SpatialFilter!.Value.Srid.Should().Be(3857);
     }
 
+    [UnitTest]
+    public async Task ApplyAnalyticsFilters_EmptyObjectIds_MatchesNoRows()
+    {
+        var context = AnalyticsContext(resolvedSrid: null);
+        var values = new Dictionary<string, StringValues> { ["objectIds"] = "" };
+
+        var (query, error) = await FeatureServerEndpoints.ApplyAnalyticsFiltersAsync(
+            context,
+            Layer("objectid"),
+            values,
+            new FeatureQuery(),
+            CancellationToken.None);
+
+        error.Should().BeNull();
+        query.SqlFilter.Should().NotBeNull();
+        query.SqlFilter!.Sql.Should().Be("1 = 0");
+    }
+
     private static DefaultHttpContext AnalyticsContext(int? resolvedSrid)
     {
         var queryServices = Substitute.For<IFeatureServerQueryServices>();

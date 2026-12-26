@@ -179,6 +179,27 @@ public sealed class TileSeedCachePersistenceTests
         result.Status.Should().Be(OperationStatus.Completed, result.ErrorMessage);
         result.SuccessfulTiles.Should().Be(1);
         objects.Should().BeEmpty();
+        result.Warnings.Should().ContainSingle(warning =>
+            warning.Contains("not configured or enabled", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTheory]
+    [InlineData("seed")]
+    [InlineData("warm")]
+    public async Task Execute_SeedOrWarmWhenStorageUploadFails_MarksTileAsFailed(string operation)
+    {
+        var provider = CreateTileProvider(SampleMvt);
+        var (storage, objects) = CreateFakeStorage();
+        storage.UploadIfMatchAsync(Arg.Any<FileUploadRequest>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<UploadResult>>(_ => throw new IOException("simulated object store failure"));
+        using var services = CreateEnabledServices(provider, storage);
+
+        var result = await ExecuteOperationAsync(services, operation);
+
+        result.Status.Should().Be(OperationStatus.Failed);
+        result.FailedTiles.Should().Be(1);
+        result.SuccessfulTiles.Should().Be(0);
+        objects.Should().BeEmpty();
     }
 
     [UnitTheory]

@@ -7,11 +7,11 @@ namespace Honua.Core.Geometries;
 
 internal sealed class ShellContainmentLookup
 {
-    private static readonly Comparison<ShellEntry> _compareShellIndex =
-        static (left, right) => left.Index.CompareTo(right.Index);
-
     private static readonly Comparison<ShellEntry> _compareShellSize =
         static (left, right) => left.Area.CompareTo(right.Area) is not 0 and var byArea ? byArea : left.Index.CompareTo(right.Index);
+
+    private static readonly Comparison<ShellEntry> _compareShellAreaDescending =
+        static (left, right) => right.Area.CompareTo(left.Area) is not 0 and var byArea ? byArea : left.Index.CompareTo(right.Index);
 
     private readonly List<LinearRing> _shells;
     private readonly GeometryFactory _factory;
@@ -49,17 +49,31 @@ internal sealed class ShellContainmentLookup
 
     public void NestSameOrientationShells()
     {
-        var shellsToRemove = new HashSet<LinearRing>(ReferenceEqualityComparer.Instance);
-
-        foreach (var candidate in _entries)
+        var parents = FindSameOrientationParents();
+        if (parents.Count == 0)
         {
-            var containingShell = FindContainingShell(candidate);
-            if (containingShell == null)
+            return;
+        }
+
+        // Compute nesting depth from largest to smallest so each parent is measured before its children.
+        // Alternate holes (odd depth) and islands (even depth) independently of input ring order.
+        var depths = new Dictionary<ShellEntry, int>(_entries.Count, ReferenceEqualityComparer.Instance);
+        var sorted = new List<ShellEntry>(_entries);
+        sorted.Sort(_compareShellAreaDescending);
+        foreach (var entry in sorted)
+        {
+            depths[entry] = parents.TryGetValue(entry, out var parent) ? depths[parent] + 1 : 0;
+        }
+
+        var shellsToRemove = new HashSet<LinearRing>(ReferenceEqualityComparer.Instance);
+        foreach (var (candidate, parent) in parents)
+        {
+            if (depths[candidate] % 2 != 1)
             {
                 continue;
             }
 
-            AddAssignment(containingShell, candidate.Ring);
+            AddAssignment(parent.Ring, candidate.Ring);
             shellsToRemove.Add(candidate.Ring);
         }
 
@@ -145,14 +159,28 @@ internal sealed class ShellContainmentLookup
         return matches.Find(shell => shell.Envelope.Covers(target) && covers(shell))?.Ring;
     }
 
-    private LinearRing? FindContainingShell(ShellEntry candidate)
+    private Dictionary<ShellEntry, ShellEntry> FindSameOrientationParents()
     {
-        // The first containing shell in input order wins.
-        var matches = Query(new Envelope(candidate.Ring.Coordinate));
-        matches.Sort(_compareShellIndex);
+        var parents = new Dictionary<ShellEntry, ShellEntry>(ReferenceEqualityComparer.Instance);
+        foreach (var candidate in _entries)
+        {
+            if (FindSmallestLargerContainingShell(candidate) is { } parent)
+            {
+                parents[candidate] = parent;
+            }
+        }
+
+        return parents;
+    }
+
+    private ShellEntry? FindSmallestLargerContainingShell(ShellEntry candidate)
+    {
+        // Always choose the smallest strictly larger covering shell so nesting depth is independent of input order.
+        var matches = Query(candidate.Envelope);
+        matches.Sort(_compareShellSize);
         return matches.Find(shell => shell.Area > candidate.Area
             && shell.Envelope.Covers(candidate.Envelope)
-            && _coverage.Covers(shell.Coverage, candidate.Polygon))?.Ring;
+            && _coverage.Covers(shell.Coverage, candidate.Polygon));
     }
 
     private sealed class ShellEntry(int index, LinearRing ring, Polygon polygon)

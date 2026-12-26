@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -23,6 +24,8 @@ namespace Honua.Ai.Protocols.Mcp.Resources;
 internal sealed class ProposalStatusResource : IMcpResource
 {
     public const string Template = McpResourceUris.ProposalsPrefix + "{proposalId}";
+    // Leave room for the rest of the proposal status envelope to stay under 16 KB.
+    private const int MaxInlineExecutionPayloadBytes = 8 * 1024;
 
     private readonly ILogger<ProposalStatusResource> _logger;
 
@@ -114,6 +117,7 @@ internal sealed class ProposalStatusResource : IMcpResource
             Summary = proposal.Plan.Summary,
             RiskLevel = proposal.Plan.RiskLevel.ToString(),
             Diff = shown.Plan.Diff,
+            ExecutionPayload = isProposer ? BoundedExecutionPayload(shown.Plan.ExecutionPayload) : null,
             DryRun = proposal.Plan.DryRun,
             BlockingReasons = proposal.Plan.BlockingReasons,
             Warnings = proposal.Plan.Warnings,
@@ -128,6 +132,11 @@ internal sealed class ProposalStatusResource : IMcpResource
 
         return McpResourceHelpers.SingleJsonContent(uri, resource, McpJsonContext.Default.McpProposalResource);
     }
+
+    private static string? BoundedExecutionPayload(string? payload)
+        => payload is not null && Encoding.UTF8.GetByteCount(payload) <= MaxInlineExecutionPayloadBytes
+            ? payload
+            : null;
 
     // A publish or style preset whose pinned target changed after it was proposed can only succeed as a fresh proposal.
     private static bool RequiresReproposal(OperationProposalExecutionView execution)

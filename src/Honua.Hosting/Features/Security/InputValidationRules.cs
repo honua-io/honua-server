@@ -130,6 +130,13 @@ internal static partial class InputValidationRules
            && _geometryServiceGeometryFields.Contains(parameter.Name)
            && parameter.Request.Path.Value?.Contains("/Utilities/Geometry/GeometryServer/", StringComparison.OrdinalIgnoreCase) == true;
 
+    internal static bool IsWfsFilterParameter(ParameterInspectionContext parameter)
+        => parameter.ParamType is "form" or "query"
+           && (parameter.Name.Equals("filter", StringComparison.OrdinalIgnoreCase)
+               || parameter.Name.Equals("cql_filter", StringComparison.OrdinalIgnoreCase))
+           && (string.Equals(parameter.Request.Path.Value, "/wfs", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(parameter.Request.Path.Value, "/wfs/", StringComparison.OrdinalIgnoreCase));
+
     internal static bool IsGeoServicesProtocolPayloadField(ParameterInspectionContext parameter)
     {
         if (IsFeatureEditPayloadField(parameter))

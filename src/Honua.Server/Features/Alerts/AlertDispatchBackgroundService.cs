@@ -101,10 +101,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
                         .ClaimPendingAsync(_options.Dispatch.ClaimBatchSize, now, stoppingToken)
                         .ConfigureAwait(false);
 
-                    foreach (var item in batch)
-                    {
-                        await ProcessItemAsync(services, item, stoppingToken).ConfigureAwait(false);
-                    }
+                    await ProcessBatchWithLeaseRenewalAsync(services, batch, stoppingToken).ConfigureAwait(false);
 
                     // The backlog count is a full outbox aggregate; recompute it after a
                     // non-empty batch (state changed) or at most once per refresh interval
@@ -182,6 +179,95 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         if (deleted > 0)
         {
             LogDeliveredPurged(_logger, deleted);
+        }
+    }
+
+    private async Task ProcessBatchWithLeaseRenewalAsync(
+        DispatchServices services,
+        IReadOnlyList<AlertDispatchItem> batch,
+        CancellationToken cancellationToken)
+    {
+        if (batch.Count == 0)
+        {
+            return;
+        }
+
+        var claims = batch.Select(static item => new AlertDispatchClaim(item.DispatchId, item.ClaimToken)).ToArray();
+        using var renewalCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var renewalTask = RenewClaimsLoopAsync(services.DispatchStore, claims, renewalCts.Token);
+        try
+        {
+            foreach (var item in batch)
+            {
+                Interlocked.Exchange(ref _lastPollAtTicks, _time.GetUtcNow().UtcTicks);
+                await ProcessItemAsync(services, item, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await renewalCts.CancelAsync().ConfigureAwait(false);
+            await renewalTask.ConfigureAwait(false);
+        }
+    }
+
+    private async Task RenewClaimsLoopAsync(
+        IAlertDispatchStore dispatchStore,
+        IReadOnlyCollection<AlertDispatchClaim> claims,
+        CancellationToken cancellationToken)
+    {
+        var interval = _options.Dispatch.ClaimLeaseRenewalInterval;
+        if (interval <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        using var timer = new PeriodicTimer(interval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                await dispatchStore.RenewClaimsAsync(claims, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Normal end of batch.
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogLoopFailed(_logger, ex);
+        }
+    }
+
+    private readonly record struct DeliveryTarget(
+        IAlertDeliverySink Sink,
+        AlertDispatchItem Item,
+        AlertEventEnvelope Event);
+
+    private async Task<AlertDeliveryResult> DeliverWithTimeoutAsync(
+        DeliveryTarget target,
+        CancellationToken cancellationToken)
+    {
+        var timeout = _options.Dispatch.DeliveryTimeout;
+        if (timeout <= TimeSpan.Zero)
+        {
+            return await target.Sink.DeliverAsync(target.Item, target.Event, cancellationToken).ConfigureAwait(false);
+        }
+
+        using var deliveryCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deliveryCts.CancelAfter(timeout);
+        try
+        {
+            return await target.Sink.DeliverAsync(target.Item, target.Event, deliveryCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deliveryCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return new AlertDeliveryResult
+            {
+                Succeeded = false,
+                Retryable = true,
+                Error = "Alert delivery timed out."
+            };
         }
     }
 
@@ -264,7 +350,8 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         }
 
         var startTimestamp = AlertPipelineMetrics.StartTimestamp();
-        var result = await sink.DeliverAsync(item, alertEvent, cancellationToken).ConfigureAwait(false);
+        var result = await DeliverWithTimeoutAsync(new DeliveryTarget(sink, item, alertEvent), cancellationToken)
+            .ConfigureAwait(false);
         var elapsedMs = AlertPipelineMetrics.ElapsedMilliseconds(startTimestamp);
 
         if (result.Succeeded)

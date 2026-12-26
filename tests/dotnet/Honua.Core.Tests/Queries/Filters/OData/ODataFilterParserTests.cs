@@ -339,6 +339,29 @@ public class ODataFilterParserTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void Parse_InListBeyondLimit_ThrowsODataFilterParseExceptionReportingMaximum()
+    {
+        var values = string.Join(",", Enumerable.Range(1, FilterParserGuard.MaxInListSize + 1));
+        var act = () => _parser.Parse($"ObjectId in ({values})");
+
+        act.Should().Throw<ODataFilterParseException>()
+            .WithMessage($"*maximum of {FilterParserGuard.MaxInListSize} values*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_InListAtLimit_Succeeds()
+    {
+        var values = string.Join(",", Enumerable.Range(1, FilterParserGuard.MaxInListSize));
+
+        var result = _parser.Parse($"ObjectId in ({values})");
+
+        result.Should().BeOfType<BinaryExpression>()
+            .Which.Operator.Should().Be(BinaryOperator.In);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void Parse_FlatLogicalSequenceWithinDepthLimit_ReturnsLeftDeepChain()
     {
         // N comparison operands fold into a tree of depth N + 1.

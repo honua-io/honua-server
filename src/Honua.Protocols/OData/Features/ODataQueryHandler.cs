@@ -612,7 +612,7 @@ internal sealed partial class ODataQueryHandler(
                 var cached = await _responseCache.GetAsync<CachedResponse>(cacheKey, effectiveToken);
                 if (cached != null)
                 {
-                    ODataUtilityService.SetODataHeaders(context);
+                    ODataCrsUtilities.SetFeatureResponseHeaders(context, resource.ReadSrid() ?? 4326);
                     HonuaTelemetry.SetSuccess(featureActivity);
                     return ResponseCacheUtilities.CreateResultFromCachedResponse(context, cached, _etagService);
                 }
@@ -783,7 +783,7 @@ internal sealed partial class ODataQueryHandler(
                 Value = result
             };
 
-            ODataUtilityService.SetODataHeaders(context);
+            ODataCrsUtilities.SetFeatureResponseHeaders(context, layerSrid);
             if (trackChangesRequested)
             {
                 ODataUtilityService.ApplyTrackChangesPreference(context);
@@ -923,7 +923,7 @@ internal sealed partial class ODataQueryHandler(
             Value = Array.Empty<object>()
         };
 
-        ODataUtilityService.SetODataHeaders(context);
+        ODataCrsUtilities.SetFeatureResponseHeaders(context, resource.ReadSrid() ?? 4326);
         HonuaTelemetry.SetSuccess(featureActivity, 0);
         return Results.Json(response, ODataJsonContext.Default.ODataResponse,
             contentType: ODataUtilityService.GetODataContentType(context.Request, format));

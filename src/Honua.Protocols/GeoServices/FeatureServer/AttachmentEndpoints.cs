@@ -422,20 +422,26 @@ internal static partial class AttachmentEndpoints
         var securityOptions = context.RequestServices.GetRequiredService<IOptions<FileUploadSecurityOptions>>();
         var logger = context.RequestServices.GetRequiredService<ILogger<AttachmentOperations>>();
 
-        var result = await AttachmentHandler.AddAttachmentAsync(
-            context,
-            layerId,
-            featureId,
-            file,
-            keywords,
-            attachmentStore,
-            limitsOptions.Value.Attachments,
-            securityOptions.Value,
-            logger,
-            context.RequestAborted,
-            feature.Value.Id);
+        var result = await ExecuteAddAttachmentAsync(
+            new AddAttachmentCall
+            {
+                Context = context,
+                LayerId = layerId,
+                FeatureId = featureId,
+                File = file,
+                Keywords = keywords,
+                AttachmentStore = attachmentStore,
+                Limits = limitsOptions.Value.Attachments,
+                SecurityOptions = securityOptions.Value,
+                Logger = logger,
+                StorageFeatureId = feature.Value.Id,
+            },
+            context.RequestAborted).ConfigureAwait(false);
 
-        await result.ExecuteAsync(context);
+        if (result is not null)
+        {
+            await result.ExecuteAsync(context);
+        }
     }
 
     private static async Task HandleUpdateAttachment(HttpContext context)

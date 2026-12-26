@@ -8,6 +8,10 @@ public sealed record OpsHeartbeatHealthMetrics
     // Null when a task that is not ready reports while another task is ready.
     public bool? ReadinessHealthy { get; init; }
 
+    // True when a task stays not ready for several minutes while another task is ready;
+    // does not change ReadinessHealthy or trigger the stack readiness alarm.
+    public bool? TaskNotReady { get; init; }
+
     public bool? MigrationFailed { get; init; }
 
     public bool? AlertDeliveryDegraded { get; init; }

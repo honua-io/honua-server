@@ -103,6 +103,7 @@ internal static class ServiceCollectionExtensions
                 provider.GetService<IFeatureAttachmentCleanup>())
             {
                 FeatureSchemaName = featureSchema,
+                SlowQueryRecorder = provider.GetService<Honua.Core.Features.Observability.Abstractions.ISlowQueryRecorder>(),
             };
 
             return new FeatureDataAccess(dependencies);

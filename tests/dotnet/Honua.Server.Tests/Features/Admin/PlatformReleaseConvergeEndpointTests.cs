@@ -136,6 +136,22 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
         document.RootElement.GetProperty("targets")[0].GetProperty("outcome").GetString().Should().Be("blocked");
     }
 
+    [IntegrationTheory]
+    [Endpoint("POST /api/v1/admin/platform-release/converge")]
+    [InlineData(OperationGatewayOutcome.Failed, "failed")]
+    [InlineData(OperationGatewayOutcome.Indeterminate, "indeterminate")]
+    public async Task Converge_WhenGatewayFailsOrIsIndeterminate_ReportsExactOutcome(
+        OperationGatewayOutcome gatewayOutcome,
+        string expectedOutcome)
+    {
+        using var document = await PostConvergeAsync(
+            [NewTarget($"srv-{expectedOutcome}", artifactReference: null)],
+            CreateStubGateway(gatewayOutcome),
+            new InMemoryWorkflowOperationStore());
+        document.RootElement.GetProperty("converged").GetBoolean().Should().BeFalse();
+        document.RootElement.GetProperty("targets")[0].GetProperty("outcome").GetString().Should().Be(expectedOutcome);
+    }
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/platform-release/converge")]
     public async Task Converge_WhenAllTargetsAlreadyMatchRelease_ReportsConverged()

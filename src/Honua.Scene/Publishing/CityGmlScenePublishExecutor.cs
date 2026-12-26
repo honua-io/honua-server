@@ -191,10 +191,9 @@ internal sealed partial class CityGmlScenePublishExecutor
 
     private static int? TryParseEpsgCode(string srsName)
     {
-        // Accept both the URN form (urn:ogc:def:crs:EPSG::4979) and the short
-        // form (EPSG:4326) by taking the last colon-delimited token that parses
-        // as an integer.
-        var tokens = srsName.Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // Accept URN (urn:ogc:def:crs:EPSG::4979), HTTP URI (.../EPSG/0/4326), and short
+        // (EPSG:4326) forms by taking the last colon- or slash-delimited integer token.
+        var tokens = srsName.Split([':', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         for (var i = tokens.Length - 1; i >= 0; i--)
         {
             if (int.TryParse(tokens[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var code))

@@ -556,7 +556,7 @@
       "uriForm": "honua://styles/{style_id}",
       "schema": "resources/style.schema.json",
       "shapeFidelity": "responsibility-level",
-      "implementationStatus": "known-gap"
+      "implementationStatus": "implemented"
     },
     {
       "family": "Theme",

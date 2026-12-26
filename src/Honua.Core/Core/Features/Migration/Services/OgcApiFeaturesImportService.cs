@@ -803,7 +803,14 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
 
             response.EnsureSuccessStatusCode();
             var payload = await MigrationHttpContentReader
-                .ReadStringWithLimitAsync(response, MigrationHttpContentReader.DefaultMaxResponseBytes, cancellationToken)
+                .ReadStringWithLimitAsync(
+                    response,
+                    new MigrationContentReadLimits
+                    {
+                        MaxBytes = MigrationHttpContentReader.DefaultMaxResponseBytes,
+                        IdleTimeout = httpClient.Timeout == Timeout.InfiniteTimeSpan ? null : httpClient.Timeout
+                    },
+                    cancellationToken)
                 .ConfigureAwait(false);
             return JsonDocument.Parse(payload);
         }

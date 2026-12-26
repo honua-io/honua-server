@@ -57,7 +57,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionIntegration
             ALTER TABLE {{_schema}}.features ALTER COLUMN geometry TYPE geometry;
             INSERT INTO {{_schema}}.features VALUES
                 (1,4,ST_GeomFromText('LINESTRING(-4 -2,8 9)',4326),'{}'),
-                (1,5,ST_GeomFromText('POINT M (80 80 NaN)',4326),'{}'),
+                (1,5,ST_SetSRID(ST_MakePointM(80,80,'Infinity'::float8),4326),'{}'),
                 (1,6,NULL,'{}');
             CREATE SEQUENCE {{_schema}}.perimeter_calls;
             CREATE FUNCTION {{_schema}}.st_3dperimeter(geometry) RETURNS float8

@@ -268,6 +268,39 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
             ExtentSampleSegmentsPerEdge);
     }
 
+    private static (string EdgesCte, string XminSelect, string XmaxSelect) BuildExtentBoundsSql(
+        bool wrapped,
+        Func<string, string> transformOf)
+    {
+        if (!wrapped)
+        {
+            return (string.Empty, "MIN(ST_X(geom))", "MAX(ST_X(geom))");
+        }
+
+        var edgesCte = $$"""
+            ,
+            edges AS (
+                SELECT {{transformOf("edge_points.min_pt")}} AS min_edge,
+                       {{transformOf("edge_points.max_pt")}} AS max_edge,
+                       EXISTS (
+                           SELECT 1
+                           FROM spatial_ref_sys
+                           WHERE srid = @toSrid
+                             AND proj4text LIKE '%+proj=longlat%'
+                       ) AS to_is_geographic
+                FROM (
+                    SELECT ST_SetSRID(ST_MakePoint(@minX, @minY), @fromSrid) AS min_pt,
+                           ST_SetSRID(ST_MakePoint(@maxX, @minY), @fromSrid) AS max_pt
+                ) edge_points
+            )
+            """;
+        const string xminSelect =
+            "CASE WHEN (SELECT (to_is_geographic OR @toIsWebMercator) AND ST_X(min_edge) > ST_X(max_edge) FROM edges) THEN (SELECT ST_X(min_edge) FROM edges) ELSE MIN(ST_X(geom)) END";
+        const string xmaxSelect =
+            "CASE WHEN (SELECT (to_is_geographic OR @toIsWebMercator) AND ST_X(min_edge) > ST_X(max_edge) FROM edges) THEN (SELECT ST_X(max_edge) FROM edges) ELSE MAX(ST_X(geom)) END";
+        return (edgesCte, xminSelect, xmaxSelect);
+    }
+
     private async Task<(double MinX, double MinY, double MaxX, double MaxY)?> TransformExtentWithPostGisAsync(
         double minX, double minY, double maxX, double maxY,
         int fromSrid, int toSrid,
@@ -288,27 +321,16 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
 
             // A dateline-crossing geographic input (minX > maxX) must stay wrapped in the output
             // instead of collapsing the sampled X values into a single global min/max — that both
-            // inflates the bbox and drops the far-side sliver. When wrapped, take the output X
-            // bounds from the transformed western/eastern edges directly (mirrors the in-memory
-            // WebMercatorMath.TransformSampledExtent), keeping MinX > MaxX.
+            // inflates the bbox and drops the far-side sliver. When the target CRS is geographic or
+            // Web Mercator and remains wrapped (min_edge > max_edge), take the output X bounds from
+            // the transformed western/eastern edges directly. For projected target CRSs (such as
+            // EPSG:2193 / NZTM where the northern edge is wider than the southern edge), compute
+            // MIN/MAX over every sampled point so the returned box encloses the full input extent.
             var wrapped = WebMercatorMath.IsAntimeridianCrossing(minX, maxX);
+            var toIsWebMercator = IsWebMercatorSrid(toSrid);
             var halfSpan = IsWebMercatorSrid(fromSrid) ? SpatialConstants.WebMercatorExtent : 180.0;
             var fullSpan = 2.0 * halfSpan;
-            var edgesCte = wrapped
-                ? $$"""
-                    ,
-                    edges AS (
-                        SELECT {{TransformOf("edge_points.min_pt")}} AS min_edge,
-                               {{TransformOf("edge_points.max_pt")}} AS max_edge
-                        FROM (
-                            SELECT ST_SetSRID(ST_MakePoint(@minX, @minY), @fromSrid) AS min_pt,
-                                   ST_SetSRID(ST_MakePoint(@maxX, @minY), @fromSrid) AS max_pt
-                        ) edge_points
-                    )
-                    """
-                : string.Empty;
-            var xminSelect = wrapped ? "(SELECT ST_X(min_edge) FROM edges)" : "MIN(ST_X(geom))";
-            var xmaxSelect = wrapped ? "(SELECT ST_X(max_edge) FROM edges)" : "MAX(ST_X(geom))";
+            var (edgesCte, xminSelect, xmaxSelect) = BuildExtentBoundsSql(wrapped, TransformOf);
 
             await using var connection = await _connectionProvider
                 .OpenConnectionAsync(cancellationToken)
@@ -381,6 +403,7 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
             AddParameter(command, "@sampleSegments", ExtentSampleSegmentsPerEdge);
             AddParameter(command, "@halfSpan", halfSpan);
             AddParameter(command, "@fullSpan", fullSpan);
+            AddParameter(command, "@toIsWebMercator", toIsWebMercator);
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

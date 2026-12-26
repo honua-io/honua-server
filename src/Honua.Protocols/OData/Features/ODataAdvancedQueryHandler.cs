@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
@@ -72,7 +73,15 @@ internal sealed partial class ODataAdvancedQueryHandler(
             }
             var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
 
-            var result = await _querySearchService.HandleApplyAsync(new(layerId, apply, filter, baseUrl, context), effectiveToken);
+            var result = await _querySearchService.HandleApplyAsync(
+                new(layerId, apply, null, baseUrl, context)
+                {
+                    ResultOptions = new ODataApplyResultOptions(null, new ODataResultPage(null, null), ODataResultCount.Omitted)
+                    {
+                        Filter = filter
+                    }
+                },
+                effectiveToken);
             if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
             {
                 result = new ODataAggregationResult
@@ -243,7 +252,7 @@ internal sealed partial class ODataAdvancedQueryHandler(
                 };
             }
 
-            ODataUtilityService.SetODataHeaders(context);
+            ODataCrsUtilities.SetFeatureResponseHeaders(context, layerValidation.Resource!.ReadSrid() ?? 4326);
             HonuaTelemetry.SetSuccess(activity, result.Value.Length);
             return Results.Json(result, ODataJsonContext.Default.ODataSearchResult,
                 contentType: ODataUtilityService.GetODataContentType(context.Request, format));

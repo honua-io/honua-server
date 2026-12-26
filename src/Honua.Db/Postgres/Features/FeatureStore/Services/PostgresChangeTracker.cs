@@ -176,7 +176,12 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         }
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(read.PreserveIndividualChanges ? IndividualChangesSql : CollapsedChangesSql, connection);
+        var sql = read.PreserveIndividualChanges
+            ? IndividualChangesSql
+            : read.ObjectIds is null
+                ? CollapsedChangesSql
+                : CollapsedChangesForObjectsSql;
+        await using var command = new NpgsqlCommand(sql, connection);
         BindChangeLogParameters(command, read);
 
         var changes = new List<FeatureChange>();
@@ -259,7 +264,16 @@ internal sealed class PostgresChangeTracker : IChangeTracker
     // pre_image_change_id names the window's first change when it recorded the row image from before
     // that change (migration 121), i.e. the state a client synchronized up to the window start holds;
     // it is NULL when the window starts with an insert or the first change predates image capture.
-    private const string CollapsedChangesSql = """
+    // Without an objectid filter, scan honua.feature_changes once with no self-join so missing
+    // planner statistics after a bulk load cannot turn change collapsing into a nested loop.
+    // With an objectid filter (small replica conflict-detection probes), keep matched_objects so
+    // a public_objectid match survives even when another change for the same row lacked it or
+    // was excluded by origin_replica_id.
+    private static readonly string CollapsedChangesSql = FormatCollapsedChangesSql("WITH ranked AS (", SingleScanSourceSql);
+
+    private static readonly string CollapsedChangesForObjectsSql = FormatCollapsedChangesSql(MatchedObjectsCteSql, MatchedObjectsSourceSql);
+
+    private const string MatchedObjectsCteSql = """
         WITH matched_objects AS MATERIALIZED (
             SELECT DISTINCT layer_id, objectid
             FROM honua.feature_changes
@@ -270,6 +284,29 @@ internal sealed class PostgresChangeTracker : IChangeTracker
               AND ($3::bigint[] IS NULL OR objectid = ANY($3) OR public_objectid = ANY($3))
         ),
         ranked AS (
+        """;
+
+    private const string MatchedObjectsSourceSql = """
+        FROM honua.feature_changes AS changes
+        INNER JOIN matched_objects
+            ON matched_objects.layer_id = changes.layer_id
+           AND matched_objects.objectid = changes.objectid
+        WHERE changes.generation > $1
+          AND ($5::bigint IS NULL OR changes.generation <= $5)
+          AND changes.version_id IS NULL
+        """;
+
+    private const string SingleScanSourceSql = """
+        FROM honua.feature_changes AS changes
+        WHERE changes.generation > $1
+          AND ($5::bigint IS NULL OR changes.generation <= $5)
+          AND changes.layer_id = ANY($2)
+          AND changes.version_id IS NULL
+          AND ($3::bigint[] IS NULL)
+        """;
+
+    private static string FormatCollapsedChangesSql(string cte, string source) => $"""
+        {cte}
             SELECT changes.change_id, changes.generation, changes.layer_id, changes.objectid,
                    changes.public_objectid, changes.operation, changes.changed_at, changes.origin_replica_id,
                    FIRST_VALUE(changes.operation) OVER (
@@ -283,13 +320,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
                        PARTITION BY changes.layer_id, changes.objectid ORDER BY changes.generation DESC) AS rn,
                    MAX(changes.generation) OVER (
                        PARTITION BY changes.layer_id, changes.objectid) AS max_gen
-            FROM honua.feature_changes AS changes
-            INNER JOIN matched_objects
-                ON matched_objects.layer_id = changes.layer_id
-               AND matched_objects.objectid = changes.objectid
-            WHERE changes.generation > $1
-              AND ($5::bigint IS NULL OR changes.generation <= $5)
-              AND changes.version_id IS NULL
+            {source}
               AND ($4::text IS NULL OR changes.origin_replica_id IS DISTINCT FROM $4)
         )
         SELECT change_id, max_gen AS generation, layer_id, objectid, public_objectid,

@@ -80,7 +80,8 @@ internal sealed class ReplicaUploadLayerReceipts
             AppliedAdds = result.AppliedAdds,
             AppliedUpdates = result.AppliedUpdates,
             AppliedDeletes = result.AppliedDeletes,
-            AddResults = outcome.AddResults is { } addResults ? [addResults] : null
+            AddResults = outcome.AddResults is { } addResults ? [addResults] : null,
+            EditResults = outcome.EditResults is { } editResults ? [editResults] : null
         };
     }
 
@@ -114,7 +115,10 @@ internal sealed class ReplicaUploadLayerReceipts
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material.ToString())));
     }
 
-    internal readonly record struct LayerOutcome(ReplicaLayerApplyResult Result, ServiceLayerEditResult? AddResults);
+    internal readonly record struct LayerOutcome(
+        ReplicaLayerApplyResult Result,
+        ServiceLayerEditResult? AddResults,
+        ServiceLayerEditResult? EditResults = null);
 
     private readonly record struct LayerReceiptKey(ReplicaUploadIdempotencyScope Scope, string Fingerprint);
 }

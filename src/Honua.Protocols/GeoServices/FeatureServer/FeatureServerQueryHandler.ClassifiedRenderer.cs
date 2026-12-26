@@ -9,6 +9,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Models;
 
@@ -817,10 +818,13 @@ internal sealed partial class FeatureServerQueryHandler
         _ => null
     };
 
-    private static string? FormatValue(object? value) => value switch
+    internal static string? FormatValue(object? value) => value switch
     {
         null => null,
         string s => s,
+        decimal number when decimal.IsInteger(number) =>
+            number == 0m ? "0" : decimal.Truncate(number).ToString("0", CultureInfo.InvariantCulture),
+        decimal number => EcmaScriptNumberFormatter.Format((double)number),
         IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString()
     };

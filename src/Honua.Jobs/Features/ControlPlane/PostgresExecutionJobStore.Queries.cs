@@ -266,6 +266,11 @@ internal sealed partial class PostgresExecutionJobStore
             command.Parameters.Add(new NpgsqlParameter("tenant_id", NpgsqlDbType.Text) { Value = (object?)query.TenantId ?? DBNull.Value });
         }
 
+        AddTimePredicates(command, predicates, query);
+    }
+
+    private static void AddTimePredicates(NpgsqlCommand command, List<string> predicates, ExecutionJobQuery query)
+    {
         if (query.CreatedFrom.HasValue)
         {
             predicates.Add("created_at >= @created_from");
@@ -276,6 +281,12 @@ internal sealed partial class PostgresExecutionJobStore
         {
             predicates.Add("created_at < @created_to");
             command.Parameters.Add(ExecutionJobRow.Timestamp("created_to", query.CreatedTo));
+        }
+
+        if (query.UpdatedFrom.HasValue)
+        {
+            predicates.Add("COALESCE(completed_at, updated_at) >= @updated_from");
+            command.Parameters.Add(ExecutionJobRow.Timestamp("updated_from", query.UpdatedFrom));
         }
     }
 

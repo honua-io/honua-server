@@ -1104,7 +1104,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         {
             VerifyAccess = graph => ValidateTenantAccess(graph, serviceName: null, layerIdSet, _tenantContext?.TenantId, storageScope)
         };
-        var (result, extentSnapshot) = await RefreshServiceLayerExtentsAsync(transactions, refresh, cancellationToken)
+        var (result, extentSnapshot, _) = await RefreshServiceLayerExtentsAsync(transactions, refresh, cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(extentSnapshot, cancellationToken).ConfigureAwait(false);

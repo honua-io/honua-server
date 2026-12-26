@@ -127,8 +127,9 @@ public sealed class ODataCloudNativeRegressionTests
             .Returns(call => { observed = call.Arg<FeatureQuery>(); return Features(1); });
         var handler = new ODataAggregationHandler(reader, stream, null!);
 
-        await handler.ProcessAggregationAsync(41, Resource(), "aggregate($count as n)", null,
-            "https://example.test", null, CancellationToken.None);
+        await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(41, Resource(), "aggregate($count as n)") { BaseUrl = "https://example.test" },
+            CancellationToken.None);
 
         observed.Should().NotBeNull();
         observed!.Value.Limit.Should().Be(10001);
@@ -144,8 +145,9 @@ public sealed class ODataCloudNativeRegressionTests
             .Returns(Features(10001));
         var handler = new ODataAggregationHandler(Substitute.For<IFeatureReader>(), stream, null!);
 
-        var act = () => handler.ProcessAggregationAsync(41, Resource(), apply, null,
-            "https://example.test", null, CancellationToken.None);
+        var act = () => handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(41, Resource(), apply) { BaseUrl = "https://example.test" },
+            CancellationToken.None);
 
         await act.Should().ThrowAsync<Honua.Core.Exceptions.ValidationException>().WithMessage("*10000*");
     }
@@ -161,13 +163,51 @@ public sealed class ODataCloudNativeRegressionTests
             .Returns(QueryResult<Feature>.Create(3, [Feature.Create(1, null)], hasMoreResults: true));
         var handler = new ODataAggregationHandler(reader, null, null!, maxInputRows: 2);
 
-        var act = () => handler.ProcessAggregationAsync(41, Resource(), apply, null,
-            "https://example.test", null, CancellationToken.None);
+        var act = () => handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(41, Resource(), apply) { BaseUrl = "https://example.test" },
+            CancellationToken.None);
 
         await act.Should().ThrowAsync<Honua.Core.Exceptions.ValidationException>().WithMessage("*maximum input row count of 2*");
         await reader.Received().QueryAsync(41, Arg.Is<FeatureQuery>(query => query.Limit == 3),
             Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Apply_AggregateAboveMaxInputRows_UsesDatabaseStatisticsWithoutRowLimit()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        FeatureQuery? captured = null;
+        reader.QueryStatisticsAsync(41, Arg.Do<FeatureQuery>(q => captured = q), Arg.Any<CancellationToken>())
+            .Returns(System.Collections.Immutable.ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(
+                new Dictionary<string, object?> { ["agg_0"] = 25000.0, ["agg_1"] = 12500L }));
+        var stream = Substitute.For<IStreamingFeatureStore>();
+        var handler = new ODataAggregationHandler(reader, stream, null!, maxInputRows: 10000);
+        var resource = AmountResource();
+
+        var result = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(41, resource, "aggregate(amount with sum as s, $count as n)") { BaseUrl = "https://example.test" },
+            CancellationToken.None);
+
+        captured.Should().NotBeNull();
+        var query = captured!.Value;
+        query.Limit.Should().BeNull();
+        query.OutStatistics.Should().NotBeNull();
+        query.OutStatistics!.Value.Should().HaveCount(2);
+        query.OutStatistics.Value[0].StatisticType.Should().Be(StatisticType.Sum);
+        query.OutStatistics.Value[0].OnStatisticField.Should().Be("amount");
+        query.OutStatistics.Value[1].StatisticType.Should().Be(StatisticType.Count);
+        var row = result.Value.Should().ContainSingle().Subject.Should().BeAssignableTo<IDictionary<string, object?>>().Subject;
+        row["s"].Should().Be(25000.0);
+        row["n"].Should().Be(12500L);
+        stream.DidNotReceiveWithAnyArgs().StreamFeaturesAsync(default, default!, default);
+    }
+
+    private static MetadataV2Object AmountResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res", Name = "test" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        SchemaFields = [new MetadataV2Field { Name = "amount", Type = MetadataV2FieldType.Double }]
+    };
 
     private static MetadataV2Object Resource() => new()
     {

@@ -140,7 +140,14 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         return await MigrationHttpContentReader
-            .ReadStringWithLimitAsync(response, MigrationHttpContentReader.DefaultMaxResponseBytes, cancellationToken)
+            .ReadStringWithLimitAsync(
+                response,
+                new MigrationContentReadLimits
+                {
+                    MaxBytes = MigrationHttpContentReader.DefaultMaxResponseBytes,
+                    IdleTimeout = _httpClient.Timeout == Timeout.InfiniteTimeSpan ? null : _httpClient.Timeout
+                },
+                cancellationToken)
             .ConfigureAwait(false);
     }
 

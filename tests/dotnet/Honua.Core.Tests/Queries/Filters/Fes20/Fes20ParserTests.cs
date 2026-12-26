@@ -931,6 +931,25 @@ public sealed class Fes20ParserTests
         act.Should().Throw<Fes20ParseException>().Which.Message.Should().EndWith(expected);
     }
 
+    [UnitTest]
+    public void ParseFilter_ExceedingMaxFilterTextLength_ReportsTheLimit()
+    {
+        var padding = new string(' ', FilterParserGuard.MaxFilterTextLength);
+        var xml = $"""
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
+              <fes:PropertyIsEqualTo>
+                <fes:ValueReference>name</fes:ValueReference>
+                <fes:Literal>a</fes:Literal>
+              </fes:PropertyIsEqualTo>
+            </fes:Filter>{padding}
+            """;
+
+        var act = () => Fes20Parser.ParseFilter(xml);
+
+        act.Should().Throw<Fes20ParseException>()
+            .Which.Message.Should().Contain(FilterParserGuard.MaxFilterTextLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     private static LineString ParseLine(string gmlLineString)
         => ParseGeometry($"""
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">

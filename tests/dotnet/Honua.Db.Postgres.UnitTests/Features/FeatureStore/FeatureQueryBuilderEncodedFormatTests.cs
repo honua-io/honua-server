@@ -122,8 +122,12 @@ public sealed class FeatureQueryBuilderEncodedFormatTests
             Honua.Core.Features.FeatureStore.Abstractions.GeometryStorageType.Geometry,
             new FeatureQuery());
 
-        // KML polygons use right-hand-rule winding.
-        expression.Should().Contain("ST_AsKML(ST_Reverse(ST_ForcePolygonCW(ST_Reverse(");
+        // KML polygons use right-hand-rule winding, and GeometryCollection members are dumped into MultiGeometry.
+        expression.Should().Contain("FROM (VALUES (ST_Reverse(ST_ForcePolygonCW(ST_Reverse(");
+        expression.Should().Contain("GeometryType(kml_geom.g) = 'GEOMETRYCOLLECTION'");
+        expression.Should().Contain("'<MultiGeometry>' || string_agg(ST_AsKML(kml_part.geom,");
+        expression.Should().Contain("FROM ST_Dump(kml_geom.g) AS kml_part WHERE NOT ST_IsEmpty(kml_part.geom)");
+        expression.Should().Contain("ELSE ST_AsKML(kml_geom.g,");
     }
 
     [Fact]

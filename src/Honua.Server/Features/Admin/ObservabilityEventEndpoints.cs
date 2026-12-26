@@ -49,6 +49,7 @@ internal static class ObservabilityEventEndpoints
         {
             Items = page.Items.Select(OperateEventResponseMapper.Map).ToArray(),
             PartialResult = page.PartialResult,
+            NextCursor = page.NextCursor,
             SourceErrors = page.SourceErrors?.ToDictionary(
                 pair => pair.Key.ToString().ToLowerInvariant(),
                 pair => pair.Value),
@@ -60,9 +61,14 @@ internal static class ObservabilityEventEndpoints
         return Results.Json(response, ObservabilityJsonContext.Default.OperateEventPageResponse);
     }
 
-    private static IResult HandleListLogs([FromServices] RecentErrorBuffer buffer)
+    private static async Task<IResult> HandleListLogs(
+        [FromServices] RecentErrorBuffer buffer,
+        HttpContext context)
     {
-        var entries = buffer.Snapshot();
+        var store = context.RequestServices.GetService<IRecentServerObservabilityStore>();
+        var entries = await SharedRecentServerEventWriter
+            .ReadRecentErrorsAsync(buffer, store, context.RequestAborted)
+            .ConfigureAwait(false);
         var items = new OperateLogEntryResponse[entries.Count];
         for (var i = 0; i < entries.Count; i++)
         {
@@ -115,6 +121,13 @@ internal static class ObservabilityEventEndpoints
             minSeverity = parsedSeverity;
         }
 
+        var cursor = QueryFilterParsers.GetString(query, "cursor");
+        if (!OperateEventCursor.IsValid(cursor))
+        {
+            error = "'cursor' is invalid.";
+            return false;
+        }
+
         filter = filter with
         {
             From = from,
@@ -131,7 +144,8 @@ internal static class ObservabilityEventEndpoints
             ChangeSetId = QueryFilterParsers.GetString(query, "changeSetId"),
             Actor = QueryFilterParsers.GetString(query, "actor"),
             ResourceRef = QueryFilterParsers.GetString(query, "resourceRef"),
-            PageSize = pageSize ?? 50
+            PageSize = pageSize ?? 50,
+            Cursor = cursor
         };
 
         return true;

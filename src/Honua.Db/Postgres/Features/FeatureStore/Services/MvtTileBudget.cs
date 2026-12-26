@@ -201,17 +201,18 @@ internal static class MvtTileBudget
                 return geometrySql;
             }
 
-            return $"ST_SimplifyPreserveTopology({geometrySql}, {parameter(tolerance)})";
+            return $"ST_SimplifyPreserveTopology(ST_Force2D({geometrySql}), {parameter(tolerance)})";
         }
 
         return Generalize(geometrySql, Tolerance(zoom, tileSpan, tileExtent, geographic, step), parameter);
     }
 
     // Topology-preserving simplification without snapping away small geometries.
+    // Vector tiles are 2D; drop Z/M first so a missing (NaN) measure does not fail simplification.
     internal static string Generalize(string geometrySql, double tolerance, Func<double, string> parameter)
         => tolerance <= 0
             ? geometrySql
-            : $"ST_SimplifyPreserveTopology({geometrySql}, {parameter(tolerance)})";
+            : $"ST_SimplifyPreserveTopology(ST_Force2D({geometrySql}), {parameter(tolerance)})";
 
     // Keep the original visibility set: simplification must neither add nor remove a feature.
     internal static string EncodeGeometry(string geometrySql, string originalSql, MvtGeometryEncoding encoding)

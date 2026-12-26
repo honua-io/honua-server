@@ -106,6 +106,27 @@ public sealed class DagSourceReaderTests
     }
 
     [UnitTest]
+    public async Task GeoServicesFeatureServer_WhereWithOrAndSinceWatermark_ParenthesizesCallerWhere()
+    {
+        var capturedUrls = new List<string>();
+        using var handler = new SequencedJsonHandler(capturedUrls, """{"features":[],"exceededTransferLimit":false}""");
+        var reader = new GeoServicesFeatureServerDagSource(
+            BuildGeoServicesClient(handler),
+            NullLogger<GeoServicesFeatureServerDagSource>.Instance);
+
+        _ = await CollectAsync(reader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/rest/services/Sample/FeatureServer",
+            Where = "kind = 'a' OR kind = 'b'",
+            Since = "2026-01-01T00:00:00Z",
+            WatermarkField = "last_edited_date",
+        }));
+
+        var decoded = Uri.UnescapeDataString(capturedUrls.Should().ContainSingle().Subject);
+        decoded.Should().Contain("(kind = 'a' OR kind = 'b') AND last_edited_date >= TIMESTAMP '2026-01-01T00:00:00Z'");
+    }
+
+    [UnitTest]
     public async Task GeoServicesFeatureServer_WatermarkFieldThatIsNotAFieldName_FailsClosedBeforeQuerying()
     {
         var capturedUrls = new List<string>();
@@ -509,6 +530,29 @@ public sealed class DagSourceReaderTests
         }));
 
         seen!.Where.Should().Be("(pop = 5 OR zone = 'b') AND observed >= TIMESTAMP '2026-01-03T00:00:00Z'");
+    }
+
+    [UnitTheory]
+    [InlineData("1=1")]
+    [InlineData("(pop = 5)")]
+    public async Task HonuaLayer_ConstantOrParenthesisedWhereWithoutSpatialFilter_UsesCanonicalTranslator(string where)
+    {
+        LayerSelectionFilter? seen = null;
+        var translated = new FeatureQuery { SqlFilter = new SqlFragment("1 = 1", []) };
+        var translator = Substitute.For<ILayerSelectionFilterTranslator>();
+        translator.TranslateAsync(Arg.Do<LayerSelectionFilter>(s => seen = s), Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(LayerSelectionTranslation.Success(translated));
+        FeatureQuery? captured = null;
+        var store = Substitute.For<IStreamingFeatureStore>();
+        store.StreamFeaturesAsync(Arg.Any<int>(), Arg.Do<FeatureQuery>(q => captured = q), Arg.Any<CancellationToken>())
+            .Returns(_ => ToAsync());
+        var reader = new HonuaLayerDagSource(store, SingleLayerMetadata(42), translator);
+
+        await CollectAsync(reader.ReadAsync(new DagSourceRequest { LayerId = 42, Where = where }));
+
+        seen.Should().NotBeNull();
+        seen!.Where.Should().Be(where);
+        captured!.Value.SqlFilter.Should().BeSameAs(translated.SqlFilter);
     }
 
     [UnitTest]

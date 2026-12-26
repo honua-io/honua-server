@@ -228,6 +228,32 @@ public sealed class McpPlatformOpsToolTests
     public async Task ProposePlatformReleaseConvergenceTool_Invoke_NothingFiled_IsAnError(string outcome)
         => (await ProposeConvergenceAsync(outcome)).IsError.Should().BeTrue();
 
+    [UnitTest]
+    public void ProposeDeployPlanTool_DescribesReadOnlyPreview_AndOmitsProposalOnlyFields()
+    {
+        var descriptor = new ProposeDeployPlanTool(NullLogger<ProposeDeployPlanTool>.Instance).Describe();
+
+        descriptor.Description.Should().Contain("Read-only preview")
+            .And.Contain("Does not create a proposal");
+        var properties = descriptor.InputSchema.GetProperty("properties");
+        properties.TryGetProperty("targetId", out _).Should().BeTrue();
+        properties.TryGetProperty("desiredRevision", out _).Should().BeTrue();
+        properties.TryGetProperty("currentRevision", out _).Should().BeTrue();
+        properties.TryGetProperty("reason", out _).Should().BeFalse();
+        properties.TryGetProperty("idempotencyKey", out _).Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [InlineData("""{"targetId":"api","desiredRevision":"rev-2","reason":"unused"}""")]
+    [InlineData("""{"targetId":"api","desiredRevision":"rev-2","idempotencyKey":"unused"}""")]
+    public async Task ProposeDeployPlanTool_RejectsUnusedProposalArguments(string arguments)
+    {
+        var tool = new ProposeDeployPlanTool(NullLogger<ProposeDeployPlanTool>.Instance);
+        var act = () => tool.InvokeAsync(BuildContext(new FakePlatformOpsReader()), Json(arguments), CancellationToken.None);
+
+        await act.Should().ThrowAsync<Honua.Geoprocessing.GeoprocessingValidationException>();
+    }
+
     private static async Task<McpToolsCallResult> ProposeConvergenceAsync(string outcome)
     {
         var context = BuildContext(new FakePlatformOpsReader { ConvergenceOutcome = outcome });
@@ -323,7 +349,7 @@ public sealed class McpPlatformOpsToolTests
         public Task<McpProposeOperationOutput> ProposeFindingAsync(ClaimsPrincipal principal, McpProposeFindingArgument argument, CancellationToken cancellationToken)
             => Proposal(principal);
 
-        public Task<McpProposeOperationOutput> ProposeDeployPlanAsync(ClaimsPrincipal principal, McpDeployMutationArgument argument, CancellationToken cancellationToken)
+        public Task<McpProposeOperationOutput> ProposeDeployPlanAsync(ClaimsPrincipal principal, McpDeployPlanArgument argument, CancellationToken cancellationToken)
             => Proposal(principal);
 
         public Task<McpProposeOperationOutput> ProposeDeployOperationAsync(ClaimsPrincipal principal, McpDeployMutationArgument argument, CancellationToken cancellationToken)

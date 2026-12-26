@@ -96,6 +96,22 @@ public sealed class InputValidationOrdinaryTextTests
     }
 
     [UnitTheory]
+    [InlineData("filter")]
+    [InlineData("cql_filter")]
+    public async Task WfsFilterOverDefaultParameterLimit_IsAllowedForFilterParserToBound(string parameterName)
+    {
+        var value = parameterName == "filter"
+            ? "<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\"><fes:PropertyIsEqualTo><fes:ValueReference>name</fes:ValueReference><fes:Literal>"
+              + new string('a', 9000)
+              + "</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>"
+            : $"name = '{new string('a', 9000)}'";
+
+        var (context, called) = await InvokeAsync(CreateFormContext("/wfs", (parameterName, value)));
+
+        called().Should().BeTrue(await ReadBodyAsync(context));
+    }
+
+    [UnitTheory]
     [MemberData(nameof(AttackShapes))]
     public async Task AttackShapes_AreStillRejected(AttackShape attack)
     {

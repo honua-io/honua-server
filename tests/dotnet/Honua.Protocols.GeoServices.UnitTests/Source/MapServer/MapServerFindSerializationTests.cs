@@ -48,6 +48,23 @@ public sealed class MapServerFindSerializationTests
     }
 
     [Fact]
+    public void FindResponse_WithSqlServerScalarAttributes_SerializesWithoutReflectionFallback()
+    {
+        var response = BuildResponse(new Dictionary<string, object?>
+        {
+            ["objectid"] = 1,
+            ["small_val"] = (short)7,
+            ["tiny_val"] = (byte)255,
+            ["clock_val"] = new TimeSpan(14, 30, 15),
+        });
+
+        var json = JsonSerializer.Serialize(response, MapServerJsonContext.Default.FindResponse);
+        json.Should().Contain("\"small_val\":7");
+        json.Should().Contain("\"tiny_val\":255");
+        json.Should().Contain("\"clock_val\":\"14:30:15\"");
+    }
+
+    [Fact]
     public void FindResponse_WithScalarAttributes_RoundTrips()
     {
         var response = BuildResponse(new Dictionary<string, object?>

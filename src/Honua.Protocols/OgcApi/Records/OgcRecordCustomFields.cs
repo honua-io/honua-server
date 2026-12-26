@@ -3,13 +3,14 @@
 
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.Ogc.Api.Records.Models;
 
 namespace Honua.Protocols.Ogc.Api.Records;
 
 // Environment custom fields as Records search terms: custom.<name>=a,b filters, facets and free text.
-internal sealed class OgcRecordCustomFields
+internal sealed partial class OgcRecordCustomFields
 {
     private const string QueryPrefix = "custom.";
 
@@ -46,15 +47,24 @@ internal sealed class OgcRecordCustomFields
                 continue;
             }
 
-            var matched = values.ToString()
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var matched = values.SelectMany(ReadListedValues).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (matched.Count > 0)
             {
                 _filters[schema.Name] = matched;
             }
         }
     }
+
+    // Double quotes keep a comma inside one value: custom.<name>="Roads, paved",Rivers.
+    [GeneratedRegex("""\s*"(?<quoted>(?:[^"]|"")*)"\s*(?=,|$)|(?<plain>[^,]+)""")]
+    private static partial Regex ListedValuePattern();
+
+    private static IEnumerable<string> ReadListedValues(string? list) =>
+        ListedValuePattern().Matches(list ?? string.Empty)
+            .Select(static match => match.Groups["quoted"].Success
+                ? match.Groups["quoted"].Value.Replace("\"\"", "\"", StringComparison.Ordinal)
+                : match.Groups["plain"].Value.Trim())
+            .Where(static value => value.Length > 0);
 
     public bool Matches(IReadOnlyDictionary<string, JsonElement> customFields) =>
         _filters.All(filter => customFields.TryGetValue(filter.Key, out var element)

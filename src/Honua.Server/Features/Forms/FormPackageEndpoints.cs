@@ -12,12 +12,17 @@ namespace Honua.Server.Features.Forms;
 
 internal static class FormPackageEndpoints
 {
+    private static bool HasFormPackageStore(IEndpointRouteBuilder endpoints)
+    {
+        var serviceInspector = endpoints.ServiceProvider.GetService<IServiceProviderIsService>();
+        return serviceInspector is null || serviceInspector.IsService(typeof(IFormPackageStore));
+    }
+
     public static IEndpointRouteBuilder MapFormPackageEndpoints(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
-        var serviceInspector = endpoints.ServiceProvider.GetService<IServiceProviderIsService>();
-        if (serviceInspector is not null && !serviceInspector.IsService(typeof(IFormPackageStore)))
+        if (!HasFormPackageStore(endpoints))
         {
             return endpoints;
         }
@@ -89,12 +94,36 @@ internal static class FormPackageEndpoints
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
             .Produces<FormPackageVersion>();
 
+        return endpoints;
+    }
+
+    public static IEndpointRouteBuilder MapFormPackageRuntimeEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+
+        if (!HasFormPackageStore(endpoints))
+        {
+            return endpoints;
+        }
+
         var runtime = endpoints.MapGroup("/api/v{version:apiVersion}/forms")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Forms")
             .RequireAuthorization();
 
+        MapRuntimeReadEndpoints(runtime);
+        runtime.MapPost("/{formId}/submissions", HandleSubmit)
+            .WithName("SubmitForm")
+            .WithSummary("Submit field data and optional attachments for a Released Form Version.")
+            .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
+            .Produces<FormSubmissionResponse>();
+
+        return endpoints;
+    }
+
+    private static void MapRuntimeReadEndpoints(Asp.Versioning.Builder.IVersionedEndpointRouteBuilder runtime)
+    {
         runtime.MapGet("/{formId}", HandleGetRuntimeCurrent)
             .WithName("GetReleasedForm")
             .WithSummary("Get the current Released Form Version.")
@@ -119,14 +148,6 @@ internal static class FormPackageEndpoints
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Get]))
             .Produces<FormCompatibilityManifest>()
             .ProducesProblem(StatusCodes.Status404NotFound);
-
-        runtime.MapPost("/{formId}/submissions", HandleSubmit)
-            .WithName("SubmitForm")
-            .WithSummary("Submit field data and optional attachments for a Released Form Version.")
-            .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .Produces<FormSubmissionResponse>();
-
-        return endpoints;
     }
 
     private static Task<IResult> HandleListForms(

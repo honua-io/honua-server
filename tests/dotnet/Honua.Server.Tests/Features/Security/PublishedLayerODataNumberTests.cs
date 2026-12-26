@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
@@ -58,6 +60,61 @@ public sealed class PublishedLayerODataNumberTests(PublishedLayerScopeMatrixFixt
         deltaLink.PathAndQuery.Should().Contain($"/odata/Features({number})");
         LayerNumbers(body).Should().Equal(number);
         LayerNumbers(changes).Should().Equal(number);
+    }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.ODataV4)]
+    [Endpoint("GET /odata/Features(LayerId={layerId},ObjectId={objectId})")]
+    [Endpoint("GET /odata/Features(LayerId={layerId},ObjectId={objectId})/$ref")]
+    [Endpoint("POST /odata/$batch")]
+    [InlineData(LayerView.Unfiltered, 0)]
+    [InlineData(LayerView.Filtered, PublishedLayerScopeMatrixFixture.FilteredIndex)]
+    public async Task RowAddressAndBatchEdit_DatasetPublishedWithAndWithoutAFilter_RoundTripToSameLayer(
+        LayerView view,
+        int expectedLayerId)
+    {
+        using var client = fixture.App.CreateAdminClient();
+        using var listDoc = JsonDocument.Parse(await ReadAsync("/odata/Features({layer})?$top=1000", view));
+        var row = listDoc.RootElement.GetProperty("value").EnumerateArray().First();
+        var layerId = row.GetProperty("LayerId").GetInt32();
+        var objectId = row.GetProperty("ObjectId").GetInt64();
+        layerId.Should().Be(expectedLayerId);
+
+        var rowPath = $"/odata/Features(LayerId={layerId},ObjectId={objectId})";
+        using var singleDoc = JsonDocument.Parse(await PublishedLayerScopeMatrixFixture.ReadBodyAsync(await client.GetAsync(rowPath)));
+        singleDoc.RootElement.GetProperty("LayerId").GetInt32().Should().Be(expectedLayerId);
+        singleDoc.RootElement.GetProperty("ObjectId").GetInt64().Should().Be(objectId);
+
+        using var refDoc = JsonDocument.Parse(await PublishedLayerScopeMatrixFixture.ReadBodyAsync(await client.GetAsync($"{rowPath}/$ref")));
+        refDoc.RootElement.GetProperty("@odata.id").GetString().Should().Contain(rowPath);
+
+        var batchItem = await PostBatchPatchAsync(client, $"Features(LayerId={layerId},ObjectId={objectId})", row.Clone());
+        batchItem.GetProperty("status").GetInt32().Should().Be(200);
+        batchItem.GetProperty("body").GetProperty("LayerId").GetInt32().Should().Be(expectedLayerId);
+    }
+
+    private static async Task<JsonElement> PostBatchPatchAsync(HttpClient client, string url, JsonElement body)
+    {
+        var batchPayload = JsonSerializer.Serialize(new
+        {
+            requests = new[]
+            {
+                new
+                {
+                    id = "1",
+                    method = "PATCH",
+                    url,
+                    headers = new Dictionary<string, string> { ["content-type"] = "application/json" },
+                    body
+                }
+            }
+        });
+        using var batchContent = new StringContent(batchPayload, Encoding.UTF8, "application/json");
+        using var batchResponse = await client.PostAsync("/odata/$batch", batchContent);
+        var batchBody = await batchResponse.Content.ReadAsStringAsync();
+        batchResponse.StatusCode.Should().Be(HttpStatusCode.OK, batchBody);
+        using var batchDoc = JsonDocument.Parse(batchBody);
+        return batchDoc.RootElement.GetProperty("responses")[0].Clone();
     }
 
     private static int[] LayerNumbers(string body)

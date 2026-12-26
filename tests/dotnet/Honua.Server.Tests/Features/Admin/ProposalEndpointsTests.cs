@@ -201,6 +201,70 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/proposals/{id}")]
+    public Task GetProposal_FailedWithOwnIndeterminateExecutionWithoutJob_ReportsIndeterminate()
+        => AssertFailedIndeterminateReadersAsync(null, ("Indeterminate", "timed out after commit"));
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/proposals/{id}")]
+    public Task GetProposal_FailedWithForeignIndeterminateExecutionWithoutJob_StaysFailed()
+        => AssertFailedIndeterminateReadersAsync("other-proposal", ("Failed", "recorded failure"));
+
+    private async Task AssertFailedIndeterminateReadersAsync(
+        string? overrideProposalId,
+        (string Status, string Reason) expected)
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("api_key_id", Guid.NewGuid().ToString())], "ApiKey"));
+        var actor = CanonicalSecurityActor.Resolve(principal)!.ActorId;
+        var proposal = await SeedProposalAsync(requestedBy: actor);
+        Assert.True(await _proposalStore.TrySetAsync(proposal with
+        {
+            Status = OperationProposalStatus.Failed,
+            ResolutionReason = "recorded failure",
+            ExecutionOperationId = null,
+        }));
+        var instances = _fixture.Services.GetRequiredService<IOperationInstanceStore>();
+        var instance = (await instances.GetAsync(proposal.Audit.OperationInstanceId!))!;
+        Assert.True(await instances.TrySetAsync(instance with
+        {
+            Status = OperationHandleStatus.Indeterminate,
+            Reason = "timed out after commit",
+            JobId = null,
+            ProposalId = overrideProposalId ?? proposal.ProposalId,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        }, instance.Version));
+
+        await AssertRestAndMcpProposalStatusAsync(principal, proposal.ProposalId, expected);
+    }
+
+    private async Task AssertRestAndMcpProposalStatusAsync(
+        ClaimsPrincipal principal,
+        string proposalId,
+        (string Status, string Reason) expected)
+    {
+        var response = await _client.GetAsync($"/api/v1/admin/proposals/{proposalId}");
+        response.EnsureSuccessStatusCode();
+        using var rest = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        rest.RootElement.GetProperty("status").GetString().Should().Be(expected.Status);
+        rest.RootElement.GetProperty("resolutionReason").GetString().Should().Be(expected.Reason);
+
+        var tenant = new RequestTenantContext();
+        tenant.Set("public", TenantContextSource.Default);
+        var instances = _fixture.Services.GetRequiredService<IOperationInstanceStore>();
+        await using var services = new ServiceCollection().AddSingleton<IOperationProposalStore>(_proposalStore)
+            .AddSingleton(instances).AddSingleton<ITenantContext>(tenant)
+            .AddSingleton(Microsoft.Extensions.Options.Options.Create(new TenantContextOptions()))
+            .BuildServiceProvider();
+        var read = await new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance)
+            .ReadAsync(new DefaultHttpContext { User = principal, RequestServices = services },
+                $"honua://proposals/{proposalId}", CancellationToken.None);
+        using var mcp = JsonDocument.Parse(read.Contents[0].Text!);
+        mcp.RootElement.GetProperty("status").GetString().Should().Be(expected.Status);
+        mcp.RootElement.GetProperty("resolutionReason").GetString().Should().Be(expected.Reason);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/proposals/{id}")]
     public async Task GetProposal_WhenFound_ReturnsPlanDetail()
     {
         var proposal = await SeedProposalAsync();
@@ -215,6 +279,8 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
         document.RootElement.TryGetProperty("sealedPlanHash", out _).Should().BeFalse();
         document.RootElement.TryGetProperty("executionPayload", out _).Should().BeFalse();
         document.RootElement.GetProperty("riskLevel").GetString().Should().Be("Medium");
+        document.RootElement.GetProperty("expiresAt").GetDateTimeOffset()
+            .Should().Be(OperationProposalApprovalWindow.GetDeadline(proposal));
     }
 
     [IntegrationTest]

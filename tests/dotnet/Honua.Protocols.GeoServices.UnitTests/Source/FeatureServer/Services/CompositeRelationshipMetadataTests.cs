@@ -264,6 +264,66 @@ public sealed class CompositeRelationshipMetadataTests
         childRelationship.DestinationKeyField.Should().Be("Join_ID");
     }
 
+    [UnitTest]
+    public void ResolveServiceRelationships_ReciprocalPairWithDifferentKeyFieldCase_MatchesAsOneClass()
+    {
+        var (origin, destination) = CreateReciprocalCaseVariantPair();
+        var (_, snapshot) = RelationshipSnapshot(origin, destination);
+        var publications = snapshot.Graph.Publications
+            .Select(publication => (publication, snapshot.Index.ResourcesById[publication.ResourceId]))
+            .ToArray();
+
+        var resolved = FeatureServerEndpoints.ResolveServiceRelationships(publications, snapshot);
+
+        resolved.Clashes.Should().BeEmpty();
+        var relationship = resolved.Classes.Should().ContainSingle().Subject;
+        relationship.Id.Should().Be(0);
+        relationship.OriginPrimaryKey.Should().Be("PARCEL_ID");
+        relationship.OriginForeignKey.Should().Be("OWNER_ID");
+        relationship.BackwardPathLabel.Should().Be("Parcels");
+    }
+
+    private static (MetadataV2Object Origin, MetadataV2Object Destination) CreateReciprocalCaseVariantPair()
+    {
+        var origin = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "parcels" },
+            Relationships =
+            [
+                new MetadataV2Relationship
+                {
+                    Id = "parcel-owners",
+                    Name = "Owners",
+                    RelatedResourceId = "owners",
+                    Role = "origin",
+                    OriginField = "PARCEL_ID",
+                    DestinationField = "OWNER_ID",
+                    Cardinality = "one-to-many",
+                    GeoServicesRelationshipId = 0
+                }
+            ]
+        };
+        var destination = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "owners" },
+            Relationships =
+            [
+                new MetadataV2Relationship
+                {
+                    Id = "owner-parcels",
+                    Name = "Parcels",
+                    RelatedResourceId = "parcels",
+                    Role = "destination",
+                    OriginField = "owner_id",
+                    DestinationField = "parcel_id",
+                    Cardinality = "ONE-TO-MANY",
+                    GeoServicesRelationshipId = 0
+                }
+            ]
+        };
+        return (origin, destination);
+    }
+
     private static LayerResponse MapLayer(
         MetadataV2Service service,
         MetadataV2Object resource,

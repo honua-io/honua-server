@@ -299,8 +299,16 @@ internal static partial class FeatureServerEndpoints
             .Where(pair => access.IsAccessible(pair.Resource))
             .Select(pair => (
                 PublicLayerId: pair.Publication.LayerIndex ?? snapshot.ResolveStorageLayerId(pair.Resource) ?? -1,
+                pair.Publication,
                 pair.Resource))
             .Where(pair => pair.PublicLayerId >= 0)
+            .GroupBy(static pair => pair.PublicLayerId)
+            .Select(static group => group
+                .OrderByDescending(static pair => ServiceProtocols.IsPreferredPublicationType(
+                    ServiceProtocols.FeatureServer, pair.Publication.PublicationType))
+                .ThenBy(static pair => pair.Publication.Metadata.Id, StringComparer.Ordinal)
+                .First())
+            .Select(static pair => (pair.PublicLayerId, pair.Resource))
             .ToArray();
 
         return (layers, null);
