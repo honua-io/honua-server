@@ -66,19 +66,6 @@ internal sealed partial class FeatureDataAccess
         CachedPlanReadRequest request,
         CancellationToken cancellationToken)
     {
-        var queryCommand = new NpgsqlBatchCommand(PrefixCustomPageSelect(request.Sql));
-        if (request.ConfigureParameters is { } configure)
-        {
-            using var adapter = new NpgsqlCommand();
-            configure(adapter);
-            while (adapter.Parameters.Count > 0)
-            {
-                var parameter = adapter.Parameters[0];
-                adapter.Parameters.RemoveAt(0);
-                queryCommand.Parameters.Add(parameter);
-            }
-        }
-
         // One implicit transaction keeps SET LOCAL scoped strictly to this batch.
         var batch = new NpgsqlBatch(request.Connection)
         {
@@ -86,7 +73,7 @@ internal sealed partial class FeatureDataAccess
             EnableErrorBarriers = false
         };
         batch.BatchCommands.Add(new NpgsqlBatchCommand(CustomPagePlanSettings));
-        batch.BatchCommands.Add(queryCommand);
+        batch.BatchCommands.Add(CreateCustomPageQueryCommand(request));
         try
         {
             // Strip SingleResult so NextResultAsync can advance past set_config to the SELECT result set.
@@ -105,5 +92,23 @@ internal sealed partial class FeatureDataAccess
             await batch.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    private static NpgsqlBatchCommand CreateCustomPageQueryCommand(CachedPlanReadRequest request)
+    {
+        var queryCommand = new NpgsqlBatchCommand(PrefixCustomPageSelect(request.Sql));
+        if (request.ConfigureParameters is { } configure)
+        {
+            using var adapter = new NpgsqlCommand();
+            configure(adapter);
+            while (adapter.Parameters.Count > 0)
+            {
+                var parameter = adapter.Parameters[0];
+                adapter.Parameters.RemoveAt(0);
+                queryCommand.Parameters.Add(parameter);
+            }
+        }
+
+        return queryCommand;
     }
 }

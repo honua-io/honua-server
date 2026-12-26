@@ -123,7 +123,8 @@ internal sealed partial class FeatureDataAccess
     {
         var features = ImmutableArray.CreateBuilder<T>(ResolveBuilderCapacity(plan.Request.FeatureQuery));
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-        var totalCount = await CollectSelectRowsAsync(ownedReader.Reader, features, plan, cancellationToken).ConfigureAwait(false);
+        var collection = new SelectRowCollection<T> { Reader = ownedReader.Reader, Features = features, Plan = plan };
+        var totalCount = await CollectSelectRowsAsync(collection, cancellationToken).ConfigureAwait(false);
         return (features.DrainToImmutable(), totalCount);
     }
 
@@ -138,18 +139,26 @@ internal sealed partial class FeatureDataAccess
         await using (batch)
         await using (batchReader)
         {
-            totalCount = await CollectSelectRowsAsync(batchReader, features, plan, cancellationToken).ConfigureAwait(false);
+            var collection = new SelectRowCollection<T> { Reader = batchReader, Features = features, Plan = plan };
+            totalCount = await CollectSelectRowsAsync(collection, cancellationToken).ConfigureAwait(false);
         }
 
         return (features.DrainToImmutable(), totalCount);
     }
 
+    private sealed class SelectRowCollection<T>
+    {
+        public required NpgsqlDataReader Reader { get; init; }
+        public required ImmutableArray<T>.Builder Features { get; init; }
+        public required SelectExecutionPlan<T> Plan { get; init; }
+    }
+
     private static async Task<long?> CollectSelectRowsAsync<T>(
-        NpgsqlDataReader reader,
-        ImmutableArray<T>.Builder features,
-        SelectExecutionPlan<T> plan,
+        SelectRowCollection<T> collection,
         CancellationToken cancellationToken)
     {
+        var reader = collection.Reader;
+        var plan = collection.Plan;
         long? totalCount = null;
         var ordinals = FeatureRowOrdinals.Resolve(reader);
         var rowContext = new FeatureRowReadContext
@@ -167,7 +176,7 @@ internal sealed partial class FeatureDataAccess
                 totalCount = reader.GetFieldValue<long>(ordinals.TotalCountOrdinal);
             }
 
-            features.Add(plan.ReadRow(reader, rowContext));
+            collection.Features.Add(plan.ReadRow(reader, rowContext));
         }
 
         return totalCount;

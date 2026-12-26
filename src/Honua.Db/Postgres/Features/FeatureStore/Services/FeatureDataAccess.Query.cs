@@ -196,36 +196,14 @@ internal sealed partial class FeatureDataAccess
                 CreateSequentialReadRequest(connection, query.Sql, cmd => AddQueryParameters(cmd, featureQuery, layerId, query.WhereParameters)),
                 "select_raw_geojson");
 
-            var features = ImmutableArray.CreateBuilder<RawGeoJsonFeature>(ResolveBuilderCapacity(featureQuery));
-            if (connection.Transaction is null && ShouldUseCustomPagePlan(featureQuery))
-            {
-                var (batch, batchReader) = await ExecuteCustomPageReaderAsync(readRequest, cancellationToken).ConfigureAwait(false);
-                await using (batch)
-                await using (batchReader)
-                {
-                    while (await batchReader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    {
-                        features.Add(ReadRawGeoJsonFeature(batchReader));
-                    }
-                }
-            }
-            else
-            {
-                await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-                var reader = ownedReader.Reader;
-
-                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    features.Add(ReadRawGeoJsonFeature(reader));
-                }
-            }
+            var features = await ReadRawGeoJsonRowsAsync(readRequest, featureQuery, cancellationToken).ConfigureAwait(false);
 
             stopwatch.Stop();
-            _cacheManager.RecordQueryMetrics("select_raw_geojson", stopwatch.ElapsedMilliseconds, features.Count);
-            RecordPerformanceQuery("select_raw_geojson", layerId, stopwatch.ElapsedMilliseconds, features.Count);
-            LogSlowQuery("select_raw_geojson", stopwatch.ElapsedMilliseconds, layerId, features.Count);
+            _cacheManager.RecordQueryMetrics("select_raw_geojson", stopwatch.ElapsedMilliseconds, features.Length);
+            RecordPerformanceQuery("select_raw_geojson", layerId, stopwatch.ElapsedMilliseconds, features.Length);
+            LogSlowQuery("select_raw_geojson", stopwatch.ElapsedMilliseconds, layerId, features.Length);
 
-            return features.DrainToImmutable();
+            return features;
         }
         catch (Exception)
         {
@@ -233,6 +211,36 @@ internal sealed partial class FeatureDataAccess
             _cacheManager.RecordQueryMetrics("select_raw_geojson_error", stopwatch.ElapsedMilliseconds);
             throw;
         }
+    }
+
+    private async Task<ImmutableArray<RawGeoJsonFeature>> ReadRawGeoJsonRowsAsync(
+        Honua.Db.Postgres.Features.Infrastructure.Caching.CachedPlanReadRequest readRequest,
+        FeatureQuery featureQuery,
+        CancellationToken cancellationToken)
+    {
+        var features = ImmutableArray.CreateBuilder<RawGeoJsonFeature>(ResolveBuilderCapacity(featureQuery));
+        if (readRequest.Connection.Transaction is null && ShouldUseCustomPagePlan(featureQuery))
+        {
+            var (batch, batchReader) = await ExecuteCustomPageReaderAsync(readRequest, cancellationToken).ConfigureAwait(false);
+            await using (batch)
+            await using (batchReader)
+            {
+                while (await batchReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    features.Add(ReadRawGeoJsonFeature(batchReader));
+                }
+            }
+
+            return features.DrainToImmutable();
+        }
+
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        while (await ownedReader.Reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            features.Add(ReadRawGeoJsonFeature(ownedReader.Reader));
+        }
+
+        return features.DrainToImmutable();
     }
 
     public async Task<ImmutableArray<KmlFeature>> ExecuteSelectKmlQueryAsync(

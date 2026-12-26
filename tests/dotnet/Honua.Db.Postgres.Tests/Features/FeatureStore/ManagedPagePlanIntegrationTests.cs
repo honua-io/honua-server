@@ -30,20 +30,7 @@ public sealed class ManagedPagePlanIntegrationTests(PostgresFixture fixture)
 
             // Select current_setting('plan_cache_mode') inside the parameterized query run by
             // ExecuteCustomPageReaderAsync so removing SET LOCAL force_custom_plan fails this test.
-            var request = BuildPageRequest(connection, schema);
-            var (batch, reader) = await FeatureDataAccess.ExecuteCustomPageReaderAsync(request, CancellationToken.None);
-            var ids = new List<long>();
-            var observedModes = new HashSet<string>(StringComparer.Ordinal);
-            await using (batch)
-            await using (reader)
-            {
-                while (await reader.ReadAsync())
-                {
-                    ids.Add(reader.GetInt64(0));
-                    observedModes.Add(reader.GetString(1));
-                }
-            }
-
+            var (ids, observedModes) = await ReadCustomPageIdsAndModesAsync(BuildPageRequest(connection, schema));
             ids.Should().HaveCount(5).And.BeInAscendingOrder();
             observedModes.Should().ContainSingle().Which.Should().Be("force_custom_plan");
 
@@ -56,6 +43,25 @@ public sealed class ManagedPagePlanIntegrationTests(PostgresFixture fixture)
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private static async Task<(List<long> Ids, HashSet<string> ObservedModes)> ReadCustomPageIdsAndModesAsync(
+        Honua.Db.Postgres.Features.Infrastructure.Caching.CachedPlanReadRequest request)
+    {
+        var (batch, reader) = await FeatureDataAccess.ExecuteCustomPageReaderAsync(request, CancellationToken.None);
+        var ids = new List<long>();
+        var observedModes = new HashSet<string>(StringComparer.Ordinal);
+        await using (batch)
+        await using (reader)
+        {
+            while (await reader.ReadAsync())
+            {
+                ids.Add(reader.GetInt64(0));
+                observedModes.Add(reader.GetString(1));
+            }
+        }
+
+        return (ids, observedModes);
     }
 
     private Task SeedReplacedLayerAsync(string schema) => fixture.ExecuteAsync($$"""
