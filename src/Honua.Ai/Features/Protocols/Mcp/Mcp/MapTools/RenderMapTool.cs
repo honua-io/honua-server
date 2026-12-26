@@ -195,7 +195,7 @@ internal sealed class RenderMapTool : IMcpTool
 
         var isBlank = PopulateLayerCountsAndBlankState(
             renderedLayers,
-            new LayerComposition(isRasterLayer, hasRasterCoverage),
+            new LayerComposition(isRasterLayer, result.HasRasterCoverage ?? hasRasterCoverage),
             result.LayerFeatureCounts);
         if (isBlank)
         {

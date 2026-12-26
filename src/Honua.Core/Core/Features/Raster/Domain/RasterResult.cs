@@ -26,6 +26,8 @@ public readonly record struct RasterResult
     public byte[][]? BandValidityMasks { get; init; }
 
     public IReadOnlyList<int>? LayerFeatureCounts { get; init; }
+
+    public bool? HasRasterCoverage { get; init; }
 }
 
 public readonly record struct PixelValueResult

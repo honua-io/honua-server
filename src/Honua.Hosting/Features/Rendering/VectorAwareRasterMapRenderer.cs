@@ -85,9 +85,10 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
         return vectorOverlay.Data.Length > 0
             ? DrawVectorsOverRaster(rasterResult, vectorOverlay.Data, request) with
                 {
-                    LayerFeatureCounts = vectorOverlay.LayerFeatureCounts
+                    LayerFeatureCounts = vectorOverlay.LayerFeatureCounts,
+                    HasRasterCoverage = true
                 }
-            : ApplyBackgroundOptions(rasterResult, request);
+            : ApplyBackgroundOptions(rasterResult, request) with { HasRasterCoverage = true };
     }
 
     public async Task<RasterResult> RenderStyledMapAsync(
@@ -337,7 +338,8 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             Width = request.Width,
             Height = request.Height,
             Srid = requestSrid,
-            LayerFeatureCounts = allCounts
+            LayerFeatureCounts = allCounts,
+            HasRasterCoverage = false
         };
     }
 
