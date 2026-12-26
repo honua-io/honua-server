@@ -142,11 +142,11 @@ public sealed class AuditFixOgcApiBatch3Tests
 
         writer.LastBatch.Should().NotBeNull($"PATCH {{\"properties\":null}} must execute update, got status={ctx.Response.StatusCode} body={responseBody}");
         var updated = writer.LastBatch!.Value.Updates.Single();
-        updated.PreserveOmittedMaskedAttributes.Should().BeFalse("visible editable properties must be cleared on properties:null");
+        updated.ExplicitAttributeRemovals.Should().Contain("title", "visible editable properties must be cleared on properties:null")
+            .And.NotContain(["external_id", "internal_secret", "masked_note"]);
         updated.PreservedAttributeNames.Should().Contain("masked_note", "policy-masked fields must not be wiped by properties:null");
-        updated.Attributes.Should().ContainKey("external_id").WhoseValue.Should().Be("EXT-42");
-        updated.Attributes.Should().ContainKey("internal_secret").WhoseValue.Should().Be("KEEP-HIDDEN");
-        updated.Attributes.Should().NotContainKey("title", "visible editable properties should be cleared");
+        updated.PreserveOmittedMaskedAttributes.Should().BeTrue("the writer keeps the identifier and the hidden field from its own row");
+        updated.Attributes.Should().BeEmpty();
     }
 
     [UnitTest]
