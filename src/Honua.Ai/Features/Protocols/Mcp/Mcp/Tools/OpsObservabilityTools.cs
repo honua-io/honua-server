@@ -194,3 +194,49 @@ internal sealed class OperateEventsTool(ILogger<OperateEventsTool> logger) : IMc
     private static IMcpOpsObservabilityReader ResolveReader(HttpContext httpContext) =>
         httpContext.RequestServices.GetRequiredService<IMcpOpsObservabilityReader>();
 }
+
+internal sealed class OpsRecentErrorsTool(ILogger<OpsRecentErrorsTool> logger) : IMcpTool
+{
+    public const string ToolName = "honua_ops_recent_errors";
+
+    public string Name => ToolName;
+
+    public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
+    public McpToolDescriptor Describe() => new()
+    {
+        Name = ToolName,
+        Title = "Ops recent errors",
+        Description =
+            "Read-only bounded query over recent server errors and slow database queries behind the "
+            + "operations read scope. Returns failing layer IDs, exception types, redacted messages, "
+            + "and slow query timings (excluding SQL text). Supports optional kind, service, layerId, and pageSize filters.",
+        InputSchema = McpOpsObservabilitySchemas.OpsRecentErrorsInputSchema,
+        OutputSchema = McpOpsObservabilitySchemas.OpsRecentErrorsOutputSchema,
+        Annotations = McpToolAnnotationSets.ReadOnly("Ops recent errors")
+    };
+
+    public async Task<McpToolsCallResult> InvokeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
+    {
+        McpTelemetry.EnrichActivity("ListRecentErrors");
+        McpLog.ToolInvoked(logger, ToolName, WorkflowFamily);
+
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        var argument = McpToolHelpers.ParseOptionalArguments(
+            arguments,
+            McpJsonContext.Default.McpOpsRecentErrorsArgument);
+        var payload = await httpContext.RequestServices
+            .GetRequiredService<IMcpOpsObservabilityReader>()
+            .ListRecentErrorsAsync(principal, argument, cancellationToken)
+            .ConfigureAwait(false);
+
+        return McpToolHelpers.SuccessJsonElement(
+            payload,
+            static _ => "Recent server errors and slow queries returned in structuredContent.");
+    }
+}

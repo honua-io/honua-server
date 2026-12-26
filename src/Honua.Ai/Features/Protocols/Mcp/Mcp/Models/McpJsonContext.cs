@@ -58,6 +58,7 @@ namespace Honua.Ai.Protocols.Mcp.Models;
 [JsonSerializable(typeof(McpConvergenceTargetOutput))]
 [JsonSerializable(typeof(McpSupportedOperationKindsOutput))]
 [JsonSerializable(typeof(McpOpsFindingsArgument))]
+[JsonSerializable(typeof(McpOpsRecentErrorsArgument))]
 [JsonSerializable(typeof(McpDiagnoseJobArgument))]
 [JsonSerializable(typeof(McpJobEvidenceArgument))]
 [JsonSerializable(typeof(McpAlertEventsArgument))]
