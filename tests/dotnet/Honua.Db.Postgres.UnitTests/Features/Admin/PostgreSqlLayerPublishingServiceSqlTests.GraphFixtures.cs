@@ -233,6 +233,6 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var exception = action.Should().Throw<LayerPublishingException>().Which;
         exception.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
         exception.LayerId.Should().Be(101);
-        exception.Message.Should().Contain("does not resolve to one unique Esri FeatureServer service");
+        exception.Message.Should().Contain("does not resolve to one unique GeoServices REST FeatureServer service");
     }
 }
