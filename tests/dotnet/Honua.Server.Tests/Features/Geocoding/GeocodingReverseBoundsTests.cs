@@ -35,6 +35,11 @@ public sealed class GeocodingReverseBoundsTests
         context.Response.Body = new MemoryStream();
 
         var result = await handler.HandleReverseGeocodeAsync(context, locatorName: null, CancellationToken.None);
-        ((IStatusCodeHttpResult)result).StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        await result.ExecuteAsync(context);
+
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        body.Should().Contain("\"code\":400");
+        body.Should().Contain("longitude");
     }
 }
