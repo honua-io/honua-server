@@ -7,11 +7,16 @@ namespace Honua.Infrastructure.Monitoring;
 
 internal sealed record ServingResourceKey(string ServiceName, string? LayerId);
 
-internal sealed record ServingResourceErrorSnapshot(
-    ServingResourceKey Resource,
-    long RequestCount,
-    long ServerErrorCount,
-    DateTimeOffset LastObservedAt);
+internal sealed record ServingResourceErrorSnapshot
+{
+    public required ServingResourceKey Resource { get; init; }
+
+    public required long RequestCount { get; init; }
+
+    public required long ServerErrorCount { get; init; }
+
+    public required DateTimeOffset LastObservedAt { get; init; }
+}
 
 // Bounded in-process tracker for per-service and per-layer 5xx errors so operations findings can
 // name the specific failing layer without adding high-cardinality tags to exported metrics.
@@ -185,11 +190,13 @@ internal sealed class ServingResourceErrorTracker
 
                 return new BucketRead
                 {
-                    Snapshot = new ServingResourceErrorSnapshot(
-                        new ServingResourceKey(string.Empty, null),
-                        _requests,
-                        _errors,
-                        _lastObservedAt),
+                    Snapshot = new ServingResourceErrorSnapshot
+                    {
+                        Resource = new ServingResourceKey(string.Empty, null),
+                        RequestCount = _requests,
+                        ServerErrorCount = _errors,
+                        LastObservedAt = _lastObservedAt,
+                    },
                 };
             }
         }

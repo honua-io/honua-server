@@ -68,10 +68,16 @@ internal static class ServingLatencyBreachDetector
         }
 
         var expiresAt = lastBreach.Value.BucketStart + quietRetention;
-        return ToQuietFinding(merged[0].Point, new QuietBreachInfo(lastBreach.Value.BucketStart, expiresAt), options, now);
+        return ToQuietFinding(
+            merged[0].Point,
+            new QuietBreachInfo(lastBreach.Value.BucketStart, expiresAt, now),
+            options);
     }
 
-    private readonly record struct QuietBreachInfo(DateTimeOffset LastMeasuredAt, DateTimeOffset ExpiresAt);
+    private readonly record struct QuietBreachInfo(
+        DateTimeOffset LastMeasuredAt,
+        DateTimeOffset ExpiresAt,
+        DateTimeOffset Now);
 
     private static (DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)? FindLastSustainedBreach(
         List<(DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)> merged,
@@ -94,8 +100,7 @@ internal static class ServingLatencyBreachDetector
     private static OpsFinding ToQuietFinding(
         OpsHealthLatencyPoint latest,
         QuietBreachInfo quiet,
-        OpsFindingsOptions options,
-        DateTimeOffset now)
+        OpsFindingsOptions options)
     {
         var subject = new OpsFindingSubject { Protocol = latest.Protocol };
         var explanation = string.Create(
@@ -108,7 +113,7 @@ internal static class ServingLatencyBreachDetector
             Severity = OpsFindingSeverity.Warning,
             Title = $"{latest.Protocol} requests breached targets (traffic is now quiet)",
             Explanation = explanation,
-            DetectedAt = now,
+            DetectedAt = quiet.Now,
             Subject = subject,
             EvidenceRefs = ["GET /api/v1/admin/observability/ops-health/history", $"protocol:{latest.Protocol}"],
             RecommendedAction = null,

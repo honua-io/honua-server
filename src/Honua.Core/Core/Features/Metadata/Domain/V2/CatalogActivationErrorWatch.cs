@@ -7,7 +7,14 @@ namespace Honua.Core.Features.Metadata.Domain.V2;
 
 public sealed record CatalogActivationEvidence(DateTimeOffset ActivatedAt, TimeSpan ServingWindow);
 
-public sealed record CatalogWatchCoverage(bool HadEnoughRequests, long MaxBeforeRequests, long MaxAfterRequests);
+public sealed class CatalogWatchCoverage
+{
+    public bool HadEnoughRequests { get; init; }
+
+    public long MaxBeforeRequests { get; init; }
+
+    public long MaxAfterRequests { get; init; }
+}
 
 public static class CatalogActivationErrorWatch
 {
@@ -41,7 +48,12 @@ public static class CatalogActivationErrorWatch
             }
         }
 
-        return new CatalogWatchCoverage(hadEnough, maxBefore, maxAfter);
+        return new CatalogWatchCoverage
+        {
+            HadEnoughRequests = hadEnough,
+            MaxBeforeRequests = maxBefore,
+            MaxAfterRequests = maxAfter,
+        };
     }
 
     public static string? Evaluate(CatalogActivationEvidence activation, DateTimeOffset now,

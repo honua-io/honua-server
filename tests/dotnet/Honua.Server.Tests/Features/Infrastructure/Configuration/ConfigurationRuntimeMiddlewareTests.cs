@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Configuration;
 
@@ -89,7 +90,8 @@ public sealed class ConfigurationRuntimeMiddlewareTests
     [UnitTest]
     public async Task HandleRefreshFailureAsync_TransientDatabaseOutage_ReturnsStableCodeRetryAfterAndLogsTransitionsOnce()
     {
-        var logger = new RecordingLogger();
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var outage = new ConfigurationRuntimeMiddleware.DatabaseOutageState();
         var transient = new NpgsqlException("connection refused", new System.Net.Sockets.SocketException());
 
@@ -106,8 +108,12 @@ public sealed class ConfigurationRuntimeMiddlewareTests
         first.Response.Headers["honua-error-code"].ToString().Should().Be(
             Honua.Core.Features.Infrastructure.Backpressure.BackpressureMetadata.ConfigurationDatabaseUnavailableCode);
         ReadBody(first).Should().Contain("cannot read its configuration from the database");
-        logger.Messages.Count(m => m.Contains("outage started", StringComparison.Ordinal)).Should().Be(1);
-        logger.Messages.Count(m => m.Contains("outage ended", StringComparison.Ordinal)).Should().Be(1);
+        var messages = logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(c => c.GetArguments()[2]?.ToString() ?? string.Empty)
+            .ToArray();
+        messages.Count(m => m.Contains("outage started", StringComparison.Ordinal)).Should().Be(1);
+        messages.Count(m => m.Contains("outage ended", StringComparison.Ordinal)).Should().Be(1);
     }
 
     private static DefaultHttpContext CreateJsonContext(string path, IServiceProvider requestServices)
@@ -124,18 +130,5 @@ public sealed class ConfigurationRuntimeMiddlewareTests
         context.Response.Body.Position = 0;
         using var reader = new StreamReader(context.Response.Body);
         return reader.ReadToEnd();
-    }
-
-    private sealed class RecordingLogger : ILogger
-    {
-        public List<string> Messages { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Messages.Add(formatter(state, exception));
     }
 }
