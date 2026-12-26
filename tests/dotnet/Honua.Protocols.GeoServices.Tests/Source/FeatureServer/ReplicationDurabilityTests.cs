@@ -212,7 +212,7 @@ public sealed class ReplicationDurabilityTests : IAsyncLifetime
         // Inject an edit whose apply deterministically fails, proving a failed upload does NOT
         // advance the replica generation. Use the per-layer edits form with a polygon-shaped ADD
         // against layer 0, whose schema is esriGeometryPoint: the shared applyEdits pipeline fails
-        // it per-edit with code 1006 before WKB conversion, so the sync apply reports failure and
+        // it per-edit with code 3004 before WKB conversion, so the sync apply reports failure and
         // the handler returns the GeoServices 400 error envelope.
         //
         // Use the per-layer edits form here so the failure path specifically proves update errors do

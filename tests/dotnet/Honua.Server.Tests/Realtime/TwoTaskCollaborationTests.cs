@@ -150,7 +150,7 @@ public sealed class TwoTaskCollaborationTests
         using var doc = await PostUpdateAsync(attempt, ct);
         var result = doc.RootElement.GetProperty("updateResults")[0];
         result.GetProperty("success").GetBoolean().Should().BeFalse();
-        result.GetProperty("error").GetProperty("code").GetInt32().Should().Be(1005);
+        result.GetProperty("error").GetProperty("code").GetInt32().Should().Be(3003);
     }
 
     private static async Task AssertEditAcceptedAsync(EditAttempt attempt, CancellationToken ct)
