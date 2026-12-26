@@ -13,6 +13,7 @@ using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Progress;
 using Honua.Server.Features.Admin.TileOperations;
+using Honua.TestKit.Attributes;
 using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -107,7 +108,7 @@ public sealed class TileCacheGenerationCheckpointResumeTests
         store.Count.Should().Be(0);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task Seed_WhenRetryInterruptedAfterFirstBlock_PreservesUnretriedFailedUnitsFromLaterBlocks()
     {
         var store = new InMemoryTileCacheGenerationCheckpointStore();
@@ -148,7 +149,7 @@ public sealed class TileCacheGenerationCheckpointResumeTests
         midRetryCheckpoint.FailedUnitCount.Should().Be(expectedRemaining.Length);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task Seed_WhenCheckpointExceedsFailedUnitLimit_ReportsFailedAndRetainsCheckpoint()
     {
         var store = new InMemoryTileCacheGenerationCheckpointStore();
