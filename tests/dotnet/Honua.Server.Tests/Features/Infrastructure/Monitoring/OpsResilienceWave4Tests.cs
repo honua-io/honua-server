@@ -35,6 +35,11 @@ public sealed class OpsResilienceWave4Tests
         try
         {
             var now = DateTimeOffset.UtcNow;
+            for (var i = 0; i < 300; i++)
+            {
+                tracker.Record(new PathString($"/collections/bogus-{i}"), StatusCodes.Status404NotFound, now);
+            }
+
             var path = new PathString("/rest/services/roads/FeatureServer/2/query");
             for (var i = 0; i < 6; i++)
             {

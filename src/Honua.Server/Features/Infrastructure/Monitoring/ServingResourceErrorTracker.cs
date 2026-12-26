@@ -25,6 +25,12 @@ internal sealed class ServingResourceErrorTracker
 
     internal void Record(PathString path, int statusCode, DateTimeOffset now)
     {
+        // Ignore 4xx responses (especially 404 probes) so random invalid URLs cannot exhaust tracker slots.
+        if (statusCode is >= StatusCodes.Status400BadRequest and < StatusCodes.Status500InternalServerError)
+        {
+            return;
+        }
+
         if (TryExtractResource(path.Value) is not { } key)
         {
             return;
@@ -49,13 +55,14 @@ internal sealed class ServingResourceErrorTracker
         var results = new List<ServingResourceErrorSnapshot>();
         foreach (var (key, bucket) in _buckets)
         {
-            if (bucket.ReadSnapshot(cutoff) is { } active)
+            var read = bucket.ReadState(cutoff);
+            if (read.Snapshot is { } active)
             {
                 results.Add(active with { Resource = key });
                 continue;
             }
 
-            if (bucket.LastObservedAt < cutoff)
+            if (read.Expired)
             {
                 _buckets.TryRemove(key, out _);
             }
@@ -122,14 +129,24 @@ internal sealed class ServingResourceErrorTracker
             || value.Equals("VectorTileServer", StringComparison.OrdinalIgnoreCase)
             || value.Equals("GPServer", StringComparison.OrdinalIgnoreCase);
 
+    private sealed class BucketRead
+    {
+        public ServingResourceErrorSnapshot? Snapshot { get; init; }
+
+        public bool Expired { get; init; }
+
+        public static BucketRead Empty() => new();
+
+        public static BucketRead ExpiredEntry() => new() { Expired = true };
+    }
+
     private sealed class Bucket(DateTimeOffset startedAt)
     {
         private readonly Lock _gate = new();
         private DateTimeOffset _windowStart = startedAt;
+        private DateTimeOffset _lastObservedAt = startedAt;
         private long _requests;
         private long _errors;
-
-        public DateTimeOffset LastObservedAt { get; private set; } = startedAt;
 
         public void RecordStatus(int statusCode, DateTimeOffset now)
         {
@@ -148,24 +165,32 @@ internal sealed class ServingResourceErrorTracker
                     _errors++;
                 }
 
-                LastObservedAt = now;
+                _lastObservedAt = now;
             }
         }
 
-        public ServingResourceErrorSnapshot? ReadSnapshot(DateTimeOffset cutoff)
+        public BucketRead ReadState(DateTimeOffset cutoff)
         {
             lock (_gate)
             {
-                if (_requests == 0 || LastObservedAt < cutoff)
+                if (_lastObservedAt < cutoff)
                 {
-                    return null;
+                    return BucketRead.ExpiredEntry();
                 }
 
-                return new ServingResourceErrorSnapshot(
-                    new ServingResourceKey(string.Empty, null),
-                    _requests,
-                    _errors,
-                    LastObservedAt);
+                if (_requests == 0)
+                {
+                    return BucketRead.Empty();
+                }
+
+                return new BucketRead
+                {
+                    Snapshot = new ServingResourceErrorSnapshot(
+                        new ServingResourceKey(string.Empty, null),
+                        _requests,
+                        _errors,
+                        _lastObservedAt),
+                };
             }
         }
     }

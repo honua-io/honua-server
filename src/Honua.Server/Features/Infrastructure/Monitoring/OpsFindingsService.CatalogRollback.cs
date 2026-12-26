@@ -38,7 +38,7 @@ internal sealed partial class OpsFindingsService
 
         AddCatalogRollbackFindings(findings, watches);
         AddCatalogUnjudgedFindings(findings, unjudged);
-        if (watches.Count >= ICatalogActivationWatchStore.ReadLimit)
+        if (watches.Count >= ICatalogActivationWatchStore.ReadLimit || unjudged.Count >= ICatalogActivationWatchStore.ReadLimit)
         {
             return BuildTruncatedStoreSource(CatalogRollbackSourceId, CatalogRollbackBackendId, _clock.GetUtcNow());
         }
