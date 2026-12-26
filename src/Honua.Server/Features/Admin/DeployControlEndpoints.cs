@@ -654,15 +654,13 @@ internal static partial class DeployControlEndpoints
                 : requiresExplicitApproval ? DeployControlRollbackResponses.RollbackApprovalMode.ExplicitApproval
                 : DeployControlRollbackResponses.RollbackApprovalMode.Standard;
             var rollbackRequest = DeployControlRollbackResponses.BuildRollbackRequest(new() { OperationId = operationId, Reason = request?.Reason, ApprovalMode = approvalMode });
-            var invocation = new DeployControlRollbackResponses.RollbackInvocation
+            var policyContext = BuildRollbackPolicyContext(context, requestedBy, idempotencyKey);
+            var (invoked, retryProblem) = await DeployControlRollbackResponses.InvokeRollbackAsync(new()
             {
-                Invoker = operationInvoker,
                 DeployWorkflowService = deployWorkflowService,
-                Request = rollbackRequest,
-                PolicyContext = BuildRollbackPolicyContext(context, requestedBy, idempotencyKey),
-            };
-            var (invoked, retryProblem) = await DeployControlRollbackResponses.InvokeRollbackAsync(
-                invocation, context.RequestAborted).ConfigureAwait(false);
+                OperationId = operationId,
+                Submit = () => operationInvoker.SubmitAsync(rollbackRequest, policyContext, context.RequestAborted),
+            }).ConfigureAwait(false);
             if (retryProblem is not null) return retryProblem;
             var handle = invoked!;
 

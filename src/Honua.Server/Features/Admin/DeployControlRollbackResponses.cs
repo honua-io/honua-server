@@ -4,7 +4,6 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
-using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Operations;
@@ -74,10 +73,9 @@ internal static class DeployControlRollbackResponses
 
     public sealed class RollbackInvocation
     {
-        public required IOperationInvoker Invoker { get; init; }
         public required DeployWorkflowService DeployWorkflowService { get; init; }
-        public required OperationRequest Request { get; init; }
-        public required OperationPolicyContext PolicyContext { get; init; }
+        public required string OperationId { get; init; }
+        public required Func<Task<OperationHandle>> Submit { get; init; }
     }
 
     public sealed class RollbackRequestSpec
@@ -105,19 +103,16 @@ internal static class DeployControlRollbackResponses
     }
 
     public static async Task<(OperationHandle? Handle, IResult? Problem)> InvokeRollbackAsync(
-        RollbackInvocation invocation,
-        CancellationToken cancellationToken)
+        RollbackInvocation invocation)
     {
-        var operationId = invocation.Request.Parameters[WorkflowRollbackOperations.TargetOperationId]!;
         try
         {
-            var handle = await invocation.Invoker.SubmitAsync(invocation.Request, invocation.PolicyContext, cancellationToken)
-                .ConfigureAwait(false);
+            var handle = await invocation.Submit().ConfigureAwait(false);
             return (handle, null);
         }
         catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
         {
-            if (await TryCreateRetryPendingProblemAsync(invocation.DeployWorkflowService, operationId).ConfigureAwait(false) is { } retryPending)
+            if (await TryCreateRetryPendingProblemAsync(invocation.DeployWorkflowService, invocation.OperationId).ConfigureAwait(false) is { } retryPending)
             {
                 return (null, retryPending);
             }
