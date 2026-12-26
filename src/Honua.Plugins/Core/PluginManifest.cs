@@ -67,8 +67,8 @@ public sealed record PluginManifest(
 
     private static Version ParseVersion(string text, string pluginId, string field)
     {
-        // Strip an optional semver pre-release or build suffix (e.g. "1.2.0-rc.1", "1.2.0+build")
-        // and normalize short forms ("2" -> "2.0.0", "1.2" -> "1.2.0") so numeric comparisons match.
+        // Strip optional pre-release or build metadata suffixes and pad short numeric forms
+        // so dependency checks compare on numeric components.
         var core = text;
         var suffixIndex = core.IndexOfAny(['-', '+']);
         if (suffixIndex >= 0)

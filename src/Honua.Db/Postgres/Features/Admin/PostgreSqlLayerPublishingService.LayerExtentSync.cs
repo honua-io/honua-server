@@ -51,27 +51,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             var window = new EditedExtentWindow(metadataEnvironment,
                 await FeatureChangePrefix.SettleAndReadHorizonAsync(passConnection, cancellationToken).ConfigureAwait(false));
-            var results = new List<LayerExtentRefreshResult>();
-            var anyFailed = false;
-            foreach (var editedService in await ReadEditedLayersByServiceAsync(passConnection, window, cancellationToken)
-                         .ConfigureAwait(false))
-            {
-                var outcome = await TryRefreshServiceInOwnTransactionAsync(passConnection, editedService, cancellationToken)
-                    .ConfigureAwait(false);
-                if (outcome.Result is not null)
-                {
-                    results.Add(outcome.Result);
-                }
-
-                anyFailed |= outcome.HasFailure;
-            }
-
-            if (!anyFailed)
-            {
-                await AdvanceEditedExtentCursorAsync(passConnection, window, cancellationToken).ConfigureAwait(false);
-            }
-
-            return results;
+            return await RefreshEditedServicesPassAsync(passConnection, window, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -79,7 +59,42 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
-    private readonly record struct ServiceExtentOutcome(LayerExtentRefreshResult? Result, bool HasFailure);
+    private async Task<IReadOnlyList<LayerExtentRefreshResult>> RefreshEditedServicesPassAsync(
+        NpgsqlConnection passConnection,
+        EditedExtentWindow window,
+        CancellationToken cancellationToken)
+    {
+        var results = new List<LayerExtentRefreshResult>();
+        var anyFailed = false;
+        foreach (var editedService in await ReadEditedLayersByServiceAsync(passConnection, window, cancellationToken)
+                     .ConfigureAwait(false))
+        {
+            var outcome = await TryRefreshServiceInOwnTransactionAsync(passConnection, editedService, cancellationToken)
+                .ConfigureAwait(false);
+            if (outcome.Result is not null)
+            {
+                results.Add(outcome.Result);
+            }
+
+            anyFailed |= outcome.HasFailure;
+        }
+
+        if (!anyFailed)
+        {
+            await AdvanceEditedExtentCursorAsync(passConnection, window, cancellationToken).ConfigureAwait(false);
+        }
+
+        return results;
+    }
+
+    private sealed class ServiceExtentOutcome
+    {
+        public LayerExtentRefreshResult? Result { get; init; }
+
+        public bool HasFailure { get; init; }
+
+        public static ServiceExtentOutcome Failed() => new() { HasFailure = true };
+    }
 
     private async Task<ServiceExtentOutcome> TryRefreshServiceInOwnTransactionAsync(
         NpgsqlConnection connection,
@@ -98,7 +113,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
         catch (Exception)
         {
-            return new ServiceExtentOutcome(null, HasFailure: true);
+            return ServiceExtentOutcome.Failed();
         }
     }
 
@@ -123,7 +138,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
-        return new ServiceExtentOutcome(result, hasLayerFailure);
+        return new ServiceExtentOutcome { Result = result, HasFailure = hasLayerFailure };
     }
 
     private async Task<(LayerExtentRefreshResult Result, MetadataV2GraphSnapshot? Snapshot, bool HasLayerFailure)> RefreshServiceLayerExtentsAsync(

@@ -165,9 +165,8 @@ public sealed class CronExpressionTests
     [Fact]
     public void GetNextOccurrence_DuringSpringForwardGap_RunsAtFirstValidInstant()
     {
-        // America/Los_Angeles springs forward on 2026-03-08: 2:00 AM -> 3:00 AM.
-        // "30 2 * * *" (daily at 02:30) on Mar 8 lands in the gap and fires at 03:00 PDT
-        // instead of skipping Mar 8 completely.
+        // During spring forward (2:00 AM -> 3:00 AM), daily 02:30 lands in the gap and fires at
+        // the first valid instant (03:00 PDT) instead of skipping the day.
         var tz = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
         var cron = CronExpression.Parse("30 2 * * *");
         var start = new DateTimeOffset(2026, 3, 8, 0, 0, 0, TimeSpan.FromHours(-8));

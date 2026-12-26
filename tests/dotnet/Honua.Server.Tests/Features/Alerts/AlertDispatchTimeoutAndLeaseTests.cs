@@ -19,40 +19,19 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
     [UnitTest]
     public async Task Dispatcher_WhenReceiverHangs_TimesOutAsRetryableFailureAndKeepsLoopAlive()
     {
-        const long eventId = 600;
-        const long dispatchId = 6000;
-        var dispatchStore = Substitute.For<IAlertDispatchStore>();
-        var eventStore = Substitute.For<IAlertEventStore>();
-        var lifecycleStore = Substitute.For<IAlertLifecycleStore>();
-        var item = AlertTestFixtures.CreateDispatchItem(AlertChannelType.Webhook) with { DispatchId = dispatchId, EventId = eventId };
-        var batchReturned = 0;
-        dispatchStore.ClaimPendingAsync(Arg.Any<int>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Interlocked.Exchange(ref batchReturned, 1) == 0 ? [item] : Array.Empty<AlertDispatchItem>());
-        eventStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: "hang"));
-        dispatchStore.GetBacklogAsync(Arg.Any<CancellationToken>())
-            .Returns(new AlertDispatchBacklog { PendingCount = 0, DeadLetteredCount = 0 });
+        var harness = CreateHarness(600, 6000, "hang");
         var failed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        dispatchStore.MarkFailedAsync(
-                dispatchId, item.ClaimToken, Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), false, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+        harness.DispatchStore.MarkFailedAsync(
+                6000, harness.Item.ClaimToken, Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), false, Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
                 failed.TrySetResult(call.ArgAt<string?>(5));
                 return true;
             });
 
-        var sink = new HangingWebhookSink();
-        var options = new AlertOptions { Enabled = true };
-        options.Dispatch.IdleDelay = TimeSpan.FromMilliseconds(20);
-        options.Dispatch.DeliveryTimeout = TimeSpan.FromMilliseconds(60);
-        options.Dispatch.ClaimLeaseRenewalInterval = TimeSpan.FromSeconds(30);
-
-        await using var provider = BuildProvider(dispatchStore, eventStore, lifecycleStore);
-        using var dispatcher = new AlertDispatchBackgroundService(
-            provider.GetRequiredService<IServiceScopeFactory>(),
-            [sink],
-            Options.Create(options),
-            TestTelemetry.CreateAlertPipelineMetrics(),
-            NullLogger<AlertDispatchBackgroundService>.Instance);
+        var options = CreateOptions(TimeSpan.FromMilliseconds(60), TimeSpan.FromSeconds(30));
+        await using var provider = harness.BuildProvider();
+        using var dispatcher = CreateDispatcher(provider, new HangingWebhookSink(), options);
 
         await dispatcher.StartAsync(CancellationToken.None);
         var error = await failed.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -64,23 +43,11 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
     [UnitTest]
     public async Task Dispatcher_DuringLongBatch_RenewsClaimsAndUpdatesLastPollAt()
     {
-        const long eventId = 601;
-        const long dispatchId = 6001;
-        var clock = new AdjustableAlertClock();
-        var dispatchStore = Substitute.For<IAlertDispatchStore>();
-        var eventStore = Substitute.For<IAlertEventStore>();
-        var lifecycleStore = Substitute.For<IAlertLifecycleStore>();
-        var item = AlertTestFixtures.CreateDispatchItem(AlertChannelType.Webhook) with { DispatchId = dispatchId, EventId = eventId };
-        var batchReturned = 0;
-        dispatchStore.ClaimPendingAsync(Arg.Any<int>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Interlocked.Exchange(ref batchReturned, 1) == 0 ? [item] : Array.Empty<AlertDispatchItem>());
-        eventStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: "slow"));
-        dispatchStore.GetBacklogAsync(Arg.Any<CancellationToken>())
-            .Returns(new AlertDispatchBacklog { PendingCount = 0, DeadLetteredCount = 0 });
-        dispatchStore.MarkDeliveredAsync(dispatchId, item.ClaimToken, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+        var harness = CreateHarness(601, 6001, "slow");
+        harness.DispatchStore.MarkDeliveredAsync(6001, harness.Item.ClaimToken, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
             .Returns(true);
         var renewed = new TaskCompletionSource<IReadOnlyCollection<AlertDispatchClaim>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        dispatchStore.RenewClaimsAsync(Arg.Any<IReadOnlyCollection<AlertDispatchClaim>>(), Arg.Any<CancellationToken>())
+        harness.DispatchStore.RenewClaimsAsync(Arg.Any<IReadOnlyCollection<AlertDispatchClaim>>(), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
                 renewed.TrySetResult(call.ArgAt<IReadOnlyCollection<AlertDispatchClaim>>(0));
@@ -88,42 +55,78 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
             });
 
         var releaseDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var sink = new DelayedWebhookSink(releaseDelivery.Task);
-        var options = new AlertOptions { Enabled = true };
-        options.Dispatch.IdleDelay = TimeSpan.FromMilliseconds(20);
-        options.Dispatch.DeliveryTimeout = TimeSpan.FromSeconds(5);
-        options.Dispatch.ClaimLeaseRenewalInterval = TimeSpan.FromMilliseconds(25);
-
-        await using var provider = BuildProvider(dispatchStore, eventStore, lifecycleStore);
-        using var dispatcher = new AlertDispatchBackgroundService(
-            provider.GetRequiredService<IServiceScopeFactory>(),
-            [sink],
-            Options.Create(options),
-            TestTelemetry.CreateAlertPipelineMetrics(),
-            NullLogger<AlertDispatchBackgroundService>.Instance,
-            clock);
+        var options = CreateOptions(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(25));
+        await using var provider = harness.BuildProvider();
+        using var dispatcher = CreateDispatcher(provider, new DelayedWebhookSink(releaseDelivery.Task), options);
 
         await dispatcher.StartAsync(CancellationToken.None);
         var claims = await renewed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         releaseDelivery.SetResult();
         await dispatcher.StopAsync(CancellationToken.None);
 
-        claims.Should().ContainSingle(c => c.DispatchId == dispatchId && c.ClaimToken == item.ClaimToken);
+        claims.Should().ContainSingle(c => c.DispatchId == 6001 && c.ClaimToken == harness.Item.ClaimToken);
         dispatcher.LastPollAt.Should().NotBeNull();
     }
 
-    private static ServiceProvider BuildProvider(
-        IAlertDispatchStore dispatchStore,
-        IAlertEventStore eventStore,
-        IAlertLifecycleStore lifecycleStore)
+    private static AlertOptions CreateOptions(TimeSpan deliveryTimeout, TimeSpan renewalInterval)
     {
-        var stateStore = new InMemoryAlertChannelDeliveryStateStore();
-        return new ServiceCollection()
-            .AddSingleton(dispatchStore)
-            .AddSingleton(eventStore)
-            .AddSingleton(lifecycleStore)
-            .AddAlertChannelGate(Options.Create(new AlertOptions()), stateStore)
-            .BuildServiceProvider();
+        var options = new AlertOptions { Enabled = true };
+        options.Dispatch.IdleDelay = TimeSpan.FromMilliseconds(20);
+        options.Dispatch.DeliveryTimeout = deliveryTimeout;
+        options.Dispatch.ClaimLeaseRenewalInterval = renewalInterval;
+        return options;
+    }
+
+    private static AlertDispatchBackgroundService CreateDispatcher(
+        ServiceProvider provider,
+        IAlertDeliverySink sink,
+        AlertOptions options)
+        => new(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            [sink],
+            Options.Create(options),
+            TestTelemetry.CreateAlertPipelineMetrics(),
+            NullLogger<AlertDispatchBackgroundService>.Instance,
+            new AdjustableAlertClock());
+
+    private static DispatchTestHarness CreateHarness(long eventId, long dispatchId, string dedupeKey)
+    {
+        var dispatchStore = Substitute.For<IAlertDispatchStore>();
+        var eventStore = Substitute.For<IAlertEventStore>();
+        var lifecycleStore = Substitute.For<IAlertLifecycleStore>();
+        var item = AlertTestFixtures.CreateDispatchItem(AlertChannelType.Webhook) with { DispatchId = dispatchId, EventId = eventId };
+        var batchReturned = 0;
+        dispatchStore.ClaimPendingAsync(Arg.Any<int>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Interlocked.Exchange(ref batchReturned, 1) == 0 ? [item] : Array.Empty<AlertDispatchItem>());
+        eventStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: dedupeKey));
+        dispatchStore.GetBacklogAsync(Arg.Any<CancellationToken>())
+            .Returns(new AlertDispatchBacklog { PendingCount = 0, DeadLetteredCount = 0 });
+        return new DispatchTestHarness
+        {
+            DispatchStore = dispatchStore,
+            EventStore = eventStore,
+            LifecycleStore = lifecycleStore,
+            Item = item
+        };
+    }
+
+    private sealed class DispatchTestHarness
+    {
+        public required IAlertDispatchStore DispatchStore { get; init; }
+
+        public required IAlertEventStore EventStore { get; init; }
+
+        public required IAlertLifecycleStore LifecycleStore { get; init; }
+
+        public required AlertDispatchItem Item { get; init; }
+
+        public ServiceProvider BuildProvider()
+            => new ServiceCollection()
+                .AddSingleton(DispatchStore)
+                .AddSingleton(EventStore)
+                .AddSingleton(LifecycleStore)
+                .AddAlertChannelGate(Options.Create(new AlertOptions()), new InMemoryAlertChannelDeliveryStateStore())
+                .BuildServiceProvider();
     }
 
     private sealed class HangingWebhookSink : IAlertDeliverySink

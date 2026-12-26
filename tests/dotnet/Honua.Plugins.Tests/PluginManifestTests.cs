@@ -55,18 +55,14 @@ public sealed class PluginManifestTests
     }
 
     [Theory]
-    [InlineData("2", 2, 0, 0)]
-    [InlineData("1.2", 1, 2, 0)]
-    [InlineData("1.2.0+build.42", 1, 2, 0)]
-    [InlineData("1.2+build.7", 1, 2, 0)]
-    public void Manifest_ParsesShortAndBuildMetadataVersionsByNumericParts(
-        string raw,
-        int major,
-        int minor,
-        int build)
+    [InlineData("2", "2.0.0")]
+    [InlineData("1.2", "1.2.0")]
+    [InlineData("1.2.0+build.42", "1.2.0")]
+    [InlineData("1.2+build.7", "1.2.0")]
+    public void Manifest_ParsesShortAndBuildMetadataVersionsByNumericParts(string raw, string expected)
     {
         PluginManifest.FromAttribute(new PluginAttribute("p", raw)).Version
-            .Should().Be(new Version(major, minor, build));
+            .Should().Be(Version.Parse(expected));
     }
 
     [Fact]

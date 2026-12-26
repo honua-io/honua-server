@@ -177,7 +177,11 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
         }
 
         Interlocked.Exchange(ref _unsafeWebhookUrlLogged, 0);
+        return await DeliverBatchAsync(validation.Uri, cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task<bool> DeliverBatchAsync(Uri webhookUri, CancellationToken cancellationToken)
+    {
         var cursor = await TryLoadDeliveredCursorAsync(cancellationToken).ConfigureAwait(false);
         if (cursor is null)
         {
@@ -194,7 +198,7 @@ internal sealed partial class FeatureChangeWebhookDispatcher(
         foreach (var featureEvent in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!await DeliverAndAdvanceAsync(featureEvent, validation.Uri, cancellationToken).ConfigureAwait(false))
+            if (!await DeliverAndAdvanceAsync(featureEvent, webhookUri, cancellationToken).ConfigureAwait(false))
             {
                 return false;
             }
