@@ -147,12 +147,12 @@ public sealed class OData401Wave3RegressionTests
         var handler = new ODataAggregationHandler(reader, null, CreateQueryService());
 
         var result = await handler.ProcessAggregationAsync(
-            1,
-            NumericResource(),
-            "aggregate(big with min as minBig, big with max as maxBig, dec with min as minDec, dec with max as maxDec)",
-            null,
-            "https://example.test",
-            1,
+            new ODataAggregationRequest(
+                1,
+                NumericResource(),
+                "aggregate(big with min as minBig, big with max as maxBig, dec with min as minDec, dec with max as maxDec)",
+                "https://example.test")
+            { PublicLayerId = 1 },
             CancellationToken.None);
 
         var row = (Dictionary<string, object?>)result.Value[0];

@@ -39,23 +39,6 @@ internal sealed partial class ODataAggregationHandler
     }
 
     [RequiresPublishedLayerScope]
-    public async Task<ODataAggregationResult> ProcessAggregationAsync(
-        int layerId,
-        MetadataV2Object resource,
-        string applyExpression,
-        string? filter,
-        string baseUrl,
-        int? publicLayerId,
-        CancellationToken cancellationToken)
-    {
-        return await ExecuteAggregationAsync(new ODataAggregationRequest(layerId, resource, applyExpression, baseUrl)
-        {
-            Filter = filter,
-            PublicLayerId = publicLayerId
-        }, cancellationToken);
-    }
-
-    [RequiresPublishedLayerScope]
     private async Task<ODataAggregationResult> ExecuteAggregationAsync(
         ODataAggregationRequest request,
         CancellationToken cancellationToken)

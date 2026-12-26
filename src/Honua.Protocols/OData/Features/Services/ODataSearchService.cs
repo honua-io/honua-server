@@ -91,64 +91,10 @@ internal sealed partial class ODataSearchService
         _maxExpandedRows = dependencies.Options.Value.MaxPageSize;
     }
 
-    public async Task<ODataSearchResult> HandleSearchAsync(
-        int layerId,
-        string searchExpression,
-        string baseUrl,
-        int? top = null,
-        int? skip = null,
-        bool? count = null,
-        string? filter = null,
-        string? orderby = null,
-        string? select = null,
-        string? expand = null,
-        CancellationToken cancellationToken = default)
-        => await HandleSearchAsync(
-            layerId,
-            searchExpression,
-            baseUrl,
-            top,
-            skip,
-            count,
-            filter,
-            orderby,
-            select,
-            expand,
-            context: null,
-            cancellationToken)
-            .ConfigureAwait(false);
-
     public Task<ODataSearchResult> HandleSearchAsync(
         ODataSearchRequest request,
         CancellationToken cancellationToken = default)
         => ExecuteSearchAsync(request, cancellationToken);
-
-    public async Task<ODataSearchResult> HandleSearchAsync(
-        int layerId,
-        string searchExpression,
-        string baseUrl,
-        int? top = null,
-        int? skip = null,
-        bool? count = null,
-        string? filter = null,
-        string? orderby = null,
-        string? select = null,
-        string? expand = null,
-        HttpContext? context = null,
-        CancellationToken cancellationToken = default)
-    {
-        return await ExecuteSearchAsync(new ODataSearchRequest(layerId, searchExpression, baseUrl)
-        {
-            Top = top,
-            Skip = skip,
-            Count = count,
-            Filter = filter,
-            OrderBy = orderby,
-            Select = select,
-            Expand = expand,
-            Context = context
-        }, cancellationToken).ConfigureAwait(false);
-    }
 
     private async Task<ODataSearchResult> ExecuteSearchAsync(
         ODataSearchRequest request,
