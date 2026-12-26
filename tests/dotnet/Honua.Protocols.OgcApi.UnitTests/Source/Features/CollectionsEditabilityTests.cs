@@ -19,7 +19,7 @@ public sealed class CollectionsEditabilityTests
         var entry = BuildEntry(["Query", "Create"]);
         var context = BuildContext(role: "data-editor");
 
-        var editable = await CollectionsEndpoints.IsCollectionEditableAsync(context, entry, CancellationToken.None);
+        var editable = await CollectionEditability.IsEditableAsync(context, entry, CancellationToken.None);
 
         editable.Should().BeTrue();
     }
@@ -30,7 +30,7 @@ public sealed class CollectionsEditabilityTests
         var entry = BuildEntry(["Query"]);
         var context = BuildContext(role: "data-editor");
 
-        var editable = await CollectionsEndpoints.IsCollectionEditableAsync(context, entry, CancellationToken.None);
+        var editable = await CollectionEditability.IsEditableAsync(context, entry, CancellationToken.None);
 
         editable.Should().BeFalse();
     }
@@ -41,7 +41,7 @@ public sealed class CollectionsEditabilityTests
         var entry = BuildEntry(["Query", "Create"]);
         var context = BuildContext(role: "viewer");
 
-        var editable = await CollectionsEndpoints.IsCollectionEditableAsync(context, entry, CancellationToken.None);
+        var editable = await CollectionEditability.IsEditableAsync(context, entry, CancellationToken.None);
 
         editable.Should().BeFalse();
     }
@@ -58,8 +58,8 @@ public sealed class CollectionsEditabilityTests
         }, "etag-1", DateTimeOffset.UtcNow);
         var context = BuildContext(role: "viewer");
 
-        var writableKey = CollectionsCacheHelper.BuildCollectionKey(snapshot, context, entry, editable: true);
-        var readOnlyKey = CollectionsCacheHelper.BuildCollectionKey(snapshot, context, entry, editable: false);
+        var writableKey = CollectionsCacheHelper.BuildCollectionKey(snapshot, context, entry with { Editable = true });
+        var readOnlyKey = CollectionsCacheHelper.BuildCollectionKey(snapshot, context, entry with { Editable = false });
 
         writableKey.Should().NotBe(readOnlyKey);
     }

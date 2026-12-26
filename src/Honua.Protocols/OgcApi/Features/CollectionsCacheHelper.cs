@@ -15,7 +15,12 @@ namespace Honua.Protocols.Ogc.Api.Features;
 internal readonly record struct OgcCollectionCacheEntry(
     MetadataV2Layer Publication,
     MetadataV2Service? Service,
-    MetadataV2Object Resource);
+    MetadataV2Object Resource,
+    bool? Editable = null);
+
+internal readonly record struct OgcCollectionsKeyScope(
+    IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)> VisiblePublications,
+    IReadOnlyDictionary<string, bool>? EditableByPublicationId = null);
 
 internal sealed class CollectionsResponseFormatArgs
 {
@@ -65,8 +70,7 @@ internal static class CollectionsCacheHelper
     internal static string BuildCollectionsKey(
         MetadataV2GraphSnapshot snapshot,
         HttpContext context,
-        IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)> visiblePublications,
-        IReadOnlyDictionary<string, bool>? editableByPublicationId = null)
+        OgcCollectionsKeyScope scope)
     {
         var sb = PooledTextBuilder.Rent();
         try
@@ -75,7 +79,7 @@ internal static class CollectionsCacheHelper
                 .Append('|').Append(BaseUrlResolver.GetBaseUrl(context))
                 .Append('|').Append(context.Request.QueryString.Value ?? string.Empty);
 
-            foreach (var (publication, service, resource) in visiblePublications)
+            foreach (var (publication, service, resource) in scope.VisiblePublications)
             {
                 sb.Append('|').Append(publication.Metadata.Id)
                     .Append(':').Append(publication.Metadata.Generation.GetValueOrDefault())
@@ -84,8 +88,8 @@ internal static class CollectionsCacheHelper
                     .Append(':').Append(resource.Metadata.Id)
                     .Append(':').Append(resource.Metadata.Generation.GetValueOrDefault())
                     .Append(':').Append(resource.HiddenSchemaFieldsKey());
-                if (editableByPublicationId is not null &&
-                    editableByPublicationId.TryGetValue(publication.Metadata.Id, out var editable))
+                if (scope.EditableByPublicationId is not null &&
+                    scope.EditableByPublicationId.TryGetValue(publication.Metadata.Id, out var editable))
                 {
                     sb.Append(editable ? ":rw" : ":ro");
                 }
@@ -102,8 +106,7 @@ internal static class CollectionsCacheHelper
     internal static string BuildCollectionKey(
         MetadataV2GraphSnapshot snapshot,
         HttpContext context,
-        OgcCollectionCacheEntry entry,
-        bool? editable = null)
+        OgcCollectionCacheEntry entry)
     {
         var sb = PooledTextBuilder.Rent();
         try
@@ -119,7 +122,7 @@ internal static class CollectionsCacheHelper
                 .Append(':').Append(entry.Resource.Metadata.Id)
                 .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault())
                 .Append(':').Append(entry.Resource.HiddenSchemaFieldsKey());
-            if (editable is { } isEditable)
+            if (entry.Editable is { } isEditable)
             {
                 sb.Append(isEditable ? ":rw" : ":ro");
             }
