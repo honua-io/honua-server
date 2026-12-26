@@ -119,3 +119,13 @@ def test_build_source_mask_filters_by_values_and_nodata():
     # With a values filter: only listed ids are sources.
     mask_vals = ALLOC.build_source_mask(arr, nodata=-9, values=[2, 3])
     np.testing.assert_array_equal(mask_vals, np.array([[False, True, False, True, False]]))
+
+
+def test_build_source_mask_excludes_nan_and_inf_in_float_rasters():
+    arr = np.array([[7.0, np.nan, np.inf, -np.inf, 3.0]], dtype=np.float32)
+
+    mask = ALLOC.build_source_mask(arr, nodata=None, values=None)
+    np.testing.assert_array_equal(mask, np.array([[True, False, False, False, True]]))
+
+    alloc = ALLOC.compute_allocation(arr, mask, sampling=(1.0, 1.0), max_distance=None, out_nodata=np.nan)
+    np.testing.assert_array_equal(alloc, np.array([[7.0, 7.0, 7.0, 3.0, 3.0]], dtype=np.float32))

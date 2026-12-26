@@ -19,14 +19,24 @@ using Honua.Infrastructure.Services;
 using Honua.Infrastructure.Stac;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Stac.Models;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NetTopologySuite.IO;
 
 using Honua.Core.Abstractions.Features.Rasters.Abstractions;
 
 namespace Honua.Protocols.Stac.Services;
 
-internal sealed class StacMappingService
+internal sealed partial class StacMappingService
 {
+    private static partial class Log
+    {
+        [LoggerMessage(
+            Level = LogLevel.Warning,
+            Message = "Failed to read spatial extent for STAC layer {LayerIndex}; omitting spatial bounds.")]
+        public static partial void SpatialExtentReadFailed(ILogger logger, int layerIndex, Exception exception);
+    }
+
     [ThreadStatic]
     private static GeoJsonWriter? _geoJsonWriter;
 
@@ -599,10 +609,17 @@ internal sealed class StacMappingService
                 new MetadataV2ServiceLayerTriple(resolved.Service, resolved.Publication, resolved.Resource).BoundTo(resolved.Snapshot),
                 cancellationToken).ConfigureAwait(false);
         using var layerScope = LayerDefinitionFilterScope.Push(resolved.Publication);
+        var logger = context.Http?.RequestServices.GetService<ILoggerFactory>()
+            ?.CreateLogger("Honua.Protocols.Stac.Services.StacMappingService");
         var extent = await BuildStacExtentV2Async(
-            resolved.Resource,
+            new OgcQueryablesUtilities.TemporalExtentRead
+            {
+                Resource = resolved.Resource,
+                LayerIndex = resolved.StorageLayerId ?? -1,
+                FeatureReader = sourceReader ?? context.FeatureReader,
+                Logger = logger
+            },
             resolved.StorageLayerId,
-            sourceReader ?? context.FeatureReader,
             context.CoordinateTransformService,
             cancellationToken).ConfigureAwait(false);
         if (sourceReader is null || resolved.StorageLayerId is not int sourceLayerId)
@@ -614,7 +631,7 @@ internal sealed class StacMappingService
         context.Http!.Response.Headers.CacheControl = "no-store";
         return extent with
         {
-            Spatial = await ReadSourceSpatialExtentAsync(resolved.Resource, (sourceReader, sourceLayerId), cancellationToken)
+            Spatial = await ReadSourceSpatialExtentAsync(resolved.Resource, (sourceReader, sourceLayerId, logger), cancellationToken)
                 .ConfigureAwait(false)
         };
     }
@@ -623,7 +640,7 @@ internal sealed class StacMappingService
     [RequiresPublishedLayerScope]
     private static async Task<StacSpatialExtent> ReadSourceSpatialExtentAsync(
         MetadataV2Object resource,
-        (IFeatureReader Reader, int StorageLayerId) source,
+        (IFeatureReader Reader, int StorageLayerId, ILogger? Logger) source,
         CancellationToken cancellationToken)
     {
         var query = new FeatureQuery
@@ -631,21 +648,33 @@ internal sealed class StacMappingService
             SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
             OutputSrid = SpatialReference.WGS84.Wkid
         };
-        var bounds = await source.Reader.GetExtentAsync(source.StorageLayerId, query, cancellationToken).ConfigureAwait(false)
-            is { } extent
-            ? ImmutableArray.Create(extent.MinX, extent.MinY, extent.MaxX, extent.MaxY)
-            : ImmutableArray.Create(-180.0, -90.0, 180.0, 90.0);
-        return new StacSpatialExtent { Bbox = ImmutableArray.Create(bounds) };
+        try
+        {
+            var bounds = await source.Reader.GetExtentAsync(source.StorageLayerId, query, cancellationToken).ConfigureAwait(false)
+                is { } extent
+                ? ImmutableArray.Create(extent.MinX, extent.MinY, extent.MaxX, extent.MaxY)
+                : ImmutableArray.Create(-180.0, -90.0, 180.0, 90.0);
+            return new StacSpatialExtent { Bbox = ImmutableArray.Create(bounds) };
+        }
+        catch (Exception ex) when (OgcQueryablesUtilities.IsUnavailableSourceFailure(ex, cancellationToken))
+        {
+            if (source.Logger is not null)
+            {
+                Log.SpatialExtentReadFailed(source.Logger, source.StorageLayerId, ex);
+            }
+
+            return new StacSpatialExtent { Bbox = ImmutableArray<ImmutableArray<double>>.Empty };
+        }
     }
 
     [RequiresPublishedLayerScope]
     private static async Task<StacExtent> BuildStacExtentV2Async(
-        MetadataV2Object resource,
+        OgcQueryablesUtilities.TemporalExtentRead read,
         int? storageLayerId,
-        IFeatureReader featureReader,
         ICoordinateTransformService? coordinateTransformService,
         CancellationToken cancellationToken)
     {
+        var resource = read.Resource;
         var bbox = ImmutableArray.Create(ImmutableArray.Create(-180.0, -90.0, 180.0, 90.0));
 
         var resourceBbox = resource.ReadBbox();
@@ -679,7 +708,8 @@ internal sealed class StacMappingService
         };
         var temporalExtent = storageLayerId is int storageLayer
             ? await OgcQueryablesUtilities.BuildTemporalExtentAsync(
-                temporalResource, storageLayer, featureReader, cancellationToken).ConfigureAwait(false)
+                read with { Resource = temporalResource, LayerIndex = storageLayer },
+                cancellationToken).ConfigureAwait(false)
             : null;
         if (temporalExtent is not null)
         {

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
+using System.IO.Compression;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Microsoft.Extensions.Logging;
@@ -106,9 +107,10 @@ internal sealed partial class GdalVectorConvertJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running ogr2ogr conversion", cancellationToken).ConfigureAwait(false);
 
-            var args = GdalVectorDriverAllowlist.PrefixArguments(
-                sourceSpec.Value.Drivers,
-                ["-f", targetFormat, outputPath, inputPath]);
+            var baseArgs = string.Equals(targetFormat, "CSV", StringComparison.OrdinalIgnoreCase)
+                ? new[] { "-f", targetFormat, "-lco", "GEOMETRY=AS_WKT", outputPath, inputPath }
+                : new[] { "-f", targetFormat, outputPath, inputPath };
+            var args = GdalVectorDriverAllowlist.PrefixArguments(sourceSpec.Value.Drivers, baseArgs);
 
             await GdalCommandLog.LogCommandAsync(context, "ogr2ogr", args, workspace, cancellationToken).ConfigureAwait(false);
 
@@ -143,19 +145,21 @@ internal sealed partial class GdalVectorConvertJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(80, "Encoding conversion artifact", cancellationToken).ConfigureAwait(false);
 
-            var outputLength = new FileInfo(outputPath).Length;
-            if (outputLength == 0)
+            if (new FileInfo(outputPath).Length == 0)
             {
                 return JobExecutionResult.Failed("ogr2ogr produced an empty output dataset.");
             }
+
+            var (publishPath, publishContentType) = PreparePublishArtifact(workspace, outputPath, targetMeta);
+            var outputLength = new FileInfo(publishPath).Length;
 
             var publishError = await GdalArtifactPublisher.PublishFileAsync(
                 context,
                 opts,
                 logger,
                 job.OperationId,
-                outputPath,
-                targetMeta.ContentType,
+                publishPath,
+                publishContentType,
                 "Converted artifact",
                 cancellationToken).ConfigureAwait(false);
             if (publishError is not null)
@@ -171,6 +175,33 @@ internal sealed partial class GdalVectorConvertJobExecutor(
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
+    }
+
+    // A shapefile consists of .shp plus sidecars (.shx, .dbf, .prj, .cpg, etc.); zip them all so none are lost.
+    private static (string Path, string ContentType) PreparePublishArtifact(
+        string workspace,
+        string outputPath,
+        (string Extension, string ContentType) target)
+    {
+        if (!string.Equals(target.Extension, ".shp", StringComparison.OrdinalIgnoreCase))
+        {
+            return (outputPath, target.ContentType);
+        }
+
+        var zipPath = Path.Join(workspace, "output.zip");
+        using var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+        foreach (var file in Directory.EnumerateFiles(workspace, "output.*", SearchOption.TopDirectoryOnly)
+            .OrderBy(static p => p, StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.Equals(file, zipPath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            archive.CreateEntryFromFile(file, Path.GetFileName(file));
+        }
+
+        return (zipPath, "application/zip");
     }
 
     private static partial class Log
