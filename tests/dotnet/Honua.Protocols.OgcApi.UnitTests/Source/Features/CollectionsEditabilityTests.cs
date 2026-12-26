@@ -4,6 +4,8 @@
 using System.Security.Claims;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
@@ -90,7 +92,10 @@ public sealed class CollectionsEditabilityTests
 
     private static DefaultHttpContext BuildContext(string role)
     {
-        var services = new ServiceCollection().BuildServiceProvider();
+        var services = new ServiceCollection()
+            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
+            .Configure<RbacOptions>(options => options.DataEditorRoles = ["data-editor"])
+            .BuildServiceProvider();
         var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, role), new Claim(ClaimTypes.Role, role)], "Test");
         return new DefaultHttpContext
         {
