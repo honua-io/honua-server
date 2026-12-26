@@ -16,7 +16,7 @@ internal static partial class SecureConnectionEndpoints
         public required string Username { get; init; }
         public required bool SslRequired { get; init; }
         public required SslMode SslMode { get; init; }
-        public string? EncryptedConnection { get; init; }
+        public byte[]? EncryptedConnection { get; init; }
         public required int EncryptionVersion { get; init; }
         public required bool PasswordChanged { get; init; }
         public string? SecretRef { get; init; }
