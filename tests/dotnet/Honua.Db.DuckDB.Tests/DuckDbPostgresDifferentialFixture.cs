@@ -22,14 +22,14 @@ public sealed class DuckDbPostgresDifferentialFixture : IAsyncLifetime
 
     internal static readonly SeedRow[] SeedRows =
     [
-        new(5, -122.05, 37.05, "Parcel 5", "residential", 123.45m, null),
-        new(1, -122.01, 37.01, "Parcel 1", "commercial", 0.01m, 10),
-        new(8, null, null, "Parcel 8", "industrial", 99999.99m, 0),
-        new(2, -122.02, 37.02, "Parcel 2", "residential", 500.00m, -5),
-        new(7, -122.07, 37.07, "Parcel 7", null, null, 25),
-        new(3, -122.03, 37.03, "Parcel 3", "commercial", 250.50m, 10),
-        new(6, -122.06, 37.06, null, "residential", 0.00m, 40),
-        new(4, -122.04, 37.04, "O'Connor", "industrial", 75.25m, 15)
+        new() { Id = 5, Lon = -122.05, Lat = 37.05, Name = "Parcel 5", Category = "residential", Price = 123.45m, Score = null },
+        new() { Id = 1, Lon = -122.01, Lat = 37.01, Name = "Parcel 1", Category = "commercial", Price = 0.01m, Score = 10 },
+        new() { Id = 8, Lon = null, Lat = null, Name = "Parcel 8", Category = "industrial", Price = 99999.99m, Score = 0 },
+        new() { Id = 2, Lon = -122.02, Lat = 37.02, Name = "Parcel 2", Category = "residential", Price = 500.00m, Score = -5 },
+        new() { Id = 7, Lon = -122.07, Lat = 37.07, Name = "Parcel 7", Category = null, Price = null, Score = 25 },
+        new() { Id = 3, Lon = -122.03, Lat = 37.03, Name = "Parcel 3", Category = "commercial", Price = 250.50m, Score = 10 },
+        new() { Id = 6, Lon = -122.06, Lat = 37.06, Name = null, Category = "residential", Price = 0.00m, Score = 40 },
+        new() { Id = 4, Lon = -122.04, Lat = 37.04, Name = "O'Connor", Category = "industrial", Price = 75.25m, Score = 15 }
     ];
 
     private PostgreSqlContainer? _postgres;
@@ -129,6 +129,11 @@ public sealed class DuckDbPostgresDifferentialFixture : IAsyncLifetime
             await ExecuteDuckDbAsync(conn, BuildDuckDbInsertSql(row));
         }
 
+        Store = CreateDuckDbStore(connectionString, _spatialBootstrap);
+    }
+
+    private static DuckDBFeatureStore CreateDuckDbStore(string connectionString, DuckDBSpatialBootstrap bootstrap)
+    {
         var mapping = new DuckDBLayerMapping
         {
             LayerId = LayerId,
@@ -140,11 +145,11 @@ public sealed class DuckDbPostgresDifferentialFixture : IAsyncLifetime
         };
 
         var registry = new DuckDBLayerRegistry([mapping]);
-        var provider = new DiffFileConnectionProvider(connectionString, _spatialBootstrap);
+        var provider = new DiffFileConnectionProvider(connectionString, bootstrap);
         var queryBuilder = new DuckDBFeatureQueryBuilder(registry);
         var dataAccess = new DuckDBFeatureDataAccess(provider, registry, null, NullLogger<DuckDBFeatureDataAccess>.Instance);
         var cacheManager = new DuckDBFeatureCacheManager(registry);
-        Store = new DuckDBFeatureStore(queryBuilder, dataAccess, cacheManager, readSecurity: new LayerReadSecurityResolver(null, null, null, null));
+        return new DuckDBFeatureStore(queryBuilder, dataAccess, cacheManager, readSecurity: new LayerReadSecurityResolver(null, null, null, null));
     }
 
     private static async Task InsertPostgresRowAsync(NpgsqlConnection conn, SeedRow row)
@@ -198,14 +203,16 @@ public sealed class DuckDbPostgresDifferentialFixture : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    internal sealed record SeedRow(
-        long Id,
-        double? Lon,
-        double? Lat,
-        string? Name,
-        string? Category,
-        decimal? Price,
-        int? Score);
+    internal sealed record SeedRow
+    {
+        public required long Id { get; init; }
+        public double? Lon { get; init; }
+        public double? Lat { get; init; }
+        public string? Name { get; init; }
+        public string? Category { get; init; }
+        public decimal? Price { get; init; }
+        public int? Score { get; init; }
+    }
 
     private sealed class DiffFileConnectionProvider(string connectionString, DuckDBSpatialBootstrap bootstrap)
         : Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider

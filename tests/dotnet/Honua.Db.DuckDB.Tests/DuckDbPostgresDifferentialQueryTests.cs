@@ -134,7 +134,7 @@ public sealed class DuckDbPostgresDifferentialQueryTests(DuckDbPostgresDifferent
     [RequiredEnvironmentFact(DuckDbPostgresDifferentialFixture.EnvVar, "1", skipReason: SkipReason)]
     public async Task Paging_WithPrimaryKeyOrder_MatchesPostgres()
     {
-        // Note: caller-supplied OrderBy with ties and no PK tiebreaker is tracked in rc.3 issue #12189 item 1.
+        // Caller-supplied OrderBy with ties and no primary-key tiebreaker is excluded from this suite.
         var pages = new[] { (Offset: 0, Limit: 3), (Offset: 3, Limit: 3), (Offset: 6, Limit: 5), (Offset: 20, Limit: 3) };
         var total = await QueryPostgresScalarAsync("SELECT COUNT(*) FROM public.parcels");
 
@@ -159,7 +159,7 @@ public sealed class DuckDbPostgresDifferentialQueryTests(DuckDbPostgresDifferent
     [RequiredEnvironmentFact(DuckDbPostgresDifferentialFixture.EnvVar, "1", skipReason: SkipReason)]
     public async Task SpatialPredicates_MatchPostgres()
     {
-        var polygon = CreateSearchPolygon(-122.055, 37.015, -122.015, 37.055);
+        var polygon = CreateSearchPolygon(new SearchBox { MinX = -122.055, MinY = 37.015, MaxX = -122.015, MaxY = 37.055 });
         var wkb = WkbWriter.Write(polygon);
         var cases = new[]
         {
@@ -191,7 +191,7 @@ public sealed class DuckDbPostgresDifferentialQueryTests(DuckDbPostgresDifferent
     [RequiredEnvironmentFact(DuckDbPostgresDifferentialFixture.EnvVar, "1", skipReason: SkipReason)]
     public async Task Count_MatchesPostgres()
     {
-        var box = WkbWriter.Write(CreateSearchPolygon(-122.045, 37.015, -122.015, 37.045));
+        var box = WkbWriter.Write(CreateSearchPolygon(new SearchBox { MinX = -122.045, MinY = 37.015, MaxX = -122.015, MaxY = 37.045 }));
         var cases = new (FeatureQuery Query, string PgSql, (string, object)[] Params)[]
         {
             (new FeatureQuery(), "SELECT COUNT(*) FROM public.parcels", []),
@@ -316,14 +316,22 @@ public sealed class DuckDbPostgresDifferentialQueryTests(DuckDbPostgresDifferent
             ]
         };
 
-    private static Polygon CreateSearchPolygon(double minX, double minY, double maxX, double maxY)
+    private readonly record struct SearchBox
+    {
+        public required double MinX { get; init; }
+        public required double MinY { get; init; }
+        public required double MaxX { get; init; }
+        public required double MaxY { get; init; }
+    }
+
+    private static Polygon CreateSearchPolygon(SearchBox box)
         => Wgs84Factory.CreatePolygon(
         [
-            new Coordinate(minX, minY),
-            new Coordinate(maxX, minY),
-            new Coordinate(maxX, maxY),
-            new Coordinate(minX, maxY),
-            new Coordinate(minX, minY)
+            new Coordinate(box.MinX, box.MinY),
+            new Coordinate(box.MaxX, box.MinY),
+            new Coordinate(box.MaxX, box.MaxY),
+            new Coordinate(box.MinX, box.MaxY),
+            new Coordinate(box.MinX, box.MinY)
         ]);
 
     private async Task<long[]> QueryPostgresIdsAsync(string sql, params (string Name, object Value)[] parameters)
