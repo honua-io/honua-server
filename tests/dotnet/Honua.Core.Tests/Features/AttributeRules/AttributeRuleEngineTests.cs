@@ -345,7 +345,8 @@ public sealed class AttributeRuleEngineTests
             => Unsupported.Add(rule.Name);
     }
 
-    [UnitTest]
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void Calculate_LongDecimalJoinedToText_PreservesEveryStoredDigit()
     {
         using var doc = System.Text.Json.JsonDocument.Parse("{\"amount\":12345678901234567890.123456789012}");
