@@ -437,39 +437,62 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     [RequiresPublishedLayerScope]
     private async Task<IResult> CompleteUpdateAsync(UpdateTarget target, UpdateResponse response, CancellationToken cancellationToken)
     {
-        var (context, collectionId, crs) = response;
         var (layerId, row) = target.Storage;
         var resource = target.Validation.Resource!;
         await _mutationEventService.InvalidatePublishedLayerAsync(target.Validation.Publication!, layerId);
-        var updated = await CommittedEditReadback.ReadOrFallbackAsync(
-            () => _featureReader.GetAsync(layerId, row.ObjectId, cancellationToken), null).ConfigureAwait(false);
+        var hasQueryAccess = await AccessPolicyHelpers.IsResourceAccessibleAsync(
+            response.Context, resource, target.Validation.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+        var visibleResource = hasQueryAccess
+            ? await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(response.Context, resource, cancellationToken).ConfigureAwait(false)
+            : null;
+        var updated = visibleResource is not null
+            ? await CommittedEditReadback.ReadOrFallbackAsync(
+                () => _featureReader.GetAsync(layerId, row.ObjectId, cancellationToken), null).ConfigureAwait(false)
+            : null;
+        await PublishUpdateMutationAsync(target, response, updated).ConfigureAwait(false);
+        HonuaTelemetry.SetSuccess(response.Activity);
+        return visibleResource is null || updated is not { } stored
+            ? Results.NoContent()
+            : await BuildUpdateGeoJsonResultAsync(target, response, (visibleResource, stored), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task PublishUpdateMutationAsync(UpdateTarget target, UpdateResponse response, Feature? updated)
+    {
+        var (layerId, row) = target.Storage;
         try
         {
-            await _mutationEventService.PublishAsync(context, layerId, row.ObjectId, "update", HonuaTelemetry.Protocols.OgcFeatures,
-                CancellationToken.None, mutationFeature: updated, serviceProtocol: OgcFeaturesProtocolName,
-                geometryChanged: response.GeometryChanged).ConfigureAwait(false);
+            await _mutationEventService.PublishAsync(response.Context, layerId, row.ObjectId, "update",
+                HonuaTelemetry.Protocols.OgcFeatures, CancellationToken.None, mutationFeature: updated,
+                serviceProtocol: OgcFeaturesProtocolName, geometryChanged: response.GeometryChanged).ConfigureAwait(false);
         }
         catch (Exception publishEx) when (publishEx is not OutOfMemoryException)
         {
-            // The edit has already committed.
             Log.FeatureChangePublishFailed(_logger, layerId, row.ObjectId, publishEx);
         }
-        var projected = updated is null
-            ? null
-            : await CommittedEditReadback.ReadOrFallbackAsync(
-                () => OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                    _featureReader, layerId, resource, row.ObjectId, crs, cancellationToken),
-                null).ConfigureAwait(false);
-        HonuaTelemetry.SetSuccess(response.Activity);
-        if (updated is not { } stored || projected is not { } projectedFeature)
+    }
+
+    [RequiresPublishedLayerScope]
+    private async Task<IResult> BuildUpdateGeoJsonResultAsync(
+        UpdateTarget target,
+        UpdateResponse response,
+        (MetadataV2Object Resource, Feature Stored) payload,
+        CancellationToken cancellationToken)
+    {
+        var (context, collectionId, crs) = response;
+        var projected = await CommittedEditReadback.ReadOrFallbackAsync(
+            () => OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
+                _featureReader, target.Storage.LayerId, payload.Resource, target.Storage.Feature.ObjectId, crs, cancellationToken),
+            null).ConfigureAwait(false);
+        if (projected is not { } projectedFeature)
         {
             return Results.NoContent();
         }
+
         var links = OgcFeaturesUtilities.BuildFeatureLinks(context.Request, collectionId,
-            OgcFeatureIdentifierResolver.FormatPublicId(projectedFeature, resource), MediaTypes.GeoJson, crs.Uri);
-        context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(stored, _etagService, resource);
+            OgcFeatureIdentifierResolver.FormatPublicId(projectedFeature, payload.Resource), MediaTypes.GeoJson, crs.Uri);
+        context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(payload.Stored, _etagService, payload.Resource);
         context.Response.Headers["Content-Crs"] = $"<{crs.Uri}>";
-        var feature = ToOgcFeature(projectedFeature, resource, crs.AxisOrder, links);
+        var feature = ToOgcFeature(projectedFeature, payload.Resource, crs.AxisOrder, links);
         return Results.Json(feature, OgcJsonContext.Default.GeoJsonFeature, contentType: MediaTypes.GeoJson);
     }
 

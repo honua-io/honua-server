@@ -5,26 +5,31 @@ using System.Security.Claims;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Authentication;
 
 // Roles are replaced from the managed-user store on each request so a deprovisioned principal does not keep its sign-in roles.
 internal static class ManagedMembershipRevalidation
 {
-    public static async Task<ClaimsPrincipal> ApplyAsync(
+    public static Task<ClaimsPrincipal> ApplyAsync(
         ClaimsPrincipal principal,
         IPrincipalMembershipSource? source,
         CancellationToken cancellationToken = default)
+        => ApplyAsync(principal, (source, null), cancellationToken);
+
+    public static async Task<ClaimsPrincipal> ApplyAsync(
+        ClaimsPrincipal principal,
+        (IPrincipalMembershipSource? Source, string? ExtraRoleClaimType) options,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        if (source is null || principal.Identity is not ClaimsIdentity identity || !identity.IsAuthenticated)
+        if (options.Source is null || principal.Identity is not ClaimsIdentity identity || !identity.IsAuthenticated)
         {
             return principal;
         }
 
-        var authType = identity.FindFirst("auth_type")?.Value;
-        if (authType is "admin" or "admin-api-key" or "dev-bypass" or "client-certificate"
-            || authType is LayerScopedWriteKey.AuthType or ScopedJobTokenIssuer.AuthTypeClaimValue)
+        if (IsExemptAuthType(identity.FindFirst("auth_type")?.Value))
         {
             return principal;
         }
@@ -36,25 +41,40 @@ internal static class ManagedMembershipRevalidation
             return principal;
         }
 
+        return await RevalidatePrincipalAsync(principal, (identity, principalId), options, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static bool IsExemptAuthType(string? authType)
+        => authType is "admin" or "admin-api-key" or "dev-bypass" or "client-certificate"
+            || authType is LayerScopedWriteKey.AuthType or ScopedJobTokenIssuer.AuthTypeClaimValue;
+
+    private static async Task<ClaimsPrincipal> RevalidatePrincipalAsync(
+        ClaimsPrincipal principal,
+        (ClaimsIdentity Identity, string PrincipalId) subject,
+        (IPrincipalMembershipSource? Source, string? ExtraRoleClaimType) options,
+        CancellationToken cancellationToken)
+    {
+        var identity = subject.Identity;
+        var authType = identity.FindFirst("auth_type")?.Value;
         var issuer = CanonicalSecurityActor.FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim)
             ?? identity.FindFirst("iss")?.Value;
 
-        // Without an issuer the store also matches on the managed user id, which only credentials this server issued may use.
         if (string.IsNullOrWhiteSpace(issuer) && authType is ("oidc" or "saml"))
         {
-            return Unauthenticated(identity);
+            return Unauthenticated(identity, options.ExtraRoleClaimType);
         }
 
         PrincipalMembership? membership;
         try
         {
-            membership = await source
-                .ResolveMembershipAsync(principalId, issuer, cancellationToken)
+            membership = await options.Source!
+                .ResolveMembershipAsync(subject.PrincipalId, issuer, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return Unauthenticated(identity);
+            return Unauthenticated(identity, options.ExtraRoleClaimType);
         }
 
         if (membership is null)
@@ -62,11 +82,13 @@ internal static class ManagedMembershipRevalidation
             return principal;
         }
 
-        if (!membership.IsActive)
-        {
-            return Unauthenticated(identity);
-        }
+        return membership.IsActive
+            ? ReplaceRoles(identity, membership, options.ExtraRoleClaimType)
+            : Unauthenticated(identity, options.ExtraRoleClaimType);
+    }
 
+    private static HashSet<string> BuildRoleClaimTypes(ClaimsIdentity identity, string? extraRoleClaimType)
+    {
         var roleClaimTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ClaimTypes.Role,
@@ -74,6 +96,18 @@ internal static class ManagedMembershipRevalidation
             "roles",
             identity.RoleClaimType,
         };
+        if (!string.IsNullOrWhiteSpace(extraRoleClaimType))
+        {
+            roleClaimTypes.Add(extraRoleClaimType);
+        }
+
+        return roleClaimTypes;
+    }
+
+    private static ClaimsPrincipal ReplaceRoles(
+        ClaimsIdentity identity, PrincipalMembership membership, string? extraRoleClaimType)
+    {
+        var roleClaimTypes = BuildRoleClaimTypes(identity, extraRoleClaimType);
         var claims = identity.Claims.Where(claim => !roleClaimTypes.Contains(claim.Type)).ToList();
         foreach (var role in membership.Roles
             .Where(static role => !string.IsNullOrWhiteSpace(role))
@@ -90,19 +124,20 @@ internal static class ManagedMembershipRevalidation
             ClaimTypes.Role));
     }
 
-    private static ClaimsPrincipal Unauthenticated(ClaimsIdentity identity)
+    private static ClaimsPrincipal Unauthenticated(ClaimsIdentity identity, string? extraRoleClaimType)
     {
-        var claims = identity.Claims.Where(static claim =>
-            !string.Equals(claim.Type, ClaimTypes.Role, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(claim.Type, "role", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(claim.Type, "roles", StringComparison.OrdinalIgnoreCase));
+        var roleClaimTypes = BuildRoleClaimTypes(identity, extraRoleClaimType);
+        var claims = identity.Claims.Where(claim => !roleClaimTypes.Contains(claim.Type));
         return new ClaimsPrincipal(new ClaimsIdentity(claims));
     }
 }
 
-internal sealed class ManagedMembershipClaimsTransformation(IPrincipalMembershipSource? membershipSource = null)
+internal sealed class ManagedMembershipClaimsTransformation(
+    IPrincipalMembershipSource? membershipSource = null,
+    IOptions<RbacOptions>? rbacOptions = null)
     : IClaimsTransformation
 {
     public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
-        => ManagedMembershipRevalidation.ApplyAsync(principal, membershipSource);
+        => ManagedMembershipRevalidation.ApplyAsync(
+            principal, (membershipSource, rbacOptions?.Value.EffectiveRoleClaimType));
 }
