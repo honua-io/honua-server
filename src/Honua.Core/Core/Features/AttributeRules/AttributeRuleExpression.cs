@@ -794,6 +794,11 @@ public static class AttributeRuleExpression
                 return Fail();
             }
 
+            if (double.IsNaN(l) || double.IsNaN(r))
+            {
+                return op is "<" or "<=" or ">" or ">=" ? false : Fail();
+            }
+
             return EvaluateOrder(l.CompareTo(r), op);
         }
 
