@@ -146,19 +146,25 @@ public sealed partial class FeatureServerReplicaDeliveryWindowTests
         }
     }
 
-    [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [IntegrationTest]
     [Operation(Operations.ExtractChanges)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/extractChanges")]
-    public async Task ExtractChanges_WithoutReplicaIdAfterCompactionLargerThanOneWindow_ReportsLimitAndRecovery(
-        bool startFromStaleGeneration)
+    public async Task ExtractChanges_WithoutReplicaIdFromZeroAfterLargeCompaction_ReportsLimitAndRecovery()
+        => await AssertUncontinuableCompactedExtractChangesAsync(staleObjectOffset: null);
+
+    [IntegrationTest]
+    [Operation(Operations.ExtractChanges)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/extractChanges")]
+    public async Task ExtractChanges_WithoutReplicaIdFromStaleGenerationAfterLargeCompaction_ReportsLimitAndRecovery()
+        => await AssertUncontinuableCompactedExtractChangesAsync(staleObjectOffset: 10);
+
+    private async Task AssertUncontinuableCompactedExtractChangesAsync(long? staleObjectOffset)
     {
         const long firstObjectId = 7_630_000_000;
         await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -150.0, latitude: -60.0);
         var midGen = await ReadObjectGenerationAsync(firstObjectId + 350);
-        var serverGen = startFromStaleGeneration
-            ? await ReadObjectGenerationAsync(firstObjectId + 10)
+        var serverGen = staleObjectOffset is { } offset
+            ? await ReadObjectGenerationAsync(firstObjectId + offset)
             : 0;
 
         await SetCompactedThroughAsync(midGen);
