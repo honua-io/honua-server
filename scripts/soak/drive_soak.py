@@ -303,13 +303,7 @@ class SoakDriver:
                 timeout=60.0,
             )
             status = response.status_code
-            body_error_code: Any = None
-            try:
-                parsed = response.json()
-            except ValueError:
-                parsed = None
-            if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
-                body_error_code = parsed["error"].get("code")
+            body_error_code = self._read_error_code(response)
         except httpx.HTTPError as exc:
             self._record(
                 "maximumFeaturePayloadBytes",
@@ -333,6 +327,16 @@ class SoakDriver:
             "POST of a declared-maximum-size feature payload was not rejected by a payload-size limit",
             **extra,
         )
+
+    @staticmethod
+    def _read_error_code(response: httpx.Response) -> Any:
+        try:
+            parsed = response.json()
+        except ValueError:
+            return None
+        if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
+            return parsed["error"].get("code")
+        return None
 
     # ------------------------------------------------------------ subscriptions
 

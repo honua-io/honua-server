@@ -102,9 +102,9 @@ class PruneTests(unittest.TestCase):
             version(5, 20, "dev-bbbbbbb-amd64"),
             version(6, 1, "dev-ccccccc"),
         ]
-        kept_by_sha = MODULE.prunable(versions, NOW, pinned_sha7s=["a" * 40])
+        kept_by_sha = MODULE.prunable(versions, NOW, MODULE.PinnedImages(sha7s=frozenset(["a" * 40])))
         self.assertEqual([v["id"] for v in kept_by_sha], [4, 5])
-        kept_by_digest = MODULE.prunable(versions, NOW, pinned_digests=[digest_a])
+        kept_by_digest = MODULE.prunable(versions, NOW, MODULE.PinnedImages(digests=frozenset([digest_a])))
         self.assertEqual([v["id"] for v in kept_by_digest], [4, 5])
 
     def test_unreadable_conformance_lock_history_deletes_nothing(self):

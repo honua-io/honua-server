@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for PR Gate js_typecheck lane and type-reference shard ranking (#11894)."""
+"""Regression tests for PR Gate js_typecheck lane and type-reference shard ranking."""
 
 from __future__ import annotations
 

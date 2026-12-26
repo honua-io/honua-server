@@ -83,19 +83,29 @@ public sealed class LoadTestsSmokeTests
         Assert.Equal(LoadTestProfile.Soak, LoadTestProfile.FromName("soak"));
     }
 
+    [UnitTest]
+    public async Task IsGeoServicesOkAsync_AcceptsValidResponse()
+    {
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"features\":[]}", System.Text.Encoding.UTF8, "application/json"),
+        };
+
+        Assert.True(await LoadTestScenarios.IsGeoServicesOkAsync(response));
+    }
+
     [UnitTheory]
-    [InlineData(200, "{\"features\":[]}", true)]
-    [InlineData(200, "{\"error\":{\"code\":500,\"message\":\"boom\"}}", false)]
-    [InlineData(200, "not-json", false)]
-    [InlineData(500, "{\"features\":[]}", false)]
-    public async Task IsGeoServicesOkAsync_RejectsHttp200ErrorBodies(int statusCode, string body, bool expected)
+    [InlineData(200, "{\"error\":{\"code\":500,\"message\":\"boom\"}}")]
+    [InlineData(200, "not-json")]
+    [InlineData(500, "{\"features\":[]}")]
+    public async Task IsGeoServicesOkAsync_RejectsErrorOrNonSuccess(int statusCode, string body)
     {
         using var response = new HttpResponseMessage((System.Net.HttpStatusCode)statusCode)
         {
             Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
         };
 
-        Assert.Equal(expected, await LoadTestScenarios.IsGeoServicesOkAsync(response));
+        Assert.False(await LoadTestScenarios.IsGeoServicesOkAsync(response));
     }
 
     private const int LockedConcurrentVirtualUsers = 170;

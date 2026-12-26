@@ -1,7 +1,7 @@
 # Copyright (c) Honua Geo Inc. All rights reserved.
 # Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-"""Tests ensuring load, soak, and smoke tools reject HTTP 200 GeoServices error bodies (#11976)."""
+"""Tests ensuring load, soak, and smoke tools reject HTTP 200 GeoServices error bodies."""
 
 from __future__ import annotations
 
@@ -101,7 +101,8 @@ def _extract_shell_func(path: Path, name: str) -> str:
     raise AssertionError(f"Could not find end of function {name} in {path}")
 
 
-def _run_shell_func_with_curl(func_src: str, call: str, body: str, extra_env: dict[str, str] | None = None) -> int:
+def _run_shell_func_with_curl(func_src: str, call: str, curl_case: tuple[str, dict[str, str] | None]) -> int:
+    body, extra_env = curl_case
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         curl = Path(tmp) / "curl"
@@ -136,18 +137,18 @@ log_error() {{ echo "$*" >&2; }}
 
 def test_post_deploy_verification_rejects_http_200_error() -> None:
     fn = _extract_shell_func(ROOT / "scripts" / "cloud" / "post-deployment-verification.sh", "geoservices_check")
-    assert _run_shell_func_with_curl(fn, 'geoservices_check "http://x/rest/services" 200 "test"', '{"services":[]}') == 0
-    assert _run_shell_func_with_curl(fn, 'geoservices_check "http://x/rest/services" 200 "test"', '{"error":{"code":500}}') != 0
+    assert _run_shell_func_with_curl(fn, 'geoservices_check "http://x/rest/services" 200 "test"', ('{"services":[]}', None)) == 0
+    assert _run_shell_func_with_curl(fn, 'geoservices_check "http://x/rest/services" 200 "test"', ('{"error":{"code":500}}', None)) != 0
 
 
 def test_scale_test_rejects_http_200_error() -> None:
     fn = _extract_shell_func(ROOT / "scripts" / "scale" / "scale-test.sh", "check_geoservices_ok")
-    assert _run_shell_func_with_curl(fn, 'check_geoservices_ok "http://x/rest/services/1/FeatureServer"', '{"layers":[]}') == 0
-    assert _run_shell_func_with_curl(fn, 'check_geoservices_ok "http://x/rest/services/1/FeatureServer"', '{"error":{"code":500}}') != 0
+    assert _run_shell_func_with_curl(fn, 'check_geoservices_ok "http://x/rest/services/1/FeatureServer"', ('{"layers":[]}', None)) == 0
+    assert _run_shell_func_with_curl(fn, 'check_geoservices_ok "http://x/rest/services/1/FeatureServer"', ('{"error":{"code":500}}', None)) != 0
 
 
 def test_mobile_offline_demo_rejects_http_200_error() -> None:
     fn = _extract_shell_func(ROOT / "scripts" / "demos" / "run-mobile-offline-demo.sh", "smoke_fixture")
     env = {"SERVICE_URL": "http://x/s", "LAYER_URL": "http://x/l", "QUERY_URL": "http://x/q"}
-    assert _run_shell_func_with_curl(fn, "smoke_fixture", '{"features":[1]}', env) == 0
-    assert _run_shell_func_with_curl(fn, "smoke_fixture", '{"error":{"code":500},"features":[1]}', env) != 0
+    assert _run_shell_func_with_curl(fn, "smoke_fixture", ('{"features":[1]}', env)) == 0
+    assert _run_shell_func_with_curl(fn, "smoke_fixture", ('{"error":{"code":500},"features":[1]}', env)) != 0

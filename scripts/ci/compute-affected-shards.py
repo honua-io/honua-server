@@ -147,6 +147,7 @@ shard_projects = _load_sibling("shard_projects").shard_projects
 protocol_proofs = _load_sibling("protocol_change_proofs")
 time_budget = _load_sibling("shard_time_budget")
 run_all_pins = _load_sibling("shard_run_all_pins")
+type_references = _load_sibling("shard_type_references")
 apply_time_budget = time_budget.apply_time_budget
 
 
@@ -195,17 +196,6 @@ _TIER_EMITTER_RE = re.compile(r'"Tier"\s*,\s*(?:Tiers\.([A-Za-z]+)|"([A-Za-z]+)"
 _ATTRIBUTE_DECL_RE = re.compile(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)Attribute\b")
 _ATTRIBUTE_USE_RE = re.compile(r"[\[,]\s*([A-Za-z_][A-Za-z0-9_]*)")
 _ATTRIBUTE_LINE_START_RE = re.compile(r"(?:\A|\n)[ \t]*\[")
-_DECLARED_TYPE_RE = re.compile(r"\b(?:class|record|struct|interface|enum)\s+([A-Z][A-Za-z0-9_]{3,})\b")
-_MAX_DECLARED_TYPES = 200
-_GENERIC_TYPE_NAMES = frozenset({
-    "Adapter", "Builder", "Catalog", "Client", "Command", "Config", "Configuration",
-    "Constants", "Context", "Controller", "Data", "Detail", "Details", "Endpoint",
-    "Endpoints", "Entry", "Error", "Event", "Extensions", "Factory", "Filter",
-    "Handler", "Helper", "Helpers", "Info", "Item", "Manager", "Mapper", "Metadata",
-    "Model", "Node", "Options", "Parser", "Program", "Provider", "Query", "Reader",
-    "Record", "Registry", "Request", "Response", "Result", "Service", "Settings",
-    "Startup", "State", "Status", "Store", "Summary", "Tests", "Validator", "Writer",
-})
 
 # The test assembly a shard runs when its record declares no `csproj`. Mirrors
 # the same default in scripts/ci/run-server-test-shard.sh and ci.yml.
@@ -522,77 +512,13 @@ def count_test_class_hits(
     return hits
 
 
-def declared_product_types(root: Path, changed_files: Sequence[str]) -> list[str]:
-    """Distinct C# type names declared in changed product files under src/."""
-    names: set[str] = set()
-    for rel in changed_files:
-        if not (rel.startswith("src/") and rel.endswith(".cs")):
-            continue
-        path = root / rel
-        if not path.is_file():
-            continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for match in _DECLARED_TYPE_RE.finditer(text):
-            name = match.group(1)
-            if name not in _GENERIC_TYPE_NAMES:
-                names.add(name)
-                if len(names) > _MAX_DECLARED_TYPES:
-                    return []
-    return sorted(names)
-
-
 def count_type_reference_hits(
     root: Path, config: dict[str, Any], changed_files: Sequence[str]
 ) -> dict[str, int] | None:
-    """Runnable test classes per shard whose source names a type declared in a changed src/ file."""
-    type_names = declared_product_types(root, changed_files)
-    if not type_names:
-        return {}
-    pattern = re.compile(r"\b(?:" + "|".join(re.escape(name) for name in type_names) + r")\b")
-    try:
-        coverage, classes = load_shard_coverage(root)
-        file_hits: dict[str, bool] = {}
-
-        def file_matches(rel: str) -> bool:
-            cached = file_hits.get(rel)
-            if cached is not None:
-                return cached
-            try:
-                matched = bool(pattern.search((root / rel).read_text(encoding="utf-8", errors="replace")))
-            except OSError:
-                matched = False
-            file_hits[rel] = matched
-            return matched
-
-        matching: list[tuple[str, dict[str, Any]]] = [
-            (fqn, entry)
-            for fqn, entry in classes.items()
-            if any(file_matches(src) for src in entry["src"])
-        ]
-        if not matching:
-            return {}
-        runnable = {fqn: runnable_methods(root, fqn, entry) for fqn, entry in matching}
-        hits: dict[str, int] = {}
-        for shard in config["shards"]:
-            projects = shard_projects(shard)
-            count = 0
-            for fqn, entry in matching:
-                if entry["csproj"] not in projects:
-                    continue
-                if any(
-                    coverage.shard_claims(shard["filter"], f"{entry.get('fqn', fqn)}.{method}")
-                    for method in runnable[fqn]
-                ):
-                    count += 1
-            if count:
-                hits[shard["name"]] = count
-        return hits
-    except Exception as error:  # noqa: BLE001 - fail-open by design
-        print(f"::debug::type-reference ranking unavailable: {error}", file=sys.stderr)
-        return None
+    return type_references.count_type_reference_hits(
+        (root, config, changed_files),
+        (load_shard_coverage, runnable_methods, shard_projects),
+    )
 
 
 def resolve_run_all_pins(root: Path, config: dict[str, Any]) -> list[str]:

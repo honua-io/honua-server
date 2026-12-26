@@ -16,8 +16,15 @@ import json
 import re
 import sys
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 import gh_api
+
+
+@dataclass(frozen=True)
+class PinnedImages:
+    sha7s: frozenset[str] = frozenset()
+    digests: frozenset[str] = frozenset()
 
 DEV_TAG = re.compile(r"dev-(?P<sha7>[0-9a-f]{7})(?P<arch>-(?:amd64|arm64))?\Z")
 HEX_SHA = re.compile(r"[0-9a-f]{7,40}\Z")
@@ -94,19 +101,17 @@ def read_pinned_images(
 def prunable(
     versions: Iterable[dict],
     now: dt.datetime,
-    retention: dt.timedelta = RETENTION,
-    pinned_sha7s: Iterable[str] = (),
-    pinned_digests: Iterable[str] = (),
+    pinned: PinnedImages | None = None,
 ) -> list[dict]:
     dev = [version for version in versions if dev_sha7(version)]
     if not dev:
         return []
-    keep_digests = {digest.lower() for digest in pinned_digests}
-    keep_shas = {sha[:7].lower() for sha in pinned_sha7s}
+    keep_digests = {digest.lower() for digest in (pinned.digests if pinned else ())}
+    keep_shas = {sha[:7].lower() for sha in (pinned.sha7s if pinned else ())}
     keep_shas.update(dev_sha7(version) for version in dev if str(version.get("name", "")).lower() in keep_digests)
     indexes = [version for version in dev if any(not DEV_TAG.fullmatch(tag)["arch"] for tag in tags(version))]
     keep_shas.add(dev_sha7(max(indexes or dev, key=updated)))
-    return [version for version in dev if dev_sha7(version) not in keep_shas and now - updated(version) > retention]
+    return [version for version in dev if dev_sha7(version) not in keep_shas and now - updated(version) > RETENTION]
 
 
 def main(argv: list[str] | None = None,
@@ -121,10 +126,10 @@ def main(argv: list[str] | None = None,
     repo = args.repo or f"{args.org}/{args.package}"
     get_json = lambda path: gh_api.get_json(path, PruneError)
     pinned_sha7s, pinned_digests = read_pinned_images(get_json, repo)
+    pinned = PinnedImages(frozenset(pinned_sha7s), frozenset(pinned_digests))
     base = f"orgs/{args.org}/packages/container/{args.package}/versions"
     versions = list(gh_api.Listing(get_json, PruneError).pages(base))
-    expired = prunable(versions, dt.datetime.now(dt.timezone.utc),
-                       pinned_sha7s=pinned_sha7s, pinned_digests=pinned_digests)
+    expired = prunable(versions, dt.datetime.now(dt.timezone.utc), pinned)
     remove = delete or (lambda path: gh_api.gh_api(["--method", "DELETE", path]))
     failures = []
     for version in expired:
