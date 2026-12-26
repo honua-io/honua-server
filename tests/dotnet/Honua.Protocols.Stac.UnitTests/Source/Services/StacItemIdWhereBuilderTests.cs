@@ -305,7 +305,8 @@ public sealed class StacItemIdWhereBuilderTests
     {
         var resource = new MetadataV2Object
         {
-            SchemaFields = [new MetadataV2Field { Name = "acq_time", Type = MetadataV2FieldType.DateTime, SemanticRoles = ["temporal.start"] }]
+            SchemaFields = [new MetadataV2Field { Name = "acq_time", Type = MetadataV2FieldType.DateTime }],
+            Temporal = new MetadataV2ObjectTemporal { StartTimeField = "acq_time" }
         };
         var expr = new PropertyReference(propertyName);
 
