@@ -94,6 +94,47 @@ public sealed class DigestAlertDeliverySinkTests
     }
 
     [UnitTest]
+    public async Task FlushAsync_WhenCustomerAlertsOff_DeliversOpsNoticesAndDefersCustomerAlerts()
+    {
+        var dispatchStore = Substitute.For<IAlertDispatchStore>();
+        var eventStore = Substitute.For<IAlertEventStore>();
+        var opsItem = AlertTestFixtures.CreateDispatchItem(AlertChannelType.Digest) with { DispatchId = 41, EventId = 401 };
+        var customerItem = AlertTestFixtures.CreateDispatchItem(AlertChannelType.Digest) with { DispatchId = 42, EventId = 402 };
+        var clock = new AdjustableAlertClock();
+
+        dispatchStore.ClaimPendingDigestAsync(2, clock.Now, Arg.Any<CancellationToken>())
+            .Returns([opsItem, customerItem]);
+        eventStore.GetAsync(401, Arg.Any<CancellationToken>())
+            .Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: "ops-evt") with { Source = AlertEventSources.Ops });
+        eventStore.GetAsync(402, Arg.Any<CancellationToken>())
+            .Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: "cust-evt"));
+
+        using var handler = new CapturingHandler(HttpStatusCode.OK);
+        using var httpClient = new HttpClient(handler);
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        httpClientFactory.CreateClient("alerts-digest").Returns(httpClient);
+
+        var options = CreateDigestOptions();
+        options.Enabled = false;
+        options.Ops = new AlertOpsOptions { Enabled = true, Channels = ["digest"] };
+
+        using var provider = CreateServiceProvider(dispatchStore, eventStore);
+        using var service = new DigestFlushBackgroundService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            httpClientFactory,
+            Options.Create(options),
+            NullLogger<DigestFlushBackgroundService>.Instance,
+            time: clock);
+
+        await service.FlushAsync(CancellationToken.None);
+
+        await dispatchStore.Received(1).MarkDeliveredAsync(41, opsItem.ClaimToken, clock.Now, Arg.Any<CancellationToken>());
+        await dispatchStore.Received(1).RescheduleAsync(42, customerItem.ClaimToken, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+        handler.RequestBody.Should().Contain("ops-evt");
+        handler.RequestBody.Should().NotContain("cust-evt");
+    }
+
+    [UnitTest]
     public async Task FlushAsync_WithServerError_MarksDispatchItemsFailedForRetry()
     {
         var dispatchStore = Substitute.For<IAlertDispatchStore>();
