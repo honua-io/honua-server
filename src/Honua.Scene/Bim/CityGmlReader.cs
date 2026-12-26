@@ -111,8 +111,11 @@ public static class CityGmlReader
                 "CityGML document is empty.");
 
         var sourceCrs = root.Descendants()
-            .FirstOrDefault(e => e.Name.LocalName == "Envelope")?
-            .Attribute("srsName")?.Value;
+            .FirstOrDefault(e => e.Name.LocalName == "Envelope" && e.Attribute("srsName") is not null)?
+            .Attribute("srsName")?.Value
+            ?? root.Descendants()
+                .Select(e => e.Attribute("srsName")?.Value)
+                .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
         var latitudeFirst = IsLatitudeFirst(sourceCrs);
 
         var buildings = new List<CityGmlBuilding>();
@@ -212,16 +215,7 @@ public static class CityGmlReader
             }
         }
 
-        var surfaces = new List<CityGmlBoundarySurface>();
-        // Collect boundary surfaces owned by THIS building only — stop the walk
-        // at any nested Building/BuildingPart so a part's surfaces are not
-        // double-counted (the descendant pass over the document handles parts).
-        foreach (var surfaceElement in DescendantsUntilNestedBuilding(element)
-                     .Where(e => IsBoundarySurfaceType(e.Name.LocalName)))
-        {
-            ReadBoundarySurface(surfaceElement, surfaces);
-        }
-
+        var surfaces = ReadBuildingSurfaces(element, id);
         if (surfaces.Count == 0)
         {
             return null;
@@ -248,6 +242,34 @@ public static class CityGmlReader
         };
     }
 
+    private static List<CityGmlBoundarySurface> ReadBuildingSurfaces(XElement element, string buildingId)
+    {
+        var surfaces = new List<CityGmlBoundarySurface>();
+        var ownedElements = DescendantsUntilNestedBuilding(element).ToList();
+        var boundarySurfaces = ownedElements.Where(e => IsBoundarySurfaceType(e.Name.LocalName)).ToList();
+        var selectedLod = SelectHighestLod(boundarySurfaces, element);
+        var context = new SurfaceReadContext { BuildingRoot = element, TargetLod = selectedLod, Sink = surfaces };
+        foreach (var surfaceElement in boundarySurfaces
+                     .Where(s => selectedLod is not { } target || GetElementLod(s, element) is not { } lod || lod == target))
+        {
+            ReadBoundarySurface(surfaceElement, context);
+        }
+
+        // Preserve Window/Door openings separately and fall back to highest-LOD solids when needed.
+        var openingContext = context with { TargetLod = null };
+        foreach (var openingElement in ownedElements.Where(e => IsOpeningType(e.Name.LocalName)))
+        {
+            ReadBoundarySurface(openingElement, openingContext);
+        }
+
+        if (surfaces.Count == 0)
+        {
+            ReadHighestLodSolids(ownedElements, buildingId, openingContext);
+        }
+
+        return surfaces;
+    }
+
     private static IEnumerable<XElement> DescendantsUntilNestedBuilding(XElement building)
     {
         foreach (var child in building.Elements())
@@ -264,12 +286,15 @@ public static class CityGmlReader
         }
     }
 
-    private static void ReadBoundarySurface(XElement element, List<CityGmlBoundarySurface> sink)
+    private readonly record struct SurfaceReadContext
     {
-        var surfaceType = element.Name.LocalName;
-        var discipline = MapDiscipline(surfaceType);
-        var baseId = GmlId(element) ?? $"{surfaceType}-{sink.Count}";
+        public required XElement BuildingRoot { get; init; }
+        public int? TargetLod { get; init; }
+        public required List<CityGmlBoundarySurface> Sink { get; init; }
+    }
 
+    private static Dictionary<string, string> ReadSurfaceAttributes(XElement element)
+    {
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var child in element.Elements()
                      .Where(c => c.Name.LocalName is "stringAttribute" or "intAttribute"
@@ -278,34 +303,139 @@ public static class CityGmlReader
             ReadGenericAttribute(child, attributes);
         }
 
-        // Each exterior LinearRing under the surface becomes one BSL component
-        // feature. gml:exterior selects the outer ring; interior holes are
-        // skipped in this slice.
+        return attributes;
+    }
+
+    private static void ReadBoundarySurface(XElement element, SurfaceReadContext context)
+    {
+        var surfaceType = element.Name.LocalName;
+        var discipline = MapDiscipline(surfaceType);
+        var baseId = GmlId(element) ?? $"{surfaceType}-{context.Sink.Count}";
+        var attributes = ReadSurfaceAttributes(element);
+        var isOpening = IsOpeningType(surfaceType);
+        var candidateRings = element.Descendants()
+            .Where(e => e.Name.LocalName == "LinearRing")
+            .Where(e => !IsInteriorRing(e))
+            .Where(e => isOpening || !IsInsideOpening(e, element))
+            .ToList();
+        var effectiveLod = context.TargetLod ?? SelectHighestLod(candidateRings, context.BuildingRoot);
         var ringIndex = 0;
-        foreach (var ringElement in element.Descendants().Where(e => e.Name.LocalName == "LinearRing"))
+        foreach (var ringElement in candidateRings)
         {
-            if (IsInteriorRing(ringElement))
+            if (effectiveLod is { } lod && GetElementLod(ringElement, context.BuildingRoot) is { } ringLod && ringLod != lod)
             {
                 continue;
             }
 
-            var ring = ReadLinearRing(ringElement);
-            if (ring.Count < 3)
+            if (ReadLinearRing(ringElement) is { Count: >= 3 } ring)
             {
-                continue;
+                context.Sink.Add(new CityGmlBoundarySurface
+                {
+                    Id = ringIndex == 0 ? baseId : $"{baseId}-{ringIndex}",
+                    SurfaceType = surfaceType,
+                    Discipline = discipline,
+                    Attributes = attributes,
+                    Ring = ring
+                });
+                ringIndex++;
             }
-
-            sink.Add(new CityGmlBoundarySurface
-            {
-                Id = ringIndex == 0 ? baseId : $"{baseId}-{ringIndex}",
-                SurfaceType = surfaceType,
-                Discipline = discipline,
-                Attributes = attributes,
-                Ring = ring
-            });
-            ringIndex++;
         }
     }
+
+    private static void ReadHighestLodSolids(List<XElement> ownedElements, string buildingId, SurfaceReadContext context)
+    {
+        var solidWrappers = ownedElements
+            .Where(e => ParseLodFromElementName(e.Name.LocalName) is not null
+                && e.Name.LocalName.EndsWith("Solid", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (solidWrappers.Count == 0)
+        {
+            return;
+        }
+
+        var highestLod = solidWrappers.Select(e => ParseLodFromElementName(e.Name.LocalName)).Max();
+        var ringIndex = 0;
+        foreach (var wrapper in solidWrappers.Where(w => ParseLodFromElementName(w.Name.LocalName) == highestLod))
+        {
+            ringIndex = AppendSolidRings(wrapper, buildingId, (ringIndex, context.Sink));
+        }
+    }
+
+    private static int AppendSolidRings(XElement wrapper, string buildingId, (int Index, List<CityGmlBoundarySurface> Sink) state)
+    {
+        var ringIndex = state.Index;
+        foreach (var ringElement in wrapper.Descendants().Where(e => e.Name.LocalName == "LinearRing" && !IsInteriorRing(e)))
+        {
+            if (ReadLinearRing(ringElement) is { Count: >= 3 } ring)
+            {
+                state.Sink.Add(new CityGmlBoundarySurface
+                {
+                    Id = ringIndex == 0 ? $"{buildingId}-solid" : $"{buildingId}-solid-{ringIndex}",
+                    SurfaceType = "SolidSurface",
+                    Discipline = "Architectural",
+                    Ring = ring
+                });
+                ringIndex++;
+            }
+        }
+
+        return ringIndex;
+    }
+
+    private static int? SelectHighestLod(IEnumerable<XElement> elements, XElement stopAt)
+    {
+        int? maxLod = null;
+        foreach (var element in elements)
+        {
+            var lod = GetElementLod(element, stopAt);
+            if (lod is { } value && (maxLod is null || value > maxLod.Value))
+            {
+                maxLod = value;
+            }
+        }
+
+        return maxLod;
+    }
+
+    private static int? GetElementLod(XElement element, XElement stopAt)
+    {
+        for (var current = element; current is not null && current != stopAt; current = current.Parent)
+        {
+            if (ParseLodFromElementName(current.Name.LocalName) is { } lod)
+            {
+                return lod;
+            }
+        }
+
+        return null;
+    }
+
+    private static int? ParseLodFromElementName(string localName)
+    {
+        if (localName.Length >= 4
+            && localName.StartsWith("lod", StringComparison.OrdinalIgnoreCase)
+            && localName[3] is >= '0' and <= '4')
+        {
+            return localName[3] - '0';
+        }
+
+        return null;
+    }
+
+    private static bool IsInsideOpening(XElement ring, XElement stopAt)
+    {
+        for (var parent = ring.Parent; parent is not null && parent != stopAt; parent = parent.Parent)
+        {
+            if (parent.Name.LocalName == "opening" || IsOpeningType(parent.Name.LocalName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsOpeningType(string localName) => localName is "Window" or "Door";
 
     private static bool IsInteriorRing(XElement ring)
     {
@@ -463,18 +593,37 @@ public static class CityGmlReader
 
     private static bool IsLatitudeFirst(string? srsName)
     {
-        if (string.IsNullOrEmpty(srsName))
+        if (string.IsNullOrWhiteSpace(srsName))
         {
             return false;
         }
 
-        // EPSG geographic CRS (4326/4979) declare latitude-first axis order in
-        // their authoritative definition; many CityGML producers honor that for
-        // urn-form srsName. EPSG:4326 short form and projected CRS stay
-        // longitude/easting-first.
-        return srsName.Contains("EPSG::4326", StringComparison.OrdinalIgnoreCase)
-            || srsName.Contains("EPSG::4979", StringComparison.OrdinalIgnoreCase)
-            || srsName.Contains("EPSG:4979", StringComparison.OrdinalIgnoreCase);
+        // EPSG geographic CRS (4326/4979/4327) declare latitude-first axis order in
+        // their authoritative definition (URNs, versioned URNs, and OGC HTTP/HTTPS URIs).
+        // Short-form EPSG:4326 stays longitude-first to match common GIS usage.
+        var trimmed = srsName.Trim();
+        if (string.Equals(trimmed, "EPSG:4326", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var parts = trimmed.Split([':', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var code = parts.Length > 0 ? parts[^1] : string.Empty;
+        if (code is not ("4326" or "4979" or "4327"))
+        {
+            return false;
+        }
+
+        if (!parts.Any(static p => string.Equals(p, "EPSG", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        return code is "4979" or "4327"
+            || trimmed.Contains("::4326", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("urn:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
     }
 
     // The XML parser has no synchronous cancellation, but it pulls its input in small reads.

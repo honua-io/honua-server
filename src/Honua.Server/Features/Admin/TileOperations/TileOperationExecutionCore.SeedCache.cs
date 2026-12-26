@@ -161,7 +161,7 @@ internal sealed partial class TileOperationExecutionCore
             return;
         }
 
-        await CloudTileCache.TryWriteAsync(new CloudTileCacheWriteRequest
+        await CloudTileCache.WriteOrThrowAsync(new CloudTileCacheWriteRequest
         {
             Storage = unit.Cache.Storage,
             StorageOptions = unit.Cache.StorageOptions,

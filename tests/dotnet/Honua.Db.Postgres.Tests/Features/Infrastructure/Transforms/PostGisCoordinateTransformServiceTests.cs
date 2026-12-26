@@ -391,6 +391,31 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
     // --- Antimeridian extent tests ---
 
     [IntegrationTest]
+    public async Task TransformExtentAsync_AntimeridianCrossingToNztm_ContainsNorthernCorners()
+    {
+        // In NZTM (EPSG:2193, central meridian 173E), the northern edge at -35S is wider
+        // than the southern edge at -45S, so taking X bounds from only the southern corners
+        // drops the northeast/northwest portions of the requested box.
+        var northWest = await _service!.TransformPointAsync(178.0, -35.0, 4326, 2193);
+        var northEast = await _service.TransformPointAsync(-178.0, -35.0, 4326, 2193);
+        var southWest = await _service.TransformPointAsync(178.0, -45.0, 4326, 2193);
+        var southEast = await _service.TransformPointAsync(-178.0, -45.0, 4326, 2193);
+        var extent = await _service.TransformExtentAsync(178.0, -45.0, -178.0, -35.0, 4326, 2193);
+
+        extent.Should().NotBeNull();
+        northWest.Should().NotBeNull();
+        northEast.Should().NotBeNull();
+        southWest.Should().NotBeNull();
+        southEast.Should().NotBeNull();
+
+        var box = extent!.Value;
+        box.MinX.Should().BeLessThanOrEqualTo(Math.Min(northWest!.Value.X, southWest!.Value.X) + 1.0);
+        box.MaxX.Should().BeGreaterThanOrEqualTo(Math.Max(northEast!.Value.X, southEast!.Value.X) - 1.0);
+        box.MinY.Should().BeLessThanOrEqualTo(Math.Min(southWest.Value.Y, southEast.Value.Y) + 1.0);
+        box.MaxY.Should().BeGreaterThanOrEqualTo(Math.Max(northWest.Value.Y, northEast.Value.Y) - 1.0);
+    }
+
+    [IntegrationTest]
     public async Task TransformExtentAsync_AntimeridianCrossing_ProducesFiniteValues()
     {
         // Transform corners of an antimeridian-crossing extent individually
