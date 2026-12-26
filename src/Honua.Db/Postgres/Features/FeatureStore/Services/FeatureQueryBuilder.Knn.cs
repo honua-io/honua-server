@@ -85,13 +85,13 @@ internal sealed partial class FeatureQueryBuilder
             Query = query,
             GeometryStorageType = geometryStorageType
         };
-        AppendPlanarKnnOrdering(sql, planarRequest, ref paramIndex);
+        paramIndex = AppendPlanarKnnOrdering(sql, planarRequest, paramIndex);
     }
 
-    private void AppendPlanarKnnOrdering(
+    private int AppendPlanarKnnOrdering(
         StringBuilder sql,
         PlanarOrderRequest request,
-        ref int paramIndex)
+        int paramIndex)
     {
         var geometryOperand = _geometryProcessor.GetGeometryOperand(request.GeometryStorageType, layerSrid: request.Query.SpatialReferenceSrid);
         var filterGeometryPlanar = _geometryProcessor.BuildSpatialFilterGeometryExpression(request.SpatialFilter, request.Query, ref paramIndex);
@@ -103,6 +103,7 @@ internal sealed partial class FeatureQueryBuilder
         }
 
         sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {distance}, {DatabaseSchema.ObjectIdColumn}");
+        return paramIndex;
     }
 
     private bool TryAppendGuardedGeodesicOrdering(StringBuilder sql, GeodesicOrderRequest request)
