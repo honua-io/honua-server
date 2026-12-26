@@ -147,6 +147,7 @@ shard_projects = _load_sibling("shard_projects").shard_projects
 protocol_proofs = _load_sibling("protocol_change_proofs")
 time_budget = _load_sibling("shard_time_budget")
 run_all_pins = _load_sibling("shard_run_all_pins")
+type_references = _load_sibling("shard_type_references")
 apply_time_budget = time_budget.apply_time_budget
 
 
@@ -511,6 +512,15 @@ def count_test_class_hits(
     return hits
 
 
+def count_type_reference_hits(
+    root: Path, config: dict[str, Any], changed_files: Sequence[str]
+) -> dict[str, int] | None:
+    return type_references.count_type_reference_hits(
+        (root, config, changed_files),
+        (load_shard_coverage, runnable_methods, shard_projects),
+    )
+
+
 def resolve_run_all_pins(root: Path, config: dict[str, Any]) -> list[str]:
     if not config.get(run_all_pins.RUN_ALL_PINS_KEY):
         return []
@@ -577,6 +587,7 @@ class SelectionInputs(NamedTuple):
     test_class_hits: dict[str, int] | None = None
     protocol_shards: tuple[str, ...] = ()
     run_all_pins: tuple[str, ...] = ()
+    type_reference_hits: dict[str, int] | None = None
 
 
 def project_scope(projects: list[str] | None) -> str:
@@ -633,6 +644,7 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
             "test_class_hits": (inputs.test_class_hits or {}).get(name, 0),
             "path_hits": count_path_hits(shard, changed_files),
             "priority_source_hits": count_priority_source_hits(name, changed_files, config),
+            "type_reference_hits": (inputs.type_reference_hits or {}).get(name, 0),
             "project_affected": project_affected(shard, inputs.affected_projects),
             "dispatch_rank": float(shard.get("dispatch_rank") or 0.0),
             "timeout_minutes": shard.get("timeout_minutes"),
@@ -642,7 +654,7 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
         })
     ranked.sort(key=lambda entry: (
         not entry["protocol_required"], -entry["test_class_hits"], -entry["path_hits"], -entry["priority_source_hits"],
-        not entry["project_affected"], -entry["dispatch_rank"], entry["name"],
+        -entry["type_reference_hits"], not entry["project_affected"], -entry["dispatch_rank"], entry["name"],
     ))
     return interleave_split_families(ranked), reason
 
@@ -740,7 +752,8 @@ def interleave_split_families(ranked: Sequence[dict[str, Any]]) -> list[dict[str
 
     def tie(entry: dict[str, Any]) -> tuple[Any, ...]:
         return (not entry.get("protocol_required", False), -entry["test_class_hits"], -entry["path_hits"],
-                -entry.get("priority_source_hits", 0), not entry["project_affected"])
+                -entry.get("priority_source_hits", 0), -entry.get("type_reference_hits", 0),
+                not entry["project_affected"])
 
     keyed = [(tie(entry), round_of(entry), position, entry) for position, entry in enumerate(ranked)]
     return [entry for *_, entry in sorted(keyed, key=lambda item: item[:3])]
@@ -996,7 +1009,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                              len(config["shards"]) if budget else args.cap,
                              count_test_class_hits(root, config, changed_files),
                              tuple(proofs.server_shards),
-                             tuple(resolve_run_all_pins(root, config)))
+                             tuple(resolve_run_all_pins(root, config)),
+                             count_type_reference_hits(root, config, changed_files))
     if full_shard_triggers(config, changed_files):
         return emit(select_full(config, changed_files, inputs), config, args)
     result = select(config, changed_files, inputs)

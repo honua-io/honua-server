@@ -86,9 +86,9 @@ restart_honua() {
 }
 
 smoke_fixture() {
-  curl -fsS "${SERVICE_URL}" >/dev/null
-  curl -fsS "${LAYER_URL}" >/dev/null
-  curl -fsS "${QUERY_URL}" | jq -e '.features | length > 0' >/dev/null
+  curl -fsS "${SERVICE_URL}" | jq -e 'type == "object" and (has("error") | not)' >/dev/null
+  curl -fsS "${LAYER_URL}" | jq -e 'type == "object" and (has("error") | not)' >/dev/null
+  curl -fsS "${QUERY_URL}" | jq -e 'type == "object" and (has("error") | not) and (.features | length > 0)' >/dev/null
 }
 
 python3 "${ROOT_DIR}/scripts/docker/quickstart.py" --init-only
