@@ -251,6 +251,6 @@ public sealed class OData401Wave3RegressionTests
     {
         var filterService = new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>());
         var adapter = new ODataQueryParameterAdapter(filterService, Options.Create(new ODataOptions()), NullLogger<ODataQueryParameterAdapter>.Instance);
-        return new ODataQueryService(filterService, adapter, null!);
+        return new ODataQueryService(filterService, adapter, Substitute.For<IQueryProcessor>());
     }
 }
