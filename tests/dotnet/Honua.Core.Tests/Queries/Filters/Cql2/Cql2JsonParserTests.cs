@@ -469,8 +469,9 @@ public class Cql2JsonParserTests
 
         var expression = _parser.Parse(json);
 
-        var literal = expression.Should().BeOfType<SpatialExpression>().Subject.Geometry;
-        var parsed = new NetTopologySuite.IO.WKBReader().Read(literal.Wkb);
+        var spatial = expression.Should().BeOfType<SpatialPredicate>().Subject;
+        var literal = spatial.Right.Should().BeOfType<GeometryLiteral>().Subject;
+        var parsed = new WKBReader().Read(literal.Wkb);
         parsed.EnvelopeInternal.MaxX.Should().Be(4);
         parsed.EnvelopeInternal.MaxY.Should().Be(4);
     }
