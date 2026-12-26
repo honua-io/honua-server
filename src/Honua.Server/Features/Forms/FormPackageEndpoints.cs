@@ -37,9 +37,10 @@ internal static class FormPackageEndpoints
 
         admin.MapPost("", HandleCreateDraft)
             .WithName("CreateFormDraft")
-            .WithSummary("Create a new Form Draft.")
+            .WithSummary("Create a new Form Draft (supports Idempotency-Key).")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .Produces<FormPackageVersion>(StatusCodes.Status201Created);
+            .Produces<FormPackageVersion>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         admin.MapFormXlsFormEndpoints();
 
@@ -79,15 +80,17 @@ internal static class FormPackageEndpoints
         admin.MapPost("/{formId}/versions/{formVersion:int}/publish", HandlePublish)
             .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
             .WithName("GoLiveFormDraft")
-            .WithSummary("Validate a Form Draft and go live with an immutable Released Version.")
+            .WithSummary("Validate a Form Draft and go live with an immutable Released Version (supports If-Match).")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .Produces<FormPackageVersion>();
+            .Produces<FormPackageVersion>()
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
 
         admin.MapPost("/{formId}/versions/{formVersion:int}/reopen", HandleReopen)
             .WithName("ReopenFormVersion")
-            .WithSummary("Create a new Form Draft from a Released Version.")
+            .WithSummary("Create a new Form Draft from a Released Version (supports Idempotency-Key).")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .Produces<FormPackageVersion>();
+            .Produces<FormPackageVersion>()
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         var runtime = endpoints.MapGroup("/api/v{version:apiVersion}/forms")
             .WithApiVersionSet()

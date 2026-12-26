@@ -28,6 +28,7 @@ internal static partial class AdminLayerAuthoringEndpoints
             return problem!;
         }
 
+        context.Response.Headers.ETag = saved.Etag;
         var response = new LayerRelationshipBatchResponse
         {
             Layers = request.Layers.Select(item => BuildRelationshipResponse(
@@ -56,11 +57,17 @@ internal static partial class AdminLayerAuthoringEndpoints
                 $"Supply between 1 and {MaxRelationshipBatchLayers} distinct layers."));
         }
 
+        var expectedIfMatch = AdminPreconditions.ReadIfMatch(context);
         for (var attempt = 1; attempt <= MetadataMutationMaxAttempts; attempt++)
         {
             // Resolve every resource and field again after an ETag conflict. Relationships
             // built from an older snapshot must never be applied to a new graph blindly.
             var snapshot = await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            if (expectedIfMatch is not null && !AdminPreconditions.ETagMatches(expectedIfMatch, snapshot.Etag))
+            {
+                return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status412PreconditionFailed,
+                    "The catalog metadata changed since the relationships were read. Reload and retry."));
+            }
             var replacements = new Dictionary<string, MetadataV2Object>(StringComparer.Ordinal);
             foreach (var item in request.Layers)
             {
@@ -113,6 +120,12 @@ internal static partial class AdminLayerAuthoringEndpoints
             }
             catch (Exception ex) when (IsEtagMismatch(ex))
             {
+                if (expectedIfMatch is not null)
+                {
+                    return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status412PreconditionFailed,
+                        "The catalog metadata changed since the relationships were read. Reload and retry."));
+                }
+
                 continue;
             }
 

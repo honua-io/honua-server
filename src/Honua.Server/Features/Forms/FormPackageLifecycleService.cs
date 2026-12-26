@@ -5,6 +5,7 @@ using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
+using Honua.Server.Features.Admin;
 using Honua.ServiceDefaults;
 using System.Text.Json;
 
@@ -58,8 +59,24 @@ internal sealed class FormPackageLifecycleService
                 "formId must be 1-128 ASCII letters, digits, hyphens or underscores, and must not be a reserved route segment.");
         }
 
+        var idempotencyRead = AdminPreconditions.ReadIdempotencyKey(context);
+        if (idempotencyRead.Error is not null)
+        {
+            return idempotencyRead.Error;
+        }
+
         var actor = ActorResolver.Resolve(context, ActorResolution.SubjectOrName);
-        var version = await _store.SaveDraftAsync(package, actor, context.RequestAborted).ConfigureAwait(false);
+        var idempotency = BuildDraftIdempotency(context, idempotencyRead.Key, package);
+        var created = await _store.SaveDraftIdempotentAsync(
+            new FormDraftCreateRequest { Package = package, Actor = actor, Idempotency = idempotency },
+            context.RequestAborted).ConfigureAwait(false);
+        if (created.IsConflict || created.Version is null)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status409Conflict, "Idempotency-Key was already used with a different form draft request.");
+        }
+
+        var version = created.Version;
         ApplyVersionHeaders(context.Response, version, noStore: true);
         await RecordAuditAsync(context, "forms.package.save_draft", version.FormId, AuditOutcome.Success, $"{{\"version\":{version.Version}}}")
             .ConfigureAwait(false);
@@ -67,6 +84,21 @@ internal sealed class FormPackageLifecycleService
         FormPackageLog.DraftSaved(_logger, version.FormId, version.Version);
         return Results.Json(version, FormPackageJsonContext.Default.FormPackageVersion, statusCode: StatusCodes.Status201Created);
     }
+
+    private static FormCreateIdempotency? BuildDraftIdempotency(
+        HttpContext context,
+        string? key,
+        FormPackageDocument package)
+        => key is null
+            ? null
+            : new FormCreateIdempotency
+            {
+                Scope = "forms.create_draft",
+                ActorHash = AdminPreconditions.HashActor(context),
+                Key = key,
+                RequestHash = AdminPreconditions.HashSha256Hex(
+                    JsonSerializer.SerializeToUtf8Bytes(package, FormPackageJsonContext.Default.FormPackageDocument))
+            };
 
     public async Task<IResult> GetAdminCurrentAsync(HttpContext context, string formId)
     {
@@ -148,6 +180,13 @@ internal sealed class FormPackageLifecycleService
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, $"Form package '{formId}' version {version} was not found.");
         }
 
+        var expectedIfMatch = AdminPreconditions.ReadIfMatch(context);
+        if (expectedIfMatch is not null && !AdminPreconditions.ETagMatches(expectedIfMatch, packageVersion.ETag))
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status412PreconditionFailed, "The form draft changed since it was read. Reload and retry publish.");
+        }
+
         var validation = await _validator.ValidateForPublishAsync(packageVersion.Package, context.RequestAborted).ConfigureAwait(false);
         if (!validation.IsValid)
         {
@@ -181,9 +220,32 @@ internal sealed class FormPackageLifecycleService
 
     public async Task<IResult> ReopenAsync(HttpContext context, string formId, int version)
     {
+        var idempotencyRead = AdminPreconditions.ReadIdempotencyKey(context);
+        if (idempotencyRead.Error is not null)
+        {
+            return idempotencyRead.Error;
+        }
+
         var actor = ActorResolver.Resolve(context, ActorResolution.SubjectOrName);
-        var draft = await _store.ReopenAsync(formId, version, actor, context.RequestAborted).ConfigureAwait(false);
-        if (draft is null)
+        var idempotency = idempotencyRead.Key is null
+            ? null
+            : new FormCreateIdempotency
+            {
+                Scope = "forms.reopen",
+                ActorHash = AdminPreconditions.HashActor(context),
+                Key = idempotencyRead.Key,
+                RequestHash = AdminPreconditions.HashSha256Hex($"{formId}|{version}")
+            };
+        var reopened = await _store.ReopenIdempotentAsync(
+            new FormReopenRequest { FormId = formId, PublishedVersion = version, Actor = actor, Idempotency = idempotency },
+            context.RequestAborted).ConfigureAwait(false);
+        if (reopened.IsConflict)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status409Conflict, "Idempotency-Key was already used with a different reopen request.");
+        }
+
+        if (reopened.Version is not { } draft)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, $"Published form package '{formId}' version {version} was not found.");
         }
