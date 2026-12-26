@@ -94,6 +94,44 @@ public sealed class McpPublishMapIntegrationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp")]
+    [Endpoint("GET /api/v1/admin/proposals/{id}")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    public async Task ToolsCall_PublishMap_ArgumentsWithACredential_ShowsEveryOtherArgument()
+    {
+        var proposalId = await ProposePublishMapAsync(_agentClient, new
+        {
+            title = "Watershed Risk Map",
+            routeSlug = $"mcp-shown-{Guid.NewGuid():N}",
+            contentPayload = new
+            {
+                version = 8,
+                name = "Watershed",
+                sources = new { rivers = new { type = "raster", tiles = new[] { "https://tiles.example/{z}/{x}/{y}.png?token=c2VjcmV0" } } },
+                layers = Array.Empty<object>(),
+            },
+            visibility = "public",
+        });
+        using var human = await EmulatedHumanApprovalSession.CreateClientAsync(_fixture.Services, () => _fixture.CreateClient());
+
+        var answer = await human.GetStringAsync($"/api/v1/admin/proposals/{proposalId}");
+        using var review = await human.GetAsync($"/api/v1/admin/proposals/{proposalId}/approval-review");
+        var approval = await ApproveAsync(human, proposalId);
+
+        answer.Should().NotContain("c2VjcmV0");
+        (await review.Content.ReadAsStringAsync()).Should().Contain("[REDACTED]").And.NotContain("c2VjcmV0");
+        var proposal = JsonSerializer.Deserialize<JsonElement>(answer);
+        proposal.GetProperty("summary").GetString().Should().Contain("with visibility \"public\"");
+        var payload = JsonSerializer.Deserialize<JsonElement>(proposal.GetProperty("executionPayload").GetString()!);
+        payload.GetProperty("arguments").GetString().Should().Contain("\"visibility\":\"public\"")
+            .And.Contain("{y}.png?token=[REDACTED]");
+        proposal.GetProperty("warnings").EnumerateArray().Select(static warning => warning.GetString())
+            .Should().Contain("1 credential value is replaced with [REDACTED].");
+        approval.GetProperty("status").GetString().Should().Be("Succeeded");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp")]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
     [Endpoint("GET /api/v1/published/{*routeSlug}")]
     public async Task ToolsCall_PublishMap_PrivateVisibility_AllowsApprovingOwnerAndRefusesOthers()

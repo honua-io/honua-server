@@ -67,7 +67,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
              string.Equals(candidate.Metadata.Id, serviceName, StringComparison.Ordinal)) &&
             IsFeatureServerService(graph, candidate));
         return hasFeatureCandidate
-            ? ResolveUniquePublishedFeatureService(graph, serviceName, layerId: null)
+            ? ResolveUniqueFeatureServiceForAdminRead(graph, serviceName, layerId: null)
             : null;
     }
 

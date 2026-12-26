@@ -53,6 +53,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // Set when the source is read inside a transaction the caller already holds.
         public NpgsqlTransaction? EnclosingTransaction { get; init; }
 
+        // The table layers are published from, when the source is a staging table that is about to replace it.
+        public string? PublishedTable { get; init; }
+
         public bool SourceIsCatalog => ForeignConnectionId is null;
 
         public LayerSource SourceIn(NpgsqlTransaction sourceTransaction) => new(sourceTransaction, ForeignConnectionId);

@@ -151,6 +151,22 @@ public sealed partial class CogReprojectedHttpTests : IAsyncLifetime
         outside.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    // protects=clients learn why a file cannot be drawn as asked; fails_when=a problem found in the file is answered as a
+    // missing tile; no_claim=problems found before the file is read.
+    [EmulatorTest(BucketEnv, RegionEnv, AccessKeyEnv, SecretKeyEnv, ServiceUrlEnv, ForcePathStyleEnv)]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{format}")]
+    public async Task StandaloneTile_BandTheFileDoesNotHave_ReturnsTheParameterError()
+    {
+        var (row, col) = CenterTile(Utm33Grid, 12);
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/api/v1/cloud-rasters/{_utmRegistrationId}/tiles/{Utm33Grid}/12/{col}/{row}.png?bands=9&rescale=0,255");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("invalid_parameter");
+    }
+
     // protects=a tile beside the image is a missing tile; fails_when=it becomes an error or an empty image;
     // no_claim=tiles partly covered by the image.
     [EmulatorTest(BucketEnv, RegionEnv, AccessKeyEnv, SecretKeyEnv, ServiceUrlEnv, ForcePathStyleEnv)]

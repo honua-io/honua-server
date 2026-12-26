@@ -3,7 +3,7 @@
 
 namespace Honua.Protocols.GeoServices.NAServer;
 
-internal sealed record NAServerLengthUnit(string EsriName, double MetersPerUnit)
+internal sealed record NAServerLengthUnit(string WireName, double MetersPerUnit)
 {
     public static readonly NAServerLengthUnit Meters = new("esriNAUMeters", 1);
     public static readonly NAServerLengthUnit Kilometers = new("esriNAUKilometers", 1_000);

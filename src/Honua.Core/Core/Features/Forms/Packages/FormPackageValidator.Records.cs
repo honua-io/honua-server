@@ -36,13 +36,14 @@ public sealed partial class FormPackageValidator
                 Values = new(values, values.Comparer),
                 Attachments = attachments
             };
+            var answers = new SubmittedAnswers(package, request);
             if (FormXlsFormExpressions.IsEnabled(package) && issues.Count == 0)
             {
                 // Record validation accepts answers and descriptors without the full submission geometry channel.
-                NormalizeXlsSubmission(package, new(request, target.Resource) { RequireVirtualAnswers = false }, issues);
+                NormalizeXlsSubmission(new(answers, target.Resource) { RequireVirtualAnswers = false }, issues);
             }
-            ValidateSubmittedValues(package, request, target.Resource, issues);
-            ValidateSubmittedAttachments(package, (request, target.Resource), issues);
+            ValidateSubmittedValues(answers, target.Resource, issues);
+            ValidateSubmittedAttachments(answers, target.Resource, issues);
         }
 
         return CreateResult(issues);
@@ -55,15 +56,19 @@ public sealed partial class FormPackageValidator
             return true;
         }
 
-        if (ReadRangeDecimal(minimum) is decimal minDecimal &&
-            ReadRangeDecimal(maximum) is decimal maxDecimal &&
-            ReadRangeDecimal(value) is decimal numberDecimal)
+        return CompareNumbers(minimum, value) is not <= 0 || CompareNumbers(value, maximum) is not <= 0;
+    }
+
+    private static int? CompareNumbers(JsonElement left, JsonElement right)
+    {
+        if (ReadRangeDecimal(left) is { } leftDecimal && ReadRangeDecimal(right) is { } rightDecimal)
         {
-            return minDecimal > maxDecimal || numberDecimal < minDecimal || numberDecimal > maxDecimal;
+            return leftDecimal.CompareTo(rightDecimal);
         }
 
-        return !TryReadFiniteDouble(minimum, out var min) || !TryReadFiniteDouble(maximum, out var max) ||
-            !TryReadFiniteDouble(value, out var number) || min > max || number < min || number > max;
+        return TryReadFiniteDouble(left, out var leftNumber) && TryReadFiniteDouble(right, out var rightNumber)
+            ? leftNumber.CompareTo(rightNumber)
+            : null;
     }
 
     private static decimal? ReadRangeDecimal(JsonElement value)

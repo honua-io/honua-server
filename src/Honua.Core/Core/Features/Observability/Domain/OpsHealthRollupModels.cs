@@ -54,7 +54,7 @@ public sealed record OpsHealthVitalsPoint
 
     public required double CacheHitRatio { get; init; }
 
-    public required double ErrorRate { get; init; }
+    public required double? ErrorRate { get; init; }
 }
 
 public sealed record OpsHealthRollupSample

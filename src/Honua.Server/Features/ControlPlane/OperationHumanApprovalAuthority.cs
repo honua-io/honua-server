@@ -327,6 +327,9 @@ internal sealed partial class OperationHumanApprovalAuthority(
         {
             throw new HumanApprovalRequiredException();
         }
+
+        if (ProposalContentView.Of(proposal).Refusal is { } refusal)
+            throw new ProposalNotShownInFullException(refusal);
     }
 
     private OperationHumanApprovalCapability ReadCapability(string? token)
@@ -396,6 +399,8 @@ internal sealed class HumanApprovalRefusedException(OperationApprovalDenialReaso
 {
     public OperationApprovalDenialReason Reason { get; } = reason;
 }
+
+internal sealed class ProposalNotShownInFullException(string refusal) : InvalidOperationException(refusal);
 
 internal sealed class SecondApproverRequiredException() : HumanApprovalRequiredException(
     "This server requires a second person to approve changes: you requested this one, so another approver must approve it in Console.");

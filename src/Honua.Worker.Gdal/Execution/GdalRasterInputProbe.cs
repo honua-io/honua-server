@@ -119,7 +119,18 @@ internal static class GdalRasterInputProbe
                 JobExecutionResult.InvalidInput($"{prefix}: unable to verify raster input with GDAL ({detail})."));
         }
 
-        return ParseAndAdmitJson(commandResult.StandardOutput, request.Options, prefix);
+        return AdmitOpenedInput(
+            request.InputPath, ParseAndAdmitJson(commandResult.StandardOutput, request.Options, prefix));
+    }
+
+    public static RasterInputProbeResult AdmitOpenedInput(string inputPath, RasterInputProbeResult admission)
+    {
+        if (admission.IsAdmitted)
+        {
+            RasterExecutionRecorder.Current?.ObserveOpenedInput(inputPath, admission.Dimensions);
+        }
+
+        return admission;
     }
 
     public static RasterInputProbeResult ParseAndAdmitJson(

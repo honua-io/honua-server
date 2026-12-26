@@ -722,9 +722,8 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             using var activity = StartUpdateActivity("patch", layerId);
             var expectedFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(existing, resource);
 
-            // PATCH merges a read snapshot. Always revalidate it inside the write
-            // transaction so omitted properties and geometry cannot overwrite concurrent
-            // changes, including requests without an explicit If-Match precondition.
+            // PATCH is validated against a read snapshot. Always revalidate it inside the write
+            // transaction, including requests without an explicit If-Match precondition.
             var expectedStateToken = FeatureStateToken.FromReadSnapshot(existing);
             var preconditionInput = new OgcFeatureEntityTag.PreconditionInput
             {
@@ -881,6 +880,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     }
 
                     attributesBuilder.Remove(existingKey);
+                    removals.Add(existingKey);
                 }
             }
             else
@@ -920,6 +920,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                         ObjectId = objectId,
                         IfMatch = ifMatch,
                         ClearAllProperties = patchRequest.HasProperties && patchRequest.Properties is null,
+                        PatchChange = new(existing, submittedAttributes.Value!.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase))
+                        {
+                            NamesGeometry = patchRequest.HasGeometry
+                        },
                         ExpectedStateToken = expectedStateToken,
                         ServiceName = layerValidation.Service?.Metadata.Name,
                         PublicLayerId = publication.LayerIndex
@@ -1077,7 +1081,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         FeatureEditResult result;
         using (Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(outboxScopeData))
         {
-            result = await _featureWriter.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
+            result = await _featureWriter.ApplyEditsAsync(layerId, OgcPatchPayloadHelpers.OnlyPatchChanges(editBatch, request.PatchChange), cancellationToken).ConfigureAwait(false);
         }
 
         await OgcFeatureEditGate.RunAfterAsync(gateTarget, editBatch, result).ConfigureAwait(false);
@@ -2147,7 +2151,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             }
         }
 
-        return ApplyJsonMergePatch(existingValue, patchObject);
+        var merged = ApplyJsonMergePatch(existingValue, patchObject);
+        // Validation keeps the digits of a JSON field only when it gets JSON.
+        return field?.Type == MetadataV2FieldType.Json
+            ? OgcPatchPayloadHelpers.ToJsonElement(merged)
+            : merged;
     }
 
     private static Dictionary<string, object?> ApplyJsonMergePatch(
@@ -2196,7 +2204,8 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 jsonObject = dict.ToDictionary(static kvp => kvp.Key, static kvp => kvp.Value, StringComparer.Ordinal);
                 return true;
             case JsonElement { ValueKind: JsonValueKind.Object } element:
-                jsonObject = (Dictionary<string, object?>)JsonElementConverter.ConvertToObject(element)!;
+                jsonObject = element.EnumerateObject()
+                    .ToDictionary(static member => member.Name, static member => OgcPatchPayloadHelpers.ReadMember(member.Value), StringComparer.Ordinal);
                 return true;
             default:
                 jsonObject = null;

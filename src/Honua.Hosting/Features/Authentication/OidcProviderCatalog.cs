@@ -142,6 +142,26 @@ internal static class OidcProviderCatalog
         return providers;
     }
 
+    public static bool HasTokenIssuer(OidcAuthenticationOptions options) => TokenIssuers(options).Any();
+
+    // Only providers from the server's own settings: the bearer handler of /mcp refuses the token of a provider added in Console.
+    public static IReadOnlyList<string> GetMcpAuthorizationServers(OidcAuthenticationOptions options)
+        => TokenIssuers(options, OidcAuthenticationExtensions.EmptyRuntimeProviderSource.Instance)
+            .Where(provider => options.McpAuthorizationProviders.Contains(provider.Key, StringComparer.OrdinalIgnoreCase))
+            .Select(static provider => provider.Authority!)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+    private static IEnumerable<OidcProviderRegistration> TokenIssuers(
+        OidcAuthenticationOptions options,
+        IOidcRuntimeProviderSource? runtime = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return options.Enabled
+            ? GetProviders(options, runtime).Where(static provider => provider.IsValid && !string.IsNullOrWhiteSpace(provider.Authority))
+            : [];
+    }
+
     public static bool TryResolveProvider(
         OidcAuthenticationOptions options,
         string providerKey,

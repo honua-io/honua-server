@@ -134,6 +134,19 @@
       ]
     },
     {
+      "url": "https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts",
+      "sources": [
+        "docker/monitoring/prometheus/alerts.yml"
+      ],
+      "why": "runbook_url for the raster queue, scratch and output-size alerts. One row per alert with its diagnosis and fix.",
+      "alerts": [
+        "HonuaRasterQueueStale",
+        "HonuaRasterArtifactBytesAbnormal",
+        "HonuaRasterScratchLow",
+        "HonuaRasterScratchExhausted"
+      ]
+    },
+    {
       "url": "https://honua.io/docs/guides/deploy/troubleshooting/#rate-limiting",
       "sources": [
         "docs/guides/deploy/examples/prometheus-alerts.yml"

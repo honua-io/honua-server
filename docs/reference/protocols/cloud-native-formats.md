@@ -75,7 +75,7 @@ change in cloud storage invalidates the cached IFD and refreshes metadata automa
 A reprojected tile reads the coarsest overview that is still as detailed as the tile, so build overviews
 for the zooms you want to serve, for example with `gdal_translate -of COG`. Nodata pixels stay transparent
 and never blend into their neighbours, and neither do pixels hidden by the file's internal mask. The mask
-is not applied to tiles that are served as they are stored. Longitudes run from -180 to 180: rewrap a file that covers
+is not applied to tiles that are served as they are stored, except when they are drawn with render parameters. Longitudes run from -180 to 180: rewrap a file that covers
 0 to 360 before you register it. Files outside `EPSG:3857` and `EPSG:4326` use the PostGIS
 projection definitions.
 
@@ -96,8 +96,48 @@ be drawn is left out of a map as long as another file has imagery there.
 A tile matrix set with 512-pixel tiles can need more source tiles than the default limit of 16; raise the limit for it.
 
 The per-tile limits are `Raster__DynamicTiling__*` in
-[Environment variables](../configuration/environment-variables.md). Render parameters
-such as `rescale` apply only to tiles stored on the WebMercatorQuad grid; a reprojected tile refuses them with `501`.
+[Environment variables](../configuration/environment-variables.md).
+
+### Render parameters
+
+The standalone COG tile route draws `png`, `jpg` and `webp` tiles with the query parameters below, whether the tile
+is stored on the grid or reprojected. Registration still refuses a file that needs reprojection and has two bands or more than three. Without any of them a tile is served as described above. Two requests
+that mean the same rendering get the same `ETag`, whichever spelling they use. Drawn tiles are sent with `Cache-Control: no-store`.
+
+| Parameter | Meaning |
+|---|---|
+| `bands`, or repeated `bidx` | 1-based source bands to draw: one is grey, three are red, green and blue, and a fourth is the opacity. |
+| `expression` | Band math over `b1`, `b2`, …, for example `(b4-b3)/(b4+b3)`. Separate up to four output bands with `;`. |
+| `expressionJson` | The same as a JSON array, for example `["/",["-",["band",4],["band",3]],["+",["band",4],["band",3]]]`. |
+| `rescale` | `min,max` of the values to spread over the display range. Repeat it to give each output band its own range. Values between two of the 256 display levels take the lower one. |
+| `colormapName` or `colormap_name` | A colormap id for a single output band. |
+| `colormap` | Your own colours for a single output band: `{"1":[255,0,0],"2":[0,0,255,128]}` or intervals `[[[0,10],[255,0,0,255]]]`. |
+| `nodata` | The value to treat as missing, in place of the one the file declares. |
+| `resampling` | `nearest` (default) or `bilinear`. Blended samples of whole-number files are rounded to whole numbers. |
+| `returnMask` or `return_mask` | `false` draws missing pixels opaque black. The default leaves them transparent. |
+
+`GET /api/v1/raster/colormaps` lists the colormap ids, and `GET /api/v1/raster/colormaps/{colormapId}` returns the 256
+colours of one. Every sampled colormap also has a reversed form ending in `_r`. Both routes are public, because they return
+the same reference data to everyone. Sources and licences of the colours are in
+[THIRD-PARTY-NOTICES.md](https://github.com/honua-io/honua-server/blob/trunk/THIRD-PARTY-NOTICES.md).
+
+A colormap given in `colormap` is matched to the sample values, or to the rescaled values when `rescale` is present.
+Values it does not list are transparent. An interval includes its lower bound and excludes its upper bound.
+An expression that divides by zero, or names a band that is missing at a pixel, leaves the pixel transparent.
+In a file whose zero means white, `rescale`, `colormap`, `colormapName` and `expression` work on the stored numbers. JPEG tiles have no opacity, so transparent pixels are black.
+Web Mercator tiles that have to be blended, reprojected or masked are 512 pixels wide when the file's own tiles are, and 256 otherwise.
+
+A request that cannot be drawn answers `400` with one of these codes. An expression that cannot be read also has
+`position` (the character offset in `expression`) or `jsonPointer` (the entry in `expressionJson`; empty for the whole expression).
+
+| Code | Meaning |
+|---|---|
+| `invalid_parameter` | A value cannot be read, a band does not exist, or a colormap id is unknown. |
+| `conflicting_parameter` | Two parameters ask for different things. The message names both. |
+| `expression_invalid` | The expression is malformed, names no band, or exceeds a limit: 512 characters, 128 nodes, 16 levels, 16 bands or 4 output bands. |
+| `band_count_unsupported` | The rendering gives a number of output bands an image cannot hold, or a colormap has more than one band to colour. |
+| `rescale_required` | The samples are not 8-bit, come from an expression, or are not grey or RGB colours (a palette, CMYK or uncompressed YCbCr), so `rescale` has to say which values to show. |
+| `unsupported_parameter` | The parameter, or the requested output format, is not supported for rendering. |
 
 Imported rasters can be deleted (`DELETE /api/v1/admin/import/raster/{rasterId}`) and have their descriptive metadata updated (`PATCH /api/v1/admin/import/raster/{rasterId}` — `name`/`description`/`acquisitionDate`); cloud-registered COGs use `DELETE /api/v1/admin/cloud-rasters/{id}`. These admin operations are the canonical equivalents of GeoServices REST ImageServer's `deleteRasters`/`updateRaster` — see the [ImageServer admin-op mapping](../compatibility/imageserver-admin-mapping.md).
 

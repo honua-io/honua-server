@@ -129,7 +129,11 @@ def main():
         receipt["imageId"] = info["Id"]
         command("docker", "network", "create", prefix)
         network_created = True
-        postgres = run("postgres", "postgis/postgis:18-3.6", {
+        root = Path(__file__).resolve().parents[6]
+        fixture = (root / "tests/dotnet/Honua.TestKit.Postgres/PostgresFixture.cs").read_text(encoding="utf-8")
+        image_match = re.search(r'public\s+const\s+string\s+DefaultImage\s*=\s*"([^"]+)"\s*;', fixture)
+        require(image_match is not None, "Could not resolve PostgresFixture.DefaultImage")
+        postgres = run("postgres", image_match.group(1), {
             "POSTGRES_USER": "honua", "POSTGRES_DB": "honua", "POSTGRES_PASSWORD": password})
         for _ in range(90):
             try:
@@ -140,7 +144,6 @@ def main():
         else:
             raise AssertionError("Postgres did not become ready")
         # Matches the supported quickstart database initialization.
-        root = Path(__file__).resolve().parents[6]
         sql((root / "docker/init-db.sql").read_text())
         server = start_server("control", Alerts__Enabled="false", MultiTenancy__Enabled="false")
         port = command("docker", "port", server, "8080/tcp").split(":")[-1]

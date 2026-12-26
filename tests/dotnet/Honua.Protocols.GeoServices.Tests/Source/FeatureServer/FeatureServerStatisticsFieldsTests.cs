@@ -70,6 +70,28 @@ public sealed class FeatureServerStatisticsFieldsTests(FeatureServerStatisticsFi
         raw.GetRawText().Should().Be("9007199254740993");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task Statistics_GroupedByBoolean_EmitsSmallIntegerValuesMatchingDeclaredType()
+    {
+        const string statistics = """[{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"n"}]""";
+        using var result = await QueryAsync(serviceQuery: false, statistics, "name LIKE 'statistics-bool-%'", "active");
+        var payload = Payload(result, serviceQuery: false);
+
+        AssertFields(payload, ("active", "esriFieldTypeSmallInteger"), ("n", "esriFieldTypeInteger"));
+        var rows = payload.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("attributes").GetProperty("active"))
+            .ToArray();
+        rows.Should().HaveCount(3);
+        rows.Where(value => value.ValueKind != JsonValueKind.Null)
+            .Should().OnlyContain(value => value.ValueKind == JsonValueKind.Number);
+        rows.Where(value => value.ValueKind == JsonValueKind.Number)
+            .Select(value => value.GetInt32())
+            .Should().BeEquivalentTo([0, 1]);
+        rows.Should().ContainSingle(value => value.ValueKind == JsonValueKind.Null);
+    }
+
     [IntegrationTheory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -378,6 +400,51 @@ public sealed class FeatureServerStatisticsResponseTests
         hugeResponse.Fields.Should().ContainSingle().Which.Type.Should().Be("esriFieldTypeString");
         hugeResponse.Features.Should().ContainSingle().Which.Attributes["total"].Should().Be(beyondDecimal);
     }
+
+    [UnitTest]
+    public void Statistics_BooleanGroupAndAggregate_EmitSmallIntegerOneZero()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "active", Type = MetadataV2FieldType.Boolean, Nullable = true }]
+        };
+        var response = FeatureServerQueryHandler.BuildStatisticsResponse(
+            resource,
+            [new StatisticDefinition { StatisticType = StatisticType.Max, OnStatisticField = "active", OutStatisticFieldName = "max_active" }],
+            ["active"],
+            [
+                new Dictionary<string, object?> { ["active"] = "true", ["max_active"] = "t" },
+                new Dictionary<string, object?> { ["active"] = "false", ["max_active"] = "f" },
+                new Dictionary<string, object?> { ["active"] = true, ["max_active"] = false },
+                new Dictionary<string, object?> { ["active"] = null, ["max_active"] = null }
+            ],
+            false);
+
+        response.Fields!.Select(field => (field.Name, field.Type))
+            .Should().Equal(("active", "esriFieldTypeSmallInteger"), ("max_active", "esriFieldTypeSmallInteger"));
+        response.Features!.Select(feature => feature.Attributes["active"])
+            .Should().Equal(1, 0, 1, null);
+        response.Features!.Select(feature => feature.Attributes["max_active"])
+            .Should().Equal(1, 0, 0, null);
+    }
+
+    [UnitTest]
+    public void Statistics_CountAliasedToBooleanGroupName_IsNotCoercedAsBoolean()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "active", Type = MetadataV2FieldType.Boolean, Nullable = true }]
+        };
+        var response = FeatureServerQueryHandler.BuildStatisticsResponse(
+            resource,
+            [new StatisticDefinition { StatisticType = StatisticType.Count, OnStatisticField = "active", OutStatisticFieldName = "active" }],
+            ["active"],
+            [new Dictionary<string, object?> { ["active"] = 1L }],
+            false);
+
+        response.Fields.Should().ContainSingle().Which.Type.Should().Be("esriFieldTypeInteger");
+        response.Features.Should().ContainSingle().Which.Attributes["active"].Should().Be(1L);
+    }
 }
 
 public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
@@ -410,7 +477,18 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
             Type = MetadataV2FieldType.BigInteger,
             Nullable = true
         });
+        App.UpdateV2ResourceSchemaField(0, new MetadataV2Field
+        {
+            Name = "active",
+            Type = MetadataV2FieldType.Boolean,
+            Nullable = true
+        });
         await App.InsertFeatureAsync(0, "statistics-null-input");
+        await SeedTypedStatisticsFeaturesAsync();
+    }
+
+    private async Task SeedTypedStatisticsFeaturesAsync()
+    {
         await using var connection = await App.Postgres.GetConnectionAsync(App.CurrentSchema!);
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -418,7 +496,10 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
             VALUES
               (0, NULL, '{"name":"statistics-date-input","timestamp":"2024-01-02T03:04:05Z"}'),
               (0, NULL, '{"name":"statistics-big-sum-1","big_amount":9007199254740992}'),
-              (0, NULL, '{"name":"statistics-big-sum-2","big_amount":1}');
+              (0, NULL, '{"name":"statistics-big-sum-2","big_amount":1}'),
+              (0, NULL, '{"name":"statistics-bool-true","active":true}'),
+              (0, NULL, '{"name":"statistics-bool-false","active":false}'),
+              (0, NULL, '{"name":"statistics-bool-null","active":null}');
             """;
         await command.ExecuteNonQueryAsync();
     }

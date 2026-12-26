@@ -257,6 +257,7 @@ public sealed class McpSurfaceHardeningTests
                 builder.UseSetting("Oidc:TokenValidation:ValidateIssuerSigningKey", "true");
                 builder.UseSetting("Oidc:TokenValidation:SymmetricSigningKey", SigningKey);
                 builder.UseSetting("Oidc:Generic:Enabled", "true");
+                builder.UseSetting("Oidc:McpAuthorizationProviders:0", "oidc");
                 builder.UseSetting("Oidc:Generic:Authority", Issuer);
                 builder.UseSetting("Oidc:Generic:ClientId", Rfc8707ResourceAudience);
                 builder.UseSetting("Oidc:Generic:DisplayName", "Test IdP");

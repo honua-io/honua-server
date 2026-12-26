@@ -8,6 +8,7 @@ on:
       - 'scripts/ci/install-promtool.sh'
       - 'tests/python/unit/check_slo_selector.py'
       - 'eng/telemetry/**'
+      - 'docker/monitoring/prometheus/**'
       - 'src/Honua.ServiceDefaults/**'
   push:
     branches: [trunk]
@@ -16,6 +17,7 @@ on:
       - 'scripts/ci/install-promtool.sh'
       - 'tests/python/unit/check_slo_selector.py'
       - 'eng/telemetry/**'
+      - 'docker/monitoring/prometheus/**'
       - 'src/Honua.ServiceDefaults/**'
 
 permissions:
@@ -36,3 +38,5 @@ jobs:
         run: bash scripts/ci/install-promtool.sh "${RUNNER_TEMP}/promtool"
       - name: Verify platform-fault selector
         run: python3 tests/python/unit/check_slo_selector.py --promtool "${RUNNER_TEMP}/promtool/promtool"
+      - name: Test alert rules
+        run: '"${RUNNER_TEMP}/promtool/promtool" test rules docker/monitoring/prometheus/alerts.test.yml'

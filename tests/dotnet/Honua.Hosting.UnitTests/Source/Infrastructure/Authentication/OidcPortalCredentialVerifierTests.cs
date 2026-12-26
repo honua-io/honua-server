@@ -77,6 +77,36 @@ public sealed class OidcPortalCredentialVerifierTests
         ServiceDataEditorAuthorization.ResolveOwnerSubject(validated.Principal).Should().Be("a@b");
     }
 
+    [UnitTest]
+    public async Task VerifyAsync_TokenWithoutASubject_ReturnsNull()
+    {
+        var verifier = CreateVerifier(enabled: true);
+        var token = CreateToken(subject: null, name: "Ada Lovelace", roles: ["editor"], tenantId: null);
+
+        var result = await verifier.VerifyAsync("ada", token, CancellationToken.None);
+
+        result.Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("oid", "sub")]
+    [InlineData("employee_id", "employee_id")]
+    public async Task VerifyAsync_SubjectInAnotherClaim_ProjectsThatSubject(string claimType, string userIdClaimType)
+    {
+        var verifier = CreateVerifier(
+            enabled: true, claimsMapping: new ClaimsMappingOptions { UserIdClaimType = userIdClaimType });
+        var token = CreateToken(
+            subject: null,
+            name: "Ada Lovelace",
+            roles: ["editor"],
+            tenantId: null,
+            additionalClaims: [new Claim(claimType, "user-123")]);
+
+        var result = await verifier.VerifyAsync("ada", token, CancellationToken.None);
+
+        result!.PrincipalId.Should().Be("user-123");
+    }
+
     private static async Task<PortalTokenValidation?> IssueAndValidateBearerAsync(PortalCredentialPrincipal verified)
     {
         var services = new ServiceCollection();
@@ -370,7 +400,7 @@ public sealed class OidcPortalCredentialVerifierTests
     }
 
     private static string CreateToken(
-        string subject,
+        string? subject,
         string name,
         string[] roles,
         string? tenantId,
@@ -383,10 +413,14 @@ public sealed class OidcPortalCredentialVerifierTests
 
         var claims = new List<Claim>
         {
-            new("sub", subject),
             new("name", name),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
         };
+
+        if (subject is not null)
+        {
+            claims.Add(new Claim("sub", subject));
+        }
 
         foreach (var role in roles)
         {

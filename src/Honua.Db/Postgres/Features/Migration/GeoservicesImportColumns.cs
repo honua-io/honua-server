@@ -48,6 +48,34 @@ internal static class GeoservicesImportColumns
         return new GeoservicesImportColumnMap(columns, spatial);
     }
 
+    internal static IEnumerable<string> DescribeChangedFields(GeoservicesLayerInfo layerInfo)
+    {
+        foreach (var column in Map(layerInfo).Columns.Where(static column => column.Renamed))
+        {
+            yield return $"Source field '{column.Field.Name}' was imported as column '{column.ColumnName}' because '{column.SanitizedName}' is reserved or already used.";
+        }
+
+        if (DeclaredGlobalIdField(layerInfo) is { } declared && !HoldsGlobalIds(declared))
+        {
+            yield return $"The source names '{declared.Name}' as its global ID field, but that field does not hold GUIDs, so it was imported as an ordinary field.";
+        }
+    }
+
+    // A publication accepts only a GUID column, so a declared field of another type is passed over.
+    internal static GeoservicesFieldInfo? ResolveGlobalIdField(GeoservicesLayerInfo layerInfo)
+        => DeclaredGlobalIdField(layerInfo) is { } declared && HoldsGlobalIds(declared)
+            ? declared
+            : layerInfo.Fields.FirstOrDefault(static field => field.Type.Equals("esriFieldTypeGlobalID", StringComparison.OrdinalIgnoreCase));
+
+    private static GeoservicesFieldInfo? DeclaredGlobalIdField(GeoservicesLayerInfo layerInfo)
+        => string.IsNullOrWhiteSpace(layerInfo.GlobalIdField)
+            ? null
+            : layerInfo.Fields.FirstOrDefault(field => field.Name.Equals(layerInfo.GlobalIdField, StringComparison.OrdinalIgnoreCase));
+
+    private static bool HoldsGlobalIds(GeoservicesFieldInfo field)
+        => field.Type.Equals("esriFieldTypeGlobalID", StringComparison.OrdinalIgnoreCase)
+            || field.Type.Equals("esriFieldTypeGUID", StringComparison.OrdinalIgnoreCase);
+
     internal static GeoservicesEditorTrackingResolution ResolveEditorTracking(
         GeoservicesLayerInfo layerInfo,
         GeoservicesImportColumnMap map)

@@ -361,10 +361,10 @@ internal sealed partial class ODataBatchHandler
         };
     }
 
-    private static object? ReadJsonPayload(string payload)
+    private static JsonElement ReadJsonPayload(string payload)
     {
         using var document = JsonDocument.Parse(payload);
-        return JsonElementConverter.ConvertToObject(document.RootElement.Clone());
+        return document.RootElement.Clone();
     }
 
     private static string? GetQueryValue(IQueryCollection query, string key)

@@ -37,18 +37,8 @@ internal sealed class GeoServicesFeatureJsonConverter : JsonConverter<GeoService
                 ?? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         }
 
-        GeoServicesGeometry? geometry = null;
+        var (geometry, includeGeometry, clearGeometry) = ReadGeometry(root);
         GeoServicesGeometry? centroid = null;
-        var includeGeometry = false;
-        if (root.TryGetProperty("geometry", out var geometryElement))
-        {
-            includeGeometry = true;
-            if (geometryElement.ValueKind != JsonValueKind.Null)
-            {
-                geometry = JsonSerializer.Deserialize(geometryElement, _geometryTypeInfo) as GeoServicesGeometry;
-            }
-        }
-
         if (root.TryGetProperty("centroid", out var centroidElement) &&
             centroidElement.ValueKind != JsonValueKind.Null)
         {
@@ -60,8 +50,25 @@ internal sealed class GeoServicesFeatureJsonConverter : JsonConverter<GeoService
             Attributes = attributes,
             Geometry = geometry,
             Centroid = centroid,
-            IncludeGeometry = includeGeometry
+            IncludeGeometry = includeGeometry,
+            ClearGeometry = clearGeometry
         };
+    }
+
+    private static (GeoServicesGeometry? Geometry, bool IncludeGeometry, bool ClearGeometry) ReadGeometry(JsonElement root)
+    {
+        if (!root.TryGetProperty("geometry", out var geometryElement))
+        {
+            return (null, false, false);
+        }
+
+        if (geometryElement.ValueKind == JsonValueKind.Null)
+        {
+            return (null, true, true);
+        }
+
+        var geometry = JsonSerializer.Deserialize(geometryElement, _geometryTypeInfo) as GeoServicesGeometry;
+        return (geometry, true, false);
     }
 
     public override void Write(Utf8JsonWriter writer, GeoServicesFeature value, JsonSerializerOptions options)

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 
 namespace Honua.Core.Features.ControlPlane.Abstractions;
 
@@ -22,6 +23,8 @@ public sealed record JobExecutionResult
     public required ExecutionJobStatus Status { get; init; }
 
     public string? ErrorMessage { get; init; }
+
+    public string? ErrorCode { get; init; }
 
     public bool IsRetryable { get; init; } = true;
 
@@ -84,6 +87,15 @@ public interface IJobExecutionContext
     }
 
     Task ThrowIfExecutionLeaseLostAsync(
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    // Tells a job that ran out of time apart from one that was cancelled or whose host stops.
+    bool JobTimeLimitReached => false;
+
+    // Stores the measurements of the attempt on the durable job; a context without one keeps nothing.
+    Task RecordRasterExecutionAsync(
+        RasterExecutionTelemetrySummary summary,
         CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 }

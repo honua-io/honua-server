@@ -47,7 +47,9 @@ public sealed class Wfs20TransactionTargetingTests
         store.Written.Should().HaveCount(2);
         var replayed = store.Written[1];
         replayed.Operations.Should().ContainSingle().Which.Feature!.Value.Attributes["name"].Should().Be("renamed");
-        replayed.Operations[0].Feature!.Value.Attributes["code"].Should().Be("changed elsewhere");
+        replayed.Operations[0].Feature!.Value.Attributes.Should().NotContainKey("code", "untouched attributes stay in the store");
+        replayed.Operations[0].Feature!.Value.PreserveOmittedMaskedAttributes.Should().BeTrue();
+        replayed.Operations[0].Feature!.Value.PreserveOmittedGeometry.Should().BeTrue();
         replayed.Preconditions.Should().ContainSingle()
             .Which.ExpectedStateToken.Should().Be(FeatureStateToken.FromReadSnapshot(RacingStore.ChangedRow));
     }

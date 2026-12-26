@@ -109,16 +109,15 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
         string username,
         string password,
         CancellationToken cancellationToken)
-        => VerifyCoreAsync(username, password, providerKey: null, cancellationToken);
+        => VerifyCoreAsync(password, providerKey: null, cancellationToken);
 
     public Task<PortalCredentialPrincipal?> VerifyForProviderAsync(
         string providerKey,
         string token,
         CancellationToken cancellationToken)
-        => VerifyCoreAsync(username: string.Empty, token, providerKey, cancellationToken);
+        => VerifyCoreAsync(token, providerKey, cancellationToken);
 
     private async Task<PortalCredentialPrincipal?> VerifyCoreAsync(
-        string username,
         string password,
         string? providerKey,
         CancellationToken cancellationToken)
@@ -150,11 +149,9 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             return null;
         }
 
-        var verifiedSubject = principal.FindFirstValue(ClaimTypes.NameIdentifier)
+        var principalId = principal.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? principal.FindFirstValue("sub")
             ?? principal.FindFirstValue("oid");
-        var principalId = verifiedSubject ?? (string.IsNullOrWhiteSpace(username) ? null : username);
-
         if (string.IsNullOrWhiteSpace(principalId))
         {
             OidcAuthenticationLog.PortalCredentialRejected(_logger, "no subject claim");
@@ -238,7 +235,6 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
                 ExpiresAt: bridgedExpiry)
             {
                 HasVerifiedPersonalSubject = hasHumanSession
-                    && !string.IsNullOrWhiteSpace(verifiedSubject)
                     && !string.IsNullOrWhiteSpace(bridged?.Issuer),
             })
         {

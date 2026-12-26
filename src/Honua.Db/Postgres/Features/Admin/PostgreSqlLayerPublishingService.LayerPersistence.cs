@@ -14,6 +14,7 @@
 using System.Globalization;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Db.Postgres.Features.FileImport;
 using Honua.Db.Postgres.Features.Geometry;
 using Npgsql;
 using NpgsqlTypes;
@@ -41,7 +42,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     // One source-backed layer per source table, where a table is named by its schema and name within its database.
-    private sealed record SourceTableKey(Guid? SourceConnectionId, string Schema, string Table);
+    private sealed record SourceTableKey(Guid? SourceConnectionId, string Schema, string Table)
+    {
+        public string[] Relations { get; init; } = [Table];
+    }
+
+    private static SourceTableKey PublishedSourceKey(LayerPublishRequest request, SourceTableKey table)
+        => request.RefreshesPublishedLayer ? table with { Relations = PublishedImportLayers.BoundTables(table.Table) } : table;
 
     private async Task<int?> FindExistingLayerAsync(
         NpgsqlConnection connection,
@@ -52,14 +59,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var sql = $"""
             SELECT layer_id
             FROM {LayersTable}
-            WHERE table_schema = @schema AND table_name = @table
+            WHERE table_schema = @schema AND table_name = ANY(@relations)
               AND source_connection_id IS NOT DISTINCT FROM @sourceConnectionId
+            ORDER BY table_name <> @table, layer_id
             LIMIT 1;
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("@schema", key.Schema);
         command.Parameters.AddWithValue("@table", key.Table);
+        command.Parameters.AddWithValue("@relations", key.Relations);
         AddSourceConnectionParameter(command, key.SourceConnectionId);
 
         var result = await command.ExecuteScalarAsync(cancellationToken);
@@ -191,7 +200,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             await using var databases = await OpenPublicationDatabasesAsync(connectionString, request.ConnectionId, cancellationToken)
                 .ConfigureAwait(false);
             return await FindExistingLayerAsync(
-                    databases.Catalog, null, new SourceTableKey(databases.ForeignConnectionId, schema, request.Table.Trim()), cancellationToken)
+                    databases.Catalog, null, PublishedSourceKey(request, new(databases.ForeignConnectionId, schema, request.Table.Trim())), cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.InvalidSchemaName)

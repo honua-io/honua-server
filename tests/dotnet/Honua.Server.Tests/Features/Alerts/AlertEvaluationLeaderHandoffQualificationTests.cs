@@ -56,7 +56,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
         var hostPort = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
         await using var container = new PostgreSqlBuilder()
-            .WithImage("postgis/postgis:18-3.6")
+            .WithImage(PostgresFixture.DefaultImage)
             .WithDatabase("honua_leader_handoff")
             .WithUsername("honua")
             .WithPassword("leader_handoff_password")

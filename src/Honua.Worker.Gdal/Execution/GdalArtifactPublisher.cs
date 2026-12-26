@@ -125,9 +125,9 @@ internal static partial class GdalArtifactPublisher
                 await using var source = new FileStream(
                     outputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
                 await using var bounded = new BoundedReadStream(source, options.MaxStagedArtifactBytes);
-                content = await staged.Store
-                    .WriteAsync(objectKey, bounded, mediaType, cancellationToken)
-                    .ConfigureAwait(false);
+                content = await ArtifactStoreMeter.MeasureWriteAsync(
+                    () => staged.Store.WriteAsync(objectKey, bounded, mediaType, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
             }
             catch (ArtifactByteLimitException ex)
             {
@@ -205,6 +205,11 @@ internal static partial class GdalArtifactPublisher
         }
 
         var payload = bounded.Payload ?? [];
+        if (GdalRasterDimensionGuard.TryReadRasterDimensions(payload, out var grid))
+        {
+            RasterExecutionRecorder.Current?.ObserveOutputGrid(grid.Width, grid.Height);
+        }
+
         var artifactUri = GdalDataUri.Build(contentType, payload);
         await context.PublishArtifactAsync(artifactUri, cancellationToken).ConfigureAwait(false);
         return null;
@@ -387,7 +392,7 @@ internal static partial class GdalArtifactPublisher
         return new BoundedPayload(buffer, offset, false);
     }
 
-    private sealed class ArtifactByteLimitException : IOException
+    internal sealed class ArtifactByteLimitException : IOException
     {
         public ArtifactByteLimitException(long observedLength)
             : base("Artifact read exceeded the configured byte limit.")

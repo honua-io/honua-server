@@ -15,15 +15,13 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 public sealed partial class JobExecutionServiceTests
 {
-    [UnitTheory]
-    [InlineData(0)]
-    [InlineData(ExecutionWorkerLaunch.MaxSupportedContractVersion + 1)]
-    public async Task ProcessJob_UnsupportedContractVersion_FailsCleanlyWithoutRunningExecutor(int contractVersion)
+    [UnitTest]
+    public async Task ProcessJob_InvalidContractVersion_FailsCleanlyWithoutRunningExecutor()
     {
         var baseJob = CreateProvisioningJob();
         var durable = baseJob with
         {
-            Spec = baseJob.Spec with { ContractVersion = contractVersion }
+            Spec = baseJob.Spec with { ContractVersion = 0 }
         };
         var store = CreateStatefulJobStore(() => durable, updated => durable = updated);
         var queue = Substitute.For<IJobQueue>();
@@ -36,6 +34,31 @@ public sealed partial class JobExecutionServiceTests
 
         Assert.Equal(ExecutionJobStatus.Failed, durable.Status);
         Assert.Contains("contract version", durable.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        await executor.DidNotReceive().ExecuteAsync(
+            Arg.Any<ExecutionJobRecord>(),
+            Arg.Any<IJobExecutionContext>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task ProcessJob_NewerContractVersion_RequeuesForCompatibleWorkerWithoutRunningExecutor()
+    {
+        var baseJob = CreateProvisioningJob();
+        var durable = baseJob with
+        {
+            Spec = baseJob.Spec with { ContractVersion = ExecutionWorkerLaunch.MaxSupportedContractVersion + 1 }
+        };
+        var store = CreateStatefulJobStore(() => durable, updated => durable = updated);
+        var queue = Substitute.For<IJobQueue>();
+        var executor = Substitute.For<IJobExecutor>();
+        executor.Kind.Returns(ExecutionJobKind.Geoprocessing);
+        using var service = new JobExecutionService(queue, store, [executor],
+            new ExecutionJobCancellationTokens(), [], null, NullLogger<JobExecutionService>.Instance);
+
+        await InvokeProcessJobAsync(service, durable.OperationId, durable.ClaimedBy!);
+
+        Assert.Equal(ExecutionJobStatus.Queued, durable.Status);
+        Assert.Null(durable.ClaimedBy);
         await executor.DidNotReceive().ExecuteAsync(
             Arg.Any<ExecutionJobRecord>(),
             Arg.Any<IJobExecutionContext>(),

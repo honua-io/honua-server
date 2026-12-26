@@ -121,7 +121,8 @@ variable changes require restart; file and secret contents are re-read every min
 | "Connection refused" with `Host=localhost` in Docker | Container resolves localhost to itself | Use the compose service name, e.g. `Host=postgres` |
 | Auth failures in Postgres logs | Wrong user/password/database | Verify each part of `ConnectionStrings__DefaultConnection` |
 | Function `st_intersects` does not exist | PostGIS extension missing | `CREATE EXTENSION IF NOT EXISTS postgis;` |
-| Timeouts, "connection pool exhausted" logs | Pool saturation | Raise `Limits__Connections__MaxConnectionPoolSize`/`MaxConcurrentQueries` in steps, or add replicas with smaller pools; see [Scale and tune performance](scaling-and-performance.md) |
+| Log line "The database accepted the connection but did not answer in time" | One slow query, a lock another session holds, or a database that hangs | Find the request by the line's correlation ID. If other requests succeed, check that layer's indexes and locks; if all fail, check the database |
+| Log line "No database connection became free in this server's pool", or "connection pool exhausted" | Pool saturation | Raise `Limits__Connections__MaxConnectionPoolSize`/`MaxConcurrentQueries` in steps, or add replicas with smaller pools; see [Scale and tune performance](scaling-and-performance.md) |
 | "too many clients already" from Postgres | `pool_size × replicas` exceeds `max_connections` | Lower per-replica pool size or raise database `max_connections` |
 
 Connectivity check: `psql -h db.example.com -U honua -d honua -c "SELECT 1;"` and pool state via `GET /monitoring/metrics/connection-pool` (admin).
@@ -217,6 +218,22 @@ Re-running custom code can repeat external effects. Inspect committed results
 before retrying; cancellation and deployment rollback do not undo data writes.
 Automatic remote-to-local reproduction and per-process Git rollback are separate
 capabilities and are not provided by these local commands.
+
+## Raster worker alerts
+
+| Alert | Diagnosis | Fix |
+|---|---|---|
+| `HonuaRasterQueueStale` | No worker takes the job: a local job has waited 5 minutes, or a Batch job 15, and still waits 5 minutes later. A local job that no worker serves is failed after about 17 minutes. `local`: no raster worker runs, or all are busy. `batch`: the compute environment is full, disabled or cannot start the requested size | Start or add workers; for Batch, read the job's status reason and check the compute environment's limits |
+| `HonuaRasterScratchLow` | The worker's scratch volume is more than 90% full | Enlarge the volume behind `GdalWorker__ScratchRoot`, or run fewer jobs per volume |
+| `HonuaRasterScratchExhausted` | A job needed more scratch than was left | Compare `estimate.expectedScratchBytes` with `actual.peakScratchBytes` in the job's `rasterExecution`, then enlarge the volume or reduce the input |
+| `HonuaRasterArtifactBytesAbnormal` | Outputs are over 1 GiB and ten times larger than usual, often a wrong cell size or extent. A worker's first output after a start is not compared | Open the newest raster jobs and compare `actual.outputCells` with what the request needed |
+
+The scratch and output-size alerts cover long-running workers only. A job on AWS Batch runs in a
+one-job worker, which exports no metrics: read its `rasterExecution` instead.
+
+A failed raster job's `failureClass` says what ended it. A job that the worker refused has the outcome
+`refused` and only a `reasonCode`. See
+[Raster execution telemetry](../../reference/raster-execution-telemetry.md#failure-classes).
 
 ## Tiles and rendering
 

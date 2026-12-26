@@ -39,6 +39,7 @@ internal static class GdalZoneAdmission
             }
         }
 
+        RasterExecutionRecorder.Current?.ObserveZones(zones.Count);
         return true;
     }
 }

@@ -59,6 +59,39 @@ public sealed class FeatureServerStatisticsTransferLimitTests(FeatureServerStati
         payload.GetProperty("features").GetArrayLength().Should().Be(FeatureServerStatisticsTransferLimitFixture.MaxRecordCount);
         payload.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task Statistics_PagedGroupsWithoutOrderBy_ReturnsGroupsInStableAscendingOrder()
+    {
+        var seen = new List<long>();
+        for (var page = 0; page < 3; page++)
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["f"] = "json",
+                ["where"] = "1=1",
+                ["outStatistics"] = """[{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"n"}]""",
+                ["groupByFieldsForStatistics"] = "objectid",
+                ["resultRecordCount"] = "25",
+                ["resultOffset"] = (page * 25).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["returnGeometry"] = "false"
+            });
+            using var response = await _fixture.Client.PostAsync("/rest/services/test/FeatureServer/0/query", form);
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            using var document = JsonDocument.Parse(body);
+            var features = document.RootElement.GetProperty("features");
+            features.GetArrayLength().Should().Be(25);
+            seen.AddRange(features.EnumerateArray()
+                .Select(static feature => feature.GetProperty("attributes").GetProperty("objectid").GetInt64()));
+        }
+
+        seen.Should().HaveCount(75);
+        seen.Should().OnlyHaveUniqueItems();
+        seen.Should().BeInAscendingOrder();
+    }
 }
 
 public sealed class FeatureServerStatisticsTransferLimitFixture : IAsyncLifetime

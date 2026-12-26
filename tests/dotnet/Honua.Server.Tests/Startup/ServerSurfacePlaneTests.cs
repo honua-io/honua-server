@@ -288,6 +288,7 @@ public sealed class ServerSurfacePlaneTests
         var routes = GetRegisteredRoutePatterns(services);
         routes.Should().Contain(p => p.Contains("/cloud-rasters/{id:long}/tiles/", StringComparison.OrdinalIgnoreCase));
         routes.Should().Contain(p => p.Contains("/datacubes/{layerId:int}/tiles/", StringComparison.OrdinalIgnoreCase));
+        routes.Should().Contain(p => p.Contains("/raster/colormaps", StringComparison.OrdinalIgnoreCase));
     }
 
     private static void AssertRasterServingRoutesAbsent(IServiceProvider services)
@@ -295,6 +296,7 @@ public sealed class ServerSurfacePlaneTests
         var routes = GetRegisteredRoutePatterns(services);
         routes.Should().NotContain(p => p.Contains("/cloud-rasters/{id:long}/tiles/", StringComparison.OrdinalIgnoreCase));
         routes.Should().NotContain(p => p.Contains("/datacubes/{layerId:int}/tiles/", StringComparison.OrdinalIgnoreCase));
+        routes.Should().NotContain(p => p.Contains("/raster/colormaps", StringComparison.OrdinalIgnoreCase));
     }
 
     private static void AssertPublicPlaneCapabilities(IServiceProvider services)

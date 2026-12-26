@@ -42,6 +42,11 @@ public sealed class ImportCommitScope
 
     public required string PhysicalTable { get; init; }
 
+    // Holds the new rows while the target still serves the earlier ones; null once they are in PhysicalTable.
+    public string? StagingTable { get; init; }
+
+    public string RowsTable => StagingTable ?? PhysicalTable;
+
     public required int FeatureCount { get; init; }
 
     // The import swaps out the rows of a table that already existed.
@@ -116,6 +121,10 @@ public sealed record ImportRequest
 
     // A direct append into a table the importer does not own is refused when a commit participant is set, because those batches commit on their own.
     public ImportCommitParticipant? CommitParticipant { get; init; }
+
+    // Checks the new rows of a replacement while readers still have the earlier ones. The import otherwise checks only
+    // what the layers already published from the table need.
+    public ImportCommitParticipant? ReplacementAdmission { get; init; }
 
     // Identifies the saved import report; background jobs use their job id so the job status can link to it.
     public string? ReportId { get; init; }

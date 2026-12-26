@@ -52,6 +52,20 @@ public sealed class McpOpsObservabilityReaderTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task GetOpsHealth_ErrorRateNotMeasured_IsPresentAsNull()
+    {
+        var health = Substitute.For<IOpsHealthSnapshotService>();
+        health.GetAsync(Arg.Any<CancellationToken>()).Returns(CreateHealthSnapshot().WithUnmeasuredErrorRate());
+        using var services = CreateServices();
+        var reader = CreateReader(health, CreateAuthorization(AuthorizationResult.Success()), services);
+
+        var result = await reader.GetOpsHealthAsync(CreatePrincipal(), CancellationToken.None);
+
+        result.GetProperty("database").GetProperty("errorRate").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task GetOpsHealth_Unauthorized_ThrowsBeforeReadingSnapshot()
     {
         var principal = CreatePrincipal();

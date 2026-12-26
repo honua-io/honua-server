@@ -117,6 +117,62 @@ internal static class GeoServicesFieldConventions
         }
     }
 
+    internal static void CoerceBooleanAttributes(
+        IDictionary<string, object?> attributes,
+        IReadOnlyCollection<string> booleanFieldNames)
+    {
+        // codeql[cs/linq/missed-where]: writes converted 1/0 values back into the same attribute dictionary
+        foreach (var fieldName in booleanFieldNames)
+        {
+            if (attributes.TryGetValue(fieldName, out var value) &&
+                value is not null &&
+                ConvertBooleanToSmallInteger(value) is { } numericValue)
+            {
+                attributes[fieldName] = numericValue;
+            }
+        }
+    }
+
+    internal static int? ConvertBooleanToSmallInteger(object value) => value switch
+    {
+        bool b => b ? 1 : 0,
+        int i when i is 0 or 1 => i,
+        short s when s is 0 or 1 => s,
+        long l when l is 0L or 1L => (int)l,
+        JsonElement element => ConvertJsonElementToSmallInteger(element),
+        string text => ParseBooleanStringToSmallInteger(text.AsSpan().Trim()),
+        _ => null,
+    };
+
+    private static int? ConvertJsonElementToSmallInteger(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.True => 1,
+        JsonValueKind.False => 0,
+        JsonValueKind.Number when element.TryGetInt32(out var number) && number is 0 or 1 => number,
+        JsonValueKind.String => ParseBooleanStringToSmallInteger(element.GetString().AsSpan().Trim()),
+        _ => null,
+    };
+
+    private static int? ParseBooleanStringToSmallInteger(ReadOnlySpan<char> text)
+    {
+        if (bool.TryParse(text, out var parsed))
+        {
+            return parsed ? 1 : 0;
+        }
+
+        if (text.Equals("t", StringComparison.OrdinalIgnoreCase) || text.Equals("1", StringComparison.Ordinal))
+        {
+            return 1;
+        }
+
+        if (text.Equals("f", StringComparison.OrdinalIgnoreCase) || text.Equals("0", StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        return null;
+    }
+
     private static bool TryConvertJsonElementToEpochMilliseconds(JsonElement element, out long epochMilliseconds)
     {
         switch (element.ValueKind)

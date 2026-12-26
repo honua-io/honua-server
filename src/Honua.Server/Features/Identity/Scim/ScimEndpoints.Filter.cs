@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Honua.Server.Features.Identity.Scim;
@@ -9,10 +10,12 @@ namespace Honua.Server.Features.Identity.Scim;
 internal static partial class ScimEndpoints
 {
     // RFC 7644 section 3.10 allows an attribute qualified by the core schema URN of its resource.
-    private static readonly Dictionary<string, string> QualifiedFilterAttributes = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, string> QualifiedAttributes = new(StringComparer.OrdinalIgnoreCase)
     {
         ["userName"] = "urn:ietf:params:scim:schemas:core:2.0:User:userName",
+        ["active"] = "urn:ietf:params:scim:schemas:core:2.0:User:active",
         ["displayName"] = "urn:ietf:params:scim:schemas:core:2.0:Group:displayName",
+        ["members"] = "urn:ietf:params:scim:schemas:core:2.0:Group:members",
     };
 
     // RFC 7644 section 3.4.2.2: a filter the server cannot evaluate is refused with invalidFilter, never
@@ -45,10 +48,16 @@ internal static partial class ScimEndpoints
         return value.Length > 0 ? new ScimEqFilter { IsValid = true, Value = value } : ScimEqFilter.Invalid;
     }
 
-    private static bool NamesAttribute(string candidate, string attribute)
+    private static bool NamesAttribute(string? candidate, string attribute)
         => string.Equals(candidate, attribute, StringComparison.OrdinalIgnoreCase)
-            || (QualifiedFilterAttributes.TryGetValue(attribute, out var qualified)
+            || (QualifiedAttributes.TryGetValue(attribute, out var qualified)
                 && string.Equals(candidate, qualified, StringComparison.OrdinalIgnoreCase));
+
+    private static JsonElement? ReadAttribute(JsonElement resource, string attribute)
+        => resource.EnumerateObject()
+            .Where(property => NamesAttribute(property.Name, attribute))
+            .Select(static property => (JsonElement?)property.Value)
+            .LastOrDefault();
 
     private static IResult InvalidFilterResult(string attribute)
         => ScimErrorResult(

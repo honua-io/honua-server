@@ -7,7 +7,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp;
 
-// The metadata route is omitted when no authorization server is configured, because an empty authorization_servers array would be a false claim.
+// The metadata route is omitted unless Oidc:McpAuthorizationProviders names a configured provider, because an empty authorization_servers array would be a false claim.
 // It is public even when Mcp:RequireAuthForDiscovery is on: a client reads it to learn where to sign in (RFC 9728).
 internal static class McpProtectedResourceMetadataEndpointExtensions
 {
@@ -24,9 +24,10 @@ internal static class McpProtectedResourceMetadataEndpointExtensions
         }
 
         var options = endpoints.ServiceProvider.GetRequiredService<IOptions<OidcAuthenticationOptions>>().Value;
-        var authorizationServers = McpProtectedResourceMetadata.ResolveAuthorizationServers(options);
+        var authorizationServers = OidcProviderCatalog.GetMcpAuthorizationServers(options);
         if (authorizationServers.Count == 0)
         {
+            LogWhenSignInIsNotAdvertised(endpoints.ServiceProvider, options);
             return endpoints;
         }
 
@@ -36,11 +37,20 @@ internal static class McpProtectedResourceMetadataEndpointExtensions
             .WithDisplayName("MCP Protected Resource Metadata")
             .WithName("McpProtectedResourceMetadata")
             .WithSummary("OAuth 2.0 Protected Resource Metadata (RFC 9728) for the /mcp resource.")
-            .WithDescription("Publishes the resource identifier and the issuer identifiers of the authorization servers that guard POST /mcp, derived from the host's OIDC authority configuration. Mapped only when an authorization server is configured.")
+            .WithDescription("Publishes the resource identifier and the issuer identifiers of the authorization servers that guard POST /mcp, taken from the configured OIDC providers that are listed in Oidc:McpAuthorizationProviders. Mapped only when that list names a configured provider.")
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .WithTags("Mcp");
 
         return endpoints;
+    }
+
+    private static void LogWhenSignInIsNotAdvertised(IServiceProvider services, OidcAuthenticationOptions options)
+    {
+        if (options.Enabled
+            && services.GetService<ILoggerFactory>()?.CreateLogger("Honua.Ai.Protocols.Mcp.McpProtectedResourceMetadata") is { } logger)
+        {
+            McpLog.SignInNotAdvertised(logger);
+        }
     }
 
     public static void StampChallengeOnUnauthorized(HttpContext context)
@@ -66,7 +76,7 @@ internal static class McpProtectedResourceMetadataEndpointExtensions
         challenge = string.Empty;
 
         var options = context.RequestServices.GetRequiredService<IOptions<OidcAuthenticationOptions>>().Value;
-        if (McpProtectedResourceMetadata.ResolveAuthorizationServers(options).Count == 0)
+        if (OidcProviderCatalog.GetMcpAuthorizationServers(options).Count == 0)
         {
             return false;
         }

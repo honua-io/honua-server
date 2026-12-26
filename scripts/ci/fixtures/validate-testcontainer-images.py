@@ -29,11 +29,28 @@ for name in ("ci.yml", "pr-gate.yml", "nightly-slow-tier.yml"):
 assert RYUK in SCRIPT.read_text(encoding="utf-8")
 python_job = re.split(r"(?m)^  [a-z][a-z0-9-]*:\n", workflow.split("  python-integration-tests:\n", 1)[1], maxsplit=1)[0]
 assert "RYUK_CONTAINER_IMAGE: '" + RYUK + "'" in python_job
-assert "run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis18" in python_job
-assert "if [[ \"${SERVER_SHARD}\" == 'Core and Cloud Contracts '[0-9]* ]]; then\n            images+=(postgis16 postgis18)" in workflow
+assert "run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis16" in python_job
+assert "if [[ \"${SERVER_SHARD}\" == 'Core and Cloud Contracts '[0-9]* ]]; then\n            images+=(postgis16)" in workflow
+assert "prepare-testcontainer-images.sh ryuk postgis18" not in workflow
 assert "if [[ \"${SERVER_SHARD}\" == 'Migration Source Imports' || \"${SERVER_SHARD}\" == 'Migration Source Imports '[0-9]* ]]; then\n            images+=(geoserver)" in workflow
 datum = (ROOT / "tests/dotnet/Honua.TestKit/DatumGridPostgresFixture.cs").read_text(encoding="utf-8")
-assert 'const string image = "mirror.gcr.io/postgis/postgis:18-3.6@sha256:60f6ad1d21ea86a67d47780b9a0d1e1d200500f62b19293fa834d0dea80b8677";' in datum
+assert "WithImage(PostgresFixture.DefaultPinnedImage)" in datum
+assert "postgis/postgis:" not in datum
+# Single source of truth: Python fixtures and standalone proofs read DefaultImage from PostgresFixture.cs.
+for source_path in (
+    "tests/python/shared/postgis.py",
+    "scripts/ci/previous-image-compat.py",
+    "tests/dotnet/Honua.Server.Tests/Features/Alerts/Candidate/prove_isolation.py",
+    "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/qualify_layer_bounds.py",
+):
+    source_text = (ROOT / source_path).read_text(encoding="utf-8")
+    assert "PostgresFixture.cs" in source_text, f"{source_path} must read PostgresFixture.cs"
+    assert not re.search(r"postgis/postgis:\d", source_text), f"{source_path} hardcodes a postgis image tag"
+for cs_path in sorted((ROOT / "tests/dotnet").rglob("*.cs")):
+    if cs_path.name == "NightlyImageCertificationTests.cs":
+        continue
+    cs_text = cs_path.read_text(encoding="utf-8")
+    assert "postgis/postgis:18-3.6" not in cs_text, f"{cs_path.relative_to(ROOT)} hardcodes postgis/postgis:18-3.6"
 geoserver_fixture = (ROOT / "tests/dotnet/Honua.TestKit/GeoServerFixture.cs").read_text(encoding="utf-8")
 assert 'private const string GeoServerImage = "docker.osgeo.org/geoserver:2.28.0";' in geoserver_fixture
 for block in re.split(r"(?m)^      - ", workflow):
@@ -151,6 +168,32 @@ assert "image: postgis/postgis:16-3.4" not in load_soak
 assert "run: scripts/ci/prepare-testcontainer-images.sh localstack" in load_soak
 multidim = (ROOT / ".github/workflows/multidim-raster-fixture.yml").read_text(encoding="utf-8")
 assert "run: scripts/ci/prepare-testcontainer-images.sh postgis16 localstack" in multidim
+installer_check = ROOT / "scripts/ci/check-installer-postgres-version.py"
+subprocess.run(["python3", str(installer_check)], check=True)
+with tempfile.TemporaryDirectory(prefix="ci-installer-pg-") as installer_dir:
+    matching = Path(installer_dir) / "match.yaml"
+    matching.write_text(
+        "Resources:\n  Database:\n    Properties:\n      Engine: postgres\n"
+        "      EngineVersion: {Fn::If: [RestoreDatabase, {Ref: 'AWS::NoValue'}, '16.13']}\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["python3", str(installer_check), "--installer-template", str(matching)], check=True)
+    mismatched = Path(installer_dir) / "mismatch.yaml"
+    mismatched.write_text(
+        "Resources:\n  Database:\n    Properties:\n      Engine: postgres\n"
+        "      EngineVersion: '17.1'\n",
+        encoding="utf-8",
+    )
+    drift = subprocess.run(
+        ["python3", str(installer_check), "--installer-template", str(mismatched)],
+        capture_output=True, text=True, check=False,
+    )
+    assert drift.returncode == 1, f"Expected drift failure, got {drift.returncode}: {drift.stdout}{drift.stderr}"
+    assert "17.1" in drift.stderr and "16-3.4" in drift.stderr, drift.stderr
+print("PASS: installer postgres version check (match exit 0, mismatch exit 1)")
+assert "prepare-testcontainer-images.sh ryuk postgis16" in gate
+assert "prepare-testcontainer-images.sh postgis16" in gate
+assert "postgis18" not in gate
 print("PASS: GeoServer mirror map, mirror workflow and PR Gate preparation")
 print("PASS: nightly slow tier, load-soak, and multidim fixture prepare mirrored images")
 print(f"Required-image fixtures: {len(cases) + 5} passed, 0 failed")

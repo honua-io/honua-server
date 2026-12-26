@@ -175,14 +175,18 @@ internal sealed class CogTileEndpointService
             return TileRouteValidation.Refused(StandardErrorHelpers.CreateBadRequest(route.Context, "Invalid tile coordinates."));
         }
 
-        var boundRender = CogTileRenderProcessor.BindQuery(route.Context.Request.Query);
-        if (!boundRender.IsSuccess)
-        {
-            return TileRouteValidation.Refused(StandardErrorHelpers.CreateBadRequest(route.Context, boundRender.Error!.Message));
-        }
-
-        return new TileRouteValidation(tileMatrixSetId, outputFormat, boundRender.Spec);
+        var boundRender = BindRenderParameters(route.Context.Request.Query);
+        return boundRender.Error is { } error
+            ? TileRouteValidation.Refused(RasterRenderHttp.CreateBadRequest(route.Context, error))
+            : new TileRouteValidation(tileMatrixSetId, outputFormat, boundRender.Spec);
     }
+
+    internal static RasterRenderSpecBindResult BindRenderParameters(IQueryCollection query)
+        => query.ContainsKey("format")
+            ? RasterRenderSpecBindResult.Fail(
+                RasterRenderErrorCodes.UnsupportedParameter,
+                "Parameter 'format' is not supported on this endpoint; specify the format in the route extension.")
+            : RasterRenderHttp.BindQuery(query);
 
     private static CogStandaloneTileRequest BuildTileRequest(
         CogTileRouteInput route,
@@ -213,6 +217,11 @@ internal sealed class CogTileEndpointService
         if (outcome.Failure is { } failure)
         {
             return CreateFailureResult(context, failure);
+        }
+
+        if (outcome.RenderError is { } renderError)
+        {
+            return RasterRenderHttp.CreateBadRequest(context, renderError);
         }
 
         if (outcome.SupportFailure is { } supportFailure)

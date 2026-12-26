@@ -106,6 +106,16 @@ public static class RasterWorkEstimators
         };
     }
 
+    // Drawing a stored tile holds its input and output bands as doubles, and the finished picture.
+    public static RasterWorkEstimate ForRenderedCogTile(CogMetadata metadata, long compressedTileBytes, int drawnBands)
+    {
+        var stored = ForCogTile(metadata, compressedTileBytes);
+        var renderedBytes = SaturatingMultiply(
+            stored.OutputCells,
+            SaturatingAdd(SaturatingMultiply(Math.Max(1, drawnBands), sizeof(double)), DefaultRgbaBytesPerPixel));
+        return stored with { DecodedBytes = SaturatingAdd(stored.DecodedBytes, renderedBytes) };
+    }
+
     public static RasterWorkEstimate ForWarpedCogTile(WarpedCogWorkInput input)
     {
         ArgumentNullException.ThrowIfNull(input.Metadata);

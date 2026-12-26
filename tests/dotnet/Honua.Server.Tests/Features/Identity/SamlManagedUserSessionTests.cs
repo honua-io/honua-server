@@ -5,11 +5,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.Identity.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Identity;
 
@@ -47,23 +50,28 @@ public sealed class SamlManagedUserSessionTests : IAsyncLifetime
         return _fixture.DisposeAsync();
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("Operations")]
+    [InlineData("operations")]
     [Endpoint("PATCH /scim/v2/Users/{id}")]
     [Endpoint("POST /saml/acs")]
-    public async Task Deactivation_EndsTheSamlSessionAndRefusesLaterSignIns()
+    public async Task Deactivation_EndsTheSamlSessionAndRefusesLaterSignIns(string operationsName)
     {
-        const string nameId = "persistent-id-deactivated";
-        await ProvisionAsync("deactivated@example.com", nameId);
+        var nameId = Guid.NewGuid().ToString("N");
+        var userName = $"{nameId}@example.com";
+        await ProvisionAsync(userName, nameId);
         var session = await SignInAsync(nameId);
         Assert.True((await ReadSessionAsync(session)).IsAuthenticated);
 
-        using var deactivated = await _scim.PatchAsync("/scim/v2/Users/deactivated@example.com", JsonContent.Create(new
-        {
-            Operations = new[] { new { op = "replace", path = "active", value = false } },
-        }));
+        using var body = new StringContent(
+            $$"""{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"{{operationsName}}":[{"op":"replace","path":"active","value":false}]}""",
+            Encoding.UTF8,
+            "application/scim+json");
+        using var deactivated = await _scim.PatchAsync($"/scim/v2/Users/{userName}", body);
 
-        Assert.Equal(HttpStatusCode.OK, deactivated.StatusCode);
-        Assert.False((await ReadSessionAsync(session)).IsAuthenticated);
+        var user = await _fixture.Services.GetRequiredService<IUserStore>().GetUserAsync(userName);
+        var outcome = new { Status = deactivated.StatusCode, UserIsActive = user!.IsActive, SessionIsOpen = (await ReadSessionAsync(session)).IsAuthenticated };
+        Assert.Equal(new { Status = HttpStatusCode.OK, UserIsActive = false, SessionIsOpen = false }, outcome);
         Assert.False((await ReadSessionAsync(await SignInAsync(nameId))).IsAuthenticated);
     }
 

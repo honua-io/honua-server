@@ -334,7 +334,14 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             return LogTileNotFound(serve);
         }
 
-        var support = CogSupportMatrix.Evaluate(metadata, serve.Request.OutputFormat);
+        if (FindRenderError(serve) is { } renderError)
+        {
+            return new CogStandaloneTileOutcome { RenderError = renderError, ObjectETag = serve.Pinned.ETag };
+        }
+
+        var support = serve.Request.HasRenderParameters
+            ? CogSupportMatrix.EvaluateForRender(metadata)
+            : CogSupportMatrix.Evaluate(metadata, serve.Request.OutputFormat);
         if (!support.IsSupported)
         {
             if (support.Disposition == CogSupportDisposition.UnsupportedCompression)
@@ -345,7 +352,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             return new CogStandaloneTileOutcome { SupportFailure = support, ObjectETag = serve.Pinned.ETag };
         }
 
-        return ResolveTileSource(metadata, serve.Request.Tile) is { } source
+        return ResolveTileSource(metadata, serve.Request.Tile) is { } source && !NeedsWarpedRender(serve, source)
             ? await ServeStoredTileAsync(reader, (serve, source), cancellationToken).ConfigureAwait(false)
             : await TryServeWarpedTileAsync(serve, cancellationToken).ConfigureAwait(false);
     }

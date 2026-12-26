@@ -61,9 +61,6 @@ internal sealed class ObservabilityStatusResponse
 
     public string LogExportState { get; init; } = "notConfigured";
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-    public string? LastExportError { get; init; }
-
     public string OtlpProbeState { get; init; } = "unknown";
 
     public string? OtlpLastProbeError { get; init; }
