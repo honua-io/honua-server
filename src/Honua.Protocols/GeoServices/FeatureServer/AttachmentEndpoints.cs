@@ -110,6 +110,8 @@ internal static partial class AttachmentEndpoints
             .WithDisplayName("Download Feature Attachment")
             .WithName("DownloadAttachment")
             .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
+            // Clients reading file downloads trust the HTTP status; do not return error text as 200.
+            .WithMetadata(GeoServicesErrorHttpStatusMetadata.Instance)
             .WithSummary("Download attachment content")
             .WithDescription("Download the binary content of a specific attachment")
             .WithTags("FeatureServer", "Attachments")

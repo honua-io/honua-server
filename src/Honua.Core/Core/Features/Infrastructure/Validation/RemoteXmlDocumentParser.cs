@@ -3,6 +3,7 @@
 
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 
 namespace Honua.Core.Features.Infrastructure.Validation;
 
@@ -37,7 +38,7 @@ public static class RemoteXmlDocumentParser
         // XmlResolver is null, and element depth, count, namespace declarations, and document size are bounded.
         using var innerReader = XmlReader.Create(stringReader, settings);
         using var boundedReader = new BoundedDepthXmlReader(innerReader, DefaultMaxElementDepth);
-        return XDocument.Load(boundedReader, loadOptions);
+        return XmlDocumentLoader.Load(boundedReader, loadOptions);
     }
 
     public static XDocument ParseProhibitingDtd(string xml, LoadOptions loadOptions = LoadOptions.None)
@@ -66,7 +67,7 @@ public static class RemoteXmlDocumentParser
         // codeql[cs/xml/insecure-dtd-handling]: DTD processing is prohibited.
         using var innerReader = XmlReader.Create(stringReader, settings);
         using var boundedReader = new BoundedDepthXmlReader(innerReader, limits.Reader);
-        return XDocument.Load(boundedReader, loadOptions);
+        return XmlDocumentLoader.Load(boundedReader, loadOptions);
     }
 
     public static string? TryReadRootElementName(string xml)

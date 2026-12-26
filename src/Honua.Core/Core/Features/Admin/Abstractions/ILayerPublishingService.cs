@@ -70,8 +70,14 @@ public interface ILayerPublishingService
         CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 
+    // Throws LayerPublishingException when a layer published from the table an import replaces belongs to another tenant,
+    // because this caller could not refresh it.
+    Task RequirePublishedLayersAccessibleAsync(ImportCommitScope scope, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
     // The layer already published from this source table, or null. Lets a queued publish refuse
-    // a duplicate at admission, as the synchronous path does.
+    // a duplicate at admission, as the synchronous path does. A request that refreshes the published layer also finds
+    // one published from a geometry-family view of the table.
     Task<int?> FindPublishedSourceLayerAsync(
         string connectionString,
         LayerPublishRequest request,

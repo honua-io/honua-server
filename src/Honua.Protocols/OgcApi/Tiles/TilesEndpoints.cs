@@ -36,6 +36,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
+using SkiaSharp;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Protocols.Ogc.Api.Tiles;
@@ -711,7 +712,10 @@ internal static partial class TilesEndpoints
                     tileLimits,
                     tileOptionsValue,
                     activity,
-                    tileMatrixSetEntry.Id);
+                    tileMatrixSetEntry.Id)
+                {
+                    TileSize = new SKSizeI(gridGeometry.TileWidth, gridGeometry.TileHeight)
+                };
 
                 if (layers.Length == 1 && GetVerticalSelectionForLayer(layer, verticalSelections) is { } verticalSelection)
                 {
@@ -815,7 +819,7 @@ internal static partial class TilesEndpoints
         var (renderLease, renderError) = await HeavyWorkAdmissionHttpResults
             .TryAcquireCombinedRenderLeaseAsync(
                 context,
-                ("ogc-tiles.raster-tile", TileRenderer.TileSize, TileRenderer.TileSize),
+                ("ogc-tiles.raster-tile", renderContext.TileSize.Width, renderContext.TileSize.Height),
                 (null, cancellationToken))
             .ConfigureAwait(false);
         if (renderError is not null)
@@ -830,7 +834,7 @@ internal static partial class TilesEndpoints
         SharedCacheResponse.UseTileset(context, renderContext.TileOptions, tileset);
 
         var tileCanvas = await TileRenderer.CreateCanvasAsync(
-            context, (renderContext.Bounds, renderContext.FilterSrid), cancellationToken).ConfigureAwait(false);
+            context, (renderContext.Bounds, renderContext.FilterSrid, renderContext.TileSize), cancellationToken).ConfigureAwait(false);
         using var renderer = new TileRenderer(tileCanvas);
         foreach (var layer in layers)
         {
@@ -888,7 +892,7 @@ internal static partial class TilesEndpoints
             ? readerResolution.StorageSrid ?? layer.SpatialReferenceSrid
             : filterSrid;
         var projection = CreateRasterQueryProjection(
-            TileRenderer.BufferForQuery(renderContext.Bounds, filterSrid), filterSrid, sourceSrid, usesRoutedReader);
+            TileRenderer.BufferForQuery(renderContext.Bounds, filterSrid, renderContext.TileSize), filterSrid, sourceSrid, usesRoutedReader);
         var idField = layer.Resource.FindPrimaryIdField();
         var source = new LayerFeatureSource
         {
@@ -1497,10 +1501,7 @@ internal static partial class TilesEndpoints
             selectedLayers.Add(resolution.Layer!);
         }
 
-        return (selectedLayers
-            .OrderBy(layer => layer.PublicLayerId)
-            .ThenBy(layer => layer.CollectionId, StringComparer.OrdinalIgnoreCase)
-            .ToArray(), null);
+        return (selectedLayers.ToArray(), null);
     }
 
     private static bool TryParseCollectionIds(string collections, out string[] collectionIds, out string? error)
@@ -1521,7 +1522,7 @@ internal static partial class TilesEndpoints
             return false;
         }
 
-        var parsedIds = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var parsedIds = new List<string>(values.Length);
         foreach (var value in (values).Select(rawValue => ExtractCollectionId(rawValue)))
         {
             if (string.IsNullOrWhiteSpace(value))
@@ -1530,7 +1531,11 @@ internal static partial class TilesEndpoints
                 return false;
             }
 
-            parsedIds.Add(value);
+            if (!parsedIds.Contains(value, StringComparer.OrdinalIgnoreCase))
+            {
+                parsedIds.Add(value);
+            }
+
             if (parsedIds.Count > MaxCollectionsPerDatasetRasterTileRequest)
             {
                 error = $"At most {MaxCollectionsPerDatasetRasterTileRequest} collections may be requested per dataset tile request.";
@@ -1978,7 +1983,7 @@ internal static partial class TilesEndpoints
                 entitlementChecked = true;
             }
 
-            parsedTemporalFilters[layer.StorageLayerId] = temporalFilter;
+            parsedTemporalFilters[layer.StorageLayerId] = temporalFilter.IncludingUndated();
 
             // Record the requested vertical selection for every layer in the request,
             // parallel to the temporal filter. Recorded only — no per-layer elevation

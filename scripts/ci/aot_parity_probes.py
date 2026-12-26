@@ -36,6 +36,8 @@ REFLECTION_ERROR_RE = re.compile(
 UNHANDLED_EXCEPTION_RE = re.compile(
     r"unhandled exception|BackgroundService failed|Process terminated"
     r"|Database unavailable for \{RequestPath\}"
+    r"|No database connection became free in this server's pool for \{RequestPath\}"
+    r"|did not answer in time for \{RequestPath\}"
     r"|\"@l\":\"Fatal\"",
     re.IGNORECASE,
 )

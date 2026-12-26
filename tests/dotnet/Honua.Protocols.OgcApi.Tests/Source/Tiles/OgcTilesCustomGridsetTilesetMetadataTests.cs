@@ -10,6 +10,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles;
 
@@ -37,7 +38,7 @@ public sealed class OgcTilesCustomGridsetTilesetMetadataTests : IAsyncLifetime
                     Title = "Demo Projected 3857",
                     Srid = 3857,
                     TopLeftCorner = [-20037508.342789244, 20037508.342789244],
-                    TileWidth = 256,
+                    TileWidth = 512,
                     TileHeight = 256,
                     Levels =
                     [
@@ -67,6 +68,20 @@ public sealed class OgcTilesCustomGridsetTilesetMetadataTests : IAsyncLifetime
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTheory]
+    [InlineData(CustomGridsetId, 512)]
+    [InlineData("WebMercatorQuad", 256)]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    public async Task GetTile_Png_HasTheSizeItsTileMatrixDeclares(string tileMatrixSet, int width)
+    {
+        var png = await _fixture.Client.GetByteArrayAsync($"/ogc/tiles/tiles/{tileMatrixSet}/0/0/0?collections=0&f=png");
+
+        using var image = SKBitmap.Decode(png);
+        image.Width.Should().Be(width);
+        image.Height.Should().Be(256);
+    }
 
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]

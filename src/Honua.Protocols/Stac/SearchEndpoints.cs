@@ -13,6 +13,7 @@ using Honua.Core.Features.Federation.Services;
 using Honua.Core.Features.Metadata.Caching;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Query;
 using Honua.Core.Features.Validation;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
@@ -240,6 +241,12 @@ internal static partial class SearchEndpoints
         {
             StacTelemetry.SetFailed(activity, "invalid_datetime");
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid datetime parameter.");
+        }
+
+        if (request.Sortby is { IsDefault: false, Length: > RequestedSort.MaxTerms })
+        {
+            StacTelemetry.SetFailed(activity, "too_many_sort_terms");
+            return StandardErrorHelpers.CreateBadRequest(context, RequestedSort.TooManyTermsMessage("sortby"));
         }
 
         var effectiveLimit = Math.Clamp(
@@ -682,7 +689,8 @@ internal static partial class SearchEndpoints
 
                     if (query.OrderBy is { IsDefaultOrEmpty: false } unboundOrderBy)
                     {
-                        matchedFeatures = FeatureOrdering.Apply(matchedFeatures, unboundOrderBy, target.Resource);
+                        matchedFeatures = FeatureOrdering.Apply(
+                            matchedFeatures, new FeatureSort(unboundOrderBy, target.Resource), cancellationToken);
                     }
 
                     await AddMatchesToPageAsync(matchedFeatures).ConfigureAwait(false);
@@ -691,7 +699,7 @@ internal static partial class SearchEndpoints
 
                 if (crossCollectionOrdered is not null)
                 {
-                    if (query.OrderBy is not { IsDefaultOrEmpty: false })
+                    if (query.OrderBy is not { IsDefaultOrEmpty: false } crossCollectionOrder)
                     {
                         throw new InvalidOperationException("A cross-collection STAC sort requires a valid sort order.");
                     }
@@ -699,7 +707,12 @@ internal static partial class SearchEndpoints
                     var sortedPage = await StacPageReader.ReadAsync(
                         targetReader,
                         storageLayerId,
-                        query with { Offset = null, Limit = crossCollectionWindow },
+                        query with
+                        {
+                            Offset = null,
+                            Limit = crossCollectionWindow,
+                            OrderBy = [.. crossCollectionOrder.Select(static clause => clause with { ByCodePoint = true })]
+                        },
                         omitCount,
                         cancellationToken).ConfigureAwait(false);
                     if (!omitCount)
@@ -713,7 +726,7 @@ internal static partial class SearchEndpoints
                     // so retain at most one window across all collections.
                     if (crossCollectionOrdered.Count > crossCollectionWindow)
                     {
-                        SortGlobalCandidates(crossCollectionOrdered);
+                        crossCollectionOrdered = SortGlobalCandidates(crossCollectionOrdered, cancellationToken);
                         crossCollectionOrdered.RemoveRange(
                             crossCollectionWindow,
                             crossCollectionOrdered.Count - crossCollectionWindow);
@@ -836,7 +849,7 @@ internal static partial class SearchEndpoints
 
             if (crossCollectionOrdered is { Count: > 0 })
             {
-                SortGlobalCandidates(crossCollectionOrdered);
+                crossCollectionOrdered = SortGlobalCandidates(crossCollectionOrdered, cancellationToken);
                 var pageCandidates = crossCollectionOrdered
                     .Skip(offset)
                     .Take(effectiveLimit)
@@ -851,7 +864,7 @@ internal static partial class SearchEndpoints
 
             if (globallyOrderedCandidates is not null)
             {
-                SortGlobalCandidates(globallyOrderedCandidates);
+                globallyOrderedCandidates = SortGlobalCandidates(globallyOrderedCandidates, cancellationToken);
 
                 var pageCandidates = globallyOrderedCandidates
 
@@ -894,7 +907,10 @@ internal static partial class SearchEndpoints
                 title: "STAC Catalog"));
 
             var nextOffset = offset + allItems.Count;
-            if (hasNextPage && allItems.Count > 0)
+            var canReadNextPage = IsReadableOffset(
+                context, new SearchOffsetCheck { Offset = nextOffset, TargetCount = targets.Length, OmitCount = omitCount });
+            if (hasNextPage && canReadNextPage && allItems.Count > 0 &&
+                (crossCollectionOrdered is null || TryGetCrossCollectionWindow(nextOffset, effectiveLimit, pageLimit, out _)))
             {
                 linksBuilder.Add(isPostSearch
                     ? CreatePostNextLink(stacBase, nextOffset)
@@ -973,27 +989,28 @@ internal static partial class SearchEndpoints
         return true;
     }
 
-    private static void SortGlobalCandidates(List<GlobalSearchCandidate> candidates)
-    {
-        candidates.Sort((left, right) =>
-        {
-            var comparison = FeatureOrdering.CompareResolved(
-                left.Feature,
-                left.Target.Resource,
-                left.OrderBy,
-                right.Feature,
-                right.Target.Resource,
-                right.OrderBy);
-            if (comparison == 0)
-            {
-                comparison = left.Target.LayerIndex.CompareTo(right.Target.LayerIndex);
-            }
+    private static List<GlobalSearchCandidate> SortGlobalCandidates(
+        IEnumerable<GlobalSearchCandidate> candidates, CancellationToken cancellationToken)
+        => [.. RequestedSort.OrderUntilCancelled(candidates, CompareGlobalCandidates, cancellationToken)];
 
-            // Collections of one dataset can hold the same item, and pages need one fixed order.
-            return comparison != 0
-                ? comparison
-                : string.CompareOrdinal(left.Target.Publication.Metadata.Id, right.Target.Publication.Metadata.Id);
-        });
+    private static int CompareGlobalCandidates(GlobalSearchCandidate left, GlobalSearchCandidate right)
+    {
+        var comparison = FeatureOrdering.CompareResolved(
+            left.Feature,
+            left.Target.Resource,
+            left.OrderBy,
+            right.Feature,
+            right.Target.Resource,
+            right.OrderBy);
+        if (comparison == 0)
+        {
+            comparison = left.Target.LayerIndex.CompareTo(right.Target.LayerIndex);
+        }
+
+        // Collections of one dataset can hold the same item, and pages need one fixed order.
+        return comparison != 0
+            ? comparison
+            : string.CompareOrdinal(left.Target.Publication.Metadata.Id, right.Target.Publication.Metadata.Id);
     }
 
     private static async Task<(bool IsSuccess, FeatureQuery Query, StacFieldProjection? Projection, FilterExpression? CandidateFilter, string? Error, bool IsCollectionInapplicable)> TryBuildLayerQuery(
@@ -1211,6 +1228,8 @@ internal static partial class SearchEndpoints
             .ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
         var orderByBuilder = ImmutableArray.CreateBuilder<OrderByClause>(sortby.Length);
 
+        var requestedFields = new HashSet<string>(StringComparer.Ordinal);
+
         foreach (var sort in sortby)
         {
             if (string.IsNullOrWhiteSpace(sort.Field))
@@ -1227,21 +1246,19 @@ internal static partial class SearchEndpoints
                 return false;
             }
 
-            if (string.Equals(sort.Direction, "desc", StringComparison.OrdinalIgnoreCase))
+            var ascending = string.Equals(sort.Direction, "asc", StringComparison.OrdinalIgnoreCase);
+            if (!ascending && !string.Equals(sort.Direction, "desc", StringComparison.OrdinalIgnoreCase))
             {
-                orderByBuilder.Add(new OrderByClause(normalizedField, ascending: false, fieldType));
-                continue;
+                error = $"Invalid sort direction '{sort.Direction}'. Use 'asc' or 'desc'.";
+                orderBy = default;
+                return false;
             }
 
-            if (string.Equals(sort.Direction, "asc", StringComparison.OrdinalIgnoreCase))
+            // A repeated field never breaks a tie that its first use left.
+            if (requestedFields.Add(sort.Field))
             {
-                orderByBuilder.Add(new OrderByClause(normalizedField, ascending: true, fieldType));
-                continue;
+                orderByBuilder.Add(new OrderByClause(normalizedField, ascending, fieldType));
             }
-
-            error = $"Invalid sort direction '{sort.Direction}'. Use 'asc' or 'desc'.";
-            orderBy = default;
-            return false;
         }
 
         error = null;
@@ -1315,14 +1332,7 @@ internal static partial class SearchEndpoints
         return true;
     }
 
-    // TODO: the V2 fields lookup is keyed on
-    // <see cref="MetadataV2Object.SchemaFields"/>, so query parameters like
-    // <c>fields=+properties.foo</c> only resolve when the V2 graph carries <c>foo</c>
-    // as a schema field. Tests that mutate the v1 <c>honua.layer_fields</c> table
-    // (e.g. WebAppFixture UpsertLayerFieldAsync) currently bypass the V2 snapshot
-    // and will return "Unknown fields include" until the V2 graph is rederived
-    // from the v1 catalog or the fixtures are ported to publish via the V2 builder
-    // directly.
+    // A field that the collection does not have is left out without an error, as the Fields extension requires.
     internal static bool TryBuildFieldSelection(
         MetadataV2Object resource,
         StacFieldsExtension fields,
@@ -1333,8 +1343,8 @@ internal static partial class SearchEndpoints
         var availableFields = resource.VisibleSchemaFields()
             .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
             .ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
-        // `datetime` and `id` are STAC canonical properties. They are included in
-        // validation only; include-all must continue to select physical schema fields
+        // `datetime` and `id` are STAC canonical properties. They can be named in
+        // include only; include-all must continue to select physical schema fields
         // so synthetic names are never sent to a provider as requested columns.
         var canonicalFields = new Dictionary<string, MetadataV2Field>(availableFields, StringComparer.OrdinalIgnoreCase)
         {
@@ -1389,15 +1399,10 @@ internal static partial class SearchEndpoints
                     continue;
                 }
 
-                if (!canonicalFields.ContainsKey(normalized))
+                if (canonicalFields.ContainsKey(normalized))
                 {
-                    error = $"Unknown fields include '{include}'.";
-                    outFields = default;
-                    projection = null;
-                    return false;
+                    requestedIncludes.Add(normalized);
                 }
-
-                requestedIncludes.Add(normalized);
             }
         }
         else
@@ -1428,14 +1433,6 @@ internal static partial class SearchEndpoints
                 {
                     excludedTopLevelFields.Add("properties");
                     continue;
-                }
-
-                if (!canonicalFields.ContainsKey(normalized))
-                {
-                    error = $"Unknown fields exclude '{exclude}'.";
-                    outFields = default;
-                    projection = null;
-                    return false;
                 }
 
                 requestedExcludes.Add(normalized);

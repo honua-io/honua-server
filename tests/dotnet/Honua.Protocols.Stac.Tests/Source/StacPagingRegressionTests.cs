@@ -28,7 +28,9 @@ namespace Honua.Server.Tests.Features.Protocols.Stac;
 [Protocol(TestProtocols.Stac)]
 public sealed class StacPagingRegressionTests : IAsyncLifetime
 {
+    private const int RowsBeyondEveryPagingLimit = 1_100_000;
     private static readonly string[] SearchCollections = ["0", "1"];
+    private int _rows = 3;
     private readonly IFeatureReader _reader = Substitute.For<IFeatureReader, IPagedFeatureReader>();
     private readonly WebAppFixture _fixture;
 
@@ -171,6 +173,46 @@ public sealed class StacPagingRegressionTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
         content.Should().Contain("Narrow collections to a single collection");
         RequestedLimits().Should().BeEmpty("an out-of-budget cross-collection sort must not read any collection");
+    }
+
+    [IntegrationTheory]
+    [InlineData("/stac/search?collections=0,1&sortby=name&limit=10&offset=9980")]
+    [InlineData("/stac/search?collections=0,1&limit=10&offset=9990")]
+    [InlineData("/stac/collections/0/items?limit=10&offset=999990")]
+    [Endpoint("GET /stac/search")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Operation(Operations.StacSearch)]
+    public async Task NextLink_BelowThePagingLimit_LeadsToAPage(string path)
+    {
+        _rows = RowsBeyondEveryPagingLimit;
+
+        var next = await ReadNextLinkAsync(path);
+
+        using var followed = await _fixture.Client.GetAsync(next);
+        followed.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [IntegrationTheory]
+    [InlineData("/stac/search?collections=0,1&sortby=name&limit=10&offset=9990")]
+    [InlineData("/stac/search?collections=0,1&limit=10&offset=9995")]
+    [InlineData("/stac/collections/0/items?limit=10&offset=999995")]
+    [Endpoint("GET /stac/search")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Operation(Operations.StacSearch)]
+    public async Task NextLink_AtThePagingLimit_IsLeftOut(string path)
+    {
+        _rows = RowsBeyondEveryPagingLimit;
+
+        (await ReadNextLinkAsync(path)).Should().BeNull();
+    }
+
+    private async Task<string?> ReadNextLinkAsync(string path)
+    {
+        using var page = JsonDocument.Parse(await _fixture.Client.GetStringAsync(path));
+        return page.RootElement.GetProperty("links").EnumerateArray()
+            .Where(link => link.GetProperty("rel").GetString() == "next")
+            .Select(link => link.GetProperty("href").GetString())
+            .SingleOrDefault();
     }
 
     [IntegrationTheory]
@@ -462,13 +504,13 @@ public sealed class StacPagingRegressionTests : IAsyncLifetime
             .Select(call => call.GetArguments().OfType<FeatureQuery>().Single().Limit)
             .ToArray();
 
-    private static PagedQueryResult<Feature> Page(int layerId, FeatureQuery query)
+    private PagedQueryResult<Feature> Page(int layerId, FeatureQuery query)
     {
         var offset = query.Offset ?? 0;
         var limit = query.Limit ?? 2;
-        var features = Enumerable.Range(0, 3).Skip(offset).Take(limit)
+        var features = Enumerable.Range(offset, Math.Clamp(_rows - offset, 0, limit))
             .Select(i => Feature.Create(i, null, ImmutableDictionary<string, object?>.Empty
                 .Add("stac_id", $"{layerId}-{i}").Add("timestamp", "2024-01-01T00:00:00Z"))).ToImmutableArray();
-        return PagedQueryResult<Feature>.Create(features, offset + features.Length < 3);
+        return PagedQueryResult<Feature>.Create(features, offset + features.Length < _rows);
     }
 }

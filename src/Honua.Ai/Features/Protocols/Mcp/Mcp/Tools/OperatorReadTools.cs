@@ -106,7 +106,7 @@ internal sealed class ListProposalsTool(ILogger<ListProposalsTool> logger) : IMc
         Name = ToolName,
         Title = "List proposals",
         Description =
-            "Read-only list of active operation proposals visible to the caller, including those waiting for approval.",
+            "Read-only list of operation proposals visible to the caller: active ones, including those waiting for approval, or recently ended ones when status names an ended status such as Failed.",
         InputSchema = McpOperatorReadSchemas.ListProposalsInputSchema,
         OutputSchema = McpOperatorReadSchemas.ListProposalsOutputSchema,
         Annotations = McpToolAnnotationSets.ReadOnly("List proposals")

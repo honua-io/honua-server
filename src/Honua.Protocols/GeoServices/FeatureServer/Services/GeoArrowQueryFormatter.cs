@@ -74,8 +74,16 @@ internal sealed class GeoArrowQueryFormatter
             }
         }
 
-        var schema = BuildSchema(
-            selectedFields, includeGeometry, resource, srid, returnZ, runtimeFields, geometryTypes);
+        var schema = BuildSchema(new ArrowSchemaRequest
+        {
+            SelectedFields = selectedFields,
+            ObjectIdFieldName = objectIdFieldName,
+            IncludeGeometry = includeGeometry,
+            Resource = resource,
+            Srid = srid,
+            RuntimeFields = runtimeFields,
+            GeometryTypes = geometryTypes,
+        });
         var recordBatch = BuildRecordBatch(
             features,
             selectedFields,
@@ -99,24 +107,30 @@ internal sealed class GeoArrowQueryFormatter
         return (stream.ToArray(), "application/vnd.apache.arrow.stream");
     }
 
-    private static Apache.Arrow.Schema BuildSchema(
-        List<MetadataV2Field> selectedFields,
-        bool includeGeometry,
-        MetadataV2Object resource,
-        int srid,
-        bool returnZ,
-        List<(string name, IArrowType type)> runtimeFields,
-        IReadOnlyCollection<string> geometryTypes)
+    private sealed class ArrowSchemaRequest
     {
-        var fields = new List<Apache.Arrow.Field>(selectedFields.Count + (includeGeometry ? 1 : 0));
+        public required List<MetadataV2Field> SelectedFields { get; init; }
+        public required string ObjectIdFieldName { get; init; }
+        public required bool IncludeGeometry { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required int Srid { get; init; }
+        public required List<(string name, IArrowType type)> RuntimeFields { get; init; }
+        public required IReadOnlyCollection<string> GeometryTypes { get; init; }
+    }
 
-        foreach (var field in selectedFields)
+    private static Apache.Arrow.Schema BuildSchema(ArrowSchemaRequest request)
+    {
+        var fields = new List<Apache.Arrow.Field>(request.SelectedFields.Count + (request.IncludeGeometry ? 1 : 0));
+
+        foreach (var field in request.SelectedFields)
         {
-            fields.Add(CreateArrowField(field));
+            fields.Add(field.Name.Equals(request.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase)
+                ? CreateObjectIdArrowField(field)
+                : CreateArrowField(field));
         }
 
         var occupiedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in fields.Select(field => field.Name).Concat(runtimeFields.Select(field => field.name)))
+        foreach (var name in fields.Select(field => field.Name).Concat(request.RuntimeFields.Select(field => field.name)))
         {
             if (!occupiedNames.Add(name))
             {
@@ -125,7 +139,7 @@ internal sealed class GeoArrowQueryFormatter
         }
         var geometryColumnName = GeoParquetFeatureWriter.AllocateGeneratedColumnName(GeometryColumnName, occupiedNames);
 
-        if (includeGeometry)
+        if (request.IncludeGeometry)
         {
             var fieldMetadata = new Dictionary<string, string>
             {
@@ -134,7 +148,7 @@ internal sealed class GeoArrowQueryFormatter
 
             // GeoArrow 0.2: when no supported extension metadata key applies,
             // ARROW:extension:metadata must be omitted entirely (never an empty object).
-            var extensionMetadata = BuildExtensionMetadata(srid);
+            var extensionMetadata = BuildExtensionMetadata(request.Srid);
             if (extensionMetadata is not null)
             {
                 fieldMetadata[ArrowExtensionMetadataKey] = extensionMetadata;
@@ -148,13 +162,23 @@ internal sealed class GeoArrowQueryFormatter
             fields.Add(geometryField);
         }
 
-        foreach (var (name, type) in runtimeFields)
+        foreach (var (name, type) in request.RuntimeFields)
         {
             fields.Add(new Apache.Arrow.Field(name, type, nullable: true));
         }
 
-        var schemaMetadata = BuildSchemaMetadata(resource, includeGeometry, srid, geometryTypes, geometryColumnName);
+        var schemaMetadata = BuildSchemaMetadata(
+            request.Resource, request.IncludeGeometry, request.Srid, request.GeometryTypes, geometryColumnName);
         return new Apache.Arrow.Schema(fields, schemaMetadata);
+    }
+
+    private static Apache.Arrow.Field CreateObjectIdArrowField(MetadataV2Field field)
+    {
+        // Feature.Id is 64-bit, so widen integer object ID columns to Int64 (matching GeoParquet)
+        // rather than dropping out-of-range IDs to null.
+        return field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
+            ? new Apache.Arrow.Field(field.Name, Int64Type.Default, field.Nullable)
+            : CreateArrowField(field);
     }
 
     private static Apache.Arrow.Field CreateArrowField(MetadataV2Field field)
@@ -313,10 +337,15 @@ internal sealed class GeoArrowQueryFormatter
         MetadataV2Field field,
         bool isObjectIdField)
     {
+        if (isObjectIdField && field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)
+        {
+            return BuildInt64Array(features, field.Name, isObjectIdField: true);
+        }
+
         return field.Type switch
         {
-            MetadataV2FieldType.BigInteger => BuildInt64Array(features, field.Name, isObjectIdField),
-            MetadataV2FieldType.Integer => BuildInt32Array(features, field.Name, isObjectIdField),
+            MetadataV2FieldType.BigInteger => BuildInt64Array(features, field.Name, isObjectIdField: false),
+            MetadataV2FieldType.Integer => BuildInt32ArrayByName(features, field.Name),
             MetadataV2FieldType.Float => BuildFloatArray(features, field.Name),
             MetadataV2FieldType.Double or MetadataV2FieldType.Decimal => BuildDoubleArray(features, field.Name),
             MetadataV2FieldType.Boolean => BuildBooleanArray(features, field.Name),
@@ -342,33 +371,6 @@ internal sealed class GeoArrowQueryFormatter
             else if (isObjectIdField)
             {
                 builder.Append(features[i].Id);
-            }
-            else
-            {
-                builder.AppendNull();
-            }
-        }
-
-        return builder.Build();
-    }
-
-    private static Int32Array BuildInt32Array(IReadOnlyList<Feature> features, string fieldName, bool isObjectIdField)
-    {
-        var builder = new Int32Array.Builder();
-        for (var i = 0; i < features.Count; i++)
-        {
-            var value = GeoParquetQueryFormatter.GetAttributeValue(features[i], fieldName);
-            var converted = TryConvertInt32(value);
-            if (converted.HasValue)
-            {
-                builder.Append(converted.Value);
-            }
-            else if (isObjectIdField && features[i].Id >= int.MinValue && features[i].Id <= int.MaxValue)
-            {
-                // OID fallback. When an Integer-typed OID column holds a 64-bit value
-                // outside Int32 range the column type is too narrow; degrade to null
-                // rather than throwing OverflowException (consistent with GeoParquet).
-                builder.Append((int)features[i].Id);
             }
             else
             {

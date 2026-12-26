@@ -104,6 +104,19 @@ public sealed class RasterRenderSpecTests
         aliasConflict.Error!.Code.Should().Be("conflicting_parameter");
     }
 
+    // protects=unreadable text is the caller's mistake; fails_when=a broken character escape ends in a server error
+    // no_claim=what algorithm parameters mean.
+    [UnitTest]
+    public void TryBind_AlgorithmParamsWithBrokenCharacter_AreRefused()
+    {
+        IReadOnlyList<string> broken = ["""{"\ud800":1}"""];
+
+        var single = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>> { ["algorithmParams"] = broken });
+        var both = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>> { ["algorithmParams"] = broken, ["algorithm_params"] = broken });
+
+        new[] { single, both }.Should().OnlyContain(static result => !result.IsSuccess && result.Error!.Code == "invalid_parameter");
+    }
+
     [UnitTheory]
     [InlineData("color_formula")]
     [InlineData("unscale")]

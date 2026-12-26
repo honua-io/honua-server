@@ -448,6 +448,7 @@ internal static class NAServerResultMapping
                 TotalLength = source.LengthUnit.FromMeters(source.TotalLengthMeters),
                 TotalTime = source.TotalTimeMinutes,
                 TotalDriveTime = source.TotalTimeMinutes,
+                LengthUnits = source.LengthUnit.WireName,
                 Envelope = BuildEnvelope(source.Paths, source.SpatialReference),
             },
             Features = features,

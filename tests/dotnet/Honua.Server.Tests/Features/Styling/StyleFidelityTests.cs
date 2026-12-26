@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -208,6 +209,151 @@ public sealed class StyleFidelityTests
         var rtSymbol = pointRt.RootElement.GetProperty("renderer").GetProperty("symbol");
         rtSymbol.GetProperty("size").GetDouble().Should().BeApproximately(12d, 0.001d);
         rtSymbol.GetProperty("outline").GetProperty("width").GetDouble().Should().BeApproximately(1.5d, 0.001d);
+    }
+
+    [UnitTheory]
+    [InlineData(MetadataV2GeometryType.LineString, 4d, 3d)]
+    [InlineData(MetadataV2GeometryType.MultiLineString, 4d, 3d)]
+    [InlineData(MetadataV2GeometryType.LineString, 1d, 0.75d)]
+    [InlineData(MetadataV2GeometryType.MultiLineString, 6d, 4.5d)]
+    [InlineData(MetadataV2GeometryType.LineString, 0.5d, 0.375d)]
+    [InlineData(MetadataV2GeometryType.MultiLineString, 0d, 0d)]
+    public void SimpleLineWidth_ConvertsAt96DpiAndRoundTrips(
+        MetadataV2GeometryType geometryType,
+        double widthPx,
+        double expectedWidthPt)
+    {
+        var layer = new StyleLayerDescriptor(2, "lines", geometryType);
+        var styleJson = $$"""
+            {
+              "layers": [
+                {
+                  "id": "lines",
+                  "type": "line",
+                  "paint": {
+                    "line-color": "#2D69A5",
+                    "line-width": {{widthPx.ToString(CultureInfo.InvariantCulture)}}
+                  }
+                }
+              ]
+            }
+            """;
+
+        var conversion = MapLibreToGeoServicesConverter.ConvertWithDowngrades(styleJson, layer);
+        conversion.Downgrades.Should().BeEmpty();
+
+        using var drawingInfoDoc = JsonDocument.Parse(conversion.DrawingInfoJson);
+        var renderer = drawingInfoDoc.RootElement.GetProperty("renderer");
+        renderer.GetProperty("type").GetString().Should().Be("simple");
+
+        var symbol = renderer.GetProperty("symbol");
+        symbol.GetProperty("type").GetString().Should().Be("esriSLS");
+        symbol.GetProperty("width").GetDouble().Should().BeApproximately(expectedWidthPt, 0.001d);
+
+        var roundTripStyle = GeoServicesToMapLibreConverter.Convert(drawingInfoDoc.RootElement, layer);
+        using var rtDoc = JsonDocument.Parse(roundTripStyle);
+        var rtPaint = rtDoc.RootElement.GetProperty("layers")[0].GetProperty("paint");
+        rtPaint.GetProperty("line-width").GetDouble().Should().BeApproximately(widthPx, 0.001d);
+    }
+
+    [UnitTheory]
+    [InlineData(MetadataV2GeometryType.LineString)]
+    [InlineData(MetadataV2GeometryType.MultiLineString)]
+    public void SimpleLineWithoutWidth_UsesDefaultWidthAndRoundTrips(MetadataV2GeometryType geometryType)
+    {
+        var layer = new StyleLayerDescriptor(2, "lines", geometryType);
+        const string styleJson = """
+            {
+              "layers": [
+                {
+                  "id": "lines",
+                  "type": "line",
+                  "paint": {
+                    "line-color": "#2D69A5"
+                  }
+                }
+              ]
+            }
+            """;
+
+        var conversion = MapLibreToGeoServicesConverter.ConvertWithDowngrades(styleJson, layer);
+        conversion.Downgrades.Should().BeEmpty();
+
+        using var drawingInfoDoc = JsonDocument.Parse(conversion.DrawingInfoJson);
+        var symbol = drawingInfoDoc.RootElement.GetProperty("renderer").GetProperty("symbol");
+        symbol.GetProperty("type").GetString().Should().Be("esriSLS");
+        symbol.GetProperty("width").GetDouble().Should().BeApproximately(StyleDefaults.DefaultLineWidthPoints, 0.001d);
+
+        var roundTripStyle = GeoServicesToMapLibreConverter.Convert(drawingInfoDoc.RootElement, layer);
+        using var rtDoc = JsonDocument.Parse(roundTripStyle);
+        var rtPaint = rtDoc.RootElement.GetProperty("layers")[0].GetProperty("paint");
+        rtPaint.GetProperty("line-width").GetDouble().Should().BeApproximately(StyleDefaults.DefaultLineWidth, 0.001d);
+    }
+
+    [UnitTest]
+    public void SimplePoint_PreservesOutlineWidthWithoutLineWidthFallback()
+    {
+        const string pointWithOutline = """
+            {
+              "layers": [
+                {
+                  "id": "pts",
+                  "type": "circle",
+                  "paint": {
+                    "circle-color": "#0A141E",
+                    "circle-radius": 8,
+                    "circle-stroke-color": "#FFFFFF",
+                    "circle-stroke-width": 2,
+                    "line-width": 12
+                  }
+                }
+              ]
+            }
+            """;
+        using var pointDoc = JsonDocument.Parse(MapLibreToGeoServicesConverter.Convert(pointWithOutline, Points));
+        var symbol = pointDoc.RootElement.GetProperty("renderer").GetProperty("symbol");
+        symbol.GetProperty("type").GetString().Should().Be("esriSMS");
+        symbol.GetProperty("size").GetDouble().Should().BeApproximately(12d, 0.001d);
+        symbol.GetProperty("outline").GetProperty("width").GetDouble().Should().BeApproximately(1.5d, 0.001d);
+
+        const string pointWithoutOutline = """
+            {
+              "layers": [
+                { "id": "pts", "type": "circle", "paint": { "circle-color": "#0A141E", "circle-radius": 4 } }
+              ]
+            }
+            """;
+        using var noOutlineDoc = JsonDocument.Parse(MapLibreToGeoServicesConverter.Convert(pointWithoutOutline, Points));
+        noOutlineDoc.RootElement.GetProperty("renderer").GetProperty("symbol").GetProperty("outline").ValueKind
+            .Should().Be(JsonValueKind.Null);
+    }
+
+    [UnitTest]
+    public void SimplePolygon_PreservesOutlineWidthOrNullOutline()
+    {
+        const string polygonWithOutline = """
+            {
+              "layers": [
+                { "id": "poly-fill", "type": "fill", "source": "s", "source-layer": "parcels", "paint": { "fill-color": "#2D69A5" } },
+                { "id": "poly-outline", "type": "line", "source": "s", "source-layer": "parcels", "paint": { "line-color": "#1A4D80", "line-width": 4 } }
+              ]
+            }
+            """;
+        using var polyDoc = JsonDocument.Parse(MapLibreToGeoServicesConverter.Convert(polygonWithOutline, Polygons));
+        var symbol = polyDoc.RootElement.GetProperty("renderer").GetProperty("symbol");
+        symbol.GetProperty("type").GetString().Should().Be("esriSFS");
+        symbol.GetProperty("outline").GetProperty("width").GetDouble().Should().BeApproximately(3d, 0.001d);
+
+        const string polygonWithoutOutline = """
+            {
+              "layers": [
+                { "id": "poly-fill", "type": "fill", "source": "s", "source-layer": "parcels", "paint": { "fill-color": "#2D69A5" } }
+              ]
+            }
+            """;
+        using var noOutlineDoc = JsonDocument.Parse(MapLibreToGeoServicesConverter.Convert(polygonWithoutOutline, Polygons));
+        noOutlineDoc.RootElement.GetProperty("renderer").GetProperty("symbol").GetProperty("outline").ValueKind
+            .Should().Be(JsonValueKind.Null);
     }
 
     [UnitTest]

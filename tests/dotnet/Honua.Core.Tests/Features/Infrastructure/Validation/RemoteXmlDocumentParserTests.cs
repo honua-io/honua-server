@@ -4,6 +4,7 @@
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.Infrastructure.Validation;
@@ -58,7 +59,7 @@ public sealed class RemoteXmlDocumentParserTests
 
         var parsed = RemoteXmlDocumentParser.Parse(xml);
 
-        parsed.ToString(SaveOptions.DisableFormatting)
+        XmlDocumentSerializer.Serialize(parsed.Root!)
             .Should().Be(XDocument.Parse(xml).ToString(SaveOptions.DisableFormatting));
         parsed.Declaration!.Encoding.Should().Be("UTF-8");
     }
@@ -149,7 +150,7 @@ public sealed class RemoteXmlDocumentParserTests
         var namespaces = string.Concat(Enumerable.Range(0, 100).Select(i => $" xmlns:n{i}=\"urn:decoy:{i}\""));
         var xml = $"<root{namespaces}><data>" + string.Concat(Enumerable.Repeat("<item/>", 50)) + "</data></root>";
         var document = RemoteXmlDocumentParser.ParseProhibitingDtd(xml);
-        var data = document.Root!.Element("data")!;
+        var data = document.Root!.Elements().Single();
 
         var serialized = BoundedXmlElementSerializer.SerializeInnerNodes(data, 4096);
 

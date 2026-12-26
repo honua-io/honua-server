@@ -133,7 +133,8 @@ public sealed partial class ImportTypedColumnTests
     private const string PublishedLayerCatalogFailingOnceZoneExists = """
         CREATE TABLE "{0}".imported_dataset_spatial_metadata (LIKE honua.imported_dataset_spatial_metadata INCLUDING ALL);
         CREATE VIEW "{0}".layers AS
-        SELECT 'Published'::text AS layer_name, 4326 AS storage_srid, 4326 AS srid,
+        SELECT 1 AS layer_id, 'Published'::text AS layer_name, 'Point'::text AS geometry_type,
+               'id'::text AS primary_key_column, 'geom'::text AS geometry_column, NULL::uuid AS source_connection_id, 4326 AS storage_srid, 4326 AS srid,
                '{1}'::text AS table_schema, c.relname::text AS table_name, '{{}}'::jsonb AS storage_options
         FROM pg_catalog.pg_class c
         WHERE c.relnamespace = '"{1}"'::regnamespace AND c.relkind = 'r'

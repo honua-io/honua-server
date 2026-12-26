@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling;
@@ -1066,7 +1067,7 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
 
                 foreach (var element in root.Descendants().ToArray())
                 {
-                    if (element.Name.Namespace != SldNamespaces.SldNs)
+                    if (element.Name.NamespaceUri() != SldNamespaces.Sld)
                     {
                         continue;
                     }
@@ -1087,13 +1088,13 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
                                     new System.Xml.Linq.XElement(SldNamespaces.SeNs + "Title", element.Value)));
                             break;
                         default:
-                            element.Name = SldNamespaces.SeNs + element.Name.LocalName;
+                            element.Name = element.Name.RenamedTo(element.Name.LocalName, SldNamespaces.Se);
                             break;
                     }
                 }
             }
 
-            return document.Declaration + Environment.NewLine + document;
+            return document.Declaration + Environment.NewLine + XmlDocumentSerializer.SerializeIndented(document);
         }
         catch (System.Xml.XmlException)
         {

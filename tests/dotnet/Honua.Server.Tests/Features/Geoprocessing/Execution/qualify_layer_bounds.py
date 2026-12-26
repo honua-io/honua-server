@@ -129,10 +129,16 @@ def main():
                 return job
             time.sleep(0.2)
 
+    fixture_text = (repo / "tests/dotnet/Honua.TestKit.Postgres/PostgresFixture.cs").read_text(encoding="utf-8")
+    postgis_match = re.search(r'public\s+const\s+string\s+DefaultImage\s*=\s*"([^"]+)"\s*;', fixture_text)
+    if not postgis_match:
+        raise RuntimeError("Could not resolve PostgresFixture.DefaultImage")
+    postgis_image = postgis_match.group(1)
+
     with tempfile.TemporaryDirectory(prefix="gp-bounds-compose-") as temporary:
         compose_path = Path(temporary) / "compose.json"
         services = {
-            "postgres": {"image": "postgis/postgis:18-3.6", "environment": {
+            "postgres": {"image": postgis_image, "environment": {
                 "POSTGRES_DB": "honua", "POSTGRES_USER": "honua", "POSTGRES_PASSWORD": "gp-bounds-local"},
                 "volumes": [f"{repo}/docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro"],
                 "healthcheck": {"test": ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U honua -d honua"], "interval": "2s", "retries": 30}},

@@ -224,6 +224,37 @@ public sealed class Wps20ExceptionMappingTests
             .Contain($"element count exceeds the maximum allowed count of {BoundedDepthXmlReader.DefaultMaxElementCount}");
     }
 
+    [UnitTest]
+    public async Task WfsPostXml_ManyTypeNamesInOneQuery_AllocatesInProportionToTheText()
+    {
+        var declarations = string.Join(' ', Enumerable.Range(0, 200).Select(static index => $"xmlns:p{index}='urn:{index}'"));
+        var typeNames = string.Join(' ', Enumerable.Range(0, 10_000).Select(static index => $"p1:t{index}"));
+        var xml = $"<UnrecognizedOne {declarations}><Query typeNames='{typeNames}'/></UnrecognizedOne>";
+        await DispatchWfsPostXmlAsync(xml);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        await DispatchWfsPostXmlAsync(xml);
+
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeInRange(xml.Length, 30_000_000);
+    }
+
+    [UnitTest]
+    public void WfsTypeNames_PrefixesOfOneElement_AreReadOnce()
+    {
+        var attributes = string.Join(' ', Enumerable.Range(0, 1_000).Select(static index => $"a{index}=''"));
+        var element = System.Xml.Linq.XElement.Parse($"<Query {attributes} xmlns:p='urn:one'/>");
+        var namespaceOfPrefix = Honua.Protocols.Ogc.Classic.Wfs20.WfsTypeNameBinding.InScopeOf(element);
+        namespaceOfPrefix("p").Should().Be("urn:one");
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (var lookup = 0; lookup < 1_000; lookup++)
+        {
+            namespaceOfPrefix("p");
+        }
+
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(100_000);
+    }
+
     private static async Task<DefaultHttpContext> DispatchWfsPostXmlAsync(string xml)
     {
         var bytes = Encoding.UTF8.GetBytes(xml);

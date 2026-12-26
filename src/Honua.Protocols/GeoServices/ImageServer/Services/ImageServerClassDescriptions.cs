@@ -3,8 +3,9 @@
 
 using System.Text.Json;
 using Honua.Core.Geometries;
+using Honua.Protocols.GeoServices.GeometryService.Services;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.Operation.Union;
+using NetTopologySuite.Operation.OverlayNG;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Services;
 
@@ -16,9 +17,12 @@ internal static class ImageServerClassDescriptions
 
     internal readonly record struct ParsedClass(int ClassId, string? Name, byte[] ClipGeometry, int? ClipSrid);
 
+    // The spatial reference of an area that names none, and the bounds on the whole request.
+    internal sealed record Settings(int? DefaultSrid, int MaxClasses, GeometryServiceOverlayBudget OverlayBudget);
+
     internal static bool TryParse(
         string classDescriptionsJson,
-        int? defaultSrid,
+        Settings settings,
         out IReadOnlyList<ParsedClass> classes,
         out string? error)
     {
@@ -53,6 +57,12 @@ internal static class ImageServerClassDescriptions
                 return false;
             }
 
+            if (classesElement.GetArrayLength() > settings.MaxClasses)
+            {
+                error = $"classDescriptions contains {classesElement.GetArrayLength()} classes, exceeding the limit of {settings.MaxClasses}.";
+                return false;
+            }
+
             var parsed = new List<ParsedClass>(classesElement.GetArrayLength());
             var ordinal = 0;
             foreach (var classElement in classesElement.EnumerateArray())
@@ -67,7 +77,7 @@ internal static class ImageServerClassDescriptions
                 var classId = ReadClassId(classElement, ordinal);
                 var name = ReadName(classElement);
 
-                if (!TryBuildClipGeometry(classElement, defaultSrid, out var wkb, out var srid, out var geometryError))
+                if (!TryBuildClipGeometry(classElement, settings, out var wkb, out var srid, out var geometryError))
                 {
                     error = $"Class {classId}: {geometryError}";
                     return false;
@@ -119,7 +129,7 @@ internal static class ImageServerClassDescriptions
 
     private static bool TryBuildClipGeometry(
         JsonElement classElement,
-        int? defaultSrid,
+        Settings settings,
         out byte[] wkb,
         out int? srid,
         out string? error)
@@ -159,9 +169,27 @@ internal static class ImageServerClassDescriptions
             geometries.Add(geometry);
         }
 
-        var clip = geometries.Count == 1 ? geometries[0] : UnaryUnionOp.Union(geometries);
-        srid = resolvedSrid ?? defaultSrid;
-        wkb = WkbWriter.Write(clip);
-        return true;
+        srid = resolvedSrid ?? settings.DefaultSrid;
+        try
+        {
+            wkb = WkbWriter.Write(Combine(geometries, settings.OverlayBudget));
+            return true;
+        }
+        catch (GeometryServiceLimitException refusal)
+        {
+            error = refusal.Message;
+            return false;
+        }
+    }
+
+    private static Geometry Combine(List<Geometry> geometries, GeometryServiceOverlayBudget overlayBudget)
+    {
+        if (geometries.Count == 1)
+        {
+            return geometries[0];
+        }
+
+        overlayBudget.CheckInProcess([.. geometries]);
+        return OverlayNGRobust.Union(geometries);
     }
 }

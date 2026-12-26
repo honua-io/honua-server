@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -106,12 +107,16 @@ def default_deps() -> SoakDeps:
     return SoakDeps(rss_reader=sample_container_rss, restart_reader=read_restart_count)
 
 
-def execute_request(cfg: SoakConfig, route: RouteSpec) -> RequestSample:
+def execute_request(
+    cfg: SoakConfig, route: RouteSpec, api_key: str | None = None
+) -> RequestSample:
     """Execute one soak HTTP GET request and validate its status and body."""
     url = cfg.base_url.rstrip("/") + route.path
+    headers = {"X-API-Key": api_key} if api_key else {}
+    req = urllib.request.Request(url, headers=headers)
     start = time.perf_counter()
     try:
-        with urllib.request.urlopen(url, timeout=cfg.timeout) as resp:
+        with urllib.request.urlopen(req, timeout=cfg.timeout) as resp:
             body = resp.read()
             latency = _elapsed_ms(start)
             if resp.status != HTTP_OK:
@@ -134,8 +139,9 @@ def _worker_loop(
     routes = build_routes(cfg)
     recorded: list[RequestSample] = []
     index = worker_id % len(routes)
+    api_key = cfg.api_keys[worker_id % len(cfg.api_keys)] if cfg.api_keys else None
     while not recorded or time.monotonic() < deadline:
-        recorded.append(execute_request(cfg, routes[index]))
+        recorded.append(execute_request(cfg, routes[index], api_key))
         index = (index + 1) % len(routes)
     return recorded
 
@@ -199,8 +205,13 @@ def parse_args(argv: list[str] | None = None) -> SoakConfig:
     parser.add_argument("--layer-id", default="1000")
     parser.add_argument("--timeout", type=float, default=15.0)
     parser.add_argument("--scorecard", type=Path, default=None)
+    parser.add_argument("--api-keys-env", default="HONUA_SOAK_API_KEYS")
     ns = parser.parse_args(argv)
-    return SoakConfig(**vars(ns))
+    values = vars(ns)
+    api_keys_env = values.pop("api_keys_env")
+    raw_keys = os.environ.get(api_keys_env, "")
+    values["api_keys"] = tuple(k.strip() for k in raw_keys.split(",") if k.strip())
+    return SoakConfig(**values)
 
 
 def main(argv: list[str] | None = None) -> int:

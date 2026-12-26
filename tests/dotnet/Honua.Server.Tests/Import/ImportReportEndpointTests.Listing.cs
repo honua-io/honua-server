@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
@@ -74,6 +75,34 @@ public sealed partial class ImportReportEndpointTests
         afterAck.Should().NotContain(ids.DeadJobId);
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/import/reports/{reportId}")]
+    public async Task Report_WhoseWorkerIsGone_TakesTheOutcomeOfItsJob()
+    {
+        var ids = new AbandonedFixtureIds
+        {
+            StaleId = $"stale-{Guid.NewGuid():N}",
+            DeadJobId = $"dead-{Guid.NewGuid():N}",
+            ActiveId = $"active-{Guid.NewGuid():N}",
+            Table = NewTable(),
+        };
+        await SeedAbandonedReportFixturesAsync(ids);
+
+        var dead = await ReadReportAsync(ids.DeadJobId);
+        dead.GetProperty("outcome").GetString().Should().Be("failed");
+        dead.GetProperty("errorMessage").GetString().Should().Be("Worker heartbeat expired after 1 attempt(s).");
+        (await ReadReportAsync(ids.StaleId)).GetProperty("outcome").GetString().Should().Be("failed");
+        (await ReadReportAsync(ids.ActiveId)).GetProperty("outcome").GetString().Should().Be("running");
+    }
+
+    private async Task<JsonElement> ReadReportAsync(string reportId)
+    {
+        using var response = await _admin.GetAsync($"{ReportsRoute}/{reportId}");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.TryGetProperty("data", out var data) ? data.Clone() : document.RootElement.Clone();
+    }
+
     private sealed class AbandonedFixtureIds
     {
         public required string StaleId { get; init; }
@@ -101,7 +130,8 @@ public sealed partial class ImportReportEndpointTests
                 kind, runtime_profile, backend, priority, created_at, cancellation_requested,
                 heartbeat_timeout, max_duration, lookup_keys)
             VALUES (
-                @deadJobId, 1, 'Failed', 1, now() - interval '1 minute', now() + interval '1 day', '{}'::json,
+                @deadJobId, 1, 'Failed', 1, now() - interval '1 minute', now() + interval '1 day',
+                '{"errorMessage":"Worker heartbeat expired after 1 attempt(s)."}'::json,
                 'FileImport', 'default', 'local', 0, now() - interval '5 minutes', false,
                 interval '5 minutes', interval '1 hour', '{}'::text[]);
             """,

@@ -213,6 +213,29 @@ public sealed class GeometryServiceAnswerTests
         answer.GetProperty("geometries")[0].GetProperty("paths")[0].GetRawText().Should().Be(expectedPath);
     }
 
+    [UnitTest]
+    [Operation(Operations.Distance)]
+    public async Task Distance_MoreComparisonsThanARequestMayMake_IsRefusedNamingTheLimit()
+    {
+        const int vertices = 20_000;
+
+        var answer = await DistanceAsync(new()
+        {
+            ["geometry1"] = $$"""{"rings":[[{{Positions(vertices, static angle => (Math.Cos(-angle), Math.Sin(-angle)))}},[1,0]]]}""",
+            ["geometry2"] = $$"""{"points":[{{Positions(vertices, static angle => (0.9, 0.9 + (angle * 1e-3)))}}]}""",
+            ["sr"] = "3857"
+        });
+
+        var error = answer.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest);
+        error.GetRawText().Should().Contain("200000000 comparisons");
+    }
+
+    private static string Positions(int count, Func<double, (double X, double Y)> at)
+        => string.Join(',', Enumerable.Range(0, count)
+            .Select(i => at(2 * Math.PI * i / count))
+            .Select(static point => string.Create(CultureInfo.InvariantCulture, $"[{point.X:R},{point.Y:R}]")));
+
     private Task<JsonElement> FindTransformationsAsync(string inSr, string outSr)
         => AnswerAsync(handler => handler.HandleFindTransformationsAsync, new() { ["inSR"] = inSr, ["outSR"] = outSr });
 

@@ -37,6 +37,10 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}/plan"),
         new("GET", "/api/v1/datacubes/{layerId}/plan"),
 
+        // Raster colormap catalogue
+        new("GET", "/api/v1/raster/colormaps"),
+        new("GET", "/api/v1/raster/colormaps/{colormapId}"),
+
         // STAC (SpatioTemporal Asset Catalog)
         new("GET", "/stac"),
         new("GET", "/stac/conformance"),
@@ -126,7 +130,7 @@ public static partial class EndpointRegistry
         new("GET", "/mcp"),
         new("DELETE", "/mcp"),
         // RFC 9728 protected-resource metadata for the /mcp resource. Mapped
-        // only when an OIDC authority is configured; absent otherwise.
+        // only when Oidc:McpAuthorizationProviders names a configured provider.
         new("GET", "/.well-known/oauth-protected-resource/mcp"),
 
         // Spec plan / apply engine.

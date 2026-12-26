@@ -64,6 +64,28 @@ public sealed class OidcAuthoritySelectionTests
     }
 
     [UnitTest]
+    public void GetMcpAuthorizationServers_ProviderAddedAtRuntime_IsNotOffered()
+    {
+        var registry = new OidcRuntimeProviderRegistry();
+        try
+        {
+            registry.Replace(
+            [
+                new OidcRuntimeProvider(
+                    "runtime-1", "Generic", "Runtime", "https://runtime.example.com", "runtime-client", Enabled: true),
+            ]);
+            var options = AllProviders();
+            options.McpAuthorizationProviders = ["okta", "runtime-1"];
+
+            Assert.Equal([OktaIssuer], OidcProviderCatalog.GetMcpAuthorizationServers(options));
+        }
+        finally
+        {
+            OidcProviderCatalog.Attach(null);
+        }
+    }
+
+    [UnitTest]
     public async Task VerifyForProvider_RejectsATokenFromAnotherConfiguredAuthority()
     {
         var verifier = CreateVerifier();

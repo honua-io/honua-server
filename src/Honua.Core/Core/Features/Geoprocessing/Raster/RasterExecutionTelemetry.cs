@@ -28,6 +28,7 @@ public static class RasterExecutionTelemetry
     public static class Metrics
     {
         public const string AdmissionRejections = "raster.execution.admission.rejections";
+        public const string Failures = "raster.execution.failures";
         public const string SyncToAsyncPromotions = "raster.execution.promotions";
         public const string PhaseDuration = "raster.execution.phase.duration";
         public const string QueueAge = "raster.execution.queue.age";
@@ -43,6 +44,7 @@ public static class RasterExecutionTelemetry
         public const string CacheOperations = "raster.artifact.cache.operations";
         public const string WorkerPeakRss = "raster.worker.peak.rss";
         public const string WorkerPeakScratch = "raster.worker.peak.scratch";
+        public const string WorkerScratchAvailableRatio = "raster.worker.scratch.available.ratio";
         public const string BatchRequestedVcpus = "raster.batch.requested.vcpus";
         public const string BatchRequestedMemory = "raster.batch.requested.memory";
         public const string BatchRequestedGpus = "raster.batch.requested.gpus";
@@ -56,6 +58,7 @@ public static class RasterExecutionTelemetry
         public const string Placement = "placement";
         public const string Admission = "admission";
         public const string Outcome = "outcome";
+        public const string FailureClass = "failure_class";
         public const string Phase = "phase";
         public const string BackendFamily = "backend_family";
         public const string IoOperation = "io_operation";
@@ -73,6 +76,7 @@ public static class RasterExecutionTelemetry
         public const string Admission = "honua.raster.admission";
         public const string Outcome = "honua.raster.outcome";
         public const string ReasonCode = "honua.raster.reason_code";
+        public const string FailureClass = "honua.raster.failure_class";
         public const string PolicyRef = "honua.raster.policy_ref";
         public const string ConfigurationVersion = "honua.raster.configuration_version";
         public const string BatchStatus = "honua.raster.batch_status";
@@ -86,6 +90,7 @@ public static class RasterExecutionTelemetry
         Dimensions.Placement => true,
         Dimensions.Admission => true,
         Dimensions.Outcome => true,
+        Dimensions.FailureClass => true,
         Dimensions.Phase => true,
         Dimensions.BackendFamily => true,
         Dimensions.IoOperation => true,
@@ -103,6 +108,14 @@ public static class RasterExecutionTelemetry
             { Dimensions.Placement, PlacementValue(placement) },
             { Dimensions.Admission, AdmissionValue(admission) },
             { Dimensions.Outcome, OutcomeValue(outcome) },
+        };
+
+    public static TagList CreateFailureMetricTags(
+        RasterExecutionPlacement placement,
+        RasterTelemetryFailureClass failureClass) => new()
+        {
+            { Dimensions.Placement, PlacementValue(placement) },
+            { Dimensions.FailureClass, FailureClassValue(failureClass) },
         };
 
     public static TagList CreatePromotionMetricTags(
@@ -246,6 +259,18 @@ public static class RasterExecutionTelemetry
         RasterTelemetryOutcome.Promoted => "promoted",
         RasterTelemetryOutcome.Refused => "refused",
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown raster outcome."),
+    };
+
+    public static string FailureClassValue(RasterTelemetryFailureClass failureClass) => failureClass switch
+    {
+        RasterTelemetryFailureClass.ScratchCapacity => "scratch-capacity",
+        RasterTelemetryFailureClass.MemoryCapacity => "memory-capacity",
+        RasterTelemetryFailureClass.TimeLimit => "time-limit",
+        RasterTelemetryFailureClass.ArtifactStorage => "artifact-storage",
+        RasterTelemetryFailureClass.Algorithm => "algorithm",
+        RasterTelemetryFailureClass.Input => "input",
+        RasterTelemetryFailureClass.Other => "other",
+        _ => throw new ArgumentOutOfRangeException(nameof(failureClass), failureClass, "Unknown raster failure class."),
     };
 
     public static string PhaseValue(RasterTelemetryPhase phase) => phase switch

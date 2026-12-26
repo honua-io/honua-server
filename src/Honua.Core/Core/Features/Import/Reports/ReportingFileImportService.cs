@@ -6,6 +6,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -19,7 +20,7 @@ internal sealed partial class ReportingFileImportService(
     ImportRecordStores stores,
     ILogger<ReportingFileImportService> logger) : IFileImportService
 {
-    private const string UnexpectedFailureMessage = "The import failed before it finished.";
+    private const string UnexpectedOutcome = "The import failed before it finished";
 
     // Every composition that builds an import service wraps it here, so reports do not depend on the order
     // services are registered in. Without a report store (no system database) imports run unreported.
@@ -34,6 +35,9 @@ internal sealed partial class ReportingFileImportService(
     public SupportedFileFormat? DetectFormat(string fileName) => inner.DetectFormat(fileName);
 
     public string[] GetSupportedExtensions() => inner.GetSupportedExtensions();
+
+    public Task<ImportResult?> CheckImportAsync(ImportRequest request, CancellationToken cancellationToken = default)
+        => inner.CheckImportAsync(request, cancellationToken);
 
     public Task<FilePreview> PreviewFileAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
         => inner.PreviewFileAsync(fileStream, fileName, cancellationToken);
@@ -73,12 +77,28 @@ internal sealed partial class ReportingFileImportService(
             await FinishAsync(request, recorder, report with
             {
                 Outcome = ImportReportOutcomes.Failed,
-                ErrorMessage = UnexpectedFailureMessage,
+                ErrorMessage = FailureText.Unexpected(UnexpectedOutcome, exception),
             }).ConfigureAwait(false);
             throw;
         }
 
         return await FinalizeResultAsync(request, (report, recorder), result).ConfigureAwait(false);
+    }
+
+    internal async Task RecordUnreadSourceAsync(ImportRequest request, BackgroundImportFailure failure)
+    {
+        var report = Start(request);
+        if (!await TryBeginAsync(report).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await FinishAsync(request, new ImportReportRecorder(stores.Reports, report.ReportId, logger), report with
+        {
+            Outcome = ImportReportOutcomes.Failed,
+            ErrorCode = failure.Code,
+            ErrorMessage = failure.Message,
+        }).ConfigureAwait(false);
     }
 
     private async Task<ImportResult> FinalizeResultAsync(

@@ -73,7 +73,7 @@ original intent and deadline.
 
 ## Platform SLO and local diagnostics
 
-The corrected `schemaVersion=1.1` contract for `GET /api/v1/operate/status`
+The `schemaVersion=1.2` contract for `GET /api/v1/operate/status`
 separates `slo.nodeLocalRetainedTail` from a
 platform SLI. Until a distributed, all-request, in-band-aware source exists,
 `slo.configured=false` and `slo.availability=null`, even when an intended
@@ -82,7 +82,8 @@ derived from the tail.
 
 The diagnostic reports `scope=replica-local`, `isPlatformSli=false`, retained
 population/capacity, overwritten samples and oldest/newest retained ages. Its
-HTTP-5xx-only success ratio excludes HTTP-2xx protocol error envelopes. Unequal
+success ratio counts only server errors (5xx) as failures, including those that
+GeoServices, WMS and gRPC report inside an HTTP 200 answer. Unequal
 replica traffic, overflow and replica replacement change that population;
 averaging these ratios does not produce platform availability. It cannot
 replace the selected update policy's candidate-scoped telemetry or functional

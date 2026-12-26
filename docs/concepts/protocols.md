@@ -48,6 +48,7 @@ Honua serves every published layer through multiple protocols at once — the sa
 | MCP | `/mcp` | AI agents | Agents validate, plan, and run geoprocessing via JSON-RPC |
 | PMTiles | `/api/v1/tiles/pmtiles/{artifactId}` | MapLibre, serverless tile hosting | Single-file tile archives served with HTTP range requests |
 | Zarr datacube tiles | `/api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}` | MapLibre, web tile clients | Read-only PNG slice rendering from registered Zarr coverage stores (`/api/v1/admin/zarr-stores`) |
+| Raster colormaps | `/api/v1/raster/colormaps`, `/api/v1/raster/colormaps/{colormapId}` | Map builders, web tile clients | Public list of the colormap ids that raster tile [render parameters](../reference/protocols/cloud-native-formats.md#render-parameters) accept, and the 256 colours of each |
 | Cloud rasters (COG) | registered via admin API, served via ImageServer / WCS / OGC Coverages | Raster pipelines | Cloud-optimized GeoTIFFs in S3/Azure served without copying |
 
 Protocols are enabled per service; a layer is reachable through every protocol its service lists. Read-only providers expose the same surfaces minus write operations. Raster layers are read-only: feature edits, attachments and version management apply to feature layers. See [Data model](data-model.md).

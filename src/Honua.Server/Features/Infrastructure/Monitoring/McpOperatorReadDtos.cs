@@ -22,7 +22,11 @@ internal sealed class McpImportSummaryDto
 
     public string? Phase { get; init; }
 
+    public string? ErrorCode { get; init; }
+
     public string? ErrorMessage { get; init; }
+
+    public string? CorrelationId { get; init; }
 
     public string? DefinitionId { get; init; }
 
@@ -95,6 +99,8 @@ internal sealed class McpProposalListDto
 {
     public required int ProposalCount { get; init; }
 
+    public required bool Truncated { get; init; }
+
     public required IReadOnlyList<McpProposalSummaryDto> Proposals { get; init; }
 }
 
@@ -113,6 +119,8 @@ internal sealed class McpProposalSummaryDto
     public string? FindingId { get; init; }
 
     public required string Summary { get; init; }
+
+    public string? ResolutionReason { get; init; }
 
     public required string RiskLevel { get; init; }
 

@@ -1135,6 +1135,43 @@ public sealed class GeoArrowQueryFormatterTests
         column.NullCount.Should().Be(4);
     }
 
+    [UnitTest]
+    public async Task FormatAsGeoArrowAsync_IntegerDeclaredObjectIdAbove32Bits_WidensToInt64WithoutNulls()
+    {
+        const long firstId = (long)int.MaxValue + 1L;
+        const long secondId = (long)int.MaxValue + 42L;
+        const long thirdId = 7L;
+        var resource = CreateResource(
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
+            new MetadataV2Field { Name = "count", Type = MetadataV2FieldType.Integer });
+        var features = ImmutableArray.Create(
+            Feature.Create(firstId, null, ImmutableDictionary<string, object?>.Empty.Add("count", 1)),
+            Feature.Create(secondId, null, ImmutableDictionary<string, object?>.Empty
+                .Add("objectid", secondId)
+                .Add("count", 2)),
+            Feature.Create(thirdId, null, ImmutableDictionary<string, object?>.Empty
+                .Add("objectid", (int)thirdId)
+                .Add("count", 3)));
+
+        var (payload, _) = await GeoArrowQueryFormatter.FormatAsGeoArrowAsync(
+            QueryResult<Feature>.Create(features.Length, features), resource, returnGeometry: false, 4326,
+            returnZ: false, returnM: false, new GeometryLimits());
+
+        using var reader = new ArrowStreamReader(new MemoryStream(payload));
+        using var batch = await reader.ReadNextRecordBatchAsync();
+        reader.Schema.GetFieldByName("objectid").DataType.Should().BeOfType<Int64Type>();
+        reader.Schema.GetFieldByName("count").DataType.Should().BeOfType<Int32Type>();
+        var objectIds = batch!.Column("objectid").Should().BeOfType<Int64Array>().Which;
+        objectIds.NullCount.Should().Be(0);
+        objectIds.GetValue(0).Should().Be(firstId);
+        objectIds.GetValue(1).Should().Be(secondId);
+        objectIds.GetValue(2).Should().Be(thirdId);
+        var counts = batch.Column("count").Should().BeOfType<Int32Array>().Which;
+        counts.GetValue(0).Should().Be(1);
+        counts.GetValue(1).Should().Be(2);
+        counts.GetValue(2).Should().Be(3);
+    }
+
     private static MetadataV2Object CreateLayer(params MetadataV2Field[] fields)
         => CreateResource(fields);
 

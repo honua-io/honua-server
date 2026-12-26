@@ -8,6 +8,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
+using Honua.Infrastructure.Security;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -84,7 +85,7 @@ internal sealed class ProposalStatusResource : IMcpResource
             throw new GeoprocessingNotFoundException($"Proposal '{proposalId}' was not found.");
         }
 
-        var isProposer = McpProposalOwnership.IsProposer(httpContext, principal, proposal);
+        var isProposer = ProposalContentAccess.IsProposer(principal, proposal);
         if (!isProposer)
         {
             await EnsureNonProposerAuthorizedAsync(httpContext, proposal, cancellationToken).ConfigureAwait(false);
@@ -101,6 +102,7 @@ internal sealed class ProposalStatusResource : IMcpResource
                 .GetAsync(operationInstanceId, cancellationToken).ConfigureAwait(false)
             : null;
         var execution = OperationProposalExecutionView.From(proposal, operation);
+        var shown = ProposalContentAccess.ForCaller(httpContext, proposal);
         var resource = new McpProposalResource
         {
             ProposalId = proposal.ProposalId,
@@ -111,12 +113,12 @@ internal sealed class ProposalStatusResource : IMcpResource
             Status = execution.Status,
             Summary = proposal.Plan.Summary,
             RiskLevel = proposal.Plan.RiskLevel.ToString(),
-            Diff = proposal.Plan.Diff,
+            Diff = shown.Plan.Diff,
             DryRun = proposal.Plan.DryRun,
             BlockingReasons = proposal.Plan.BlockingReasons,
             Warnings = proposal.Plan.Warnings,
             ResolvedBy = proposal.ResolvedBy,
-            ResolutionReason = execution.ResolutionReason,
+            ResolutionReason = ProposalContentAccess.ForCaller(httpContext, proposal, execution).ResolutionReason,
             RequiresReproposal = RequiresReproposal(execution),
             ExecutionOperationId = proposal.ExecutionOperationId,
             ResourceIds = isProposer && ReportsResourceIds(proposal, operation) ? operation!.ResourceIds : null,

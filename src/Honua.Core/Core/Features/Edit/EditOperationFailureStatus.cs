@@ -13,6 +13,7 @@ public static class EditOperationFailureStatus
     public const string ConflictMessage = "The operation conflicted with existing data.";
     public const string InvalidDataMessage = "Invalid feature data.";
     public const string GeometryRequiredMessage = "Geometry is required for create operation on a spatial layer";
+    public const string GeometryRequiredForUpdateMessage = "Geometry is required for update operation on a spatial layer";
 
     private const int FailedDependencyStatus = 424;
     private const int ServerErrorStatus = 500;
@@ -45,7 +46,7 @@ public static class EditOperationFailureStatus
         return message switch
         {
             ConflictMessage => 409,
-            InvalidDataMessage or GeometryRequiredMessage => 400,
+            InvalidDataMessage or GeometryRequiredMessage or GeometryRequiredForUpdateMessage => 400,
             _ => null,
         };
     }

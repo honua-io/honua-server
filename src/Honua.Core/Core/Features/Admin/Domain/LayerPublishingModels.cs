@@ -79,6 +79,9 @@ public sealed class LayerPublishRequest
 
     public string? ServiceName { get; init; }
 
+    // When true, publishing refuses with Conflict if the service name or id already exists.
+    public bool RequireNewService { get; init; }
+
     public int? ServiceLayerIndex { get; init; }
 
     // Kept when the Service has not given it to another layer; otherwise the next free index is used.

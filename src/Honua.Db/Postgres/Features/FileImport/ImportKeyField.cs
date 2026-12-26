@@ -269,19 +269,37 @@ internal static class ImportKeyFields
         return types;
     }
 
-    internal static async Task DropKeyIndexAsync(
+    // The name that honua.ensure_import_upsert_key gives the key index of @table.
+    private const string KeyIndexNameSql = """
+        CASE WHEN length('uq_' || @table || '_import_key') > 63 THEN 'uq_import_key_' || md5(@table)
+             ELSE 'uq_' || @table || '_import_key' END
+        """;
+
+    internal static Task DropKeyIndexAsync(
         NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
+        => RunFormattedAsync(
+            transaction,
+            ($"SELECT format('DROP INDEX IF EXISTS %I.%I', @schema, {KeyIndexNameSql})",
+            [new("schema", target.Schema), new("table", target.Table)]),
+            cancellationToken);
+
+    // Gives the key index of a table that has just been renamed to its final name the name that goes with it.
+    internal static Task RenameKeyIndexAsync(
+        NpgsqlTransaction transaction, (string Schema, string Index, string Table) renamed, CancellationToken cancellationToken)
+        => RunFormattedAsync(
+            transaction,
+            ($"SELECT format('ALTER INDEX %I.%I RENAME TO %I', @schema, @index, {KeyIndexNameSql})",
+            [new("schema", renamed.Schema), new("index", renamed.Index), new("table", renamed.Table)]),
+            cancellationToken);
+
+    private static async Task RunFormattedAsync(
+        NpgsqlTransaction transaction, (string Sql, NpgsqlParameter[] Parameters) statement, CancellationToken cancellationToken)
     {
-        await using var format = new NpgsqlCommand("""
-            SELECT format('DROP INDEX IF EXISTS %I.%I', @schema,
-                CASE WHEN length('uq_' || @table || '_import_key') > 63 THEN 'uq_import_key_' || md5(@table)
-                     ELSE 'uq_' || @table || '_import_key' END)
-            """, transaction.Connection, transaction);
-        format.Parameters.AddWithValue("schema", target.Schema);
-        format.Parameters.AddWithValue("table", target.Table);
+        await using var format = new NpgsqlCommand(statement.Sql, transaction.Connection, transaction);
+        format.Parameters.AddRange(statement.Parameters);
         var sql = (string)(await format.ExecuteScalarAsync(cancellationToken))!;
-        await using var drop = new NpgsqlCommand(sql, transaction.Connection, transaction);
-        await drop.ExecuteNonQueryAsync(cancellationToken);
+        await using var run = new NpgsqlCommand(sql, transaction.Connection, transaction);
+        await run.ExecuteNonQueryAsync(cancellationToken);
     }
 
     internal static async Task KeepObjectIdsAsync(KeyedTables tables, ImportKeyField key, CancellationToken cancellationToken)

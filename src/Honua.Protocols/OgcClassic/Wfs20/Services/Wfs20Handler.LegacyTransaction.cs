@@ -3,6 +3,7 @@
 
 using System.Xml.Linq;
 using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters.Fes20;
@@ -36,8 +37,8 @@ internal sealed partial class Wfs20Handler
         foreach (var filter in normalized.Descendants(XName.Get("Filter", OgcFilterNamespace)).ToArray())
         {
             foreach (var geometry in filter.Descendants().Where(element =>
-                         element.Name.NamespaceName == GmlLegacyNamespace &&
-                         element.Parent?.Name.NamespaceName != GmlLegacyNamespace))
+                         element.Name.NamespaceUri() == GmlLegacyNamespace &&
+                         element.Parent?.Name.NamespaceUri() != GmlLegacyNamespace))
             {
                 EnsureTwoDimensionalLegacyGeometry(geometry);
             }
@@ -54,8 +55,8 @@ internal sealed partial class Wfs20Handler
         // Preserve application properties, including names which happen to match GML
         // or filter element names. Only actual GML subtrees are normalized.
         foreach (var geometry in normalized.Descendants()
-                     .Where(element => element.Name.NamespaceName == GmlLegacyNamespace &&
-                         element.Parent?.Name.NamespaceName != GmlLegacyNamespace).ToArray())
+                     .Where(element => element.Name.NamespaceUri() == GmlLegacyNamespace &&
+                         element.Parent?.Name.NamespaceUri() != GmlLegacyNamespace).ToArray())
         {
             EnsureTwoDimensionalLegacyGeometry(geometry);
             var converted = NormalizeLegacyFilterElement(geometry);

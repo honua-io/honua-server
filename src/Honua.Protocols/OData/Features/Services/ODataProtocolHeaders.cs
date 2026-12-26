@@ -10,8 +10,8 @@ internal static class ODataProtocolHeaders
     internal const string CurrentVersion = "4.01";
     internal const string V4CompatibleVersion = "4.0";
     private static readonly Version CurrentParsedVersion = new(4, 1);
-    private const string ODataMaxVersionHeader = "OData-MaxVersion";
-    private const string ODataVersionHeader = "OData-Version";
+    internal const string ODataMaxVersionHeader = "OData-MaxVersion";
+    internal const string ODataVersionHeader = "OData-Version";
     private const string VaryHeader = "Vary";
 
     public static void SetVersionHeader(HttpContext context)
@@ -41,6 +41,11 @@ internal static class ODataProtocolHeaders
             .SelectMany(headerValue => headerValue!.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             .Any(token => Version.TryParse(token, out var maxVersion) && maxVersion < CurrentParsedVersion);
     }
+
+    // Protocol 8.1.5: a request without OData-Version uses its OData-MaxVersion, else the newest version served.
+    public static bool IsPayloadBeforeV401(string? version, string? maxVersion)
+        => Version.TryParse(string.IsNullOrWhiteSpace(version) ? maxVersion : version, out var payloadVersion)
+            && payloadVersion < CurrentParsedVersion;
 
     private static void AppendVary(IHeaderDictionary headers, string value)
     {

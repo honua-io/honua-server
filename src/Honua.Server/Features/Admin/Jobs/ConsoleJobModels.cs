@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 
 namespace Honua.Server.Features.Admin.Jobs;
 
@@ -77,6 +78,7 @@ internal sealed record ConsoleJobDetail : ConsoleJobSummary
     public required Dictionary<string, string> SelectedMetadata { get; init; }
     public required ConsoleJobStage[] Stages { get; init; }
     public required ConsoleJobActionDescriptor[] Actions { get; init; }
+    public RasterExecutionTelemetrySummary? RasterExecution { get; init; }
 }
 
 internal sealed record ConsoleJobLatestEvent

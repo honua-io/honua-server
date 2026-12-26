@@ -26,7 +26,12 @@ internal static class McpAccessAudit
     [
         "serviceId", "serviceLayerIndex", "layerId", "styleId", "jobId", "sourceId", "connectionId",
         "folderId", "itemId", "versionId", "draftId", "mapId", "appId", "datasetId",
+        "storageLayerId", "serviceName", "processId", "proposalId", "id",
     ];
+
+    private const string LayersArgument = "layers";
+    private const int MaxLayerTargets = 50;
+    private static readonly string[] LayerTargetNames = ["serviceId", "serviceLayerIndex"];
 
     public static McpAccess ToolCall(string toolName, JsonElement? arguments, string? errorCode) => new()
     {
@@ -73,6 +78,8 @@ internal static class McpAccessAudit
                 {
                     WriteTarget(writer, supplied, name);
                 }
+
+                WriteLayerTargets(writer, supplied);
             }
 
             writer.WriteEndObject();
@@ -99,6 +106,28 @@ internal static class McpAccessAudit
         }
 
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static void WriteLayerTargets(Utf8JsonWriter writer, JsonElement arguments)
+    {
+        if (!arguments.TryGetProperty(LayersArgument, out var layers) || layers.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        writer.WriteStartArray(LayersArgument);
+        foreach (var layer in layers.EnumerateArray().Where(layer => layer.ValueKind == JsonValueKind.Object).Take(MaxLayerTargets))
+        {
+            writer.WriteStartObject();
+            foreach (var name in LayerTargetNames)
+            {
+                WriteTarget(writer, layer, name);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
     }
 
     private static void WriteTarget(Utf8JsonWriter writer, JsonElement arguments, string name)
@@ -141,7 +170,7 @@ internal static class McpAccessAudit
             var auditEvent = ToAuditEvent(context, access);
             if (context.RequestServices.GetService<McpAccessAuditQueue>() is { } queue)
             {
-                await queue.EnqueueAsync(auditEvent, context.RequestAborted).ConfigureAwait(false);
+                await queue.EnqueueAsync(auditEvent, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
 

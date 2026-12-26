@@ -3,6 +3,7 @@
 
 using System.Xml.Linq;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.GPServer.Models;
@@ -83,7 +84,7 @@ internal static partial class GPServerEndpoints
                         _ => GPServerSoapExecution.BuildMessages(BuildJobMessages(job))
                     };
                     metadata.Name = "Result";
-                    return CreateSoapResponse(soap, operation.Name.Namespace, name + "Response", metadata);
+                    return CreateSoapResponse(soap, operation.Name.NamespaceUri(), name + "Response", metadata);
                 }
 
                 response = name == "CancelJob"
@@ -127,7 +128,7 @@ internal static partial class GPServerEndpoints
                 }
             }
 
-            return CreateSoapResponse(soap, operation.Name.Namespace, name + "Response", result);
+            return CreateSoapResponse(soap, operation.Name.NamespaceUri(), name + "Response", result);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

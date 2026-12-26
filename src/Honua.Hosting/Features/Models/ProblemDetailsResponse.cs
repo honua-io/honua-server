@@ -25,6 +25,10 @@ internal sealed record ProblemDetailsResponse
 
     public string? Code { get; init; }
 
+    public int? Position { get; init; }
+
+    public string? JsonPointer { get; init; }
+
     public bool? Retryable { get; init; }
 
     public int? RetryAfterSeconds { get; init; }

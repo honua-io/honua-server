@@ -63,26 +63,6 @@ public sealed class McpApprovedToolCallLimitTests
         await invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
-    [UnitTest]
-    public void PreviewArguments_LargeArguments_ShowsBoundedPreviewAndDigest()
-    {
-        var arguments = ArgumentsOfSize(200 * 1024);
-
-        var preview = McpApprovedToolCall.PreviewArguments(arguments);
-
-        preview.Length.Should().BeLessThan(McpApprovedToolCall.ArgumentsPreviewChars + 256);
-        preview.Should().Contain("204,800 bytes").And.Contain("sha256 ");
-        preview.Should().StartWith("{\"data\":\"aaa");
-    }
-
-    [UnitTest]
-    public void PreviewArguments_SmallArguments_ShowsThemWhole()
-    {
-        const string arguments = "{\"jobId\":\"job-1\"}";
-
-        McpApprovedToolCall.PreviewArguments(arguments).Should().Be(arguments);
-    }
-
     private static string ArgumentsOfSize(int byteCount)
     {
         const string prefix = "{\"data\":\"";

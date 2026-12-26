@@ -23,34 +23,31 @@ internal static partial class SearchEndpoints
         public bool OmitCount { get; init; }
     }
 
-    private static IResult? ValidateSearchOffsetLimits(
-        HttpContext context,
-        SearchOffsetCheck paging,
-        Activity? activity)
+    private static IResult? ValidateSearchOffsetLimits(HttpContext context, SearchOffsetCheck paging, Activity? activity)
     {
-        var maxOffset = context.RequestServices.GetService<IOptions<Honua.Core.Configuration.LimitsOptions>>()?.Value.Query.MaxOffset
-            ?? 1_000_000;
-        if (paging.Offset > maxOffset)
+        var (maximum, failure, advice) = ReadableOffsetLimit(context, paging);
+        if (paging.Offset <= maximum)
         {
-            StacTelemetry.SetFailed(activity, "offset_limit_exceeded");
-            return StandardErrorHelpers.CreateBadRequest(
-                context,
-                $"offset ({paging.Offset.ToString(CultureInfo.InvariantCulture)}) exceeds the maximum supported offset of {maxOffset.ToString(CultureInfo.InvariantCulture)}.");
+            return null;
         }
 
-        if (paging.OmitCount && paging.TargetCount > 1)
-        {
-            var maxOmitCountOffset = Math.Min(maxOffset, StacConstants.MaxOmitCountSearchOffset);
-            if (paging.Offset > maxOmitCountOffset)
-            {
-                StacTelemetry.SetFailed(activity, "omit_count_offset_limit_exceeded");
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    $"offset ({paging.Offset.ToString(CultureInfo.InvariantCulture)}) exceeds the maximum supported offset of {maxOmitCountOffset.ToString(CultureInfo.InvariantCulture)} for multi-collection search without exact counts. Narrow collections to a single collection to page further.");
-            }
-        }
+        StacTelemetry.SetFailed(activity, failure);
+        return StandardErrorHelpers.CreateBadRequest(
+            context,
+            string.Create(CultureInfo.InvariantCulture, $"offset ({paging.Offset}) exceeds the maximum supported offset of {maximum}{advice}"));
+    }
 
-        return null;
+    private static bool IsReadableOffset(HttpContext context, SearchOffsetCheck paging)
+        => paging.Offset <= ReadableOffsetLimit(context, paging).Maximum;
+
+    private static (int Maximum, string Failure, string Advice) ReadableOffsetLimit(HttpContext context, SearchOffsetCheck paging)
+    {
+        var maxOffset = StacConstants.ResolveMaxOffset(context);
+        return paging.OmitCount && paging.TargetCount > 1 && paging.Offset <= maxOffset
+            ? (Math.Min(maxOffset, StacConstants.MaxOmitCountSearchOffset),
+                "omit_count_offset_limit_exceeded",
+                " for multi-collection search without exact counts. Narrow collections to a single collection to page further.")
+            : (maxOffset, "offset_limit_exceeded", ".");
     }
 
     [RequiresPublishedLayerScope]

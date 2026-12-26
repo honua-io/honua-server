@@ -231,6 +231,12 @@ public partial class OidcAuthenticationTests
                 ["postgis", "postgis_raster"]));
     }
 
+    private static Dictionary<string, string?> DiscoverySettings() => CreateEnabledOidcSettings(new Dictionary<string, string?>
+    {
+        ["ServeApiDocs"] = "true",
+        ["Oidc:McpAuthorizationProviders:0"] = "oidc",
+    });
+
     private static Dictionary<string, string?> CreateEnabledOidcSettings(Dictionary<string, string?>? additionalSettings = null)
     {
         var settings = new Dictionary<string, string?>
@@ -736,11 +742,7 @@ public partial class OidcAuthenticationTests
     [Endpoint("GET /stac/openapi.json")]
     public void GlobalControlPlaneEndpoints_AreMarkedTenantIndependent()
     {
-        var settings = CreateEnabledOidcSettings(new Dictionary<string, string?>
-        {
-            ["ServeApiDocs"] = "true",
-        });
-        using var factory = CreateOidcTestFactory(oidcSettings: settings);
+        using var factory = CreateOidcTestFactory(oidcSettings: DiscoverySettings());
         using var client = factory.CreateClient();
 
         var endpointsByRoute = factory.Services
@@ -1039,11 +1041,7 @@ public partial class OidcAuthenticationTests
     [Endpoint("GET /docs/protocols.openapi.json")]
     public async Task GlobalDiscoveryEndpoints_OidcEnabled_TenantlessValidBearer_ReturnOk()
     {
-        var settings = CreateEnabledOidcSettings(new Dictionary<string, string?>
-        {
-            ["ServeApiDocs"] = "true",
-        });
-        using var factory = CreateOidcTestFactory(oidcSettings: settings);
+        using var factory = CreateOidcTestFactory(oidcSettings: DiscoverySettings());
         using var client = factory.CreateClient();
         var token = GenerateTestJwtToken(roles: ["admin"]);
 

@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Alerts;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Server.Features.Admin.Models;
 using Honua.Infrastructure.Abstractions;
 using Honua.Infrastructure.Authentication;
@@ -102,7 +103,7 @@ internal static class StreamingOperationsEndpoints
         using var webSocket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
         using var sendLock = new SemaphoreSlim(1, 1);
         await using var subscription = await broadcaster.SubscribeAsync(
-            CreateAlertDeliveryHandler(webSocket, sendLock),
+            CreateAlertDeliveryHandler(webSocket, sendLock, SelectAlertProjection(context)),
             new SubscriptionOptions(context.Request.Query["clientLabel"].ToString(), after),
             context.RequestAborted).ConfigureAwait(false);
 
@@ -133,6 +134,9 @@ internal static class StreamingOperationsEndpoints
         return Results.Empty;
     }
 
+    private static Func<AlertEventEnvelope, AlertEventEnvelope> SelectAlertProjection(HttpContext context)
+        => AdminDataReadAuthority.CoversEveryLayer(context) ? static alert => alert : AlertPayloadBounds.WithoutFeatureSnapshot;
+
     private sealed class AlertStreamCloseContext
     {
         public required WebSocket Socket { get; init; }
@@ -143,7 +147,7 @@ internal static class StreamingOperationsEndpoints
     }
 
     private static Func<Honua.Core.Features.Alerts.Domain.AlertEventEnvelope, Honua.Core.Features.Realtime.RealtimePosition, CancellationToken, Task>
-        CreateAlertDeliveryHandler(WebSocket webSocket, SemaphoreSlim sendLock)
+        CreateAlertDeliveryHandler(WebSocket webSocket, SemaphoreSlim sendLock, Func<AlertEventEnvelope, AlertEventEnvelope> project)
         => async (alertEvent, position, cancellationToken) =>
         {
             if (webSocket.State != WebSocketState.Open)
@@ -158,7 +162,7 @@ internal static class StreamingOperationsEndpoints
                 lockTaken = true;
                 if (webSocket.State == WebSocketState.Open)
                 {
-                    await webSocket.SendAsync(SerializeAlertFrame(alertEvent, position),
+                    await webSocket.SendAsync(SerializeAlertFrame(project(alertEvent), position),
                         WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
                 }
             }

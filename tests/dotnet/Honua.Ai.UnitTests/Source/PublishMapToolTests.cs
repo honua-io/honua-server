@@ -28,6 +28,16 @@ namespace Honua.Ai.UnitTests;
 
 public sealed class PublishMapToolTests
 {
+    [UnitTheory]
+    [InlineData("""{"title":"Parcels","visibility":"Public"}""", "Publish hosted map \"Parcels\" with visibility \"public\".")]
+    [InlineData("""{"title":"Parcels"}""", "Publish hosted map \"Parcels\" with visibility \"private\".")]
+    public void DescribeProposal_NamesTheVisibility(string arguments, string expected)
+    {
+        var tool = new PublishMapTool(NullLogger<PublishMapTool>.Instance);
+
+        tool.DescribeProposal(JsonSerializer.Deserialize<JsonElement>(arguments)).Summary.Should().Be(expected);
+    }
+
     [UnitTest]
     public void Describe_ExposesCanonicalSchemaAndWriteAnnotations()
     {

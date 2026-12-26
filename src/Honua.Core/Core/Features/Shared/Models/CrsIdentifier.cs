@@ -77,6 +77,10 @@ public static partial class CrsIdentifier
             || Crs84UriPattern().IsMatch(trimmed);
     }
 
+    // Longitude, latitude and ellipsoidal height: the default CRS of features with heights in OGC API Features.
+    public static bool IsCrs84h(string? identifier)
+        => !string.IsNullOrWhiteSpace(identifier) && Crs84hPattern().IsMatch(Unwrap(identifier));
+
     public static string Unwrap(string identifier)
     {
         var trimmed = identifier.Trim();
@@ -169,4 +173,10 @@ public static partial class CrsIdentifier
         @"^https?://www\.opengis\.net/def/crs/OGC/[0-9]+(?:\.[0-9]+)*/CRS84$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex Crs84UriPattern();
+
+    // OGC 18-058r1 names version 0 in its requirements and version 1.3 in its abstract tests.
+    [GeneratedRegex(
+        @"^(?:(?:OGC:)?CRS84h|urn:(?:x-)?ogc:def:crs:OGC:(?:[0-9]+(?:\.[0-9]+)*)?:CRS84h|https?://www\.opengis\.net/def/crs/OGC/[0-9]+(?:\.[0-9]+)*/CRS84h)$",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex Crs84hPattern();
 }

@@ -103,6 +103,94 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
         PublishedLayerReadFixture.ShouldDrawPublishedRowOnly(await response.Content.ReadAsByteArrayAsync());
     }
 
+    [IntegrationTheory]
+    [Protocol(TestProtocols.PrintingTools)]
+    [Operation(Operations.Print)]
+    [Endpoint("GET /rest/services/Utilities/PrintingTools/GPServer/Export Web Map Task/submitJob")]
+    [Endpoint("POST /rest/services/Utilities/PrintingTools/GPServer/Export Web Map Task/submitJob")]
+    [Endpoint("GET /rest/services/Utilities/PrintingTools/GPServer/Export Web Map Task/jobs/{jobId}")]
+    [Endpoint("GET /rest/services/Utilities/PrintingTools/GPServer/Export Web Map Task/jobs/{jobId}/results/Output_File")]
+    [Endpoint("GET /temp/{fileId}")]
+    [InlineData("GET")]
+    [InlineData("POST")]
+    public async Task PrintSubmitJob_LayerPublishedTwice_SubmitterDownloadsMapOfPublishedLayer(string method)
+    {
+        const string taskPath = "/rest/services/Utilities/PrintingTools/GPServer/Export%20Web%20Map%20Task";
+        const string webMapJson = $$$"""
+            {
+              "mapOptions": {"extent": {"xmin":-123,"ymin":37,"xmax":-122,"ymax":38,"spatialReference": {"wkid":4326} } },
+              "operationalLayers": [{"url":"https://host/rest/services/{{{WebAppFixture.TestServiceId}}}/MapServer/0"}],
+              "exportOptions": {"dpi":96,"outputSize":[200,200]}
+            }
+            """;
+
+        using var client = fixture.App.CreateAdminClient();
+        using var submitResponse = method == "GET"
+            ? await client.GetAsync(
+                $"{taskPath}/submitJob?Web_Map_as_JSON={Uri.EscapeDataString(webMapJson)}&Format=PNG32&Layout_Template=MAP_ONLY")
+            : await client.PostAsync(
+                $"{taskPath}/submitJob",
+                new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["Web_Map_as_JSON"] = webMapJson,
+                    ["Format"] = "PNG32",
+                    ["Layout_Template"] = "MAP_ONLY",
+                }));
+
+        var submitBody = await submitResponse.Content.ReadAsStringAsync();
+        submitResponse.StatusCode.Should().Be(HttpStatusCode.Accepted, submitBody);
+        using var submitDoc = JsonDocument.Parse(submitBody);
+        var jobId = submitDoc.RootElement.GetProperty("jobId").GetString();
+        jobId.Should().NotBeNullOrWhiteSpace();
+
+        await WaitForPrintJobSuccessAsync(client, taskPath, jobId!);
+
+        using var resultResponse = await client.GetAsync($"{taskPath}/jobs/{jobId}/results/Output_File");
+        var resultBody = await resultResponse.Content.ReadAsStringAsync();
+        resultResponse.StatusCode.Should().Be(HttpStatusCode.OK, resultBody);
+        using var resultDoc = JsonDocument.Parse(resultBody);
+        var fileUrl = resultDoc.RootElement.GetProperty("value").GetProperty("url").GetString();
+        fileUrl.Should().NotBeNullOrWhiteSpace();
+
+        using var fileResponse = await client.GetAsync(fileUrl);
+        var fileBytes = await fileResponse.Content.ReadAsByteArrayAsync();
+        fileResponse.StatusCode.Should().Be(HttpStatusCode.OK,
+            $"submitter must be able to read {fileUrl} after {method} submitJob");
+        fileResponse.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        PublishedLayerReadFixture.ShouldDrawPublishedRowOnly(fileBytes);
+    }
+
+    private static async Task WaitForPrintJobSuccessAsync(HttpClient client, string taskPath, string jobId)
+    {
+        string? jobStatus = null;
+        string? statusBody = null;
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(60);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            using var statusResponse = await client.GetAsync($"{taskPath}/jobs/{jobId}");
+            statusBody = await statusResponse.Content.ReadAsStringAsync();
+            statusResponse.StatusCode.Should().Be(HttpStatusCode.OK, statusBody);
+            using var statusDoc = JsonDocument.Parse(statusBody);
+            jobStatus = statusDoc.RootElement.GetProperty("jobStatus").GetString();
+            if (jobStatus is not ("esriJobSubmitted" or "esriJobExecuting"))
+            {
+                if (jobStatus == "esriJobSucceeded")
+                {
+                    statusDoc.RootElement.GetProperty("results")
+                        .GetProperty("Output_File")
+                        .GetProperty("paramUrl").GetString()
+                        .Should().Be("results/Output_File");
+                }
+
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        jobStatus.Should().Be("esriJobSucceeded", statusBody);
+    }
+
     [IntegrationTest]
     [Protocol(TestProtocols.Mcp)]
     [Operation(Operations.Render)]
@@ -464,6 +552,19 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
             $"{Collection}/aggregate", new { figures = new { total = new { kind = "count" } } });
 
         aggregate.GetProperty("figures").GetProperty("total").GetProperty("value").GetInt64().Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /ogc/features/query")]
+    public async Task AdHocQuery_StorageBoundLayerPublishedTwice_ReadsThePublishedRows()
+    {
+        using var bindings = fixture.NameStorageBindings();
+
+        var page = await fixture.PostJsonAsync("/ogc/features/query", new { collections = new[] { Collection.Split('/')[^1] } });
+
+        page.GetProperty("numberMatched").GetInt64().Should().Be(1);
     }
 
     [IntegrationTest]

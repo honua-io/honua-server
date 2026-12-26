@@ -103,6 +103,7 @@ internal sealed partial class ODataBatchHandler
         var run = new BatchRun(context, baseUrl);
         var ownAddress = new ODataBatchOwnAddress(context.Request, baseUrl);
         var requests = batchRequest.Requests
+            .Select(request => request with { Headers = WithInheritedVersions(request.Headers, context.Request.Headers) })
             .Select(request => request.Url is null ? request : request with { Url = ownAddress.ToLocalUrl(request.Url) })
             .ToImmutableArray();
         foreach (var segment in SplitIntoSegments(requests))

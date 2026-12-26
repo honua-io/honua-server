@@ -6,6 +6,7 @@ using System.Xml.Linq;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
@@ -241,7 +242,7 @@ internal sealed partial class GeoServerImportService
             .DescendantsAndSelf()
             .SelectMany(static element => element.Attributes()
                 .Where(static attribute =>
-                    !attribute.IsNamespaceDeclaration &&
+                    !attribute.DeclaresNamespace() &&
                     attribute.Name.LocalName.Equals("href", StringComparison.OrdinalIgnoreCase))
                 .Select(static attribute => attribute.Value));
 }

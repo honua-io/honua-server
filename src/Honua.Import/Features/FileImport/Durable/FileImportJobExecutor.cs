@@ -8,6 +8,7 @@ using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
+using Honua.Core.Features.Import.Reports;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.ObjectStorage;
@@ -130,8 +131,9 @@ internal sealed partial class FileImportJobExecutor(
                     var active = request;
                     if (active.UsesObjectStore)
                     {
-                        var prepared = await MaterializeObjectStoreInputAsync(
-                            new(scope.ServiceProvider, active, fileSize), cancellationToken).ConfigureAwait(false);
+                        var source = new ImportSourceRead(scope.ServiceProvider, active);
+                        var prepared = await source.RunAsync(() => MaterializeObjectStoreInputAsync(
+                            new(scope.ServiceProvider, active, fileSize), cancellationToken)).ConfigureAwait(false);
                         active = prepared.Request;
                         materializedStream = prepared.MaterializedStream;
                         materializedTemp = prepared.MaterializedTemp;
@@ -144,7 +146,9 @@ internal sealed partial class FileImportJobExecutor(
                                 active, materializedStream, materializedTemp, fileSize, cancellationToken).ConfigureAwait(false);
                             if (contentError is not null)
                             {
-                                result = ImportResult.CreateFailure(request.TableName, SupportedFileFormat.GeoJson, contentError);
+                                result = ImportResult.CreateFailure(request.TableName, SupportedFileFormat.GeoJson, contentError,
+                                    errorCode: ImportValidationErrorCodes.SourceFileInvalid);
+                                await source.ReportFailureAsync(BackgroundImportFailure.From(result)).ConfigureAwait(false);
                                 goto AfterImport;
                             }
                         }
@@ -201,7 +205,7 @@ internal sealed partial class FileImportJobExecutor(
                     // terminal failure, never a retry.
                     await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, null, LicenseExpiredMessage).ConfigureAwait(false);
                     outcomeRecorded = true;
-                    return NonRetryableFailure(LicenseExpiredMessage);
+                    return NonRetryableFailure(new(null, LicenseExpiredMessage));
                 }
 
                 throw;
@@ -217,17 +221,17 @@ internal sealed partial class FileImportJobExecutor(
                     request.TableName, SupportedFileFormat.GeoJson, failure.Message, errorCode: failure.Code);
                 await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, failed, failure.Message).ConfigureAwait(false);
                 outcomeRecorded = true;
-                return NonRetryableFailure(failure.Message);
+                return NonRetryableFailure(failure);
             }
 
             await writer.CloseAndDrainAsync().ConfigureAwait(false);
             if (!result.Success)
             {
                 Log.ImportFailed(logger, jobId, result.ErrorMessage ?? "unknown");
-                var errorMessage = BackgroundImportFailure.From(result).Message;
-                await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, result, errorMessage).ConfigureAwait(false);
+                var failure = BackgroundImportFailure.From(result);
+                await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, result, failure.Message).ConfigureAwait(false);
                 outcomeRecorded = true;
-                return NonRetryableFailure(errorMessage, result.Warnings);
+                return NonRetryableFailure(failure, result.Warnings);
             }
 
             await RecordCommittedImportAsync(context).ConfigureAwait(false);
@@ -336,8 +340,8 @@ internal sealed partial class FileImportJobExecutor(
         => string.Equals(request.SourceKind, StagedUploadSourceKind, StringComparison.Ordinal)
             && !string.IsNullOrWhiteSpace(request.CloudFileId);
 
-    private static JobExecutionResult NonRetryableFailure(string message, IReadOnlyList<string>? warnings = null)
-        => JobExecutionResult.Failed(message, warnings) with { IsRetryable = false };
+    private static JobExecutionResult NonRetryableFailure(BackgroundImportFailure failure, IReadOnlyList<string>? warnings = null)
+        => JobExecutionResult.Failed(failure.Message, warnings) with { ErrorCode = failure.Code, IsRetryable = false };
 
     private string? ResolveInstanceId(string runner)
     {

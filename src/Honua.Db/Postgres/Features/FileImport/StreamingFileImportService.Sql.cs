@@ -271,6 +271,7 @@ internal sealed partial class StreamingFileImportService
 
         internal required int FeatureCount { get; init; }
         internal ImportCommitParticipant? CommitParticipant { get; init; }
+        internal ImportCommitParticipant? ReplacementAdmission { get; init; }
         internal string? PublishingServiceName { get; init; }
         internal required int StorageSrid { get; init; }
         internal double? CoordinateEpoch { get; init; }
@@ -321,6 +322,7 @@ internal sealed partial class StreamingFileImportService
         {
             await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
             await ThrowIfCreateOnlyTargetExistsAsync(transaction, promotion, cancellationToken);
+            await RequireNotPublishedElsewhereAsync(transaction, promotion, cancellationToken);
             await ValidatePromotionIdentityAsync(
                 connection, transaction, schemaName, tableName, expectedIdentity, cancellationToken);
             var previousType = expectedIdentity is null ? null : await ReadImportedGeometryTypeAsync(
@@ -332,17 +334,11 @@ internal sealed partial class StreamingFileImportService
             if (promotion.LoadMode == ImportLoadMode.CreateValidated)
             {
                 await PromoteFreshStagingTableAsync(transaction, promotion, cancellationToken);
+                await RefreshImportedGeometryTypeAsync(connection, schemaName, tableName, cancellationToken, transaction);
             }
             else
             {
                 (familyViews, replacedTable) = await ReplaceLiveTableAsync(transaction, (promotion, previousType), cancellationToken);
-            }
-
-            await RequireNotPublishedElsewhereAsync(transaction, promotion, cancellationToken);
-            if (expectedIdentity is null || previousType is not null)
-            {
-                await RefreshImportedGeometryTypeAsync(
-                    connection, schemaName, tableName, cancellationToken, transaction, previousType);
             }
 
             await GeometryFamilyViews.AttachAsync(FamilyViewScope(transaction, promotion), familyViews, cancellationToken);
@@ -372,7 +368,7 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    // The swap holds the table exclusively, so a publish that read the earlier rows has committed by now.
+    // The import holds the target lock, so a publish that read the earlier rows has committed by now.
     private Task RequireNotPublishedElsewhereAsync(
         NpgsqlTransaction transaction, StagingPromotion promotion, CancellationToken cancellationToken)
         => PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
@@ -591,7 +587,8 @@ internal sealed partial class StreamingFileImportService
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static async Task EnsureUpsertKeyAsync(
+    // Returns the name of the index.
+    private static async Task<string> EnsureUpsertKeyAsync(
         NpgsqlConnection connection,
         string schemaName,
         string tableName,
@@ -604,7 +601,7 @@ internal sealed partial class StreamingFileImportService
         command.Parameters.AddWithValue("table_name", tableName);
         command.Parameters.Add("key_columns", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text)
             .Value = keyColumns.ToArray();
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        return (string)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
     private static async Task AnalyzeTableAsync(

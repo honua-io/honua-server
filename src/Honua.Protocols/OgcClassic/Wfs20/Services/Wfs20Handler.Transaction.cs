@@ -21,6 +21,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
@@ -871,11 +872,9 @@ internal sealed partial class Wfs20Handler
         TransactionFeatureChanges changes,
         CancellationToken cancellationToken)
     {
-        // The shared feature writer currently replaces both geometry and attributes; it
-        // does not carry EditUpdateMode through to the provider. Materialize the merged
-        // row here so a property-only WFS-T update cannot clear omitted fields or geometry.
-        // Only the submitted changes are checked against the update contract (read-only
-        // fields); untouched stored values are carried through unchanged.
+        // Only the submitted changes are validated and sent to the writer; untouched
+        // attributes and omitted geometry stay in the database verbatim so numbers
+        // outside Int64/double precision are never rounded on round-trip.
         var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
         var validatedChanges = RequireValidAttributes(Edits.MutationValidator.ValidateUpdate(
             resource,
@@ -892,7 +891,9 @@ internal sealed partial class Wfs20Handler
             : await Edits.MutationValidator.ValidateGeometryAsync(existing.Geometry, MetadataV2GeometryType.None, cancellationToken).ConfigureAwait(false));
         return Feature.Create(existing.Id, geometry) with
         {
-            Attributes = EditorTrackingBatch.OmitClientValues(resource, existing.Attributes.SetItems(validatedChanges)),
+            Attributes = EditorTrackingBatch.OmitClientValues(resource, validatedChanges),
+            PreserveOmittedMaskedAttributes = true,
+            PreserveOmittedGeometry = !changes.GeometrySpecified,
             ReadStateToken = FeatureStateToken.FromReadSnapshot(existing)
         };
     }
@@ -956,7 +957,7 @@ internal sealed partial class Wfs20Handler
             if (TryResolveReservedGmlTransactionAttributeName(
                 resource,
                 propertyElement.Name.LocalName,
-                propertyElement.Name.NamespaceName,
+                propertyElement.Name.NamespaceUri(),
                 out var reservedAttributeName))
             {
                 attributes[reservedAttributeName] = ParseTransactionReservedAttributeValue(propertyElement);
@@ -981,7 +982,7 @@ internal sealed partial class Wfs20Handler
             var resolution = ResolveTransactionField(
                 resource,
                 propertyElement.Name.LocalName,
-                propertyElement.Name.NamespaceName);
+                propertyElement.Name.NamespaceUri());
             if (!resolution.HasValue)
             {
                 continue;
@@ -1267,7 +1268,7 @@ internal sealed partial class Wfs20Handler
         // the empty string reach Fes20Parser which would throw Fes20ParseException -> HTTP 500.
         var filterXml = hasOnlyResourceIdPredicates || filterChildren.Length == 0
             ? null
-            : filterElement?.ToString(SaveOptions.DisableFormatting);
+            : filterElement is null ? null : XmlDocumentSerializer.Serialize(filterElement);
 
         if (string.IsNullOrWhiteSpace(filterXml) && string.IsNullOrWhiteSpace(resourceIds))
         {
@@ -1452,10 +1453,11 @@ internal sealed partial class Wfs20Handler
         XElement featureElement)
     {
         var name = featureElement.Name;
-        var prefix = featureElement.GetPrefixOfNamespace(name.Namespace);
+        var namespaceUri = name.NamespaceUri();
+        var prefix = featureElement.PrefixOfNamespaceUri(namespaceUri);
         return ResolveBoundTransactionFeatureType(
             descriptors,
-            WfsTypeNameBinding.Qualify(name.NamespaceName, name.LocalName),
+            WfsTypeNameBinding.Qualify(namespaceUri, name.LocalName),
             string.IsNullOrEmpty(prefix) ? name.LocalName : $"{prefix}:{name.LocalName}");
     }
 
@@ -1550,10 +1552,10 @@ internal sealed partial class Wfs20Handler
         if (colonIndex > 0 && colonIndex < segment.Length - 1)
         {
             var prefix = segment[..colonIndex].Trim();
-            return nameElement.GetNamespaceOfPrefix(prefix)?.NamespaceName;
+            return nameElement.NamespaceUriOfPrefix(prefix);
         }
 
-        return nameElement.GetDefaultNamespace().NamespaceName;
+        return nameElement.DefaultNamespaceUri();
     }
 
     private static bool IsGmlTransactionProperty(string rawName, string? namespaceName)
@@ -1800,14 +1802,14 @@ internal sealed partial class Wfs20Handler
 
     internal static XElement? ResolveTransactionGeometryElement(XElement propertyElement)
     {
-        if (string.Equals(propertyElement.Name.NamespaceName, Wfs20Utilities.GmlNamespace, StringComparison.Ordinal) &&
+        if (string.Equals(propertyElement.Name.NamespaceUri(), Wfs20Utilities.GmlNamespace, StringComparison.Ordinal) &&
             IsGmlGeometryElementName(propertyElement.Name.LocalName))
         {
             return propertyElement;
         }
 
         return propertyElement.Elements()
-            .FirstOrDefault(element => string.Equals(element.Name.NamespaceName, Wfs20Utilities.GmlNamespace, StringComparison.Ordinal));
+            .FirstOrDefault(element => string.Equals(element.Name.NamespaceUri(), Wfs20Utilities.GmlNamespace, StringComparison.Ordinal));
     }
 
     private static bool IsGmlGeometryElementName(string localName)

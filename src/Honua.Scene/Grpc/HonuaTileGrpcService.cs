@@ -15,6 +15,7 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Scene.Grpc;
 
+[BindServiceMethod(typeof(HonuaTileServiceBinding), nameof(HonuaTileServiceBinding.BindService))]
 internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServiceBase
 {
     private const int CatalogCacheCapacity = 64;

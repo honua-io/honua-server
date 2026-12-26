@@ -16,6 +16,12 @@ internal sealed class RecentErrorEntry
     public int StatusCode { get; init; }
 
     public string Message { get; init; } = string.Empty;
+
+    [JsonIgnore]
+    public string ErrorType { get; init; } = RecentErrorClassification.UnknownErrorType;
+
+    [JsonIgnore]
+    public string RouteTemplate { get; init; } = RecentErrorClassification.UnmatchedRoute;
 }
 
 internal sealed class RecentErrorsResponse
@@ -54,9 +60,6 @@ internal sealed class ObservabilityStatusResponse
     public string MetricsExportState { get; init; } = "notConfigured";
 
     public string LogExportState { get; init; } = "notConfigured";
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-    public string? LastExportError { get; init; }
 
     public string OtlpProbeState { get; init; } = "unknown";
 

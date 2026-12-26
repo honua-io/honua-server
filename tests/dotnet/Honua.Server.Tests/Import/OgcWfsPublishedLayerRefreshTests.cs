@@ -8,8 +8,10 @@ using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Migration;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,6 +51,40 @@ public sealed class OgcWfsPublishedLayerRefreshTests
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    public async Task ImportFeaturesAsync_OverwriteOfATableAnotherTenantPublished_KeepsTheRows()
+    {
+        using var source = new GrowingWfsSource();
+        await using var fixture = FixtureReading(source);
+        await fixture.InitializeAsync();
+        await fixture.Postgres.CreateSchemaUnderLockAsync(_operationalSchema);
+        try
+        {
+            await ImportAsync(fixture);
+            var layerId = await PublishCitiesAsync(fixture, "owner");
+
+            var refused = await ImportAsync(fixture, "someone-else");
+
+            (await CountCitiesAsync(fixture)).Should().Be(1, "the import that cannot refresh the layer must not replace its rows");
+            refused.Success.Should().BeFalse();
+            (await ImportAsync(fixture, "owner")).Success.Should().BeTrue();
+            (await CountServedFeaturesAsync(fixture, layerId)).Should().BeGreaterThan(1);
+        }
+        finally
+        {
+            await fixture.Postgres.DropSchemaAsync(_operationalSchema);
+        }
+    }
+
+    private async Task<long> CountCitiesAsync(WebAppFixture fixture)
+    {
+        await using var connection = await fixture.Postgres.GetConnectionAsync();
+        await using var command = new NpgsqlCommand($"SELECT count(*) FROM \"{_operationalSchema}\".wfs_cities", connection);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
     private WebAppFixture FixtureReading(HttpMessageHandler source)
     {
         var scanner = Substitute.For<IOgcServiceMigrationScanner>();
@@ -63,8 +99,14 @@ public sealed class OgcWfsPublishedLayerRefreshTests
 
     private async Task ImportAsync(WebAppFixture fixture)
     {
-        using var scope = fixture.Services.CreateScope();
-        var result = await scope.ServiceProvider.GetRequiredService<IOgcWfsImportService>().ImportFeaturesAsync(new OgcWfsImportRequest
+        var result = await ImportAsync(fixture, tenantId: null);
+        result.Success.Should().BeTrue($"{result.ErrorMessage} {string.Join("; ", result.FeatureTypes.SelectMany(type => type.Warnings))}");
+    }
+
+    private async Task<OgcWfsImportResult> ImportAsync(WebAppFixture fixture, string? tenantId)
+    {
+        using var scope = ScopeOf(fixture, tenantId);
+        return await scope.ServiceProvider.GetRequiredService<IOgcWfsImportService>().ImportFeaturesAsync(new OgcWfsImportRequest
         {
             ServiceUrl = "https://example.com/wfs",
             TargetSchema = _operationalSchema,
@@ -72,12 +114,22 @@ public sealed class OgcWfsPublishedLayerRefreshTests
             AllowUnsafeLocalUrls = true,
             OverwriteExisting = true
         });
-        result.Success.Should().BeTrue($"{result.ErrorMessage} {string.Join("; ", result.FeatureTypes.SelectMany(type => type.Warnings))}");
     }
 
-    private async Task<int> PublishCitiesAsync(WebAppFixture fixture)
+    private static IServiceScope ScopeOf(WebAppFixture fixture, string? tenantId)
     {
-        using var scope = fixture.Services.CreateScope();
+        var scope = fixture.Services.CreateScope();
+        if (tenantId is not null)
+        {
+            scope.ServiceProvider.GetRequiredService<RequestTenantContext>().Set(tenantId, TenantContextSource.Header);
+        }
+
+        return scope;
+    }
+
+    private async Task<int> PublishCitiesAsync(WebAppFixture fixture, string? tenantId = null)
+    {
+        using var scope = ScopeOf(fixture, tenantId);
         var layer = await scope.ServiceProvider.GetRequiredService<ILayerPublishingService>().PublishLayerAsync(
             new NpgsqlConnectionStringBuilder(fixture.Postgres.ConnectionString) { SearchPath = fixture.CurrentSchema + ",public" }.ConnectionString,
             new LayerPublishRequest
@@ -90,6 +142,7 @@ public sealed class OgcWfsPublishedLayerRefreshTests
                 Srid = 4326,
                 Fields = ["honua_objectid", "name"],
                 ServiceName = "cities_" + Guid.NewGuid().ToString("N"),
+                Namespace = tenantId is null ? null : "maps",
                 Enabled = true
             });
         return layer.StorageLayerId;

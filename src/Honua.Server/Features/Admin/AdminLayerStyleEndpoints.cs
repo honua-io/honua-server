@@ -134,6 +134,14 @@ internal static class AdminLayerStyleEndpoints
                 $"Style for layer {storageLayerId} not found.");
         }
 
+        if (result.Status == LayerStyleUpdateStatus.PreconditionFailed)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context,
+                StatusCodes.Status412PreconditionFailed,
+                result.ErrorMessage ?? "The layer's saved drawing settings changed while the style was being saved. Reload the layer and try again.");
+        }
+
         if (result.Style == null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(

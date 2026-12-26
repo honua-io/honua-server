@@ -214,9 +214,14 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             var snapshot = await GetSnapshotForVisibleServiceAsync(context, graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out _))
+            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out var services))
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
+            }
+
+            if (DescribeIncompatibleProtocols(serviceName, services, normalizedProtocols) is { } incompatibility)
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(incompatibility));
             }
 
             var mutated = await MutateServicesByNameAsync(
@@ -250,6 +255,18 @@ internal static partial class ServiceSettingsEndpoints
         }
     }
 
+    private static string? DescribeIncompatibleProtocols(
+        string serviceName,
+        IReadOnlyList<MetadataV2Service> services,
+        IReadOnlyList<string> requestedProtocols)
+    {
+        var available = MetadataV2ServiceProtocols.AvailableFor(services);
+        var incompatible = requestedProtocols.Except(available, StringComparer.Ordinal).ToArray();
+        return incompatible.Length == 0
+            ? null
+            : $"Protocol(s) not supported for service '{serviceName}': {string.Join(", ", incompatible)}. Available values: {string.Join(", ", available)}";
+    }
+
     private static ServiceMutation BuildProtocolMutation(
         HttpContext context,
         IMetadataV2GraphStore graphStore,
@@ -262,11 +279,20 @@ internal static partial class ServiceSettingsEndpoints
         {
             Validate = (current, candidate) =>
             {
-                var services = candidate.Graph.Services
+                var currentServices = current.Graph.Services
                     .Where(svc => string.Equals(svc.Metadata.Name, request.ServiceName, StringComparison.OrdinalIgnoreCase)
                         && ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
                     .ToArray();
-                return DescribeUnservableProtocols(services) ?? DescribeProtocolClash(current, candidate, services);
+                if (DescribeIncompatibleProtocols(request.ServiceName, currentServices, request.NormalizedProtocols) is { } incompatibility)
+                {
+                    return incompatibility;
+                }
+
+                var candidateServices = candidate.Graph.Services
+                    .Where(svc => string.Equals(svc.Metadata.Name, request.ServiceName, StringComparison.OrdinalIgnoreCase)
+                        && ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
+                    .ToArray();
+                return DescribeUnservableProtocols(candidateServices) ?? DescribeProtocolClash(current, candidate, candidateServices);
             }
         };
 
@@ -633,13 +659,14 @@ internal static partial class ServiceSettingsEndpoints
         // policy (deterministic per the graph's storage order). MapServer + TimeInfo
         // have no V2 home yet — see the matching gaps on the update handlers — so the
         // response carries default MapServer config and a null TimeInfo.
+        var availableProtocols = MetadataV2ServiceProtocols.AvailableFor(services);
         var enabledProtocols = services
             .SelectMany(s => s.Protocols)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         if (enabledProtocols.Length == 0)
         {
-            enabledProtocols = MetadataV2ServiceProtocols.All;
+            enabledProtocols = availableProtocols;
         }
         var accessPolicy = services.Select(s => s.AccessPolicy).FirstOrDefault(p => p is not null);
 
@@ -647,7 +674,7 @@ internal static partial class ServiceSettingsEndpoints
         {
             ServiceName = serviceName,
             EnabledProtocols = enabledProtocols,
-            AvailableProtocols = MetadataV2ServiceProtocols.All,
+            AvailableProtocols = availableProtocols,
             AccessPolicy = accessPolicy is not null ? new AccessPolicyResponse
             {
                 AllowAnonymous = accessPolicy.AllowAnonymous,

@@ -377,6 +377,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
         descriptor.AccessUrl.Should().StartWith("https://cdn.example.com/tiles/");
         descriptor.AccessUrl.Should().EndWith(descriptor.ArtifactId);
         descriptor.AccessUrlExpiresAt.Should().BeNull();
+        await sut.LastContext!.Received().TryPublishArtifactAsync(descriptor.ArtifactId, Arg.Any<CancellationToken>());
     }
 
     [UnitTest]

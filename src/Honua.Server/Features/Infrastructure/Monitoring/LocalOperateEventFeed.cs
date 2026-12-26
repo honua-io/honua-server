@@ -13,6 +13,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.ControlPlane;
+using Honua.Geoprocessing.Diagnostics;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -826,11 +827,14 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             Severity = MapJobSeverity(progress.Status),
             OccurredAt = progress.CompletedAt ?? progress.StartedAt,
             Title = $"{progress.Type} {progress.Status}",
-            Summary = progress.CurrentPhase,
+            Summary = DescribeOutcome(progress.ErrorMessage, progress.CurrentPhase),
             OperationId = progress.OperationId,
             ResourceRef = "job/" + progress.OperationId
         };
     }
+
+    private static string? DescribeOutcome(string? error, string? phase)
+        => string.IsNullOrWhiteSpace(error) ? phase : GpDiagnosticRedactor.RedactProse(error, GpDiagnosticRedactor.ListedMessageLength);
 
     private static OperateEvent MapExecutionJob(ExecutionJobRecord job)
     {
@@ -841,7 +845,7 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             Severity = MapExecutionJobSeverity(job.Status),
             OccurredAt = job.CompletedAt ?? job.UpdatedAt,
             Title = $"{job.Spec.Kind} {job.Status}",
-            Summary = job.CurrentPhase,
+            Summary = DescribeOutcome(job.ErrorMessage, job.CurrentPhase),
             Actor = job.Audit.RequestedBy,
             CorrelationId = job.Audit.CorrelationId,
             TraceId = GetParameter(job, ExecutionJobParameterKeys.TraceId),

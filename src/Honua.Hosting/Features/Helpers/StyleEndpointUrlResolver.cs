@@ -24,9 +24,15 @@ internal sealed record StyleUrlContext(string BaseUrl, HttpRequest? Request, Til
 
     // The style's own layer, whose tile templates carry its current generation.
     public LayerTileGeneration? OwnedLayerGeneration { get; init; }
+
+    // When the style's layer cannot be addressed by its storage number (for example a second
+    // filtered layer of a dataset), rewrite that layer's tile template to this route.
+    public OwnedLayerTileTemplate? OwnedLayerTile { get; init; }
 }
 
 internal readonly record struct LayerTileGeneration(int LayerId, string Generation);
+
+internal readonly record struct OwnedLayerTileTemplate(int LayerId, string Template);
 
 internal static class StyleEndpointUrlResolver
 {
@@ -70,13 +76,14 @@ internal static class StyleEndpointUrlResolver
             return styleJson;
         }
 
-        var assetContext = urlContext with { Request = null, OwnedLayerGeneration = null };
+        var assetContext = urlContext with { Request = null, OwnedLayerGeneration = null, OwnedLayerTile = null };
         changed = StyleGlyphs.EnsureReferenced(root);
         changed |= ResolveProperty(root, "sprite", assetContext);
         changed |= ResolveProperty(root, "glyphs", assetContext);
 
         if (root["sources"] is JsonObject sources)
         {
+            var tileJsonContext = urlContext with { OwnedLayerTile = null };
             foreach (var source in sources)
             {
                 if (source.Value is not JsonObject sourceObject)
@@ -84,7 +91,7 @@ internal static class StyleEndpointUrlResolver
                     continue;
                 }
 
-                changed |= ResolveProperty(sourceObject, "url", urlContext);
+                changed |= ResolveProperty(sourceObject, "url", tileJsonContext);
                 if (sourceObject["tiles"] is not JsonArray tiles)
                 {
                     continue;
@@ -144,16 +151,33 @@ internal static class StyleEndpointUrlResolver
         // reference external sources, redirects, sprites or glyphs; never disclose the
         // caller's credential to those URLs, or overwrite a source's own credential.
         var query = QueryOf(resolved);
+        var rewritten = urlContext.OwnedLayerTile is { } ownedTile
+            && IsLayerTileTemplate(resolved, baseUrl, ownedTile.LayerId)
+            ? ReplaceLayerTileTemplate(resolved, baseUrl, ownedTile.Template)
+            : resolved;
         if (request is not null && !query.ContainsKey("token"))
         {
-            resolved = BaseUrlResolver.PreserveToken(request, resolved);
+            rewritten = BaseUrlResolver.PreserveToken(request, rewritten);
         }
 
         return urlContext.OwnedLayerGeneration is { } owned
             && !query.ContainsKey(TileGeneration.QueryParameter)
-            && IsLayerTileTemplate(resolved, baseUrl, owned.LayerId)
-            ? TileGeneration.Address(resolved, owned.Generation)
-            : resolved;
+            && IsLayerTileTemplate(rewritten, baseUrl, owned.LayerId)
+            ? TileGeneration.Address(rewritten, owned.Generation)
+            : rewritten;
+    }
+
+    private static string ReplaceLayerTileTemplate(string resolved, string baseUrl, string template)
+    {
+        var queryIndex = resolved.IndexOf('?');
+        var target = string.Concat(baseUrl.TrimEnd('/'), template);
+        if (queryIndex < 0 || queryIndex == resolved.Length - 1)
+        {
+            return target;
+        }
+
+        var existingQuery = resolved[(queryIndex + 1)..];
+        return string.Concat(target, target.Contains('?', StringComparison.Ordinal) ? '&' : '?', existingQuery);
     }
 
     private static Dictionary<string, Microsoft.Extensions.Primitives.StringValues> QueryOf(string url)
@@ -177,7 +201,7 @@ internal static class StyleEndpointUrlResolver
         foreach (var tile in tiles)
         {
             if (tile is not JsonValue value || !value.TryGetValue<string>(out var url) ||
-                !IsOwnedTileUrl(url, baseUrl) || !url.Split('?')[0].EndsWith("/{z}/{x}/{y}.mvt", StringComparison.Ordinal))
+                !IsOwnedVectorTileTemplate(url, baseUrl))
             {
                 return false;
             }
@@ -186,7 +210,14 @@ internal static class StyleEndpointUrlResolver
         return true;
     }
 
+    private static bool IsOwnedVectorTileTemplate(string url, string baseUrl)
+        => (IsOwnedNativeTileUrl(url, baseUrl) && url.Split('?')[0].EndsWith("/{z}/{x}/{y}.mvt", StringComparison.Ordinal))
+            || IsOwnedOgcCollectionVectorTileUrl(url, baseUrl);
+
     private static bool IsOwnedTileUrl(string url, string baseUrl)
+        => IsOwnedNativeTileUrl(url, baseUrl) || IsOwnedOgcCollectionVectorTileUrl(url, baseUrl);
+
+    private static bool IsOwnedNativeTileUrl(string url, string baseUrl)
     {
         var prefix = string.Concat(baseUrl.TrimEnd('/'), "/tiles/");
         if (!url.StartsWith(prefix, StringComparison.Ordinal) || url.Contains('#'))
@@ -203,5 +234,24 @@ internal static class StyleEndpointUrlResolver
 
         return (segments.Length == 2 && segments[1] == "tile.json") ||
             (segments.Length == 4 && segments[1] == "{z}" && segments[2] == "{x}" && segments[3] == "{y}.mvt");
+    }
+
+    private static bool IsOwnedOgcCollectionVectorTileUrl(string url, string baseUrl)
+    {
+        var prefix = string.Concat(baseUrl.TrimEnd('/'), "/ogc/tiles/collections/");
+        if (!url.StartsWith(prefix, StringComparison.Ordinal) || url.Contains('#'))
+        {
+            return false;
+        }
+
+        var path = url[prefix.Length..].Split('?')[0];
+        var segments = path.Split('/');
+        return segments.Length == 6
+            && segments[0].Length > 0
+            && segments[1] == "tiles"
+            && string.Equals(segments[2], "WebMercatorQuad", StringComparison.Ordinal)
+            && segments[3] == "{z}"
+            && segments[4] == "{y}"
+            && segments[5] == "{x}";
     }
 }

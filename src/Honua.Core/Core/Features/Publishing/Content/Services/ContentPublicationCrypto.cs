@@ -51,6 +51,13 @@ public static class ContentPublicationCrypto
 // A public-link read compares stable ids and token hashes and never compares or returns the raw token.
 public static class ContentPublicLinkVerifier
 {
+    // A hash algorithm says that the link has a token, so the id alone does not open it.
+    public static bool LacksItsTokenHash(ContentPublicLink link)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        return !string.IsNullOrEmpty(link.TokenHashAlgorithm) && string.IsNullOrEmpty(link.TokenHash);
+    }
+
     public static bool TryAuthorize(
         ContentPublicLinkPolicy? policy,
         string? linkId,
@@ -64,7 +71,7 @@ public static class ContentPublicLinkVerifier
 
         var link = policy.Links.FirstOrDefault(candidate => string.Equals(candidate.LinkId, linkId, StringComparison.Ordinal));
 
-        if (link is null || link.Revoked)
+        if (link is null || link.Revoked || LacksItsTokenHash(link))
         {
             return false;
         }

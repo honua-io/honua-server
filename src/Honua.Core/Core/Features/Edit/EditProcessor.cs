@@ -778,6 +778,22 @@ public sealed class EditProcessor : IEditProcessor
             : null;
     }
 
+    // Fields the caller cannot write or see are kept by the store, so a replacement may leave them out.
+    public static string? DescribeReplaceAttributeRejection(
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, object?> attributes)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        ArgumentNullException.ThrowIfNull(attributes);
+
+        var missingFields = FindMissingRequiredFields(resource, attributes)
+            .Where(name => resource.FindVisibleSchemaField(name) is { } field && !AttributeMutationPolicy.IsReadOnlyOnUpdate(resource, field))
+            .ToList();
+        return missingFields.Count > 0
+            ? $"Required attribute(s) missing for replace operation: {string.Join(", ", missingFields)}"
+            : null;
+    }
+
     private static bool RequiresAttributes(MetadataV2Object resource)
     {
         // V2 fields carry Nullable but no DefaultValue — match the v1 contract by

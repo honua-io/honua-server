@@ -222,12 +222,9 @@ jobs:
         shell: bash
         run: |
           # Warm the docker cache for the image the lane runs so provisioning does not pull mid-test:
-          #   postgis/postgis:18-3.6 -> the migration-gate Testcontainers database
-          #     (LocalSubstratePostgresFixture.Image). This was postgres:17-alpine until #3965 moved
-          #     the fixture onto the PostGIS image for the real numbered-migration lane (#3899); the
-          #     pre-pull was never updated, so it warmed a cache entry the lane never uses and left the
-          #     actual image to pull cold, mid-test.
-          docker pull postgis/postgis:18-3.6 || echo "::warning::could not pre-pull postgis/postgis"
+          #   postgis/postgis:16-3.4 -> the migration-gate Testcontainers database
+          #     (LocalSubstratePostgresFixture.Image, via PostgresFixture.DefaultImage).
+          docker pull postgis/postgis:16-3.4 || echo "::warning::could not pre-pull postgis/postgis"
 
       - name: Run local-substrate tests
         id: run-tests

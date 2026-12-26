@@ -57,6 +57,8 @@
     <EmbeddedResource Include="Features/Infrastructure/Crs/Resources/epsg-axis-order.txt" />
     <EmbeddedResource Include="Features/Infrastructure/Crs/Resources/geoparquet-crs-projjson.json" />
     <EmbeddedResource Include="Features/Tiles/Catalog/*.json" />
+    <EmbeddedResource Include="Features/Raster/Rendering/Colormaps/*.bin" LogicalName="Honua.Core.RasterColormaps.%(Filename)" />
+    <EmbeddedResource Include="Features/Infrastructure/Xml/XmlNameVocabulary.txt" LogicalName="Honua.Core.XmlNameVocabulary.txt" />
   </ItemGroup>
 
   <ItemGroup>
@@ -68,6 +70,7 @@
     <InternalsVisibleTo Include="Honua.Protocols.OgcApi" />
     <InternalsVisibleTo Include="Honua.Protocols.OgcClassic" />
     <InternalsVisibleTo Include="Honua.Import" />
+    <InternalsVisibleTo Include="Honua.Import.UnitTests" />
     <InternalsVisibleTo Include="Honua.Server.Tests" />
     <InternalsVisibleTo Include="Honua.Server" />
     <InternalsVisibleTo Include="Honua.Ai.Tests" />

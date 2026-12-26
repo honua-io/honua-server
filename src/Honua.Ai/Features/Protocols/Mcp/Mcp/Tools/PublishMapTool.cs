@@ -50,7 +50,10 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
         var title = McpApprovedToolCall.StringArgument(arguments, "title")
             ?? McpApprovedToolCall.StringArgument(arguments, "routeSlug")
             ?? "map";
-        return new(OperationClass.ServicePublish, $"Publish hosted map {ApprovalSummaryText.Quote(title)}.");
+        var visibility = McpApprovedToolCall.StringArgument(arguments, "visibility")
+            ?? new ContentPublicationPolicy().Visibility.ToString();
+        return new(OperationClass.ServicePublish,
+            $"Publish hosted map {ApprovalSummaryText.Quote(title)} with visibility {ApprovalSummaryText.Quote(visibility.Trim().ToLowerInvariant())}.");
     }
 
     public McpToolDescriptor Describe() => new()
@@ -91,10 +94,8 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
         ContentPublicationDetail detail;
         try
         {
-            detail = await PublishAsync(
-                    publications,
-                    new MapPublishCall(request, actor, httpContext.TraceIdentifier),
-                    cancellationToken)
+            detail = await WithToolRefusalsAsync(
+                    () => publications.PublishAsync(request, actor, httpContext.TraceIdentifier, cancellationToken))
                 .ConfigureAwait(false);
         }
         catch (ContentPublicationDependencyException ex) when (ex.StatusCode == StatusCodes.Status503ServiceUnavailable)
@@ -117,7 +118,14 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
         await AuthorizePrincipalAsync(httpContext, cancellationToken).ConfigureAwait(false);
 
         var argument = ParseArgument(arguments);
-        BuildRequest(argument);
+        var publications = httpContext.RequestServices.GetService<IContentPublicationService>()
+            ?? throw new GeoprocessingPreconditionFailedException(
+                "The content publication registry is unavailable in this composition, so the map cannot be proposed.");
+        await WithToolRefusalsAsync(async () =>
+        {
+            await publications.EnsureCanPublishAsync(BuildRequest(argument), cancellationToken).ConfigureAwait(false);
+            return true;
+        }).ConfigureAwait(false);
 
         return await McpApprovedToolCall.ProposeAsync(
             httpContext,
@@ -150,17 +158,11 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
         return principal;
     }
 
-    private sealed record MapPublishCall(PublishContentRequest Request, string Actor, string? CorrelationId);
-
-    private static async Task<ContentPublicationDetail> PublishAsync(
-        IContentPublicationService publications,
-        MapPublishCall call,
-        CancellationToken cancellationToken)
+    private static async Task<T> WithToolRefusalsAsync<T>(Func<Task<T>> publicationCall)
     {
         try
         {
-            return await publications.PublishAsync(call.Request, call.Actor, call.CorrelationId, cancellationToken)
-                .ConfigureAwait(false);
+            return await publicationCall().ConfigureAwait(false);
         }
         catch (ContentPublicationValidationException ex)
         {

@@ -175,6 +175,20 @@ public sealed class ODataCrudEndpointTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
     }
 
+    [IntegrationTheory]
+    [InlineData("""{"@type":"#Honua.Feature","name":"Annotated","created_date":"2026-01-31","created_date@type":"#Date","@my.term":"note"}""")]
+    [InlineData("""{"Attributes":{"name":"Annotated","created_date":"2026-01-31","created_date@odata.type":"#Date","name@my.term":1}}""")]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /odata/Layers({layerId})/Features")]
+    public async Task CreateFeature_WithAnnotations_IgnoresThem(string body)
+    {
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+
+        using var response = await _fixture.Client.PostAsync($"/odata/Layers({TestLayerId})/Features", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+    }
+
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("PATCH /odata/Features(LayerId={layerId},ObjectId={objectId})")]

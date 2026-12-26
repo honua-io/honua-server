@@ -8,4 +8,7 @@ public interface IImportedDataConnection
 {
     // Creates the connection when it is missing. Null when this server's database cannot be represented.
     Task<Guid?> EnsureConnectionIdAsync(CancellationToken cancellationToken);
+
+    // Returns the server's current normalized connection string, or null when it cannot be resolved.
+    Task<string?> ResolveConnectionStringAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 }

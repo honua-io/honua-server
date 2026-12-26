@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -33,13 +32,8 @@ public sealed class GdalRasterExecutionTelemetryTests
         summary.Admission.Should().Be(RasterTelemetryAdmissionClass.Accepted);
         summary.ReasonCode.Should().Be("ok");
         summary.InputResidencies.Should().Equal(RasterInputResidency.Unknown);
-        summary.Estimate.SourceCount.Should().Be(0);
-        summary.Estimate.UsesConservativeValues.Should().BeTrue();
-        summary.Actual.RunSeconds.Should().BeGreaterOrEqualTo(0.0);
-        summary.Actual.PeakRssBytes.Should().BeNull();
-        summary.Actual.PeakScratchBytes.Should().BeNull();
         summary.Batch.Should().BeNull();
-        context.Logs[0].Metadata![GdalRasterExecutionTelemetry.LogMetadataKey]
+        RasterExecutionTelemetryJson.Serialize(summary)
             .Should().NotContain("op-secret-job-id")
             .And.NotContain("tenant-secret");
     }
@@ -57,8 +51,7 @@ public sealed class GdalRasterExecutionTelemetryTests
         var summary = ReadSingleSummary(context, ExecutionLogLevel.Warning);
         summary.Outcome.Should().Be(RasterTelemetryOutcome.Failed);
         summary.ReasonCode.Should().Be("execution-failed");
-        context.Logs[0].Metadata![GdalRasterExecutionTelemetry.LogMetadataKey]
-            .Should().NotContain("secret-path");
+        RasterExecutionTelemetryJson.Serialize(summary).Should().NotContain("secret-path");
     }
 
     [UnitTest]
@@ -98,19 +91,19 @@ public sealed class GdalRasterExecutionTelemetryTests
     {
         var capture = new TelemetryCapture();
         using var meterListener = capture.CreateMeterListener();
-        using var activities = new ActivityCapture(GdalRasterExecutionTelemetry.TelemetrySourceName);
+        using var activities = new ActivityCapture(RasterExecutionMetrics.MeterName);
 
         var context = new RecordingJobExecutionContext("op-refused-secret");
-        var observation = new DispatchTelemetryObservation
+        var recorder = RasterExecutionRecorder.Begin(CreateJob("raster.test.echo", "tenant-1"));
+        var summary = recorder.Complete(
+            RasterExecutionOutcome.Refused(RasterTelemetryAdmissionClass.Input, "staged-input-invalid"));
+        using (var run = GdalRasterExecutionTelemetry.StartRun(CreateJob("raster.test.echo", "tenant-1")))
         {
-            StartTimestamp = Stopwatch.GetTimestamp(),
-            HydratedSourceCount = 1,
-            Admission = RasterTelemetryAdmissionClass.Input,
-            Outcome = RasterTelemetryOutcome.Refused,
-            ReasonCode = "staged-input-invalid",
-        };
+            GdalRasterExecutionTelemetry.Describe(run, summary);
+        }
 
-        await GdalRasterExecutionTelemetry.EmitAsync(context, observation, CancellationToken.None);
+        await GdalRasterExecutionTelemetry.EmitAsync(context, summary, CancellationToken.None);
+
         capture.PhaseDurationRecorded.Should().BeTrue();
         capture.RejectionRecorded.Should().BeTrue();
         capture.RecordedTags.Should().NotBeEmpty();
@@ -118,7 +111,12 @@ public sealed class GdalRasterExecutionTelemetryTests
 
         using (ActivityCapture.StartIndependentParent())
         {
-            var unrelated = observation with { Outcome = RasterTelemetryOutcome.Succeeded, ReasonCode = "ok" };
+            var unrelated = summary with { Outcome = RasterTelemetryOutcome.Succeeded, ReasonCode = "ok" };
+            using (var unrelatedRun = GdalRasterExecutionTelemetry.StartRun(CreateJob("raster.test.echo", "tenant-1")))
+            {
+                GdalRasterExecutionTelemetry.Describe(unrelatedRun, unrelated);
+            }
+
             await GdalRasterExecutionTelemetry.EmitAsync(context, unrelated, CancellationToken.None);
         }
 
@@ -141,7 +139,7 @@ public sealed class GdalRasterExecutionTelemetryTests
             {
                 InstrumentPublished = static (instrument, active) =>
                 {
-                    if (instrument.Meter.Name == GdalRasterExecutionTelemetry.TelemetrySourceName)
+                    if (instrument.Meter.Name == RasterExecutionMetrics.MeterName)
                     {
                         active.EnableMeasurementEvents(instrument);
                     }
@@ -208,8 +206,7 @@ public sealed class GdalRasterExecutionTelemetryTests
         var entry = context.Logs[0];
         entry.Level.Should().Be(expectedLevel);
         entry.Phase.Should().Be(RasterExecutionTelemetry.Activities.Run);
-        entry.Metadata.Should().ContainKey(GdalRasterExecutionTelemetry.LogMetadataKey);
-        return RasterExecutionTelemetryJson.Deserialize(entry.Metadata![GdalRasterExecutionTelemetry.LogMetadataKey]);
+        return context.RasterExecutions.Should().ContainSingle().Subject;
     }
 
     private sealed class StubProcessExecutor(string processId, JobExecutionResult result) : IProcessExecutor

@@ -201,6 +201,9 @@ public sealed record StacSearchRequest
 
     [JsonPropertyName("token")]
     public string? Token { get; init; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnknownMembers { get; init; }
 }
 
 public sealed record StacFieldsExtension

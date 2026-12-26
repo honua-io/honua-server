@@ -2,16 +2,19 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Serialization;
+using Honua.Core.Features.Geoprocessing.Raster;
 
 namespace Honua.Server.Features.Admin.Jobs;
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
-    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    UseStringEnumConverter = true)]
 [JsonSerializable(typeof(ConsoleJobListResponse))]
 [JsonSerializable(typeof(ConsoleJobSummary))]
 [JsonSerializable(typeof(ConsoleJobDetail))]
 [JsonSerializable(typeof(ConsoleJobLatestEvent))]
+[JsonSerializable(typeof(RasterExecutionTelemetrySummary))]
 [JsonSerializable(typeof(ConsoleJobLinks))]
 [JsonSerializable(typeof(ConsoleJobFailure))]
 [JsonSerializable(typeof(ConsoleJobRetryPolicy))]

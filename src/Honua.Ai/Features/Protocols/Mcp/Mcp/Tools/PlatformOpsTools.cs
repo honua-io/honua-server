@@ -187,13 +187,23 @@ internal sealed class ProposeRollbackTool(ILogger<ProposeRollbackTool> logger) :
             .ProposeRollbackAsync(principal, argument, cancellationToken)
             .ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpProposeOperationOutput);
+        return PlatformProposalResult.From(output);
     }
 
     private static IMcpPlatformOpsReader ResolveReader(HttpContext httpContext) =>
         httpContext.RequestServices.GetRequiredService<IMcpPlatformOpsReader>();
 }
 
+internal static class PlatformProposalResult
+{
+    // A call that filed nothing and changed nothing is an error result, whichever refusal the reader reported.
+    public static McpToolsCallResult From(McpProposeOperationOutput output)
+    {
+        var result = McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpProposeOperationOutput);
+        result.IsError = output.Outcome is not ("ProposalCreated" or "planned" or "completed" or "partial" or "Executed" or "Indeterminate");
+        return result;
+    }
+}
 
 internal abstract class GovernedPlatformMutationTool<TArgument>(ILogger logger) : IMcpTool where TArgument : class
 {
@@ -225,7 +235,7 @@ internal abstract class GovernedPlatformMutationTool<TArgument>(ILogger logger) 
         var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
         var argument = McpToolHelpers.ParseArguments(arguments, ArgumentTypeInfo);
         var output = await ProposeAsync(httpContext.RequestServices.GetRequiredService<IMcpPlatformOpsReader>(), principal, argument, cancellationToken).ConfigureAwait(false);
-        return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpProposeOperationOutput);
+        return PlatformProposalResult.From(output);
     }
 }
 
