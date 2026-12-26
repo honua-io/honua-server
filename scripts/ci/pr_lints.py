@@ -1,4 +1,4 @@
-"""The vendor-term and clean-code checks, at the revision their workflows pin."""
+"""The vendor-term, clean-code, and quick repository checks, read from their workflows."""
 from contextlib import contextmanager
 import hashlib
 import os
@@ -211,4 +211,266 @@ class CleanCode(PinnedLint):
             self.NAME, Command(['bash', '-e', '-c', text], self.environment | variables, self.directory))
 
 
-LINTS = (VendorTerms, CleanCode)
+def _glob_to_regex(pattern):
+    """Translate a GitHub Actions path glob (`**`, `*`, `?`) to a regex."""
+    out = ['^']
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith('**/', i):
+            out.append('(?:.*/)?')
+            i += 3
+        elif pattern.startswith('**', i):
+            out.append('.*')
+            i += 2
+        elif pattern[i] == '*':
+            out.append('[^/]*')
+            i += 1
+        elif pattern[i] == '?':
+            out.append('[^/]')
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    out.append('$')
+    return re.compile(''.join(out))
+
+
+def _paths_match(changed_files, patterns):
+    regexes = [_glob_to_regex(pattern) for pattern in patterns]
+    return any(regex.match(path) for path in changed_files for regex in regexes)
+
+
+def _read_github_output(path):
+    outputs = {}
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            key, sep, value = line.partition('=')
+            if sep:
+                outputs[key] = value
+    return outputs
+
+
+def _workflow_job_digest(job):
+    if 'uses' in job:
+        raw = job['uses'].split('@')[0]
+    else:
+        raw = '\n'.join(step.get('run') or step.get('uses', '').split('@')[0] for step in job.get('steps', []))
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+class QuickWorkflowCheck:
+    """Runs the commands of a quick pull-request workflow job locally, without changing the working tree."""
+
+    def __init__(self, runner):
+        self.runner = runner
+        self.root = runner.definition.root
+        self.workspace = runner.workspace
+        self.workflow = read_yaml(self.root / self.WORKFLOW)
+        self.job = self.workflow['jobs'][self.JOB]
+
+    def run_steps_after(self, marker_name, step_env_resolver, post_failure_note=None):
+        """Run every `run` step after the named setup step verbatim via bash."""
+        steps = self.job['steps']
+        start = 0
+        for index, step in enumerate(steps):
+            if step.get('name') == marker_name or step.get('uses', '').startswith(marker_name):
+                start = index + 1
+                break
+        outputs = {}
+        env_files = {}
+        for name in ('GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STEP_SUMMARY'):
+            path = self.workspace / f'{self.JOB}.{name}'
+            path.touch()
+            env_files[name] = str(path)
+        for step in steps[start:]:
+            if 'run' not in step:
+                continue
+            step_id = step.get('id')
+            output_file = Path(env_files['GITHUB_OUTPUT'])
+            output_file.write_text('')
+            step_env = (
+                self.runner.environment
+                | self.runner.view.environment
+                | env_files
+                | {'RUNNER_TEMP': str(self.workspace)}
+                | step_env_resolver(step, outputs)
+            )
+            arguments = ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step['run']]
+            if not self.runner.execute(self.NAME, Command(arguments, step_env, self.root)):
+                if post_failure_note and (not callable(post_failure_note) or post_failure_note(step)):
+                    message = post_failure_note(step) if callable(post_failure_note) else post_failure_note
+                    print(message, flush=True)
+                return False
+            if step_id:
+                for key, value in _read_github_output(output_file).items():
+                    outputs[f'steps.{step_id}.outputs.{key}'] = value
+        return True
+
+
+class SurfaceVocabulary(QuickWorkflowCheck):
+    NAME = 'Surface vocabulary'
+    WORKFLOW = '.github/workflows/repo-hygiene.yml'
+    JOB = 'surface-vocabulary'
+
+    def run(self):
+        base_sha = self.runner.view.git('rev-parse', 'HEAD^1')
+        return self.run_steps_after(
+            'actions/checkout',
+            lambda _step, _outputs: {'BASE_SHA': base_sha},
+        )
+
+
+class MigrationNumbers(QuickWorkflowCheck):
+    NAME = 'Migration numbers'
+    WORKFLOW = '.github/workflows/repo-hygiene.yml'
+    JOB = 'migration-numbers'
+
+    def _prepare_trunk_in_view(self):
+        try:
+            origin_url = subprocess.run(
+                ['git', 'remote', 'get-url', 'origin'],
+                cwd=self.root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError) as error:
+            stderr = (getattr(error, 'stderr', None) or '').strip()
+            return f'origin remote is not configured ({stderr or error})'
+        try:
+            self.runner.view.git('config', 'remote.origin.url', origin_url)
+            subprocess.run(
+                ['git', 'fetch', '--no-tags', 'origin', 'refs/heads/trunk:refs/remotes/origin/trunk'],
+                cwd=self.root,
+                env=os.environ | self.runner.view.environment | {'GIT_TERMINAL_PROMPT': '0'},
+                timeout=FETCH_SECONDS,
+                check=True,
+                capture_output=True,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            lines = (getattr(error, 'stderr', None) or b'').decode(errors='replace').strip().splitlines()
+            return f'origin/trunk cannot be fetched: {lines[0] if lines else error}'
+        return None
+
+    def run(self):
+        reason = self._prepare_trunk_in_view()
+        if reason:
+            self.runner.leave_out(self.NAME, reason)
+            return True
+        base_sha = self.runner.view.git('rev-parse', 'HEAD^1')
+        head_sha = self.runner.view.git('rev-parse', 'HEAD')
+        return self.run_steps_after(
+            'actions/checkout',
+            lambda _step, _outputs: {'BASE_SHA': base_sha, 'HEAD_SHA': head_sha},
+        )
+
+
+class OpenApiContracts(QuickWorkflowCheck):
+    NAME = 'OpenAPI contracts'
+    WORKFLOW = '.github/workflows/openapi-contract-governance.yml'
+    JOB = 'validate-openapi-contracts'
+    APPROVAL_NOTE = (
+        'OpenAPI contracts: breaking-change approval in the pull request body is read only on GitHub.'
+    )
+
+    def _changed_files(self):
+        output = self.runner.view.git('diff', '--name-only', 'HEAD^1', 'HEAD')
+        return [line for line in output.splitlines() if line]
+
+    def run(self):
+        pr_config = self.workflow.get(True, self.workflow.get('on', {})).get('pull_request', {})
+        patterns = pr_config.get('paths', [])
+        changed = self._changed_files()
+        if not _paths_match(changed, patterns):
+            print(f'Check skipped (no matching files): {self.NAME}', flush=True)
+            return True
+        try:
+            base_ref = self.runner.view.git('rev-parse', 'HEAD^1')
+        except (OSError, subprocess.SubprocessError) as error:
+            self.runner.leave_out(self.NAME, f'base ref cannot be resolved: {error}')
+            return True
+
+        def resolve_env(step, outputs):
+            env = {}
+            for key, value in step.get('env', {}).items():
+                text = str(value)
+                if key == 'OPENAPI_REPO_ALLOW_BREAKING_CHANGES':
+                    env[key] = 'false'
+                elif key == 'OPENAPI_PR_BODY':
+                    env[key] = ''
+                elif key == 'OPENAPI_BASE_REF':
+                    env[key] = base_ref
+                else:
+                    env[key] = EXPRESSION.sub(lambda match: outputs.get(match[1], ''), text)
+            return env
+
+        return self.run_steps_after(
+            'Determine baseline ref',
+            resolve_env,
+            post_failure_note=lambda step: (
+                self.APPROVAL_NOTE if step.get('name') == 'Validate curated OpenAPI contracts' else None
+            ),
+        )
+
+
+QUICK_WORKFLOWS = (
+    '.github/workflows/repo-hygiene.yml',
+    '.github/workflows/openapi-contract-governance.yml',
+)
+QUICK_MIRRORED_JOBS = {
+    ('.github/workflows/repo-hygiene.yml', 'surface-vocabulary'),
+    ('.github/workflows/repo-hygiene.yml', 'migration-numbers'),
+    ('.github/workflows/openapi-contract-governance.yml', 'validate-openapi-contracts'),
+}
+QUICK_DELIBERATE_DIFFERENCES = {
+    ('.github/workflows/repo-hygiene.yml', 'evidence-paths'): (
+        'checks base-policy evidence paths; left to GitHub repo-hygiene',
+        'e05e9d756710',
+    ),
+    ('.github/workflows/repo-hygiene.yml', 'retired-cache-mentions'): (
+        'checks added text against trusted base retired-cache policy; left to GitHub repo-hygiene',
+        '1aa7d5fd7f96',
+    ),
+    ('.github/workflows/repo-hygiene.yml', 'generated-file-ownership'): (
+        'requires GitHub Actions token and trunk generation history',
+        'c9dd15bd70e8',
+    ),
+    ('.github/workflows/repo-hygiene.yml', 'shard-identities'): (
+        'checks GitHub merge tree; covered locally by validate-ci-router.sh',
+        'a6f0b7de7480',
+    ),
+    ('.github/workflows/repo-hygiene.yml', 'shared-hygiene'): (
+        'reusable workflow checks PR metadata such as closing issue references on GitHub',
+        '8e64a8775d74',
+    ),
+    ('.github/workflows/repo-hygiene.yml', 'repo-hygiene'): (
+        'aggregate status job requiring all repo-hygiene jobs',
+        '7af740ee74f4',
+    ),
+}
+
+
+def quick_workflow_parity_errors(root):
+    """Fail when a quick PR workflow adds a job or changes an excused job without updating the local list."""
+    workflow_jobs = {}
+    for workflow_path in QUICK_WORKFLOWS:
+        data = read_yaml(root / workflow_path)
+        for job_name, job in data['jobs'].items():
+            workflow_jobs[(workflow_path, job_name)] = job
+    listed = QUICK_MIRRORED_JOBS | set(QUICK_DELIBERATE_DIFFERENCES)
+    errors = (
+        [f'only in workflow: {key}' for key in sorted(set(workflow_jobs) - listed)]
+        + [f'only in local list: {key}' for key in sorted(listed - set(workflow_jobs))]
+    )
+    for key, (_reason, expected_digest) in sorted(QUICK_DELIBERATE_DIFFERENCES.items()):
+        if key in workflow_jobs:
+            actual_digest = _workflow_job_digest(workflow_jobs[key])
+            if actual_digest != expected_digest:
+                errors.append(
+                    f'changed inside an excused job; if it adds no check, record {actual_digest}: {key}'
+                )
+    return errors
+
+
+PINNED_LINTS = (VendorTerms, CleanCode)
+LINTS = (*PINNED_LINTS, SurfaceVocabulary, MigrationNumbers, OpenApiContracts)

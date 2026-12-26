@@ -249,7 +249,7 @@ echo "$1" >> "$(cat "$(dirname "$0")/tools")/runs"
 
 class RepositoryWorkflowTests(unittest.TestCase):
     def test_each_check_reads_the_commit_that_its_workflow_calls(self):
-        for lint in pr_lints.LINTS:
+        for lint in pr_lints.PINNED_LINTS:
             with self.subTest(lint=lint.NAME), tempfile.TemporaryDirectory() as directory:
                 workflow = (ROOT / lint.WORKFLOW).read_text()
                 pinned = re.search(r'uses: honua-io/\S+@([0-9a-f]{40})', workflow)[1]
@@ -260,6 +260,93 @@ class RepositoryWorkflowTests(unittest.TestCase):
                     runner = Mock(workspace=Path(directory), environment={}, view=Mock(environment={}))
                     runner.definition.root = Path(directory)
                     self.assertEqual(lint(runner).source[3], revision)
+
+
+class QuickChecksTests(RepositoryFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.write('artifacts/.gitignore', '*')
+        for workflow in pr_lints.QUICK_WORKFLOWS:
+            self.write(workflow, (ROOT / workflow).read_text())
+        self.commit()
+        self.base = self.git('rev-parse', 'HEAD')
+        self.output = []
+        replacement = patch('builtins.print', lambda *text, **_: self.output.append(' '.join(map(str, text))))
+        replacement.start()
+        self.addCleanup(replacement.stop)
+
+    def make_runner(self):
+        workspace = Path(tempfile.mkdtemp(dir=self.scratch))
+        return StepRunner(Mock(root=self.root), MergeView(self.root, self.base, workspace), workspace)
+
+    def test_surface_vocabulary_uses_workflow_commands_and_leaves_tree_clean(self):
+        self.write('scripts/ci/check-surface-vocabulary.test.py', 'print("ok")\n')
+        self.write('scripts/ci/check-surface-vocabulary.py',
+                   'import os, sys\nprint("base=" + sys.argv[2])\nsys.exit(0 if os.environ.get("FAIL_VOCAB") != "1" else 1)\n')
+        self.write('scripts/ci/check-competitor-terms.test.py', 'print("ok")\n')
+        self.write('scripts/ci/check-competitor-terms.py', 'print("ok")\n')
+        self.commit()
+        self.base = self.git('rev-parse', 'HEAD')
+        self.write('README.md', 'dirty')
+        status_before = self.git('status', '--porcelain')
+        runner = self.make_runner()
+        self.assertTrue(pr_lints.SurfaceVocabulary(runner).run())
+        self.assertEqual((runner.failures, runner.not_run), ([], []))
+        self.assertEqual(self.git('status', '--porcelain'), status_before)
+        with patch.dict(runner.environment, {'FAIL_VOCAB': '1'}):
+            self.assertFalse(pr_lints.SurfaceVocabulary(runner).run())
+        self.assertEqual(runner.failures, ['Surface vocabulary'])
+
+    def test_migration_numbers_reports_not_run_when_trunk_cannot_be_fetched(self):
+        runner = self.make_runner()
+        self.assertTrue(pr_lints.MigrationNumbers(runner).run())
+        self.assertEqual(runner.not_run, ['Migration numbers'])
+        self.assertEqual(runner.failures, [])
+
+    def test_migration_numbers_fetches_trunk_into_private_view_only(self):
+        origin = self.scratch / 'origin.git'
+        subprocess.run(['git', 'init', '--bare', '-b', 'trunk', str(origin)], check=True, capture_output=True)
+        self.write('scripts/ci/check-migration-numbers.test.py', 'print("ok")\n')
+        self.write('scripts/ci/check-migration-numbers.py',
+                   'import sys\nsys.exit(1 if "FAIL_MIGRATION" in open("flag").read() else 0)\n')
+        self.write('flag', 'ok')
+        self.commit()
+        self.base = self.git('rev-parse', 'HEAD')
+        self.git('remote', 'add', 'origin', str(origin))
+        self.git('push', 'origin', 'HEAD:refs/heads/trunk')
+        status_before = self.git('status', '--porcelain')
+        runner = self.make_runner()
+        self.assertTrue(pr_lints.MigrationNumbers(runner).run())
+        self.assertEqual((runner.failures, runner.not_run), ([], []))
+        self.assertEqual(self.git('status', '--porcelain'), status_before)
+        self.write('flag', 'FAIL_MIGRATION')
+        runner_fail = self.make_runner()
+        self.assertFalse(pr_lints.MigrationNumbers(runner_fail).run())
+        self.assertEqual(runner_fail.failures, ['Migration numbers'])
+
+    def test_openapi_contracts_skips_unrelated_changes_and_notes_github_approval_on_break(self):
+        self.write('README.md', 'docs only')
+        runner = self.make_runner()
+        self.assertTrue(pr_lints.OpenApiContracts(runner).run())
+        self.assertTrue(any('Check skipped (no matching files): OpenAPI contracts' in line for line in self.output))
+        self.assertEqual((runner.failures, runner.not_run), ([], []))
+
+        self.write('tests/python/unit/test_openapi_breaking_change_policy.py',
+                   'import unittest\nclass T(unittest.TestCase):\n def test_ok(self): pass\n')
+        self.write('scripts/ci/openapi-breaking-change-policy.py',
+                   'import os\nwith open(os.environ["GITHUB_OUTPUT"], "a") as f:\n'
+                   ' f.write("allow=false\\nsource=local\\n")\n')
+        self.write('scripts/ci/validate-openapi-contracts.sh',
+                   '#!/usr/bin/env bash\n'
+                   'echo "allow=$OPENAPI_ALLOW_BREAKING_CHANGES"\n'
+                   'echo "breaking change detected"\nexit 1\n')
+        (self.root / 'scripts/ci/validate-openapi-contracts.sh').chmod(0o755)
+        self.write('docs/developer/api-specs/admin-api.json', '{}')
+        self.commit()
+        runner_break = self.make_runner()
+        self.assertFalse(pr_lints.OpenApiContracts(runner_break).run())
+        self.assertEqual(runner_break.failures, ['OpenAPI contracts'])
+        self.assertTrue(any('read only on GitHub' in line for line in self.output), self.output)
 
 
 if __name__ == '__main__':
