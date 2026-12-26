@@ -12,6 +12,7 @@ using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Infrastructure.Backpressure;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Caching;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -526,9 +527,15 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         internal required string Fingerprint { get; init; }
     }
 
-    private static RpcException OutcomeMayHaveCommitted() => new(new Status(
-        StatusCode.Aborted,
-        "A previous attempt with this idempotency key may have committed and will not be executed again."));
+    internal const string EditConflictErrorCode = "edit_conflict";
+    internal const string CommitOutcomeUnknownErrorCode = "commit_outcome_unknown";
+
+    private static RpcException OutcomeMayHaveCommitted() => CommitOutcomeUnknown(
+        "A previous attempt with this idempotency key may have committed and will not be executed again.");
+
+    private static RpcException CommitOutcomeUnknown(string detail) => new(
+        new Status(StatusCode.Aborted, detail),
+        new Metadata { { BackpressureMetadata.ErrorCodeKey, CommitOutcomeUnknownErrorCode } });
 
     private static bool IsAmbiguousCommit(FeatureEditResult result)
     {
