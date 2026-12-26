@@ -286,24 +286,9 @@ internal static partial class SceneAnalysisEndpoints
             }
         }
 
-        if (Math.Abs(startLon - endLon) < CoordinateEqualityEpsilon &&
-            Math.Abs(startLat - endLat) < CoordinateEqualityEpsilon)
+        if (ValidateSlicePlaneBounds(context, (startLon, startLat), (endLon, endLat)) is { } planeError)
         {
-            return StandardErrorHelpers.CreateUnprocessableEntity(
-                context,
-                "Slice plane start and end must be distinct coordinates.");
-        }
-
-        var sliceLengthMeters = SceneAnalysisService.ComputeGeodesicDistanceMeters(
-            startLon,
-            startLat,
-            endLon,
-            endLat);
-        if (sliceLengthMeters > SceneAnalysisService.MaxSliceLengthMeters)
-        {
-            return StandardErrorHelpers.CreateBadRequest(
-                context,
-                $"Slice plane length ({sliceLengthMeters:F1} m) exceeds the maximum allowed distance of {SceneAnalysisService.MaxSliceLengthMeters} meters.");
+            return planeError;
         }
 
         var validation = await ElevationAnalysisValidation.ValidateDatasetAsync(context, datasetId, cancellationToken);
@@ -348,6 +333,27 @@ internal static partial class SceneAnalysisEndpoints
             HonuaTelemetry.RecordException(activity, ex);
             return MapElevationException(context, ex);
         }
+    }
+
+    private static IResult? ValidateSlicePlaneBounds(
+        HttpContext context,
+        (double Longitude, double Latitude) start,
+        (double Longitude, double Latitude) end)
+    {
+        if (Math.Abs(start.Longitude - end.Longitude) < CoordinateEqualityEpsilon &&
+            Math.Abs(start.Latitude - end.Latitude) < CoordinateEqualityEpsilon)
+        {
+            return StandardErrorHelpers.CreateUnprocessableEntity(
+                context,
+                "Slice plane start and end must be distinct coordinates.");
+        }
+
+        var sliceLengthMeters = SceneAnalysisService.ComputeGeodesicDistanceMeters(start, end);
+        return sliceLengthMeters > SceneAnalysisService.MaxSliceLengthMeters
+            ? StandardErrorHelpers.CreateBadRequest(
+                context,
+                $"Slice plane length ({sliceLengthMeters:F1} m) exceeds the maximum allowed distance of {SceneAnalysisService.MaxSliceLengthMeters} meters.")
+            : null;
     }
 
     private static IResult MapElevationException(HttpContext context, ElevationQueryException exception)

@@ -166,22 +166,33 @@ public static class QuantizedMeshTileWriter
     // introduce artificial cliffs down to 0 m sea level. Returns null when no cell is missing.
     private static double[]? FillMissingElevations(double?[] elevations, int gridSize)
     {
-        var missingCount = 0;
-        for (var i = 0; i < elevations.Length; i++)
-        {
-            if (elevations[i] is not { } h || !double.IsFinite(h))
-            {
-                missingCount++;
-            }
-        }
-
-        if (missingCount == 0)
+        if (!HasMissingElevation(elevations))
         {
             return null;
         }
 
+        var state = SeedValidElevations(elevations);
+        PropagateNearestElevations(state, gridSize);
+        return state.Filled;
+    }
+
+    private static bool HasMissingElevation(double?[] elevations)
+    {
+        for (var i = 0; i < elevations.Length; i++)
+        {
+            if (elevations[i] is not { } h || !double.IsFinite(h))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static FillState SeedValidElevations(double?[] elevations)
+    {
         var filled = new double[elevations.Length];
-        var visited = new bool[elevations.Length];
+        var assigned = new byte[elevations.Length];
         var queue = new Queue<int>(elevations.Length);
 
         for (var i = 0; i < elevations.Length; i++)
@@ -189,16 +200,20 @@ public static class QuantizedMeshTileWriter
             if (elevations[i] is { } h && double.IsFinite(h))
             {
                 filled[i] = h;
-                visited[i] = true;
+                assigned[i] = 1;
                 queue.Enqueue(i);
             }
         }
 
-        var state = new FillState(filled, visited, queue);
-        while (queue.Count > 0)
+        return new FillState(filled, assigned, queue);
+    }
+
+    private static void PropagateNearestElevations(FillState state, int gridSize)
+    {
+        while (state.Queue.Count > 0)
         {
-            var current = queue.Dequeue();
-            var value = filled[current];
+            var current = state.Queue.Dequeue();
+            var value = state.Filled[current];
             var row = current / gridSize;
             var col = current % gridSize;
 
@@ -219,20 +234,18 @@ public static class QuantizedMeshTileWriter
                 state.TryVisit(current + gridSize, value);
             }
         }
-
-        return filled;
     }
 
-    private readonly record struct FillState(double[] Filled, bool[] Visited, Queue<int> Queue)
+    private readonly record struct FillState(double[] Filled, byte[] Assigned, Queue<int> Queue)
     {
         public void TryVisit(int neighborIndex, double value)
         {
-            if (Visited[neighborIndex])
+            if (Assigned[neighborIndex] != 0)
             {
                 return;
             }
 
-            Visited[neighborIndex] = true;
+            Assigned[neighborIndex] = 1;
             Filled[neighborIndex] = value;
             Queue.Enqueue(neighborIndex);
         }

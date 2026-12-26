@@ -21,6 +21,46 @@ public sealed class PostgresElevationServiceTests
     [Fact]
     public async Task QueryPointAsync_WhenPixelHasDataIsFalse_PreservesNullElevationDespiteBandValue()
     {
+        var service = CreatePointService(new PixelValueResult
+        {
+            X = 10.0,
+            Y = 20.0,
+            Srid = 4326,
+            HasData = false,
+            BandValues = new Dictionary<int, object?> { [1] = -9999.0, [2] = 123.45 }
+        });
+
+        var result = await service.QueryPointAsync(1, 10.0, 20.0, 4326, RasterMergeStrategy.Newest);
+
+        result.Elevation.Should().BeNull();
+        result.NoData.Should().BeTrue();
+        result.OutOfBounds.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public async Task QueryPointAsync_WhenBandValueIsNonFinite_TreatsAsNoData(double nonFiniteValue)
+    {
+        var service = CreatePointService(new PixelValueResult
+        {
+            X = 10.0,
+            Y = 20.0,
+            Srid = 4326,
+            HasData = true,
+            BandValues = new Dictionary<int, object?> { [1] = nonFiniteValue }
+        });
+
+        var result = await service.QueryPointAsync(1, 10.0, 20.0, 4326, RasterMergeStrategy.Newest);
+
+        result.Elevation.Should().BeNull();
+        result.NoData.Should().BeTrue();
+        result.OutOfBounds.Should().BeFalse();
+    }
+
+    private static PostgresElevationService CreatePointService(PixelValueResult pixel)
+    {
         var sampleRaster = new RasterInfo
         {
             Id = 42,
@@ -47,89 +87,16 @@ public sealed class PostgresElevationServiceTests
                 Arg.Any<RasterMosaicOrdering>(),
                 Arg.Any<RasterMosaicAttributeSort?>(),
                 Arg.Any<CancellationToken>())
-            .Returns(new PixelValueResult
-            {
-                X = 10.0,
-                Y = 20.0,
-                Srid = 4326,
-                HasData = false,
-                BandValues = new Dictionary<int, object?> { [1] = -9999.0, [2] = 123.45 }
-            });
+            .Returns(pixel);
         var crsRegistry = Substitute.For<ICrsRegistry>();
         crsRegistry.IsSridSupportedAsync(4326, Arg.Any<CancellationToken>()).Returns(true);
         crsRegistry.ResolveBySridAsync(4326, Arg.Any<CancellationToken>())
             .Returns(new CrsDefinition("EPSG:4326", 4326, AxisOrder.EastNorth, true));
-        var connectionProvider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
-        var service = new PostgresElevationService(
-            connectionProvider,
-            crsRegistry,
-            store,
-            NullLogger<PostgresElevationService>.Instance);
-
-        var result = await service.QueryPointAsync(
-            layerId: 1,
-            x: 10.0,
-            y: 20.0,
-            srid: 4326,
-            mergeStrategy: RasterMergeStrategy.Newest);
-
-        result.Elevation.Should().BeNull();
-        result.NoData.Should().BeTrue();
-        result.OutOfBounds.Should().BeFalse();
-    }
-
-    [Theory]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    [InlineData(double.NegativeInfinity)]
-    public async Task QueryPointAsync_WhenBandValueIsNonFinite_TreatsAsNoData(double nonFiniteValue)
-    {
-        var sampleRaster = new RasterInfo
-        {
-            Id = 42,
-            LayerId = 1,
-            Name = "dem",
-            Width = 10,
-            Height = 10,
-            BandCount = 1,
-            Srid = 4326,
-            PixelType = "32BF"
-        };
-        var store = Substitute.For<IRasterStore>();
-        store.ListRastersAsync(1, Arg.Any<CancellationToken>()).Returns([sampleRaster]);
-        store.QueryRastersAsync(1, Arg.Any<RasterSelectionQuery>(), Arg.Any<CancellationToken>()).Returns([sampleRaster]);
-        store.IdentifyMosaicAsync(
-                1,
-                Arg.Any<long[]>(),
-                RasterMergeStrategy.Newest,
-                10.0,
-                20.0,
-                4326,
-                Arg.Any<RasterIdentifyRendering?>(),
-                Arg.Any<RasterMosaicOrdering>(),
-                Arg.Any<RasterMosaicAttributeSort?>(),
-                Arg.Any<CancellationToken>())
-            .Returns(new PixelValueResult
-            {
-                X = 10.0,
-                Y = 20.0,
-                Srid = 4326,
-                HasData = true,
-                BandValues = new Dictionary<int, object?> { [1] = nonFiniteValue }
-            });
-        var crsRegistry = Substitute.For<ICrsRegistry>();
-        crsRegistry.IsSridSupportedAsync(4326, Arg.Any<CancellationToken>()).Returns(true);
-        var service = new PostgresElevationService(
+        return new PostgresElevationService(
             Substitute.For<IAdoNetDatabaseConnectionProvider>(),
             crsRegistry,
             store,
             NullLogger<PostgresElevationService>.Instance);
-
-        var result = await service.QueryPointAsync(1, 10.0, 20.0, 4326, RasterMergeStrategy.Newest);
-
-        result.Elevation.Should().BeNull();
-        result.NoData.Should().BeTrue();
-        result.OutOfBounds.Should().BeFalse();
     }
 
     [UnitTest]
@@ -159,6 +126,24 @@ public sealed class PostgresElevationServiceTests
     [InlineData(double.NegativeInfinity)]
     public async Task QueryProfileAsync_WhenPostgisReturnsNonFiniteElevation_TreatsSampleAsNoData(double nonFiniteValue)
     {
+        var service = CreateProfileStubService(
+            (0, 0.0, 100.0, nonFiniteValue),
+            (1, 100.0, 100.0, nonFiniteValue));
+
+        var result = await service.QueryProfileAsync(
+            layerId: 1,
+            lineWkb: new byte[41],
+            lineSrid: 4326,
+            options: new ProfileSamplingOptions { SampleCount = 2, DefaultSampleCount = 2, MaxSampleCount = 10 },
+            mergeStrategy: RasterMergeStrategy.Newest);
+
+        result.IsAllNoData.Should().BeTrue();
+        result.Samples.Should().OnlyContain(static s => s.NoData && s.Elevation == null);
+    }
+
+    private static PostgresElevationService CreateProfileStubService(
+        params (int Idx, double Dist, double Length, double Elev)[] rows)
+    {
         var sampleRaster = new RasterInfo
         {
             Id = 42,
@@ -177,26 +162,12 @@ public sealed class PostgresElevationServiceTests
         crsRegistry.IsSridSupportedAsync(4326, Arg.Any<CancellationToken>()).Returns(true);
         var connectionProvider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
         connectionProvider.OpenConnectionAsync(Arg.Any<CancellationToken>())
-            .Returns(new StubDbConnection(
-            [
-                (0, 0.0, 100.0, nonFiniteValue),
-                (1, 100.0, 100.0, nonFiniteValue)
-            ]));
-        var service = new PostgresElevationService(
+            .Returns(new StubDbConnection(rows));
+        return new PostgresElevationService(
             connectionProvider,
             crsRegistry,
             store,
             NullLogger<PostgresElevationService>.Instance);
-
-        var result = await service.QueryProfileAsync(
-            layerId: 1,
-            lineWkb: new byte[41],
-            lineSrid: 4326,
-            options: new ProfileSamplingOptions { SampleCount = 2, DefaultSampleCount = 2, MaxSampleCount = 10 },
-            mergeStrategy: RasterMergeStrategy.Newest);
-
-        result.IsAllNoData.Should().BeTrue();
-        result.Samples.Should().OnlyContain(static s => s.NoData && s.Elevation == null);
     }
 
     private sealed class StubDbConnection(IReadOnlyList<(int Idx, double Dist, double Length, double Elev)> rows)
@@ -235,7 +206,19 @@ public sealed class PostgresElevationServiceTests
         public override void Prepare() { }
         protected override System.Data.Common.DbParameter CreateDbParameter() => new StubDbParameter();
         protected override System.Data.Common.DbDataReader ExecuteDbDataReader(System.Data.CommandBehavior behavior)
-            => new StubDbDataReader(rows);
+        {
+            var table = new System.Data.DataTable();
+            table.Columns.Add("idx", typeof(int));
+            table.Columns.Add("dist_m", typeof(double));
+            table.Columns.Add("line_length_m", typeof(double));
+            table.Columns.Add("elev", typeof(double));
+            foreach (var row in rows)
+            {
+                table.Rows.Add(row.Idx, row.Dist, row.Length, row.Elev);
+            }
+
+            return table.CreateDataReader();
+        }
     }
 
     private sealed class StubDbParameter : System.Data.Common.DbParameter
@@ -275,49 +258,6 @@ public sealed class PostgresElevationServiceTests
         protected override System.Data.Common.DbParameter GetParameter(string parameterName) => throw new NotSupportedException();
         protected override void SetParameter(int index, System.Data.Common.DbParameter value) => _items[index] = value;
         protected override void SetParameter(string parameterName, System.Data.Common.DbParameter value) => throw new NotSupportedException();
-    }
-
-    private sealed class StubDbDataReader(IReadOnlyList<(int Idx, double Dist, double Length, double Elev)> rows)
-        : System.Data.Common.DbDataReader
-    {
-        private int _index = -1;
-        public override object this[int ordinal] => throw new NotSupportedException();
-        public override object this[string name] => throw new NotSupportedException();
-        public override int Depth => 0;
-        public override int FieldCount => 4;
-        public override bool HasRows => rows.Count > 0;
-        public override bool IsClosed => false;
-        public override int RecordsAffected => 0;
-        public override bool Read() => ++_index < rows.Count;
-        public override bool NextResult() => false;
-        public override bool IsDBNull(int ordinal) => false;
-        public override double GetDouble(int ordinal) => ordinal switch
-        {
-            1 => rows[_index].Dist,
-            2 => rows[_index].Length,
-            3 => rows[_index].Elev,
-            _ => throw new NotSupportedException()
-        };
-        public override int GetInt32(int ordinal) => rows[_index].Idx;
-        public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
-        public override byte GetByte(int ordinal) => throw new NotSupportedException();
-        public override long GetBytes(int ordinal, long dataOffset, byte[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
-        public override char GetChar(int ordinal) => throw new NotSupportedException();
-        public override long GetChars(int ordinal, long dataOffset, char[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
-        public override string GetDataTypeName(int ordinal) => throw new NotSupportedException();
-        public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
-        public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
-        public override System.Collections.IEnumerator GetEnumerator() => throw new NotSupportedException();
-        public override Type GetFieldType(int ordinal) => ordinal == 0 ? typeof(int) : typeof(double);
-        public override float GetFloat(int ordinal) => throw new NotSupportedException();
-        public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
-        public override short GetInt16(int ordinal) => throw new NotSupportedException();
-        public override long GetInt64(int ordinal) => throw new NotSupportedException();
-        public override string GetName(int ordinal) => throw new NotSupportedException();
-        public override int GetOrdinal(string name) => throw new NotSupportedException();
-        public override string GetString(int ordinal) => throw new NotSupportedException();
-        public override object GetValue(int ordinal) => throw new NotSupportedException();
-        public override int GetValues(object[] values) => throw new NotSupportedException();
     }
 
     [Fact]

@@ -6,7 +6,6 @@ using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Capabilities;
-using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
@@ -78,63 +77,61 @@ internal sealed class SceneResolveTool : IMcpTool
 
         var baseUrl = SceneToolProjection.ResolveBaseUrl(httpContext);
         var resolution = catalogReader.ResolveEndpoints(entry, baseUrl);
-        var (editionEntitled, httpSceneServingPermitted) = await EvaluateDeliveryPolicyAsync(
+        var (projectedResolution, permittedEndpoints) = await ApplyDeliveryPolicyAsync(
             httpContext.RequestServices,
             entry.Id,
+            resolution,
             cancellationToken).ConfigureAwait(false);
-        var filteredEndpoints = FilterPolicyPermittedEndpoints(
-            resolution.Endpoints,
-            editionEntitled,
-            httpSceneServingPermitted);
-        var tilesetSuppressed = !filteredEndpoints.Any(static endpoint =>
-            string.Equals(
-                endpoint.EndpointFormat,
-                SceneServingProjection.ThreeDTilesWireFormat,
-                StringComparison.Ordinal));
-        var projectedResolution = tilesetSuppressed
-            ? resolution with { TilesetUrl = null }
-            : resolution;
-        var endpoints = OrderEndpoints(filteredEndpoints, preferred);
+        var endpoints = OrderEndpoints(permittedEndpoints, preferred);
         var output = SceneToolProjection.ToResolveOutput(projectedResolution, endpoints);
 
         return McpToolHelpers.SuccessResult(output, SceneToolJsonContext.Default.McpSceneResolveOutput);
     }
 
-    private static async Task<(bool EditionEntitled, bool HttpSceneServingPermitted)> EvaluateDeliveryPolicyAsync(
-        IServiceProvider services,
-        string sceneId,
-        CancellationToken cancellationToken)
+    private static async Task<(SceneCatalogResolution Resolution, IReadOnlyList<SceneCatalogEndpoint> Endpoints)>
+        ApplyDeliveryPolicyAsync(
+            IServiceProvider services,
+            string sceneId,
+            SceneCatalogResolution resolution,
+            CancellationToken cancellationToken)
     {
         var registration = services.GetService<ISceneRegistrationService>();
         var record = registration is null
             ? null
             : await registration.GetBySceneIdAsync(sceneId, cancellationToken).ConfigureAwait(false);
-        var editionEntitled = IsEditionGateSatisfied(services, record?.EditionGate);
+        var permitted = await FilterPermittedEndpointsAsync(
+            services,
+            record?.EditionGate,
+            resolution.Endpoints).ConfigureAwait(false);
+        var hasThreeDTiles = permitted.Any(static endpoint =>
+            string.Equals(
+                endpoint.EndpointFormat,
+                SceneServingProjection.ThreeDTilesWireFormat,
+                StringComparison.Ordinal));
+        return (hasThreeDTiles ? resolution : resolution with { TilesetUrl = null }, permitted);
+    }
+
+    private static Task<IReadOnlyList<SceneCatalogEndpoint>> FilterPermittedEndpointsAsync(
+        IServiceProvider services,
+        string? editionGate,
+        IReadOnlyList<SceneCatalogEndpoint> endpoints)
+    {
+        if (!IsEditionGateSatisfied(services, editionGate))
+        {
+            return Task.FromResult<IReadOnlyList<SceneCatalogEndpoint>>([]);
+        }
+
         var configuration = services.GetService<IConfiguration>();
         var sceneServingEnabled = configuration is null
             || CapabilityFlagOptions.IsExperimentalEnabled(configuration, ThreeDTilesCapabilityKey);
-        return (editionEntitled, editionEntitled && sceneServingEnabled);
+        return Task.FromResult(sceneServingEnabled ? endpoints : ExcludeSceneEndpointsBackedFormats(endpoints));
     }
 
-    private static IReadOnlyList<SceneCatalogEndpoint> FilterPolicyPermittedEndpoints(
-        IReadOnlyList<SceneCatalogEndpoint> endpoints,
-        bool editionEntitled,
-        bool httpSceneServingPermitted)
-    {
-        if (!editionEntitled)
-        {
-            return [];
-        }
-
-        if (httpSceneServingPermitted)
-        {
-            return endpoints;
-        }
-
-        return endpoints
+    private static SceneCatalogEndpoint[] ExcludeSceneEndpointsBackedFormats(
+        IReadOnlyList<SceneCatalogEndpoint> endpoints)
+        => endpoints
             .Where(static endpoint => !IsSceneEndpointsBackedFormat(endpoint.EndpointFormat))
             .ToArray();
-    }
 
     private static bool IsSceneEndpointsBackedFormat(string endpointFormat)
         => string.Equals(endpointFormat, SceneServingProjection.ThreeDTilesWireFormat, StringComparison.Ordinal)
@@ -159,33 +156,9 @@ internal sealed class SceneResolveTool : IMcpTool
             "enterprise" => HonuaEdition.Enterprise,
             _ => null,
         };
-        if (requiredEdition is { } edition)
-        {
-            return HasActiveEdition(services, edition);
-        }
-
-        return LicenseGate.CheckEntitlement(services, normalized).IsActive;
-    }
-
-    private static bool HasActiveEdition(IServiceProvider services, HonuaEdition requiredEdition)
-    {
-        var entitlementService = services.GetService<ILicenseEntitlementService>();
-        if (entitlementService is not null)
-        {
-            var snapshot = entitlementService.GetSnapshot();
-            return snapshot.Mode == LicenseMode.Disabled
-                || (snapshot.Edition >= requiredEdition && snapshot.ValidationState == LicenseValidationState.Valid);
-        }
-
-        var statusProvider = services.GetService<ILicenseStatusProvider>();
-        if (statusProvider is not null)
-        {
-            var status = statusProvider.GetCurrentStatus();
-            return status.Mode == LicenseMode.Disabled
-                || (status.Edition >= requiredEdition && status.IsValid);
-        }
-
-        return false;
+        return requiredEdition is { } edition
+            ? LicenseGate.HasActiveEdition(services, edition)
+            : LicenseGate.CheckEntitlement(services, normalized).IsActive;
     }
 
     private static string[] ParsePreferredFormats(string[]? rawFormats)

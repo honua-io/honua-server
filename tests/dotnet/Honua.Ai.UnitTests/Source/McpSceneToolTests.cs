@@ -127,7 +127,7 @@ public sealed class McpSceneToolTests
         var tool = new SceneResolveTool(BuildJobService(), NullLogger<SceneResolveTool>.Instance);
 
         using var buildingsArgs = JsonDocument.Parse("""{"sceneId":"downtown-buildings"}""");
-        var context = CreateHttpContext(reader, roles: ["viewer"], serve3dTilesEnabled: false);
+        var context = CreateHttpContext(reader, ["viewer"], new SceneToolContextOptions(EnabledCapabilities: []));
         var result = await tool.InvokeAsync(context, buildingsArgs.RootElement, CancellationToken.None);
         using var doc = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
         var root = doc.RootElement;
@@ -146,7 +146,7 @@ public sealed class McpSceneToolTests
         var license = BuildLicense(HonuaEdition.Community, LicenseValidationState.Valid);
 
         using var args = JsonDocument.Parse("""{"sceneId":"downtown-buildings"}""");
-        var context = CreateHttpContext(reader, roles: ["viewer"], registration: registration, license: license);
+        var context = CreateHttpContext(reader, ["viewer"], new SceneToolContextOptions(Registration: registration, License: license));
         var result = await tool.InvokeAsync(context, args.RootElement, CancellationToken.None);
         using var doc = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
         var root = doc.RootElement;
@@ -164,7 +164,7 @@ public sealed class McpSceneToolTests
         var license = BuildLicense(HonuaEdition.Enterprise, LicenseValidationState.Valid);
 
         using var args = JsonDocument.Parse("""{"sceneId":"downtown-buildings"}""");
-        var context = CreateHttpContext(reader, roles: ["viewer"], registration: registration, license: license);
+        var context = CreateHttpContext(reader, ["viewer"], new SceneToolContextOptions(Registration: registration, License: license));
         var result = await tool.InvokeAsync(context, args.RootElement, CancellationToken.None);
         using var doc = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
         var root = doc.RootElement;
@@ -250,46 +250,59 @@ public sealed class McpSceneToolTests
         return reader;
     }
 
+    private sealed record SceneToolContextOptions(
+        string[]? EnabledCapabilities = null,
+        ISceneRegistrationService? Registration = null,
+        ILicenseEntitlementService? License = null);
+
     private static DefaultHttpContext CreateHttpContext(
         ISceneCatalogReader reader,
         string[] roles,
-        bool serve3dTilesEnabled = true,
-        ISceneRegistrationService? registration = null,
-        ILicenseEntitlementService? license = null)
+        SceneToolContextOptions? options = null)
+    {
+        var services = BuildTestServices(reader, options);
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = BuildTestUser(roles)
+        };
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("maps.example.test");
+        return context;
+    }
+
+    private static ServiceProvider BuildTestServices(ISceneCatalogReader reader, SceneToolContextOptions? options)
     {
         var services = new ServiceCollection();
         services.AddSingleton(reader);
-        if (registration is not null)
+        if (options?.Registration is { } registration)
         {
             services.AddSingleton(registration);
         }
-        if (license is not null)
+        if (options?.License is { } license)
         {
             services.AddSingleton(license);
         }
-        var configValues = new Dictionary<string, string?>();
-        if (serve3dTilesEnabled)
-        {
-            configValues["Capabilities:Experimental:serve.3d-tiles-scene:Enabled"] = "true";
-        }
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
-            .AddInMemoryCollection(configValues)
-            .Build());
+
+        var enabledCapabilities = options?.EnabledCapabilities ?? ["serve.3d-tiles-scene"];
+        var configValues = enabledCapabilities.ToDictionary(
+            static key => $"Capabilities:Experimental:{key}:Enabled",
+            static _ => (string?)"true",
+            StringComparer.Ordinal);
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(configValues).Build());
         services.AddValidationServices();
+        return services.BuildServiceProvider();
+    }
+
+    private static ClaimsPrincipal BuildTestUser(string[] roles)
+    {
         var claims = new List<Claim> { new(ClaimTypes.Name, "mcp-tester") };
         foreach (var role in roles)
         {
             claims.Add(new Claim(ClaimTypes.Role, role));
         }
 
-        var context = new DefaultHttpContext
-        {
-            RequestServices = services.BuildServiceProvider(),
-            User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"))
-        };
-        context.Request.Scheme = "https";
-        context.Request.Host = new HostString("maps.example.test");
-        return context;
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
     }
 
     private static ISceneRegistrationService BuildRegistration(string sceneId, string? editionGate)

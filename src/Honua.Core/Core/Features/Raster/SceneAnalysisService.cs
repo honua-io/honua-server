@@ -29,7 +29,7 @@ public sealed class SceneAnalysisService
 
     public const int MaxSliceSamples = 2048;
 
-    public const double MaxSliceLengthMeters = 100_000.0;
+    public const double MaxSliceLengthMeters = 200_000.0;
 
     private readonly IElevationService _elevationService;
 
@@ -214,31 +214,8 @@ public sealed class SceneAnalysisService
         RasterMergeStrategy mergeStrategy,
         CancellationToken cancellationToken = default)
     {
-        if (Math.Abs(plane.StartLongitude - plane.EndLongitude) <= CoordinateEqualityTolerance
-            && Math.Abs(plane.StartLatitude - plane.EndLatitude) <= CoordinateEqualityTolerance)
-        {
-            throw new ElevationQueryException(
-                ElevationFailureKind.InvalidGeometry,
-                "Slice plane start and end must be distinct coordinates.");
-        }
-
-        var sliceDistanceMeters = ComputeGeodesicDistanceMeters(
-            plane.StartLongitude,
-            plane.StartLatitude,
-            plane.EndLongitude,
-            plane.EndLatitude);
-        if (sliceDistanceMeters > MaxSliceLengthMeters)
-        {
-            throw new ElevationQueryException(
-                ElevationFailureKind.InvalidGeometry,
-                $"Slice plane length ({sliceDistanceMeters:F1} m) exceeds the maximum allowed distance of {MaxSliceLengthMeters} meters.");
-        }
-
-        var resolvedSampleCount = Math.Clamp(
-            sampleCount ?? DefaultSliceSampleCount,
-            2,
-            MaxSliceSamples);
-
+        ValidateSlicePlane(plane);
+        var resolvedSampleCount = Math.Clamp(sampleCount ?? DefaultSliceSampleCount, 2, MaxSliceSamples);
         var profile = await SampleLineAsync(
             layerId,
             plane.StartLongitude,
@@ -249,6 +226,32 @@ public sealed class SceneAnalysisService
             mergeStrategy,
             cancellationToken).ConfigureAwait(false);
 
+        return BuildSliceResult(layerId, plane, profile);
+    }
+
+    private static void ValidateSlicePlane(SlicePlane plane)
+    {
+        if (Math.Abs(plane.StartLongitude - plane.EndLongitude) <= CoordinateEqualityTolerance
+            && Math.Abs(plane.StartLatitude - plane.EndLatitude) <= CoordinateEqualityTolerance)
+        {
+            throw new ElevationQueryException(
+                ElevationFailureKind.InvalidGeometry,
+                "Slice plane start and end must be distinct coordinates.");
+        }
+
+        var sliceDistanceMeters = ComputeGeodesicDistanceMeters(
+            (plane.StartLongitude, plane.StartLatitude),
+            (plane.EndLongitude, plane.EndLatitude));
+        if (sliceDistanceMeters > MaxSliceLengthMeters)
+        {
+            throw new ElevationQueryException(
+                ElevationFailureKind.InvalidGeometry,
+                $"Slice plane length ({sliceDistanceMeters:F1} m) exceeds the maximum allowed distance of {MaxSliceLengthMeters} meters.");
+        }
+    }
+
+    private static SliceResult BuildSliceResult(int layerId, SlicePlane plane, ElevationProfileResult profile)
+    {
         var lineLength = profile.LineLengthMeters;
         var samples = new SliceSample[profile.Samples.Length];
         double? minElevation = null;
@@ -287,7 +290,6 @@ public sealed class SceneAnalysisService
         }
 
         double? relief = minElevation is { } lo && maxElevation is { } hi ? hi - lo : null;
-
         return new SliceResult
         {
             LayerId = layerId,
@@ -445,15 +447,13 @@ public sealed class SceneAnalysisService
     }
 
     public static double ComputeGeodesicDistanceMeters(
-        double startLon,
-        double startLat,
-        double endLon,
-        double endLat)
+        (double Longitude, double Latitude) start,
+        (double Longitude, double Latitude) end)
     {
-        var phi1 = DegToRad(startLat);
-        var lambda1 = DegToRad(startLon);
-        var phi2 = DegToRad(endLat);
-        var lambda2 = DegToRad(endLon);
+        var phi1 = DegToRad(start.Latitude);
+        var lambda1 = DegToRad(start.Longitude);
+        var phi2 = DegToRad(end.Latitude);
+        var lambda2 = DegToRad(end.Longitude);
 
         var deltaPhi = phi2 - phi1;
         var deltaLambda = lambda2 - lambda1;

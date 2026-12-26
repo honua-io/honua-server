@@ -115,7 +115,24 @@ internal sealed partial class PostgresElevationService : IElevationService
     {
         var aggregateExpression = RasterMosaicSql.CreateMosaicAggregateExpression(mergeStrategy);
         return $"""
-            WITH line_in AS (
+            WITH {ProfileLineCtes()},
+            {ProfileSampleBoundsCtes()},
+            {ProfileSourceCtes(aggregateExpression)}
+            SELECT pts.idx,
+                   pts.dist_m,
+                   pts.line_length_m,
+                   ST_Value(
+                       merged.rast,
+                       1,
+                       ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), ST_SRID(merged.rast))
+                   ) AS elev
+            FROM pts CROSS JOIN merged
+            ORDER BY pts.idx
+            """;
+    }
+
+    private string ProfileLineCtes() => $"""
+            line_in AS (
                 SELECT ST_GeomFromWKB(@lineWkb, @lineSrid) AS geom_in
             ),
             line_4326 AS (
@@ -149,7 +166,10 @@ internal sealed partial class PostgresElevationService : IElevationService
                        params.len_m AS line_length_m,
                        ST_LineInterpolatePoint(params.geog, fracs.frac, true)::geometry AS geom_4326
                 FROM fracs CROSS JOIN params
-            ),
+            )
+            """;
+
+    private string ProfileSampleBoundsCtes() => $"""
             requested AS (
                 SELECT unnest(@rasterIds) AS raster_id
             ),
@@ -183,7 +203,10 @@ internal sealed partial class PostgresElevationService : IElevationService
                 WHERE rd.layer_id = @layerId
                   AND rd.id IN (SELECT raster_id FROM requested)
                 GROUP BY rd.id
-            ),
+            )
+            """;
+
+    private string ProfileSourceCtes(string aggregateExpression) => $"""
             source AS (
                 SELECT {ProfilePixels()} AS rast,
                        rd.id,
@@ -199,18 +222,7 @@ internal sealed partial class PostgresElevationService : IElevationService
                 FROM source
                 WHERE rast IS NOT NULL
             )
-            SELECT pts.idx,
-                   pts.dist_m,
-                   pts.line_length_m,
-                   ST_Value(
-                       merged.rast,
-                       1,
-                       ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), ST_SRID(merged.rast))
-                   ) AS elev
-            FROM pts CROSS JOIN merged
-            ORDER BY pts.idx
             """;
-    }
 
     public async Task<ElevationProfileResult> QueryProfileAsync(
         int layerId,
