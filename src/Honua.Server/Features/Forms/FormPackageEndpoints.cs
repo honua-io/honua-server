@@ -122,7 +122,7 @@ internal static class FormPackageEndpoints
         return endpoints;
     }
 
-    private static void MapRuntimeReadEndpoints(RouteGroupBuilder runtime)
+    private static void MapRuntimeReadEndpoints(Asp.Versioning.Builder.IVersionedEndpointRouteBuilder runtime)
     {
         runtime.MapGet("/{formId}", HandleGetRuntimeCurrent)
             .WithName("GetReleasedForm")
