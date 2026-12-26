@@ -190,6 +190,18 @@ internal static class StandardErrorHelpers
         return CreateServiceUnavailable(context, detail, retryable: true);
     }
 
+    internal static IResult CreateConfigurationDatabaseUnavailable(HttpContext context, int retryAfterSeconds)
+    {
+        const string detail = "The server cannot read its configuration from the database. Please try again later.";
+        var errorResponse = StandardErrorResponse.ServiceUnavailable(detail, retryAfterSeconds);
+        var options = CreateBackpressureOptions(
+            context,
+            BackpressureMetadata.ConfigurationDatabaseUnavailableCode,
+            retryAfterSeconds,
+            retryable: true);
+        return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);
+    }
+
     public static IResult CreateTooManyRequests(HttpContext context, string detail, int? retryAfterSeconds = null, IReadOnlyList<string>? additionalDetails = null)
     {
         var errorResponse = StandardErrorResponse.TooManyRequests(detail, retryAfterSeconds, additionalDetails);
