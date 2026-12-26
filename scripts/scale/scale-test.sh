@@ -232,6 +232,37 @@ test_load_balancing() {
     fi
 }
 
+check_geoservices_ok() {
+    local url=$1
+    local extra_header=${2:-}
+    local body_file
+    body_file=$(mktemp)
+    local status
+    if [ -n "$extra_header" ]; then
+        status=$(curl -sS -H "$extra_header" -o "$body_file" -w "%{http_code}" "$url" || echo "000")
+    else
+        status=$(curl -sS -o "$body_file" -w "%{http_code}" "$url" || echo "000")
+    fi
+    if [ "$status" != "200" ]; then
+        log_error "GeoServices request failed ($url): HTTP $status"
+        rm -f "$body_file"
+        return 1
+    fi
+    if command -v jq >/dev/null 2>&1; then
+        if ! jq -e 'type == "object" and (has("error") | not)' "$body_file" >/dev/null 2>&1; then
+            log_error "GeoServices request returned error body ($url): $(cat "$body_file")"
+            rm -f "$body_file"
+            return 1
+        fi
+    elif grep -qE '"error"[[:space:]]*:' "$body_file"; then
+        log_error "GeoServices request returned error body ($url): $(cat "$body_file")"
+        rm -f "$body_file"
+        return 1
+    fi
+    rm -f "$body_file"
+    return 0
+}
+
 # Function to test distributed caching
 test_distributed_caching() {
     log_info "Testing distributed caching behavior..."
@@ -240,12 +271,18 @@ test_distributed_caching() {
     local test_url="${BASE_URL}/rest/services/1/FeatureServer"
 
     log_info "Making initial request to warm cache..."
-    time1=$(curl -s -w "%{time_total}" "${test_url}" -o /dev/null)
+    local start1 end1
+    start1=$(date +%s%3N)
+    check_geoservices_ok "${test_url}" || return 1
+    end1=$(date +%s%3N)
 
     log_info "Making second request (should be faster due to caching)..."
-    time2=$(curl -s -w "%{time_total}" "${test_url}" -o /dev/null)
+    local start2 end2
+    start2=$(date +%s%3N)
+    check_geoservices_ok "${test_url}" || return 1
+    end2=$(date +%s%3N)
 
-    log_info "First request: ${time1}s, Second request: ${time2}s"
+    log_info "First request: $((end1 - start1))ms, Second request: $((end2 - start2))ms"
 
     # Test cache consistency across instances
     log_info "Testing cache consistency across instances..."
@@ -271,13 +308,20 @@ test_cache_stampede_protection() {
     wait_for_services
 
     log_info "Sending concurrent requests to trigger potential stampede..."
+    local failure_file
+    failure_file=$(mktemp)
+    trap 'rm -f "$failure_file"' RETURN
 
     # Send 20 concurrent requests
     for i in {1..20}; do
-        curl -s "${test_url}" -H "X-Test-Request: concurrent-$i" > /dev/null &
+        (check_geoservices_ok "${test_url}" "X-Test-Request: concurrent-$i" || echo "1" >> "$failure_file") &
     done
 
     wait
+    if [ -s "$failure_file" ]; then
+        log_error "✗ $(wc -l < "$failure_file" | tr -d '[:space:]')/20 concurrent stampede requests failed"
+        return 1
+    fi
     log_info "✓ Concurrent requests completed (stampede protection should prevent duplicate work)"
 }
 

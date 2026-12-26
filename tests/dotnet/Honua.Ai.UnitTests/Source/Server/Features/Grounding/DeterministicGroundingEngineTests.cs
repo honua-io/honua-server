@@ -315,4 +315,25 @@ public sealed class DeterministicGroundingEngineTests
         forward.Select(c => c.Id).Should().Equal("water-a", "water-b", "water-c");
         forward.Select(c => c.Id).Should().Equal(reversed.Select(c => c.Id));
     }
+
+    [UnitTest]
+    public void ScoreLayers_MapFindsMaps_AndBuildingStaysDistinctFromBuild()
+    {
+        var layers = new List<LayerCandidate> { new(1, "Maps", null), new(2, "Buildings", null) };
+
+        _engine.ScoreLayers(new GroundingRequest { Goal = "Show the map" }, layers)
+            .Select(c => c.DisplayName).Should().Equal("Maps");
+        _engine.ScoreLayers(new GroundingRequest { Goal = "build a plan" }, layers)
+            .Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData("List approved parcels")]
+    [InlineData("Review environmental constraints")]
+    public void Classify_WholeWordsOnly_ApprovedAndEnvironmentalDoNotTriggerWrongFamilies(string goal)
+    {
+        var classification = _engine.Classify(new GroundingRequest { Goal = goal });
+
+        classification.Evidence.Should().Contain("fallback:analyze");
+    }
 }

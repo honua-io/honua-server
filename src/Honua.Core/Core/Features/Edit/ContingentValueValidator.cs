@@ -133,8 +133,8 @@ public static class ContingentValueValidator
         {
             case JsonValueKind.Null:
                 return value is null;
-            case JsonValueKind.Number when element.TryGetDouble(out var number):
-                return AttributeRuleExpression.TryToDouble(value, out var actual) && actual.CompareTo(number) == 0;
+            case JsonValueKind.Number:
+                return NumbersMatch(value, element);
             case JsonValueKind.True:
                 return value is bool b && b;
             case JsonValueKind.False:
@@ -149,8 +149,28 @@ public static class ContingentValueValidator
         }
     }
 
+    private static bool NumbersMatch(object? value, JsonElement element)
+    {
+        if (AttributeRuleExpression.TryParseDecimal(value) is { } actualDecimal
+            && AttributeRuleExpression.TryParseDecimal(element) is { } expectedDecimal)
+        {
+            return actualDecimal == expectedDecimal;
+        }
+
+        return element.TryGetDouble(out var number)
+            && AttributeRuleExpression.TryToDouble(value, out var actual)
+            && actual.CompareTo(number) == 0;
+    }
+
     private static bool InRange(object? value, JsonElement min, JsonElement max)
     {
+        if (AttributeRuleExpression.TryParseDecimal(value) is { } actualDecimal
+            && AttributeRuleExpression.TryParseDecimal(min) is { } minDecimal
+            && AttributeRuleExpression.TryParseDecimal(max) is { } maxDecimal)
+        {
+            return actualDecimal >= minDecimal && actualDecimal <= maxDecimal;
+        }
+
         if (!AttributeRuleExpression.TryToDouble(value, out var v) ||
             !min.TryGetDouble(out var lo) ||
             !max.TryGetDouble(out var hi))

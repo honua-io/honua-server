@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Core.Features.Infrastructure.Monitoring;
 
-internal sealed partial class DefaultPerformanceMonitor : IPerformanceMonitor, ICacheMetricsSnapshotProvider, IHttpRequestMetricsSnapshotProvider
+internal sealed partial class DefaultPerformanceMonitor : IPerformanceMonitor, ICacheMetricsSnapshotProvider, IHttpRequestMetricsSnapshotProvider, IHttpRequestMetricsRecorder
 {
     // Meter.CreateHistogram looks the instrument up under a lock on every call; resolve each name once.
     private static readonly ConcurrentDictionary<string, Histogram<double>> Histograms = new(StringComparer.Ordinal);
@@ -47,18 +47,38 @@ internal sealed partial class DefaultPerformanceMonitor : IPerformanceMonitor, I
         PerformanceMetrics.DatabaseQueryRecordCount.Record(recordCount, tags);
     }
 
-    public void RecordHttpRequest(string method, string endpoint, int statusCode, TimeSpan duration)
+    public void RecordHttpRequest(HttpRequestMetric metric)
+    {
+        EmitHttpRequestInstruments(metric);
+        _requestMetrics.RecordRequest(metric.StatusCode, metric.Duration.TotalMilliseconds);
+    }
+
+    public void RecordHttpRequestMetric(HttpRequestMetric metric)
+    {
+        EmitHttpRequestInstruments(metric);
+    }
+
+    public void RecordServingRequest(int statusCode, TimeSpan duration)
+    {
+        _requestMetrics.RecordRequest(statusCode, duration.TotalMilliseconds);
+    }
+
+    public void RecordServingRequestOutcome(int statusCode)
+    {
+        _requestMetrics.RecordRequestWithoutDuration(statusCode);
+    }
+
+    private static void EmitHttpRequestInstruments(HttpRequestMetric metric)
     {
         var tags = new TagList
         {
-            { "method", method },
-            { "endpoint", endpoint },
-            { "status_code", statusCode.ToString(CultureInfo.InvariantCulture) }
+            { "method", metric.Method },
+            { "endpoint", metric.Endpoint },
+            { "status_code", metric.StatusCode.ToString(CultureInfo.InvariantCulture) }
         };
 
-        PerformanceMetrics.HttpRequestDuration.Record(duration.TotalMilliseconds, in tags);
+        PerformanceMetrics.HttpRequestDuration.Record(metric.Duration.TotalMilliseconds, in tags);
         PerformanceMetrics.HttpRequestCount.Add(1, in tags);
-        _requestMetrics.RecordRequest(statusCode, duration.TotalMilliseconds);
     }
 
     public void RecordActiveHttpRequestDelta(int delta)
@@ -459,6 +479,7 @@ internal sealed partial class DefaultPerformanceMonitor : IPerformanceMonitor, I
         private readonly double[] _latencySamples = new double[SampleSize];
         private int _latencyIndex = -1;
         private long _totalRequests;
+        private long _timedRequests;
         private long _totalServerErrors;
         private long _totalClientErrors;
         private long _totalDurationMicros;
@@ -473,17 +494,9 @@ internal sealed partial class DefaultPerformanceMonitor : IPerformanceMonitor, I
 
         public void RecordRequest(int statusCode, double durationMs)
         {
-            Interlocked.Increment(ref _totalRequests);
+            RecordRequestWithoutDuration(statusCode);
 
-            if (statusCode >= 500)
-            {
-                Interlocked.Increment(ref _totalServerErrors);
-            }
-            else if (statusCode >= 400)
-            {
-                Interlocked.Increment(ref _totalClientErrors);
-            }
-
+            Interlocked.Increment(ref _timedRequests);
             var durationMicros = (long)Math.Round(durationMs * 1000.0);
             Interlocked.Add(ref _totalDurationMicros, durationMicros);
             UpdateMax(ref _maxDurationMicros, durationMicros);
@@ -499,6 +512,20 @@ internal sealed partial class DefaultPerformanceMonitor : IPerformanceMonitor, I
             _latencySamples[index % SampleSize] = durationMs;
         }
 
+        public void RecordRequestWithoutDuration(int statusCode)
+        {
+            Interlocked.Increment(ref _totalRequests);
+
+            if (statusCode >= 500)
+            {
+                Interlocked.Increment(ref _totalServerErrors);
+            }
+            else if (statusCode >= 400)
+            {
+                Interlocked.Increment(ref _totalClientErrors);
+            }
+        }
+
         public void RecordActiveDelta(int delta)
         {
             Interlocked.Add(ref _activeRequests, delta);
@@ -507,9 +534,10 @@ internal sealed partial class DefaultPerformanceMonitor : IPerformanceMonitor, I
         public HttpRequestMetricsSnapshot Snapshot()
         {
             var totalRequests = Interlocked.Read(ref _totalRequests);
+            var timedRequests = Interlocked.Read(ref _timedRequests);
             var totalDurationMicros = Interlocked.Read(ref _totalDurationMicros);
-            var avgDurationMs = totalRequests > 0
-                ? (totalDurationMicros / 1000.0) / totalRequests
+            var avgDurationMs = timedRequests > 0
+                ? (totalDurationMicros / 1000.0) / timedRequests
                 : 0.0;
 
             var maxDurationMs = Interlocked.Read(ref _maxDurationMicros) / 1000.0;

@@ -59,7 +59,8 @@ internal sealed class ValidatePlanTool : IMcpTool
         var output = new McpValidatePlanOutput
         {
             IsExecutable = result.IsExecutable,
-            RequiresApproval = result.RequiresApproval,
+            RequiresApproval = result.RequiresApproval
+                || McpCentralApprovalGate.RequiresHumanApproval(httpContext, McpToolSideEffectClass.MutatesState),
             Violations = result.Violations
                 .Select(v => new McpValidationViolation
                 {

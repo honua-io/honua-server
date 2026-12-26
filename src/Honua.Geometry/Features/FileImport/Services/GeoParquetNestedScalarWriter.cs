@@ -109,14 +109,38 @@ internal sealed class GeoParquetNestedScalarWriter
             case TypeCode.UInt32: writer.WriteNumberValue(((uint[])values)[index]); break;
             case TypeCode.Int64: writer.WriteNumberValue(((long[])values)[index]); break;
             case TypeCode.UInt64: writer.WriteNumberValue(((ulong[])values)[index]); break;
-            case TypeCode.Single: writer.WriteNumberValue(((float[])values)[index]); break;
-            case TypeCode.Double: writer.WriteNumberValue(((double[])values)[index]); break;
+            case TypeCode.Single: WriteSingle(writer, ((float[])values)[index]); break;
+            case TypeCode.Double: WriteDouble(writer, ((double[])values)[index]); break;
             case TypeCode.DateTime:
                 writer.WriteStringValue(FormatTimestamp(((DateTime[])values)[index].Ticks - DateTime.UnixEpoch.Ticks, TimeSpan.TicksPerSecond));
                 break;
             default:
                 WriteObject(writer, values, index);
                 break;
+        }
+    }
+
+    private static void WriteSingle(Utf8JsonWriter writer, float value)
+    {
+        if (float.IsFinite(value))
+        {
+            writer.WriteNumberValue(value);
+        }
+        else
+        {
+            writer.WriteStringValue(value.ToString("R", CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static void WriteDouble(Utf8JsonWriter writer, double value)
+    {
+        if (double.IsFinite(value))
+        {
+            writer.WriteNumberValue(value);
+        }
+        else
+        {
+            writer.WriteStringValue(value.ToString("R", CultureInfo.InvariantCulture));
         }
     }
 

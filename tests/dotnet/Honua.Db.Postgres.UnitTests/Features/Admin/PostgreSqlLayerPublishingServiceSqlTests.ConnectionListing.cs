@@ -25,6 +25,42 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
+    public void ResolveConnectionListingFeatureService_ImageServerService_ReturnsNull()
+    {
+        var graph = new MetadataV2Graph
+        {
+            Services = [CreateImageServerService("svc-imagery", "oahu_imagery")],
+        };
+
+        var resolved = PostgreSqlLayerPublishingService.ResolveConnectionListingFeatureService(graph, "oahu_imagery");
+
+        resolved.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void HydrateSourceGovernance_ImageServerService_PreservesLayerSummary()
+    {
+        var graph = new MetadataV2Graph
+        {
+            Services = [CreateImageServerService("svc-imagery", "oahu_imagery")],
+        };
+        var layer = new PublishedLayerSummary
+        {
+            StorageLayerId = 42,
+            LayerName = "oahu_ortho",
+            Schema = "public",
+            Table = "oahu_ortho",
+            GeometryType = "RASTER",
+            ServiceName = "oahu_imagery",
+            Enabled = true,
+        };
+
+        var hydrated = PostgreSqlLayerPublishingService.HydrateSourceGovernance(layer, graph, "oahu_imagery");
+
+        hydrated.Should().BeSameAs(layer);
+    }
+
+    [UnitTest]
     public void ResolveConnectionListingFeatureService_NonFeatureProtocolService_ReturnsNull()
     {
         var graph = new MetadataV2Graph

@@ -42,6 +42,10 @@ internal sealed class McpProposalResource
     [JsonPropertyName("diff")]
     public IReadOnlyList<string> Diff { get; set; } = [];
 
+    [JsonPropertyName("executionPayload")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExecutionPayload { get; set; }
+
     [JsonPropertyName("dryRun")]
     public IReadOnlyList<string> DryRun { get; set; } = [];
 
@@ -553,6 +557,17 @@ internal sealed class McpPublishedServiceListView
 
     [JsonPropertyName("count")]
     public int Count { get; set; }
+
+    [JsonPropertyName("totalCount")]
+    public int TotalCount { get; set; }
+
+    [JsonPropertyName("omittedCount")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? OmittedCount { get; set; }
+
+    [JsonPropertyName("note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Note { get; set; }
 
     [JsonPropertyName("truncated")]
     public bool Truncated { get; set; }

@@ -144,4 +144,28 @@ public sealed partial class GeoParquetQueryFormatterTests
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*bounds*");
     }
+
+    [UnitTheory]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("-Infinity")]
+    public async Task FormatAsGeoParquet_NonFiniteDecimalText_WritesNull(string raw)
+    {
+        var feature = Feature.Create(
+            1,
+            new WKBWriter().Write(new Point(0, 0)),
+            new Dictionary<string, object?> { ["amount"] = raw }.ToImmutableDictionary());
+        var resource = CreateLayer(
+            Field("objectid", MetadataV2FieldType.BigInteger, nullable: false),
+            Field("amount", MetadataV2FieldType.Decimal, sqlType: "numeric(10,2)"));
+
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
+
+        using var reader = ArrowParquetTestReader.Open(payload);
+        using var batchReader = reader.GetRecordBatchReader();
+        using var batch = await batchReader.ReadNextRecordBatchAsync();
+        ((Decimal128Array)batch!.Column("amount")).IsNull(0).Should().BeTrue();
+    }
 }

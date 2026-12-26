@@ -261,7 +261,7 @@ internal sealed class McpPlatformOpsReader(
         }
     }
 
-    public async Task<McpProposeOperationOutput> ProposeDeployPlanAsync(ClaimsPrincipal principal, McpDeployMutationArgument argument, CancellationToken cancellationToken)
+    public async Task<McpProposeOperationOutput> ProposeDeployPlanAsync(ClaimsPrincipal principal, McpDeployPlanArgument argument, CancellationToken cancellationToken)
     {
         await EnsureMutationAuthorizedAsync(principal, OperatorResourceType.Deployment, OperatorOperation.Publish, cancellationToken).ConfigureAwait(false);
         EnsurePlatformDeployAuthority(principal, OperatorOperation.Publish);

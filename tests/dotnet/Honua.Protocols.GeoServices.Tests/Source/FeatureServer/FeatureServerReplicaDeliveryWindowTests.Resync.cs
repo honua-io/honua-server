@@ -146,6 +146,57 @@ public sealed partial class FeatureServerReplicaDeliveryWindowTests
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ExtractChanges)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/extractChanges")]
+    public async Task ExtractChanges_WithoutReplicaIdFromZeroAfterLargeCompaction_ReportsLimitAndRecovery()
+        => await AssertUncontinuableCompactedExtractChangesAsync(staleObjectOffset: null);
+
+    [IntegrationTest]
+    [Operation(Operations.ExtractChanges)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/extractChanges")]
+    public async Task ExtractChanges_WithoutReplicaIdFromStaleGenerationAfterLargeCompaction_ReportsLimitAndRecovery()
+        => await AssertUncontinuableCompactedExtractChangesAsync(staleObjectOffset: 10);
+
+    private async Task AssertUncontinuableCompactedExtractChangesAsync(long? staleObjectOffset)
+    {
+        const long firstObjectId = 7_630_000_000;
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -150.0, latitude: -60.0);
+        var midGen = await ReadObjectGenerationAsync(firstObjectId + 350);
+        var serverGen = staleObjectOffset is { } offset
+            ? await ReadObjectGenerationAsync(firstObjectId + offset)
+            : 0;
+
+        await SetCompactedThroughAsync(midGen);
+        try
+        {
+            using var content = new StringContent(
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    layers = "0",
+                    serverGen,
+                    returnIdsOnly = true,
+                    f = "json"
+                }),
+                System.Text.Encoding.UTF8,
+                "application/json");
+            using var response = await _fixture.Client.PostAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/extractChanges",
+                content);
+            var body = await response.Content.ReadAsStringAsync();
+
+            using var document = JsonDocument.Parse(body);
+            var error = document.RootElement.GetProperty("error");
+            error.GetProperty("code").GetInt32().Should().Be(400, body);
+            error.ToString().Should().Contain("replicaID");
+            error.ToString().Should().Contain("MaxChangesPerLayer");
+        }
+        finally
+        {
+            await SetCompactedThroughAsync(0);
+        }
+    }
+
     private static string?[] AddedNames(JsonElement response)
         => response.GetProperty("edits")[0].TryGetProperty("addFeatures", out var features)
             ? [.. features.EnumerateArray().Select(static row => row.GetProperty("attributes").GetProperty("name").GetString())]

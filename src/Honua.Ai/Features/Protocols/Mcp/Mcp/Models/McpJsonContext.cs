@@ -65,6 +65,7 @@ namespace Honua.Ai.Protocols.Mcp.Models;
 [JsonSerializable(typeof(McpDeployOperationsArgument))]
 [JsonSerializable(typeof(McpProposeRollbackArgument))]
 [JsonSerializable(typeof(McpProposeFindingArgument))]
+[JsonSerializable(typeof(McpDeployPlanArgument))]
 [JsonSerializable(typeof(McpDeployMutationArgument))]
 [JsonSerializable(typeof(McpMetadataReleaseMutationArgument))]
 [JsonSerializable(typeof(McpPlatformReleaseConvergenceArgument))]

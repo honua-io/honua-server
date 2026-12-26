@@ -116,6 +116,8 @@ internal static class JobEndpoints
         }
 
         var effectiveLimit = limit ?? options.Value.DefaultJobLimit;
+        var rawCursor = context.Request.Query["cursor"].FirstOrDefault();
+        var effectiveCursor = string.IsNullOrWhiteSpace(rawCursor) ? null : rawCursor;
         GeoprocessingJobListPage page;
         try
         {
@@ -123,6 +125,7 @@ internal static class JobEndpoints
                 new GeoprocessingJobListFilter
                 {
                     Limit = effectiveLimit,
+                    Cursor = effectiveCursor,
                     Statuses =
                     [
                         ExecutionJobStatus.Queued,
@@ -178,11 +181,23 @@ internal static class JobEndpoints
         var jobList = new OgcJobList
         {
             Jobs = statusInfos,
-            Links = ImmutableArray.Create(
-                Link.Create($"{baseUrl}{BasePath}/jobs", RelationTypes.Self, MediaTypes.Json, "This document"))
+            Links = BuildJobListLinks(baseUrl, effectiveLimit, page.NextCursor)
         };
 
         return Results.Json(jobList, OgcProcessesJsonContext.Default.OgcJobList, MediaTypes.Json);
+    }
+
+    private static ImmutableArray<Link> BuildJobListLinks(string baseUrl, int effectiveLimit, string? nextCursor)
+    {
+        var links = ImmutableArray.CreateBuilder<Link>();
+        links.Add(Link.Create($"{baseUrl}{BasePath}/jobs", RelationTypes.Self, MediaTypes.Json, "This document"));
+        if (!string.IsNullOrWhiteSpace(nextCursor))
+        {
+            var nextHref = $"{baseUrl}{BasePath}/jobs?limit={effectiveLimit}&cursor={Uri.EscapeDataString(nextCursor)}";
+            links.Add(Link.Create(nextHref, RelationTypes.Next, MediaTypes.Json, "Next page"));
+        }
+
+        return links.ToImmutable();
     }
 
     private static async Task<IResult> GetJobStatus(

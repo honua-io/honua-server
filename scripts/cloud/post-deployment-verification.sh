@@ -62,6 +62,47 @@ http_check() {
     fi
 }
 
+# Function to check a GeoServices endpoint, failing on non-200 or an {"error":{...}} body
+geoservices_check() {
+    local url=$1
+    local expected_status=${2:-200}
+    local description=$3
+    shift 3
+
+    echo "🔍 Checking $description..."
+    local body_file
+    body_file=$(mktemp)
+    local status_code
+    status_code=$(curl -s -o "$body_file" -w "%{http_code}" \
+        --max-time $TIMEOUT \
+        --connect-timeout 10 \
+        --retry 3 \
+        --retry-delay 2 \
+        "${ROUTING_ARGS[@]}" \
+        "$@" \
+        "$url" || echo "000")
+
+    if [[ "$status_code" != "$expected_status" ]]; then
+        rm -f "$body_file"
+        echo "❌ $description: HTTP $status_code (expected $expected_status)"
+        return 1
+    fi
+    if command -v jq >/dev/null 2>&1; then
+        if ! jq -e 'type == "object" and (has("error") | not)' "$body_file" >/dev/null 2>&1; then
+            echo "❌ $description: HTTP $status_code returned error body: $(cat "$body_file")"
+            rm -f "$body_file"
+            return 1
+        fi
+    elif grep -qE '"error"[[:space:]]*:' "$body_file"; then
+        echo "❌ $description: HTTP $status_code returned error body: $(cat "$body_file")"
+        rm -f "$body_file"
+        return 1
+    fi
+    rm -f "$body_file"
+    echo "✅ $description: HTTP $status_code"
+    return 0
+}
+
 # Function to check JSON response
 json_check() {
     local url=$1
@@ -168,14 +209,15 @@ api_contract_checks() {
     fi
 
     # Feature services endpoint (if available)
-    if http_check "$BASE_URL/rest/services" 200 "Feature services list" &>/dev/null; then
+    if geoservices_check "$BASE_URL/rest/services" 200 "Feature services list"; then
         echo "✅ Feature services endpoint available"
 
         if ! response_time_check "$BASE_URL/rest/services" 5000 "Feature services"; then
             ((failed_checks++))
         fi
     else
-        echo "ℹ️  Feature services endpoint not available (may be expected)"
+        echo "❌ Feature services endpoint failed"
+        ((failed_checks++))
     fi
 
     return $failed_checks
@@ -403,8 +445,10 @@ run_smoke_tests() {
     fi
 
     # Feature service discovery (if enabled)
-    if http_check "$BASE_URL/rest/services" 200 "Feature services discovery" &>/dev/null; then
+    if geoservices_check "$BASE_URL/rest/services" 200 "Feature services discovery"; then
         echo "✅ Feature services discovery working"
+    else
+        ((failed_checks++))
     fi
 
     # CORS preflight (if applicable)

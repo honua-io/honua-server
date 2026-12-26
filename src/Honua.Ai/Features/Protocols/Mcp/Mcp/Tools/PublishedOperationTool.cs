@@ -181,11 +181,13 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
             return McpConnectionDiscoveryProjection.Describe(_descriptor.OperationId, Name, _inputSchema);
 
         var readOnly = _descriptor.Policy.SideEffectClass == OperationSideEffectClass.ReadOnly;
+        var acceptsLoadMode = _descriptor.InputSchema.Any(static parameter =>
+            string.Equals(parameter.Name, "loadMode", StringComparison.OrdinalIgnoreCase));
         var destructive =
             _descriptor.ApprovalModel == OperationApprovalModel.OperatorGate
-            ||
-            _descriptor.Policy.SideEffectClass == OperationSideEffectClass.DestroysState
-            || _descriptor.Policy.BlastRadiusClass == OperationBlastRadiusClass.DeploymentScope;
+            || _descriptor.Policy.SideEffectClass == OperationSideEffectClass.DestroysState
+            || _descriptor.Policy.BlastRadiusClass == OperationBlastRadiusClass.DeploymentScope
+            || acceptsLoadMode;
 
         var title = _descriptor.Title;
         var annotations = readOnly
@@ -209,7 +211,7 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
                 + "'; policy decision point checked every invocation"
                 + " (allow / require-approval / dry-run-first / deny)."
                 + (RequiresProposalSubmission
-                    ? " Submits a proposal only; never mutates. Execution requires sealed-proposal approval by a separately authenticated authorized approver."
+                    ? " Submits a proposal only; never mutates. Execution requires one human approval in Console with an interactive sign-in (the requester may approve unless self-approval is disabled)."
                     : string.Empty)
                 + determinismNote,
             InputSchema = _inputSchema,

@@ -549,7 +549,11 @@ public sealed partial class FeatureServerReplicationTests : IAsyncLifetime
 
         var root = await UploadAddWithFailingUpdateAsync(replicaId, name, rollbackOnFailure: false);
 
-        root.TryGetProperty("error", out _).Should().BeTrue("the failing update still fails the upload: {0}", root);
+        root.GetProperty("success").GetBoolean().Should().BeTrue(
+            "rollbackOnFailure=false returns per-row editResults for partial failures (#12488): {0}", root);
+        var layerResult = root.GetProperty("editResults").EnumerateArray().Should().ContainSingle().Subject;
+        layerResult.GetProperty("addResults")[0].GetProperty("success").GetBoolean().Should().BeTrue();
+        layerResult.GetProperty("updateResults")[0].GetProperty("success").GetBoolean().Should().BeFalse();
         (await CountFeaturesByNameAsync(name)).Should().Be(1, "rollbackOnFailure=false commits the valid add");
     }
 

@@ -421,6 +421,8 @@ public sealed partial class ReplicaSyncService
                 }
             }
 
+            preconditions = ApplyExpectedMaxGeneration(preconditions, editsToApply, request.ExpectedMaxGeneration);
+
             using var uploadOrigin = ReplicaUploadOriginScope.Begin(request.ReplicaId);
             var applyResult = editsToApply.Count == 0
                 ? new ReplicaLayerApplyResult(layer.PublicLayerId, 0, 0, 0, Failed: false, FailureMessage: null)
@@ -501,6 +503,40 @@ public sealed partial class ReplicaSyncService
             ServerGeneration: serverGeneration,
             FailureMessage: firstFailure,
             ServerStates: serverStates);
+    }
+
+    private static ImmutableArray<FeatureEditPrecondition> ApplyExpectedMaxGeneration(
+        ImmutableArray<FeatureEditPrecondition> existing,
+        ImmutableArray<ReplicaUploadEdit>.Builder editsToApply,
+        long? expectedMaxGeneration)
+    {
+        if (expectedMaxGeneration is not { } maxGeneration || editsToApply.Count == 0)
+        {
+            return existing;
+        }
+
+        var merged = new Dictionary<long, FeatureEditPrecondition>();
+        if (!existing.IsDefaultOrEmpty)
+        {
+            foreach (var precondition in existing)
+            {
+                merged[precondition.ObjectId] = precondition with { ExpectedMaxGeneration = maxGeneration };
+            }
+        }
+
+        foreach (var edit in editsToApply)
+        {
+            if (edit.Kind != FeatureEditOperationKind.Create && edit.ObjectId is { } objectId && !merged.ContainsKey(objectId))
+            {
+                merged[objectId] = new FeatureEditPrecondition
+                {
+                    ObjectId = objectId,
+                    ExpectedMaxGeneration = maxGeneration
+                };
+            }
+        }
+
+        return [.. merged.Values];
     }
 
     private static ReplicaConflictType ClassifyConflict(

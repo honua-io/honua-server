@@ -83,6 +83,39 @@ public sealed partial class GeoParquetExportInteropTests
 
     [UnitTest]
     [Operation(Operations.Export)]
+    public async Task Export_NotNullableFieldWithMissingNullOrNaN_ExportsAsNullableWithoutFailing()
+    {
+        var path = Path.Join(Path.GetTempPath(), $"honua-geoparquet-nullable-{Guid.NewGuid():N}.parquet");
+        var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: false).Write(new Point(1, 2));
+        var request = Request(GeoParquetOutputVersion.V2_0, 4326) with
+        {
+            Fields = [new ExportField("objectid", ExportFieldType.BigInteger, false), new ExportField("height_m", ExportFieldType.Double, false)]
+        };
+        try
+        {
+            var written = await GeoParquetExportWriter.WriteAsync(path, NullableRows(wkb), request, CancellationToken.None);
+            written.Should().Be(4);
+            await using var stream = File.OpenRead(path);
+            using var reader = ArrowParquetTestReader.OpenLeavingStreamOpen(stream);
+            reader.Schema.GetFieldByName("height_m").IsNullable.Should().BeTrue();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        static async IAsyncEnumerable<Feature> NullableRows(byte[] geometry)
+        {
+            yield return Feature.Create(1, geometry, ImmutableDictionary<string, object?>.Empty);
+            yield return Feature.Create(2, geometry, ImmutableDictionary<string, object?>.Empty.Add("height_m", null));
+            yield return Feature.Create(3, geometry, ImmutableDictionary<string, object?>.Empty.Add("height_m", double.NaN));
+            yield return Feature.Create(4, geometry, ImmutableDictionary<string, object?>.Empty.Add("height_m", 42.5));
+            await Task.CompletedTask;
+        }
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
     public async Task Export_WithNoRows_StillDeclaresTheNativeGeometryColumn()
     {
         var path = Path.Join(Path.GetTempPath(), $"honua-geoparquet-empty-{Guid.NewGuid():N}.parquet");

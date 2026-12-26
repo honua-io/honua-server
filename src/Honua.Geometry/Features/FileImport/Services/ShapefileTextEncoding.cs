@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Text;
+using System.Text.Unicode;
 
 namespace Honua.Core.Features.FileImport.Services;
 
@@ -15,9 +16,17 @@ internal static class ShapefileTextEncoding
 {
     private const int LanguageDriverOffset = 29;
     private const int HeaderLengthOffset = 8;
+    private const int RecordCountOffset = 4;
+    private const int RecordLengthOffset = 10;
+    private const int DbfHeaderLength = 32;
+    private const int DbfDescriptorLength = 32;
+    private const int DbfFieldTypeOffset = 11;
+    private const int DbfFieldLengthOffset = 16;
+    private const byte DbfHeaderTerminator = 0x0D;
     private const int MaxQuotedCpgLength = 40;
     private const int MaxCpgBytes = 256;
     private const byte NoLanguageDriver = 0x00;
+    private const string Windows1252Name = "windows-1252";
 
     private static readonly FrozenDictionary<byte, int> _languageDriverCodePages = new Dictionary<byte, int>
     {
@@ -90,6 +99,12 @@ internal static class ShapefileTextEncoding
     {
         var dbfPath = Path.ChangeExtension(shapefilePath, ".dbf");
         var declared = Declared(shapefilePath);
+        if ((declared is null || declared.CodePage == Encoding.UTF8.CodePage)
+            && await TryResolveUtf8Async(dbfPath, declared, cancellationToken).ConfigureAwait(false) is { } resolved)
+        {
+            return resolved;
+        }
+
         await using var records = await OpenRecordsAsync(dbfPath, cancellationToken).ConfigureAwait(false);
         if (records is null)
         {
@@ -99,6 +114,143 @@ internal static class ShapefileTextEncoding
         return declared is null
             ? await ImportTextEncodings.DetectUtf8OrWindows1252Async(records, cancellationToken).ConfigureAwait(false)
             : await ImportTextEncodings.ConfirmDeclaredAsync(records, declared, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<ImportTextEncodingChoice?> TryResolveUtf8Async(
+        string dbfPath,
+        Encoding? declared,
+        CancellationToken cancellationToken)
+    {
+        var validDbfUtf8 = await TryValidateDbfUtf8Async(dbfPath, cancellationToken).ConfigureAwait(false);
+        if (validDbfUtf8 is null)
+        {
+            return null;
+        }
+
+        if (validDbfUtf8.Value)
+        {
+            return new ImportTextEncodingChoice(declared ?? ImportTextEncodings.Utf8);
+        }
+
+        return declared is null
+            ? new ImportTextEncodingChoice(ImportTextEncodings.Windows1252) { FallbackEncodingName = Windows1252Name }
+            : new ImportTextEncodingChoice(ImportTextEncodings.Windows1252)
+            {
+                FallbackEncodingName = Windows1252Name,
+                MismatchedDeclaredName = declared.WebName
+            };
+    }
+
+    private readonly record struct DbfFieldSpan(int Offset, int Length);
+
+    private readonly record struct DbfLayout(int HeaderLength, int RecordLength, int RecordCount)
+    {
+        public required List<DbfFieldSpan> CharacterFields { get; init; }
+    }
+
+    private static async Task<bool?> TryValidateDbfUtf8Async(string dbfPath, CancellationToken cancellationToken)
+    {
+        await using var dbf = File.OpenRead(dbfPath);
+        var layout = await ReadDbfLayoutAsync(dbf, cancellationToken).ConfigureAwait(false);
+        if (layout is null)
+        {
+            return null;
+        }
+
+        dbf.Position = layout.Value.HeaderLength;
+        return await ValidateRecordsUtf8Async(dbf, layout.Value, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<DbfLayout?> ReadDbfLayoutAsync(FileStream dbf, CancellationToken cancellationToken)
+    {
+        var header = new byte[DbfHeaderLength];
+        if (await dbf.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false) < header.Length)
+        {
+            return null;
+        }
+
+        var recordCount = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(RecordCountOffset));
+        var headerLength = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(HeaderLengthOffset));
+        var recordLength = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(RecordLengthOffset));
+        if (recordCount > int.MaxValue || headerLength <= DbfHeaderLength || headerLength > dbf.Length || recordLength < 1)
+        {
+            return null;
+        }
+
+        var descriptors = new byte[headerLength - DbfHeaderLength];
+        await dbf.ReadExactlyAsync(descriptors, cancellationToken).ConfigureAwait(false);
+        var fields = ParseCharacterFields(descriptors, recordLength);
+        return fields is null ? null : new DbfLayout(headerLength, recordLength, (int)recordCount) { CharacterFields = fields };
+    }
+
+    private static List<DbfFieldSpan>? ParseCharacterFields(ReadOnlySpan<byte> descriptors, int recordLength)
+    {
+        var fields = new List<DbfFieldSpan>();
+        var offset = 1;
+        for (var start = 0; start + DbfDescriptorLength <= descriptors.Length && descriptors[start] != DbfHeaderTerminator; start += DbfDescriptorLength)
+        {
+            var type = (char)descriptors[start + DbfFieldTypeOffset];
+            var length = descriptors[start + DbfFieldLengthOffset];
+            if (type == 'C' && length > 0)
+            {
+                fields.Add(new DbfFieldSpan(offset, length));
+            }
+
+            offset += length;
+        }
+
+        return offset == recordLength ? fields : null;
+    }
+
+    private static async Task<bool> ValidateRecordsUtf8Async(FileStream dbf, DbfLayout layout, CancellationToken cancellationToken)
+    {
+        var record = new byte[layout.RecordLength];
+        for (var i = 0; i < layout.RecordCount; i++)
+        {
+            var read = await dbf.ReadAtLeastAsync(record, record.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
+            if (read < record.Length)
+            {
+                return Utf8.IsValid(record.AsSpan(0, read));
+            }
+
+            if (!IsRecordUtf8(record, layout.CharacterFields))
+            {
+                return false;
+            }
+        }
+
+        var tail = new byte[4096];
+        int tailRead;
+        while ((tailRead = await dbf.ReadAsync(tail, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (!Utf8.IsValid(tail.AsSpan(0, tailRead)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsRecordUtf8(ReadOnlySpan<byte> record, List<DbfFieldSpan> characterFields)
+    {
+        var cursor = 0;
+        foreach (var field in characterFields)
+        {
+            if (field.Offset > cursor && !Utf8.IsValid(record[cursor..field.Offset]))
+            {
+                return false;
+            }
+
+            if (ImportTextEncodings.ValidUtf8PrefixLength(record.Slice(field.Offset, field.Length)) is null)
+            {
+                return false;
+            }
+
+            cursor = field.Offset + field.Length;
+        }
+
+        return cursor >= record.Length || Utf8.IsValid(record[cursor..]);
     }
 
     private static Encoding? Declared(string shapefilePath)

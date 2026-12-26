@@ -168,6 +168,19 @@ internal sealed class McpProposeFindingArgument
     public string? CandidateId { get; set; }
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed class McpDeployPlanArgument
+{
+    [JsonPropertyName("targetId")]
+    public string? TargetId { get; set; }
+
+    [JsonPropertyName("desiredRevision")]
+    public string? DesiredRevision { get; set; }
+
+    [JsonPropertyName("currentRevision")]
+    public string? CurrentRevision { get; set; }
+}
+
 internal sealed class McpDeployMutationArgument
 {
     [JsonPropertyName("targetId")]
