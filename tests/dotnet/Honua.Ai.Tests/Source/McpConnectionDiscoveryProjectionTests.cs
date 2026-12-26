@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Services;
@@ -12,15 +13,15 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 public sealed class McpConnectionDiscoveryProjectionTests
 {
-    private static readonly string[] ConnectionFields = ["id", "name", "provider", "status"];
+    private static readonly string[] ConnectionFields = ["id", "name", "provider", "isActive", "status"];
     private static readonly string[] TableFields = ["schema", "table", "geometryColumn", "geometryType", "estimatedRows"];
     private const string Canary = "private-upstream-value";
 
     [UnitTheory]
     [InlineData(McpConnectionDiscoveryProjection.ConnectionsOperationId,
-        """{"data":[{"connectionId":"123","name":"catalog","provider":"postgis","healthStatus":"Healthy","password":"private-upstream-value","connectionString":"private-upstream-value","encryptedConnectionString":"private-upstream-value","credentialReference":"private-upstream-value","host":"private-upstream-value","username":"private-upstream-value","extra":{"secret":"private-upstream-value"}}],"message":"private-upstream-value"}""")]
+        """{"data":[{"connectionId":"123","name":"catalog","provider":"postgis","isActive":true,"healthStatus":"Healthy","password":"private-upstream-value","connectionString":"private-upstream-value","encryptedConnectionString":"private-upstream-value","credentialReference":"private-upstream-value","host":"private-upstream-value","username":"private-upstream-value","extra":{"secret":"private-upstream-value"}}],"message":"private-upstream-value"}""")]
     [InlineData(McpConnectionDiscoveryProjection.TablesOperationId,
-        """{"tables":[{"schema":"public","table":"parcels","geometryColumn":null,"geometryType":null,"estimatedRows":null,"columns":[{"name":"private-upstream-value"}],"password":"private-upstream-value","connectionString":"private-upstream-value"}],"secret":"private-upstream-value"}""")]
+        """{"tables":[{"schema":"public","table":"parcels","geometryColumn":null,"geometryType":null,"estimatedRows":null,"columns":[{"name":"private-upstream-value"}],"password":"private-upstream-value","connectionString":"private-upstream-value"}],"hiddenSchemas":["archive"],"hiddenSchemasReason":"private-upstream-value","secret":"private-upstream-value"}""")]
     [InlineData("admin.connections.layers.list",
         """{"data":{"items":[{"storageLayerId":47,"layerName":"parcels","schema":"public","table":"parcels","serviceName":"catalog","enabled":true,"password":"private-upstream-value","connectionString":"private-upstream-value","extra":{"secret":"private-upstream-value"}}],"page":1,"pageSize":50,"total":1},"message":"private-upstream-value"}""")]
     public void CreateResult_UpstreamAddsSensitiveFields_SerializesOnlyTheAllowlist(string operationId, string response)
@@ -46,11 +47,53 @@ public sealed class McpConnectionDiscoveryProjectionTests
                 "layers" => ["layerId", "layerName", "schema", "table", "serviceName", "enabled"],
                 _ => TableFields
             });
+        if (arrayName == "data")
+        {
+            row.GetProperty("isActive").GetBoolean().Should().BeTrue();
+        }
+        if (arrayName == "tables")
+        {
+            structured.GetProperty("hiddenSchemas").EnumerateArray().Select(item => item.GetString())
+                .Should().Equal("archive");
+            structured.GetProperty("hiddenSchemasReason").GetString()
+                .Should().Be(TableDiscoveryResponse.HiddenSchemasExplanation);
+        }
         if (arrayName == "layers")
         {
             row.GetProperty("layerId").GetInt32().Should().Be(47);
             structured.GetProperty("total").GetInt32().Should().Be(1);
         }
+    }
+
+    [UnitTheory]
+    [InlineData("400", "Invalid connection identifier", "Connection identifier is invalid.")]
+    [InlineData("403", "Connection access denied", "Connection discovery is not authorized.")]
+    [InlineData("404", "Connection not found", "Connection was not found.")]
+    [InlineData("422", "Connection cannot be used", "Connection cannot be used.")]
+    [InlineData("503", "Data connection inactive", "Connection is inactive.")]
+    [InlineData("503", "Connection credentials unavailable", "Connection credentials are unavailable and the connection cannot be used.")]
+    [InlineData("503", "Database Connection Unavailable", "Connection is unreachable.")]
+    public void CreateResult_KnownProblemTitle_ReturnsDistinctSafeReasonWithoutUpstreamDetail(
+        string statusCode, string title, string expectedMessage)
+    {
+        var operationId = McpConnectionDiscoveryProjection.TablesOperationId;
+        var payload = $"{{\"title\":\"{title}\",\"detail\":\"{Canary}\"}}";
+        var handle = Handle(operationId, payload) with
+        {
+            Status = OperationHandleStatus.Failed,
+            Result = new OperationResultSummary
+            {
+                Summary = Canary,
+                Details = new Dictionary<string, string> { ["statusCode"] = statusCode, ["response"] = payload },
+            },
+        };
+
+        var result = McpConnectionDiscoveryProjection.CreateResult(operationId, handle);
+
+        result.IsError.Should().BeTrue();
+        result.StructuredContent.Should().NotBeNull();
+        result.StructuredContent!.Value.GetRawText().Should().NotContain(Canary).And.Contain(expectedMessage);
+        result.Content.Should().OnlyContain(block => block.Text != null && !block.Text.Contains(Canary));
     }
 
     [UnitTheory]

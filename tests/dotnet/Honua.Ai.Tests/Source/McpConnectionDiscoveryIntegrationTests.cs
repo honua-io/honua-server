@@ -181,9 +181,10 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests
     private static void AssertConnectionRow(JsonElement payload, DiscoveryData data)
     {
         var row = payload.GetProperty("data").EnumerateArray().Single(item => item.GetProperty("id").GetString() == data.ConnectionId);
-        row.EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo("id", "name", "provider", "status");
+        row.EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo("id", "name", "provider", "isActive", "status");
         row.GetProperty("name").GetString().Should().Be(data.Name);
         row.GetProperty("provider").GetString().Should().Be("postgis");
+        row.GetProperty("isActive").GetBoolean().Should().BeTrue();
         row.GetProperty("status").GetString().Should().NotBeNullOrWhiteSpace();
     }
 
@@ -195,6 +196,8 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests
         row.GetProperty("geometryColumn").GetString().Should().Be("geom");
         row.GetProperty("geometryType").GetString().Should().Be("POINT");
         row.GetProperty("estimatedRows").GetInt64().Should().Be(1);
+        payload.GetProperty("hiddenSchemas").ValueKind.Should().Be(JsonValueKind.Array);
+        payload.GetProperty("hiddenSchemasReason").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     private static void AssertStorageLayerRow(JsonElement payload, DiscoveryData data)

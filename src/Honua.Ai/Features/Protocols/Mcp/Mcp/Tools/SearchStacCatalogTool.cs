@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
@@ -10,7 +12,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed class SearchStacCatalogTool : IMcpTool
+internal sealed partial class SearchStacCatalogTool : IMcpTool
 {
     public const string ToolName = "honua_search_stac";
     public const string HttpClientName = "honua-stac-search";
@@ -125,10 +127,7 @@ internal sealed class SearchStacCatalogTool : IMcpTool
             throw new GeoprocessingValidationException("bbox must be a valid WGS84 [minLon, minLat, maxLon, maxLat] array.");
         }
 
-        if (string.IsNullOrWhiteSpace(args.Datetime))
-        {
-            throw new GeoprocessingValidationException("datetime is required.");
-        }
+        var trimmedDatetime = ValidateDatetime(args.Datetime);
 
         if (args.MaxCloudCover is < 0 or > 100)
         {
@@ -162,7 +161,7 @@ internal sealed class SearchStacCatalogTool : IMcpTool
             writer.WriteStartArray();
             foreach (var coord in args.Bbox) writer.WriteNumberValue(coord);
             writer.WriteEndArray();
-            writer.WriteString("datetime", args.Datetime.Trim());
+            writer.WriteString("datetime", trimmedDatetime);
             writer.WriteNumber("limit", limit);
             if (args.Collections is { Length: > 0 })
             {
@@ -193,25 +192,11 @@ internal sealed class SearchStacCatalogTool : IMcpTool
         };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
 
-        using var response = await client
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+        using var response = await SendSearchRequestAsync(client, request, selectedHost, cancellationToken)
             .ConfigureAwait(false);
-        var statusCode = (int)response.StatusCode;
-        if (statusCode is >= 300 and < 400)
-        {
-            throw new InvalidOperationException(
-                $"Allowlisted STAC endpoint '{selectedHost}' attempted an HTTP {statusCode} redirect, which is refused.");
-        }
-
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new InvalidOperationException(
-                $"Allowlisted STAC endpoint '{selectedHost}' returned HTTP {statusCode}.");
-        }
-
         var responseBytes = await ReadBoundedResponseBytesAsync(response, selectedHost, cancellationToken)
             .ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(responseBytes);
+        using var doc = ParseStacResponse(responseBytes, selectedHost);
 
         var items = ParseStacItems(doc.RootElement, new StacItemFilter(limit, args.MaxCloudCover, normalizedAllowedHosts));
 
@@ -224,6 +209,114 @@ internal sealed class SearchStacCatalogTool : IMcpTool
         };
 
         return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpSearchStacOutput);
+    }
+
+    internal static string ValidateDatetime(string? datetime)
+    {
+        if (string.IsNullOrWhiteSpace(datetime))
+            throw new GeoprocessingValidationException("datetime is required.");
+
+        var trimmed = datetime.Trim();
+        var slashIndex = trimmed.IndexOf('/', StringComparison.Ordinal);
+        if (slashIndex < 0)
+        {
+            if (!TryParseRfc3339(trimmed, out _))
+                throw new GeoprocessingValidationException(
+                    "datetime must be a valid RFC 3339 timestamp or start/end interval.");
+            return trimmed;
+        }
+
+        if (trimmed.IndexOf('/', slashIndex + 1) >= 0)
+            throw new GeoprocessingValidationException(
+                "datetime interval must contain a single '/' separating start and end.");
+
+        var startRaw = trimmed[..slashIndex];
+        var endRaw = trimmed[(slashIndex + 1)..];
+        var startOpen = startRaw == "..";
+        var endOpen = endRaw == "..";
+        if (startOpen && endOpen)
+            throw new GeoprocessingValidationException("datetime interval must bound at least one endpoint.");
+
+        DateTimeOffset start = default;
+        DateTimeOffset end = default;
+        if ((!startOpen && !TryParseRfc3339(startRaw, out start))
+            || (!endOpen && !TryParseRfc3339(endRaw, out end)))
+            throw new GeoprocessingValidationException(
+                "datetime interval endpoints must be RFC 3339 timestamps or '..'.");
+
+        if (!startOpen && !endOpen && start > end)
+            throw new GeoprocessingValidationException("datetime interval start must not be after end.");
+
+        return trimmed;
+    }
+
+    private static bool TryParseRfc3339(string value, out DateTimeOffset timestamp)
+    {
+        timestamp = default;
+        return Rfc3339Regex().IsMatch(value)
+            && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out timestamp);
+    }
+
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$", RegexOptions.CultureInvariant)]
+    private static partial Regex Rfc3339Regex();
+
+    private static async Task<HttpResponseMessage> SendSearchRequestAsync(
+        HttpClient client,
+        HttpRequestMessage request,
+        string selectedHost,
+        CancellationToken cancellationToken)
+    {
+        HttpResponseMessage response;
+        try
+        {
+            response = await client
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                $"Allowlisted STAC endpoint '{selectedHost}' timed out.", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            var reason = ex.StatusCode is { } code ? $"HTTP {(int)code}" : ex.HttpRequestError.ToString();
+            throw new InvalidOperationException(
+                $"Allowlisted STAC endpoint '{selectedHost}' request failed ({reason}).", ex);
+        }
+
+        var statusCode = (int)response.StatusCode;
+        if (statusCode is >= 300 and < 400)
+        {
+            response.Dispose();
+            throw new InvalidOperationException(
+                $"Allowlisted STAC endpoint '{selectedHost}' attempted an HTTP {statusCode} redirect, which is refused.");
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var reason = string.IsNullOrWhiteSpace(response.ReasonPhrase)
+                ? $"HTTP {statusCode}"
+                : $"HTTP {statusCode} ({response.ReasonPhrase})";
+            response.Dispose();
+            throw new InvalidOperationException(
+                $"Allowlisted STAC endpoint '{selectedHost}' returned {reason}.");
+        }
+
+        return response;
+    }
+
+    private static JsonDocument ParseStacResponse(byte[] responseBytes, string selectedHost)
+    {
+        try
+        {
+            return JsonDocument.Parse(responseBytes);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException(
+                $"Allowlisted STAC endpoint '{selectedHost}' returned invalid JSON.", ex);
+        }
     }
 
     private sealed record StacItemFilter(int Limit, double? MaxCloudCover, string[] NormalizedAllowedHosts);
