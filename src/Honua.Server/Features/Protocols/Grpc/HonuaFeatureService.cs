@@ -639,6 +639,16 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             ? []
             : FindMissingTargetRejections(editBatch, edit.InvalidUpdates, storedById);
 
+        return new VisibleEditTargets(BuildVisibleEditBatch(editBatch, storedById), storedById)
+        {
+            MissingRows = missingRows,
+        };
+    }
+
+    private static FeatureEditBatch BuildVisibleEditBatch(
+        FeatureEditBatch editBatch,
+        Dictionary<long, Feature> storedById)
+    {
         var mergedUpdates = ImmutableArray.CreateBuilder<Feature>(editBatch.Updates.Length);
         var preconditions = ImmutableArray.CreateBuilder<FeatureEditPrecondition>();
         var guarded = new HashSet<long>();
@@ -653,13 +663,9 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         foreach (var update in editBatch.Updates)
         {
-            if (!storedById.TryGetValue(update.Id, out var stored))
-            {
-                mergedUpdates.Add(update);
-                continue;
-            }
-
-            mergedUpdates.Add(MergePartialUpdate(update, stored));
+            mergedUpdates.Add(storedById.TryGetValue(update.Id, out var stored)
+                ? MergePartialUpdate(update, stored)
+                : update);
         }
 
         // Both update and delete rules read these snapshots. Bind each target to the row
@@ -679,16 +685,11 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             }
         }
 
-        return new VisibleEditTargets(
-            editBatch with
-            {
-                Updates = mergedUpdates.MoveToImmutable(),
-                // Count is not known up front, so this builder cannot use MoveToImmutable.
-                Preconditions = preconditions.ToImmutable()
-            },
-            storedById)
+        return editBatch with
         {
-            MissingRows = missingRows,
+            Updates = mergedUpdates.MoveToImmutable(),
+            // Count is not known up front, so this builder cannot use MoveToImmutable.
+            Preconditions = preconditions.ToImmutable()
         };
     }
 
