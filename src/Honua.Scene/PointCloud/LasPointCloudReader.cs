@@ -9,11 +9,23 @@ namespace Honua.Core.Features.Scene.PointCloud;
 
 public static partial class LasPointCloudReader
 {
+    private enum HeaderReadMode
+    {
+        UncompressedOnly,
+        AllowCompressed
+    }
+
+    public static LasHeader ReadSourceHeader(ReadOnlySpan<byte> source)
+        => ParseHeader(source, HeaderReadMode.AllowCompressed);
+
     private const int PublicHeaderMinLength = 227; // LAS 1.2 public header size.
     private const ulong PointsPerCancellationCheck = 65_536;
     private const int LegacyClassificationBits = 0x1F;
 
     public static LasHeader ReadHeader(ReadOnlySpan<byte> source)
+        => ParseHeader(source, HeaderReadMode.UncompressedOnly);
+
+    private static LasHeader ParseHeader(ReadOnlySpan<byte> source, HeaderReadMode mode)
     {
         if (source.Length < PublicHeaderMinLength)
         {
@@ -49,7 +61,7 @@ public static partial class LasPointCloudReader
         // same reader. So a compressed buffer reaching the managed reader directly
         // is rejected with a stable code the caller maps to the worker route.
         var isCompressed = publicHeader.IsCompressed;
-        if (isCompressed)
+        if (isCompressed && mode == HeaderReadMode.UncompressedOnly)
         {
             throw new LasFormatException(
                 SceneGenerationErrorCodes.ModelAssetInvalid,
