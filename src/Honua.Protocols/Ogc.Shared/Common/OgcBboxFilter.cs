@@ -35,14 +35,6 @@ internal sealed record OgcBboxFilter
 
     internal readonly record struct ParseResult(OgcBboxFilter? Filter, string? Error);
 
-    internal static bool TryParse(string? value, out OgcBboxFilter? filter, out string? error)
-    {
-        var result = Parse(value);
-        filter = result.Filter;
-        error = result.Error;
-        return result.Error is null;
-    }
-
     internal static ParseResult Parse(string? value, string? bboxCrs = null)
     {
         var crsResult = ResolveBboxCrs(bboxCrs);
