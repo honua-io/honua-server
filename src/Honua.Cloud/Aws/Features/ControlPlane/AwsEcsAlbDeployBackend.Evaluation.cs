@@ -177,8 +177,8 @@ internal sealed partial class AwsEcsAlbDeployBackend
 
     private static bool IsCanaryDeploymentSettled(AwsEcsServiceState state)
     {
-        // After the listener rule shifts to stable=100 the canary service is no longer
-        // receiving traffic, so the rollback is effectively complete once ECS has
+        // After the listener rule shifts to stable=100 the canary service receives no
+        // traffic, so the rollback is effectively complete once ECS has
         // finished any in-flight rolling update. PendingCount == 0 means the service is
         // at steady state; running tasks may remain warm for the next rollout. An
         // INACTIVE service is a synthetic steady state too — there are no tasks to
