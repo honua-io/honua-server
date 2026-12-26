@@ -180,7 +180,7 @@ public sealed class OgcWcsImportServiceTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task ImportAsync_Wcs1xVersion_PropagatesLegacyCoverageParameter()
+    public async Task ImportAsync_Wcs111Version_SendsIdentifierAndBoundingBox()
     {
         var rasterImportMock = new Mock<IRasterImportService>();
         rasterImportMock
@@ -202,7 +202,7 @@ public sealed class OgcWcsImportServiceTests
         {
             ServiceUrl = ServiceUrl,
             Version = "1.1.1",
-            Inventory = BuildInventory(BuildGeoTiffResource("dem-tiff")),
+            Inventory = BuildInventoryWithAxes("1.1.1", "dem-tiff"),
             Targets = new Dictionary<string, OgcCoverageImportTarget>(StringComparer.Ordinal)
             {
                 ["dem-tiff"] = new OgcCoverageImportTarget { LayerId = 6 }
@@ -214,11 +214,81 @@ public sealed class OgcWcsImportServiceTests
         var result = await service.ImportAsync(request);
 
         result.ResolvedVersion.Should().Be("1.1.1");
-        var query = handler.LastRequest!.RequestUri!.Query;
+        var query = Uri.UnescapeDataString(handler.LastRequest!.RequestUri!.Query);
         query.Should().Contain("version=1.1.1");
-        // WCS 1.x uses "coverage" rather than "coverageId" for the layer identifier.
-        query.Should().Contain("coverage=dem-tiff");
+        query.Should().Contain("identifier=dem-tiff");
+        query.Should().Contain("boundingbox=-180,-90,180,90,EPSG:4326");
         query.Should().NotContain("coverageId=");
+        query.Should().NotContain("coverage=");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ImportAsync_Wcs100FromInventoryVersion_SendsCompleteGetCoverageRequest()
+    {
+        var rasterImportMock = new Mock<IRasterImportService>();
+        rasterImportMock
+            .Setup(static s => s.ImportAsync(It.IsAny<RasterImportRequest>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RasterImportRequest req, IProgress<RasterImportProgress>? _, CancellationToken _) =>
+                new RasterImportResult
+                {
+                    Success = true,
+                    RasterId = 2,
+                    LayerId = req.LayerId,
+                    Name = req.Name,
+                    Format = req.Format
+                });
+
+        var handler = new CountingHandler(() => CreateGeoTiffResponse());
+        var service = CreateService(handler, rasterImportMock.Object);
+
+        var request = new OgcWcsImportRequest
+        {
+            ServiceUrl = ServiceUrl,
+            Version = null,
+            Inventory = BuildInventoryWithAxes("1.0.0", "dem-tiff"),
+            Targets = new Dictionary<string, OgcCoverageImportTarget>(StringComparer.Ordinal)
+            {
+                ["dem-tiff"] = new OgcCoverageImportTarget { LayerId = 6 }
+            },
+            DryRun = false,
+            ApplyMode = true
+        };
+
+        var result = await service.ImportAsync(request);
+
+        result.ResolvedVersion.Should().Be("1.0.0");
+        var query = Uri.UnescapeDataString(handler.LastRequest!.RequestUri!.Query);
+        query.Should().Contain("version=1.0.0");
+        query.Should().Contain("coverage=dem-tiff");
+        query.Should().Contain("crs=EPSG:4326");
+        query.Should().Contain("bbox=-180,-90,180,90");
+        query.Should().Contain("resx=0.1");
+        query.Should().Contain("resy=0.1");
+        query.Should().NotContain("coverageId=");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ImportAsync_UnknownInventoryVersion_FallsBackToDefault201()
+    {
+        var rasterImportMock = new Mock<IRasterImportService>(MockBehavior.Strict);
+        var handler = new CountingHandler(() => throw new InvalidOperationException("Dry-run must not call source."));
+        var service = CreateService(handler, rasterImportMock.Object);
+
+        var inventory = BuildInventory(BuildGeoTiffResource("dem-tiff"));
+        inventory = inventory with { Source = inventory.Source with { Version = "unknown" } };
+        var request = new OgcWcsImportRequest
+        {
+            ServiceUrl = ServiceUrl,
+            Version = null,
+            Inventory = inventory,
+            DryRun = true
+        };
+
+        var result = await service.ImportAsync(request);
+
+        result.ResolvedVersion.Should().Be("2.0.1");
     }
 
     [Trait("Tier", "Fast")]
@@ -331,6 +401,47 @@ public sealed class OgcWcsImportServiceTests
         return new OgcWcsImportService(
             coverageService,
             NullLogger<OgcWcsImportService>.Instance);
+    }
+
+    private sealed record AxisSpec(string Name, string AxisType, string Lower, string Upper, string Resolution);
+
+    private static MigrationExternalDependency AxisDependency(MigrationInventoryResource resource, AxisSpec axis) => new()
+    {
+        Id = $"axis:{resource.Name}:{axis.AxisType}",
+        ContainerId = "service:wcs",
+        ResourceId = resource.Id,
+        Kind = "coverage-axis",
+        Name = axis.Name,
+        DependencyType = axis.AxisType,
+        Metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["axisName"] = axis.Name,
+            ["axisType"] = axis.AxisType,
+            ["lowerBound"] = axis.Lower,
+            ["upperBound"] = axis.Upper,
+            ["resolution"] = axis.Resolution
+        },
+        Compatibility = new MigrationCompatibilityAssessment { Level = "compatible", Reason = "Axis metadata." }
+    };
+
+    private static MigrationSourceInventoryArtifact BuildInventoryWithAxes(string version, string coverageName)
+    {
+        var resource = BuildGeoTiffResource(coverageName);
+        return BuildInventory(resource) with
+        {
+            Source = new MigrationSourceIdentity
+            {
+                DisplayName = "Example WCS",
+                BaseUrl = ServiceUrl,
+                ServiceType = "WCS",
+                Version = version
+            },
+            ExternalDependencies =
+            [
+                AxisDependency(resource, new AxisSpec("Long", "x", "-180", "180", "0.1")),
+                AxisDependency(resource, new AxisSpec("Lat", "y", "-90", "90", "0.1"))
+            ]
+        };
     }
 
     private static MigrationSourceInventoryArtifact BuildInventory(params MigrationInventoryResource[] resources)

@@ -4,6 +4,7 @@
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
@@ -108,6 +109,7 @@ internal static partial class OgcCoverageImportEndpoints
         {
             var service = context.RequestServices.GetRequiredService<OgcCoverageImportService>();
             var result = await service.ImportAsync(importRequest, cancellationToken).ConfigureAwait(false);
+            await InvalidateImportedLayersAsync(context.RequestServices, result.Records).ConfigureAwait(false);
 
             var response = CoverageImportFailureProblem.WhenNothingImported(context, result.Records)
                 ?? Results.Json(result, OgcCoverageImportJsonContext.Default.OgcCoverageImportResult);
@@ -133,6 +135,24 @@ internal static partial class OgcCoverageImportEndpoints
                 context,
                 "Coverage import timed out.",
                 StatusCodes.Status504GatewayTimeout);
+        }
+    }
+
+    internal static async Task InvalidateImportedLayersAsync(
+        IServiceProvider services, IReadOnlyList<OgcCoverageImportRecord> records)
+    {
+        var cacheInvalidator = services.GetService<OutputCacheInvalidationService>();
+        if (cacheInvalidator is null)
+        {
+            return;
+        }
+
+        foreach (var layerId in records
+            .Where(static record => string.Equals(record.Action, "imported", StringComparison.Ordinal) && record.TargetLayerId.HasValue)
+            .Select(static record => record.TargetLayerId!.Value)
+            .Distinct())
+        {
+            await cacheInvalidator.InvalidateStorageLayerAsync(layerId, CancellationToken.None).ConfigureAwait(false);
         }
     }
 

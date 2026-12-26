@@ -61,6 +61,22 @@ public sealed class TileCachePackageLimitTests
     }
 
     [UnitTest]
+    public void DecodeCompactV2Bundle_DoesNotDoubleChargeDecompressionBudget()
+    {
+        // Calling DecodeCompactV2Bundle directly after ReadBounded already deducted the full
+        // bundle length ensures non-overlapping tile ranges are not charged a second time
+        // (which previously rejected valid packages above ~1 GiB against the 2 GiB cap).
+        var bundle = BundleOfOneByteTiles();
+
+        var tiles = GeoServicesTileCachePackageReader
+            .DecodeCompactV2Bundle(bundle, level: 0, baseRow: 0, baseCol: 0, CancellationToken.None)
+            .ToList();
+
+        tiles.Should().HaveCount(TilesPerBundle);
+        tiles.Sum(static tile => tile.Content.Length).Should().Be(TilesPerBundle);
+    }
+
+    [UnitTest]
     public async Task ReadDescriptorAsync_TileOriginTextOverLimit_IsRefused()
     {
         var pieces = string.Concat(Enumerable.Repeat("<![CDATA[ ]]>", 1_000));
