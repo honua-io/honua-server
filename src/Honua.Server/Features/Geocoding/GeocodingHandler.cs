@@ -324,6 +324,13 @@ internal sealed class GeocodingHandler(
         // WGS84 (4326) per the GeoServices reverseGeocode contract. outSR controls only the
         // spatial reference of the returned address location, never the input location.
         var inputSrid = locationWkid ?? GeocodeDefaultLocationWkid;
+        if (!double.IsFinite(x) || !double.IsFinite(y) ||
+            (inputSrid == GeocodeDefaultLocationWkid && !IsValidCoordinate(x, y)))
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                "location longitude must be between -180 and 180 and latitude must be between -90 and 90.");
+        }
 
         if (!TryParseSpatialReference(GetValue(values, "outSR"), inputSrid, out var outSrid))
         {
@@ -357,6 +364,14 @@ internal sealed class GeocodingHandler(
                 return StandardErrorHelpers.CreateBadRequest(
                     context,
                     $"location spatial reference {inputSrid} is not supported for reprojection.");
+            }
+
+            if (_options.DefaultSpatialReferenceWkid == GeocodeDefaultLocationWkid &&
+                !IsValidCoordinate(inputPoint.Value.X, inputPoint.Value.Y))
+            {
+                return StandardErrorHelpers.CreateBadRequest(
+                    context,
+                    "location longitude must be between -180 and 180 and latitude must be between -90 and 90.");
             }
 
             var langCode = GetValue(values, "langCode");
