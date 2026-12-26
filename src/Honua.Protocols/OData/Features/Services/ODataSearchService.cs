@@ -136,7 +136,8 @@ internal sealed partial class ODataSearchService
         string? expand = null,
         HttpContext? context = null,
         CancellationToken cancellationToken = default)
-        => await ExecuteSearchAsync(new ODataSearchRequest(layerId, searchExpression, baseUrl)
+    {
+        return await ExecuteSearchAsync(new ODataSearchRequest(layerId, searchExpression, baseUrl)
         {
             Top = top,
             Skip = skip,
@@ -147,6 +148,7 @@ internal sealed partial class ODataSearchService
             Expand = expand,
             Context = context
         }, cancellationToken).ConfigureAwait(false);
+    }
 
     private async Task<ODataSearchResult> ExecuteSearchAsync(
         ODataSearchRequest request,
