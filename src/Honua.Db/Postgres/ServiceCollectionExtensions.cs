@@ -1132,7 +1132,10 @@ internal static partial class ServiceCollectionExtensions
             new Features.Infrastructure.Migrations.PostgresCoreSchemaGuard(
                 serviceProvider.GetRequiredService<PostgresCoreSchemaMigrationManifest>(),
                 configuration,
-                (connectionString, cancellationToken) => CreateTargetConnectionAsync(serviceProvider, connectionString, cancellationToken)));
+                (connectionString, cancellationToken) => CreateTargetConnectionAsync(serviceProvider, connectionString, cancellationToken))
+            {
+                Logger = serviceProvider.GetService<Microsoft.Extensions.Logging.ILogger<Features.Infrastructure.Migrations.PostgresCoreSchemaGuard>>()
+            });
         services.AddSingleton<IDatabaseSchemaGuard>(serviceProvider =>
             serviceProvider.GetRequiredService<Features.Infrastructure.Migrations.PostgresCoreSchemaGuard>());
     }

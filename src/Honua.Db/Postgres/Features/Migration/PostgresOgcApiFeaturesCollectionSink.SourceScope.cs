@@ -52,18 +52,22 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var requested = new ImportSourceScope(target.Table, target.CollectionId, scopeSignature);
-        var recorded = await InsertOrLockScopeAsync(transaction, schemaName, requested).ConfigureAwait(false);
+        var scopeTarget = new ScopeTarget(transaction, schemaName);
+        var recorded = await InsertOrLockScopeAsync(scopeTarget, requested, cancellationToken).ConfigureAwait(false);
         if (!MayReplaceScope(recorded, requested, target)
-            && await HoldsRowsAsync(transaction, schemaName, target.Table).ConfigureAwait(false))
+            && await HoldsRowsAsync(scopeTarget, target.Table, cancellationToken).ConfigureAwait(false))
         {
             throw target.AcceptMovedSource
                 ? OgcApiFeaturesTargetSourceConflictException.ForAnotherCollection(schemaName, target.Table)
                 : new OgcApiFeaturesTargetSourceConflictException(schemaName, target.Table);
         }
 
-        await ImportSourceScopes.RecordAsync(transaction, schemaName, requested).ConfigureAwait(false);
+        await ImportSourceScopes.RecordAsync(new ImportSourceScopeWrite(transaction, schemaName, requested), cancellationToken)
+            .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private readonly record struct ScopeTarget(NpgsqlTransaction Transaction, string SchemaName);
 
     private static bool MayReplaceScope(ImportSourceScope recorded, ImportSourceScope requested, OgcApiFeaturesSinkTarget target)
     {
@@ -76,30 +80,31 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink
 
     // Returns the record that is in effect, locked so that concurrent imports into one table decide in turn.
     private static async Task<ImportSourceScope> InsertOrLockScopeAsync(
-        NpgsqlTransaction transaction, string schemaName, ImportSourceScope requested)
+        ScopeTarget scope, ImportSourceScope requested, CancellationToken cancellationToken)
     {
-        var table = ImportSourceScopes.QualifiedTable(schemaName);
+        var table = ImportSourceScopes.QualifiedTable(scope.SchemaName);
         var sql = $"""
             INSERT INTO {table} (table_name, collection_id, scope_signature)
             VALUES (@table, @collection, @signature)
             ON CONFLICT (table_name) DO NOTHING;
             SELECT collection_id, scope_signature FROM {table} WHERE table_name = @table FOR UPDATE;
             """;
-        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
+        await using var command = new NpgsqlCommand(sql, scope.Transaction.Connection, scope.Transaction);
         command.Parameters.AddWithValue("table", requested.Table);
         command.Parameters.AddWithValue("collection", requested.Collection);
         command.Parameters.AddWithValue("signature", requested.Signature);
-        await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-        return await reader.ReadAsync().ConfigureAwait(false)
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
             ? new ImportSourceScope(requested.Table, reader.GetString(0), reader.GetString(1))
             : requested;
     }
 
-    private static async Task<bool> HoldsRowsAsync(NpgsqlTransaction transaction, string schemaName, string tableName)
+    private static async Task<bool> HoldsRowsAsync(
+        ScopeTarget scope, string tableName, CancellationToken cancellationToken)
     {
-        var sql = $"SELECT EXISTS (SELECT 1 FROM {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)})";
-        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
-        return await command.ExecuteScalarAsync().ConfigureAwait(false) is true;
+        var sql = $"SELECT EXISTS (SELECT 1 FROM {SqlIdentifier.QuoteIdentifier(scope.SchemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)})";
+        await using var command = new NpgsqlCommand(sql, scope.Transaction.Connection, scope.Transaction);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     // The shared lock holds until the rows commit, so another source cannot take the table over in between.
