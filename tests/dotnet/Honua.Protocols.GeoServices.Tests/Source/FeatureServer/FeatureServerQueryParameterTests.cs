@@ -828,21 +828,25 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         payload.Should().NotBeEmpty();
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("parquet", "query?f=parquet&outSR=3857")]
+    [InlineData("parquet", "query?f=parquet")]
+    [InlineData("arrow", "query?f=arrow")]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public async Task Query_WithGeoParquetFormatAndOutStatisticsAndNon4326OutSR_ReturnsJson()
+    public async Task Query_WithCloudNativeFormatAndOutStatistics_ReturnsBadRequest(string format, string queryPath)
     {
-        // outStatistics queries always return JSON regardless of f=, so the parquet
-        // CRS restriction must not reject the request.
         var outStats = Uri.EscapeDataString(
             """[{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"cnt"}]""");
 
         var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?f=parquet&outSR=3857&outStatistics={outStats}");
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/{queryPath}&outStatistics={outStats}");
 
+        var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+        content.Should().Contain($"f={format} is not supported for outStatistics queries.");
     }
 
     [IntegrationTest]
