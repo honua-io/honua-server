@@ -113,9 +113,9 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         {
             await CreateSchemaAsync(schemaName);
             var raster1 = await SeedConstant3857RasterAsync(schemaName, "tile-a",
-                0, 1000000, 100000, -100000, 1000);
+                0, 1000000, 100000, -100000, 10);
             var raster2 = await SeedConstant3857RasterAsync(schemaName, "tile-b",
-                500000, 1000000, 100000, -100000, 2000);
+                500000, 1000000, 100000, -100000, 20);
             await fixture.ExecuteAsync(
                 $"""
                 UPDATE raster_data SET rast = ST_AddBand(
