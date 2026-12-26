@@ -1252,7 +1252,8 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
     {
         var active = await _proposalStore.ListActiveAsync(kind, cancellationToken).ConfigureAwait(false);
         return active.FirstOrDefault(
-            proposal => string.Equals(proposal.TenantId, tenantId, StringComparison.Ordinal)
+            proposal => !OperationProposalStatuses.HasEnded(proposal.Status)
+                && string.Equals(proposal.TenantId, tenantId, StringComparison.Ordinal)
                 && string.Equals(proposal.OperationId, operationId, StringComparison.Ordinal)
                 && string.Equals(proposal.Audit.IdempotencyKey, idempotencyKey, StringComparison.Ordinal));
     }

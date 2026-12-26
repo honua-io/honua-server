@@ -164,6 +164,39 @@ public sealed class QueuedOperationReconcilerAcceptedAndAuditTests
         audit.Events.Should().BeEmpty();
     }
 
+    [UnitTest]
+    public void PostgresOperationProposalStore_IsActive_KeepsEndedProposalWhileAuditRetryIsPending()
+    {
+        var ended = new OperationProposal
+        {
+            ProposalId = "proposal-ended",
+            OperationId = "control-plane.deploy",
+            Kind = OperationClass.Deploy,
+            Status = OperationProposalStatus.Succeeded,
+            CreatedAt = BaseNow,
+            UpdatedAt = BaseNow,
+        };
+        var withPendingAudit = ended with
+        {
+            PendingReconciliationAudit = new PendingOperationAudit
+            {
+                Actor = ApprovedProposalReconciliation.Actor,
+                ResourceType = "operation_proposal",
+                ResourceId = ended.ProposalId,
+                Action = "operation.proposal.reconciled",
+                Outcome = AuditOutcome.Success,
+                CorrelationId = "corr-1",
+                Details = "status=Succeeded",
+                OccurredAt = BaseNow,
+                RetryUntil = BaseNow + QueuedOperationReconciler.AuditRetryWindow,
+            }
+        };
+
+        Honua.Server.Features.ControlPlane.PostgresOperationProposalStore.IsActive(ended).Should().BeFalse();
+        Honua.Server.Features.ControlPlane.PostgresOperationProposalStore.IsActive(withPendingAudit).Should().BeTrue();
+        ApprovedProposalReconciliation.Applies(withPendingAudit).Should().BeTrue();
+    }
+
     private static ServiceProvider BuildServices(IAuditLog audit)
         => new ServiceCollection()
             .AddScoped<IAuditLog>(_ => audit)

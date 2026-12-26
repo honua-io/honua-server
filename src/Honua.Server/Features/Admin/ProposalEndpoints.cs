@@ -119,6 +119,11 @@ internal static class ProposalEndpoints
         var proposals = await proposalStore.ListActiveAsync(kindFilter, context.RequestAborted).ConfigureAwait(false);
         var filtered = proposals.Where(proposal =>
         {
+            if (OperationProposalStatuses.HasEnded(proposal.Status))
+            {
+                return false;
+            }
+
             if (!OperationTenantAuthorization.CanAccess(context, proposal.TenantId)
                 || (proposal.Evidence is not null
                     && !string.Equals(proposal.Evidence.TenantId, tenantContext?.TenantId, StringComparison.Ordinal)))
