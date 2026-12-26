@@ -68,7 +68,8 @@ internal static class OgcFeaturePayloadReader
                 return (null, null, "GeoJSON payload must include a 'type' member.");
             }
 
-            if (!string.Equals(typeProperty.GetString(), "Feature", StringComparison.OrdinalIgnoreCase))
+            if (typeProperty.ValueKind != JsonValueKind.String ||
+                !string.Equals(typeProperty.GetString(), "Feature", StringComparison.OrdinalIgnoreCase))
             {
                 return (null, null, "GeoJSON 'type' must be 'Feature'.");
             }

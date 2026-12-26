@@ -76,7 +76,7 @@ public static partial class GeoParquetFeatureWriter
 
     private static void AppendDecimalValue(Decimal128Array.Builder builder, Decimal128Type targetType, object value)
     {
-        if (value is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+        if (value is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } || IsNonFiniteDecimalValue(value))
         {
             builder.AppendNull();
             return;
@@ -156,4 +156,23 @@ public static partial class GeoParquetFeatureWriter
         => decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed)
             ? parsed
             : null;
+
+    private static bool IsNonFiniteDecimalValue(object value) => value switch
+    {
+        double d => !double.IsFinite(d),
+        float f => !float.IsFinite(f),
+        string text => IsNonFiniteToken(text),
+        JsonElement { ValueKind: JsonValueKind.String } element => IsNonFiniteToken(element.GetString()),
+        _ => false
+    };
+
+    private static bool IsNonFiniteToken(string? text)
+    {
+        var trimmed = text?.Trim();
+        return trimmed is not null && (
+            trimmed.Equals("NaN", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Infinity", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("+Infinity", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("-Infinity", StringComparison.OrdinalIgnoreCase));
+    }
 }
