@@ -44,7 +44,7 @@ internal static class TemplateBuildHelpers
                 artifact.ArtifactId,
                 artifact.Kind.ToString(),
                 artifact.Label,
-                artifact.Uri ?? "-",
+                FormatArtifactUri(artifact),
                 artifact.ContentType ?? "-"
             });
         }
@@ -56,6 +56,88 @@ internal static class TemplateBuildHelpers
             Rows = rows,
             TruncatedRowCount = truncated
         };
+    }
+
+    public static IEnumerable<AnalysisReportSection> BuildErrorsSection(AnalysisResultPackage package)
+    {
+        if (package.Status != GeoprocessingWorkflowStatus.Failed || package.Errors.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new HeadingSection { Text = "Errors", Level = 2 };
+        var rows = package.Errors
+            .Select(e => (IReadOnlyList<string>)new[] { e.Kind.ToString(), e.Message })
+            .ToList();
+        yield return new TableSection
+        {
+            Columns = ["Kind", "Message"],
+            Rows = rows
+        };
+    }
+
+    public static string BuildIncompleteSummary(string analysisName, AnalysisResultPackage package)
+    {
+        var detail = package.Errors.Count > 0 && !string.IsNullOrWhiteSpace(package.Errors[0].Message)
+            ? package.Errors[0].Message
+            : package.Summary.Description;
+        var suffix = string.IsNullOrWhiteSpace(detail) ? string.Empty : $" {detail.Trim()}";
+        return $"{analysisName} did not complete (status: {package.Status}).{suffix}";
+    }
+
+    public static string FormatArtifactUri(ArtifactRef artifact)
+    {
+        if (string.IsNullOrEmpty(artifact.Uri))
+        {
+            return "-";
+        }
+
+        if (!artifact.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return artifact.Uri;
+        }
+
+        var commaIndex = artifact.Uri.IndexOf(',', StringComparison.Ordinal);
+        if (commaIndex < 0)
+        {
+            return "Inline data";
+        }
+
+        var header = artifact.Uri[5..commaIndex];
+        var isBase64 = header.EndsWith(";base64", StringComparison.OrdinalIgnoreCase);
+        if (isBase64)
+        {
+            header = header[..^7];
+        }
+
+        var mediaType = string.IsNullOrWhiteSpace(header)
+            ? (string.IsNullOrWhiteSpace(artifact.ContentType) ? "data" : artifact.ContentType)
+            : header.Split(';', 2)[0].Trim();
+        var payloadLength = artifact.Uri.Length - commaIndex - 1;
+        var byteCount = isBase64
+            ? EstimateBase64ByteCount(artifact.Uri, commaIndex + 1, payloadLength)
+            : payloadLength;
+        return $"Inline {mediaType} ({byteCount.ToString("N0", CultureInfo.InvariantCulture)} B)";
+    }
+
+    private static int EstimateBase64ByteCount(string uri, int start, int length)
+    {
+        if (length <= 0)
+        {
+            return 0;
+        }
+
+        var padding = 0;
+        if (uri[start + length - 1] == '=')
+        {
+            padding++;
+            if (length >= 2 && uri[start + length - 2] == '=')
+            {
+                padding++;
+            }
+        }
+
+        return Math.Max(0, (int)((long)length * 3 / 4) - padding);
     }
 
     public static IEnumerable<AnalysisReportSection> BuildAssumptionsSection(

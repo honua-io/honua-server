@@ -92,21 +92,31 @@ public class LicenseUploadPersistenceTests
     [InlineData(LicenseValidationState.InvalidSignature)]
     [InlineData(LicenseValidationState.Expired)]
     [InlineData(LicenseValidationState.Malformed)]
-    public async Task InvalidUploadedOverride_FailsClosedInsteadOfRestoringInlineLicense(LicenseValidationState state)
+    public async Task InvalidUploadedOverride_FailsClosedInsteadOfRestoringOlderInlineLicense(LicenseValidationState state)
     {
         var directory = Directory.CreateTempSubdirectory();
         try
         {
-            var inline = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro);
+            var olderIssuedAt = DateTimeOffset.UtcNow.AddDays(-10);
+            var inline = LicenseTestSupport.CreateSignedLicenseWithOptions(HonuaEdition.Pro, new SignedLicenseTestOptions
+            {
+                IssuedAt = olderIssuedAt,
+                KeyId = LicenseTestSupport.KeyId
+            });
             var options = CreateOptions(Path.Join(directory.FullName, "license.json"), inline.PublicKeySetting);
             options.Edition = HonuaEdition.Pro;
             options.LicenseContent = Encoding.UTF8.GetString(inline.LicenseData);
             var invalid = state == LicenseValidationState.Malformed
                 ? Encoding.UTF8.GetBytes("not a license")
-                : LicenseTestSupport.CreateSignedLicense(HonuaEdition.Enterprise,
-                    expiresAt: state == LicenseValidationState.Expired
-                        ? DateTimeOffset.UtcNow.AddDays(-1) : DateTimeOffset.UtcNow.AddDays(1),
-                    tamperSignature: state == LicenseValidationState.InvalidSignature).LicenseData;
+                : LicenseTestSupport.CreateSignedLicenseWithOptions(HonuaEdition.Enterprise, new SignedLicenseTestOptions
+                {
+                    IssuedAt = DateTimeOffset.UtcNow.AddDays(-3),
+                    ExpiresAt = state == LicenseValidationState.Expired
+                        ? DateTimeOffset.UtcNow.AddDays(-1)
+                        : DateTimeOffset.UtcNow.AddDays(1),
+                    KeyId = LicenseTestSupport.KeyId,
+                    TamperSignature = state == LicenseValidationState.InvalidSignature
+                }).LicenseData;
             await File.WriteAllBytesAsync(options.LicensePath + ".uploaded", invalid);
 
             using var service = CreateService(options);
@@ -120,6 +130,64 @@ public class LicenseUploadPersistenceTests
         finally
         {
             directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData("inline")]
+    [InlineData("secret")]
+    [InlineData("file")]
+    public async Task ExpiredUploadedOverride_WithNewerValidConfiguredRenewal_AdoptsRenewal(string source)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var expiredUpload = LicenseTestSupport.CreateSignedLicenseWithOptions(HonuaEdition.Pro, new SignedLicenseTestOptions
+            {
+                IssuedAt = DateTimeOffset.UtcNow.AddDays(-10),
+                ExpiresAt = DateTimeOffset.UtcNow.AddDays(-1),
+                KeyId = LicenseTestSupport.KeyId
+            });
+            var renewal = LicenseTestSupport.CreateSignedLicenseWithOptions(HonuaEdition.Enterprise, new SignedLicenseTestOptions
+            {
+                IssuedAt = DateTimeOffset.UtcNow.AddHours(-2),
+                ExpiresAt = DateTimeOffset.UtcNow.AddDays(30),
+                KeyId = LicenseTestSupport.KeyId
+            });
+            var options = CreateOptions(Path.Join(directory.FullName, "license.json"), expiredUpload.PublicKeySetting);
+            options.Edition = HonuaEdition.Enterprise;
+            var resolver = new SecretResolver(Encoding.UTF8.GetString(renewal.LicenseData));
+            await File.WriteAllBytesAsync(options.LicensePath + ".uploaded", expiredUpload.LicenseData);
+            await ConfigureSourceAsync(options, source, renewal.LicenseData);
+
+            using var service = CreateService(options, resolver);
+            await service.StartAsync(CancellationToken.None);
+
+            Assert.True(service.GetSnapshot().IsValid);
+            Assert.Equal(LicenseValidationState.Valid, service.GetSnapshot().ValidationState);
+            Assert.Equal(HonuaEdition.Enterprise, service.GetSnapshot().Edition);
+            Assert.Equal(source == "secret" ? 1 : 0, resolver.Calls);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task ConfigureSourceAsync(LicenseOptions options, string source, byte[] licenseData)
+    {
+        if (source == "inline")
+        {
+            options.LicenseContent = Encoding.UTF8.GetString(licenseData);
+        }
+        else if (source == "secret")
+        {
+            options.LicenseContentSecretRef = "test:license";
+        }
+        else
+        {
+            await File.WriteAllBytesAsync(options.LicensePath!, licenseData);
         }
     }
 
