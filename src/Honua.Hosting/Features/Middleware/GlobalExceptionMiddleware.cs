@@ -81,6 +81,7 @@ internal sealed class GlobalExceptionMiddleware(
         // Map before logging so the logging tier follows the status actually returned:
         // a 5xx response is logged as an unhandled error regardless of the exception type name.
         var errorResponse = StandardErrorResponse.FromException(ex, _includeDebugDetails);
+        ServerErrorLog.RecordExceptionTelemetry(context, ex, errorResponse.StatusCode);
         LogMappedException(context, ex, errorResponse.StatusCode);
         await WriteStandardErrorResponseAsync(context, ex, errorResponse);
     }
@@ -109,7 +110,6 @@ internal sealed class GlobalExceptionMiddleware(
     {
         if (statusCode >= StatusCodes.Status500InternalServerError)
         {
-            ServerErrorLog.RecordExceptionTelemetry(context, ex, statusCode);
             LogUnhandledError(context, ex);
             return;
         }
