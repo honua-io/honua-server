@@ -705,7 +705,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             {
                 throw new LayerPublishingException(
                     LayerPublishingErrorKind.Conflict,
-                    $"Service '{serviceName}' does not resolve to one unique Esri FeatureServer service.",
+                    $"Service '{serviceName}' does not resolve to one unique GeoServices REST FeatureServer service.",
                     layerId);
             }
 
@@ -746,7 +746,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Conflict,
-                $"Service '{serviceName}' does not resolve to one unique Esri FeatureServer service.",
+                $"Service '{serviceName}' does not resolve to one unique GeoServices REST FeatureServer service.",
                 layerId);
         }
 

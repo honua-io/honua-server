@@ -25,6 +25,58 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
+    public void ResolveConnectionListingFeatureService_EsriImageService_ReturnsNull()
+    {
+        var graph = new MetadataV2Graph
+        {
+            Services =
+            [
+                new MetadataV2Service
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "svc-imagery", Name = "oahu_imagery" },
+                    ServiceType = MetadataV2ServiceType.EsriImageService,
+                    Protocols = [ServiceProtocols.ImageServer],
+                },
+            ],
+        };
+
+        var resolved = PostgreSqlLayerPublishingService.ResolveConnectionListingFeatureService(graph, "oahu_imagery");
+
+        resolved.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void HydrateSourceGovernance_EsriImageService_PreservesLayerSummary()
+    {
+        var graph = new MetadataV2Graph
+        {
+            Services =
+            [
+                new MetadataV2Service
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "svc-imagery", Name = "oahu_imagery" },
+                    ServiceType = MetadataV2ServiceType.EsriImageService,
+                    Protocols = [ServiceProtocols.ImageServer],
+                },
+            ],
+        };
+        var layer = new PublishedLayerSummary
+        {
+            StorageLayerId = 42,
+            LayerName = "oahu_ortho",
+            Schema = "public",
+            Table = "oahu_ortho",
+            GeometryType = "RASTER",
+            ServiceName = "oahu_imagery",
+            Enabled = true,
+        };
+
+        var hydrated = PostgreSqlLayerPublishingService.HydrateSourceGovernance(layer, graph, "oahu_imagery");
+
+        hydrated.Should().BeSameAs(layer);
+    }
+
+    [UnitTest]
     public void ResolveConnectionListingFeatureService_NonFeatureProtocolService_ReturnsNull()
     {
         var graph = new MetadataV2Graph
