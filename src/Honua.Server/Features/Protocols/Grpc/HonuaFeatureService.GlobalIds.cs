@@ -38,7 +38,10 @@ internal sealed partial class HonuaFeatureService
     }
 
     // Update and delete targets read through the caller's row-level view, keyed by object ID.
-    private readonly record struct VisibleEditTargets(FeatureEditBatch Batch, IReadOnlyDictionary<long, Feature> Stored);
+    private readonly record struct VisibleEditTargets(FeatureEditBatch Batch, IReadOnlyDictionary<long, Feature> Stored)
+    {
+        public List<FeatureEditHookRejection> MissingRows { get; init; } = [];
+    }
 
     private static Dictionary<long, string> StoredGlobalIds(IReadOnlyDictionary<long, Feature> stored, string? field)
     {
