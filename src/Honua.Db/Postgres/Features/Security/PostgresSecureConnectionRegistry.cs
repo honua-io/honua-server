@@ -303,7 +303,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
             command.CommandText = sql;
             AddConnectionParameters(command, connection);
-            command.Parameters.Add(new NpgsqlParameter("@last_health_check", (object?)connection.LastHealthCheck ?? DBNull.Value));
+            command.Parameters.Add(new NpgsqlParameter("@last_health_check", connection.LastHealthCheck is { } checkedAt ? checkedAt : DBNull.Value));
             command.Parameters.Add(new NpgsqlParameter("@health_status", ToLowerString(connection.HealthStatus)));
 
             var rowsAffected = await command.ExecuteNonQueryAsync(cancellationToken);
