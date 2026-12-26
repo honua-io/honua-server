@@ -176,6 +176,7 @@ public sealed partial class PublishServiceToolTests
         {
             services.AddSingleton(store);
             services.AddSingleton(instances);
+            services.AddSingleton(PassThroughReviewView());
             services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
             if (options?.Settlement is { } settlement)
             {
@@ -189,6 +190,26 @@ public sealed partial class PublishServiceToolTests
         store.GetAsync(PublishProposalId, Arg.Any<CancellationToken>())
             .Returns(BuildProposal(context, (operation.OperationInstanceId, status), options));
         return context;
+    }
+
+    private static IProposalReviewView PassThroughReviewView()
+    {
+        var reviewView = Substitute.For<IProposalReviewView>();
+        reviewView.ForProposal(Arg.Any<OperationProposal>())
+            .Returns(call =>
+            {
+                var plan = call.Arg<OperationProposal>().Plan;
+                return new ProposalReviewContent
+                {
+                    Summary = plan.Summary,
+                    Diff = plan.Diff,
+                    DryRun = plan.DryRun,
+                    ExecutionPayload = plan.ExecutionPayload,
+                    Warnings = plan.Warnings,
+                    BlockingReasons = plan.BlockingReasons,
+                };
+            });
+        return reviewView;
     }
 
     private static void RegisterAdminAuthorization(IServiceCollection services)
