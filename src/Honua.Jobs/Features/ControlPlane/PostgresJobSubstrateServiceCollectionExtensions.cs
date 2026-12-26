@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Honua.ControlPlane;
@@ -43,7 +44,8 @@ internal static class PostgresJobSubstrateServiceCollectionExtensions
         services.TryAddSingleton<IExecutionJobSecretProtector>(provider => new DataProtectionExecutionJobSecrets(provider));
         services.TryAddSingleton(provider => new JobStoreDatabase(
             provider.GetRequiredService<NpgsqlDataSource>(),
-            configuration[SystemSchemaKey])
+            configuration[SystemSchemaKey],
+            provider.GetService<ILogger<JobStoreDatabase>>())
         {
             Secrets = provider.GetRequiredService<IExecutionJobSecretProtector>(),
         });

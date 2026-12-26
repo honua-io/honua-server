@@ -7,6 +7,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
 using MapLibreStyleLayer = Honua.Infrastructure.Rendering.MapLibreStyleLayer;
+using NSubstitute;
 using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
@@ -413,5 +414,58 @@ public class StyleTranslatorTests
         stroke!.Style.Should().Be(SKPaintStyle.Stroke);
         fill.Dispose();
         stroke.Dispose();
+    }
+
+    [UnitTest]
+    public void ParseStyleLayers_MalformedJson_LogsWarningAndReturnsEmpty()
+    {
+        var logger = NSubstitute.Substitute.For<Microsoft.Extensions.Logging.ILogger>();
+        logger.IsEnabled(Microsoft.Extensions.Logging.LogLevel.Warning).Returns(true);
+
+        var layers = StyleTranslator.ParseStyleLayers("{not-json", logger);
+
+        layers.Should().BeEmpty();
+        logger.ReceivedCalls().Should().ContainSingle(call =>
+            call.GetMethodInfo().Name == nameof(Microsoft.Extensions.Logging.ILogger.Log)
+            && Equals(call.GetArguments()[0], Microsoft.Extensions.Logging.LogLevel.Warning)
+            && ((Microsoft.Extensions.Logging.EventId)call.GetArguments()[1]!).Id == 3480);
+    }
+
+    [UnitTest]
+    public void ResolveSavedStylePlan_ConverterThrows_LogsWarningWithLayerDetailsAndReturnsNull()
+    {
+        var logger = NSubstitute.Substitute.For<Microsoft.Extensions.Logging.ILogger>();
+        logger.IsEnabled(Microsoft.Extensions.Logging.LogLevel.Warning).Returns(true);
+        var drawingInfo = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>("""{"renderer":{}}""");
+        var resource = new Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object
+        {
+            Metadata = new Honua.Core.Features.Metadata.Domain.V2.MetadataV2ObjectMetadata
+            {
+                Id = "layer-99",
+                Name = "broken-layer",
+            },
+            Extensions = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal)
+            {
+                ["geoservices:drawingInfo"] = drawingInfo,
+            },
+        };
+        var converter = NSubstitute.Substitute.For<Honua.Core.Features.Styling.Abstractions.IGeoServicesStyleConverter>();
+        converter.Convert(
+                NSubstitute.Arg.Any<System.Text.Json.JsonElement>(),
+                NSubstitute.Arg.Any<int>(),
+                NSubstitute.Arg.Any<string>(),
+                NSubstitute.Arg.Any<MetadataV2GeometryType>())
+            .Returns(_ => throw new InvalidOperationException("bad renderer"));
+
+        var plan = RasterMapRenderingPipeline.ResolveSavedStylePlan(
+            resource, 99, new RasterStyleSources(null, converter) { Logger = logger });
+
+        plan.Should().BeNull();
+        logger.ReceivedCalls().Should().ContainSingle(call =>
+            call.GetMethodInfo().Name == nameof(Microsoft.Extensions.Logging.ILogger.Log)
+            && Equals(call.GetArguments()[0], Microsoft.Extensions.Logging.LogLevel.Warning)
+            && ((Microsoft.Extensions.Logging.EventId)call.GetArguments()[1]!).Id == 3479
+            && (call.GetArguments()[2]!.ToString() ?? string.Empty).Contains("99", StringComparison.Ordinal)
+            && (call.GetArguments()[2]!.ToString() ?? string.Empty).Contains("broken-layer", StringComparison.Ordinal));
     }
 }

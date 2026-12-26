@@ -2,11 +2,14 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Infrastructure.Security;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Features.Identity.Saml;
 
 // The assertion is accepted only after the shared replay store records it; a store failure rejects it.
-internal sealed class SamlAssertionReplayCache(ITokenReplayStore replays)
+internal sealed class SamlAssertionReplayCache(
+    ITokenReplayStore replays,
+    ILogger<SamlAssertionReplayCache>? logger = null)
 {
     private const string AssertionKeyPrefix = "saml:replay:assertion:";
     private const string ResponseKeyPrefix = "saml:replay:response:";
@@ -15,15 +18,17 @@ internal sealed class SamlAssertionReplayCache(ITokenReplayStore replays)
     private const string Marker = "saml";
     private const string FinalMarker = "saml:final";
 
+    private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
+
     public bool TryRemember(string id, DateTimeOffset notOnOrAfter)
-        => !string.IsNullOrWhiteSpace(id) && TryRegister(AssertionKeyPrefix + id.Trim(), LifetimeUntil(notOnOrAfter));
+        => !string.IsNullOrWhiteSpace(id) && TryRegister(AssertionKeyPrefix, id.Trim(), LifetimeUntil(notOnOrAfter));
 
     public bool TryRememberResponse(string id, DateTimeOffset notOnOrAfter)
-        => !string.IsNullOrWhiteSpace(id) && TryRegister(ResponseKeyPrefix + id.Trim(), LifetimeUntil(notOnOrAfter));
+        => !string.IsNullOrWhiteSpace(id) && TryRegister(ResponseKeyPrefix, id.Trim(), LifetimeUntil(notOnOrAfter));
 
     // An issued sign-in request ID may complete one sign-in; a second response for it is refused.
     public bool TryConsumeRequest(string requestId, TimeSpan lifetime)
-        => !string.IsNullOrWhiteSpace(requestId) && TryRegister(RequestKeyPrefix + requestId.Trim(), lifetime);
+        => !string.IsNullOrWhiteSpace(requestId) && TryRegister(RequestKeyPrefix, requestId.Trim(), lifetime);
 
     // Records the ID for its owner; true when it is new or already held by that same owner.
     public async Task<bool> TryClaimAsync(SamlReplayClaim claim, CancellationToken cancellationToken)
@@ -42,6 +47,7 @@ internal sealed class SamlAssertionReplayCache(ITokenReplayStore replays)
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
+            SamlLog.ReplayStoreUnavailable(_logger, "claim", ClaimKeyPrefix, storeFailure);
             return false;
         }
     }
@@ -62,6 +68,7 @@ internal sealed class SamlAssertionReplayCache(ITokenReplayStore replays)
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
+            SamlLog.ReplayStoreUnavailable(_logger, "finalize", ClaimKeyPrefix, storeFailure);
             return false;
         }
     }
@@ -69,14 +76,15 @@ internal sealed class SamlAssertionReplayCache(ITokenReplayStore replays)
     private static TimeSpan LifetimeUntil(DateTimeOffset notOnOrAfter)
         => notOnOrAfter > DateTimeOffset.UtcNow ? notOnOrAfter - DateTimeOffset.UtcNow : TimeSpan.FromMinutes(5);
 
-    private bool TryRegister(string key, TimeSpan lifetime)
+    private bool TryRegister(string keyPrefix, string id, TimeSpan lifetime)
     {
         try
         {
-            return replays.TryRegister(new TokenReplayRegistrationRequest(key, Marker, lifetime));
+            return replays.TryRegister(new TokenReplayRegistrationRequest(keyPrefix + id, Marker, lifetime));
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
+            SamlLog.ReplayStoreUnavailable(_logger, "register", keyPrefix, storeFailure);
             return false;
         }
     }

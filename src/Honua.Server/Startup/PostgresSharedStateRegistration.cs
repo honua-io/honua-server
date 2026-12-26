@@ -52,7 +52,8 @@ internal static class PostgresSharedStateRegistration
         services.AddPostgresConfigurationStores();
         services.TryAddSingleton(provider => new JobStoreDatabase(
             provider.GetRequiredService<NpgsqlDataSource>(),
-            configuration[SystemSchemaKey])
+            configuration[SystemSchemaKey],
+            provider.GetService<ILogger<JobStoreDatabase>>())
         {
             Secrets = provider.GetRequiredService<IExecutionJobSecretProtector>(),
         });
