@@ -9,6 +9,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.OgcApi.UnitTests.Source.Features;
@@ -93,14 +94,18 @@ public sealed class CollectionsEditabilityTests
     private static DefaultHttpContext BuildContext(string role)
     {
         var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
             .Configure<RbacOptions>(options => options.DataEditorRoles = ["data-editor"])
             .BuildServiceProvider();
         var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, role), new Claim(ClaimTypes.Role, role)], "Test");
-        return new DefaultHttpContext
+        var context = new DefaultHttpContext
         {
             RequestServices = services,
             User = new ClaimsPrincipal(identity)
         };
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("honua.test");
+        return context;
     }
 }
