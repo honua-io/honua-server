@@ -97,7 +97,9 @@ internal sealed partial class FeatureDataAccess
                 Operation = plan.MetricName
             };
 
-            var (items, totalCount) = await ReadSelectRowsAsync(readRequest, plan, cancellationToken).ConfigureAwait(false);
+            var (items, totalCount) = connection.Transaction is null && ShouldUseCustomPagePlan(request.FeatureQuery)
+                ? await ReadCustomPageRowsAsync(readRequest, plan, cancellationToken).ConfigureAwait(false)
+                : await ReadSelectRowsAsync(readRequest, plan, cancellationToken).ConfigureAwait(false);
 
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics(plan.MetricName, stopwatch.ElapsedMilliseconds, items.Length);
@@ -120,10 +122,44 @@ internal sealed partial class FeatureDataAccess
         CancellationToken cancellationToken)
     {
         var features = ImmutableArray.CreateBuilder<T>(ResolveBuilderCapacity(plan.Request.FeatureQuery));
-        long? totalCount = null;
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-        var reader = ownedReader.Reader;
+        var collection = new SelectRowCollection<T> { Reader = ownedReader.Reader, Features = features, Plan = plan };
+        var totalCount = await CollectSelectRowsAsync(collection, cancellationToken).ConfigureAwait(false);
+        return (features.DrainToImmutable(), totalCount);
+    }
 
+    private static async Task<(ImmutableArray<T> Items, long? TotalCount)> ReadCustomPageRowsAsync<T>(
+        Honua.Db.Postgres.Features.Infrastructure.Caching.CachedPlanReadRequest readRequest,
+        SelectExecutionPlan<T> plan,
+        CancellationToken cancellationToken)
+    {
+        var features = ImmutableArray.CreateBuilder<T>(ResolveBuilderCapacity(plan.Request.FeatureQuery));
+        var (batch, batchReader) = await ExecuteCustomPageReaderAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        long? totalCount;
+        await using (batch)
+        await using (batchReader)
+        {
+            var collection = new SelectRowCollection<T> { Reader = batchReader, Features = features, Plan = plan };
+            totalCount = await CollectSelectRowsAsync(collection, cancellationToken).ConfigureAwait(false);
+        }
+
+        return (features.DrainToImmutable(), totalCount);
+    }
+
+    private sealed class SelectRowCollection<T>
+    {
+        public required NpgsqlDataReader Reader { get; init; }
+        public required ImmutableArray<T>.Builder Features { get; init; }
+        public required SelectExecutionPlan<T> Plan { get; init; }
+    }
+
+    private static async Task<long?> CollectSelectRowsAsync<T>(
+        SelectRowCollection<T> collection,
+        CancellationToken cancellationToken)
+    {
+        var reader = collection.Reader;
+        var plan = collection.Plan;
+        long? totalCount = null;
         var ordinals = FeatureRowOrdinals.Resolve(reader);
         var rowContext = new FeatureRowReadContext
         {
@@ -140,10 +176,10 @@ internal sealed partial class FeatureDataAccess
                 totalCount = reader.GetFieldValue<long>(ordinals.TotalCountOrdinal);
             }
 
-            features.Add(plan.ReadRow(reader, rowContext));
+            collection.Features.Add(plan.ReadRow(reader, rowContext));
         }
 
-        return (features.DrainToImmutable(), totalCount);
+        return totalCount;
     }
 
     private async IAsyncEnumerable<T> StreamRowsAsync<T>(
