@@ -36,14 +36,6 @@ internal static class ServingLatencyBreachDetector
         }
     }
 
-    internal static IEnumerable<OpsHealthLatencyPoint> SustainedBreaches(
-        IReadOnlyList<OpsHealthLatencyRow> rows, OpsFindingsOptions options)
-        => rows
-            .GroupBy(row => row.Point.Protocol, StringComparer.Ordinal)
-            .Select(protocol => RecentBuckets(MergeBucketsNewestFirst(protocol), options))
-            .Where(buckets => IsSustained(buckets, options))
-            .Select(buckets => buckets[0].Point);
-
     private static OpsFinding? EvaluateProtocol(
         List<(DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)> merged,
         OpsFindingsOptions options,
