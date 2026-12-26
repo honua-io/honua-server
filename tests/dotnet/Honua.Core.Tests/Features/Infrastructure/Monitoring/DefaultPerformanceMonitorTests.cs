@@ -290,8 +290,9 @@ public class DefaultPerformanceMonitorTests
     [Fact]
     public void RecordHttpRequestMetric_DoesNotChangeServingSnapshot()
     {
-        _monitor.RecordServingRequest(500, TimeSpan.FromMilliseconds(200));
-        _monitor.RecordHttpRequestMetric(new HttpRequestMetric
+        IHttpRequestMetricsRecorder recorder = _monitor;
+        recorder.RecordServingRequest(500, TimeSpan.FromMilliseconds(200));
+        recorder.RecordHttpRequestMetric(new HttpRequestMetric
         {
             Method = "GET",
             Endpoint = "/healthz/live",
@@ -311,8 +312,9 @@ public class DefaultPerformanceMonitorTests
     [Fact]
     public void RecordServingRequestOutcome_CountsErrorsWithoutSkewingDurations()
     {
-        _monitor.RecordServingRequest(200, TimeSpan.FromMilliseconds(50));
-        _monitor.RecordServingRequestOutcome(500);
+        IHttpRequestMetricsRecorder recorder = _monitor;
+        recorder.RecordServingRequest(200, TimeSpan.FromMilliseconds(50));
+        recorder.RecordServingRequestOutcome(500);
 
         var snapshot = _monitor.GetHttpRequestMetricsSnapshot();
         Assert.Equal(2, snapshot.TotalRequests);
