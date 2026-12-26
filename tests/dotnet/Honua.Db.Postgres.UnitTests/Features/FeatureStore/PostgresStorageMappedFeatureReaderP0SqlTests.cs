@@ -182,7 +182,9 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
             new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String },
         ]);
         var pool = new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>());
-        var mapping = new FeatureStorageMapping("secure_features", "gid", "geom", AttributesColumn: null, StorageSrid: tileCase.StorageSrid);
+        var mapping = new FeatureStorageMapping(
+            TableName: "secure_features", PrimaryKeyColumn: "gid", GeometryColumn: "geom",
+            AttributesColumn: null, StorageSrid: tileCase.StorageSrid);
         var reader = new PostgresStorageMappedFeatureReader(Substitute.For<IAdoNetDatabaseConnectionProvider>(), pool, resource, mapping, null, null, new(null, null, null, null));
         var query = new FeatureQuery { SpatialReferenceSrid = 3857, EnforcedMaskedFields = tileCase.MaskedFields is null ? null : [.. tileCase.MaskedFields] };
         var tileRequest = new MvtTileRequest
