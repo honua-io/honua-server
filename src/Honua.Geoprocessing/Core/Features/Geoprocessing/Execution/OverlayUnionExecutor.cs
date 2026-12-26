@@ -10,10 +10,13 @@ using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class OverlayUnionExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "overlay.union";
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     private const string OverlayPrefix = "OVERLAY_";
 
@@ -28,7 +31,7 @@ internal sealed class OverlayUnionExecutor(
         var opts = _options.CurrentValue;
         var overlayLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "overlay", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        OverlayExecutorSupport.AlignToInputSrid(overlayLayer, source);
+        await OverlayExecutorSupport.AlignToInputSridAsync(overlayLayer, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
 
         var overlayNames = OverlayExecutorSupport.PrefixedOverlayNames(overlayLayer, source, OverlayPrefix);
         var inputUnion = OverlayExecutorSupport.UnionGeometry(source);

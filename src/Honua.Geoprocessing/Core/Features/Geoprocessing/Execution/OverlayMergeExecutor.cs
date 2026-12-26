@@ -8,10 +8,13 @@ using NetTopologySuite.Features;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class OverlayMergeExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "overlay.merge";
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     protected override string ProcessId => HandledProcessId;
 
@@ -24,7 +27,7 @@ internal sealed class OverlayMergeExecutor(
         var opts = _options.CurrentValue;
         var mergeLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "merge", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        OverlayExecutorSupport.AlignToInputSrid(mergeLayer, source);
+        await OverlayExecutorSupport.AlignToInputSridAsync(mergeLayer, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
 
         var output = new List<IFeature>(source.Count + mergeLayer.Count);
         foreach (var feature in source)

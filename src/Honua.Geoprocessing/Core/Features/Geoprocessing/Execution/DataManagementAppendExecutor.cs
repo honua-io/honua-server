@@ -8,10 +8,13 @@ using NetTopologySuite.Features;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class DataManagementAppendExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "data-management.append";
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     protected override string ProcessId => HandledProcessId;
 
@@ -24,7 +27,7 @@ internal sealed class DataManagementAppendExecutor(
         var opts = _options.CurrentValue;
         var appendLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "append", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        OverlayExecutorSupport.AlignToInputSrid(appendLayer, source);
+        await OverlayExecutorSupport.AlignToInputSridAsync(appendLayer, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
         var fieldMap = ReadFieldMap(inputs);
 
         var targetFields = ResolveTargetFields(source, appendLayer);

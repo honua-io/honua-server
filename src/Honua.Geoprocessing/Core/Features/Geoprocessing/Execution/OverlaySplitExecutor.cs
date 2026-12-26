@@ -9,10 +9,13 @@ using NetTopologySuite.Features;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class OverlaySplitExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "overlay.split";
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     private const string SplitTargetAttribute = "SPLIT_TARGET";
 
@@ -31,7 +34,7 @@ internal sealed class OverlaySplitExecutor(
         {
             var splitLayer = await OverlayExecutorSupport.ReadLayerAsync(
                 inputs, "split", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-            OverlayExecutorSupport.AlignToInputSrid(splitLayer, source);
+            await OverlayExecutorSupport.AlignToInputSridAsync(splitLayer, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
             return SplitByFeatures(new SplitRequest(source, splitLayer, splitField), budget: null, cancellationToken);
         }
 

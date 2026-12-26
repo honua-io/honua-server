@@ -9,10 +9,13 @@ using NetTopologySuite.Index.Strtree;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class OverlayIntersectExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "overlay.intersect";
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     private const string OverlayPrefix = "OVERLAY_";
 
@@ -27,7 +30,7 @@ internal sealed class OverlayIntersectExecutor(
         var opts = _options.CurrentValue;
         var overlayLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "overlay", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        OverlayExecutorSupport.AlignToInputSrid(overlayLayer, source);
+        await OverlayExecutorSupport.AlignToInputSridAsync(overlayLayer, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
         var overlayNames = OverlayExecutorSupport.CollisionPrefixedOverlayNames(overlayLayer, source, OverlayPrefix);
         var index = BuildIndex(overlayLayer, cancellationToken);
 

@@ -10,6 +10,7 @@ using Honua.Core.Features.EnrichmentCatalog.Abstractions;
 using Honua.Core.Features.EnrichmentCatalog.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Geoprocessing;
@@ -31,7 +32,7 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
     private const int DatasetLayerId = 8;
 
     [UnitTest]
-    public void AlignToInputSrid_MixedInputSrids_ThrowsTransformInputException()
+    public async Task AlignToInputSridAsync_MixedInputSrids_ThrowsTransformInputException()
     {
         var input = new FeatureCollection
         {
@@ -40,10 +41,29 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
         };
         var overlay = new FeatureCollection { Feature(PointIn(4326, 0, 0)) };
 
-        var act = () => OverlayExecutorSupport.AlignToInputSrid(overlay, input);
+        var act = () => OverlayExecutorSupport.AlignToInputSridAsync(overlay, input);
 
-        act.Should().Throw<TransformInputException>()
+        (await act.Should().ThrowAsync<TransformInputException>())
             .Which.PublicMessage.Should().Contain("3857").And.Contain("4326");
+    }
+
+    [UnitTest]
+    public async Task AlignToInputSridAsync_NonFastPathPair_UsesCoordinateTransformService()
+    {
+        ICoordinateTransformService transforms = new FixedCoordinateTransformService();
+        await using var services = new ServiceCollection()
+            .AddSingleton(transforms)
+            .BuildServiceProvider();
+        var frame = new CrsMeasurementFrame(services.GetRequiredService<IServiceScopeFactory>());
+        var input = new FeatureCollection { Feature(PointIn(26904, 617_000, 2_355_000)) };
+        var overlay = new FeatureCollection { Feature(PointIn(4326, -157.85, 21.30)) };
+
+        await OverlayExecutorSupport.AlignToInputSridAsync(overlay, input, frame);
+
+        var aligned = overlay[0].Geometry;
+        aligned.SRID.Should().Be(26904);
+        aligned.Coordinate.X.Should().Be(617_000);
+        aligned.Coordinate.Y.Should().Be(2_355_000);
     }
 
     [UnitTest]
@@ -192,5 +212,21 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
                 Parameters = parameters,
             },
         };
+    }
+
+    private sealed class FixedCoordinateTransformService : ICoordinateTransformService
+    {
+        public ValueTask<(double MinX, double MinY, double MaxX, double MaxY)?> TransformExtentAsync(
+            double minX, double minY, double maxX, double maxY,
+            int fromSrid, int toSrid,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<(double MinX, double MinY, double MaxX, double MaxY)?>(null);
+
+        public ValueTask<(double X, double Y)?> TransformPointAsync(
+            double x, double y,
+            int fromSrid, int toSrid,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<(double X, double Y)?>(
+                fromSrid == 4326 && toSrid == 26904 ? (617_000, 2_355_000) : null);
     }
 }

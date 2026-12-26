@@ -511,6 +511,29 @@ public sealed class DagSourceReaderTests
         seen!.Where.Should().Be("(pop = 5 OR zone = 'b') AND observed >= TIMESTAMP '2026-01-03T00:00:00Z'");
     }
 
+    [UnitTheory]
+    [InlineData("1=1")]
+    [InlineData("(pop = 5)")]
+    public async Task HonuaLayer_ConstantOrParenthesisedWhereWithoutSpatialFilter_UsesCanonicalTranslator(string where)
+    {
+        LayerSelectionFilter? seen = null;
+        var translated = new FeatureQuery { SqlFilter = new SqlFragment("1 = 1", []) };
+        var translator = Substitute.For<ILayerSelectionFilterTranslator>();
+        translator.TranslateAsync(Arg.Do<LayerSelectionFilter>(s => seen = s), Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(LayerSelectionTranslation.Success(translated));
+        FeatureQuery? captured = null;
+        var store = Substitute.For<IStreamingFeatureStore>();
+        store.StreamFeaturesAsync(Arg.Any<int>(), Arg.Do<FeatureQuery>(q => captured = q), Arg.Any<CancellationToken>())
+            .Returns(_ => ToAsync());
+        var reader = new HonuaLayerDagSource(store, SingleLayerMetadata(42), translator);
+
+        await CollectAsync(reader.ReadAsync(new DagSourceRequest { LayerId = 42, Where = where }));
+
+        seen.Should().NotBeNull();
+        seen!.Where.Should().Be(where);
+        captured!.Value.SqlFilter.Should().BeSameAs(translated.SqlFilter);
+    }
+
     [UnitTest]
     public async Task HonuaLayer_WatermarkFieldThatIsNotAFieldName_FailsClosedBeforeTranslating()
     {

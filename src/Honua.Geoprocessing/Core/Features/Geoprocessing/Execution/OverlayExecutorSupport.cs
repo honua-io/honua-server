@@ -42,7 +42,11 @@ internal static class OverlayExecutorSupport
 
     // A second layer read from another CRS (a layer stream in its storage CRS, inline GeoJSON in
     // WGS 84) is moved into the input's SRID before any geometry is compared or combined.
-    public static void AlignToInputSrid(FeatureCollection layer, FeatureCollection input)
+    public static async Task AlignToInputSridAsync(
+        FeatureCollection layer,
+        FeatureCollection input,
+        CrsMeasurementFrame? measurementFrame = null,
+        CancellationToken cancellationToken = default)
     {
         var inputSrid = ResolveInputSrid(input);
         if (inputSrid == 0)
@@ -52,19 +56,24 @@ internal static class OverlayExecutorSupport
 
         foreach (var feature in layer)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (feature.Geometry is not { SRID: > 0 } geometry || geometry.SRID == inputSrid)
             {
                 continue;
             }
 
-            if (!ManagedReprojectFastPath.IsManagedFastPath(geometry.SRID, inputSrid))
+            if (ManagedReprojectFastPath.IsManagedFastPath(geometry.SRID, inputSrid))
             {
-                throw new TransformInputException(
-                    $"the second layer is in SRID {geometry.SRID} and the input in SRID {inputSrid}, a pair this step cannot " +
-                    "transform in process; reproject one layer to the other's SRID first.");
+                feature.Geometry = ManagedGeometryReprojection.Reproject(geometry, geometry.SRID, inputSrid);
+                continue;
             }
 
-            feature.Geometry = ManagedGeometryReprojection.Reproject(geometry, geometry.SRID, inputSrid);
+            feature.Geometry = await (measurementFrame ?? new CrsMeasurementFrame())
+                .ReprojectAsync(geometry, inputSrid, cancellationToken)
+                .ConfigureAwait(false)
+                ?? throw new TransformInputException(
+                    $"the second layer is in SRID {geometry.SRID} and the input in SRID {inputSrid}, a pair this step cannot " +
+                    "transform in process; reproject one layer to the other's SRID first.");
         }
     }
 
