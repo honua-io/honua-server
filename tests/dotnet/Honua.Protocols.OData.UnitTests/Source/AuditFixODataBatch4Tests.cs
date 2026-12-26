@@ -164,12 +164,8 @@ public sealed class AuditFixODataBatch4Tests
         var ctx = new DefaultHttpContext { RequestServices = sp };
 
         var searchResult = await searchService.HandleSearchAsync(
-            layerId: 5,
-            searchExpression: "alpha",
-            baseUrl: "https://example.test",
-            top: 10,
-            context: ctx,
-            cancellationToken: CancellationToken.None);
+            new ODataSearchRequest(5, "alpha", "https://example.test") { Top = 10, Context = ctx },
+            CancellationToken.None);
 
         searchResult.Should().NotBeNull();
         capturedQuery.Should().NotBeNull();
@@ -203,12 +199,11 @@ public sealed class AuditFixODataBatch4Tests
             queryService);
 
         var act = () => handler.ProcessAggregationAsync(
-            1,
-            resource,
-            "groupby((state), aggregate(population with sum as Total))/aggregate(Total with max as MaxPop)",
-            filter: null,
-            baseUrl: "https://example.test",
-            publicLayerId: 1,
+            new ODataAggregationRequest(
+                1,
+                resource,
+                "groupby((state), aggregate(population with sum as Total))/aggregate(Total with max as MaxPop)")
+            { BaseUrl = "https://example.test", PublicLayerId = 1 },
             CancellationToken.None);
 
         await act.Should().ThrowAsync<ArgumentException>(
