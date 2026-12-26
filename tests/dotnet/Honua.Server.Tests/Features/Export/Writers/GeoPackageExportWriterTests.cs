@@ -181,7 +181,7 @@ public sealed class GeoPackageExportWriterTests
     {
         var tempPath = CreateTempGeoPackagePath();
         var fields = new[] { new ExportField("height_m", ExportFieldType.Double, Nullable: false) };
-        Feature Row(long id, params (string Key, object? Value)[] attrs) => Feature.Create(
+        static Feature Row(long id, params (string Key, object? Value)[] attrs) => Feature.Create(
             id, CreatePointWkb(id, id), attrs.Aggregate(ImmutableDictionary<string, object?>.Empty, (d, a) => d.Add(a.Key, a.Value)));
         try
         {
