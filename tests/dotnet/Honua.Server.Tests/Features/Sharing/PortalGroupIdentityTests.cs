@@ -36,7 +36,7 @@ public sealed class PortalGroupIdentityTests
         var owner = CreateUser("alice-sub", "alice");
         var member = CreateUser("bob-sub", "bob");
         var admin = CreateUser("admin-sub", "admin", "admin");
-        var spoof = CreateUser("mallory-sub", "alice-sub", extraSub: "alice-sub");
+        var spoof = CreateUserWithExtraSubject("mallory-sub", "alice-sub", "alice-sub");
 
         var (ownerStatus, ownerBody) = await GetGroupAsync(store, group.Id, owner);
         ownerStatus.Should().Be(StatusCodes.Status200OK);
@@ -57,7 +57,7 @@ public sealed class PortalGroupIdentityTests
         (await GetUserGroupsAsync(store, spoof, "alice-sub")).Should().BeEmpty();
     }
 
-    private static ClaimsPrincipal CreateUser(string subject, string readable, string? role = null, string? extraSub = null)
+    private static ClaimsPrincipal CreateUser(string subject, string readable, string? role = null)
     {
         var claims = new List<Claim>
         {
@@ -65,15 +65,23 @@ public sealed class PortalGroupIdentityTests
             new(ClaimTypes.Name, readable),
             new("preferred_username", readable),
         };
-        if (extraSub is not null)
-        {
-            claims.Add(new Claim("sub", extraSub));
-        }
-
         if (role is not null)
         {
             claims.Add(new Claim(ClaimTypes.Role, role));
         }
+
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth", ClaimTypes.Name, ClaimTypes.Role));
+    }
+
+    private static ClaimsPrincipal CreateUserWithExtraSubject(string subject, string readable, string extraSub)
+    {
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, subject),
+            new(ClaimTypes.Name, readable),
+            new("preferred_username", readable),
+            new("sub", extraSub),
+        };
 
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth", ClaimTypes.Name, ClaimTypes.Role));
     }

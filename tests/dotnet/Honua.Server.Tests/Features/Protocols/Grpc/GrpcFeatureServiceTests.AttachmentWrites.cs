@@ -393,7 +393,7 @@ public sealed partial class GrpcFeatureServiceTests
     [Endpoint("POST /geospatial.v1.FeatureService/DeleteAttachment")]
     public async Task WriteOnlyCaller_HiddenParent_ReturnsNotFound_AndNoAccessDeniesBeforeRead()
     {
-        ArrangeWriteOnlyAttachmentLayer(parentVisible: false);
+        ArrangeWriteOnlyAttachmentLayerWithHiddenParent();
         var store = Substitute.For<IAttachmentUploadSessionStore>();
         var mutations = Substitute.For<IAttachmentMutationStore>();
         var writer = CreateAuthenticatedUser("data-editor");
@@ -431,7 +431,14 @@ public sealed partial class GrpcFeatureServiceTests
         await _featureReader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
     }
 
-    private void ArrangeWriteOnlyAttachmentLayer(bool parentVisible = true)
+    private void ArrangeWriteOnlyAttachmentLayer()
+        => ConfigureWriteOnlyAttachmentLayer(
+            QueryResult<Feature>.Create(1, [Feature.Create(900, null, ImmutableDictionary<string, object?>.Empty)]));
+
+    private void ArrangeWriteOnlyAttachmentLayerWithHiddenParent()
+        => ConfigureWriteOnlyAttachmentLayer(QueryResult<Feature>.Create(0, []));
+
+    private void ConfigureWriteOnlyAttachmentLayer(QueryResult<Feature> parentQueryResult)
     {
         var policy = new AccessPolicy { AllowedRoles = ["reader"], AllowedWriteRoles = ["data-editor"] };
         var service = _testService with { AccessPolicy = policy };
@@ -449,8 +456,6 @@ public sealed partial class GrpcFeatureServiceTests
         _resourceValidator.ValidateServiceLayerV2Async("test", 7, Arg.Any<CancellationToken>())
             .Returns(ResourceValidationResult.Success(triple));
         _featureReader.QueryAsync(42, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(parentVisible
-                ? QueryResult<Feature>.Create(1, [Feature.Create(900, null, ImmutableDictionary<string, object?>.Empty)])
-                : QueryResult<Feature>.Create(0, []));
+            .Returns(parentQueryResult);
     }
 }
