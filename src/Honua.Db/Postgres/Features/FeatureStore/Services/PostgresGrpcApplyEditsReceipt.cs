@@ -51,6 +51,7 @@ internal static partial class PostgresGrpcApplyEditsReceipt
             WHERE expires_at <= now()
             ORDER BY expires_at
             LIMIT {ExpiredDeleteBatchSize}
+            FOR UPDATE SKIP LOCKED
         )
         """;
 
@@ -68,9 +69,7 @@ internal static partial class PostgresGrpcApplyEditsReceipt
         ArgumentNullException.ThrowIfNull(transaction);
         ArgumentException.ThrowIfNullOrWhiteSpace(qualifiedTable);
 
-        await DeleteExpiredAsync(connection, transaction, qualifiedTable, commandTimeoutSeconds, cancellationToken)
-            .ConfigureAwait(false);
-
+        // Expired rows are removed on lookup only: a delete here would make concurrent edits wait for each other.
         await using var command = new NpgsqlCommand(InsertSql(qualifiedTable), connection)
         {
             Transaction = transaction,

@@ -12,6 +12,8 @@ public readonly record struct FeatureEditIdempotencyReceipt
     public required DateTimeOffset ExpiresAt { get; init; }
 
     public required Func<FeatureEditResult, ReadOnlyMemory<byte>> Payload { get; init; }
+
+    public bool OnlyWhenRowsCommitted { get; init; }
 }
 
 public readonly record struct FeatureEditApplication

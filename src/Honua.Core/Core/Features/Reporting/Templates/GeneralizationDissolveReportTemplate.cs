@@ -24,6 +24,7 @@ internal sealed class GeneralizationDissolveReportTemplate : IAnalysisReportTemp
 
         var sections = new List<AnalysisReportSection>();
         sections.AddRange(TemplateBuildHelpers.BuildHeader(package));
+        sections.AddRange(TemplateBuildHelpers.BuildErrorsSection(package));
 
         var inputCount = TemplateBuildHelpers.TryGetMetadataDouble(package, "inputFeatureCount");
         var outputCount = TemplateBuildHelpers.TryGetMetadataDouble(package, "outputFeatureCount");
@@ -68,7 +69,9 @@ internal sealed class GeneralizationDissolveReportTemplate : IAnalysisReportTemp
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(inputCount, outputCount, groupByFields)
+            DeterministicText = package.Status == GeoprocessingWorkflowStatus.Completed
+                ? BuildDeterministicSummary(inputCount, outputCount, groupByFields)
+                : TemplateBuildHelpers.BuildIncompleteSummary("Dissolve", package)
         };
 
         return new AnalysisReportDraft

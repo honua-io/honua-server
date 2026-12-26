@@ -2424,7 +2424,8 @@ public sealed partial class FeatureServerEndpointTests
         geoJsonResponse.Properties.Should().BeNull();
 
         using var jsonDoc = JsonDocument.Parse(content);
-        jsonDoc.RootElement.TryGetProperty("exceededTransferLimit", out _).Should().BeFalse();
+        jsonDoc.RootElement.TryGetProperty("exceededTransferLimit", out var exceeded).Should().BeTrue();
+        exceeded.ValueKind.Should().Be(JsonValueKind.False);
         jsonDoc.RootElement.TryGetProperty("properties", out _).Should().BeFalse();
 
         geoJsonResponse.Features.Should().AllSatisfy(f =>

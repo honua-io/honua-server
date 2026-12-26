@@ -956,9 +956,9 @@ public sealed class FeatureStreamSessionManagerTests : IDisposable
         await cancellation.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceledRefresh);
-        guard.Update(earlierRefresh, activeSnapshot);
-        Assert.False(guard.IsRoutable(serviceName, storageLayerId));
+        Assert.True(guard.IsRoutable(serviceName, storageLayerId));
         Assert.True(await manager.RefreshRoutabilityAsync());
+        guard.Update(earlierRefresh, activeSnapshot);
         Assert.False(guard.IsRoutable(serviceName, storageLayerId));
         Assert.Equal(2, provider.ReadCount);
     }

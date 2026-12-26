@@ -172,6 +172,21 @@ internal sealed class StreamSubscriptionFilter
     internal bool RejectedByRoutability(FeatureStreamEnvelope envelope)
         => _routabilityGuard is not null && !IsPublishedToSubscription(_routabilityGuard, envelope);
 
+    // Null when the routes were missing or replaced during the check: the change is neither wanted
+    // nor unwanted, and must be read again.
+    internal bool? Decide(FeatureStreamEnvelope envelope, double[]? geometryEnvelope, string? propertiesJson)
+    {
+        var routes = _routabilityGuard?.ValidRoutes;
+        if (Matches(envelope, geometryEnvelope, propertiesJson))
+        {
+            return true;
+        }
+
+        var routesHeld = _routabilityGuard is null
+            || (routes is not null && ReferenceEquals(routes, _routabilityGuard.ValidRoutes));
+        return routesHeld ? false : null;
+    }
+
     internal bool Matches(
         FeatureStreamEnvelope envelope,
         double[]? geometryEnvelope,

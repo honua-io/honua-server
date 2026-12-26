@@ -932,7 +932,9 @@ internal static partial class FeatureStreamEndpoints
             Attributes = rawAttributes
         };
 
-        if (!scope.Filter.Matches(probe, enrichment.GeometryEnvelope, enrichment.PropertiesJson))
+        var isWanted = scope.Filter.Decide(probe, enrichment.GeometryEnvelope, enrichment.PropertiesJson)
+            ?? throw new InvalidOperationException("The published layers could not be read during the baseline snapshot.");
+        if (!isWanted)
         {
             return null;
         }

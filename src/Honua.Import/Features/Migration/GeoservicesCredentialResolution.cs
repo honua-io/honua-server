@@ -412,7 +412,7 @@ internal static class GeoservicesCredentialResolution
 
         if (!string.IsNullOrWhiteSpace(credentials.AccessTokenOperationSecretId))
         {
-            return Task.FromResult<string?>(ConsumeRequiredOperationSecret(
+            return Task.FromResult<string?>(ReadRequiredOperationSecret(
                 resolution,
                 new OperationSecretReference { ReferenceId = credentials.AccessTokenOperationSecretId, Name = AccessTokenSecretName }));
         }
@@ -435,7 +435,7 @@ internal static class GeoservicesCredentialResolution
 
         if (!string.IsNullOrWhiteSpace(credentials.PasswordOperationSecretId))
         {
-            return Task.FromResult<string?>(ConsumeRequiredOperationSecret(
+            return Task.FromResult<string?>(ReadRequiredOperationSecret(
                 resolution,
                 new OperationSecretReference { ReferenceId = credentials.PasswordOperationSecretId, Name = PasswordSecretName }));
         }
@@ -443,7 +443,7 @@ internal static class GeoservicesCredentialResolution
         return Task.FromResult(credentials.Password);
     }
 
-    private static string ConsumeRequiredOperationSecret(
+    private static string ReadRequiredOperationSecret(
         SecretResolutionContext resolution,
         OperationSecretReference reference)
     {
@@ -463,7 +463,8 @@ internal static class GeoservicesCredentialResolution
                 "Queued GeoServices import credentials cannot be read because the operation secret store is unavailable.");
         }
 
-        var value = store.Consume(reference, CreateBinding(resolution.Scope.Value));
+        // Read without deleting so another worker can resume after a restart; terminal completion scrubs it.
+        var value = store.Read(reference, CreateBinding(resolution.Scope.Value));
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new SecretNotFoundException(

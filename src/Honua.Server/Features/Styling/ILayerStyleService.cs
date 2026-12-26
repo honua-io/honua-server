@@ -34,6 +34,13 @@ internal interface ILayerStyleService
         MetadataV2Object resource,
         ConditionalLayerStyle update,
         CancellationToken cancellationToken = default);
+
+    // Stores a server-merged drawingInfo document without running raw-input normalization over
+    // already-stored unknown members; never expose directly from an untrusted HTTP request body.
+    Task<LayerStyleUpdateResult> SaveMergedDrawingInfoStyleAsync(
+        MetadataV2Object resource,
+        MergedDrawingInfoStyleWrite write,
+        CancellationToken cancellationToken = default);
 }
 
 internal sealed record ConditionalLayerStyle
@@ -43,6 +50,17 @@ internal sealed record ConditionalLayerStyle
     public required JsonElement MapLibreStyle { get; init; }
 
     public required int ExpectedVersion { get; init; }
+}
+
+internal sealed record MergedDrawingInfoStyleWrite
+{
+    public required int LayerId { get; init; }
+
+    public required string MapLibreStyleJson { get; init; }
+
+    public required string DrawingInfoJson { get; init; }
+
+    public int? ExpectedVersion { get; init; }
 }
 
 internal sealed record LayerStyleSnapshot(

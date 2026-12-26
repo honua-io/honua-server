@@ -23,6 +23,7 @@ internal sealed class SurfaceSlopeReportTemplate : IAnalysisReportTemplate
 
         var sections = new List<AnalysisReportSection>();
         sections.AddRange(TemplateBuildHelpers.BuildHeader(package));
+        sections.AddRange(TemplateBuildHelpers.BuildErrorsSection(package));
 
         var units = TemplateBuildHelpers.FirstArtifactMetadata(package, "units") ?? "Not recorded";
         var zFactor = TemplateBuildHelpers.TryGetMetadataDouble(package, "zFactor");
@@ -78,7 +79,9 @@ internal sealed class SurfaceSlopeReportTemplate : IAnalysisReportTemplate
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(units, zFactor, meanSlope, maxSlope)
+            DeterministicText = package.Status == GeoprocessingWorkflowStatus.Completed
+                ? BuildDeterministicSummary(units, zFactor, meanSlope, maxSlope)
+                : TemplateBuildHelpers.BuildIncompleteSummary("Slope analysis", package)
         };
 
         return new AnalysisReportDraft

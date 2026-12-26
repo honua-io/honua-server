@@ -492,15 +492,18 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
 
         // Convert GSR drawingInfo -> canonical MapLibre server-side (ADR-0002), capturing lossy symbolizers.
         var geometryType = resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None;
-        var conversion = _geoServicesConverter.Convert(
-            drawingInfo,
-            storageLayerId.Value,
-            string.IsNullOrWhiteSpace(resource.Metadata.Name) ? styleId : resource.Metadata.Name,
-            geometryType);
+        var styleName = string.IsNullOrWhiteSpace(resource.Metadata.Name) ? styleId : resource.Metadata.Name;
+        var conversion = _geoServicesConverter.Convert(drawingInfo, storageLayerId.Value, styleName, geometryType);
+        var existing = await _styleCatalog.GetLayerStyleAsync(storageLayerId.Value, cancellationToken).ConfigureAwait(false);
+        var merged = DrawingInfoStyleMerger.Merge(new DrawingInfoStyleMergeRequest
+        {
+            ExistingMapLibreStyleJson = existing?.MapLibreStyleJson,
+            ConvertedMapLibreStyleJson = conversion.MapLibreStyleJson,
+            DrawingInfo = drawingInfo,
+            Layer = new StyleLayerDescriptor(storageLayerId.Value, styleName, geometryType),
+        });
 
-        var warnings = conversion.Unsupported.Count == 0
-            ? null
-            : conversion.Unsupported.Select(u => $"{u.Code} ({u.SymbolizerType}): {u.Guidance}").ToArray();
+        var warnings = FormatUnsupportedWarnings(conversion.Unsupported, merged.Warnings);
 
         // Strict: never persist a lossy conversion — reject so the operator can adjust the renderer.
         if (options.Strict && warnings is { Length: > 0 })
@@ -511,20 +514,15 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
                 warnings);
         }
 
-        JsonElement mapLibre;
-        try
-        {
-            using var document = JsonDocument.Parse(conversion.MapLibreStyleJson);
-            mapLibre = document.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, "Converted MapLibre style is not valid JSON.", warnings);
-        }
-
-        var result = await StoreLayerStyleAsync(
+        var result = await _styleService.SaveMergedDrawingInfoStyleAsync(
             resource,
-            new LayerStyleDocument { LayerId = storageLayerId.Value, MapLibreStyle = mapLibre, ExpectedVersion = options.ExpectedVersion },
+            new MergedDrawingInfoStyleWrite
+            {
+                LayerId = storageLayerId.Value,
+                MapLibreStyleJson = merged.MapLibreStyleJson,
+                DrawingInfoJson = drawingInfoJson,
+                ExpectedVersion = options.ExpectedVersion,
+            },
             cancellationToken).ConfigureAwait(false);
         var combinedWarnings = CombineWarnings(warnings, result.UnsupportedSymbolizers);
 
@@ -675,8 +673,16 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
         StandaloneStyleDescriptor.TryInferConsistentGeometryType(drawingInfo, out _, out var hasUnsupportedRendererContent, out _);
 
         var conversion = _geoServicesConverter.Convert(drawingInfo, descriptor.Id, styleId, geometryType);
+        var merged = DrawingInfoStyleMerger.Merge(new DrawingInfoStyleMergeRequest
+        {
+            ExistingMapLibreStyleJson = existing.MapLibreStyleJson,
+            ConvertedMapLibreStyleJson = conversion.MapLibreStyleJson,
+            DrawingInfo = drawingInfo,
+            Layer = descriptor with { GeometryType = geometryType },
+        });
 
         var warningList = conversion.Unsupported
+            .Concat(merged.Warnings)
             .Select(u => $"{u.Code} ({u.SymbolizerType}): {u.Guidance}")
             .ToList();
         if (hasUnsupportedRendererContent)
@@ -696,7 +702,7 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
         }
 
         var associatedLayerIds = await PersistCatalogStyleAsync(
-            new CatalogStyleDocument { Existing = existing, MapLibreStyleJson = conversion.MapLibreStyleJson, ExpectedVersion = options.ExpectedVersion },
+            new CatalogStyleDocument { Existing = existing, MapLibreStyleJson = merged.MapLibreStyleJson, ExpectedVersion = options.ExpectedVersion },
             cancellationToken).ConfigureAwait(false);
         return associatedLayerIds is not null
             ? new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null, warnings) { AssociatedLayerIds = associatedLayerIds }

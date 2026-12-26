@@ -70,7 +70,8 @@ internal static partial class FeatureStreamEndpoints
                     Status = "subscribed",
                     Message = "Initial subscription accepted.",
                     SessionId = session.SessionId,
-                    SubscriptionId = FeatureStreamSessionManager.DefaultSubscriptionId
+                    SubscriptionId = FeatureStreamSessionManager.DefaultSubscriptionId,
+                    Cursor = LiveStartCursor(requested, mode, initialLiveCursor)
                 },
                 context.RequestAborted).ConfigureAwait(false);
         }
@@ -353,7 +354,7 @@ internal static partial class FeatureStreamEndpoints
         : null,
             // The poll closure is always installed so control-frame subscriptions (added
             // after connect via subscribe frames) are also covered by the durable-store
-            // sweep — without this, a non-admin session opened with no query filters
+            // sweep — without this, a session opened with no query filters
             // (addDefaultSubscription:false) would have no recovery path for cross-node
             // events that the PostgreSQL event-log relay missed. The default
             // subscription path stays gated on addDefaultSubscription so its writer-side
@@ -832,8 +833,7 @@ internal static partial class FeatureStreamEndpoints
         // pre-add snapshot, an event whose Broadcast iteration races ahead of the Add
         // would be missed by both the broadcast (sub not in dict yet) and the poll
         // (watermark already past the event). Dedup at send time handles any overlap
-        // when the broadcast did see the sub. With-cursor subscribes do not need this:
-        // their post-unpause-sweep advances the watermark to the last delivered cursor.
+        // when the broadcast did see the sub.
         var plan = await PrepareWebSocketReplayAsync(
             new(deps, webSocket, session, filter, mode, subscriptionId, control.Cursor),
             cancellationToken).ConfigureAwait(false);
@@ -846,14 +846,12 @@ internal static partial class FeatureStreamEndpoints
         var replayCursor = requested.Position;
         var snapshotReason = plan.Value.SnapshotReason;
         var emitSnapshot = snapshotReason is not null;
-        var pauseForReplay = replayCursor.HasValue || emitSnapshot;
         var preAddCursor = plan.Value.PreAddCursor;
 
-        // Pause the subscription before replay so the live channel writer cannot
-        // queue events that the per-subscription replay path is about to deliver
-        // directly. The unpause after replay restores normal live fan-out.
+        // Paused until its recovery position is set: an active subscription is swept from the
+        // position it holds, and a new one holds the start of the change log.
         var livePolicy = context.Features.Get<LiveStreamPolicyRefreshFeature>();
-        var addOutcome = deps.SessionManager.TryAddSubscription(session.SessionId, subscriptionId, filter, paused: pauseForReplay || livePolicy is not null);
+        var addOutcome = deps.SessionManager.TryAddSubscription(session.SessionId, subscriptionId, filter, paused: true);
         switch (addOutcome.Result)
         {
             case AddSubscriptionResult.Added:
@@ -879,29 +877,12 @@ internal static partial class FeatureStreamEndpoints
         var subscriptionGeneration = addOutcome.Generation;
         FeatureStreamLog.SubscriptionAdded(logger, session.SessionId, subscriptionId, filter?.Summary ?? "all");
 
-        // Seed the per-subscription poll watermark for the no-cursor path so the
-        // writer's cross-node sweep starts from the pre-add snapshot. The
-        // with-cursor path advances the watermark in the finally block below.
-        if (!pauseForReplay && preAddCursor > 0)
-        {
-            deps.SessionManager.TryAdvanceSubscriptionPollCursor(
-                session.SessionId,
-                subscriptionId,
-                subscriptionGeneration,
-                preAddCursor);
-        }
-
         await RevalidateAdmissionAsync(context, livePolicy, cancellationToken).ConfigureAwait(false);
         if (requested.Kind == FeatureStreamCursorKind.Epoch)
         {
             await SendWebSocketResetAsync(
                 new(webSocket, session.WriteLock, RealtimeResetReasons.CursorEpoch, preAddCursor),
                 cancellationToken).ConfigureAwait(false);
-        }
-
-        if (!pauseForReplay && livePolicy is not null)
-        {
-            deps.SessionManager.TryUnpauseSubscription(session.SessionId, subscriptionId);
         }
 
         // Emit the baseline while paused, then resume delta delivery from the baseline
@@ -958,12 +939,10 @@ internal static partial class FeatureStreamEndpoints
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                deps.SessionManager.TryUnpauseSubscription(session.SessionId, subscriptionId);
                 return;
             }
             catch (WebSocketException)
             {
-                deps.SessionManager.TryUnpauseSubscription(session.SessionId, subscriptionId);
                 return;
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -983,24 +962,22 @@ internal static partial class FeatureStreamEndpoints
             }
         }
 
-        long? currentCursor = null;
+        var replay = new ControlSubscriptionReplay
+        {
+            Dependencies = deps,
+            Logger = logger,
+            Socket = webSocket,
+            Session = session,
+            Filter = filter,
+            SubscriptionId = subscriptionId,
+            Generation = subscriptionGeneration
+        };
+        long? currentCursor = replayCursor.HasValue ? null : preAddCursor;
         try
         {
             if (replayCursor.HasValue)
             {
-                currentCursor = await ReplayToWebSocketAsync(
-                    webSocket,
-                    session.WriteLock,
-                    deps.EventStore,
-                    replayCursor.Value,
-                    deps.Options.Value.ReplayBatchSize,
-                    logger,
-                    session.SessionId,
-                    cancellationToken,
-                    filter,
-                    subscriptionId,
-                    deps.SessionManager,
-                    subscriptionGeneration).ConfigureAwait(false);
+                currentCursor = await ReplayControlSubscriptionAsync(replay, replayCursor.Value, cancellationToken).ConfigureAwait(false);
             }
 
             await SendWebSocketStatusAsync(
@@ -1023,100 +1000,10 @@ internal static partial class FeatureStreamEndpoints
         }
         finally
         {
-            if (replayCursor.HasValue)
+            // Without a position the sweep would start at the beginning of the change log, so the subscription stays paused.
+            if (currentCursor is { } sentThrough)
             {
-                // Convergent paused-state replay: events persisted after the last
-                // ReplayToWebSocketAsync batch but before unpause would otherwise
-                // be skipped by Broadcast (paused) and missed entirely. Sweep the
-                // store one more time while still paused to drain that gap. Loop
-                // until the store has no new events past the cursor we already
-                // delivered.
-                if (currentCursor.HasValue && !cancellationToken.IsCancellationRequested)
-                {
-                    try
-                    {
-                        long previousCursor;
-                        do
-                        {
-                            previousCursor = currentCursor.Value;
-                            currentCursor = await ReplayToWebSocketAsync(
-                                webSocket,
-                                session.WriteLock,
-                                deps.EventStore,
-                                currentCursor.Value,
-                                deps.Options.Value.ReplayBatchSize,
-                                logger,
-                                session.SessionId,
-                                cancellationToken,
-                                filter,
-                                subscriptionId,
-                                deps.SessionManager,
-                                subscriptionGeneration).ConfigureAwait(false);
-                        } while (currentCursor.Value > previousCursor);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        // Cancellation during catch-up: exit cleanly and let the
-                        // unpause below run so the session does not stay stuck.
-                    }
-                    catch (WebSocketException)
-                    {
-                        // Client disconnected during catch-up; nothing more to do.
-                    }
-                }
-
-                // Unpause now. Any event broadcast after this moment is queued
-                // via the normal channel path. The atomic per-(event,
-                // subscription) dedup in BroadcastLocally and ReplayToWebSocketAsync
-                // ensures that a final post-unpause sweep below cannot duplicate
-                // events the broadcast already queued.
-                deps.SessionManager.TryUnpauseSubscription(session.SessionId, subscriptionId);
-
-                // Final post-unpause sweep: closes the moment-of-unpause race
-                // where a broadcast fires while paused (skipped) and is then
-                // never re-broadcast. The convergent loop above narrowed the
-                // window to a single instant, but the at-least-once contract
-                // demands we still cover it. Atomic dedup keeps it exactly-once.
-                if (currentCursor.HasValue && !cancellationToken.IsCancellationRequested)
-                {
-                    try
-                    {
-                        currentCursor = await ReplayToWebSocketAsync(
-                            webSocket,
-                            session.WriteLock,
-                            deps.EventStore,
-                            currentCursor.Value,
-                            deps.Options.Value.ReplayBatchSize,
-                            logger,
-                            session.SessionId,
-                            cancellationToken,
-                            filter,
-                            subscriptionId,
-                            deps.SessionManager,
-                            subscriptionGeneration).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        // Normal shutdown.
-                    }
-                    catch (WebSocketException)
-                    {
-                        // Client disconnected.
-                    }
-                }
-
-                // Seed the per-subscription poll watermark to the highest cursor
-                // delivered through the per-sub replay path. The writer's cross-node
-                // sweep starts from this watermark on each interval — without it,
-                // the poll would re-scan the entire replay range.
-                if (currentCursor.HasValue && currentCursor.Value > 0)
-                {
-                    deps.SessionManager.TryAdvanceSubscriptionPollCursor(
-                        session.SessionId,
-                        subscriptionId,
-                        subscriptionGeneration,
-                        currentCursor.Value);
-                }
+                await StartLiveDeliveryAsync(replay, sentThrough, cancellationToken).ConfigureAwait(false);
             }
         }
     }

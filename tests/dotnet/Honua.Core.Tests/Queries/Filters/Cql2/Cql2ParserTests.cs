@@ -705,4 +705,24 @@ public class Cql2ParserTests
         var action = () => _parser.Parse(cql);
         action.Should().NotThrow();
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_Int64MinValue_ProducesExactLongLiteral()
+    {
+        var binary = _parser.Parse("number = -9223372036854775808").Should().BeOfType<BinaryExpression>().Subject;
+        var literal = binary.Right.Should().BeOfType<Literal>().Subject;
+
+        literal.Value.Should().BeOfType<long>().Which.Should().Be(long.MinValue);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_WholeNumberAboveInt64Max_ProducesExactDecimalLiteral()
+    {
+        var binary = _parser.Parse("number = 9223372036854775808").Should().BeOfType<BinaryExpression>().Subject;
+        var literal = binary.Right.Should().BeOfType<Literal>().Subject;
+
+        literal.Value.Should().BeOfType<decimal>().Which.Should().Be(9223372036854775808m);
+    }
 }

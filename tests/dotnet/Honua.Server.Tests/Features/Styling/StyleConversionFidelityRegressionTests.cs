@@ -101,9 +101,8 @@ public sealed class StyleConversionFidelityRegressionTests
          "labelingInfo":[{"labelExpression":"[name]","symbol":{"type":"esriTS","color":[0,0,0,255]}}]}
         """;
         var styles = Substitute.For<ILayerStyleService>();
-        styles.UpdateStyleAsync(Arg.Any<MetadataV2Object>(), 101, Arg.Any<JsonElement?>(), Arg.Any<JsonElement?>(),
-                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-            .Returns(call => ToUpdateResult(call.ArgAt<JsonElement?>(2)!.Value.GetRawText()));
+        styles.SaveMergedDrawingInfoStyleAsync(Arg.Any<MetadataV2Object>(), Arg.Any<MergedDrawingInfoStyleWrite>(), Arg.Any<CancellationToken>())
+            .Returns(call => ToUpdateResult(call.ArgAt<MergedDrawingInfoStyleWrite>(1).MapLibreStyleJson));
         var projection = new OgcStyleProjection(BuildGraph(), styles, Substitute.For<ILayerStyleCatalog>(), new GeoServicesStyleConverter());
 
         var result = await projection.UpdateStyleFromDrawingInfoAsync("res-1", drawingInfo, new OgcStyleWriteOptions());

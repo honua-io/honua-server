@@ -57,6 +57,26 @@ public sealed class ImageServerCatalogMembershipTests
             .Select(item => item.ObjectId).Should().Equal(expected);
     }
 
+    [UnitTheory]
+    [InlineData("OBJECTID > -1", new long[] { 1, 2, 3 })]
+    [InlineData("OBJECTID = -1", new long[] { })]
+    [InlineData("OBJECTID IN (-1, 2)", new long[] { 2 })]
+    [InlineData("OBJECTID = --2", new long[] { 2 })]
+    public void Apply_NegatedNumericLiterals_EvaluatesAccurately(string where, long[] expected)
+    {
+        var actual = new ImageServerCatalogFilterEvaluator().Apply(Items(), where);
+        actual.Select(item => item.ObjectId).Should().Equal(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("OBJECTID = -OBJECTID")]
+    [InlineData("OBJECTID = -'abc'")]
+    public void Apply_NegatedNonNumericOperand_RemainsRejected(string where)
+    {
+        var action = () => new ImageServerCatalogFilterEvaluator().Apply(Items(), where);
+        action.Should().Throw<ImageServerCatalogFilterException>();
+    }
+
     private static ImageServerCatalogItem[] Items() =>
     [
         new() { ObjectId = 1, Name = "west", PixelType = "8BUI" },

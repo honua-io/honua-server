@@ -97,6 +97,9 @@ public sealed class StreamPermanentFilterTests
 
     [UnitTheory]
     [InlineData(MetadataV2FieldType.BigInteger, "classification IN (1, 9007199254740993)", "9007199254740993")]
+    [InlineData(MetadataV2FieldType.BigInteger, "classification = -1", "-1")]
+    [InlineData(MetadataV2FieldType.BigInteger, "classification IN (-1, -9223372036854775808)", "-9223372036854775808")]
+    [InlineData(MetadataV2FieldType.Integer, "classification = -2147483648", "-2147483648")]
     [InlineData(MetadataV2FieldType.Boolean, "classification = TRUE", "true")]
     public void AppendPermanentFilterPredicate_ComparableScalar_EvaluatesConsistently(
         MetadataV2FieldType fieldType, string expression, string jsonValue)
@@ -130,6 +133,7 @@ public sealed class StreamPermanentFilterTests
     [UnitTheory]
     [InlineData("classification NOT IN (9007199254740992, 0.5)")]
     [InlineData("classification <> 0.5")]
+    [InlineData("classification <> -0.5")]
     public void AppendPermanentFilterPredicate_FloatingLiteral_Throws(string expression)
     {
         var predicates = new List<FilterExpression>();

@@ -1386,7 +1386,8 @@ internal sealed partial class FeatureDataAccess
         ArgumentNullException.ThrowIfNull(transaction);
         ArgumentNullException.ThrowIfNull(writeReceipt);
 
-        if (receipt is { } claim)
+        var written = false;
+        if (receipt is { } claim && (!claim.OnlyWhenRowsCommitted || HasWrittenRows(result)))
         {
             if (result.WasRolledBack)
             {
@@ -1420,11 +1421,16 @@ internal sealed partial class FeatureDataAccess
                 await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
                 return new StagedEditCommit(ReceiptDurable: false, SupersededByExistingReceipt: true);
             }
+
+            written = true;
         }
 
         await CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
-        return new StagedEditCommit(receipt is not null, SupersededByExistingReceipt: false);
+        return new StagedEditCommit(written, SupersededByExistingReceipt: false);
     }
+
+    private static bool HasWrittenRows(FeatureEditResult result)
+        => result.CreatedCount + result.UpdatedCount + result.DeletedCount > 0;
 
     private async Task<FeatureEditResult> CommitStagedResultAsync(
         NpgsqlConnection connection,

@@ -180,6 +180,7 @@ public sealed partial class FeatureStreamEndpointsTests
         // No service, layer or row filter can conceal a broken tenant delivery policy here.
         await using var bobStream = await OpenSplitStreamAsync(fixture, webSocket,
             $"/api/v1/streaming/features?cursor={FeatureStreamCursor.Format(anchor.Cursor)}&token={bob}", ct);
+        await bobStream.SubscribeSocketToEveryLayerAsync(FeatureStreamCursor.Format(anchor.Cursor), ct);
         async Task PublishAsync(int layerId, long objectId, string marker) =>
             await fixture.AppendChangeAsync(new FeatureChangeEventRequest
             {
@@ -280,6 +281,12 @@ public sealed partial class FeatureStreamEndpointsTests
         }
 
         public static SplitStream ForSocket(WebSocket socket) => new(socket);
+
+        public Task SubscribeSocketToEveryLayerAsync(string cursor, CancellationToken cancellationToken)
+            => _socket is null
+                ? Task.CompletedTask
+                : SendWebSocketJsonAsync(
+                    _socket, $$"""{"type":"subscribe","subscriptionId":"every-layer","cursor":"{{cursor}}"}""", cancellationToken);
 
         public static SplitStream ForSse(HttpClient client, HttpResponseMessage response, Stream stream, StreamReader reader)
             => new(client, response, stream, reader);

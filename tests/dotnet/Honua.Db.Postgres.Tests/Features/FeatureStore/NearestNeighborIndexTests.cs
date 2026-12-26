@@ -1,19 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Data.Common;
-using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
-using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.ObjectPool;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
-using NSubstitute;
 using Fixture = Honua.Db.Postgres.Tests.Features.FeatureStore.Postgres16NearestNeighborFixture;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
@@ -114,21 +107,23 @@ public sealed class NearestNeighborIndexTests(Fixture fixture) : IClassFixture<F
 
     private async Task<IEnumerable<long>> ReadIdsAsync(Reads read, FeatureQuery query)
     {
-        var (builder, store) = CreateManagedStore();
+        var (builder, store) = NearestNeighborTestHarness.CreateManagedStore(fixture.DataSource);
         switch (read)
         {
             case Reads.ManagedObjectIds:
                 return await store.ExecuteSelectObjectIdsQueryAsync(
                     builder.BuildObjectIdsQuery(Fixture.LayerId, query), query, Fixture.LayerId, CancellationToken.None);
             case Reads.MappedObjectIds:
-                return await CreateMappedReader().QueryObjectIdsAsync(Fixture.LayerId, query);
+                return await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, WellsTarget())
+                    .QueryObjectIdsAsync(Fixture.LayerId, query);
             case Reads.ManagedGeobuf:
                 (await store.ExecuteSelectGeobufQueryAsync(
                     builder.BuildSelectGeobufQuery(Wells, Fixture.LayerId, query), query, Fixture.LayerId, CancellationToken.None))
                     .Should().NotBeNullOrEmpty();
                 return [];
             case Reads.MappedGeobuf:
-                (await CreateMappedReader().QueryGeobufAsync(Fixture.LayerId, query)).Should().NotBeNullOrEmpty();
+                (await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, WellsTarget())
+                    .QueryGeobufAsync(Fixture.LayerId, query)).Should().NotBeNullOrEmpty();
                 return [];
             default:
                 return (await ReadFeaturesAsync(read, query)).Select(feature => feature.Id);
@@ -139,46 +134,19 @@ public sealed class NearestNeighborIndexTests(Fixture fixture) : IClassFixture<F
     {
         if (read == Reads.MappedFeatures)
         {
-            return (await CreateMappedReader().QueryPageAsync(Fixture.LayerId, query)).Items;
+            return (await NearestNeighborTestHarness.CreateMappedReader(fixture.DataSource, WellsTarget())
+                .QueryPageAsync(Fixture.LayerId, query)).Items;
         }
 
-        var (builder, store) = CreateManagedStore();
+        var (builder, store) = NearestNeighborTestHarness.CreateManagedStore(fixture.DataSource);
         return await store.ExecuteSelectQueryAsync(
             builder.BuildSelectQuery(Fixture.LayerId, query), query, Fixture.LayerId, CancellationToken.None);
     }
 
-    private PostgresStorageMappedFeatureReader CreateMappedReader()
-        => new(CreateConnections(),
-            new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
-            Wells,
-            new FeatureStorageMapping("wells", SchemaName: "public", PrimaryKeyColumn: "id", GeometryColumn: "geom", StorageSrid: Fixture.Srid),
-            connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null));
-
-    private (FeatureQueryBuilder Builder, FeatureDataAccess Store) CreateManagedStore()
+    private static NearestNeighborTestHarness.MappedReaderTarget WellsTarget() => new()
     {
-        var pools = new DefaultObjectPoolProvider();
-        var geometry = new GeometryProcessor();
-        var builder = new FeatureQueryBuilder(
-            pools.Create(new Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy()), geometry, "public");
-        var store = new FeatureDataAccess(new FeatureDataAccessDependencies(
-            CreateConnections(),
-            geometry,
-            Substitute.For<IFeatureCacheManager>(),
-            pools.Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
-            null,
-            NullLogger<FeatureDataAccess>.Instance,
-            null,
-            null,
-            null,
-            "public"));
-        return (builder, store);
-    }
-
-    private IAdoNetDatabaseConnectionProvider CreateConnections()
-    {
-        var connections = Substitute.For<IAdoNetDatabaseConnectionProvider>();
-        connections.OpenConnectionAsync(Arg.Any<CancellationToken>()).Returns(async call =>
-            (DbConnection)await fixture.DataSource.OpenConnectionAsync(call.Arg<CancellationToken>()));
-        return connections;
-    }
+        Resource = Wells,
+        Table = "wells",
+        Srid = Fixture.Srid
+    };
 }

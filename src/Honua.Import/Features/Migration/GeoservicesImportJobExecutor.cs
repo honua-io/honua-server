@@ -73,7 +73,29 @@ internal sealed partial class GeoservicesImportJobExecutor : IJobExecutor, IJobO
         var recovered = job.AttemptCount > 1
             ? await RecoverRetryAsync(run).ConfigureAwait(false)
             : await RecoverFirstAttemptAsync(run).ConfigureAwait(false);
-        return recovered ?? await ExecuteRunAsync(run).ConfigureAwait(false);
+        var outcome = recovered ?? await ExecuteRunAsync(run).ConfigureAwait(false);
+        await ScrubQueuedSecretsAsync(run).ConfigureAwait(false);
+        return outcome;
+    }
+
+    private async Task ScrubQueuedSecretsAsync(ImportRun run)
+    {
+        if (run.Request.Credentials is not { HasOperationSecretReference: true } credentials)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var secretScope = new GeoservicesSecretScope(run.JobId, credentials.SecretPrincipalId, run.Request.TenantId);
+            GeoservicesCredentialResolution.TryScrubQueuedSecrets(credentials, secretScope, scope.ServiceProvider);
+        }
+        // Best-effort cleanup after a terminal outcome; TTL sweep removes expired rows if the store is briefly unreachable.
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.JobException(_logger, run.JobId, ex);
+        }
     }
 
     private async Task<JobExecutionResult> ExecuteRunAsync(ImportRun run)

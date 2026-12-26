@@ -11,7 +11,8 @@ public sealed class GeoJsonFeatureSet
 
     public GeoJsonFeature[] Features { get; init; } = [];
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    // Always emit exceededTransferLimit (including false) so clients can distinguish a
+    // complete reply from a capped reply without issuing an extra count request.
     public bool ExceededTransferLimit { get; init; }
 
     public Dictionary<string, object?>? Properties { get; init; }

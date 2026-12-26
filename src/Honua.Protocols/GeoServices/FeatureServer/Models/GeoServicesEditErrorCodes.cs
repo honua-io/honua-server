@@ -30,7 +30,7 @@ public static class GeoServicesEditErrorCodes
     public const int OperationRolledBack = 1008;
 
     // A lost commit acknowledgement means the row may have been written, so the caller must not assume it was not, and the reservation stays held.
-    public const int CommitOutcomeUnknown = 1009;
+    public const int CommitOutcomeUnknown = EditOperationResult.CommitOutcomeUnknownErrorCode;
 
     // The mapper never inspects the free-form message; it keys only on typed flags and the numeric code, and a not-found splits by operation.
     public static int ClassifyWriterFailure(EditOperationResult result, FeatureEditOperationKind kind)

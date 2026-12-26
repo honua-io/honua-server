@@ -106,6 +106,8 @@ public sealed class FeatureLockEnforcingFeatureWriter : IFeatureWriter
             : await transaction.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
     }
 
+    public bool SupportsDurableReceipts => _inner.SupportsDurableReceipts;
+
     [RequiresPublishedLayerScope]
     public async Task<FeatureEditApplication> ApplyEditsAsync(
         int layerId,

@@ -5588,8 +5588,9 @@ public sealed partial class GeoprocessingJobServiceTests
 
         var act = async () => await _sut.SubmitJobAsync(plan, idempotencyKey, CreatePrincipal());
 
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*previously failed before queueing*");
+        (await act.Should().ThrowAsync<GeoprocessingIdempotencyConflictException>()
+            .WithMessage("*previously failed before queueing*"))
+            .Which.ConflictingJobId.Should().Be(jobId);
     }
 
     [Theory]
@@ -5684,9 +5685,11 @@ public sealed partial class GeoprocessingJobServiceTests
         durable.Should().NotBeNull();
         durable!.Status.Should().Be(ExecutionJobStatus.Failed);
         durable.CurrentPhase.Should().Be("Failed (submission)");
-        await FluentActions.Awaiting(() => _sut.SubmitJobAsync(
+        (await FluentActions.Awaiting(() => _sut.SubmitJobAsync(
                 CreateValidPlan(), "cancelled-admission", CreatePrincipal()))
-            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*previously failed before queueing*");
+            .Should().ThrowAsync<GeoprocessingIdempotencyConflictException>()
+            .WithMessage("*previously failed before queueing*"))
+            .Which.ConflictingJobId.Should().Be(durable.OperationId);
     }
 
     [UnitTest]

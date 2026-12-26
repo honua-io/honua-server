@@ -3,6 +3,7 @@
 
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
@@ -437,6 +438,7 @@ internal static partial class SceneWorkflowEndpoints
                 ? await registration.ListAsync(includeInactive: true, cancellationToken).ConfigureAwait(false)
                 : [];
 
+            var storage = context.RequestServices.GetService<ICloudFileStorage>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var results = new List<SceneAssetLifecycleResponse>(records.Count);
             foreach (var record in records)
@@ -447,8 +449,8 @@ internal static partial class SceneWorkflowEndpoints
                     continue;
                 }
 
-                var latestJob = coordinator.GetLatestJobForScene(record.Id);
-                results.Add(ToAssetResponse(SceneAssetLifecycleProjector.Project(record, latestJob, baseUrl)));
+                var snapshot = await FillStoredSizeAsync(storage, (record, SceneAssetLifecycleProjector.Project(record, coordinator.GetLatestJobForScene(record.Id), baseUrl)), cancellationToken).ConfigureAwait(false);
+                results.Add(ToAssetResponse(snapshot));
             }
 
             foreach (var job in coordinator.GetLatestJobsByScene())
@@ -498,8 +500,7 @@ internal static partial class SceneWorkflowEndpoints
                     "Scene asset not found.");
             }
 
-            var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var view = SceneAssetLifecycleProjector.Project(record, latestJob, baseUrl);
+            var view = await FillStoredSizeAsync(context.RequestServices.GetService<ICloudFileStorage>(), (record, SceneAssetLifecycleProjector.Project(record, latestJob, BaseUrlResolver.GetBaseUrl(context))), cancellationToken).ConfigureAwait(false);
             return Results.Json(ToAssetResponse(view), SceneWorkflowJsonContext.Default.SceneAssetLifecycleResponse);
         }
         // Top-level endpoint boundary: log and return a sanitized problem response.
@@ -509,6 +510,22 @@ internal static partial class SceneWorkflowEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
                 "Failed to retrieve scene asset lifecycle view.");
         }
+    }
+
+    private static async Task<SceneAssetLifecycleSnapshot> FillStoredSizeAsync(
+        ICloudFileStorage? storage,
+        (SceneDatasetRecord? Record, SceneAssetLifecycleSnapshot Snapshot) item,
+        CancellationToken cancellationToken)
+    {
+        if (item.Snapshot.ByteSize != 0 || string.IsNullOrWhiteSpace(item.Record?.AssetStoragePrefix))
+        {
+            return item.Snapshot;
+        }
+
+        var stored = await SceneAssetLifecycleProjector.MeasureObjectStorageAsync(
+                storage, item.Record.AssetStoragePrefix, cancellationToken)
+            .ConfigureAwait(false);
+        return SceneAssetLifecycleProjector.WithStoredSize(item.Snapshot, stored);
     }
 
     private static bool TryParsePlacement(IFormCollection form, out ModelPlacement? placement, out string? error)

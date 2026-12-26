@@ -47,4 +47,56 @@ public sealed class WebMercatorAntimeridianSqlTests(PostgresFixture fixture)
             .ToArray();
         edges.Should().Equal(expected, (actual, wanted) => Math.Abs(actual - wanted) < 1e-6);
     }
+
+    [IntegrationTheory]
+    [InlineData("POLYGON((179 0,181 0,181 1,179 1,179 0))", 0, 1)]
+    [InlineData("LINESTRING(190 0,200 1)", 0, 1)]
+    [InlineData("LINESTRING(-181 0,-179 0)", 3, 1)]
+    public Task WebMercatorTile_FarSideOfAntimeridian_SelectsMovedPartWithIndex(string wkt, int x, int y)
+        => AssertTileMatchCountUsesIndexAsync(wkt, (x, y), expectedCount: 1);
+
+    [IntegrationTest]
+    public Task WebMercatorTile_MidMap_SkipsAntimeridianShapeWithIndex()
+        => AssertTileMatchCountUsesIndexAsync("POLYGON((179 0,181 0,181 1,179 1,179 0))", (2, 1), expectedCount: 0);
+
+    private async Task AssertTileMatchCountUsesIndexAsync(string wkt, (int X, int Y) tile, long expectedCount)
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(WebMercatorTile_FarSideOfAntimeridian_SelectsMovedPartWithIndex));
+        try
+        {
+            await fixture.ExecuteAsync($$"""
+                CREATE TABLE {{schema}}.shapes (objectid bigint PRIMARY KEY, geom geometry(Geometry, 4326));
+                CREATE INDEX idx_shapes_geom ON {{schema}}.shapes USING GIST (geom);
+                INSERT INTO {{schema}}.shapes (objectid, geom) VALUES (1, ST_GeomFromText('{{wkt}}', 4326));
+                """);
+
+            var envelope = $"(SELECT ST_Transform(ST_Intersection(ST_TileEnvelope(2, {tile.X}, {tile.Y}), ST_TileEnvelope(0, 0, 0)), 4326))";
+            var predicate = MvtTileFilterSql.BuildWrappedTileIntersectsClause("geom", envelope);
+
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using var transaction = await connection.BeginTransactionAsync();
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = $"SELECT COUNT(*) FROM {schema}.shapes WHERE {predicate}";
+            var count = (long)(await command.ExecuteScalarAsync())!;
+
+            count.Should().Be(expectedCount);
+
+            command.CommandText = "SET LOCAL enable_seqscan = off";
+            await command.ExecuteNonQueryAsync();
+            command.CommandText = $"EXPLAIN SELECT objectid FROM {schema}.shapes WHERE {predicate}";
+            await using var reader = await command.ExecuteReaderAsync();
+            var plan = new System.Text.StringBuilder();
+            while (await reader.ReadAsync())
+            {
+                plan.AppendLine(reader.GetString(0));
+            }
+
+            plan.ToString().Should().Contain("idx_shapes_geom");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
 }

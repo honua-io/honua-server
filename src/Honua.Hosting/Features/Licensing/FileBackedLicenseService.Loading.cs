@@ -137,8 +137,9 @@ internal sealed partial class FileBackedLicenseService
     {
         try
         {
-            await ReadAndPublishLicenseFileAsync(context.Options.LicensePath + ".uploaded", context, cancellationToken)
-                .ConfigureAwait(false);
+            var overrideResult = await ReadLicenseFileResultAsync(
+                context.Options.LicensePath + ".uploaded", context, cancellationToken).ConfigureAwait(false);
+            await PublishOverrideOrRenewalAsync(overrideResult, context, cancellationToken).ConfigureAwait(false);
             return true;
         }
         catch (FileNotFoundException)
@@ -166,6 +167,98 @@ internal sealed partial class FileBackedLicenseService
         }
     }
 
+    private async Task PublishOverrideOrRenewalAsync(
+        LicenseValidationResult overrideResult,
+        LicenseLoadContext context,
+        CancellationToken cancellationToken)
+    {
+        if (overrideResult.Snapshot.ValidationState == LicenseValidationState.Expired &&
+            overrideResult.Snapshot.IssuedAt is { } expiredIssuedAt &&
+            await TryAdoptNewerConfiguredRenewalAsync(context, expiredIssuedAt, cancellationToken)
+                .ConfigureAwait(false))
+        {
+            return;
+        }
+
+        PublishValidatedResult(overrideResult, context.Trigger);
+    }
+
+    private async Task<bool> TryAdoptNewerConfiguredRenewalAsync(
+        LicenseLoadContext context,
+        DateTimeOffset expiredIssuedAt,
+        CancellationToken cancellationToken)
+    {
+        var renewal = await TryValidateConfiguredRenewalAsync(context, expiredIssuedAt, cancellationToken)
+            .ConfigureAwait(false);
+        if (renewal is not { } validRenewal)
+        {
+            return false;
+        }
+
+        PublishValidatedResult(validRenewal, context.Trigger);
+        return true;
+    }
+
+    private async Task<LicenseValidationResult?> TryValidateConfiguredRenewalAsync(
+        LicenseLoadContext context,
+        DateTimeOffset expiredIssuedAt,
+        CancellationToken cancellationToken)
+    {
+        var options = context.Options;
+        var secretOutcome = await TryResolveSecretAsync(options.LicenseContentSecretRef, cancellationToken)
+            .ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(secretOutcome.Content) &&
+            TryParseNewerValidRenewal(Encoding.UTF8.GetBytes(secretOutcome.Content), context, expiredIssuedAt) is { } secretRenewal)
+        {
+            LicenseRuntimeLog.LicenseLoadedFromSecret(_logger);
+            return secretRenewal;
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.LicenseContent) &&
+            TryParseNewerValidRenewal(Encoding.UTF8.GetBytes(options.LicenseContent), context, expiredIssuedAt) is { } inlineRenewal)
+        {
+            return inlineRenewal;
+        }
+
+        if (string.IsNullOrWhiteSpace(options.LicensePath) || !File.Exists(options.LicensePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var fileResult = await ReadLicenseFileResultAsync(options.LicensePath, context, cancellationToken)
+                .ConfigureAwait(false);
+            return IsNewerValidSnapshot(fileResult.Snapshot, expiredIssuedAt) ? fileResult : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private LicenseValidationResult? TryParseNewerValidRenewal(
+        byte[] licenseData,
+        LicenseLoadContext context,
+        DateTimeOffset expiredIssuedAt)
+    {
+        try
+        {
+            var result = ValidateLicenseData(licenseData, context.Options, context.TrustedKeys);
+            return IsNewerValidSnapshot(result.Snapshot, expiredIssuedAt) ? result : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsNewerValidSnapshot(LicenseSnapshot snapshot, DateTimeOffset expiredIssuedAt)
+        => snapshot.IsValid &&
+           snapshot.ValidationState == LicenseValidationState.Valid &&
+           snapshot.IssuedAt is { } renewalIssuedAt &&
+           renewalIssuedAt > expiredIssuedAt;
+
     private void PublishMalformedOverride(Exception ex)
     {
         // An unreadable/malformed override must not silently resurrect a stale source.
@@ -178,12 +271,20 @@ internal sealed partial class FileBackedLicenseService
         LicenseLoadContext context,
         CancellationToken cancellationToken)
     {
+        var result = await ReadLicenseFileResultAsync(path, context, cancellationToken).ConfigureAwait(false);
+        PublishValidatedResult(result, context.Trigger);
+    }
+
+    private async Task<LicenseValidationResult> ReadLicenseFileResultAsync(
+        string path,
+        LicenseLoadContext context,
+        CancellationToken cancellationToken)
+    {
         await using var licenseStream = new FileStream(
             path, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
         var licenseData = await ReadBoundedLicenseDataAsync(licenseStream, cancellationToken).ConfigureAwait(false);
-        var result = ValidateLicenseData(licenseData, context.Options, context.TrustedKeys);
-        PublishValidatedResult(result, context.Trigger);
+        return ValidateLicenseData(licenseData, context.Options, context.TrustedKeys);
     }
 
     private void PublishValidatedResult(LicenseValidationResult result, LicenseLoadTrigger trigger)

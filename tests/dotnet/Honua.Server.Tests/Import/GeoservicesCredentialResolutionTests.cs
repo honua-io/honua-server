@@ -293,23 +293,12 @@ public sealed class GeoservicesCredentialResolutionTests
     }
 
     [UnitTest]
-    public async Task ProtectAndResolveInlineSecrets_BindsToJobAndConsumesOnce()
+    public async Task ProtectAndResolveInlineSecrets_BindsToJobAndRetainsUntilScrubbed()
     {
         using var services = CreateServicesWithOperationSecretStore();
         var scope = new GeoservicesSecretScope("job-abc123", "user-42", "tenant-a");
-
-        var protectedCredentials = GeoservicesCredentialResolution.ProtectInlineSecretsForJob(
-            new GeoservicesCredentialDescriptor
-            {
-                Mode = GeoservicesAuthenticationModes.GeneratedToken,
-                Username = "alice",
-                Password = "super-secret-password"
-            },
-            scope,
-            services);
-
-        protectedCredentials.Should().NotBeNull();
-        protectedCredentials!.Password.Should().BeNull();
+        var protectedCredentials = ProtectTestCredentials(scope, services);
+        protectedCredentials.Password.Should().BeNull();
         protectedCredentials.PasswordOperationSecretId.Should().NotBeNullOrWhiteSpace();
         protectedCredentials.SecretPrincipalId.Should().Be("user-42");
 
@@ -327,9 +316,26 @@ public sealed class GeoservicesCredentialResolutionTests
         resolved.Credentials!.Password.Should().Be("super-secret-password");
         resolved.Credentials.PasswordOperationSecretId.Should().BeNull();
 
-        var secondRead = () => GeoservicesCredentialResolution.ResolveSecretReferencesAsync(request, services, CancellationToken.None);
-        await secondRead.Should().ThrowAsync<SecretNotFoundException>();
+        var secondRead = await GeoservicesCredentialResolution.ResolveSecretReferencesAsync(request, services, CancellationToken.None);
+        secondRead.Credentials!.Password.Should().Be("super-secret-password");
+
+        GeoservicesCredentialResolution.TryScrubQueuedSecrets(protectedCredentials, scope, services);
+        var readAfterScrub = () => GeoservicesCredentialResolution.ResolveSecretReferencesAsync(request, services, CancellationToken.None);
+        await readAfterScrub.Should().ThrowAsync<SecretNotFoundException>();
     }
+
+    private static GeoservicesCredentialDescriptor ProtectTestCredentials(
+        GeoservicesSecretScope scope,
+        IServiceProvider services)
+        => GeoservicesCredentialResolution.ProtectInlineSecretsForJob(
+            new GeoservicesCredentialDescriptor
+            {
+                Mode = GeoservicesAuthenticationModes.GeneratedToken,
+                Username = "alice",
+                Password = "super-secret-password"
+            },
+            scope,
+            services)!;
 
     private static ServiceProvider CreateServicesWithOperationSecretStore()
         => new ServiceCollection()

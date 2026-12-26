@@ -67,7 +67,8 @@ internal static partial class FeatureStreamEndpoints
                              "WebSocket: send Upgrade header. SSE: send Accept: text/event-stream. " +
                              "Query params: cursor (resume from cursor), clientLabel, serviceId, " +
                              "layerIds/layers (comma-separated layer filter), bbox (WGS84; requires exactly one layer), filter, filter-lang, " +
-                             "mode (delta = change-only, default; snapshot = snapshot-then-delta, requires an explicit layer scope).")
+                             "mode (delta = change-only, default; snapshot = snapshot-then-delta, requires an explicit layer scope). " +
+                             "A WebSocket without a layer or service starts with no subscription; send a subscribe frame.")
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .AllowAnonymous();
@@ -132,8 +133,7 @@ internal static partial class FeatureStreamEndpoints
             return filterResult.Error;
         }
 
-        var isAdmin = IsAdmin(context.User);
-        if (!filterResult.HasSubscription && (!isWebSocket || isAdmin))
+        if (!filterResult.HasSubscription && !isWebSocket)
         {
             var adminError = RequireAdminForUnfilteredStream(context);
             if (adminError is not null)
@@ -145,7 +145,7 @@ internal static partial class FeatureStreamEndpoints
         // Reserve capacity before snapshot preflight. The preflight can read from backing
         // storage, so admitting the session afterwards would let rejected callers consume
         // unbounded storage work outside MaxConcurrentSessions.
-        var addDefaultSubscription = !isWebSocket || filterResult.HasSubscription || isAdmin;
+        var addDefaultSubscription = !isWebSocket || filterResult.HasSubscription;
         using var realtime = RealtimeStreamAdmission.TryOpen(context, RealtimeFamily.Features,
             isWebSocket ? RealtimeStreamAdmission.WebSocketTransport : RealtimeStreamAdmission.SseTransport);
         if (realtime is null)
