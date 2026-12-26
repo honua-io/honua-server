@@ -5,6 +5,11 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Middleware;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -114,6 +119,103 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
         }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer")]
+    public async Task PublishAndCopyProjected26904Layer_LayerAndServiceDocumentsReportProjectedExtent()
+    {
+        var table = $"projected_26904_{Guid.NewGuid():N}";
+        try
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                CREATE TABLE public.{table} (
+                    id integer PRIMARY KEY,
+                    name text NOT NULL,
+                    geom geometry(Point, 26904) NOT NULL);
+                INSERT INTO public.{table} VALUES
+                    (1, 'west', ST_Transform(ST_SetSRID(ST_Point(-157.9077, 21.2953), 4326), 26904)),
+                    (2, 'east', ST_Transform(ST_SetSRID(ST_Point(-157.8059, 21.3674), 4326), 26904));
+                """);
+
+            var published = await PublishLayerAsync(new PublishLayerRequest
+            {
+                Schema = "public",
+                Table = table,
+                LayerName = "UTM Honolulu",
+                ServiceName = _serviceName,
+                GeometryColumn = "geom",
+                GeometryType = "Point",
+                Srid = 26904,
+                PrimaryKey = "id",
+                Fields = _idNameFields,
+                Enabled = true
+            });
+            TrackPublishedLayer(published);
+
+            await AssertFeatureServerExtentAsync(
+                $"/rest/services/{_serviceName}/FeatureServer/{published.ServiceLayerIndex}?f=json",
+                26904, (613302.2939, 2355222.5932, 623802.3397, 2363280.2266), "extent");
+            await AssertFeatureServerExtentAsync(
+                $"/rest/services/{_serviceName}/FeatureServer?f=json",
+                26904, (613302.2939, 2355222.5932, 623802.3397, 2363280.2266), "fullExtent");
+
+            var copiedIndex = await CopyLayerInFixtureSchemaAsync(published.StorageLayerId, "UTM Honolulu copy");
+
+            await AssertFeatureServerExtentAsync(
+                $"/rest/services/{_serviceName}/FeatureServer/{copiedIndex}?f=json",
+                26904, (613302.2939, 2355222.5932, 623802.3397, 2363280.2266), "extent");
+            await AssertFeatureServerExtentAsync(
+                $"/rest/services/{_serviceName}/FeatureServer?f=json",
+                26904, (613302.2939, 2355222.5932, 623802.3397, 2363280.2266), "fullExtent");
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
+        }
+    }
+
+    private async Task<int> CopyLayerInFixtureSchemaAsync(int sourceLayerId, string targetLayerName)
+    {
+        var previousSchema = SchemaContext.AmbientCurrentSchema;
+        var schemaContext = new SchemaContext();
+        try
+        {
+            // PublishLayerAsync ran over HTTP with X-Honua-Test-Schema, so align the
+            // ambient schema before invoking in-process services against the same graph.
+            schemaContext.CurrentSchema = _fixture.CurrentSchema;
+            var copied = await _fixture.GetService<IFeatureLayerCopyService>().CopyAsync(
+                sourceLayerId, targetLayerName, new FeatureQuery(),
+                Guid.NewGuid().ToString("N"), 1_000_000, CancellationToken.None);
+            var snapshot = await _fixture.GetService<IMetadataV2GraphProvider>().GetCurrentAsync();
+            var copiedResource = snapshot.Index.ResourcesByStorageLayerId[copied.LayerId];
+            return snapshot.Graph.Publications
+                .First(p => p.ResourceId == copiedResource.Metadata.Id && snapshot.IsRoutable(p))
+                .LayerIndex ?? throw new InvalidOperationException("Copied layer publication has no layer index.");
+        }
+        finally
+        {
+            schemaContext.CurrentSchema = previousSchema;
+        }
+    }
+
+    private async Task AssertFeatureServerExtentAsync(
+        string url, int expectedWkid, (double MinX, double MinY, double MaxX, double MaxY) expected, string propertyName)
+    {
+        using var response = await _client.GetAsync(url);
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var document = JsonDocument.Parse(payload);
+        var extent = document.RootElement.GetProperty(propertyName);
+        extent.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(expectedWkid);
+        extent.GetProperty("xmin").GetDouble().Should().BeApproximately(expected.MinX, 1.0);
+        extent.GetProperty("ymin").GetDouble().Should().BeApproximately(expected.MinY, 1.0);
+        extent.GetProperty("xmax").GetDouble().Should().BeApproximately(expected.MaxX, 1.0);
+        extent.GetProperty("ymax").GetDouble().Should().BeApproximately(expected.MaxY, 1.0);
     }
 
     private PublishLayerRequest ProjectedEdgeRequest(string table) => new()

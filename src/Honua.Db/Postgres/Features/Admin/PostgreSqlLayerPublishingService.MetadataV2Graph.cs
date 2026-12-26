@@ -938,7 +938,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 ? resource with
                 {
                     Metadata = resource.Metadata with { UpdatedAt = refreshedAt },
-                    Spatial = (resource.Spatial ?? new MetadataV2ObjectSpatial()) with { Bbox = ToBbox(extent.Spatial) },
+                    Spatial = (resource.Spatial ?? new MetadataV2ObjectSpatial()) with { Bbox = ToResourceBbox(extent.Spatial, resource.ReadSrid()) },
                     Temporal = WithTimeSpan(resource.Temporal, extent.Temporal),
                 }
                 : resource)
@@ -955,6 +955,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         => extent is null
             ? null
             : new MetadataV2Bbox { West = extent.MinX, South = extent.MinY, East = extent.MaxX, North = extent.MaxY };
+
+    private static MetadataV2Bbox? ToResourceBbox(LayerExtentInsert? extent, int? resourceSrid)
+        => extent is { } spatial && (!resourceSrid.HasValue || spatial.Srid == resourceSrid.Value)
+            ? ToBbox(spatial)
+            : null;
 
     internal static MetadataV2Service BuildPublishedService(
         MetadataV2Graph graph,
@@ -1082,7 +1087,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             {
                 SpatialReference = CreateSpatialReference(srid),
                 GeometryType = MapMetadataV2GeometryType(geometryType),
-                Bbox = extent.Spatial is { } spatial && spatial.Srid == srid ? ToBbox(spatial) : null,
+                Bbox = ToResourceBbox(extent.Spatial, srid),
                 PrimaryGeometryField = geometryColumn,
                 StorageCrs = CreateSpatialReference(storageSrid),
                 StorageCrsCoordinateEpoch = storageCoordinateEpoch
