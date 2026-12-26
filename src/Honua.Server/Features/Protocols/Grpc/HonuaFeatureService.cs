@@ -527,7 +527,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         internal required string Fingerprint { get; init; }
     }
 
-    internal const string EditConflictErrorCode = "edit_conflict";
+    internal const string EditConflictErrorCode = GrpcExceptionInterceptor.EditConflictErrorCode;
     internal const string CommitOutcomeUnknownErrorCode = "commit_outcome_unknown";
 
     private static RpcException OutcomeMayHaveCommitted() => CommitOutcomeUnknown(

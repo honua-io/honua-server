@@ -13,6 +13,7 @@ namespace Honua.Server.Features.Protocols.Grpc;
 
 internal sealed class GrpcExceptionInterceptor(ILogger<GrpcExceptionInterceptor> logger) : Interceptor
 {
+    internal const string EditConflictErrorCode = "edit_conflict";
     private readonly ILogger<GrpcExceptionInterceptor> _logger = logger;
 
     public override async Task<TResponse> UnaryServerHandler<TRequest, TResponse>(
@@ -131,7 +132,7 @@ internal sealed class GrpcExceptionInterceptor(ILogger<GrpcExceptionInterceptor>
         {
             return new RpcException(
                 new Status(grpcStatusCode, mapping.Detail),
-                new Metadata { { BackpressureMetadata.ErrorCodeKey, HonuaFeatureService.EditConflictErrorCode } });
+                new Metadata { { BackpressureMetadata.ErrorCodeKey, EditConflictErrorCode } });
         }
 
         return new RpcException(new Status(grpcStatusCode, mapping.Detail));
