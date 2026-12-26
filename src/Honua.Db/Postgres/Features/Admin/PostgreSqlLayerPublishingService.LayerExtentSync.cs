@@ -30,6 +30,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private sealed record ServiceLayerExtentRefresh(string ServiceName, IReadOnlyCollection<int> LayerIds, LayerStorageScope StorageScope)
     {
         public Action<MetadataV2Graph>? VerifyAccess { get; init; }
+
+        public bool IsolateLayerFailures { get; init; }
     }
 
     public async Task<IReadOnlyList<LayerExtentRefreshResult>> RefreshEditedLayerExtentsAsync(
@@ -134,7 +136,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 connection, transaction, editedService.Value.ToHashSet(), connectionId: null, cancellationToken)
             .ConfigureAwait(false);
         var (result, snapshot, hasLayerFailure) = await RefreshServiceLayerExtentsAsync(
-                transactions, new ServiceLayerExtentRefresh(editedService.Key, editedService.Value, storageScope), cancellationToken)
+                transactions,
+                new ServiceLayerExtentRefresh(editedService.Key, editedService.Value, storageScope) { IsolateLayerFailures = true },
+                cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
@@ -147,7 +151,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         var transaction = transactions.Catalog;
-        var refreshed = await RefreshLayersAsync(transactions, refresh.LayerIds, cancellationToken)
+        var refreshed = await RefreshLayersAsync(transactions, refresh, cancellationToken)
             .ConfigureAwait(false);
         var (layers, refreshedExtents, refreshedLayers) = (refreshed.Layers, refreshed.Extents, refreshed.Sources);
         var anyLayerExtentChanged = refreshed.AnyExtentChanged;
@@ -191,9 +195,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private async Task<RefreshedLayers> RefreshLayersAsync(
         PublicationTransactions transactions,
-        IReadOnlyCollection<int> layerIds,
+        ServiceLayerExtentRefresh refresh,
         CancellationToken cancellationToken)
     {
+        var layerIds = refresh.LayerIds;
         var layers = new List<LayerExtentRefreshLayerResult>(layerIds.Count);
         var extents = new Dictionary<int, LayerExtentInsert?>(layerIds.Count);
         var sources = new Dictionary<int, LayerExtentRefreshMetadata>(layerIds.Count);
@@ -202,7 +207,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // Ascending order, so concurrent refreshes take the layer row locks in the same order.
         foreach (var layerId in layerIds.Order())
         {
-            var layerResult = await TryRefreshSingleLayerAsync(transactions, layerId, cancellationToken).ConfigureAwait(false);
+            var layerResult = refresh.IsolateLayerFailures
+                ? await TryRefreshSingleLayerAsync(transactions, layerId, cancellationToken).ConfigureAwait(false)
+                : (Result: await RefreshLayerExtentAsync(transactions.Catalog, transactions.Source, layerId, cancellationToken).ConfigureAwait(false), Failed: false);
             if (layerResult.Failed)
             {
                 hasFailure = true;
