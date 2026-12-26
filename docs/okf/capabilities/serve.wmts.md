@@ -30,6 +30,8 @@ The facts above come from the server's capability registry and capability matrix
 ## Availability
 
 Status is **preview**.
-These runtime IDs are **enabled by default** (no `Capabilities:Experimental:*:Enabled` switch is required). Check `GET /api/v1/capabilities/manifest` for runtime availability; edition licensing still applies.
+Read the following runtime IDs in `GET /api/v1/capabilities/manifest` before calling their routes. `available: true` means the routes are served. `available: false` with `reasonCode: experimental-disabled` means they return 404 until the corresponding switch below is `true` (or the global `Capabilities:Experimental:Enabled`). Edition licensing still applies.
 
-- `serve.wmts`: enabled by default.
+- `serve.wmts`: `Capabilities:Experimental:serve.wmts:Enabled`, or container environment variable `Capabilities__Experimental__serve.wmts__Enabled`.
+
+A POSIX shell cannot `export` a name containing `.` or `-`.

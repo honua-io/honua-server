@@ -30,6 +30,4 @@ The facts above come from the server's capability registry and capability matrix
 ## Availability
 
 Status is **preview**.
-These runtime IDs are **enabled by default** (no `Capabilities:Experimental:*:Enabled` switch is required). Check `GET /api/v1/capabilities/manifest` for runtime availability; edition licensing still applies.
-
-- `process.ogc-api-processes`: enabled by default.
+This capability has no runtime manifest ID in the published crosswalk. Do not infer a per-capability experimental switch from its licensing key.
