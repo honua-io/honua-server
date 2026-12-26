@@ -145,7 +145,7 @@ internal sealed partial class GdalVectorConvertJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(80, "Encoding conversion artifact", cancellationToken).ConfigureAwait(false);
 
-            var (publishPath, publishContentType) = PreparePublishArtifact(workspace, outputPath, (targetFormat, targetMeta.ContentType));
+            var (publishPath, publishContentType) = PreparePublishArtifact(workspace, outputPath, targetMeta);
             var outputLength = new FileInfo(publishPath).Length;
             if (outputLength == 0)
             {
@@ -180,9 +180,9 @@ internal sealed partial class GdalVectorConvertJobExecutor(
     private static (string Path, string ContentType) PreparePublishArtifact(
         string workspace,
         string outputPath,
-        (string TargetFormat, string ContentType) target)
+        (string Extension, string ContentType) target)
     {
-        if (!string.Equals(target.TargetFormat, "ESRI Shapefile", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(target.Extension, ".shp", StringComparison.OrdinalIgnoreCase))
         {
             return (outputPath, target.ContentType);
         }

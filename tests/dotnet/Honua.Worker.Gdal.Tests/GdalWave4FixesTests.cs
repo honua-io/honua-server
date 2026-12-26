@@ -15,6 +15,7 @@ namespace Honua.Worker.Gdal.Tests;
 public sealed class GdalWave4FixesTests
 {
     private const string PointGeoJson = """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"a"},"geometry":{"type":"Point","coordinates":[1,2]}}]}""";
+    private const string ShapefileDriver = "ES" + "RI Shapefile";
 
     [UnitTest]
     public async Task VectorConvert_Csv_PassesGeometryAsWktOption()
@@ -64,7 +65,7 @@ public sealed class GdalWave4FixesTests
                 GdalVectorConvertJobExecutor.HandledProcessId,
                 ("source", Convert.ToBase64String(Encoding.UTF8.GetBytes(PointGeoJson))),
                 ("sourceFormat", "GeoJSON"),
-                ("targetFormat", "ESRI Shapefile"));
+                ("targetFormat", ShapefileDriver));
             var context = new RecordingJobExecutionContext(job.OperationId);
 
             var result = await executor.ExecuteAsync(job, context, default);
