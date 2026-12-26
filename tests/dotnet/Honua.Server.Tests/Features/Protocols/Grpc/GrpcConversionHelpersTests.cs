@@ -976,4 +976,31 @@ public sealed class GrpcConversionHelpersTests
         proto.Point.Z.Should().Be(12.346);
         proto.Point.M.Should().Be(99.876);
     }
+
+    [UnitTest]
+    public void ToFeatureEditBatch_UpdateWithoutFeatureIdAndOnlyIdAttribute_ThrowsArgumentException()
+    {
+        var update = new Proto.Feature();
+        update.Attributes["id"] = new Proto.AttributeValue { Int64Value = 99L };
+        var request = new Proto.ApplyEditsRequest { Updates = { update } };
+
+        var act = () => GrpcConversionHelpers.ToFeatureEditBatch(request);
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("*positive id*");
+    }
+
+    [UnitTest]
+    public void ToFeatureEditBatch_UpdateWithFeatureIdOrObjectIdAttribute_Succeeds()
+    {
+        var withFeatureId = new Proto.Feature { Id = 7L };
+        withFeatureId.Attributes["id"] = new Proto.AttributeValue { Int64Value = 99L };
+        var withObjectIdAttr = new Proto.Feature();
+        withObjectIdAttr.Attributes["objectid"] = new Proto.AttributeValue { Int64Value = 8L };
+        var request = new Proto.ApplyEditsRequest { Updates = { withFeatureId, withObjectIdAttr } };
+
+        var batch = GrpcConversionHelpers.ToFeatureEditBatch(request);
+
+        batch.Updates.Select(static f => f.Id).Should().Equal(7L, 8L);
+    }
 }

@@ -358,6 +358,7 @@ internal static partial class FeatureServerEndpoints
         using var writer = new AppendWriter(context, new AppendWriteRequest(serviceId, layerId, features)
         {
             RollbackOnFailure = appendOptions.RollbackOnFailure,
+            SkipInserts = appendOptions.SkipInserts,
             GdbVersion = gdbVersion,
             Claim = heldReservation is { } claimScope && heldReservationToken is { } claimToken
                 ? idempotencyStore!.ClaimReceipt(claimScope, claimToken)

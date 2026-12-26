@@ -22,6 +22,8 @@ internal sealed record AppendWriteRequest(string ServiceId, int LayerId, GeoServ
 {
     public required bool RollbackOnFailure { get; init; }
 
+    public bool SkipInserts { get; init; }
+
     public string? GdbVersion { get; init; }
 
     public AppendUpsert? Upsert { get; init; }
@@ -76,7 +78,9 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
         var expectedAbsences = ImmutableArray<ExpectedAbsence>.Empty;
         if (request.Upsert is { } upsert)
         {
-            var (found, error) = await FindMatchesInTurnAsync(upsert, cancellationToken).ConfigureAwait(false);
+            var (found, error) = request.SkipInserts
+                ? await FindMatchesAsync(upsert, cancellationToken).ConfigureAwait(false)
+                : await FindMatchesInTurnAsync(upsert, cancellationToken).ConfigureAwait(false);
             if (found is null)
             {
                 return new AppendWriteResult(
@@ -85,6 +89,16 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
 
             partition = FeatureServerEndpoints.PartitionAppendFeatures(request.Features, found.ObjectIdByKey, upsert.MatchField);
             expectedAbsences = found.ExpectedAbsences;
+        }
+
+        if (request.SkipInserts)
+        {
+            partition = new AppendPartition([], partition.Updates) { UpdatePositions = partition.UpdatePositions };
+            expectedAbsences = ImmutableArray<ExpectedAbsence>.Empty;
+            if (partition.Updates.Length == 0)
+            {
+                return EmptySkipInsertsResult(partition);
+            }
         }
 
         var edits = FeatureServerEndpoints.CreateAppendApplyEditsRequest(
@@ -99,6 +113,17 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
             new ApplyEditsIdempotencyChoice(null) { WriteOutcome = Outcome },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return new AppendWriteResult(result, partition);
+    }
+
+    private AppendWriteResult EmptySkipInsertsResult(AppendPartition partition)
+    {
+        Outcome.MayHaveCommitted = false;
+        return new AppendWriteResult(
+            Results.Json(
+                new ApplyEditsResponse { Success = true, AddResults = [], UpdateResults = [] },
+                FeatureServerJsonContext.Default.ApplyEditsResponse,
+                contentType: "application/json"),
+            partition);
     }
 
     // Upserts that add keys to a layer queue here before they hold a connection, so a busy layer cannot use up

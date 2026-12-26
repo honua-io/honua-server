@@ -74,4 +74,21 @@ public sealed class StacSearchBodyErrorTests : IAsyncLifetime
         JsonElement.Parse(text).GetProperty("detail").GetString()
             .Should().Be("Content type 'text/plain; charset=utf-8' is not supported on '/stac/search'.");
     }
+
+    [IntegrationTest]
+    [Operation(Operations.StacSearch)]
+    [Endpoint("POST /stac/search")]
+    public async Task SearchPost_WithoutContentType_ReturnsUnsupportedMediaTypeProblem()
+    {
+        using var content = new ByteArrayContent(Encoding.UTF8.GetBytes("{}"));
+        content.Headers.ContentType = null;
+
+        var response = await _fixture.Client.PostAsync("/stac/search", content);
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType, text);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        JsonElement.Parse(text).GetProperty("detail").GetString()
+            .Should().Be("STAC search POST requests must use Content-Type 'application/json'.");
+    }
 }
