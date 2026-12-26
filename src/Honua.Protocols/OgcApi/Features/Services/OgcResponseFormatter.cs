@@ -425,7 +425,7 @@ internal static partial class OgcResponseFormatter
     {
         var builder = new StringBuilder();
         var escapedId = CreateGmlId(feature.Id, "feature_");
-        builder.AppendLine($"<app:Feature xmlns:app=\"{OgcFeaturesUtilities.AppNamespace}\" xmlns:gml=\"{OgcFeaturesUtilities.GmlNamespace}\" gml:id=\"{escapedId}\">");
+        builder.AppendLine($"<app:Feature xmlns:app=\"{OgcFeaturesUtilities.AppNamespace}\" xmlns:gml=\"{OgcFeaturesUtilities.GmlNamespace}\" xmlns:xsi=\"{OgcFeaturesUtilities.XsiNamespace}\" gml:id=\"{escapedId}\">");
         using var writer = new StringWriter(builder, CultureInfo.InvariantCulture);
         WriteGmlGeometryProperty(writer, feature.GeometryGml, "  ", escapedId, outputCrsUri, outputAxisOrder);
         WriteGmlProperties(writer, feature.Attributes, "  ", hiddenFields);
@@ -782,22 +782,15 @@ internal static partial class OgcResponseFormatter
             return;
         }
 
+        using var writer = new StringWriter(builder, CultureInfo.InvariantCulture);
         foreach (var (key, value) in properties)
         {
-            if (value == null)
-            {
-                continue;
-            }
-
             if (FeatureAttributeVisibility.IsInternalAttribute(key))
             {
                 continue;
             }
 
-            var safeKey = EscapeXmlAttribute(key);
-            var safeValue = OutputText.EscapeXml(value.ToString());
-
-            builder.AppendLine($"{indent}<app:property name=\"{safeKey}\">{safeValue}</app:property>");
+            WriteGmlProperty(writer, new GmlPropertyEntry(key, value, indent));
         }
     }
 
@@ -872,15 +865,50 @@ internal static partial class OgcResponseFormatter
 
         foreach (var (key, value) in properties)
         {
-            if (value == null || hiddenFields?.Contains(key) == true)
+            if (hiddenFields?.Contains(key) == true)
             {
                 continue;
             }
 
-            var safeKey = EscapeXmlAttribute(key);
-            var safeValue = OutputText.EscapeXml(value.ToString());
-
-            writer.WriteLine($"{indent}<app:property name=\"{safeKey}\">{safeValue}</app:property>");
+            WriteGmlProperty(writer, new GmlPropertyEntry(key, value, indent));
         }
+    }
+
+    private readonly record struct GmlPropertyEntry(string Key, object? Value, string Indent);
+
+    // Represent nulls with xsi:nil="true" and array attributes as repeated property elements
+    // so GML matches GeoJSON attributes and round-trips through GmlFormatReader.
+    private static void WriteGmlProperty(TextWriter writer, GmlPropertyEntry entry)
+    {
+        var (key, value, indent) = entry;
+        var safeKey = EscapeXmlAttribute(key);
+        if (value is null or JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+        {
+            writer.WriteLine($"{indent}<app:property name=\"{safeKey}\" xsi:nil=\"true\" />");
+            return;
+        }
+
+        if (value is JsonElement { ValueKind: JsonValueKind.Array } array)
+        {
+            foreach (var item in array.EnumerateArray())
+            {
+                WriteGmlProperty(writer, entry with { Value = item });
+            }
+
+            return;
+        }
+
+        if (value is System.Collections.IEnumerable enumerable and not string and not byte[] and not System.Collections.IDictionary)
+        {
+            foreach (var item in enumerable)
+            {
+                WriteGmlProperty(writer, entry with { Value = item });
+            }
+
+            return;
+        }
+
+        var safeValue = OutputText.EscapeXml(value.ToString());
+        writer.WriteLine($"{indent}<app:property name=\"{safeKey}\">{safeValue}</app:property>");
     }
 }
