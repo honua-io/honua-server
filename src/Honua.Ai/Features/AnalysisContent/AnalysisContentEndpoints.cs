@@ -113,20 +113,11 @@ internal static partial class AnalysisContentEndpoints
                 return RedactedInputProblem(context);
             }
 
-            var result = await service.CreateItemAsync(
-                new CreateAnalysisContentItemCommand(
-                    request.Kind,
-                    request.Name,
-                    request.Title,
-                    request.SavedQuery,
-                    request.AnalysisPackage),
-                context.User,
-                context.RequestAborted).ConfigureAwait(false);
-
-            var response = ToItemResponse(result);
+            var command = new CreateAnalysisContentItemCommand(
+                request.Kind, request.Name, request.Title, request.SavedQuery, request.AnalysisPackage);
+            var result = await service.CreateItemAsync(command, context.User, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(
-                response,
-                AnalysisContentApiJsonContext.Default.AnalysisContentItemResponse,
+                ToItemResponse(result), AnalysisContentApiJsonContext.Default.AnalysisContentItemResponse,
                 statusCode: StatusCodes.Status201Created);
         }
         catch (Exception ex) when (TryMapException(ex, context, out var problem))
@@ -317,20 +308,12 @@ internal static partial class AnalysisContentEndpoints
                 return RedactedInputProblem(context);
             }
 
-            var result = await service.AddVersionAsync(
-                definitionId,
-                new CreateAnalysisContentVersionCommand(
-                    request.SavedQuery,
-                    request.AnalysisPackage,
-                    request.BasedOnVersionId,
-                    request.CreatedFromJobId,
-                    request.CreatedFromArtifactIds),
-                context.User,
-                context.RequestAborted).ConfigureAwait(false);
-
+            var command = new CreateAnalysisContentVersionCommand(
+                request.SavedQuery, request.AnalysisPackage, request.BasedOnVersionId,
+                request.CreatedFromJobId, request.CreatedFromArtifactIds);
+            var result = await service.AddVersionAsync(definitionId, command, context.User, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(
-                ToVersionResponse(result),
-                AnalysisContentApiJsonContext.Default.AnalysisContentVersionResponse,
+                ToVersionResponse(result), AnalysisContentApiJsonContext.Default.AnalysisContentVersionResponse,
                 statusCode: StatusCodes.Status201Created);
         }
         catch (Exception ex) when (TryMapException(ex, context, out var problem))
