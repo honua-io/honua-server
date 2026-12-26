@@ -59,5 +59,7 @@ public static class ManifestCapabilityRoster
         "edit.geoservices-version-tokens",
         "versioning.branch",
         "operate.status",
+        "identity.portal-sharing",
+        "process.ogc-api-processes",
     ];
 }
