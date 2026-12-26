@@ -279,6 +279,11 @@ internal static class ContentPublicationEndpoints
                 return ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status404NotFound, "Content publication not found.");
             }
 
+            if (!CanReadVersionDocument(request.Context, detail.Route, resolved))
+            {
+                return AdminDataReadAuthority.RequireEveryLayer(request.Context)!;
+            }
+
             activity?.SetTag(ContentPublicationTelemetry.TagPublicationId, request.PublicationId);
             activity?.SetTag(ContentPublicationTelemetry.TagRevision, resolved.Revision);
             request.Context.Response.Headers.ETag = $"\"{detail.Route.Etag}\"";
@@ -298,6 +303,14 @@ internal static class ContentPublicationEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status500InternalServerError, "An internal error occurred while retrieving the version document.");
         }
     }
+
+    private static bool CanReadVersionDocument(
+        HttpContext context,
+        ContentPublicationRouteState route,
+        ContentPublicationVersion resolved)
+        => AdminDataReadAuthority.CoversEveryLayer(context)
+            || (route.Policy.Visibility == ContentPublicationVisibility.Public
+                && string.Equals(resolved.VersionId, route.ActiveVersionId, StringComparison.Ordinal));
 
     private static ContentPublicationVersionDocument BuildVersionDocument(
         ContentPublicationVersion resolved,

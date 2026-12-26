@@ -1,13 +1,17 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
+using System.Text;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.AnalysisContent.Abstractions;
 using Honua.Core.Features.AnalysisContent.Domain;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Validation.Contracts;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Ai.AnalysisContent;
@@ -104,6 +108,11 @@ internal static partial class AnalysisContentEndpoints
     {
         try
         {
+            if (HasRedactedInlineInput(request.AnalysisPackage))
+            {
+                return RedactedInputProblem(context);
+            }
+
             var result = await service.CreateItemAsync(
                 new CreateAnalysisContentItemCommand(
                     request.Kind,
@@ -142,6 +151,7 @@ internal static partial class AnalysisContentEndpoints
         try
         {
             var result = await service.GetItemAsync(definitionId, context.RequestAborted).ConfigureAwait(false);
+            result = RedactItemForCaller(context, result);
             return Results.Json(ToItemResponse(result), AnalysisContentApiJsonContext.Default.AnalysisContentItemResponse);
         }
         catch (Exception ex) when (TryMapException(ex, context, out var problem))
@@ -275,6 +285,7 @@ internal static partial class AnalysisContentEndpoints
                 definitionId,
                 contentVersion,
                 context.RequestAborted).ConfigureAwait(false);
+            result = RedactVersionForCaller(context, result);
             return Results.Json(
                 ToVersionResponse(result),
                 AnalysisContentApiJsonContext.Default.AnalysisContentVersionResponse);
@@ -301,6 +312,11 @@ internal static partial class AnalysisContentEndpoints
     {
         try
         {
+            if (HasRedactedInlineInput(request.AnalysisPackage))
+            {
+                return RedactedInputProblem(context);
+            }
+
             var result = await service.AddVersionAsync(
                 definitionId,
                 new CreateAnalysisContentVersionCommand(
@@ -434,6 +450,11 @@ internal static partial class AnalysisContentEndpoints
         try
         {
             var artifact = await service.GetArtifactAsync(artifactId, context.RequestAborted).ConfigureAwait(false);
+            if (!await CanReadArtifactUriAsync(context, artifact).ConfigureAwait(false))
+            {
+                artifact = artifact with { Uri = null };
+            }
+
             var binding = new ArtifactBindingRef
             {
                 ArtifactId = artifact.ArtifactId,
@@ -561,6 +582,86 @@ internal static partial class AnalysisContentEndpoints
 
         return false;
     }
+
+    private const string RedactedDataUriPrefix = "redacted:data-uri:";
+
+    private static IResult RedactedInputProblem(HttpContext context)
+        => ProblemDetailsHelpers.CreateAdminProblem(
+            context,
+            StatusCodes.Status400BadRequest,
+            ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+            "Redacted inline data URIs cannot be saved back to an analysis package.");
+
+    private static bool CanReadAnalysisData(HttpContext context, string? ownerId)
+        => AdminDataReadAuthority.CoversEveryLayer(context)
+            || (!string.IsNullOrWhiteSpace(ownerId) && CanonicalSecurityActor.IsActor(context.User, ownerId));
+
+    private static async Task<bool> CanReadArtifactUriAsync(HttpContext context, ResultArtifactRecord artifact)
+    {
+        if (AdminDataReadAuthority.CoversEveryLayer(context))
+        {
+            return true;
+        }
+
+        var jobService = context.RequestServices.GetService<GeoprocessingJobService>();
+        if (jobService is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var job = await jobService.GetJobAsync(artifact.JobId, context.User, context.RequestAborted).ConfigureAwait(false);
+            return CanonicalSecurityActor.IsActor(context.User, job.Audit?.SubmitterSecurityContext?.PrincipalId);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            return false;
+        }
+    }
+
+    private static AnalysisContentItemResult RedactItemForCaller(HttpContext context, AnalysisContentItemResult result)
+        => CanReadAnalysisData(context, result.Item.OwnerId ?? result.Item.CreatedBy) || result.Version.AnalysisPackage is null
+            ? result
+            : result with { Version = RedactVersionInlineInputs(result.Version) };
+
+    private static AnalysisContentVersionResult RedactVersionForCaller(HttpContext context, AnalysisContentVersionResult result)
+        => CanReadAnalysisData(context, result.Item.OwnerId ?? result.Item.CreatedBy) || result.Version.AnalysisPackage is null
+            ? result
+            : result with { Version = RedactVersionInlineInputs(result.Version) };
+
+    private static AnalysisContentVersion RedactVersionInlineInputs(AnalysisContentVersion version)
+    {
+        var package = version.AnalysisPackage!;
+        var parameters = package.Parameters.ToDictionary(static p => p.Key, static p => RedactInlineValue(p.Value), StringComparer.Ordinal);
+        var steps = package.Plan.Steps.Select(static step => step with
+        {
+            Inputs = step.Inputs.ToDictionary(static p => p.Key, static p => RedactInlineValue(p.Value), StringComparer.Ordinal),
+        }).ToArray();
+        return version with
+        {
+            AnalysisPackage = package with { Parameters = parameters, Plan = package.Plan with { Steps = steps } },
+        };
+    }
+
+    private static string RedactInlineValue(string value)
+    {
+        if (!value.TrimStart().StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return value;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(value);
+        return $"{RedactedDataUriPrefix}bytes={bytes.Length}:sha256={Convert.ToHexStringLower(SHA256.HashData(bytes))}";
+    }
+
+    private static bool HasRedactedInlineInput(AnalysisPackageContent? package)
+        => package is not null
+            && (package.Parameters.Values.Any(IsRedactedValue)
+                || package.Plan.Steps.Any(static step => step.Inputs.Values.Any(IsRedactedValue)));
+
+    private static bool IsRedactedValue(string value)
+        => value.StartsWith(RedactedDataUriPrefix, StringComparison.OrdinalIgnoreCase);
 
     private static AnalysisContentItemResponse ToItemResponse(AnalysisContentItemResult result)
         => new() { Item = result.Item, Version = result.Version };
