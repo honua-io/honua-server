@@ -39,7 +39,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
     [Endpoint("GET /api/v1/admin/version")]
     public async Task MtlsEnabled_ModeDisabled_ValidBearerToken_ReturnsOk()
     {
-        using var factory = CreateFactory(mode: "Disabled");
+        using var factory = CreateFactory(new CoexistenceFactoryOptions("Disabled"));
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt());
@@ -51,7 +51,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
     [Endpoint("GET /api/v1/admin/version")]
     public async Task MtlsEnabled_ModeOptional_ValidBearerWithoutCertificate_ReturnsOk()
     {
-        using var factory = CreateFactory(mode: "Optional");
+        using var factory = CreateFactory(new CoexistenceFactoryOptions("Optional"));
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt());
@@ -69,11 +69,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
             AdminSanUri);
         using var _1 = trustedCa;
         using var _2 = trustedLeaf;
-        using var factory = CreateFactory(
-            mode: "Optional",
-            trustedCa: trustedCa,
-            sanUri: AdminSanUri,
-            role: "admin");
+        using var factory = CreateFactory(new CoexistenceFactoryOptions("Optional", trustedCa, AdminSanUri, "admin"));
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt(), trustedLeaf);
@@ -100,11 +96,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
             AdminSanUri);
         using var _3 = untrustedCa;
         using var _4 = untrustedLeaf;
-        using var factory = CreateFactory(
-            mode: "Optional",
-            trustedCa: trustedCa,
-            sanUri: AdminSanUri,
-            role: "admin");
+        using var factory = CreateFactory(new CoexistenceFactoryOptions("Optional", trustedCa, AdminSanUri, "admin"));
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt(), untrustedLeaf);
@@ -118,7 +110,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
     [Endpoint("GET /api/v1/admin/version")]
     public async Task MtlsEnabled_ModeRequiredForAdmin_ValidBearerWithoutCertificate_RejectsWith401()
     {
-        using var factory = CreateFactory(mode: "RequiredForAdmin");
+        using var factory = CreateFactory(new CoexistenceFactoryOptions("RequiredForAdmin"));
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt());
@@ -141,11 +133,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
             ViewerSanUri);
         using var _1 = trustedCa;
         using var _2 = trustedLeaf;
-        using var factory = CreateFactory(
-            mode: "RequiredForAdmin",
-            trustedCa: trustedCa,
-            sanUri: ViewerSanUri,
-            role: "viewer");
+        using var factory = CreateFactory(new CoexistenceFactoryOptions("RequiredForAdmin", trustedCa, ViewerSanUri, "viewer"));
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt(), trustedLeaf);
@@ -165,11 +153,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
             AdminSanUri);
         using var _1 = trustedCa;
         using var _2 = trustedLeaf;
-        using var factory = CreateFactory(
-            mode: "RequiredForAdmin",
-            trustedCa: trustedCa,
-            sanUri: AdminSanUri,
-            role: "admin");
+        using var factory = CreateFactory(new CoexistenceFactoryOptions("RequiredForAdmin", trustedCa, AdminSanUri, "admin"));
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt(), trustedLeaf);
@@ -192,11 +176,31 @@ public sealed class ClientCertificateBearerCoexistenceTests
         return await client.SendAsync(request);
     }
 
-    private static WebApplicationFactory<Program> CreateFactory(
-        string mode,
-        X509Certificate2? trustedCa = null,
-        string? sanUri = null,
-        string? role = null)
+    private sealed record CoexistenceFactoryOptions(
+        string Mode,
+        X509Certificate2? TrustedCa = null,
+        string? SanUri = null,
+        string? Role = null);
+
+    private static WebApplicationFactory<Program> CreateFactory(CoexistenceFactoryOptions options)
+    {
+        var values = BuildFactorySettings(options);
+        return new TestWebApplicationFactory().WithWebHostBuilder(builder =>
+        {
+            foreach (var pair in values)
+            {
+                builder.UseSetting(pair.Key, pair.Value);
+            }
+
+            builder.ConfigureAppConfiguration((_, configBuilder) =>
+                configBuilder.AddInMemoryCollection(values));
+
+            builder.ConfigureServices(services =>
+                services.AddTransient<IStartupFilter, TrustedProxyRemoteIpStartupFilter>());
+        });
+    }
+
+    private static Dictionary<string, string?> BuildFactorySettings(CoexistenceFactoryOptions options)
     {
         var values = new Dictionary<string, string?>
         {
@@ -213,45 +217,40 @@ public sealed class ClientCertificateBearerCoexistenceTests
             ["Oidc:TokenValidation:EnableTokenReplayProtection"] = "false",
             ["Capabilities:Experimental:Enabled"] = "false",
             ["Capabilities:Experimental:security.mtls:Enabled"] = "true",
-            ["Authentication:ClientCertificates:Mode"] = mode,
+            ["Authentication:ClientCertificates:Mode"] = options.Mode,
             ["Authentication:ClientCertificates:EnvironmentId"] = "prod",
             ["Authentication:ClientCertificates:ForwardedCertificate:Enabled"] = "true",
             ["Authentication:ClientCertificates:ForwardedCertificate:HeaderName"] = ForwardedHeaderName,
             ["Authentication:ClientCertificates:ForwardedCertificate:Encoding"] = "Base64Der",
             ["Authentication:ClientCertificates:ForwardedCertificate:TrustedProxyNetworks:0"] = TrustedProxyIp,
         };
+        AddTrustProfileSettings(values, options);
+        return values;
+    }
 
-        if (trustedCa is not null && sanUri is not null && role is not null)
+    private static void AddTrustProfileSettings(
+        Dictionary<string, string?> values,
+        CoexistenceFactoryOptions options)
+    {
+        if (options.TrustedCa is null || options.SanUri is null || options.Role is null)
         {
-            values["Authentication:ClientCertificates:TrustProfiles:0:ProfileId"] = "prod-coexistence";
-            values["Authentication:ClientCertificates:TrustProfiles:0:EnvironmentId"] = "prod";
-            values["Authentication:ClientCertificates:TrustProfiles:0:Enabled"] = "true";
-            values["Authentication:ClientCertificates:TrustProfiles:0:AcceptedIssuerSubjects:0"] = trustedCa.Subject;
-            values["Authentication:ClientCertificates:TrustProfiles:0:CustomTrustAnchorCertificates:0"] = trustedCa.ExportCertificatePem();
-            values["Authentication:ClientCertificates:TrustProfiles:0:RequireChainTrust"] = "true";
-            values["Authentication:ClientCertificates:TrustProfiles:0:RequireClientAuthenticationEku"] = "true";
-            values["Authentication:ClientCertificates:TrustProfiles:0:AllowedSanTypes:0"] = "SanUri";
-            values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MappingId"] = "mapped-principal";
-            values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchType"] = "SanUri";
-            values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchValue"] = sanUri;
-            values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:PrincipalId"] = $"cert-{role}";
-            values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:DisplayName"] = $"Cert {role}";
-            values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:Roles:0"] = role;
+            return;
         }
 
-        return new TestWebApplicationFactory().WithWebHostBuilder(builder =>
-        {
-            foreach (var pair in values)
-            {
-                builder.UseSetting(pair.Key, pair.Value);
-            }
-
-            builder.ConfigureAppConfiguration((_, configBuilder) =>
-                configBuilder.AddInMemoryCollection(values));
-
-            builder.ConfigureServices(services =>
-                services.AddTransient<IStartupFilter, TrustedProxyRemoteIpStartupFilter>());
-        });
+        values["Authentication:ClientCertificates:TrustProfiles:0:ProfileId"] = "prod-coexistence";
+        values["Authentication:ClientCertificates:TrustProfiles:0:EnvironmentId"] = "prod";
+        values["Authentication:ClientCertificates:TrustProfiles:0:Enabled"] = "true";
+        values["Authentication:ClientCertificates:TrustProfiles:0:AcceptedIssuerSubjects:0"] = options.TrustedCa.Subject;
+        values["Authentication:ClientCertificates:TrustProfiles:0:CustomTrustAnchorCertificates:0"] = options.TrustedCa.ExportCertificatePem();
+        values["Authentication:ClientCertificates:TrustProfiles:0:RequireChainTrust"] = "true";
+        values["Authentication:ClientCertificates:TrustProfiles:0:RequireClientAuthenticationEku"] = "true";
+        values["Authentication:ClientCertificates:TrustProfiles:0:AllowedSanTypes:0"] = "SanUri";
+        values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MappingId"] = "mapped-principal";
+        values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchType"] = "SanUri";
+        values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchValue"] = options.SanUri;
+        values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:PrincipalId"] = $"cert-{options.Role}";
+        values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:DisplayName"] = $"Cert {options.Role}";
+        values["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:Roles:0"] = options.Role;
     }
 
     private static string GenerateAdminJwt()

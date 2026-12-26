@@ -492,15 +492,29 @@ internal sealed class ClientCertificateValidator(
 
     internal static bool TryParseTrustAnchor(string configuredCertificate, out X509Certificate2 anchor)
     {
-        var parsed = ParseTrustAnchor(configuredCertificate);
-        if (parsed is null)
+        if (string.IsNullOrWhiteSpace(configuredCertificate))
         {
             anchor = null!;
             return false;
         }
 
-        anchor = parsed;
-        return true;
+        var value = configuredCertificate.Trim();
+        try
+        {
+            if (value.Contains("-----BEGIN CERTIFICATE-----", StringComparison.Ordinal))
+            {
+                anchor = X509Certificate2.CreateFromPem(value);
+                return true;
+            }
+
+            anchor = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(value));
+            return true;
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
+        {
+            anchor = null!;
+            return false;
+        }
     }
 
     private static bool TryLoadCustomTrustAnchors(
