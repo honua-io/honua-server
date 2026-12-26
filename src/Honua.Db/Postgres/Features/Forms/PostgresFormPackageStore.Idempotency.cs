@@ -133,7 +133,10 @@ internal sealed partial class PostgresFormPackageStore
         command.Parameters.AddWithValue("status", NpgsqlDbType.Text, FormPackageStatus.Draft);
         AddVersionMutationParameters(command, row.Spec.Normalized, row.Hashes.ContentHash, row.Hashes.PolicyHash, row.Spec.ETag);
         command.Parameters.AddWithValue("created_by", NpgsqlDbType.Text, row.Spec.Actor);
-        command.Parameters.AddWithValue("reopened_from_version", NpgsqlDbType.Integer, (object?)row.Spec.ReopenedFromVersion ?? DBNull.Value);
+        command.Parameters.Add(new NpgsqlParameter("reopened_from_version", NpgsqlDbType.Integer)
+        {
+            Value = row.Spec.ReopenedFromVersion.HasValue ? row.Spec.ReopenedFromVersion.Value : DBNull.Value
+        });
         command.Parameters.AddWithValue("idempotency_scope", NpgsqlDbType.Text, row.Spec.Idempotency.Scope);
         command.Parameters.AddWithValue("idempotency_actor_hash", NpgsqlDbType.Text, row.Spec.Idempotency.ActorHash);
         command.Parameters.AddWithValue("idempotency_key", NpgsqlDbType.Text, row.Spec.Idempotency.Key);
