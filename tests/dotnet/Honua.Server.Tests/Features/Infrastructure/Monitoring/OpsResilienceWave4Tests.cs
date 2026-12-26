@@ -48,11 +48,7 @@ public sealed class OpsResilienceWave4Tests
                 tracker.Record(path, StatusCodes.Status200OK, now);
             }
 
-            var service = new OpsFindingsService(
-                new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
-                new StaticOptionsMonitor<Honua.ControlPlane.ControlPlaneOptions>(new Honua.ControlPlane.ControlPlaneOptions()),
-                Substitute.For<Honua.Alerts.IAlertDispatchHealth>(),
-                Substitute.For<IDeployPreflightProbe>());
+            var service = CreateFindingsService();
             var findings = await service.EvaluateAsync();
 
             var finding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleServingResourceErrors);
@@ -124,12 +120,7 @@ public sealed class OpsResilienceWave4Tests
                 Reason = "Catalog revision 42 watch ended without enough requests to compare (measured up to 4 before and 7 after; need 20 each).",
             }
         ]);
-        var service = new OpsFindingsService(
-            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
-            new StaticOptionsMonitor<Honua.ControlPlane.ControlPlaneOptions>(new Honua.ControlPlane.ControlPlaneOptions()),
-            Substitute.For<Honua.Alerts.IAlertDispatchHealth>(),
-            Substitute.For<IDeployPreflightProbe>(),
-            extendedSignals: new OpsFindingsExtendedSignals { CatalogActivationWatches = store });
+        var service = CreateFindingsService(new OpsFindingsExtendedSignals { CatalogActivationWatches = store });
 
         var findings = await service.EvaluateAsync();
 
@@ -161,6 +152,33 @@ public sealed class OpsResilienceWave4Tests
             Row("r1", activatedAt.AddMinutes(10), high),
         ]);
         Assert.True(judged.HadEnoughRequests);
+    }
+
+    private static OpsFindingsService CreateFindingsService(OpsFindingsExtendedSignals? extendedSignals = null)
+    {
+        var snapshot = new DeployPreflightSnapshot
+        {
+            Status = "ready",
+            ReadyForCoordinatedDeploy = true,
+            Message = "ready",
+            Readiness = new DeployPreflightReadinessSnapshot { IsReady = true, StatusCode = 200, Message = "ok" },
+            Migration = new DeployPreflightMigrationSnapshot
+            {
+                LifecycleStatus = "succeeded",
+                PlanAvailable = true,
+                HasPendingContractScripts = false,
+                PendingContractScripts = Array.Empty<string>(),
+            },
+        };
+        var probe = Substitute.For<IDeployPreflightProbe>();
+        probe.ProbeAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
+        probe.ProbeAsync(Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(snapshot);
+        return new OpsFindingsService(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
+            new StaticOptionsMonitor<Honua.ControlPlane.ControlPlaneOptions>(new Honua.ControlPlane.ControlPlaneOptions()),
+            Substitute.For<Honua.Alerts.IAlertDispatchHealth>(),
+            probe,
+            extendedSignals: extendedSignals);
     }
 
     private static OpsHealthLatencyRow Row(string replicaId, DateTimeOffset bucketStart, OpsHealthLatencyPoint point)

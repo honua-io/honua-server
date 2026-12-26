@@ -41,13 +41,16 @@ public sealed class CatalogActivationWatcherTests
     }
 
     [UnitTest]
-    public async Task RunOnceAsync_ExpiredActivation_ExpiresWithoutReadingTrafficOrPurging()
+    public async Task RunOnceAsync_ExpiredActivationWithoutTraffic_RecordsUnjudgedReasonWithoutPurging()
     {
         _store.ReadPendingAsync(default).ReturnsForAnyArgs(new[] { Watch() with { ActivatedAt = Now.AddHours(-1) } });
+        _health.ReadLatencyAsync(default, default, default, default).ReturnsForAnyArgs(Array.Empty<OpsHealthLatencyRow>());
         using var watcher = Watcher();
         await watcher.RunOnceAsync(default);
-        await _store.Received(1).ExpireAsync(1, Arg.Any<CancellationToken>());
-        await _health.DidNotReceiveWithAnyArgs().ReadLatencyAsync(default, default, default, default);
+        await _store.Received(1).ExpireInsufficientTrafficAsync(
+            1,
+            Arg.Is<string>(reason => reason.Contains("revision", StringComparison.OrdinalIgnoreCase)),
+            Arg.Any<CancellationToken>());
         await _cdn.DidNotReceiveWithAnyArgs().InvalidateAsync(default!, default);
     }
 

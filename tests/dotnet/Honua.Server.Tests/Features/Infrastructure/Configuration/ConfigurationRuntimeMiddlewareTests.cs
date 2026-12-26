@@ -93,9 +93,10 @@ public sealed class ConfigurationRuntimeMiddlewareTests
         var outage = new ConfigurationRuntimeMiddleware.DatabaseOutageState();
         var transient = new NpgsqlException("connection refused");
 
-        var first = CreateJsonContext("/api/v1/admin/metadata");
+        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var first = CreateJsonContext("/api/v1/admin/metadata", provider);
         await ConfigurationRuntimeMiddleware.HandleRefreshFailureAsync(first, logger, (transient, outage));
-        var second = CreateJsonContext("/api/v1/admin/metadata");
+        var second = CreateJsonContext("/api/v1/admin/metadata", provider);
         await ConfigurationRuntimeMiddleware.HandleRefreshFailureAsync(second, logger, (transient, outage));
         ConfigurationRuntimeMiddleware.RecordDatabaseRecovered(logger, outage);
         ConfigurationRuntimeMiddleware.RecordDatabaseRecovered(logger, outage);
@@ -109,9 +110,9 @@ public sealed class ConfigurationRuntimeMiddlewareTests
         logger.Messages.Count(m => m.Contains("outage ended", StringComparison.Ordinal)).Should().Be(1);
     }
 
-    private static DefaultHttpContext CreateJsonContext(string path)
+    private static DefaultHttpContext CreateJsonContext(string path, IServiceProvider requestServices)
     {
-        var context = new DefaultHttpContext();
+        var context = new DefaultHttpContext { RequestServices = requestServices };
         context.Request.Path = path;
         context.Request.Headers.Accept = "application/json";
         context.Response.Body = new MemoryStream();
