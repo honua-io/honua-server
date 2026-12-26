@@ -92,6 +92,42 @@ internal static class CollectionsEndpoints
         return endpoints;
     }
 
+    private static readonly AuthorizationOperation[] EditOperations =
+    [
+        AuthorizationOperation.Insert,
+        AuthorizationOperation.Update,
+        AuthorizationOperation.Delete
+    ];
+
+    internal static async Task<bool> IsCollectionEditableAsync(
+        HttpContext context,
+        OgcCollectionCacheEntry entry,
+        CancellationToken cancellationToken)
+    {
+        foreach (var operation in EditOperations)
+        {
+            if (LayerValidationHelpers.FindUndeclaredEditCapability(entry.Service, entry.Publication, operation) is not null)
+            {
+                continue;
+            }
+
+            if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
+                    context, entry.Resource, entry.Service, operation, cancellationToken).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            var rbacError = await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
+                context, entry.Resource, entry.Service, operation, cancellationToken).ConfigureAwait(false);
+            if (rbacError is null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static async Task<IResult> HandleGetCollections(
         HttpContext context,
         string? f,
@@ -217,18 +253,26 @@ internal static class CollectionsEndpoints
                 }
             }
 
+            var editableByPublicationId = new Dictionary<string, bool>(visiblePublications.Count, StringComparer.Ordinal);
+            foreach (var (pub, svc, res) in visiblePublications)
+            {
+                editableByPublicationId[pub.Metadata.Id] = await IsCollectionEditableAsync(
+                    context, new OgcCollectionCacheEntry(pub, svc, res), cancellationToken).ConfigureAwait(false);
+            }
+
             var result = await CollectionsCacheHelper.FormatCollectionsResponseAsync(
                 context,
                 outputFormat,
                 new CollectionsResponseFormatArgs
                 {
-                    CacheKey = CollectionsCacheHelper.BuildCollectionsKey(snapshot, context, visiblePublications),
+                    CacheKey = CollectionsCacheHelper.BuildCollectionsKey(snapshot, context, visiblePublications, editableByPublicationId),
                     BuildAsync = () => BuildCollectionsPayloadAsync(new CollectionsBuildArgs
                     {
                         Request = request,
                         BaseUrl = baseUrl,
                         OutputFormat = outputFormat,
                         VisiblePublications = visiblePublications,
+                        EditableByPublicationId = editableByPublicationId,
                         Snapshot = snapshot,
                         FeatureReader = featureReader,
                         CrsRegistry = crsRegistry,
@@ -331,13 +375,16 @@ internal static class CollectionsEndpoints
             var service = validation.Service;
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
+            var editable = await IsCollectionEditableAsync(
+                context, new OgcCollectionCacheEntry(publication, service, resource), cancellationToken).ConfigureAwait(false);
+
             var result = await CollectionsCacheHelper.FormatCollectionResponseAsync(
                 context,
                 outputFormat,
                 new CollectionResponseFormatArgs
                 {
                     CacheKey = CollectionsCacheHelper.BuildCollectionKey(
-                        snapshot, context, new OgcCollectionCacheEntry(publication, service, resource)),
+                        snapshot, context, new OgcCollectionCacheEntry(publication, service, resource), editable),
                     BuildAsync = () => BuildSingleCollectionPayloadAsync(new SingleCollectionBuildArgs
                     {
                         Request = request,
@@ -347,6 +394,7 @@ internal static class CollectionsEndpoints
                         Resource = resource,
                         Publication = publication,
                         Service = service,
+                        Editable = editable,
                         Snapshot = snapshot,
                         FeatureReader = featureReader,
                         CrsRegistry = crsRegistry,
@@ -512,13 +560,21 @@ internal static class CollectionsEndpoints
     {
         var collections = await OgcCommonUtilities.ProjectWithLimitedConcurrencyAsync(
             args.VisiblePublications,
-            async (entry, ct) => await CreateCollectionAsync(
-                entry.Resource, entry.Publication, entry.Service,
-                args.Snapshot, args.BaseUrl,
-                await ResolveCollectionReaderAsync(
-                    args.Request, CollectionLayer(args.Snapshot, (entry.Service, entry.Publication, entry.Resource)), args.FeatureReader)
-                    .ConfigureAwait(false),
-                args.CrsRegistry, args.CoordinateTransformService, ct).ConfigureAwait(false),
+            async (entry, ct) =>
+            {
+                var built = await CreateCollectionAsync(
+                    entry.Resource, entry.Publication, entry.Service,
+                    args.Snapshot, args.BaseUrl,
+                    await ResolveCollectionReaderAsync(
+                        args.Request, CollectionLayer(args.Snapshot, (entry.Service, entry.Publication, entry.Resource)), args.FeatureReader)
+                        .ConfigureAwait(false),
+                    args.CrsRegistry, args.CoordinateTransformService, ct).ConfigureAwait(false);
+                var editable = args.EditableByPublicationId is not null
+                    && args.EditableByPublicationId.TryGetValue(entry.Publication.Metadata.Id, out var isEditable)
+                    ? isEditable
+                    : (bool?)null;
+                return built with { Editable = editable };
+            },
             args.CancellationToken).ConfigureAwait(false);
         return CollectionsCacheHelper.FinalizeCollectionsResponse(args, collections);
     }
@@ -534,7 +590,7 @@ internal static class CollectionsEndpoints
             args.Resource, args.Publication, args.Service,
             args.Snapshot, args.BaseUrl, featureReader,
             args.CrsRegistry, args.CoordinateTransformService, args.CancellationToken).ConfigureAwait(false);
-        return CollectionsCacheHelper.FinalizeSingleCollectionResponse(args, built);
+        return CollectionsCacheHelper.FinalizeSingleCollectionResponse(args, built with { Editable = args.Editable });
     }
 
     // A collection's temporal extent is read like its items: a layer published from a customer's table through

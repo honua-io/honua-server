@@ -35,6 +35,7 @@ internal sealed class CollectionsBuildArgs
     internal required string BaseUrl { get; init; }
     internal required string OutputFormat { get; init; }
     internal required IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)> VisiblePublications { get; init; }
+    internal IReadOnlyDictionary<string, bool>? EditableByPublicationId { get; init; }
     internal required MetadataV2GraphSnapshot Snapshot { get; init; }
     internal required IFeatureReader FeatureReader { get; init; }
     internal required ICrsRegistry CrsRegistry { get; init; }
@@ -51,6 +52,7 @@ internal sealed class SingleCollectionBuildArgs
     internal required MetadataV2Object Resource { get; init; }
     internal required MetadataV2Layer Publication { get; init; }
     internal required MetadataV2Service? Service { get; init; }
+    internal bool? Editable { get; init; }
     internal required MetadataV2GraphSnapshot Snapshot { get; init; }
     internal required IFeatureReader FeatureReader { get; init; }
     internal required ICrsRegistry CrsRegistry { get; init; }
@@ -63,7 +65,8 @@ internal static class CollectionsCacheHelper
     internal static string BuildCollectionsKey(
         MetadataV2GraphSnapshot snapshot,
         HttpContext context,
-        IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)> visiblePublications)
+        IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)> visiblePublications,
+        IReadOnlyDictionary<string, bool>? editableByPublicationId = null)
     {
         var sb = PooledTextBuilder.Rent();
         try
@@ -81,6 +84,11 @@ internal static class CollectionsCacheHelper
                     .Append(':').Append(resource.Metadata.Id)
                     .Append(':').Append(resource.Metadata.Generation.GetValueOrDefault())
                     .Append(':').Append(resource.HiddenSchemaFieldsKey());
+                if (editableByPublicationId is not null &&
+                    editableByPublicationId.TryGetValue(publication.Metadata.Id, out var editable))
+                {
+                    sb.Append(editable ? ":rw" : ":ro");
+                }
             }
 
             return MetadataDocumentByteCache.HashKey(sb);
@@ -94,7 +102,8 @@ internal static class CollectionsCacheHelper
     internal static string BuildCollectionKey(
         MetadataV2GraphSnapshot snapshot,
         HttpContext context,
-        OgcCollectionCacheEntry entry)
+        OgcCollectionCacheEntry entry,
+        bool? editable = null)
     {
         var sb = PooledTextBuilder.Rent();
         try
@@ -110,6 +119,10 @@ internal static class CollectionsCacheHelper
                 .Append(':').Append(entry.Resource.Metadata.Id)
                 .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault())
                 .Append(':').Append(entry.Resource.HiddenSchemaFieldsKey());
+            if (editable is { } isEditable)
+            {
+                sb.Append(isEditable ? ":rw" : ":ro");
+            }
 
             return MetadataDocumentByteCache.HashKey(sb);
         }
