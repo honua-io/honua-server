@@ -211,7 +211,8 @@ public sealed partial class SupportTelemetryPushTests
             MetricsJsonContext.Default.RecentErrorsResponse);
 
         var error = response.GetProperty("errors")[0];
-        PropertyNames(error).Should().BeEquivalentTo("timestamp", "correlationId", "path", "statusCode", "message");
+        PropertyNames(error).Should().BeEquivalentTo(
+            "timestamp", "correlationId", "path", "statusCode", "message", "instanceId");
         error.GetProperty("path").GetString().Should().Be("/rest/services/Roads/FeatureServer/0/query");
         error.GetProperty("message").GetString().Should().Be("Layer Roads could not be read");
         error.GetProperty("correlationId").GetString().Should().Be("client-id");
