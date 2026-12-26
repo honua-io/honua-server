@@ -21,7 +21,6 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
-using Honua.Protocols.GeoServices.MapServer;
 using Honua.ServiceDefaults;
 using SkiaSharp;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
@@ -349,7 +348,8 @@ internal static partial class StaticMapEndpoints
                 }
             : transform;
 
-            foreach (var layer in MapServerPaintOrder.BottomFirst(renderLayers))
+            // Map services list layer 0 on top, so paint from the end of that list.
+            foreach (var layer in Enumerable.Reverse(renderLayers))
             {
                 context.RequestAborted.ThrowIfCancellationRequested();
 
