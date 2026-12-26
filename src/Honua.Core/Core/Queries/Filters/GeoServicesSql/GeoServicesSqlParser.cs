@@ -397,11 +397,19 @@ public sealed class GeoServicesSqlParser
         }
     }
 
+    private const decimal MinInt64Magnitude = 9223372036854775808m;
+
     private FilterExpression ParseUnary()
         => ParseWithDepth(() =>
         {
             if (Match(TokenType.Minus))
             {
+                if (Check(TokenType.Number) && Current().Literal is decimal decimalValue && decimalValue == MinInt64Magnitude)
+                {
+                    Advance();
+                    return new Literal(long.MinValue, LiteralType.Number);
+                }
+
                 return new UnaryExpression(UnaryOperator.Negate, ParseUnary());
             }
 
@@ -1257,10 +1265,8 @@ public sealed class GeoServicesSqlParser
             }
 
             var text = _source[_start.._current];
-            if (!text.Contains('.') && !text.Contains('e', StringComparison.OrdinalIgnoreCase) &&
-                long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue))
+            if (TryAddIntegerToken(text))
             {
-                AddToken(TokenType.Number, longValue);
                 return;
             }
 
@@ -1277,6 +1283,30 @@ public sealed class GeoServicesSqlParser
             }
 
             throw new ArgumentException($"Invalid numeric literal '{text}'.");
+        }
+
+        private bool TryAddIntegerToken(string text)
+        {
+            if (text.Contains('.') || text.Contains('e', StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue))
+            {
+                AddToken(TokenType.Number, longValue);
+                return true;
+            }
+
+            // Preserve exact whole numbers outside Int64 range so comparisons against bigint do not round to double.
+            if (_parseNumber is null
+                && decimal.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decimalValue))
+            {
+                AddToken(TokenType.Number, decimalValue);
+                return true;
+            }
+
+            return false;
         }
 
         private char Advance() => _source[_current++];

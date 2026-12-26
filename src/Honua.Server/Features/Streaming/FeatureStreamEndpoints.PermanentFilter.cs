@@ -78,6 +78,9 @@ internal static partial class FeatureStreamEndpoints
         {
             PropertyReference property => ResolvePermanentFilterProperty(property, resource),
             BinaryExpression binary => CanonicalizePermanentFilterBinary(binary, resource),
+            UnaryExpression { Operator: UnaryOperator.Negate } unary => IsNegatedIntegerLiteral(unary)
+                ? unary
+                : throw new InvalidOperationException("Saved permanent filter numeric literal cannot be evaluated consistently."),
             UnaryExpression unary => unary with
             {
                 Operand = CanonicalizePermanentFilter(unary.Operand, resource)
@@ -127,6 +130,7 @@ internal static partial class FeatureStreamEndpoints
         => expression switch
         {
             Literal literal => literal.Type,
+            UnaryExpression { Operator: UnaryOperator.Negate } unary when IsNegatedIntegerLiteral(unary) => LiteralType.Number,
             PropertyReference property => resource.SchemaFields.Single(field => field.Name == property.PropertyName).Type switch
             {
                 MetadataV2FieldType.String => LiteralType.Text,
@@ -157,5 +161,20 @@ internal static partial class FeatureStreamEndpoints
         }
 
         return new PropertyReference(fields[0].Name);
+    }
+
+    private static bool IsNegatedIntegerLiteral(UnaryExpression unary)
+    {
+        FilterExpression current = unary;
+        while (current is UnaryExpression { Operator: UnaryOperator.Negate } nested)
+        {
+            current = nested.Operand;
+        }
+
+        return current is Literal
+        {
+            Type: LiteralType.Number,
+            Value: byte or sbyte or short or ushort or int or uint or long
+        };
     }
 }

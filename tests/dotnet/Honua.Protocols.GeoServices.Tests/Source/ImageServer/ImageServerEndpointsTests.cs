@@ -1436,6 +1436,26 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             .GetProperty("OBJECTID").GetInt64().Should().Be(100);
     }
 
+    [IntegrationTheory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    [Endpoint("GET /rest/services/{id}/ImageServer/query")]
+    [Operation(Operations.Query)]
+    public async Task QueryCatalog_WhereComparesWithANumber_ReturnsTheRasterAboveIt(int number)
+    {
+        var where = Uri.EscapeDataString($"OBJECTID > {number}");
+
+        var response = await _defaultHost.Application.Client.GetAsync(
+            $"/rest/services/{TestLayerId}/ImageServer/query?f=json&where={where}");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        var answer = JsonElement.Parse(content);
+        answer.TryGetProperty("features", out var features).Should().BeTrue(content);
+        features.EnumerateArray().Select(feature => feature.GetProperty("attributes").GetProperty("OBJECTID").GetInt64())
+            .Should().Equal(100);
+    }
+
     [IntegrationTest]
     [Endpoint("GET /rest/services/{id}/ImageServer/{rasterId}")]
     [Operation(Operations.Query)]

@@ -389,6 +389,12 @@ public sealed class Cql2Parser
         {
             if (Match(Cql2TokenType.Minus))
             {
+                if (Current().Type == Cql2TokenType.Number && IsMinInt64Magnitude(Current().Value))
+                {
+                    Advance();
+                    return new Literal(long.MinValue, LiteralType.Number);
+                }
+
                 var operand = ParseArithmeticFactor();
                 return new UnaryExpression(UnaryOperator.Negate, operand);
             }
@@ -873,6 +879,16 @@ public sealed class Cql2Parser
     private static bool IsValidLatitude(double coordinate)
         => coordinate >= -90.0 && coordinate <= 90.0;
 
+    private const decimal MinInt64Magnitude = 9223372036854775808m;
+
+    private static bool IsIntegerText(string value)
+        => !value.Contains('.') && !value.Contains('e', StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsMinInt64Magnitude(string value)
+        => IsIntegerText(value)
+           && decimal.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decimalValue)
+           && decimalValue == MinInt64Magnitude;
+
     private Literal ParseNumericLiteral()
     {
         var value = Advance().Value;
@@ -886,6 +902,13 @@ public sealed class Cql2Parser
         if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue))
         {
             return new Literal(longValue, LiteralType.Number);
+        }
+
+        // Preserve exact whole numbers outside Int64 range so comparisons against bigint do not round to double.
+        if (IsIntegerText(value)
+            && decimal.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decimalValue))
+        {
+            return new Literal(decimalValue, LiteralType.Number);
         }
 
         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
