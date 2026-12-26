@@ -82,55 +82,9 @@ internal static partial class SceneDiscoveryEndpoints
 
         try
         {
-            var includeInactive = ParseBoolean(context.Request.Query["includeDisabled"].ToString());
-            if (includeInactive)
-            {
-                context.Response.Headers[HeaderNames.CacheControl] = "private, no-store";
-                VaryHeader.AppendMissing(context.Response.Headers, "Authorization, X-API-Key");
-                if (await RequireAdministratorAsync(context).ConfigureAwait(false) is { } inactiveDenied)
-                {
-                    return inactiveDenied;
-                }
-            }
-
-            if (!TryParseListFilters(context.Request.Query, out var filters, out var filterError))
-            {
-                return StandardErrorHelpers.CreateBadRequest(context, filterError);
-            }
-
-            if (!TryParsePagination(context.Request.Query, out var pagination, out var paginationError))
-            {
-                return StandardErrorHelpers.CreateBadRequest(context, paginationError);
-            }
-
-            var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var registration = context.RequestServices.GetService<ISceneRegistrationService>();
-            var entries = await EnumerateCatalogEntriesAsync(
-                context,
-                registration,
-                registry,
-                options.Value ?? new SceneDatasetOptions(),
-                includeInactive,
-                cancellationToken).ConfigureAwait(false);
-
-            var filtered = entries
-                .Where(entry => MatchesFilters(entry, filters))
-                .Select(entry => ToSummary(entry, baseUrl))
-                .OrderBy(scene => scene.Id, StringComparer.Ordinal)
-                .ToArray();
-
-            var isPaginated = pagination.Limit.HasValue || pagination.Offset.HasValue;
-            var offset = pagination.Offset ?? 0;
-            var page = isPaginated
-                ? filtered.Skip(offset).Take(pagination.Limit ?? MaxPageLimit).ToArray()
-                : filtered;
-
-            var response = new PublicSceneListResponse
-            {
-                Scenes = page,
-                TotalCount = isPaginated ? filtered.Length : null
-            };
-            return Results.Json(response, PublicSceneDiscoveryJsonContext.Default.PublicSceneListResponse);
+            var response = await BuildListResponseAsync(context, registry, options.Value ?? new SceneDatasetOptions(), cancellationToken)
+                .ConfigureAwait(false);
+            return response;
         }
         // Endpoint boundary: catch-all is intentional here, translated to a logged 500 below.
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -138,6 +92,57 @@ internal static partial class SceneDiscoveryEndpoints
             Log.SceneDiscoveryFailed(logger, "list", ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "Failed to list scenes.");
         }
+    }
+
+    private static async Task<IResult> BuildListResponseAsync(
+        HttpContext context,
+        ISceneDatasetRegistry registry,
+        SceneDatasetOptions options,
+        CancellationToken cancellationToken)
+    {
+        var includeInactive = ParseBoolean(context.Request.Query["includeDisabled"].ToString());
+        if (includeInactive)
+        {
+            context.Response.Headers[HeaderNames.CacheControl] = "private, no-store";
+            VaryHeader.AppendMissing(context.Response.Headers, "Authorization, X-API-Key");
+            if (await RequireAdministratorAsync(context).ConfigureAwait(false) is { } inactiveDenied)
+            {
+                return inactiveDenied;
+            }
+        }
+
+        if (!TryParseListFilters(context.Request.Query, out var filters, out var filterError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, filterError);
+        }
+
+        var pagination = ParsePagination(context.Request.Query);
+        if (pagination.Error is not null)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, pagination.Error);
+        }
+
+        var baseUrl = BaseUrlResolver.GetBaseUrl(context);
+        var registration = context.RequestServices.GetService<ISceneRegistrationService>();
+        var entries = await EnumerateCatalogEntriesAsync(
+            context, registration, registry, options, includeInactive, cancellationToken).ConfigureAwait(false);
+
+        var filtered = entries
+            .Where(entry => MatchesFilters(entry, filters))
+            .Select(entry => ToSummary(entry, baseUrl))
+            .OrderBy(scene => scene.Id, StringComparer.Ordinal)
+            .ToArray();
+
+        var page = pagination.IsRequested
+            ? filtered.Skip(pagination.Offset ?? 0).Take(pagination.Limit ?? MaxPageLimit).ToArray()
+            : filtered;
+
+        var payload = new PublicSceneListResponse
+        {
+            Scenes = page,
+            TotalCount = pagination.IsRequested ? filtered.Length : null
+        };
+        return Results.Json(payload, PublicSceneDiscoveryJsonContext.Default.PublicSceneListResponse);
     }
 
     private static async Task<IResult> HandleGetScene(
@@ -196,7 +201,10 @@ internal static partial class SceneDiscoveryEndpoints
                 Configuration = configuration,
                 Services = context.RequestServices,
             });
-            var response = ToResolution(entry, baseUrl, suppressThreeDTiles: entry.ServingFormat == SceneServingFormat.ThreeDTiles && !delivery.Permitted);
+            var suppressThreeDTiles = entry.ServingFormat == SceneServingFormat.ThreeDTiles && !delivery.Permitted;
+            var response = suppressThreeDTiles
+                ? ToSuppressedThreeDTilesResolution(entry, baseUrl)
+                : ToResolution(entry, baseUrl);
             return Results.Json(response, PublicSceneDiscoveryJsonContext.Default.PublicSceneResolution);
         }
         // Endpoint boundary: catch-all is intentional here, translated to a logged 500 below.
@@ -322,27 +330,37 @@ internal static partial class SceneDiscoveryEndpoints
         };
     }
 
-    internal static PublicSceneResolution ToResolution(
-        SceneCatalogEntry entry,
-        string baseUrl,
-        bool suppressThreeDTiles = false)
+    internal static PublicSceneResolution ToResolution(SceneCatalogEntry entry, string baseUrl)
     {
         var resolution = SceneCatalog.ResolveEndpoints(entry, baseUrl);
-        var endpoints = suppressThreeDTiles
-            ? resolution.Endpoints
-                .Where(static endpoint => !string.Equals(
-                    endpoint.EndpointFormat,
-                    SceneServingProjection.ThreeDTilesWireFormat,
-                    StringComparison.Ordinal))
-                .Select(ToEndpointDto)
-                .ToArray()
-            : resolution.Endpoints.Select(ToEndpointDto).ToArray();
         return new PublicSceneResolution
         {
             SceneId = resolution.SceneId,
             ServingFormat = SceneServingProjection.ToWireValue(resolution.ServingFormat),
             ContentKind = SceneServingProjection.ToWireValue(resolution.ContentKind),
-            TilesetUrl = suppressThreeDTiles ? null : resolution.TilesetUrl,
+            TilesetUrl = resolution.TilesetUrl,
+            Capabilities = resolution.Capabilities.ToArray(),
+            Auth = ToAuth(resolution.RequiresAuthentication),
+            Endpoints = resolution.Endpoints.Select(ToEndpointDto).ToArray()
+        };
+    }
+
+    internal static PublicSceneResolution ToSuppressedThreeDTilesResolution(SceneCatalogEntry entry, string baseUrl)
+    {
+        var resolution = SceneCatalog.ResolveEndpoints(entry, baseUrl);
+        var endpoints = resolution.Endpoints
+            .Where(static endpoint => !string.Equals(
+                endpoint.EndpointFormat,
+                SceneServingProjection.ThreeDTilesWireFormat,
+                StringComparison.Ordinal))
+            .Select(ToEndpointDto)
+            .ToArray();
+        return new PublicSceneResolution
+        {
+            SceneId = resolution.SceneId,
+            ServingFormat = SceneServingProjection.ToWireValue(resolution.ServingFormat),
+            ContentKind = SceneServingProjection.ToWireValue(resolution.ContentKind),
+            TilesetUrl = null,
             Capabilities = resolution.Capabilities.ToArray(),
             Auth = ToAuth(resolution.RequiresAuthentication),
             Endpoints = endpoints
@@ -409,14 +427,16 @@ internal static partial class SceneDiscoveryEndpoints
         };
     }
 
-    private static bool TryParsePagination(
-        IQueryCollection query,
-        out (int? Limit, int? Offset) pagination,
-        out string error)
+    private readonly record struct PaginationParseResult
     {
-        pagination = (null, null);
-        error = string.Empty;
+        public int? Limit { get; init; }
+        public int? Offset { get; init; }
+        public string? Error { get; init; }
+        public bool IsRequested => Limit.HasValue || Offset.HasValue;
+    }
 
+    private static PaginationParseResult ParsePagination(IQueryCollection query)
+    {
         int? limit = null;
         var rawLimit = query["limit"].ToString();
         if (!string.IsNullOrWhiteSpace(rawLimit))
@@ -425,8 +445,10 @@ internal static partial class SceneDiscoveryEndpoints
                 || parsedLimit < 1
                 || parsedLimit > MaxPageLimit)
             {
-                error = $"Query parameter 'limit' must be an integer between 1 and {MaxPageLimit}.";
-                return false;
+                return new PaginationParseResult
+                {
+                    Error = $"Query parameter 'limit' must be an integer between 1 and {MaxPageLimit}."
+                };
             }
 
             limit = parsedLimit;
@@ -439,15 +461,16 @@ internal static partial class SceneDiscoveryEndpoints
             if (!int.TryParse(rawOffset, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedOffset)
                 || parsedOffset < 0)
             {
-                error = "Query parameter 'offset' must be a non-negative integer.";
-                return false;
+                return new PaginationParseResult
+                {
+                    Error = "Query parameter 'offset' must be a non-negative integer."
+                };
             }
 
             offset = parsedOffset;
         }
 
-        pagination = (limit, offset);
-        return true;
+        return new PaginationParseResult { Limit = limit, Offset = offset };
     }
 
     private static bool TryParseListFilters(

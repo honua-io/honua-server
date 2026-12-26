@@ -306,43 +306,73 @@ public static class CityGmlReader
         return attributes;
     }
 
+    private readonly record struct PolygonSurfaceMetadata
+    {
+        public required string Id { get; init; }
+        public required string SurfaceType { get; init; }
+        public required string Discipline { get; init; }
+        public required Dictionary<string, string> Attributes { get; init; }
+    }
+
     private static void ReadBoundarySurface(XElement element, SurfaceReadContext context)
     {
-        var surfaceType = element.Name.LocalName;
-        var discipline = MapDiscipline(surfaceType);
-        var baseId = GmlId(element) ?? $"{surfaceType}-{context.Sink.Count}";
-        var attributes = ReadSurfaceAttributes(element);
-        var isOpening = IsOpeningType(surfaceType);
+        var metadata = new PolygonSurfaceMetadata
+        {
+            Id = GmlId(element) ?? $"{element.Name.LocalName}-{context.Sink.Count}",
+            SurfaceType = element.Name.LocalName,
+            Discipline = MapDiscipline(element.Name.LocalName),
+            Attributes = ReadSurfaceAttributes(element),
+        };
+        var isOpening = IsOpeningType(metadata.SurfaceType);
+        if (TryReadPolygonSurfaces(element, metadata, context, isOpening))
+        {
+            return;
+        }
 
+        ReadFallbackRings(element, metadata, context, isOpening);
+    }
+
+    private static bool TryReadPolygonSurfaces(
+        XElement element,
+        PolygonSurfaceMetadata metadata,
+        SurfaceReadContext context,
+        bool isOpening)
+    {
         var candidatePolygons = element.Descendants()
             .Where(e => e.Name.LocalName == "Polygon")
             .Where(e => isOpening || !IsInsideOpening(e, element))
             .ToList();
-
-        if (candidatePolygons.Count > 0)
+        if (candidatePolygons.Count == 0)
         {
-            var polygonLod = context.TargetLod ?? SelectHighestLod(candidatePolygons, context.BuildingRoot);
-            var polygonIndex = 0;
-            foreach (var polygon in candidatePolygons)
-            {
-                if (polygonLod is { } lod && GetElementLod(polygon, context.BuildingRoot) is { } pLod && pLod != lod)
-                {
-                    continue;
-                }
+            return false;
+        }
 
-                if (ReadPolygonSurface(polygon, polygonIndex == 0 ? baseId : $"{baseId}-{polygonIndex}", surfaceType, discipline, attributes) is { } surface)
-                {
-                    context.Sink.Add(surface);
-                    polygonIndex++;
-                }
+        var polygonLod = context.TargetLod ?? SelectHighestLod(candidatePolygons, context.BuildingRoot);
+        var polygonIndex = 0;
+        foreach (var polygon in candidatePolygons)
+        {
+            if (polygonLod is { } lod && GetElementLod(polygon, context.BuildingRoot) is { } pLod && pLod != lod)
+            {
+                continue;
             }
 
-            if (polygonIndex > 0)
+            var id = polygonIndex == 0 ? metadata.Id : $"{metadata.Id}-{polygonIndex}";
+            if (ReadPolygonSurface(polygon, metadata with { Id = id }) is { } surface)
             {
-                return;
+                context.Sink.Add(surface);
+                polygonIndex++;
             }
         }
 
+        return polygonIndex > 0;
+    }
+
+    private static void ReadFallbackRings(
+        XElement element,
+        PolygonSurfaceMetadata metadata,
+        SurfaceReadContext context,
+        bool isOpening)
+    {
         var candidateRings = element.Descendants()
             .Where(e => e.Name.LocalName == "LinearRing")
             .Where(e => !IsInteriorRing(e))
@@ -361,10 +391,10 @@ public static class CityGmlReader
             {
                 context.Sink.Add(new CityGmlBoundarySurface
                 {
-                    Id = ringIndex == 0 ? baseId : $"{baseId}-{ringIndex}",
-                    SurfaceType = surfaceType,
-                    Discipline = discipline,
-                    Attributes = attributes,
+                    Id = ringIndex == 0 ? metadata.Id : $"{metadata.Id}-{ringIndex}",
+                    SurfaceType = metadata.SurfaceType,
+                    Discipline = metadata.Discipline,
+                    Attributes = metadata.Attributes,
                     Ring = ring
                 });
                 ringIndex++;
@@ -372,12 +402,7 @@ public static class CityGmlReader
         }
     }
 
-    private static CityGmlBoundarySurface? ReadPolygonSurface(
-        XElement polygon,
-        string id,
-        string surfaceType,
-        string discipline,
-        Dictionary<string, string> attributes)
+    private static CityGmlBoundarySurface? ReadPolygonSurface(XElement polygon, PolygonSurfaceMetadata metadata)
     {
         var exteriorRingElement = polygon.Elements()
             .Where(e => e.Name.LocalName == "exterior")
@@ -402,10 +427,10 @@ public static class CityGmlReader
 
         return new CityGmlBoundarySurface
         {
-            Id = id,
-            SurfaceType = surfaceType,
-            Discipline = discipline,
-            Attributes = attributes,
+            Id = metadata.Id,
+            SurfaceType = metadata.SurfaceType,
+            Discipline = metadata.Discipline,
+            Attributes = metadata.Attributes,
             Ring = exterior,
             InteriorRings = interiorRings
         };
@@ -439,7 +464,14 @@ public static class CityGmlReader
             foreach (var polygon in polygons)
             {
                 var id = ringIndex == 0 ? $"{buildingId}-solid" : $"{buildingId}-solid-{ringIndex}";
-                if (ReadPolygonSurface(polygon, id, "SolidSurface", "Architectural", new Dictionary<string, string>(StringComparer.Ordinal)) is { } surface)
+                var solidMeta = new PolygonSurfaceMetadata
+                {
+                    Id = id,
+                    SurfaceType = "SolidSurface",
+                    Discipline = "Architectural",
+                    Attributes = new Dictionary<string, string>(StringComparer.Ordinal),
+                };
+                if (ReadPolygonSurface(polygon, solidMeta) is { } surface)
                 {
                     state.Sink.Add(surface);
                     ringIndex++;

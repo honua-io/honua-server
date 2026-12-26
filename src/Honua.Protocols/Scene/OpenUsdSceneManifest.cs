@@ -61,53 +61,17 @@ internal static class OpenUsdSceneManifestReader
     private const string DefaultCrs = "EPSG:4979";
 
     public static async Task<OpenUsdSceneManifestInput> ReadAsync(
-        SceneDataset scene,
-        SceneDatasetRecordView? record,
-        string manifestUrl,
-        string tilesetUrl,
-        string? accessEnvelopeUrl,
-        CancellationToken cancellationToken)
-        => await ReadCoreAsync(
-            scene,
-            record,
-            manifestUrl,
-            tilesetUrl,
-            accessEnvelopeUrl,
-            originReader: null,
-            cancellationToken).ConfigureAwait(false);
-
-    public static async Task<OpenUsdSceneManifestInput> ReadAsync(
-        SceneDataset scene,
-        SceneDatasetRecordView? record,
-        string manifestUrl,
-        string tilesetUrl,
-        string? accessEnvelopeUrl,
-        ISceneObjectOriginReader? originReader,
-        CancellationToken cancellationToken)
-        => await ReadCoreAsync(
-            scene,
-            record,
-            manifestUrl,
-            tilesetUrl,
-            accessEnvelopeUrl,
-            originReader,
-            cancellationToken).ConfigureAwait(false);
-
-    private static async Task<OpenUsdSceneManifestInput> ReadCoreAsync(
-        SceneDataset scene,
-        SceneDatasetRecordView? record,
-        string manifestUrl,
-        string tilesetUrl,
-        string? accessEnvelopeUrl,
-        ISceneObjectOriginReader? originReader,
+        OpenUsdManifestReadRequest request,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Scene);
 
-        var tileset = await ReadTilesetDocumentAsync(scene, originReader, cancellationToken).ConfigureAwait(false);
-        var extent = ResolveExtent(record?.Extent, tileset);
-        var crs = ResolveManifestCrs(record?.Crs);
-        var observations = await ResolveObservationsAsync(scene, tileset, tilesetUrl, originReader, cancellationToken)
+        var tileset = await OpenUsdSceneAssetReader.ReadTilesetAsync(request, cancellationToken)
+            .ConfigureAwait(false);
+        var extent = ResolveExtent(request.Record?.Extent, tileset);
+        var crs = ResolveManifestCrs(request.Record?.Crs);
+        var observations = await ResolveObservationsAsync(request, tileset, cancellationToken)
             .ConfigureAwait(false);
 
         ValidateTileset(tileset);
@@ -115,108 +79,18 @@ internal static class OpenUsdSceneManifestReader
         ValidateObservations(observations);
 
         return new OpenUsdSceneManifestInput(
-            SceneId: scene.Id,
-            SceneName: scene.Name,
-            SceneDescription: scene.Description,
-            IsProtected: scene.AccessPolicy is not null,
+            SceneId: request.Scene.Id,
+            SceneName: request.Scene.Name,
+            SceneDescription: request.Scene.Description,
+            IsProtected: request.Scene.AccessPolicy is not null,
             Crs: crs,
             Extent: extent,
             Tileset: tileset,
             Observations: observations,
-            ManifestUrl: manifestUrl,
-            TilesetUrl: tilesetUrl,
-            ObservationsUrl: observations is null ? null : BuildSiblingUrl(tilesetUrl, observations.SidecarUri!),
-            AccessEnvelopeUrl: accessEnvelopeUrl);
-    }
-
-    private static async Task<OpenUsdTilesetManifestInput> ReadTilesetDocumentAsync(
-        SceneDataset scene,
-        ISceneObjectOriginReader? originReader,
-        CancellationToken cancellationToken)
-    {
-        await using var stream = await OpenSceneJsonAssetAsync(
-            scene,
-            scene.TilesetFileName,
-            originReader,
-            notFoundReason: "tileset_not_found",
-            notFoundMessage: "Scene tileset.json was not found.",
-            invalidPathMessage: "Scene tileset path is invalid.",
-            cancellationToken).ConfigureAwait(false);
-
-        OpenUsdTilesetManifestInput? tileset;
-        try
-        {
-            tileset = await JsonSerializer.DeserializeAsync(
-                stream,
-                OpenUsdSceneJsonContext.Default.OpenUsdTilesetManifestInput,
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (JsonException ex)
-        {
-            throw new OpenUsdManifestValidationException(
-                "tileset_json_invalid",
-                "Scene tileset.json could not be parsed.",
-                ex);
-        }
-
-        return tileset ?? throw new OpenUsdManifestValidationException(
-            "tileset_json_empty",
-            "Scene tileset.json was empty.");
-    }
-
-    private static async Task<Stream> OpenSceneJsonAssetAsync(
-        SceneDataset scene,
-        string relativeUri,
-        ISceneObjectOriginReader? originReader,
-        string notFoundReason,
-        string notFoundMessage,
-        string invalidPathMessage,
-        CancellationToken cancellationToken)
-    {
-        if (originReader is not null && originReader.IsObjectStoreAuthoritative(scene))
-        {
-            return await OpenOriginJsonStreamAsync(scene, relativeUri, originReader, notFoundReason, notFoundMessage, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        if (SceneAssetResolver.TryResolve(scene, relativeUri, out var localAsset, out var localError))
-        {
-            return localAsset.File.OpenRead();
-        }
-
-        if (localError == SceneAssetResolutionError.NotFound && originReader is not null)
-        {
-            return await OpenOriginJsonStreamAsync(scene, relativeUri, originReader, notFoundReason, notFoundMessage, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        throw new OpenUsdManifestValidationException(
-            notFoundReason,
-            localError == SceneAssetResolutionError.NotFound ? notFoundMessage : invalidPathMessage);
-    }
-
-    private static async Task<Stream> OpenOriginJsonStreamAsync(
-        SceneDataset scene,
-        string relativeUri,
-        ISceneObjectOriginReader originReader,
-        string notFoundReason,
-        string notFoundMessage,
-        CancellationToken cancellationToken)
-    {
-        var metadata = await originReader.GetMetadataAsync(scene, relativeUri, cancellationToken).ConfigureAwait(false);
-        if (metadata is null)
-        {
-            throw new OpenUsdManifestValidationException(notFoundReason, notFoundMessage);
-        }
-
-        var read = await originReader.OpenReadAsync(scene, metadata, range: null, cancellationToken).ConfigureAwait(false);
-        if (read is not { Status: SceneObjectAssetReadStatus.Found, Content: { } content })
-        {
-            read.Dispose();
-            throw new OpenUsdManifestValidationException(notFoundReason, notFoundMessage);
-        }
-
-        return content;
+            ManifestUrl: request.ManifestUrl,
+            TilesetUrl: request.TilesetUrl,
+            ObservationsUrl: observations is null ? null : BuildSiblingUrl(request.TilesetUrl, observations.SidecarUri!),
+            AccessEnvelopeUrl: request.AccessEnvelopeUrl);
     }
 
     private static OpenUsdSceneExtent? ResolveExtent(
@@ -264,10 +138,8 @@ internal static class OpenUsdSceneManifestReader
     }
 
     private static async Task<OpenUsdObservationsManifestInput?> ResolveObservationsAsync(
-        SceneDataset scene,
+        OpenUsdManifestReadRequest request,
         OpenUsdTilesetManifestInput tileset,
-        string tilesetUrl,
-        ISceneObjectOriginReader? originReader,
         CancellationToken cancellationToken)
     {
         var sidecarUri = tileset.Extras?.ObservationsLayer?.SidecarUri
@@ -285,14 +157,15 @@ internal static class OpenUsdSceneManifestReader
         }
 
         OpenUsdObservationsManifestInput? observations;
-        await using (var stream = await OpenSceneJsonAssetAsync(
-            scene,
-            sidecarUri,
-            originReader,
-            notFoundReason: "observations_sidecar_missing",
-            notFoundMessage: "Observation sidecar was declared but could not be found.",
-            invalidPathMessage: "Observation sidecar path is invalid.",
-            cancellationToken).ConfigureAwait(false))
+        await using (var stream = await OpenUsdSceneAssetReader.OpenJsonAssetAsync(new OpenUsdAssetOpenRequest
+        {
+            Scene = request.Scene,
+            RelativeUri = sidecarUri,
+            OriginReader = request.OriginReader,
+            NotFoundReason = "observations_sidecar_missing",
+            NotFoundMessage = "Observation sidecar was declared but could not be found.",
+            InvalidPathMessage = "Observation sidecar path is invalid.",
+        }, cancellationToken).ConfigureAwait(false))
         {
             try
             {
@@ -318,7 +191,7 @@ internal static class OpenUsdSceneManifestReader
         }
 
         observations.SidecarUri = sidecarUri;
-        observations.SidecarUrl = BuildSiblingUrl(tilesetUrl, sidecarUri);
+        observations.SidecarUrl = BuildSiblingUrl(request.TilesetUrl, sidecarUri);
         return observations;
     }
 

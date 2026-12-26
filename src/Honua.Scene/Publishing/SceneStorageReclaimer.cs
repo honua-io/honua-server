@@ -116,14 +116,13 @@ internal sealed partial class SceneStorageReclaimer(
             return 0;
         }
 
-        var rootPrefix = canonicalRoot + Path.DirectorySeparatorChar;
-        var cutoff = clock.GetUtcNow() - Grace;
+        var sweep = new LocalReclaimSweep(canonicalRoot + Path.DirectorySeparatorChar, referencedRoots, clock.GetUtcNow() - Grace);
         var deleted = 0;
 
         foreach (var candidate in Directory.EnumerateDirectories(canonicalRoot))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (TryReclaimLocalDirectory(candidate, rootPrefix, referencedRoots, cutoff))
+            if (TryReclaimLocalDirectory(candidate, sweep))
             {
                 deleted++;
             }
@@ -131,6 +130,11 @@ internal sealed partial class SceneStorageReclaimer(
 
         return deleted;
     }
+
+    private readonly record struct LocalReclaimSweep(
+        string RootPrefix,
+        HashSet<string> ReferencedRoots,
+        DateTimeOffset Cutoff);
 
     private async Task<HashSet<string>?> LoadReferencedAssetRootsAsync(CancellationToken cancellationToken)
     {
@@ -172,39 +176,19 @@ internal sealed partial class SceneStorageReclaimer(
         }
     }
 
-    private bool TryReclaimLocalDirectory(
-        string candidate,
-        string rootPrefix,
-        HashSet<string> referencedRoots,
-        DateTimeOffset cutoff)
+    private bool TryReclaimLocalDirectory(string candidate, LocalReclaimSweep sweep)
     {
         try
         {
             var info = new DirectoryInfo(candidate);
-            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+            var isServerOwned = info.Name.StartsWith(StagingPrefix, StringComparison.Ordinal)
+                || File.Exists(Path.Join(candidate, SceneAssetHydration.MarkerFileName));
+            if (!CanDeleteLocalDirectory(info, isServerOwned, sweep))
             {
                 return false;
             }
 
-            var canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
-            if (!canonical.StartsWith(rootPrefix, StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            if (IsReferencedOrContainsReferencedRoot(canonical, referencedRoots))
-            {
-                return false;
-            }
-
-            var isStaging = info.Name.StartsWith(StagingPrefix, StringComparison.Ordinal);
-            var isServerOwned = isStaging || File.Exists(Path.Join(canonical, SceneAssetHydration.MarkerFileName));
-            if (!isServerOwned || new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero) > cutoff)
-            {
-                return false;
-            }
-
-            Directory.Delete(canonical, recursive: true);
+            Directory.Delete(Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate)), recursive: true);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -212,6 +196,23 @@ internal sealed partial class SceneStorageReclaimer(
             LogLocalReclaimFailed(logger, ex);
             return false;
         }
+    }
+
+    private static bool CanDeleteLocalDirectory(DirectoryInfo info, bool isServerOwned, LocalReclaimSweep sweep)
+    {
+        if (!isServerOwned || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            return false;
+        }
+
+        if (new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero) > sweep.Cutoff)
+        {
+            return false;
+        }
+
+        var canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(info.FullName));
+        return canonical.StartsWith(sweep.RootPrefix, StringComparison.Ordinal)
+            && !IsReferencedOrContainsReferencedRoot(canonical, sweep.ReferencedRoots);
     }
 
     internal static bool IsReferencedOrContainsReferencedRoot(

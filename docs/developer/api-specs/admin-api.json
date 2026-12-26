@@ -18532,6 +18532,54 @@
             "description": "Experimental asynchronous scene jobs are disabled on this server."
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "Scenes"
+        ],
+        "summary": "Cancel a scene job",
+        "description": "Request cancellation of a queued or running asynchronous scene job. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs.",
+        "operationId": "cancelSceneJob",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancel a scene job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneJobStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Experimental asynchronous scene jobs are disabled on this server."
+          }
+        }
       }
     },
     "/scenes/assets": {

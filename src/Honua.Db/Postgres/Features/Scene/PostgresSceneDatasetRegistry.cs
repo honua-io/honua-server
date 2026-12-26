@@ -318,40 +318,8 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         try
         {
             await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            command.CommandText = sql;
-            AddRecordParameters(command, record, includeInsertOnly: false);
-            command.Parameters.Add(new NpgsqlParameter("@expected_revision", record.Revision));
-
-            int newRevision;
-            await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-            {
-                if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    newRevision = reader.GetInt32(0);
-                }
-                else
-                {
-                    newRevision = -1;
-                }
-            }
-
-            if (newRevision < 0)
-            {
-                await using var existsCommand = connection.CreateCommand();
-                existsCommand.CommandText = "SELECT EXISTS (SELECT 1 FROM honua.scene_datasets WHERE dataset_id = @dataset_id)";
-                existsCommand.Parameters.Add(new NpgsqlParameter("@dataset_id", record.DatasetId));
-                var exists = await existsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
-                if (exists)
-                {
-                    throw new SceneDatasetConcurrencyException(
-                        $"Scene dataset {record.DatasetId} was modified concurrently (expected revision {record.Revision}).");
-                }
-
-                throw new InvalidOperationException(
-                    $"Scene dataset {record.DatasetId} not found for update.");
-            }
-
+            var newRevision = await ExecuteRevisionCheckedUpdateAsync(connection, sql, record, cancellationToken)
+                .ConfigureAwait(false);
             _logUpdated(_logger, record.DatasetId, newRevision, null);
             return record with { Revision = newRevision, UpdatedAt = DateTimeOffset.UtcNow };
         }
@@ -371,6 +339,37 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             _logUpdateFailed(_logger, record.DatasetId, ex);
             throw;
         }
+    }
+
+    private static async Task<int> ExecuteRevisionCheckedUpdateAsync(
+        DbConnection connection,
+        string sql,
+        SceneDatasetRecord record,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        AddRecordParameters(command, record, includeInsertOnly: false);
+        command.Parameters.Add(new NpgsqlParameter("@expected_revision", record.Revision));
+
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return reader.GetInt32(0);
+            }
+        }
+
+        await using var existsCommand = connection.CreateCommand();
+        existsCommand.CommandText = "SELECT EXISTS (SELECT 1 FROM honua.scene_datasets WHERE dataset_id = @dataset_id)";
+        existsCommand.Parameters.Add(new NpgsqlParameter("@dataset_id", record.DatasetId));
+        if (await existsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true)
+        {
+            throw new SceneDatasetConcurrencyException(
+                $"Scene dataset {record.DatasetId} was modified concurrently (expected revision {record.Revision}).");
+        }
+
+        throw new InvalidOperationException($"Scene dataset {record.DatasetId} not found for update.");
     }
 
     private static SceneStorageReclaimedException ReclaimedStorage(PostgresException exception)

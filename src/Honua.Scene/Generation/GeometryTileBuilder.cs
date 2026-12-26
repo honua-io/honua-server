@@ -10,8 +10,6 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Domain;
-using NetTopologySuite.Geometries;
-using NetTopologySuite.Triangulate.Polygon;
 
 namespace Honua.Core.Features.Scene.Generation;
 
@@ -291,16 +289,28 @@ public static class GeometryTileBuilder
                 break;
 
             case SceneGeometryKind.Polygon:
+                var polygonTarget = new PolygonRingTarget
+                {
+                    Feature = feature,
+                    Ring = vertices,
+                    InteriorRings = feature.Geometry.InteriorRings,
+                    FeatureIndex = featureIndex,
+                    Extrusion = extrusion,
+                    Positions = positions,
+                    FeatureIds = featureIds,
+                };
                 if (feature.Geometry.Parts is { Count: > 0 } polygonParts)
                 {
                     foreach (var ring in polygonParts)
                     {
-                        AppendPolygonRingTriangles(feature, ring, interiorRings: null, featureIndex, extrusion, positions, featureIds);
+                        ScenePolygonTriangulator.AppendPolygon(
+                            polygonTarget with { Ring = ring, InteriorRings = null },
+                            AppendPolygonVertex);
                     }
                 }
                 else
                 {
-                    AppendPolygonRingTriangles(feature, vertices, feature.Geometry.InteriorRings, featureIndex, extrusion, positions, featureIds);
+                    ScenePolygonTriangulator.AppendPolygon(polygonTarget, AppendPolygonVertex);
                 }
                 break;
         }
@@ -327,208 +337,8 @@ public static class GeometryTileBuilder
         featureIds.Add(featureIndex);
     }
 
-    private static readonly GeometryFactory TriangulationGeometryFactory = new();
-
-    private static void AppendPolygonRingTriangles(
-        SceneFeature feature,
-        IReadOnlyList<SceneVertex> ring,
-        IReadOnlyList<IReadOnlyList<SceneVertex>>? interiorRings,
-        float featureIndex,
-        MetadataV2ExtrusionInfo? extrusion,
-        List<double> positions,
-        List<float> featureIds)
-    {
-        var ringCount = TrimClosingDuplicateCount(ring);
-        if (ringCount < 3)
-        {
-            return;
-        }
-
-        var shell = BuildLinearRing(ring, ringCount);
-        var holes = BuildHoleRings(interiorRings);
-        var triangleVertices = TriangulatePolygon(shell, holes, ring, ringCount, interiorRings);
-        if (triangleVertices.Count == 0)
-        {
-            return;
-        }
-
-        var hasExtrusion = extrusion is not null;
-        var topHeight = hasExtrusion
-            ? SceneExtrusionResolver.ResolveTopHeightMeters(feature, extrusion!)
-            : 0.0;
-
-        if (!hasExtrusion)
-        {
-            foreach (var (a, b, c) in triangleVertices)
-            {
-                AppendVertex(a, heightOverride: null, positions, featureIds, featureIndex);
-                AppendVertex(b, heightOverride: null, positions, featureIds, featureIndex);
-                AppendVertex(c, heightOverride: null, positions, featureIds, featureIndex);
-            }
-            return;
-        }
-
-        var baseHeight = SceneExtrusionResolver.ResolveBaseHeightMeters(feature, extrusion!);
-        var topZ = baseHeight + topHeight;
-
-        foreach (var (a, b, c) in triangleVertices)
-        {
-            AppendVertex(a, topZ, positions, featureIds, featureIndex);
-            AppendVertex(b, topZ, positions, featureIds, featureIndex);
-            AppendVertex(c, topZ, positions, featureIds, featureIndex);
-        }
-
-        if (topHeight == 0)
-        {
-            return;
-        }
-
-        foreach (var (a, b, c) in triangleVertices)
-        {
-            AppendVertex(a, baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(c, baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(b, baseHeight, positions, featureIds, featureIndex);
-        }
-
-        AppendWallRing(ring, ringCount, baseHeight, topZ, reverseWinding: false, positions, featureIds, featureIndex);
-        if (interiorRings is { Count: > 0 })
-        {
-            foreach (var hole in interiorRings)
-            {
-                var holeCount = TrimClosingDuplicateCount(hole);
-                if (holeCount >= 3)
-                {
-                    AppendWallRing(hole, holeCount, baseHeight, topZ, reverseWinding: true, positions, featureIds, featureIndex);
-                }
-            }
-        }
-    }
-
-    private static int TrimClosingDuplicateCount(IReadOnlyList<SceneVertex> ring)
-    {
-        var count = ring.Count;
-        if (count >= 3 && SceneVertexCoordinates.IsRingClosingDuplicate(ring[0], ring[count - 1]))
-        {
-            count--;
-        }
-
-        return count;
-    }
-
-    private static LinearRing? BuildLinearRing(IReadOnlyList<SceneVertex> ring, int count)
-    {
-        if (count < 3)
-        {
-            return null;
-        }
-
-        var coords = new Coordinate[count + 1];
-        for (var i = 0; i < count; i++)
-        {
-            coords[i] = new CoordinateZ(ring[i].Longitude, ring[i].Latitude, ring[i].Height ?? 0.0);
-        }
-
-        coords[count] = coords[0].Copy();
-        try
-        {
-            return TriangulationGeometryFactory.CreateLinearRing(coords);
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
-
-    private static LinearRing[] BuildHoleRings(IReadOnlyList<IReadOnlyList<SceneVertex>>? interiorRings)
-    {
-        if (interiorRings is not { Count: > 0 })
-        {
-            return [];
-        }
-
-        var holes = new List<LinearRing>(interiorRings.Count);
-        foreach (var hole in interiorRings)
-        {
-            var holeCount = TrimClosingDuplicateCount(hole);
-            if (BuildLinearRing(hole, holeCount) is { } linearRing)
-            {
-                holes.Add(linearRing);
-            }
-        }
-
-        return holes.ToArray();
-    }
-
-    private static List<(SceneVertex A, SceneVertex B, SceneVertex C)> TriangulatePolygon(
-        LinearRing? shell,
-        LinearRing[] holes,
-        IReadOnlyList<SceneVertex> fallbackRing,
-        int fallbackCount,
-        IReadOnlyList<IReadOnlyList<SceneVertex>>? interiorRings)
-    {
-        var result = new List<(SceneVertex A, SceneVertex B, SceneVertex C)>();
-        if (shell is not null)
-        {
-            try
-            {
-                var polygon = TriangulationGeometryFactory.CreatePolygon(shell, holes);
-                var triangles = PolygonTriangulator.Triangulate(polygon);
-                for (var i = 0; i < triangles.NumGeometries; i++)
-                {
-                    if (triangles.GetGeometryN(i) is Polygon tri && tri.ExteriorRing.Coordinates is { Length: >= 4 } c)
-                    {
-                        result.Add((ToSceneVertex(c[0]), ToSceneVertex(c[1]), ToSceneVertex(c[2])));
-                    }
-                }
-
-                if (result.Count > 0)
-                {
-                    return result;
-                }
-            }
-            catch (Exception ex) when (ex is TopologyException or ArgumentException)
-            {
-                // Fall back to simple fan triangulation only when no holes exist and NTS rejects the ring.
-            }
-        }
-
-        if (interiorRings is null || interiorRings.Count == 0)
-        {
-            for (var i = 1; i < fallbackCount - 1; i++)
-            {
-                result.Add((fallbackRing[0], fallbackRing[i], fallbackRing[i + 1]));
-            }
-        }
-
-        return result;
-    }
-
-    private static SceneVertex ToSceneVertex(Coordinate coordinate)
-        => new(coordinate.X, coordinate.Y, double.IsNaN(coordinate.Z) ? null : coordinate.Z);
-
-    private static void AppendWallRing(
-        IReadOnlyList<SceneVertex> ring,
-        int ringCount,
-        double baseHeight,
-        double topZ,
-        bool reverseWinding,
-        List<double> positions,
-        List<float> featureIds,
-        float featureIndex)
-    {
-        for (var i = 0; i < ringCount; i++)
-        {
-            var current = reverseWinding ? ring[(i + 1) % ringCount] : ring[i];
-            var next = reverseWinding ? ring[i] : ring[(i + 1) % ringCount];
-            AppendVertex(current, baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(next, baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(next, topZ, positions, featureIds, featureIndex);
-
-            AppendVertex(current, baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(next, topZ, positions, featureIds, featureIndex);
-            AppendVertex(current, topZ, positions, featureIds, featureIndex);
-        }
-    }
+    private static void AppendPolygonVertex(SceneVertex vertex, double? heightOverride, PolygonRingTarget target)
+        => AppendVertex(vertex, heightOverride, target.Positions, target.FeatureIds, target.FeatureIndex);
 
     private static byte[] AsByteSpan(List<float> values)
     {

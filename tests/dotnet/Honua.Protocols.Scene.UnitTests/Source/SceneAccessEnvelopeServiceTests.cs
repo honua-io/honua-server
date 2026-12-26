@@ -400,13 +400,13 @@ public sealed class SceneAccessEnvelopeServiceTests
         var anonymous = new System.Security.Claims.ClaimsPrincipal(
             new System.Security.Claims.ClaimsIdentity());
 
-        var envelope = service.Issue(SceneId, accessPolicy: null, baseUrl: null, principal: alice);
+        var envelope = service.Issue(new SceneAccessIssueRequest { SceneId = SceneId, Principal = alice });
 
-        service.Validate(envelope.Token, SceneId, currentAccessPolicy: null, currentPrincipal: alice)
+        service.Validate(new SceneAccessValidationRequest { RawToken = envelope.Token, RequestedSceneId = SceneId, CurrentPrincipal = alice })
             .Should().Be(EnvelopeValidationResult.Allowed);
-        service.Validate(envelope.Token, SceneId, currentAccessPolicy: null, currentPrincipal: bob)
+        service.Validate(new SceneAccessValidationRequest { RawToken = envelope.Token, RequestedSceneId = SceneId, CurrentPrincipal = bob })
             .Should().Be(EnvelopeValidationResult.Tampered);
-        service.Validate(envelope.Token, SceneId, currentAccessPolicy: null, currentPrincipal: anonymous)
+        service.Validate(new SceneAccessValidationRequest { RawToken = envelope.Token, RequestedSceneId = SceneId, CurrentPrincipal = anonymous })
             .Should().Be(EnvelopeValidationResult.Allowed);
     }
 

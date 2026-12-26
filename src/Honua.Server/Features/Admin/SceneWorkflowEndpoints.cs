@@ -394,9 +394,6 @@ internal static partial class SceneWorkflowEndpoints
 
     private static async Task<IResult> HandleListJobs(
         HttpContext context,
-        [FromServices] SceneJobCoordinator coordinator,
-        [FromQuery] string? sceneId,
-        [FromQuery] string? status,
         CancellationToken cancellationToken)
     {
         if (!SceneIngestRequestHelpers.IsExperimentalAsyncEnabled(context))
@@ -404,7 +401,13 @@ internal static partial class SceneWorkflowEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var jobs = (await coordinator.ListJobsAsync(sceneId, status, cancellationToken).ConfigureAwait(false))
+        var coordinator = context.RequestServices.GetRequiredService<SceneJobCoordinator>();
+        var sceneId = context.Request.Query["sceneId"].ToString();
+        var status = context.Request.Query["status"].ToString();
+        var jobs = (await coordinator.ListJobsAsync(
+                string.IsNullOrWhiteSpace(sceneId) ? null : sceneId,
+                string.IsNullOrWhiteSpace(status) ? null : status,
+                cancellationToken).ConfigureAwait(false))
             .Select(SceneIngestRequestHelpers.ToStatusResponse)
             .ToArray();
         return Results.Json(jobs, SceneWorkflowJsonContext.Default.SceneJobStatusResponseArray);
@@ -413,7 +416,6 @@ internal static partial class SceneWorkflowEndpoints
     private static async Task<IResult> HandleGetJob(
         string jobId,
         HttpContext context,
-        [FromServices] SceneJobCoordinator coordinator,
         CancellationToken cancellationToken)
     {
         if (!SceneIngestRequestHelpers.IsExperimentalAsyncEnabled(context))
@@ -421,6 +423,7 @@ internal static partial class SceneWorkflowEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
+        var coordinator = context.RequestServices.GetRequiredService<SceneJobCoordinator>();
         var job = await coordinator.GetJobAsync(jobId, cancellationToken).ConfigureAwait(false);
         if (job is null)
         {
@@ -436,7 +439,6 @@ internal static partial class SceneWorkflowEndpoints
     private static async Task<IResult> HandleCancelJob(
         string jobId,
         HttpContext context,
-        [FromServices] SceneJobCoordinator coordinator,
         CancellationToken cancellationToken)
     {
         if (!SceneIngestRequestHelpers.IsExperimentalAsyncEnabled(context))
@@ -444,6 +446,7 @@ internal static partial class SceneWorkflowEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
+        var coordinator = context.RequestServices.GetRequiredService<SceneJobCoordinator>();
         var result = await coordinator.CancelJobAsync(jobId, cancellationToken).ConfigureAwait(false);
         return result.Outcome switch
         {

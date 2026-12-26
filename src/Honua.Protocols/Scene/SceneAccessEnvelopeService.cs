@@ -49,18 +49,38 @@ internal sealed class SceneAccessEnvelopeService
         _timeProvider = timeProvider;
     }
 
-    private readonly record struct SigningOptionsSnapshot(
-        byte[] PrimaryKey,
-        string? PrimaryKeyId,
-        byte[]? SecondaryKey,
-        string? SecondaryKeyId,
-        TimeSpan Ttl,
-        double RefreshFraction);
+    private sealed class SigningOptionsSnapshot
+    {
+        public required byte[] PrimaryKey { get; init; }
+        public string? PrimaryKeyId { get; init; }
+        public byte[]? SecondaryKey { get; init; }
+        public string? SecondaryKeyId { get; init; }
+        public required TimeSpan Ttl { get; init; }
+        public required double RefreshFraction { get; init; }
+    }
 
     private SigningOptionsSnapshot GetCurrentOptions()
     {
         var value = _optionsMonitor.CurrentValue;
+        ValidateSigningBounds(value);
+        var primaryKey = ReadSigningKeyBytes(value.SigningKey, "SigningKey");
+        var secondaryKey = string.IsNullOrEmpty(value.SecondarySigningKey)
+            ? null
+            : ReadSigningKeyBytes(value.SecondarySigningKey, "SecondarySigningKey");
 
+        return new SigningOptionsSnapshot
+        {
+            PrimaryKey = primaryKey,
+            PrimaryKeyId = NormalizeKeyId(value.KeyId),
+            SecondaryKey = secondaryKey,
+            SecondaryKeyId = NormalizeKeyId(value.SecondaryKeyId),
+            Ttl = TimeSpan.FromMinutes(value.TokenTtlMinutes),
+            RefreshFraction = value.RefreshAfterFractionOfTtl,
+        };
+    }
+
+    private static void ValidateSigningBounds(SceneAccessSigningOptions value)
+    {
         if (string.IsNullOrEmpty(value.SigningKey))
         {
             throw new InvalidOperationException(
@@ -83,69 +103,56 @@ internal sealed class SceneAccessEnvelopeService
             throw new InvalidOperationException(
                 "Honua:SceneAccessSigning:RefreshAfterFractionOfTtl must be between 0.0 and 1.0.");
         }
+    }
 
-        var signingKeyBytes = Encoding.UTF8.GetBytes(value.SigningKey);
-        if (signingKeyBytes.Length < SceneAccessSigningOptions.MinimumSigningKeyBytes)
+    private static byte[] ReadSigningKeyBytes(string key, string optionName)
+    {
+        var bytes = Encoding.UTF8.GetBytes(key);
+        if (bytes.Length < SceneAccessSigningOptions.MinimumSigningKeyBytes)
         {
             throw new InvalidOperationException(
-                $"Honua:SceneAccessSigning:SigningKey must be at least "
+                $"Honua:SceneAccessSigning:{optionName} must be at least "
                 + $"{SceneAccessSigningOptions.MinimumSigningKeyBytes} UTF-8 bytes.");
         }
 
-        byte[]? secondaryKeyBytes = null;
-        if (!string.IsNullOrEmpty(value.SecondarySigningKey))
-        {
-            secondaryKeyBytes = Encoding.UTF8.GetBytes(value.SecondarySigningKey);
-            if (secondaryKeyBytes.Length < SceneAccessSigningOptions.MinimumSigningKeyBytes)
-            {
-                throw new InvalidOperationException(
-                    $"Honua:SceneAccessSigning:SecondarySigningKey must be at least "
-                    + $"{SceneAccessSigningOptions.MinimumSigningKeyBytes} UTF-8 bytes.");
-            }
-        }
-
-        return new SigningOptionsSnapshot(
-            signingKeyBytes,
-            string.IsNullOrWhiteSpace(value.KeyId) ? null : value.KeyId.Trim(),
-            secondaryKeyBytes,
-            string.IsNullOrWhiteSpace(value.SecondaryKeyId) ? null : value.SecondaryKeyId.Trim(),
-            TimeSpan.FromMinutes(value.TokenTtlMinutes),
-            value.RefreshAfterFractionOfTtl);
+        return bytes;
     }
 
+    private static string? NormalizeKeyId(string? keyId)
+        => string.IsNullOrWhiteSpace(keyId) ? null : keyId.Trim();
+
     public SceneAccessEnvelope Issue(string sceneId)
-        => Issue(sceneId, accessPolicy: null, baseUrl: null, principal: null);
+        => Issue(new SceneAccessIssueRequest { SceneId = sceneId });
 
     public SceneAccessEnvelope Issue(string sceneId, string? baseUrl)
-        => Issue(sceneId, accessPolicy: null, baseUrl: baseUrl, principal: null);
+        => Issue(new SceneAccessIssueRequest { SceneId = sceneId, BaseUrl = baseUrl });
 
-    public SceneAccessEnvelope Issue(
-        string sceneId,
-        AccessPolicy? accessPolicy,
-        string? baseUrl = null,
-        ClaimsPrincipal? principal = null)
+    public SceneAccessEnvelope Issue(string sceneId, AccessPolicy? accessPolicy, string? baseUrl = null)
+        => Issue(new SceneAccessIssueRequest { SceneId = sceneId, AccessPolicy = accessPolicy, BaseUrl = baseUrl });
+
+    public SceneAccessEnvelope Issue(SceneAccessIssueRequest request)
     {
-        ArgumentException.ThrowIfNullOrEmpty(sceneId);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrEmpty(request.SceneId);
 
         var current = GetCurrentOptions();
 
         var now = _timeProvider.GetUtcNow();
         var expiresAt = now + current.Ttl;
         var refreshAfter = now + (current.Ttl * current.RefreshFraction);
-        var policyFingerprint = ComputePolicyFingerprint(accessPolicy);
-        var principalFingerprint = ComputePrincipalFingerprint(principal);
-
-        var signatureInput = new EnvelopeSignatureInput(
-            sceneId,
-            expiresAt.ToUnixTimeSeconds(),
-            policyFingerprint,
-            current.PrimaryKeyId,
-            principalFingerprint);
+        var signatureInput = new EnvelopeSignatureInput
+        {
+            SceneId = request.SceneId,
+            ExpiresAtUnixSeconds = expiresAt.ToUnixTimeSeconds(),
+            PolicyFingerprint = ComputePolicyFingerprint(request.AccessPolicy),
+            KeyId = current.PrimaryKeyId,
+            PrincipalFingerprint = ComputePrincipalFingerprint(request.Principal),
+        };
         var token = SignToken(signatureInput, current.PrimaryKey);
-        var assetScopes = BuildAssetScopes(sceneId, baseUrl);
+        var assetScopes = BuildAssetScopes(request.SceneId, request.BaseUrl);
 
         return new SceneAccessEnvelope(
-            SceneId: sceneId,
+            SceneId: request.SceneId,
             Token: token,
             ExpiresAt: expiresAt,
             RefreshAfter: refreshAfter,
@@ -176,38 +183,45 @@ internal sealed class SceneAccessEnvelopeService
     }
 
     public EnvelopeValidationResult Validate(string rawToken, string requestedSceneId)
-        => Validate(rawToken, requestedSceneId, currentAccessPolicy: null, currentPrincipal: null);
+        => Validate(new SceneAccessValidationRequest { RawToken = rawToken, RequestedSceneId = requestedSceneId });
 
-    public EnvelopeValidationResult Validate(
-        string rawToken,
-        string requestedSceneId,
-        AccessPolicy? currentAccessPolicy,
-        ClaimsPrincipal? currentPrincipal = null)
+    public EnvelopeValidationResult Validate(string rawToken, string requestedSceneId, AccessPolicy? currentAccessPolicy)
+        => Validate(new SceneAccessValidationRequest
+        {
+            RawToken = rawToken,
+            RequestedSceneId = requestedSceneId,
+            CurrentAccessPolicy = currentAccessPolicy,
+        });
+
+    public EnvelopeValidationResult Validate(SceneAccessValidationRequest request)
     {
+        ArgumentNullException.ThrowIfNull(request);
         // Validate current signing options up front so misconfiguration always raises
         // InvalidOperationException (mapped to 500 on issuance and 401 on asset reads).
         var current = GetCurrentOptions();
 
-        if (string.IsNullOrEmpty(rawToken) || string.IsNullOrEmpty(requestedSceneId))
+        if (string.IsNullOrEmpty(request.RawToken) || string.IsNullOrEmpty(request.RequestedSceneId))
         {
             return EnvelopeValidationResult.Tampered;
         }
 
-        if (ParseEnvelope(rawToken) is not { } parsed)
+        if (ParseEnvelope(request.RawToken) is not { } parsed)
         {
             return EnvelopeValidationResult.Tampered;
         }
 
         // Verify HMAC before checking expiry or scene id so we never reveal
         // anything about a forged payload via a status-code oracle.
-        var expectedPolicyFingerprint = ComputePolicyFingerprint(currentAccessPolicy);
-        var expectedPrincipalFingerprint = ComputePrincipalFingerprint(currentPrincipal);
-        var signatureInput = new EnvelopeSignatureInput(
-            parsed.Payload.SceneId,
-            parsed.Payload.ExpiresAtUnixSeconds,
-            expectedPolicyFingerprint,
-            parsed.Payload.KeyId,
-            parsed.Payload.PrincipalFingerprint);
+        var expectedPolicyFingerprint = ComputePolicyFingerprint(request.CurrentAccessPolicy);
+        var expectedPrincipalFingerprint = ComputePrincipalFingerprint(request.CurrentPrincipal);
+        var signatureInput = new EnvelopeSignatureInput
+        {
+            SceneId = parsed.Payload.SceneId,
+            ExpiresAtUnixSeconds = parsed.Payload.ExpiresAtUnixSeconds,
+            PolicyFingerprint = expectedPolicyFingerprint,
+            KeyId = parsed.Payload.KeyId,
+            PrincipalFingerprint = parsed.Payload.PrincipalFingerprint,
+        };
 
         if (!VerifyWithConfiguredKeys(signatureInput, parsed.ProvidedHash, current))
         {
@@ -236,7 +250,7 @@ internal sealed class SceneAccessEnvelopeService
             return EnvelopeValidationResult.Expired;
         }
 
-        if (!string.Equals(parsed.Payload.SceneId, requestedSceneId, StringComparison.Ordinal))
+        if (!string.Equals(parsed.Payload.SceneId, request.RequestedSceneId, StringComparison.Ordinal))
         {
             return EnvelopeValidationResult.WrongScene;
         }
@@ -320,12 +334,14 @@ internal sealed class SceneAccessEnvelopeService
 
     private static string SignToken(EnvelopeSignatureInput signatureInput, byte[] signingKey)
     {
-        var payload = new SceneAccessTokenPayload(
-            signatureInput.SceneId,
-            signatureInput.ExpiresAtUnixSeconds,
-            signatureInput.PolicyFingerprint,
-            signatureInput.KeyId,
-            signatureInput.PrincipalFingerprint);
+        var payload = new SceneAccessTokenPayload
+        {
+            SceneId = signatureInput.SceneId,
+            ExpiresAtUnixSeconds = signatureInput.ExpiresAtUnixSeconds,
+            PolicyFingerprint = signatureInput.PolicyFingerprint,
+            KeyId = signatureInput.KeyId,
+            PrincipalFingerprint = signatureInput.PrincipalFingerprint,
+        };
         var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(
             payload,
             SceneAccessEnvelopeJsonContext.Default.SceneAccessTokenPayload);
@@ -349,12 +365,14 @@ internal sealed class SceneAccessEnvelopeService
             });
     }
 
-    private readonly record struct EnvelopeSignatureInput(
-        string SceneId,
-        long ExpiresAtUnixSeconds,
-        string PolicyFingerprint,
-        string? KeyId,
-        string? PrincipalFingerprint);
+    private sealed class EnvelopeSignatureInput
+    {
+        public required string SceneId { get; init; }
+        public required long ExpiresAtUnixSeconds { get; init; }
+        public required string PolicyFingerprint { get; init; }
+        public string? KeyId { get; init; }
+        public string? PrincipalFingerprint { get; init; }
+    }
 
     private static bool TryComputeHash(
         EnvelopeSignatureInput input,
@@ -618,4 +636,20 @@ internal sealed class SceneAccessEnvelopeService
             destination[(i * 2) + 1] = Hex[bytes[i] & 0xF];
         }
     }
+}
+
+internal sealed class SceneAccessIssueRequest
+{
+    public required string SceneId { get; init; }
+    public AccessPolicy? AccessPolicy { get; init; }
+    public string? BaseUrl { get; init; }
+    public ClaimsPrincipal? Principal { get; init; }
+}
+
+internal sealed class SceneAccessValidationRequest
+{
+    public required string RawToken { get; init; }
+    public required string RequestedSceneId { get; init; }
+    public AccessPolicy? CurrentAccessPolicy { get; init; }
+    public ClaimsPrincipal? CurrentPrincipal { get; init; }
 }

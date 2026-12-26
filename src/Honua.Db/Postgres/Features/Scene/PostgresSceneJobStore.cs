@@ -277,7 +277,7 @@ internal sealed partial class PostgresSceneJobStore(
     {
         SceneLimitDiagnostic? limit = null;
         if (!reader.IsDBNull(15) && !reader.IsDBNull(17)
-            && TryParseSceneLimit(reader.GetString(15), out var parsedLimit))
+            && ParseSceneLimit(reader.GetString(15)) is { } parsedLimit)
         {
             limit = new SceneLimitDiagnostic(
                 parsedLimit,
@@ -311,24 +311,21 @@ internal sealed partial class PostgresSceneJobStore(
         };
     }
 
-    private static bool TryParseSceneLimit(string wireValue, out SceneLimit limit)
+    private static SceneLimit? ParseSceneLimit(string wireValue) => wireValue switch
     {
-        switch (wireValue)
-        {
-            case "source_bytes": limit = SceneLimit.SourceBytes; return true;
-            case "output_bytes": limit = SceneLimit.OutputBytes; return true;
-            case "output_objects": limit = SceneLimit.OutputObjects; return true;
-            case "point_count": limit = SceneLimit.PointCount; return true;
-            case "preparation_duration_seconds": limit = SceneLimit.PreparationDuration; return true;
-            case "job_duration_seconds": limit = SceneLimit.JobDuration; return true;
-            case "admitted_jobs": limit = SceneLimit.AdmittedJobs; return true;
-            case "admitted_bytes": limit = SceneLimit.AdmittedBytes; return true;
-            case "deployment_jobs": limit = SceneLimit.DeploymentJobs; return true;
-            case "deployment_in_flight_bytes": limit = SceneLimit.DeploymentInFlightBytes; return true;
-            case "stored_bytes": limit = SceneLimit.StoredBytes; return true;
-            default: limit = default; return false;
-        }
-    }
+        "source_bytes" => SceneLimit.SourceBytes,
+        "output_bytes" => SceneLimit.OutputBytes,
+        "output_objects" => SceneLimit.OutputObjects,
+        "point_count" => SceneLimit.PointCount,
+        "preparation_duration_seconds" => SceneLimit.PreparationDuration,
+        "job_duration_seconds" => SceneLimit.JobDuration,
+        "admitted_jobs" => SceneLimit.AdmittedJobs,
+        "admitted_bytes" => SceneLimit.AdmittedBytes,
+        "deployment_jobs" => SceneLimit.DeploymentJobs,
+        "deployment_in_flight_bytes" => SceneLimit.DeploymentInFlightBytes,
+        "stored_bytes" => SceneLimit.StoredBytes,
+        _ => null,
+    };
 
     private static NpgsqlParameter NullableText(string name, string? value)
         => new(name, NpgsqlDbType.Text) { Value = (object?)value ?? DBNull.Value };

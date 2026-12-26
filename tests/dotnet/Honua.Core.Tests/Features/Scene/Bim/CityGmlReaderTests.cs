@@ -340,10 +340,7 @@ public sealed class CityGmlReaderTests
         surfaces[0].Ring[0].Z.Should().Be(2.0);
     }
 
-    [UnitTest]
-    public void Read_PolygonWithInteriorHole_PreservesInteriorRing()
-    {
-        const string xml = """
+    private const string RoofWithHoleXml = """
 <?xml version="1.0" encoding="UTF-8"?>
 <core:CityModel
     xmlns:core="http://www.opengis.net/citygml/2.0"
@@ -357,16 +354,12 @@ public sealed class CityGmlReaderTests
             <gml:MultiSurface>
               <gml:surfaceMember>
                 <gml:Polygon>
-                  <gml:exterior>
-                    <gml:LinearRing>
-                      <gml:posList srsDimension="3">0 0 10 10 0 10 10 10 10 0 10 10 0 0 10</gml:posList>
-                    </gml:LinearRing>
-                  </gml:exterior>
-                  <gml:interior>
-                    <gml:LinearRing>
-                      <gml:posList srsDimension="3">3 3 10 3 7 10 7 7 10 7 3 10 3 3 10</gml:posList>
-                    </gml:LinearRing>
-                  </gml:interior>
+                  <gml:exterior><gml:LinearRing>
+                    <gml:posList srsDimension="3">0 0 10 10 0 10 10 10 10 0 10 10 0 0 10</gml:posList>
+                  </gml:LinearRing></gml:exterior>
+                  <gml:interior><gml:LinearRing>
+                    <gml:posList srsDimension="3">3 3 10 3 7 10 7 7 10 7 3 10 3 3 10</gml:posList>
+                  </gml:LinearRing></gml:interior>
                 </gml:Polygon>
               </gml:surfaceMember>
             </gml:MultiSurface>
@@ -377,7 +370,11 @@ public sealed class CityGmlReaderTests
   </core:cityObjectMember>
 </core:CityModel>
 """;
-        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+
+    [UnitTest]
+    public void Read_PolygonWithInteriorHole_PreservesInteriorRing()
+    {
+        var model = CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(RoofWithHoleXml));
         var surface = model.Buildings[0].Storeys[0].Surfaces.Should().ContainSingle().Subject;
 
         surface.Ring.Should().HaveCount(5);

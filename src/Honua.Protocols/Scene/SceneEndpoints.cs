@@ -196,11 +196,13 @@ internal static partial class SceneEndpoints
             // when keys or TTL bounds are misconfigured.
             var envelopeService = context.RequestServices
                 .GetRequiredService<SceneAccessEnvelopeService>();
-            envelope = envelopeService.Issue(
-                scene.Id,
-                accessPolicy,
-                BaseUrlResolver.GetBaseUrl(context),
-                context.User);
+            envelope = envelopeService.Issue(new SceneAccessIssueRequest
+            {
+                SceneId = scene.Id,
+                AccessPolicy = accessPolicy,
+                BaseUrl = BaseUrlResolver.GetBaseUrl(context),
+                Principal = context.User,
+            });
         }
         catch (InvalidOperationException ex)
         {
@@ -300,14 +302,15 @@ internal static partial class SceneEndpoints
             var recordView = await ResolveSceneDatasetRecordViewAsync(context, scene.Id, cancellationToken)
                 .ConfigureAwait(false);
             var originReader = context.RequestServices.GetService<ISceneObjectOriginReader>();
-            var input = await OpenUsdSceneManifestReader.ReadAsync(
-                scene,
-                recordView,
-                manifestUrl,
-                tilesetUrl,
-                accessEnvelopeUrl,
-                originReader,
-                cancellationToken).ConfigureAwait(false);
+            var input = await OpenUsdSceneManifestReader.ReadAsync(new OpenUsdManifestReadRequest
+            {
+                Scene = scene,
+                Record = recordView,
+                ManifestUrl = manifestUrl,
+                TilesetUrl = tilesetUrl,
+                AccessEnvelopeUrl = accessEnvelopeUrl,
+                OriginReader = originReader,
+            }, cancellationToken).ConfigureAwait(false);
             var manifest = OpenUsdSceneManifestWriter.Write(input);
 
             activity?.SetTag(SceneTelemetry.ResultSizeTag, manifest.SizeBytes);
@@ -494,7 +497,13 @@ internal static partial class SceneEndpoints
         try
         {
             var envelopeService = context.RequestServices.GetRequiredService<SceneAccessEnvelopeService>();
-            validation = envelopeService.Validate(rawToken, sceneId, accessPolicy, context.User);
+            validation = envelopeService.Validate(new SceneAccessValidationRequest
+            {
+                RawToken = rawToken,
+                RequestedSceneId = sceneId,
+                CurrentAccessPolicy = accessPolicy,
+                CurrentPrincipal = context.User,
+            });
         }
         catch (InvalidOperationException ex)
         {

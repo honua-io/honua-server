@@ -74,42 +74,19 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
         var reproject = hasSourceSrs && !IsGeographicSrs(sourceSrs);
 
         var sourceLimit = context is GdalStagedOutputContext ? opts.MaxStagedArtifactBytes : opts.MaxArtifactBytes;
-        byte[]? sourceBytes = null;
-        string? stagedInputPath = null;
-        if (TryResolveStagedInputPath(parameters, opts, out stagedInputPath, out var stagedInputError))
+        var input = StagedPointCloudInputResolver.Resolve(parameters, opts, sourceLimit);
+        if (!input.IsSuccess)
         {
-            if (stagedInputError is not null)
-            {
-                Log.InvalidInputs(logger, job.OperationId, stagedInputError);
-                return JobExecutionResult.InvalidInput($"Invalid point-cloud conversion inputs: {stagedInputError}");
-            }
-        }
-        else if (!GdalJobInputReader.TryGetBase64Input(parameters, "source", sourceLimit, out sourceBytes, out var inputError))
-        {
-            Log.InvalidInputs(logger, job.OperationId, inputError);
-            return JobExecutionResult.InvalidInput($"Invalid point-cloud conversion inputs: {inputError}");
+            Log.InvalidInputs(logger, job.OperationId, input.Error!);
+            return JobExecutionResult.InvalidInput($"Invalid point-cloud conversion inputs: {input.Error}");
         }
 
-        var headerBytes = sourceBytes ?? await ReadHeaderPrefixAsync(stagedInputPath!, cancellationToken).ConfigureAwait(false);
-        if (LasPublicHeader.TryReadPointCount(headerBytes, out var declaredPoints, out var recordLength))
+        var headerBytes = input.InlineBytes
+            ?? await StagedPointCloudInputResolver.ReadHeaderPrefixAsync(input.StagedPath!, cancellationToken).ConfigureAwait(false);
+        if (StagedPointCloudInputResolver.ValidateDeclaredHeader(headerBytes, opts, sourceLimit) is { } headerError)
         {
-            if (declaredPoints > (ulong)opts.MaxPointCloudPoints)
-            {
-                Log.InvalidInputs(logger, job.OperationId,
-                    $"declared point count {declaredPoints} exceeds MaxPointCloudPoints={opts.MaxPointCloudPoints}");
-                return JobExecutionResult.InvalidInput(
-                    $"Invalid point-cloud conversion inputs: declared point count {declaredPoints.ToString(CultureInfo.InvariantCulture)} " +
-                    $"exceeds configured MaxPointCloudPoints={opts.MaxPointCloudPoints.ToString(CultureInfo.InvariantCulture)}.");
-            }
-
-            if (recordLength > 0 && declaredPoints > (ulong)(sourceLimit / recordLength))
-            {
-                Log.InvalidInputs(logger, job.OperationId,
-                    $"estimated uncompressed LAS payload exceeds MaxArtifactBytes={sourceLimit}");
-                return JobExecutionResult.InvalidInput(
-                    $"Invalid point-cloud conversion inputs: declared point count {declaredPoints.ToString(CultureInfo.InvariantCulture)} " +
-                    $"exceeds configured MaxArtifactBytes={sourceLimit.ToString(CultureInfo.InvariantCulture)}.");
-            }
+            Log.InvalidInputs(logger, job.OperationId, headerError);
+            return JobExecutionResult.InvalidInput(headerError);
         }
 
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
@@ -124,13 +101,13 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
             // never be rooted and silently discard workspace.
             var inputPath = Path.Join(workspace, "input.laz");
             var outputPath = Path.Join(workspace, "output.las");
-            if (stagedInputPath is not null)
+            if (input.StagedPath is not null)
             {
-                File.Copy(stagedInputPath, inputPath, overwrite: true);
+                File.Copy(input.StagedPath, inputPath, overwrite: true);
             }
             else
             {
-                await File.WriteAllBytesAsync(inputPath, sourceBytes!, cancellationToken).ConfigureAwait(false);
+                await File.WriteAllBytesAsync(inputPath, input.InlineBytes!, cancellationToken).ConfigureAwait(false);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -235,76 +212,6 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
-    }
-
-    private static bool TryResolveStagedInputPath(
-        IReadOnlyDictionary<string, string> parameters,
-        GdalWorkerOptions opts,
-        out string? resolvedPath,
-        out string? error)
-    {
-        resolvedPath = null;
-        error = null;
-        if (!GdalJobInputReader.TryGetInput(parameters, "sourcePath", out var rawPath)
-            || string.IsNullOrWhiteSpace(rawPath))
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(opts.LocalCoverageRoot))
-        {
-            error = "staged 'sourcePath' input requires LocalCoverageRoot to be configured";
-            return true;
-        }
-
-        if (Path.IsPathRooted(rawPath) || rawPath.Contains("..", StringComparison.Ordinal) || rawPath.Contains('\0', StringComparison.Ordinal))
-        {
-            error = "staged 'sourcePath' must be a safe relative path under LocalCoverageRoot";
-            return true;
-        }
-
-        var canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(opts.LocalCoverageRoot));
-        var candidate = Path.GetFullPath(Path.Join(canonicalRoot, rawPath.Replace('/', Path.DirectorySeparatorChar)));
-        if (!candidate.StartsWith(canonicalRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-        {
-            error = "staged 'sourcePath' escapes LocalCoverageRoot";
-            return true;
-        }
-
-        var info = new FileInfo(candidate);
-        if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            error = "staged 'sourcePath' does not exist or is not a regular file";
-            return true;
-        }
-
-        if (info.Length == 0 || info.Length > opts.MaxStagedArtifactBytes)
-        {
-            error = $"staged 'sourcePath' size must be between 1 and {opts.MaxStagedArtifactBytes} bytes";
-            return true;
-        }
-
-        resolvedPath = candidate;
-        return true;
-    }
-
-    private static async Task<byte[]> ReadHeaderPrefixAsync(string path, CancellationToken cancellationToken)
-    {
-        var buffer = new byte[375];
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true);
-        var offset = 0;
-        while (offset < buffer.Length)
-        {
-            var read = await stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), cancellationToken).ConfigureAwait(false);
-            if (read == 0)
-            {
-                break;
-            }
-
-            offset += read;
-        }
-
-        return offset == buffer.Length ? buffer : buffer[..offset];
     }
 
     // PDAL writes zeros for a channel the source lacks and omits a channel the output format lacks, so the
