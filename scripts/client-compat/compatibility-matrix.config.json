@@ -55,6 +55,7 @@
     {"family": "Tiles and cloud-native", "resource": "Cloud Optimized GeoTIFF", "protocols": ["cog"]},
     {"family": "Tiles and cloud-native", "resource": "Terrain elevation", "protocols": ["elevation"]},
     {"family": "Tiles and cloud-native", "resource": "Quantized mesh", "protocols": ["quantized-mesh"]},
+    {"family": "Tiles and cloud-native", "resource": "Terrain-RGB", "protocols": ["terrain-rgb"]},
     {"family": "Catalog", "resource": "STAC API", "protocols": ["stac"]},
     {"family": "OData", "resource": "OData v4", "protocols": ["odata"]}
   ]

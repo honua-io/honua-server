@@ -13,7 +13,7 @@ const maplibreDistDir = resolve(import.meta.dirname, '..', '..', 'node_modules',
 // derives its worker URL from `import.meta.url`, so the dist directory has to be
 // reachable over an origin rather than injected as one inline script.
 const MAPLIBRE_DIST_PREFIX = '/vendor/maplibre/';
-const API_PROXY_PREFIXES = ['/api/', '/tiles/', '/ogc/'];
+const API_PROXY_PREFIXES = ['/api/', '/tiles/', '/ogc/', '/terrain/'];
 const proxyOrigins = new Map<string, Promise<string>>();
 
 /** Options for creating a map. */
