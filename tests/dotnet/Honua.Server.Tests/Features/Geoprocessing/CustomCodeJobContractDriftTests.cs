@@ -172,6 +172,79 @@ public sealed class CustomCodeJobContractDriftTests
         specParams.Should().NotContainKey("env." + CustomCodeJobContract.ParamsJsonEnvName);
     }
 
+    [UnitTest]
+    [Operation(Operations.Security)]
+    public async Task Coordinator_DistinctSubjectAndName_CarriesSubjectAsNameIdentifierAndNameSeparately()
+    {
+        var issuer = new ScopedJobTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<ScopedJobTokenIssuer>.Instance);
+        var coordinator = new CustomCodeSubmitCoordinator(issuer);
+        var options = new CustomCodeOptions
+        {
+            RepoPolicy = CustomCodeRepoPolicy.OrgAllowlist,
+            RepoAllowlist = ["github.com"],
+            ApiBaseUrl = "https://api.honua.test"
+        };
+        var specParams = new Dictionary<string, string>
+        {
+            [CustomCodeJobContract.RuntimeParam] = "python",
+            [CustomCodeJobContract.RepoUrlParam] = "https://github.com/honua-io/example.git",
+            [CustomCodeJobContract.GitRefParam] = ValidSha,
+            [CustomCodeJobContract.EntrypointParam] = "pkg.module:run",
+            [CustomCodeJobContract.DepsManifestParam] = "requirements.txt",
+        };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.NameIdentifier, "sub-alice-99"),
+                new Claim(ClaimTypes.Name, "victim-owner-sub"),
+                new Claim("tenant_id", "tenant-A"),
+                new Claim("permission", "read:parcels"),
+            ],
+            "Test"));
+
+        var result = await coordinator.ValidateMintAndInjectAsync(
+            new CustomCodeSubmission("gp-cc-id-1", principal, specParams), options, CancellationToken.None);
+
+        result.OwnerScope.PrincipalId.Should().Be("sub-alice-99");
+        result.OwnerScope.SubjectId.Should().Be("sub-alice-99");
+        result.OwnerScope.PrincipalName.Should().Be("victim-owner-sub");
+        var validated = await issuer.ValidateAsync(result.Token, "gp-cc-id-1", CancellationToken.None);
+        validated.Should().NotBeNull();
+        validated!.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be("sub-alice-99");
+        validated.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("victim-owner-sub");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Security)]
+    public async Task Coordinator_MissingSubjectWithDisplayName_DoesNotPromoteNameToNameIdentifier()
+    {
+        var issuer = new ScopedJobTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<ScopedJobTokenIssuer>.Instance);
+        var coordinator = new CustomCodeSubmitCoordinator(issuer);
+        var options = new CustomCodeOptions
+        {
+            RepoPolicy = CustomCodeRepoPolicy.OrgAllowlist,
+            RepoAllowlist = ["github.com"],
+            ApiBaseUrl = "https://api.honua.test"
+        };
+        var specParams = new Dictionary<string, string>
+        {
+            [CustomCodeJobContract.RuntimeParam] = "python",
+            [CustomCodeJobContract.RepoUrlParam] = "https://github.com/honua-io/example.git",
+            [CustomCodeJobContract.GitRefParam] = ValidSha,
+            [CustomCodeJobContract.EntrypointParam] = "pkg.module:run",
+            [CustomCodeJobContract.DepsManifestParam] = "requirements.txt",
+        };
+
+        var result = await coordinator.ValidateMintAndInjectAsync(
+            new CustomCodeSubmission("gp-cc-id-2", OwnerPrincipal(), specParams), options, CancellationToken.None);
+
+        result.OwnerScope.SubjectId.Should().BeNull();
+        result.OwnerScope.PrincipalName.Should().Be("alice");
+        var validated = await issuer.ValidateAsync(result.Token, "gp-cc-id-2", CancellationToken.None);
+        validated.Should().NotBeNull();
+        validated!.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("alice");
+        validated.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().BeNull();
+    }
+
     private static ClaimsPrincipal OwnerPrincipal()
         => new(new ClaimsIdentity(
             [

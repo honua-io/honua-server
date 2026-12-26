@@ -140,14 +140,20 @@ internal sealed partial class ScopedJobTokenIssuer(
     private static ClaimsPrincipal ProjectPrincipal(ScopedJobTokenRecord record)
     {
         var name = string.IsNullOrWhiteSpace(record.PrincipalName) ? record.PrincipalId : record.PrincipalName;
-        var subject = string.IsNullOrWhiteSpace(record.SubjectId) ? record.PrincipalId : record.SubjectId;
+        var subject = string.IsNullOrWhiteSpace(record.SubjectId)
+            ? (string.IsNullOrWhiteSpace(record.PrincipalName) ? record.PrincipalId : null)
+            : record.SubjectId;
         var claims = new List<Claim>
         {
             new(ClaimTypes.Name, name),
-            new(ClaimTypes.NameIdentifier, subject),
             new("auth_type", AuthTypeClaimValue),
             new(JobIdClaimType, record.JobId),
         };
+
+        if (!string.IsNullOrWhiteSpace(subject))
+        {
+            claims.Add(new Claim(ClaimTypes.NameIdentifier, subject));
+        }
 
         if (!string.IsNullOrWhiteSpace(record.TenantId))
         {

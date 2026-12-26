@@ -54,7 +54,8 @@ internal static class CustomCodeOwnerScopeCapture
         }
 
         var tenantId = principal.FindFirstValue(TenantClaimType);
-        var principalId = principal.Identity?.Name ?? string.Empty;
+        var subjectId = ResolveSubjectId(principal);
+        var principalId = subjectId ?? principal.Identity?.Name ?? string.Empty;
 
         // Pin BOTH the role snapshot and the permission-grant snapshot. The mint
         // intersects the requested scope against both, so a submitter whose write
@@ -62,7 +63,7 @@ internal static class CustomCodeOwnerScopeCapture
         // gets a correctly-scoped token instead of an under-scoped one.
         return new CustomCodeOwnerScope(principalId, tenantId, roles, grants, declared)
         {
-            SubjectId = ResolveSubjectId(principal),
+            SubjectId = subjectId,
             PrincipalName = ResolvePrincipalName(principal),
         };
     }

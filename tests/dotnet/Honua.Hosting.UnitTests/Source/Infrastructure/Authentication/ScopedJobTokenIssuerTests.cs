@@ -510,6 +510,31 @@ public sealed class ScopedJobTokenIssuerTests
         fallbackValidated.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("alice");
     }
 
+    [UnitTest]
+    public async Task IssueAsync_WithoutSubjectIdWhenPrincipalNamePresent_DoesNotPromoteNameToNameIdentifier()
+    {
+        var issuer = CreateIssuer();
+        var issuance = await issuer.IssueAsync(
+            new ScopedJobTokenRequest(
+                PrincipalId: "owner-display-name",
+                TenantId: "tenant-A",
+                Roles: ["data-editor:parcels"],
+                Grants: [],
+                JobId: "gp-no-sub-1",
+                ResourceScope: [new JobResourceScopeEntry("parcels", null, JobResourceAccess.Read)],
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(30))
+            {
+                SubjectId = null,
+                PrincipalName = "owner-display-name",
+            },
+            CancellationToken.None);
+
+        var validated = await issuer.ValidateAsync(issuance.Token, "gp-no-sub-1", CancellationToken.None);
+        validated.Should().NotBeNull();
+        validated!.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("owner-display-name");
+        validated.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().BeNull();
+    }
+
     private static ScopedJobTokenRequest SampleJobToken()
         => new(
             PrincipalId: "alice",

@@ -87,7 +87,8 @@ internal sealed class CustomCodeSubmitCoordinator(
 
         var ownerScope = WithIdentity(
             new CustomCodeOwnerScope(principal.Identity?.Name ?? string.Empty, tenantId, roles, grants, declaredScope),
-            principal);
+            principal,
+            securityContext?.PrincipalId);
 
         // Server-set the per-job output prefix; never honor a caller-supplied value
         // so user code cannot redirect its outputs outside its isolated prefix.
@@ -169,12 +170,17 @@ internal sealed class CustomCodeSubmitCoordinator(
         return options.JobTimeout;
     }
 
-    private static CustomCodeOwnerScope WithIdentity(CustomCodeOwnerScope ownerScope, ClaimsPrincipal principal)
-        => ownerScope with
+    private static CustomCodeOwnerScope WithIdentity(
+        CustomCodeOwnerScope ownerScope, ClaimsPrincipal principal, string? capturedPrincipalId)
+    {
+        var subjectId = CustomCodeOwnerScopeCapture.ResolveSubjectId(principal);
+        return ownerScope with
         {
-            SubjectId = CustomCodeOwnerScopeCapture.ResolveSubjectId(principal),
+            PrincipalId = subjectId ?? capturedPrincipalId ?? ownerScope.PrincipalId,
+            SubjectId = subjectId,
             PrincipalName = CustomCodeOwnerScopeCapture.ResolvePrincipalName(principal),
         };
+    }
 
     private static ScopedJobTokenRequest CreateTokenRequest(
         CustomCodeOwnerScope ownerScope, string jobId, DateTimeOffset expiresAt)
