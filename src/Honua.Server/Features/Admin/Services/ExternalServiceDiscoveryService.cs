@@ -25,6 +25,7 @@ internal sealed partial class ExternalServiceDiscoveryService(
     ILogger<ExternalServiceDiscoveryService> logger)
 {
     internal const string HttpClientName = "external-service-discovery";
+    internal const string GeoServicesTokenMode = "arcgis-token";
     private const int DefaultTimeoutSeconds = 30;
     private const int MaximumTimeoutSeconds = 120;
     private const int MaxCatalogServices = 250;
@@ -1193,42 +1194,6 @@ internal sealed partial class ExternalServiceDiscoveryService(
         return new ResolvedAuth(token.Token, null, credentials.Referer);
     }
 
-    private readonly record struct TokenPostRequest(
-        Uri TokenUri,
-        IReadOnlyCollection<KeyValuePair<string, string>> Form,
-        int TimeoutSeconds);
-
-    private async Task<GeoServicesTokenDocument> PostTokenWithRetryAsync(
-        TokenPostRequest request,
-        CancellationToken cancellationToken)
-    {
-        for (var attempt = 0; ; attempt++)
-        {
-            var token = await PostFormAsync(
-                    request.TokenUri,
-                    request.Form,
-                    ExternalServiceDiscoveryJsonContext.Default.GeoServicesTokenDocument,
-                    request.TimeoutSeconds,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            if (!IsTransientTokenStatus(token.Error?.Code) || attempt >= TokenEndpointMaxRetries)
-            {
-                return token;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(200 * (attempt + 1)), cancellationToken)
-                .ConfigureAwait(false);
-        }
-    }
-
-    internal const string GeoServicesTokenMode = "arcgis-token";
-
-    private const int TokenEndpointMaxRetries = 2;
-
-    private static bool IsTransientTokenStatus(int? statusCode)
-        => statusCode is >= 500 or 429;
-
     private async Task<ResolvedAuth> MintOAuthTokenAsync(
         ExternalServiceCredentials credentials,
         int timeoutSeconds,
@@ -1256,11 +1221,11 @@ internal sealed partial class ExternalServiceDiscoveryService(
         };
 
         var token = await PostFormAsync(
-                tokenUri,
-                form,
-                ExternalServiceDiscoveryJsonContext.Default.OAuthTokenDocument,
-                timeoutSeconds,
-                cancellationToken)
+                new FormPostSpec<OAuthTokenDocument>(
+                    tokenUri,
+                    form,
+                    ExternalServiceDiscoveryJsonContext.Default.OAuthTokenDocument),
+                new FormPostAttempt(Math.Max(1, timeoutSeconds), cancellationToken))
             .ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(token.Error) || string.IsNullOrWhiteSpace(token.AccessToken))
@@ -1270,81 +1235,6 @@ internal sealed partial class ExternalServiceDiscoveryService(
         }
 
         return new ResolvedAuth(token.AccessToken, null, null);
-    }
-
-    private async Task<T> PostFormAsync<T>(
-        Uri uri,
-        IEnumerable<KeyValuePair<string, string>> form,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> jsonTypeInfo,
-        int timeoutSeconds,
-        CancellationToken cancellationToken)
-    {
-        var formItems = form as IReadOnlyList<KeyValuePair<string, string>> ?? form.ToArray();
-        var client = httpClientFactory.CreateClient(HttpClientName);
-        var request = new FormPostSpec<T>(uri, formItems, jsonTypeInfo);
-        var attemptOptions = new FormPostAttempt(Math.Max(1, timeoutSeconds), cancellationToken);
-
-        for (var attempt = 0; ; attempt++)
-        {
-            var outcome = await SendFormAttemptAsync(client, request, attemptOptions).ConfigureAwait(false);
-            if (outcome.Completed)
-            {
-                return outcome.Value!;
-            }
-
-            if (attempt < TokenEndpointMaxRetries)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(200 * (attempt + 1)), cancellationToken)
-                    .ConfigureAwait(false);
-                continue;
-            }
-
-            throw new ExternalServiceDiscoveryRemoteException(outcome.FailureMessage!);
-        }
-    }
-
-    private readonly record struct FormPostSpec<T>(
-        Uri Uri,
-        IReadOnlyList<KeyValuePair<string, string>> FormItems,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> JsonTypeInfo);
-
-    private readonly record struct FormPostAttempt(int TimeoutSeconds, CancellationToken CancellationToken);
-
-    private readonly record struct FormPostOutcome<T>(bool Completed, T? Value, string? FailureMessage);
-
-    private async Task<FormPostOutcome<T>> SendFormAttemptAsync<T>(
-        HttpClient client,
-        FormPostSpec<T> spec,
-        FormPostAttempt attempt)
-    {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(attempt.CancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(attempt.TimeoutSeconds));
-
-        try
-        {
-            using var content = new FormUrlEncodedContent(spec.FormItems);
-            using var requestMessage = new HttpRequestMessage(HttpMethod.Post, spec.Uri) { Content = content };
-            using var response = await client
-                .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
-                .ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                var statusCode = (int)response.StatusCode;
-                return IsTransientTokenStatus(statusCode)
-                    ? new FormPostOutcome<T>(false, default, $"Authentication token endpoint is temporarily unavailable (status {statusCode}).")
-                    : throw new ExternalServiceDiscoveryRequestException($"Authentication token endpoint returned status {statusCode}.");
-            }
-
-            using var buffered = await ReadBoundedContentAsync(response.Content, timeoutCts.Token).ConfigureAwait(false);
-            var result = JsonSerializer.Deserialize(buffered, spec.JsonTypeInfo)
-                ?? throw new ExternalServiceDiscoveryRemoteException("Authentication token endpoint returned an empty response.");
-            return new FormPostOutcome<T>(true, result, null);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException
-            && !attempt.CancellationToken.IsCancellationRequested)
-        {
-            return new FormPostOutcome<T>(false, default, "Authentication token endpoint could not be reached.");
-        }
     }
 
     private static string DeriveGeoServicesTokenUrl(Uri serviceUri)
