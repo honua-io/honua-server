@@ -21,7 +21,7 @@ public sealed class PackageReviewEstimateAndAuthoringNodeTests
     public async Task ReviewAsync_WhenAdapterComputesExpensiveEstimate_EmitsCostWarning()
     {
         var adapter = Substitute.For<IPackageFamilyReviewAdapter>();
-        adapter.PackageFamily.Returns(PackageReviewFamilies.AnalysisPlan);
+        adapter.CanReview(Arg.Any<PackageReviewRequest>()).Returns(true);
         adapter.ReviewAsync(Arg.Any<PackageReviewRequest>(), Arg.Any<PackageReviewContext>(), Arg.Any<CancellationToken>())
             .Returns(new PackageFamilyReviewResult
             {
@@ -46,7 +46,7 @@ public sealed class PackageReviewEstimateAndAuthoringNodeTests
     public async Task ReviewAsync_WhenAdapterComputesLowCostEstimate_DoesNotEmitCostWarning()
     {
         var adapter = Substitute.For<IPackageFamilyReviewAdapter>();
-        adapter.PackageFamily.Returns(PackageReviewFamilies.AnalysisPlan);
+        adapter.CanReview(Arg.Any<PackageReviewRequest>()).Returns(true);
         adapter.ReviewAsync(Arg.Any<PackageReviewRequest>(), Arg.Any<PackageReviewContext>(), Arg.Any<CancellationToken>())
             .Returns(new PackageFamilyReviewResult
             {

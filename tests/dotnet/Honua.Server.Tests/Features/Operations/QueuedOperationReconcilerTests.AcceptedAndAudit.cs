@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Services;
@@ -192,8 +194,8 @@ public sealed class QueuedOperationReconcilerAcceptedAndAuditTests
             }
         };
 
-        Honua.Server.Features.ControlPlane.PostgresOperationProposalStore.IsActive(ended).Should().BeFalse();
-        Honua.Server.Features.ControlPlane.PostgresOperationProposalStore.IsActive(withPendingAudit).Should().BeTrue();
+        PostgresOperationProposalStore.IsActive(ended).Should().BeFalse();
+        PostgresOperationProposalStore.IsActive(withPendingAudit).Should().BeTrue();
         ApprovedProposalReconciliation.Applies(withPendingAudit).Should().BeTrue();
     }
 

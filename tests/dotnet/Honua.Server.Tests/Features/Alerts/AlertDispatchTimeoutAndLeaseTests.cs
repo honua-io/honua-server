@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Alerts;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
+using Honua.Server.Tests.Infrastructure.Telemetry;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -28,7 +29,8 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
         dispatchStore.ClaimPendingAsync(Arg.Any<int>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
             .Returns(_ => Interlocked.Exchange(ref batchReturned, 1) == 0 ? [item] : Array.Empty<AlertDispatchItem>());
         eventStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: "hang"));
-        dispatchStore.GetBacklogAsync(Arg.Any<CancellationToken>()).Returns(new AlertDispatchBacklog());
+        dispatchStore.GetBacklogAsync(Arg.Any<CancellationToken>())
+            .Returns(new AlertDispatchBacklog { PendingCount = 0, DeadLetteredCount = 0 });
         var failed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         dispatchStore.MarkFailedAsync(
                 dispatchId, item.ClaimToken, Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), false, Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -49,7 +51,7 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             [sink],
             Options.Create(options),
-            new AlertPipelineMetrics(),
+            TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<AlertDispatchBackgroundService>.Instance);
 
         await dispatcher.StartAsync(CancellationToken.None);
@@ -73,7 +75,8 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
         dispatchStore.ClaimPendingAsync(Arg.Any<int>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
             .Returns(_ => Interlocked.Exchange(ref batchReturned, 1) == 0 ? [item] : Array.Empty<AlertDispatchItem>());
         eventStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: "slow"));
-        dispatchStore.GetBacklogAsync(Arg.Any<CancellationToken>()).Returns(new AlertDispatchBacklog());
+        dispatchStore.GetBacklogAsync(Arg.Any<CancellationToken>())
+            .Returns(new AlertDispatchBacklog { PendingCount = 0, DeadLetteredCount = 0 });
         dispatchStore.MarkDeliveredAsync(dispatchId, item.ClaimToken, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
             .Returns(true);
         var renewed = new TaskCompletionSource<IReadOnlyCollection<AlertDispatchClaim>>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -96,7 +99,7 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             [sink],
             Options.Create(options),
-            new AlertPipelineMetrics(),
+            TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<AlertDispatchBackgroundService>.Instance,
             clock);
 
@@ -119,9 +122,7 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
             .AddSingleton(dispatchStore)
             .AddSingleton(eventStore)
             .AddSingleton(lifecycleStore)
-            .AddSingleton<IAlertChannelDeliveryStateStore>(stateStore)
-            .AddSingleton(new AlertChannelCircuitBreaker(stateStore, Options.Create(new AlertOptions())))
-            .AddSingleton(new AlertNotificationRateLimiter(stateStore, Options.Create(new AlertOptions())))
+            .AddAlertChannelGate(Options.Create(new AlertOptions()), stateStore)
             .BuildServiceProvider();
     }
 
@@ -135,7 +136,7 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
             CancellationToken cancellationToken = default)
         {
             await Task.Delay(Timeout.Infinite, cancellationToken);
-            return new AlertDeliveryResult { Succeeded = true };
+            return new AlertDeliveryResult { Succeeded = true, Retryable = false };
         }
     }
 
@@ -149,7 +150,7 @@ public sealed class AlertDispatchTimeoutAndLeaseTests
             CancellationToken cancellationToken = default)
         {
             await gate.WaitAsync(cancellationToken);
-            return new AlertDeliveryResult { Succeeded = true };
+            return new AlertDeliveryResult { Succeeded = true, Retryable = false };
         }
     }
 }
