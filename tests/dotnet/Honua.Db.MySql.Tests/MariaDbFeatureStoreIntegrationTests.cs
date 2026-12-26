@@ -52,7 +52,7 @@ public sealed class MariaDbFeatureStoreIntegrationTests : IClassFixture<MariaDbF
     public async Task SpatialFilter_Intersects_MatchesEnvelopeSubset()
     {
         var filter = SpatialFilter.Create(
-            CreateBoxPolygonWkb(new BoxBounds(-121.985, 37.015, -121.955, 37.045)),
+            CreateBoxPolygonWkb(new BoxBounds { MinX = -121.985, MinY = 37.015, MaxX = -121.955, MaxY = 37.045 }),
             SpatialRelationship.Intersects,
             srid: 4326);
 
@@ -128,7 +128,13 @@ public sealed class MariaDbFeatureStoreIntegrationTests : IClassFixture<MariaDbF
         return (reader.ReadDouble(), reader.ReadDouble());
     }
 
-    private readonly record struct BoxBounds(double MinX, double MinY, double MaxX, double MaxY);
+    private readonly record struct BoxBounds
+    {
+        public required double MinX { get; init; }
+        public required double MinY { get; init; }
+        public required double MaxX { get; init; }
+        public required double MaxY { get; init; }
+    }
 
     private static byte[] CreateBoxPolygonWkb(BoxBounds box)
     {

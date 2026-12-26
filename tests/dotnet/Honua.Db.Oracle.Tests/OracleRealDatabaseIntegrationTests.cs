@@ -293,7 +293,7 @@ public sealed class OracleRealDatabaseIntegrationTests : IClassFixture<OracleRea
     {
         var mapping = OracleRealDatabaseFixture.BuildParcelsMapping();
         var dataAccess = _fixture.CreateDataAccess();
-        var boxWkb = CreateBoxPolygonWkb(new BoxBounds(-121.985, 37.015, -121.955, 37.045));
+        var boxWkb = CreateBoxPolygonWkb(new BoxBounds { MinX = -121.985, MinY = 37.015, MaxX = -121.955, MaxY = 37.045 });
 
         var query = OracleFeatureQueryBuilder.BuildSelectQuery(
             mapping,
@@ -305,7 +305,13 @@ public sealed class OracleRealDatabaseIntegrationTests : IClassFixture<OracleRea
         return await dataAccess.ExecuteSelectAsync(mapping, query, ["NAME"], dataConnection: null, CancellationToken.None);
     }
 
-    private readonly record struct BoxBounds(double MinX, double MinY, double MaxX, double MaxY);
+    private readonly record struct BoxBounds
+    {
+        public required double MinX { get; init; }
+        public required double MinY { get; init; }
+        public required double MaxX { get; init; }
+        public required double MaxY { get; init; }
+    }
 
     private static byte[] CreateBoxPolygonWkb(BoxBounds box)
     {
