@@ -197,12 +197,27 @@ internal sealed partial class FeatureDataAccess
                 "select_raw_geojson");
 
             var features = ImmutableArray.CreateBuilder<RawGeoJsonFeature>(ResolveBuilderCapacity(featureQuery));
-            await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-            var reader = ownedReader.Reader;
-
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            if (connection.Transaction is null && ShouldUseCustomPagePlan(featureQuery))
             {
-                features.Add(ReadRawGeoJsonFeature(reader));
+                var (batch, batchReader) = await ExecuteCustomPageReaderAsync(readRequest, cancellationToken).ConfigureAwait(false);
+                await using (batch)
+                await using (batchReader)
+                {
+                    while (await batchReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        features.Add(ReadRawGeoJsonFeature(batchReader));
+                    }
+                }
+            }
+            else
+            {
+                await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+                var reader = ownedReader.Reader;
+
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    features.Add(ReadRawGeoJsonFeature(reader));
+                }
             }
 
             stopwatch.Stop();
