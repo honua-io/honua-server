@@ -32,7 +32,7 @@ public sealed class MapServerDynamicJoinLookupTests
         var lookup = await InvokeBuildAsync(reader, rightResource, filterService);
 
         capturedQuery.Should().NotBeNull();
-        capturedQuery!.SqlFilter.Should().BeSameAs(translatedFilter);
+        capturedQuery!.Value.SqlFilter.Should().BeSameAs(translatedFilter);
         filterService.Received(1).Translate(Arg.Any<FilterExpression>(), rightResource);
         AssertFirstMatchOwner(lookup, "A-1", "Alice");
     }
@@ -73,6 +73,7 @@ public sealed class MapServerDynamicJoinLookupTests
                 new Feature
                 {
                     Id = 1,
+                    Geometry = null,
                     Attributes = ImmutableDictionary<string, object?>.Empty
                         .Add("parcel_code", "A-1")
                         .Add("owner", "Alice")

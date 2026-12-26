@@ -243,8 +243,8 @@ public sealed class GeoServicesTemporalQueryBuilderTests
             ],
             Extensions = new Dictionary<string, System.Text.Json.JsonElement>
             {
-                ["timeInfo"] = System.Text.Json.JsonDocument.Parse(
-                    """{"startTimeField":"start_time"}""").RootElement.Clone(),
+                ["timeInfo"] = System.Text.Json.JsonElement.Parse(
+                    """{"startTimeField":"start_time"}"""),
             },
         };
 
