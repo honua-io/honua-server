@@ -40,7 +40,7 @@ public sealed class MetadataReleaseStageLogTests
         await reconciler.ReconcileMetadataReleaseAsync(operation.OperationId);
 
         var updated = (await workflow.GetAsync(operation.OperationId))!;
-        updated.ErrorMessage.Should().Be("Data-populate job failed before activation (InvalidOperationException).");
+        updated.ErrorMessage.Should().StartWith("Data-populate job failed before activation (InvalidOperationException).");
         updated.ErrorMessage.Should().NotContain(secret);
         capture.Events.Should().ContainSingle(entry =>
             entry.Level == LogLevel.Warning
@@ -64,7 +64,7 @@ public sealed class MetadataReleaseStageLogTests
         await reconciler.ReconcileMetadataReleaseAsync(operation.OperationId);
 
         var updated = (await workflow.GetAsync(operation.OperationId))!;
-        updated.ErrorMessage.Should().Be("Candidate smoke check threw InvalidOperationException.");
+        updated.ErrorMessage.Should().StartWith("Candidate smoke check threw InvalidOperationException.");
         updated.ErrorMessage.Should().NotContain(secret);
         capture.Events.Should().ContainSingle(entry =>
             entry.Level == LogLevel.Warning

@@ -130,6 +130,7 @@ public sealed class ProposalEndpointsEndedListTests
         tenant.TenantId.Returns(tenantId);
         tenant.Source.Returns(TenantContextSource.Claim);
         return new ServiceCollection()
+            .AddLogging()
             .AddSingleton(tenant)
             .AddSingleton(store)
             .AddSingleton(Options.Create(new TenantContextOptions { Enabled = true, DefaultTenantId = "public" }))
