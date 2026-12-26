@@ -1345,7 +1345,7 @@ internal static partial class FeatureServerEndpoints
                     }
 
                     var partialResults = !report.Success && !rollbackOnFailure
-                        ? CollectPerRowFailureResults(report, applier.LayerEditResults)
+                        ? CollectPerRowFailureResults(report, CombineEditResults(applier, layerReceipts.Recorded))
                         : null;
                     if (!report.Success && partialResults is null)
                     {

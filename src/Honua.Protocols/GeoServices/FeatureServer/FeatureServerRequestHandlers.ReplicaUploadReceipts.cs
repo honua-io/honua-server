@@ -51,6 +51,14 @@ internal static partial class FeatureServerEndpoints
             .Concat(applier.AddResults)
             .OrderBy(static layer => layer.Id)];
 
+    internal static ServiceLayerEditResult[] CombineEditResults(
+        FeatureServerReplicaEditApplier applier,
+        IReadOnlyDictionary<int, ReplicaUploadRecord> recordedLayers)
+        => [.. recordedLayers.Values
+            .SelectMany(static record => record.EditResults ?? (record.Failed ? [] : record.AddResults ?? []))
+            .Concat(applier.LayerEditResults)
+            .OrderBy(static layer => layer.Id)];
+
     private static ServiceLayerEditResult[]? CollectPerRowFailureResults(
         ReplicaSyncUploadReport report,
         IReadOnlyList<ServiceLayerEditResult> layerEditResults)
