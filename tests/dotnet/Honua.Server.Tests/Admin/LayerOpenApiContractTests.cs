@@ -50,7 +50,7 @@ public sealed class LayerOpenApiContractTests
     }
 
     [UnitTest]
-    public void AdminOpenApi_LayerNullableAndNestedFields_MatchWireContract()
+    public void AdminOpenApi_LayerNullableAndNestedFields_MatchSchema()
     {
         using var spec = LoadSpec();
         var schemas = spec.RootElement.GetProperty("components").GetProperty("schemas");
@@ -66,7 +66,11 @@ public sealed class LayerOpenApiContractTests
 
         var displayProps = schemas.GetProperty("LayerDisplayResponse").GetProperty("properties");
         Assert.True(displayProps.GetProperty("timeInfo").GetProperty("nullable").GetBoolean());
+    }
 
+    [UnitTest]
+    public void LayerPublishWire_RoundTripsNullableServiceLayerIndexAndMetadataRevision()
+    {
         var summary = new PublishedLayerSummary
         {
             StorageLayerId = 1,

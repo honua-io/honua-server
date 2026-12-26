@@ -192,7 +192,7 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
 
-        using var response = await SendSearchRequestAsync(client, request, selectedHost, cancellationToken)
+        using var response = await SendSearchRequestAsync(new StacSearchCall(client, request, selectedHost), cancellationToken)
             .ConfigureAwait(false);
         var responseBytes = await ReadBoundedResponseBytesAsync(response, selectedHost, cancellationToken)
             .ConfigureAwait(false);
@@ -220,7 +220,7 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         var slashIndex = trimmed.IndexOf('/', StringComparison.Ordinal);
         if (slashIndex < 0)
         {
-            if (!TryParseRfc3339(trimmed, out _))
+            if (ParseRfc3339(trimmed) is null)
                 throw new GeoprocessingValidationException(
                     "datetime must be a valid RFC 3339 timestamp or start/end interval.");
             return trimmed;
@@ -237,54 +237,58 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         if (startOpen && endOpen)
             throw new GeoprocessingValidationException("datetime interval must bound at least one endpoint.");
 
-        DateTimeOffset start = default;
-        DateTimeOffset end = default;
-        if ((!startOpen && !TryParseRfc3339(startRaw, out start))
-            || (!endOpen && !TryParseRfc3339(endRaw, out end)))
+        var start = startOpen ? null : ParseRfc3339(startRaw);
+        var end = endOpen ? null : ParseRfc3339(endRaw);
+        if ((!startOpen && start is null) || (!endOpen && end is null))
             throw new GeoprocessingValidationException(
                 "datetime interval endpoints must be RFC 3339 timestamps or '..'.");
 
-        if (!startOpen && !endOpen && start > end)
+        if (start is { } s && end is { } e && s > e)
             throw new GeoprocessingValidationException("datetime interval start must not be after end.");
 
         return trimmed;
     }
 
-    private static bool TryParseRfc3339(string value, out DateTimeOffset timestamp)
-    {
-        timestamp = default;
-        return Rfc3339Regex().IsMatch(value)
-            && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out timestamp);
-    }
+    private static DateTimeOffset? ParseRfc3339(string value)
+        => Rfc3339Regex().IsMatch(value)
+           && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var timestamp)
+            ? timestamp
+            : null;
 
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$", RegexOptions.CultureInvariant)]
     private static partial Regex Rfc3339Regex();
 
+    private sealed record StacSearchCall(HttpClient Client, HttpRequestMessage Request, string SelectedHost);
+
     private static async Task<HttpResponseMessage> SendSearchRequestAsync(
-        HttpClient client,
-        HttpRequestMessage request,
-        string selectedHost,
+        StacSearchCall call,
         CancellationToken cancellationToken)
     {
         HttpResponseMessage response;
         try
         {
-            response = await client
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            response = await call.Client
+                .SendAsync(call.Request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             throw new InvalidOperationException(
-                $"Allowlisted STAC endpoint '{selectedHost}' timed out.", ex);
+                $"Allowlisted STAC endpoint '{call.SelectedHost}' timed out.", ex);
         }
         catch (HttpRequestException ex)
         {
             var reason = ex.StatusCode is { } code ? $"HTTP {(int)code}" : ex.HttpRequestError.ToString();
             throw new InvalidOperationException(
-                $"Allowlisted STAC endpoint '{selectedHost}' request failed ({reason}).", ex);
+                $"Allowlisted STAC endpoint '{call.SelectedHost}' request failed ({reason}).", ex);
         }
 
+        ValidateSearchResponse(response, call.SelectedHost);
+        return response;
+    }
+
+    private static void ValidateSearchResponse(HttpResponseMessage response, string selectedHost)
+    {
         var statusCode = (int)response.StatusCode;
         if (statusCode is >= 300 and < 400)
         {
@@ -302,8 +306,6 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
             throw new InvalidOperationException(
                 $"Allowlisted STAC endpoint '{selectedHost}' returned {reason}.");
         }
-
-        return response;
     }
 
     private static JsonDocument ParseStacResponse(byte[] responseBytes, string selectedHost)
