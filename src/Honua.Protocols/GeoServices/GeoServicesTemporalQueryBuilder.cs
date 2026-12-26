@@ -175,29 +175,34 @@ internal static class GeoServicesTemporalQueryBuilder
             return TimeRelation.Intersects;
         }
 
-        return timeRelation.Trim().ToLowerInvariant() switch
+        var normalized = timeRelation.Trim().ToLowerInvariant();
+        if (normalized.StartsWith("esritimerelation", StringComparison.Ordinal))
         {
-            "esritimerelationintersects" or "intersects" => TimeRelation.Intersects,
-            "esritimerelationoverlaps" or "overlaps" => TimeRelation.Overlaps,
-            "esritimerelationwithin" or "within" => TimeRelation.Within,
-            "esritimerelationcontains" or "contains" => TimeRelation.Contains,
-            "esritimerelationdisjoint" or "disjoint" => TimeRelation.Disjoint,
-            "esritimerelationbefore" or "before" => TimeRelation.Before,
-            "esritimerelationafter" or "after" => TimeRelation.After,
-            "esritimerelationequals" or "equals" => TimeRelation.Equals,
-            "esritimerelationstarts" or "starts" => TimeRelation.Starts,
-            "esritimerelationstartedby" or "startedby" => TimeRelation.StartedBy,
-            "esritimerelationfinishes" or "finishes" => TimeRelation.Finishes,
-            "esritimerelationfinishedby" or "finishedby" => TimeRelation.FinishedBy,
-            "esritimerelationmeets" or "meets" => TimeRelation.Meets,
-            "esritimerelationmetby" or "metby" => TimeRelation.MetBy,
-            "esritimerelationoverlapsstartwithinend" or "overlapsstartwithinend" => TimeRelation.OverlapsStartWithinEnd,
-            "esritimerelationoverlapsendwithinstart" or "overlapsendwithinstart"
-                or "esritimerelationafterstartoverlapsend" or "afterstartoverlapsend" => TimeRelation.OverlapsEndWithinStart,
-            "esritimerelationafterstarttime" or "afterstarttime" => TimeRelation.AfterStartTime,
-            "esritimerelationbeforestarttime" or "beforestarttime" => TimeRelation.BeforeStartTime,
-            "esritimerelationafterendtime" or "afterendtime" => TimeRelation.AfterEndTime,
-            "esritimerelationbeforeendtime" or "beforeendtime" => TimeRelation.BeforeEndTime,
+            normalized = normalized["esritimerelation".Length..];
+        }
+
+        return normalized switch
+        {
+            "intersects" => TimeRelation.Intersects,
+            "overlaps" => TimeRelation.Overlaps,
+            "within" => TimeRelation.Within,
+            "contains" => TimeRelation.Contains,
+            "disjoint" => TimeRelation.Disjoint,
+            "before" => TimeRelation.Before,
+            "after" => TimeRelation.After,
+            "equals" => TimeRelation.Equals,
+            "starts" => TimeRelation.Starts,
+            "startedby" => TimeRelation.StartedBy,
+            "finishes" => TimeRelation.Finishes,
+            "finishedby" => TimeRelation.FinishedBy,
+            "meets" => TimeRelation.Meets,
+            "metby" => TimeRelation.MetBy,
+            "overlapsstartwithinend" => TimeRelation.OverlapsStartWithinEnd,
+            "overlapsendwithinstart" or "afterstartoverlapsend" => TimeRelation.OverlapsEndWithinStart,
+            "afterstarttime" => TimeRelation.AfterStartTime,
+            "beforestarttime" => TimeRelation.BeforeStartTime,
+            "afterendtime" => TimeRelation.AfterEndTime,
+            "beforeendtime" => TimeRelation.BeforeEndTime,
             _ => throw new ArgumentException($"Unsupported timeRelation '{timeRelation}'.")
         };
     }

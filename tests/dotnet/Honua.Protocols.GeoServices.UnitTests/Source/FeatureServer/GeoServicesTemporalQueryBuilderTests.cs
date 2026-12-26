@@ -97,7 +97,7 @@ public sealed class GeoServicesTemporalQueryBuilderTests
         Honua.Core.Queries.Filters.BinaryOperator expectedOperator,
         long expectedBoundMs)
     {
-        // The short (non-"esriTimeRelation"-prefixed) spellings are also accepted, mirroring
+        // The short (unprefixed) spellings are also accepted, mirroring
         // the existing case-insensitive vocabulary; none should throw ArgumentException.
         var resource = BuildTemporalResource();
 
