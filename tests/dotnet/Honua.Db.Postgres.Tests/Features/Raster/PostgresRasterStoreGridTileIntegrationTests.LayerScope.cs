@@ -112,20 +112,33 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         try
         {
             await CreateSchemaAsync(schemaName);
-            var raster1 = await SeedConstant3857RasterAsync(schemaName, "tile-a",
-                0, 1000000, 100000, -100000, 10);
-            var raster2 = await SeedConstant3857RasterAsync(schemaName, "tile-b",
-                500000, 1000000, 100000, -100000, 20);
+            long raster1;
+            long raster2;
+            await using (var conn = await fixture.GetConnectionAsync(schemaName))
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = """
+                    WITH r1 AS (
+                        SELECT insert_raster_data(@layerId, 'tile-a', ST_AddBand(
+                            ST_MakeEmptyRaster(2, 2, 0, 1000000, 100000, -100000, 0, 0, 3857),
+                            '16BUI'::text, 1000, NULL)) AS id
+                    ),
+                    r2 AS (
+                        SELECT insert_raster_data(@layerId, 'tile-b', ST_AddBand(
+                            ST_MakeEmptyRaster(2, 2, 500000, 1000000, 100000, -100000, 0, 0, 3857),
+                            '16BUI'::text, 2000, NULL)) AS id
+                    )
+                    SELECT r1.id, r2.id FROM r1, r2;
+                    """;
+                cmd.Parameters.AddWithValue("layerId", LayerId);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                (await reader.ReadAsync()).Should().BeTrue();
+                raster1 = reader.GetInt64(0);
+                raster2 = reader.GetInt64(1);
+            }
+
             await fixture.ExecuteAsync(
                 $"""
-                UPDATE raster_data SET rast = ST_AddBand(
-                    ST_MakeEmptyRaster(2, 2, 0, 1000000, 100000, -100000, 0, 0, 3857),
-                    '16BUI'::text, 1000, NULL)
-                WHERE id = {raster1};
-                UPDATE raster_data SET rast = ST_AddBand(
-                    ST_MakeEmptyRaster(2, 2, 500000, 1000000, 100000, -100000, 0, 0, 3857),
-                    '16BUI'::text, 2000, NULL)
-                WHERE id = {raster2};
                 INSERT INTO raster_statistics
                     (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
                 VALUES
