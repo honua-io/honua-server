@@ -181,6 +181,48 @@ public sealed class GeoservicesImportServiceSqlTests
         domains.Should().NotContainKey("OBJECTID");
     }
 
+    [Theory]
+    [InlineData("XMIN", "xmin_src")]
+    [InlineData("XMAX", "xmax_src")]
+    [InlineData("CMIN", "cmin_src")]
+    [InlineData("CMAX", "cmax_src")]
+    [InlineData("CTID", "ctid_src")]
+    [InlineData("TABLEOID", "tableoid_src")]
+    public void Map_PostgresSystemColumns_AddsSrcSuffixAndWarning(string sourceName, string expectedColumn)
+    {
+        var layer = new GeoservicesLayerInfo
+        {
+            Id = 9,
+            Name = "SystemColumns",
+            GeometryType = "esriGeometryPoint",
+            Fields =
+            [
+                new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" },
+                new GeoservicesFieldInfo { Name = sourceName, Type = "esriFieldTypeString" }
+            ]
+        };
+
+        var map = GeoservicesImportColumns.Map(layer);
+        var warnings = GeoservicesImportColumns.DescribeChangedFields(layer).ToArray();
+
+        map.MapReference(sourceName).Should().Be(expectedColumn);
+        warnings.Should().ContainSingle(w => w.Contains(sourceName, StringComparison.Ordinal)
+            && w.Contains(expectedColumn, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("xmin", "xmin_src")]
+    [InlineData("xmax", "xmax_src")]
+    [InlineData("cmin", "cmin_src")]
+    [InlineData("cmax", "cmax_src")]
+    [InlineData("ctid", "ctid_src")]
+    [InlineData("tableoid", "tableoid_src")]
+    [InlineData("XMIN", "XMIN")]
+    public void WfsSanitizeColumnName_LowercasePostgresSystemColumns_AddsSrcSuffix(string sourceName, string expected)
+    {
+        OgcWfsImportService.SanitizeColumnName(sourceName).Should().Be(expected);
+    }
+
     [Fact]
     public void RemapAttributeRules_RewritesCollisionReferencesAndKeepsQuotedText()
     {

@@ -410,11 +410,14 @@ internal sealed partial class GeoServicesRestClient
                     ct),
                 cancellationToken).ConfigureAwait(false);
 
-            return new GeoServicesAttachmentDownload(
-                content.Content,
-                content.Info.ContentType ?? "application/octet-stream",
-                content.Info.Size,
-                sourceHttpClient);
+            return new GeoServicesAttachmentDownload(new GeoServicesAttachmentDownloadOptions
+            {
+                Content = content.Content,
+                ContentType = content.Info.ContentType ?? "application/octet-stream",
+                ContentLength = content.Info.Size,
+                Owner = sourceHttpClient,
+                IdleTimeout = timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null
+            });
         }
         catch
         {
@@ -886,21 +889,30 @@ internal sealed record GeoServicesAttachmentInfo
 
 #pragma warning restore CA1812
 
+internal sealed class GeoServicesAttachmentDownloadOptions
+{
+    public required Stream Content { get; init; }
+    public string ContentType { get; init; } = "application/octet-stream";
+    public long? ContentLength { get; init; }
+    public required IDisposable Owner { get; init; }
+    public TimeSpan? IdleTimeout { get; init; }
+}
+
 internal sealed class GeoServicesAttachmentDownload : IAsyncDisposable, IDisposable
 {
     private readonly IDisposable _owner;
     private bool _disposed;
 
-    public GeoServicesAttachmentDownload(
-        Stream content,
-        string contentType,
-        long? contentLength,
-        IDisposable owner)
+    public GeoServicesAttachmentDownload(GeoServicesAttachmentDownloadOptions options)
     {
-        Content = content ?? throw new ArgumentNullException(nameof(content));
-        ContentType = string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType;
-        ContentLength = contentLength;
-        _owner = owner ?? throw new ArgumentNullException(nameof(owner));
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(options.Content);
+        Content = options.IdleTimeout is { } limit && limit > TimeSpan.Zero
+            ? new IdleTimeoutReadStream(options.Content, limit)
+            : options.Content;
+        ContentType = string.IsNullOrWhiteSpace(options.ContentType) ? "application/octet-stream" : options.ContentType;
+        ContentLength = options.ContentLength;
+        _owner = options.Owner ?? throw new ArgumentNullException(nameof(options), "Attachment owner is required.");
     }
 
     public Stream Content { get; }

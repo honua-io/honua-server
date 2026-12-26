@@ -350,6 +350,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
             await CreateTableAsync(connection, targetSchema, loadTableName, fields, resource.GeometryType, srid, cancellationToken).ConfigureAwait(false);
             loadTableExists = true;
+            AddSystemColumnWarnings(fields, perTypeWarnings);
 
             var inserted = 0;
             var failed = 0;
@@ -548,14 +549,22 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             requestMessage.Headers.Authorization = BasicAuthenticationHeader.Create(request.Username, request.Password);
         }
 
+        var idleTimeout = TimeSpan.FromSeconds(request.RequestTimeoutSeconds <= 0 ? 120 : request.RequestTimeoutSeconds);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(request.RequestTimeoutSeconds <= 0 ? 120 : request.RequestTimeoutSeconds));
+        timeout.CancelAfter(idleTimeout);
 
         using var response = await _httpClient.SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
         var payload = await MigrationHttpContentReader
-            .ReadStringWithLimitAsync(response, MigrationHttpContentReader.DefaultMaxResponseBytes, timeout.Token)
+            .ReadStringWithLimitAsync(
+                response,
+                new MigrationContentReadLimits
+                {
+                    MaxBytes = MigrationHttpContentReader.DefaultMaxResponseBytes,
+                    IdleTimeout = idleTimeout
+                },
+                cancellationToken)
             .ConfigureAwait(false);
         try
         {
@@ -1016,7 +1025,30 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         return $"wfs_{slug}";
     }
 
+    private static readonly HashSet<string> PostgresSystemColumns = new(StringComparer.Ordinal)
+    {
+        "xmin", "xmax", "cmin", "cmax", "ctid", "tableoid"
+    };
+
+    private static void AddSystemColumnWarnings(MigrationInventoryField[] fields, List<string> warnings)
+    {
+        foreach (var field in fields)
+        {
+            var raw = SanitizeRawColumnName(field.Name);
+            if (PostgresSystemColumns.Contains(raw))
+            {
+                warnings.Add($"Source field '{field.Name}' was imported as column '{raw}_src' because '{raw}' is a PostgreSQL system column.");
+            }
+        }
+    }
+
     internal static string SanitizeColumnName(string fieldName)
+    {
+        var slug = SanitizeRawColumnName(fieldName);
+        return PostgresSystemColumns.Contains(slug) ? slug + "_src" : slug;
+    }
+
+    private static string SanitizeRawColumnName(string fieldName)
     {
         var slug = WfsIdentifierPattern().Replace(fieldName, "_").Trim('_');
         if (slug.Length == 0)
