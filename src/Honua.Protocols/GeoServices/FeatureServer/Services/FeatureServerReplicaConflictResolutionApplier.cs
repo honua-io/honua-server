@@ -150,23 +150,11 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
             return new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null);
         }
 
-        using (var definitionFilterScope = LayerDefinitionFilterScope.Push(identity.Value.Publication))
+        var visible = await CaptureVisibleRowSnapshotAsync(identity.Value, row, cancellationToken)
+            .ConfigureAwait(false);
+        if (visible is not null)
         {
-            var current = await GeoServicesFeatureObjectIdResolver.ResolveAsync(
-                    _featureReader,
-                    _filterExpressionService,
-                    identity.Value.Resource,
-                    row.StorageLayerId,
-                    row.ObjectId,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            if (current is { } stored)
-            {
-                return new ReplicaConflictRowSnapshot(
-                    Exists: true,
-                    FeatureStateToken.FromReadSnapshot(stored),
-                    FeatureServerEndpoints.CaptureStateEnvelope(stored));
-            }
+            return visible;
         }
 
         if (identity.Value.Publication?.PermanentFilter is null)
@@ -180,6 +168,28 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
         {
             HiddenByLayerFilter = existsOutsideFilter,
         };
+    }
+
+    private async Task<ReplicaConflictRowSnapshot?> CaptureVisibleRowSnapshotAsync(
+        LayerIdentity identity,
+        ReplicaConflictRow row,
+        CancellationToken cancellationToken)
+    {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(identity.Publication);
+        var current = await GeoServicesFeatureObjectIdResolver.ResolveAsync(
+                _featureReader,
+                _filterExpressionService,
+                identity.Resource,
+                row.StorageLayerId,
+                row.ObjectId,
+                cancellationToken)
+            .ConfigureAwait(false);
+        return current is { } stored
+            ? new ReplicaConflictRowSnapshot(
+                Exists: true,
+                FeatureStateToken.FromReadSnapshot(stored),
+                FeatureServerEndpoints.CaptureStateEnvelope(stored))
+            : null;
     }
 
     // Check existence only outside the layer filter without surfacing any attribute or geometry values.
