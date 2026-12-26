@@ -94,6 +94,23 @@ if sys.argv[1] != "validate":
         self.assertEqual(len(self.fast_projects) + 2, len(plan["unitTestActions"]))
         actions = plan["unitTestActions"]
         self.assertEqual(set(self.fast_projects), {a["project"] for a in actions if a["project"] in self.fast_projects})
+        actions_by_project = [a for a in actions if a["project"] in self.fast_projects]
+        ai_unit = "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj"
+        self.assertIn(ai_unit, self.fast_projects)
+        protocol_units = [p for p in self.fast_projects if "Honua.Protocols." in p]
+        self.assertTrue(protocol_units, "expected isolated protocol unit projects in catalog")
+        fast_filters = {}
+        for action in actions_by_project:
+            fast_filters.setdefault(action["project"], []).append(action["filter"])
+        self.assertEqual(
+            [
+                "Tier=Fast&FullyQualifiedName!~McpTaxonomyAlignmentTests&FullyQualifiedName!~CapabilityRegistryConformanceTests",
+                "FullyQualifiedName~McpTaxonomyAlignmentTests|FullyQualifiedName~CapabilityRegistryConformanceTests",
+            ],
+            fast_filters[ai_unit],
+        )
+        for project in protocol_units:
+            self.assertEqual(["Tier=Fast"], fast_filters[project])
         governance = actions[-1]
         self.assertIn("McpTaxonomyAlignmentTests", governance["filter"])
         self.assertEqual("tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj", governance["project"])
