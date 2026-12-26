@@ -74,14 +74,35 @@ internal static partial class GroundingTokenizer
             : tokens.ToFrozenSet(StringComparer.Ordinal);
     }
 
+    private static readonly FrozenSet<string> ShortWordsEndingInS =
+        new HashSet<string>(StringComparer.Ordinal)
+        {
+            "axis", "bias", "does", "goes", "lens", "mars", "news", "plus", "this", "thus",
+        }.ToFrozenSet(StringComparer.Ordinal);
+
+    private static readonly FrozenSet<string> PreservedIngNouns =
+        new HashSet<string>(StringComparer.Ordinal)
+        {
+            "building", "ceiling", "crossing", "housing", "landing", "parking", "spring", "zoning",
+        }.ToFrozenSet(StringComparer.Ordinal);
+
     private static string Stem(string token)
     {
-        // Hand-coded stem rules deliberately narrower than a full Porter
-        // stemmer: only the suffixes that collapse common geospatial verbs
-        // ("buffering" → "buffer") without over-aggressive rewrites.
-        if (token.Length <= 4)
+        // Narrow suffix rules for common geospatial plurals and verbs
+        // ("maps" -> "map", "buffering" -> "buffer") while keeping nouns
+        // like "building" distinct from the verb "build".
+        if (token.Length <= 3)
         {
             return token;
+        }
+
+        if (token.Length == 4)
+        {
+            return token.EndsWith('s')
+                && !token.EndsWith("ss", StringComparison.Ordinal)
+                && !ShortWordsEndingInS.Contains(token)
+                    ? token[..^1]
+                    : token;
         }
 
         if (token.EndsWith("ies", StringComparison.Ordinal))
@@ -91,7 +112,7 @@ internal static partial class GroundingTokenizer
 
         if (token.EndsWith("ing", StringComparison.Ordinal))
         {
-            return token[..^3];
+            return PreservedIngNouns.Contains(token) ? token : token[..^3];
         }
 
         if (token.EndsWith("ed", StringComparison.Ordinal))

@@ -16,38 +16,52 @@ internal sealed class DeterministicGroundingEngine : IGroundingEngine
         new Dictionary<string, WorkflowFamily>(StringComparer.Ordinal)
         {
             // Analyze
+            ["analyze"] = WorkflowFamily.Analyze,
             ["analyz"] = WorkflowFamily.Analyze,
-            ["analys"] = WorkflowFamily.Analyze,
+            ["analysis"] = WorkflowFamily.Analyze,
+            ["analysi"] = WorkflowFamily.Analyze,
             ["buffer"] = WorkflowFamily.Analyze,
             ["cluster"] = WorkflowFamily.Analyze,
             ["join"] = WorkflowFamily.Analyze,
             ["intersect"] = WorkflowFamily.Analyze,
             ["density"] = WorkflowFamily.Analyze,
+            ["dissolve"] = WorkflowFamily.Analyze,
             ["dissolv"] = WorkflowFamily.Analyze,
-            ["simplif"] = WorkflowFamily.Analyze,
+            ["simplify"] = WorkflowFamily.Analyze,
+            ["simplifi"] = WorkflowFamily.Analyze,
             ["union"] = WorkflowFamily.Analyze,
+            ["measure"] = WorkflowFamily.Analyze,
             ["measur"] = WorkflowFamily.Analyze,
+            ["calculate"] = WorkflowFamily.Analyze,
             ["calculat"] = WorkflowFamily.Analyze,
             ["count"] = WorkflowFamily.Analyze,
             ["nearest"] = WorkflowFamily.Analyze,
+            ["distance"] = WorkflowFamily.Analyze,
             ["distanc"] = WorkflowFamily.Analyze,
             ["detect"] = WorkflowFamily.Analyze,
-            ["identif"] = WorkflowFamily.Analyze,
-            ["classif"] = WorkflowFamily.Analyze,
+            ["identify"] = WorkflowFamily.Analyze,
+            ["identifi"] = WorkflowFamily.Analyze,
+            ["classify"] = WorkflowFamily.Analyze,
+            ["classifi"] = WorkflowFamily.Analyze,
+            ["aggregate"] = WorkflowFamily.Analyze,
             ["aggregat"] = WorkflowFamily.Analyze,
             ["clip"] = WorkflowFamily.Analyze,
             ["project"] = WorkflowFamily.Analyze,
 
             // Publish data
             ["publish"] = WorkflowFamily.PublishData,
+            ["expose"] = WorkflowFamily.PublishData,
             ["expos"] = WorkflowFamily.PublishData,
             ["host"] = WorkflowFamily.PublishData,
             ["featureserver"] = WorkflowFamily.PublishData,
             ["tileserver"] = WorkflowFamily.PublishData,
             ["share"] = WorkflowFamily.PublishData,
+            ["shar"] = WorkflowFamily.PublishData,
             ["export"] = WorkflowFamily.PublishData,
+            ["release"] = WorkflowFamily.PublishData,
             ["releas"] = WorkflowFamily.PublishData,
             ["endpoint"] = WorkflowFamily.PublishData,
+            ["service"] = WorkflowFamily.PublishData,
             ["servic"] = WorkflowFamily.PublishData,
 
             // Build app
@@ -57,6 +71,7 @@ internal sealed class DeterministicGroundingEngine : IGroundingEngine
             ["view"] = WorkflowFamily.BuildApp,
             ["portal"] = WorkflowFamily.BuildApp,
             ["widget"] = WorkflowFamily.BuildApp,
+            ["bundle"] = WorkflowFamily.BuildApp,
             ["bundl"] = WorkflowFamily.BuildApp,
             ["webapp"] = WorkflowFamily.BuildApp,
             ["viewer"] = WorkflowFamily.BuildApp,
@@ -64,12 +79,16 @@ internal sealed class DeterministicGroundingEngine : IGroundingEngine
 
             // Automate deploy
             ["deploy"] = WorkflowFamily.AutomateDeploy,
+            ["deployment"] = WorkflowFamily.AutomateDeploy,
+            ["schedule"] = WorkflowFamily.AutomateDeploy,
             ["schedul"] = WorkflowFamily.AutomateDeploy,
+            ["pipeline"] = WorkflowFamily.AutomateDeploy,
             ["pipelin"] = WorkflowFamily.AutomateDeploy,
             ["cron"] = WorkflowFamily.AutomateDeploy,
+            ["promote"] = WorkflowFamily.AutomateDeploy,
             ["promot"] = WorkflowFamily.AutomateDeploy,
             ["rollout"] = WorkflowFamily.AutomateDeploy,
-            ["environ"] = WorkflowFamily.AutomateDeploy,
+            ["environment"] = WorkflowFamily.AutomateDeploy,
             ["tenant"] = WorkflowFamily.AutomateDeploy,
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
@@ -101,11 +120,10 @@ internal sealed class DeterministicGroundingEngine : IGroundingEngine
 
         foreach (var token in tokens)
         {
-            var match = FamilyVerbs.FirstOrDefault(pair => token.StartsWith(pair.Key, StringComparison.Ordinal));
-            if (match.Key is not null)
+            if (FamilyVerbs.TryGetValue(token, out var family))
             {
-                counts[(int)match.Value]++;
-                evidence.Add($"verb:{token}→{match.Value}");
+                counts[(int)family]++;
+                evidence.Add($"verb:{token}→{family}");
             }
         }
 
