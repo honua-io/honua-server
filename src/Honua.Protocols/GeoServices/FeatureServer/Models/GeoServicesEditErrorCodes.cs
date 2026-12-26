@@ -5,32 +5,35 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Models;
 
-// These numeric codes are a stable client contract: each per-feature failure maps to one code, and a published code must not be renumbered or given a new meaning.
+// Per-feature error codes aligned with the published feature service error table: 1003 is
+// OperationRolledBack, 1011 is missing object (shared by update and delete), and 3001-3005 are
+// Honua-specific codes for failures that have no entry in the published table.
 public static class GeoServicesEditErrorCodes
 {
     public const int GenericFailure = 1000;
 
-    public const int InvalidObjectId = 1001;
+    public const int InvalidObjectId = 3001;
 
-    public const int NotFound = 1002;
+    public const int NotFound = 1011;
 
-    public const int DeleteNotFound = 1003;
+    public const int DeleteNotFound = 1011;
 
     // An update conflict uses HTTP 412 semantics, and the client may re-read and retry.
-    public const int UpdateConflict = 1004;
+    public const int UpdateConflict = 3002;
 
     // A lock uses HTTP 423 semantics and leaves the stored row untouched; lock-aware providers that report 423 share this code.
-    public const int FeatureLocked = 1005;
+    public const int FeatureLocked = 3003;
 
-    public const int ValidationFailed = 1006;
+    public const int ValidationFailed = 3004;
 
     // An owner-policy denial is an authorization failure, not a conflict.
     public const int NotPermitted = 1007;
 
-    public const int OperationRolledBack = 1008;
+    public const int OperationRolledBack = 1003;
 
     // A lost commit acknowledgement means the row may have been written, so the caller must not assume it was not, and the reservation stays held.
-    public const int CommitOutcomeUnknown = EditOperationResult.CommitOutcomeUnknownErrorCode;
+    // gRPC retains EditOperationResult.CommitOutcomeUnknownErrorCode (1009).
+    public const int CommitOutcomeUnknown = 3005;
 
     // The mapper never inspects the free-form message; it keys only on typed flags and the numeric code, and a not-found splits by operation.
     public static int ClassifyWriterFailure(EditOperationResult result, FeatureEditOperationKind kind)

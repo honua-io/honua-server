@@ -22,7 +22,7 @@ internal static class FeatureLockEndpoints
     // Features and OData all consult IFeatureEditGuard before mutating a feature, and PostgreSQL-backed hosts share durable leases across nodes.
     private const string EnforcementScopeDescription =
         "Feature-edit leases are ENFORCED on every write path: while another editor holds " +
-        "a lease, a FeatureServer applyEdits slot for that feature fails with code 1005 " +
+        "a lease, a FeatureServer applyEdits slot for that feature fails with code 3003 " +
         "(FeatureLocked), and OGC API Features and OData writes return 423 Locked. " +
         "Claiming a lease is optional — a caller that holds none is unaffected. " +
         "PostgreSQL-backed hosts share leases across nodes and preserve them across restarts " +

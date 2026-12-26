@@ -76,22 +76,42 @@ public sealed class FeatureServerApplyEditsConflictCodeTests
     }
 
     [UnitTest]
-    public void StableCodes_AreDistinct()
+    public void ClassifyWriterFailure_CommitOutcomeUnknown_Is3005()
     {
-        int[] codes =
+        var result = EditOperationResult.FailureWithUnknownCommitOutcome("unknown", objectId: 7);
+
+        GeoServicesEditErrorCodes.ClassifyWriterFailure(result, FeatureEditOperationKind.Update)
+            .Should().Be(3005);
+    }
+
+    [UnitTest]
+    public void StableCodes_MatchPublishedTableAndAreDistinctExceptMissingObject()
+    {
+        GeoServicesEditErrorCodes.GenericFailure.Should().Be(1000);
+        GeoServicesEditErrorCodes.InvalidObjectId.Should().Be(3001);
+        GeoServicesEditErrorCodes.NotFound.Should().Be(1011);
+        GeoServicesEditErrorCodes.DeleteNotFound.Should().Be(1011);
+        GeoServicesEditErrorCodes.UpdateConflict.Should().Be(3002);
+        GeoServicesEditErrorCodes.FeatureLocked.Should().Be(3003);
+        GeoServicesEditErrorCodes.ValidationFailed.Should().Be(3004);
+        GeoServicesEditErrorCodes.NotPermitted.Should().Be(1007);
+        GeoServicesEditErrorCodes.OperationRolledBack.Should().Be(1003);
+        GeoServicesEditErrorCodes.CommitOutcomeUnknown.Should().Be(3005);
+
+        int[] distinctCodes =
         [
             GeoServicesEditErrorCodes.GenericFailure,
             GeoServicesEditErrorCodes.InvalidObjectId,
             GeoServicesEditErrorCodes.NotFound,
-            GeoServicesEditErrorCodes.DeleteNotFound,
             GeoServicesEditErrorCodes.UpdateConflict,
             GeoServicesEditErrorCodes.FeatureLocked,
             GeoServicesEditErrorCodes.ValidationFailed,
             GeoServicesEditErrorCodes.NotPermitted,
             GeoServicesEditErrorCodes.OperationRolledBack,
+            GeoServicesEditErrorCodes.CommitOutcomeUnknown,
         ];
 
-        codes.Should().OnlyHaveUniqueItems();
+        distinctCodes.Should().OnlyHaveUniqueItems();
     }
 
     // --- HTTP envelope coverage for handler-determined classes -----------------------------------

@@ -63,6 +63,14 @@ public sealed class ServiceApplyEditsResponseTests
             .Should().Be(GeoServicesEditErrorCodes.InvalidObjectId);
         FeatureServerEndpoints.ResolveLayerFailureErrorCode(GeoServicesEditErrorCodes.ValidationFailed, objectId: null, isAdd: true, isDelete: false)
             .Should().Be(GeoServicesEditErrorCodes.ValidationFailed);
+        FeatureServerEndpoints.ResolveLayerFailureErrorCode(GeoServicesEditErrorCodes.InvalidObjectId, objectId: null, isAdd: false, isDelete: false)
+            .Should().Be(GeoServicesEditErrorCodes.InvalidObjectId);
+        FeatureServerEndpoints.ResolveLayerFailureErrorCode(GeoServicesEditErrorCodes.UpdateConflict, objectId: 10, isAdd: false, isDelete: false)
+            .Should().Be(GeoServicesEditErrorCodes.UpdateConflict);
+        FeatureServerEndpoints.ResolveLayerFailureErrorCode(GeoServicesEditErrorCodes.FeatureLocked, objectId: 10, isAdd: false, isDelete: false)
+            .Should().Be(GeoServicesEditErrorCodes.FeatureLocked);
+        FeatureServerEndpoints.ResolveLayerFailureErrorCode(GeoServicesEditErrorCodes.CommitOutcomeUnknown, objectId: 10, isAdd: false, isDelete: false)
+            .Should().Be(GeoServicesEditErrorCodes.CommitOutcomeUnknown);
 
         var deleteFailures = FeatureServerEndpoints.BuildDeleteFailureResults([42L, -1L], "Layer failed", StatusCodes.Status404NotFound);
         deleteFailures.Should().NotBeNull().And.HaveCount(2);

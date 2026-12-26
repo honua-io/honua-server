@@ -1267,7 +1267,12 @@ internal static partial class FeatureServerEndpoints
 
     internal static int ResolveLayerFailureErrorCode(int? statusCode, long? objectId, bool isAdd, bool isDelete)
     {
-        if (statusCode is >= 1000 and <= 1019)
+        if (statusCode is (>= 1000 and <= 1019)
+            or GeoServicesEditErrorCodes.InvalidObjectId
+            or GeoServicesEditErrorCodes.UpdateConflict
+            or GeoServicesEditErrorCodes.FeatureLocked
+            or GeoServicesEditErrorCodes.ValidationFailed
+            or GeoServicesEditErrorCodes.CommitOutcomeUnknown)
         {
             return statusCode.Value;
         }

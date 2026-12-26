@@ -145,7 +145,7 @@ lock. Two limits follow, and neither is hidden from you:
 
 | Surface | Response |
 | --- | --- |
-| GeoServices `applyEdits` | HTTP `200` with the standard edit envelope; the blocked slot has `"success": false` and error code **`1005`** (`FeatureLocked`), and the description names the holder. With `rollbackOnFailure=true` the whole batch is rejected. |
+| GeoServices `applyEdits` | HTTP `200` with the standard edit envelope; the blocked slot has `"success": false` and error code **`3003`** (`FeatureLocked`), and the description names the holder. With `rollbackOnFailure=true` the whole batch is rejected. |
 | OGC API Features `PUT` / `PATCH` / `DELETE` | HTTP `423 Locked`, RFC 7807 problem with `type: https://honua.io/problems/feature-locked`. |
 | OGC API Features transaction batch | The blocked operation fails with status `423`; the batch always runs with rollback, so no row in it is written. |
 | OData update / delete | HTTP `423` with OData error code `FeatureLocked`. |
