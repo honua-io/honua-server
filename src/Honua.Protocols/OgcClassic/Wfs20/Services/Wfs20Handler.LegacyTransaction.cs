@@ -73,8 +73,12 @@ internal sealed partial class Wfs20Handler
         return normalized;
     }
 
+    private const int MaxLegacyCoordinateTextLength = 1_048_576;
+    private const int MaxLegacyCoordinateTuples = 100_000;
+
     private static void EnsureTwoDimensionalLegacyGeometry(XElement geometry)
     {
+        var remainingTuples = MaxLegacyCoordinateTuples;
         foreach (var element in geometry.DescendantsAndSelf())
         {
             if (element.Attribute("srsDimension") is { Value: not "2" } ||
@@ -85,18 +89,49 @@ internal sealed partial class Wfs20Handler
 
             if (element.Name.LocalName == "coordinates")
             {
-                var tuples = SplitLegacyCoordinateTuples(element.Value, element.Attribute("ts")?.Value ?? " ");
-                var separator = element.Attribute("cs")?.Value ?? ",";
-                if (tuples.Any(tuple => tuple.Split(separator, StringSplitOptions.TrimEntries).Length != 2))
-                {
-                    throw new NotSupportedException("Legacy WFS transaction geometries currently require two dimensions.");
-                }
+                ValidateLegacyCoordinatesElement(element, ref remainingTuples);
             }
-            else if (element.Name.LocalName == "pos" &&
-                     element.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length != 2)
+            else if (element.Name.LocalName == "pos")
             {
-                throw new NotSupportedException("Legacy WFS transaction geometries currently require two dimensions.");
+                ValidateLegacyPosElement(element);
             }
+        }
+    }
+
+    private static void ValidateLegacyCoordinatesElement(XElement element, ref int remainingTuples)
+    {
+        if (element.HasElements)
+        {
+            throw new NotSupportedException("Legacy WFS coordinate elements must not contain nested elements.");
+        }
+
+        var value = element.Value;
+        if (value.Length > MaxLegacyCoordinateTextLength)
+        {
+            throw new NotSupportedException("Legacy WFS coordinate text exceeds the maximum allowed length.");
+        }
+
+        var tuples = SplitLegacyCoordinateTuples(value, element.Attribute("ts")?.Value ?? " ");
+        if (tuples.Length > remainingTuples)
+        {
+            throw new NotSupportedException("Legacy WFS transaction geometries exceed the maximum allowed coordinate count.");
+        }
+
+        remainingTuples -= tuples.Length;
+        var separator = element.Attribute("cs")?.Value ?? ",";
+        if (tuples.Any(tuple => tuple.Split(separator, StringSplitOptions.TrimEntries).Length != 2))
+        {
+            throw new NotSupportedException("Legacy WFS transaction geometries currently require two dimensions.");
+        }
+    }
+
+    private static void ValidateLegacyPosElement(XElement element)
+    {
+        var value = element.Value;
+        if (value.Length > MaxLegacyCoordinateTextLength ||
+            value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length != 2)
+        {
+            throw new NotSupportedException("Legacy WFS transaction geometries currently require two dimensions.");
         }
     }
 

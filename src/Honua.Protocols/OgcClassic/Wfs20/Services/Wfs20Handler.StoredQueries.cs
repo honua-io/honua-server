@@ -41,6 +41,9 @@ internal sealed partial class Wfs20Handler
     // Stored queries are keyed by (serviceScope, queryId) so that queries created on one service
     // (tenant) are never visible or operable from another.
     private const string GlobalStoredQueryScope = "__global__";
+    private const int MaxStoredQueryDefinitionBytes = 64 * 1024;
+    private const int MaxStoredQueryPlaceholders = 128;
+    private const int MaxExpandedStoredQueryFilterLength = 1_048_576;
 
     private static string ResolveStoredQueryScope(HttpContext context)
     {
@@ -96,17 +99,10 @@ internal sealed partial class Wfs20Handler
         string? storedQueryIds,
         CancellationToken cancellationToken = default)
     {
-        // Same story — DescribeStoredQueries is XML-only.
-
-        var scopedQueries = new Dictionary<string, StoredQueryDefinition>(StringComparer.OrdinalIgnoreCase);
-        foreach (var query in await ListScopedStoredQueriesAsync(context, cancellationToken).ConfigureAwait(false))
-        {
-            scopedQueries[query.Id] = query;
-        }
-
         var requestedIds = ParseQualifiedList(storedQueryIds);
-        var invalidId = requestedIds.FirstOrDefault(requestedId =>
-            !IsGetFeatureByIdStoredQuery(requestedId) && !scopedQueries.ContainsKey(requestedId));
+        var (requestedDefinitions, invalidId) = requestedIds.Length == 0
+            ? (await ListScopedStoredQueriesAsync(context, cancellationToken).ConfigureAwait(false), null)
+            : await LoadRequestedStoredQueriesAsync(context, requestedIds, cancellationToken).ConfigureAwait(false);
         if (invalidId is not null)
         {
             return Wfs20ErrorResults.CreateBadRequest(
@@ -120,15 +116,32 @@ internal sealed partial class Wfs20Handler
             context,
             await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false),
             cancellationToken).ConfigureAwait(false);
-        var requestedDefinitions = requestedIds.Length == 0
-            ? scopedQueries.Values.OrderBy(query => query.Id, StringComparer.Ordinal).ToArray()
-            : requestedIds
-                .Where(id => scopedQueries.TryGetValue(id, out _))
-                .Select(id => scopedQueries[id])
-                .ToArray();
         var includeBuiltIn = requestedIds.Length == 0 || requestedIds.Any(IsGetFeatureByIdStoredQuery);
         var xml = BuildDescribeStoredQueriesXml(descriptors, requestedDefinitions, includeBuiltIn);
         return Results.Content(xml, "application/xml", Encoding.UTF8);
+    }
+
+    private static async Task<(StoredQueryDefinition[] Definitions, string? InvalidId)> LoadRequestedStoredQueriesAsync(
+        HttpContext context, string[] requestedIds, CancellationToken cancellationToken)
+    {
+        var found = new List<StoredQueryDefinition>(requestedIds.Length);
+        foreach (var requestedId in requestedIds)
+        {
+            if (IsGetFeatureByIdStoredQuery(requestedId))
+            {
+                continue;
+            }
+
+            var definition = await FindScopedStoredQueryAsync(context, requestedId, cancellationToken).ConfigureAwait(false);
+            if (definition is null)
+            {
+                return ([], requestedId);
+            }
+
+            found.Add(definition);
+        }
+
+        return (found.ToArray(), null);
     }
 
 
@@ -286,8 +299,14 @@ internal sealed partial class Wfs20Handler
             filterXml,
             parameters);
 
+        var serializedDefinition = SerializeStoredQueryDefinition(definition);
+        if (ValidateStoredQueryDefinitionBounds(definition, serializedDefinition) is { } boundsError)
+        {
+            return Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", boundsError, "StoredQueryDefinition");
+        }
+
         var created = await StoredQueryStore(context).TryCreateAsync(
-            new WfsStoredQueryEntry(StoredQueryKey(context, id), SerializeStoredQueryDefinition(definition)),
+            new WfsStoredQueryEntry(StoredQueryKey(context, id), serializedDefinition),
             cancellationToken).ConfigureAwait(false);
         if (created == WfsStoredQueryCreateResult.DuplicateId)
         {
@@ -520,7 +539,11 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var resolvedFilter = ResolveManagedStoredQueryFilter(definition, context);
+        var (resolvedFilter, filterError) = TryResolveManagedStoredQueryFilter(definition, context);
+        if (filterError is not null)
+        {
+            return Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", filterError, "filter");
+        }
         if (RejectCqlOnFilteredStoredQuery(context, definition.Id, resolvedFilter) is { } cqlConflict)
         {
             return cqlConflict;
@@ -575,13 +598,28 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    private static string? ResolveManagedStoredQueryFilter(StoredQueryDefinition definition, HttpContext context)
+    private static (string? Filter, string? Error) TryResolveManagedStoredQueryFilter(
+        StoredQueryDefinition definition, HttpContext context)
     {
         if (string.IsNullOrWhiteSpace(definition.FilterXml))
         {
-            return null;
+            return (null, null);
         }
 
+        var values = CollectStoredQueryParameterValues(definition, context);
+        if (values.Count == 0)
+        {
+            return (definition.FilterXml, null);
+        }
+
+        return TryReplacePlaceholdersSinglePass(definition.FilterXml, values, out var expanded)
+            ? (expanded, null)
+            : (null, $"Expanded stored query filter exceeds the maximum length of {MaxExpandedStoredQueryFilterLength} characters.");
+    }
+
+    private static Dictionary<string, string> CollectStoredQueryParameterValues(
+        StoredQueryDefinition definition, HttpContext context)
+    {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var parameter in definition.Parameters)
         {
@@ -592,49 +630,143 @@ internal sealed partial class Wfs20Handler
             {
                 requestValues.TryGetValue(parameter.Name, out value);
             }
+
             if (!string.IsNullOrWhiteSpace(value))
             {
                 values.TryAdd(parameter.Name, OutputText.EscapeXml(value));
             }
         }
 
-        return values.Count == 0 ? definition.FilterXml : ReplacePlaceholdersSinglePass(definition.FilterXml, values);
+        return values;
     }
 
-    private static string ReplacePlaceholdersSinglePass(string template, Dictionary<string, string> values)
+    private static string? ValidateStoredQueryDefinitionBounds(
+        StoredQueryDefinition definition, string serializedDefinition)
     {
-        var builder = new StringBuilder(template.Length);
+        if (Encoding.UTF8.GetByteCount(serializedDefinition) > MaxStoredQueryDefinitionBytes)
+        {
+            return $"Stored query definition exceeds the maximum size of {MaxStoredQueryDefinitionBytes} bytes.";
+        }
+
+        if (string.IsNullOrEmpty(definition.FilterXml))
+        {
+            return null;
+        }
+
+        return ValidateFilterPlaceholders(definition.FilterXml, definition.Parameters);
+    }
+
+    private static string? ValidateFilterPlaceholders(
+        string template, IReadOnlyList<StoredQueryParameter> parameters)
+    {
+        var declared = parameters.Select(static p => p.Name).ToHashSet(StringComparer.Ordinal);
+        var count = 0;
+        var position = 0;
+        while ((position = template.IndexOf("${", position, StringComparison.Ordinal)) >= 0)
+        {
+            var end = template.IndexOf('}', position + 2);
+            if (end < 0)
+            {
+                return "Stored query filter contains an unclosed '${' placeholder.";
+            }
+
+            var innerOpen = template.AsSpan(position + 2, end - (position + 2)).IndexOf("${", StringComparison.Ordinal);
+            if (innerOpen >= 0)
+            {
+                return "Stored query filter contains an unclosed '${' placeholder.";
+            }
+
+            var name = template.AsSpan(position + 2, end - (position + 2)).ToString();
+            if (!declared.Contains(name))
+            {
+                return $"Stored query filter references undeclared parameter '{name}'.";
+            }
+
+            if (++count > MaxStoredQueryPlaceholders)
+            {
+                return $"Stored query filter exceeds the maximum of {MaxStoredQueryPlaceholders} placeholders.";
+            }
+
+            position = end + 1;
+        }
+
+        return null;
+    }
+
+    internal static bool TryReplacePlaceholdersSinglePass(
+        string template, Dictionary<string, string> values, out string result)
+    {
+        var builder = new StringBuilder(Math.Min(template.Length, MaxExpandedStoredQueryFilterLength));
         var position = 0;
         while (position < template.Length)
         {
             var start = template.IndexOf("${", position, StringComparison.Ordinal);
             if (start < 0)
             {
-                builder.Append(template, position, template.Length - position);
-                break;
+                if (!TryAppendBounded(builder, template.AsSpan(position), out result))
+                {
+                    return false;
+                }
+
+                result = builder.ToString();
+                return true;
             }
 
-            builder.Append(template, position, start - position);
-            var end = template.IndexOf('}', start + 2);
-            if (end < 0)
+            if (!TryAppendBounded(builder, template.AsSpan(position, start - position), out result)
+                || !TryAppendPlaceholderAt(template, start, values, builder, out position))
             {
-                builder.Append(template, start, template.Length - start);
-                break;
+                result = string.Empty;
+                return false;
             }
-
-            var name = template.AsSpan(start + 2, end - (start + 2)).ToString();
-            if (values.TryGetValue(name, out var replacement))
-            {
-                builder.Append(replacement);
-                position = end + 1;
-                continue;
-            }
-
-            builder.Append(template, start, 2);
-            position = start + 2;
         }
 
-        return builder.ToString();
+        result = builder.ToString();
+        return true;
+    }
+
+    private static bool TryAppendPlaceholderAt(
+        string template,
+        int start,
+        Dictionary<string, string> values,
+        StringBuilder builder,
+        out int nextPosition)
+    {
+        var end = template.IndexOf('}', start + 2);
+        if (end < 0)
+        {
+            nextPosition = template.Length;
+            return TryAppendBounded(builder, template.AsSpan(start), out _);
+        }
+
+        var tokenSpan = template.AsSpan(start + 2, end - (start + 2));
+        var nestedOpen = tokenSpan.IndexOf("${", StringComparison.Ordinal);
+        if (nestedOpen >= 0)
+        {
+            nextPosition = start + 2 + nestedOpen;
+            return TryAppendBounded(builder, template.AsSpan(start, 2 + nestedOpen), out _);
+        }
+
+        if (values.TryGetValue(tokenSpan.ToString(), out var replacement))
+        {
+            nextPosition = end + 1;
+            return TryAppendBounded(builder, replacement, out _);
+        }
+
+        nextPosition = start + 2;
+        return TryAppendBounded(builder, template.AsSpan(start, 2), out _);
+    }
+
+    private static bool TryAppendBounded(StringBuilder builder, ReadOnlySpan<char> value, out string result)
+    {
+        if (builder.Length + value.Length > MaxExpandedStoredQueryFilterLength)
+        {
+            result = string.Empty;
+            return false;
+        }
+
+        builder.Append(value);
+        result = string.Empty;
+        return true;
     }
 
 
