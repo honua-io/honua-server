@@ -93,31 +93,31 @@ internal static partial class PrintingToolsRequestHandlers
                 tenantId,
                 cancellationToken);
 
-            // Render map frame
-            var mapFrameBytes = await RenderMapFrameAsync(
-                webMap, template, dpi, resolvedLayers, featureReader, logger, cancellationToken, crsRegistry, authorizationServices, tenantId);
+            var frame = await ResolveMapFrameAsync(
+                webMap, template, new MapFrameRequest(dpi, crsRegistry, cancellationToken)).ConfigureAwait(false);
+            if (frame is null)
+            {
+                return null;
+            }
 
+            // Exclude layers outside their MinScale/MaxScale range from both the map frame and the
+            // legend so prints match live MapServer exports; keep resolvedLayers for unplaced warnings.
+            var layersAtScale = FilterLayersAtScale(resolvedLayers, frame.MapScaleDenominator);
+            var mapFrameBytes = await RenderMapFrameAsync(
+                frame, dpi, layersAtScale, featureReader, logger, cancellationToken, authorizationServices);
             if (mapFrameBytes is null)
             {
                 return null;
             }
 
-            // Build legend swatches for layout templates (honor showLegend option)
-            List<LegendSwatchEntry>? legendEntries = null;
-            if (!template.IsMapOnly && template.Legend is not null
-                && webMap.LayoutOptions?.ShowLegend != false)
-            {
-                legendEntries = await BuildLegendEntriesAsync(resolvedLayers, authorizationServices, cancellationToken).ConfigureAwait(false);
-            }
-
-            // Get layout options
+            var legendEntries = ShouldRenderLegend(webMap, template)
+                ? await BuildLegendEntriesAsync(layersAtScale, authorizationServices, cancellationToken).ConfigureAwait(false)
+                : null;
             var titleText = webMap.LayoutOptions?.TitleText;
             var attributionText = webMap.LayoutOptions?.CopyrightText ?? "Powered by Honua";
-
-            // Calculate scale denominator from extent (only needed for layout templates with a scale bar)
             var scaleDenominator = template.IsMapOnly
                 ? 0.0
-                : await CalculateScaleDenominatorAsync(webMap, template, dpi, crsRegistry, cancellationToken).ConfigureAwait(false);
+                : PrintFrameGeometry.GroundScaleDenominator(frame.MapScaleDenominator, frame.RenderExtent, frame.Frame.ExtentSrid);
 
             // Compose the layout — full-page dimensions for layout templates, map-frame for MAP_ONLY
             var (pageWidthPx, pageHeightPx) = template.IsMapOnly
@@ -179,17 +179,27 @@ internal static partial class PrintingToolsRequestHandlers
         }
     }
 
-    private static async Task<byte[]?> RenderMapFrameAsync(
+    private readonly record struct MapFrameRequest(int Dpi, ICrsRegistry? CrsRegistry, CancellationToken CancellationToken);
+
+    private readonly record struct PrintFrameDimensions(int ExtentSrid, int ImageWidth, int ImageHeight);
+
+    private sealed record ResolvedMapFrame(
+        SkiaMapRenderer.RenderExtent RenderExtent,
+        PrintFrameDimensions Frame,
+        double MapScaleDenominator);
+
+    private static List<ResolvedLayer> FilterLayersAtScale(
+        IReadOnlyList<ResolvedLayer> resolvedLayers,
+        double mapScaleDenominator)
+        => resolvedLayers.Where(resolved => IsLayerVisibleAtScale(resolved.Resource, mapScaleDenominator)).ToList();
+
+    private static bool ShouldRenderLegend(WebMapDefinition webMap, PrintLayoutTemplate template)
+        => !template.IsMapOnly && template.Legend is not null && webMap.LayoutOptions?.ShowLegend != false;
+
+    private static async Task<ResolvedMapFrame?> ResolveMapFrameAsync(
         WebMapDefinition webMap,
         PrintLayoutTemplate template,
-        int dpi,
-        IReadOnlyList<ResolvedLayer> resolvedLayers,
-        IFeatureReader featureReader,
-        ILogger logger,
-        CancellationToken cancellationToken,
-        ICrsRegistry? crsRegistry = null,
-        IServiceProvider? authorizationServices = null,
-        string? tenantId = null)
+        MapFrameRequest request)
     {
         var extent = webMap.MapOptions?.Extent;
         if (extent is null)
@@ -197,29 +207,59 @@ internal static partial class PrintingToolsRequestHandlers
             return null;
         }
 
-        var (imageWidth, imageHeight) = ResolveOutputDimensions(webMap, template, dpi);
-
-        // webMap.MapOptions is provably non-null here: extent above came from
-        // webMap.MapOptions?.Extent and extent is not null. The compiler can't carry that
-        // narrowing across statements, so the null-forgiving operator is safe.
+        var (imageWidth, imageHeight) = ResolveOutputDimensions(webMap, template, request.Dpi);
         var extentSrid = ResolveExtentSrid(extent.SpatialReference, webMap.MapOptions!.SpatialReference);
-
-        var renderExtent = new SkiaMapRenderer.RenderExtent(
-            extent.Xmin, extent.Ymin, extent.Xmax, extent.Ymax);
-
-        // When mapOptions.scale is specified, adjust the extent to render at that
-        // scale centered on the original extent (per ExportWebMap spec).
+        var renderExtent = new SkiaMapRenderer.RenderExtent(extent.Xmin, extent.Ymin, extent.Xmax, extent.Ymax);
+        var linearUnitFactor = await CoordinateTransformer.TryResolveLinearUnitFactorAsync(
+            request.CrsRegistry, extentSrid, request.CancellationToken).ConfigureAwait(false);
+        double mapScaleDenominator;
         if (webMap.MapOptions.Scale is > 0)
         {
-            var linearUnitFactor = await CoordinateTransformer.TryResolveLinearUnitFactorAsync(
-                crsRegistry, extentSrid, cancellationToken).ConfigureAwait(false);
+            mapScaleDenominator = webMap.MapOptions.Scale.Value;
             renderExtent = CoordinateTransformer.AdjustExtentForScale(
-                renderExtent, webMap.MapOptions.Scale.Value, imageWidth, imageHeight, dpi, extentSrid, linearUnitFactor);
+                renderExtent, mapScaleDenominator, imageWidth, imageHeight, request.Dpi, extentSrid, linearUnitFactor);
         }
         else
         {
             renderExtent = PrintFrameGeometry.FitToFrame(renderExtent, imageWidth, imageHeight);
+            mapScaleDenominator = CoordinateTransformer.CalculateScaleDenominator(
+                renderExtent, imageWidth, request.Dpi, extentSrid, linearUnitFactor);
         }
+
+        return new ResolvedMapFrame(renderExtent, new PrintFrameDimensions(extentSrid, imageWidth, imageHeight), mapScaleDenominator);
+    }
+
+    internal static bool IsLayerVisibleAtScale(MetadataV2Object resource, double scaleDenominator)
+    {
+        if (scaleDenominator <= 0 || !double.IsFinite(scaleDenominator))
+        {
+            return true;
+        }
+
+        var display = resource.Display;
+        if (display?.MinScale is > 0 && scaleDenominator > display.MinScale.Value)
+        {
+            return false;
+        }
+
+        if (display?.MaxScale is > 0 && scaleDenominator < display.MaxScale.Value)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static async Task<byte[]?> RenderMapFrameAsync(
+        ResolvedMapFrame frame,
+        int dpi,
+        IReadOnlyList<ResolvedLayer> resolvedLayers,
+        IFeatureReader featureReader,
+        ILogger logger,
+        CancellationToken cancellationToken,
+        IServiceProvider? authorizationServices = null)
+    {
+        var (renderExtent, (extentSrid, imageWidth, imageHeight), _) = frame;
 
         // Derived from the scale-adjusted extent so a mapOptions.scale request gates its styles at
         // the scale it actually renders at.
@@ -624,36 +664,6 @@ internal static partial class PrintingToolsRequestHandlers
         }
 
         return ((int)(template.MapFrame.Width * dpi / 72f), (int)(template.MapFrame.Height * dpi / 72f));
-    }
-
-    private static async Task<double> CalculateScaleDenominatorAsync(
-        WebMapDefinition webMap,
-        PrintLayoutTemplate template,
-        int dpi,
-        ICrsRegistry? crsRegistry,
-        CancellationToken cancellationToken)
-    {
-        var extent = webMap.MapOptions?.Extent;
-        if (extent is null) return 0;
-
-        var renderExtent = new SkiaMapRenderer.RenderExtent(
-            extent.Xmin, extent.Ymin, extent.Xmax, extent.Ymax);
-        // webMap.MapOptions is provably non-null here: extent above came from
-        // webMap.MapOptions?.Extent and extent is not null. The compiler can't carry that
-        // narrowing across statements, so the null-forgiving operator is safe.
-        var srid = ResolveExtentSrid(extent.SpatialReference, webMap.MapOptions!.SpatialReference);
-        if (webMap.MapOptions.Scale is > 0)
-        {
-            return PrintFrameGeometry.GroundScaleDenominator(webMap.MapOptions.Scale.Value, renderExtent, srid);
-        }
-
-        var imageWidth = (int)(template.MapFrame.Width * dpi / 72f);
-        var imageHeight = (int)(template.MapFrame.Height * dpi / 72f);
-        renderExtent = PrintFrameGeometry.FitToFrame(renderExtent, imageWidth, imageHeight);
-        var linearUnitFactor = await CoordinateTransformer.TryResolveLinearUnitFactorAsync(
-            crsRegistry, srid, cancellationToken).ConfigureAwait(false);
-        var mapScale = CoordinateTransformer.CalculateScaleDenominator(renderExtent, imageWidth, dpi, srid, linearUnitFactor);
-        return PrintFrameGeometry.GroundScaleDenominator(mapScale, renderExtent, srid);
     }
 
     // The latest EPSG code is preferred over a GSR well-known id, and Web Mercator aliases resolve to EPSG:3857.
