@@ -2613,7 +2613,8 @@ internal sealed partial class FeatureDataAccess
     // a stale token instead of SQLSTATE 40001. The protocol can then re-read and merge
     // a partial request without overwriting unrelated concurrent changes.
     internal static IsolationLevel SelectEditIsolationLevel(FeatureEditBatch editBatch)
-        => IsSingleUpdate(editBatch) || editBatch.ExpectsAbsence || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
+        => IsSingleUpdate(editBatch) || editBatch.ExpectsAbsence ||
+           editBatch.Preconditions.Any(p => p.ExpectedRowAbsent || p.ExpectedMaxGeneration.HasValue)
             ? IsolationLevel.ReadCommitted
             : IsolationLevel.RepeatableRead;
 
