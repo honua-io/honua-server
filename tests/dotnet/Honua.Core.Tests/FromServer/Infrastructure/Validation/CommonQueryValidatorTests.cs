@@ -233,7 +233,7 @@ public class CommonQueryValidatorTests
     public void ValidateWhereClause_TooLong_ReturnsFailure()
     {
         // Arrange
-        var longWhereClause = new string('a', 4001); // Exceeds 4000 character limit
+        var longWhereClause = new string('a', CommonQueryValidator.MaxWhereClauseLength + 1);
 
         // Act
         var result = _validator.ValidateWhereClause(longWhereClause);
@@ -241,6 +241,19 @@ public class CommonQueryValidatorTests
         // Assert
         result.IsValid.Should().BeFalse();
         result.ErrorMessage.Should().Contain("too long");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ValidateWhereClause_LongIdListWithinParserLimit_Succeeds()
+    {
+        var whereClause = $"objectid IN ({string.Join(",", Enumerable.Range(1, 2000))})";
+        whereClause.Length.Should().BeGreaterThan(4000);
+        whereClause.Length.Should().BeLessThanOrEqualTo(CommonQueryValidator.MaxWhereClauseLength);
+
+        var result = _validator.ValidateWhereClause(whereClause);
+
+        result.IsValid.Should().BeTrue();
     }
 
     [Trait("Tier", "Fast")]

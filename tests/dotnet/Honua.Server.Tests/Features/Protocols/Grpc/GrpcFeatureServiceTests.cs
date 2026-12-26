@@ -867,7 +867,8 @@ public sealed partial class GrpcFeatureServiceTests
         var request = new Proto.ApplyEditsRequest
         {
             ServiceId = "test",
-            LayerId = 0
+            LayerId = 0,
+            RollbackOnFailure = true
         };
         request.Deletes.Add(999);
 
@@ -894,7 +895,8 @@ public sealed partial class GrpcFeatureServiceTests
         var request = new Proto.ApplyEditsRequest
         {
             ServiceId = "test",
-            LayerId = 0
+            LayerId = 0,
+            RollbackOnFailure = true
         };
         request.Updates.Add(new Proto.Feature
         {
