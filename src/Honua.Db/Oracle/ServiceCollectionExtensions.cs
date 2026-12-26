@@ -45,9 +45,7 @@ public static class ServiceCollectionExtensions
             sp.GetService<IFilterExpressionService>()));
 
         services.AddScoped<IFeatureDataProvider>(sp => sp.GetRequiredService<OracleFeatureStore>());
-        services.AddScoped<OracleDatabaseHealthChecker>();
-        // Use TryAdd so the primary provider's health checker wins when Oracle is registered alongside it.
-        services.TryAddScoped<IDatabaseHealthChecker>(sp => sp.GetRequiredService<OracleDatabaseHealthChecker>());
+        RegisterHealthChecker(services);
 
         // Capability provider for the feature-change transactional outbox. Oracle is
         // read-only in this slice and reports SupportsTransactionalOutbox = false so the
@@ -57,5 +55,12 @@ public static class ServiceCollectionExtensions
             Honua.Db.Oracle.Features.Infrastructure.Events.Outbox.OracleOutboxCapabilityProvider>();
 
         return services;
+    }
+
+    private static void RegisterHealthChecker(IServiceCollection services)
+    {
+        services.AddScoped<OracleDatabaseHealthChecker>();
+        // Use TryAdd so the primary provider's health checker wins when Oracle is registered alongside it.
+        services.TryAddScoped<IDatabaseHealthChecker>(sp => sp.GetRequiredService<OracleDatabaseHealthChecker>());
     }
 }
