@@ -76,7 +76,7 @@ public sealed class CapabilityRegistryConformanceTests
                     $"GA capability '{descriptor.Id}' is served by default");
                 resolution.ReasonCode.Should().BeNull();
             }
-            else if (descriptor.Id is "serve.wmts" or "serve.ogc-api-coverages")
+            else if (descriptor.Id is "serve.wmts" or "serve.ogc-api-coverages" or "process.ogc-api-processes")
             {
                 descriptor.Maturity.Should().Be(CapabilityMaturity.Preview);
                 descriptor.RequiresOptIn.Should().BeFalse();

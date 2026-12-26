@@ -219,6 +219,28 @@ public sealed class OpsHeartbeatPublisherTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task PublishAsync_TaskNotReadyBesideReadyReplica_SendsTaskNotReadyWithoutReadinessOrHeartbeat()
+    {
+        var client = Substitute.For<IAmazonCloudWatch>();
+        PutMetricDataRequest? observed = null;
+        client.PutMetricDataAsync(Arg.Do<PutMetricDataRequest>(request => observed = request), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new PutMetricDataResponse()));
+        using var publisher = new AwsOpsHeartbeatPublisher(client);
+
+        await publisher.PublishAsync("test-stack", new OpsHeartbeatHealthMetrics { TaskNotReady = true }, CancellationToken.None);
+
+        observed.Should().NotBeNull();
+        var metric = observed!.MetricData.Should().ContainSingle().Subject;
+        metric.MetricName.Should().Be("TaskNotReady");
+        metric.Value.Should().Be(1);
+        metric.Unit.Should().Be(StandardUnit.Count);
+        var dimension = metric.Dimensions.Should().ContainSingle().Subject;
+        dimension.Name.Should().Be("StackName");
+        dimension.Value.Should().Be("test-stack");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task PublishAsync_NothingToReport_SendsNothing()
     {
         var client = Substitute.For<IAmazonCloudWatch>();

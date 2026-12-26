@@ -9,11 +9,11 @@
     "adjudication": "docs/gis/data/capability-manifest-adjudication.v1.json"
   },
   "summary": {
-    "manifestIdCount": 49,
-    "resolvedCount": 40,
+    "manifestIdCount": 51,
+    "resolvedCount": 42,
     "byResolution": {
       "declared-gap": 1,
-      "direct": 21,
+      "direct": 23,
       "entitlement": 8,
       "mapped": 7,
       "not-licensable": 8,
@@ -98,6 +98,13 @@
       "note": "Declarative catalog apply runs through the admin control plane, which is the key covering administrative CRUD with no dedicated surface of its own."
     },
     {
+      "manifestId": "identity.portal-sharing",
+      "category": "identity",
+      "kind": "ProtocolOperation",
+      "capability": "identity.portal-sharing",
+      "resolution": "direct"
+    },
+    {
       "manifestId": "jobs.runner",
       "category": "jobs",
       "kind": "Feature",
@@ -159,6 +166,13 @@
       "kind": "Feature",
       "capability": "import.file",
       "resolution": "entitlement"
+    },
+    {
+      "manifestId": "process.ogc-api-processes",
+      "category": "process",
+      "kind": "ProtocolOperation",
+      "capability": "process.ogc-api-processes",
+      "resolution": "direct"
     },
     {
       "manifestId": "provider.databricks",
