@@ -126,6 +126,7 @@ internal static partial class KmlFormatReader
         }
 
         NtsGeometry? geometry = null;
+        var placemarkDepth = reader.Depth;
 
         // Reading an element's text consumes its end tag and leaves the reader on the following node,
         // often the geometry, so that node is reused instead of read past.
@@ -143,12 +144,12 @@ internal static partial class KmlFormatReader
             {
                 switch (reader.LocalName)
                 {
-                    case "name":
+                    case "name" when reader.Depth == placemarkDepth + 1:
                         var name = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
                         AddOrReplaceAttribute(context, attributes, ("name", name));
                         reuseCurrentNode = true;
                         break;
-                    case "description":
+                    case "description" when reader.Depth == placemarkDepth + 1:
                         var desc = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
                         AddOrReplaceAttribute(context, attributes, ("description", desc));
                         reuseCurrentNode = true;
@@ -168,7 +169,7 @@ internal static partial class KmlFormatReader
                         }
                         reuseCurrentNode = true;
                         break;
-                    case "Point" or "LineString" or "Polygon" or "MultiGeometry":
+                    case "Point" or "LineString" or "LinearRing" or "Polygon" or "Track" or "MultiTrack" or "MultiGeometry":
                         geometry = await ParseGeometryAsync(context);
                         break;
                 }
@@ -185,7 +186,10 @@ internal static partial class KmlFormatReader
         {
             "Point" => ParsePointAsync(context),
             "LineString" => ParseLineStringAsync(context),
+            "LinearRing" => ParseLinearRingAsync(context),
             "Polygon" => ParsePolygonAsync(context),
+            "Track" => ParseTrackAsync(context),
+            "MultiTrack" => ParseMultiTrackAsync(context),
             _ => ParseMultiGeometryAsync(context, depth: 0)
         };
     }
@@ -322,6 +326,107 @@ internal static partial class KmlFormatReader
         throw new UnreadableGeometryException("the LineString has no coordinates");
     }
 
+    private static async Task<NtsGeometry?> ParseLinearRingAsync(KmlParseContext context)
+    {
+        var reader = ElementWithContent(context);
+        while (await reader.ReadAsync())
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+
+            if (reader.NodeType == XmlNodeType.EndElement && reader.LocalName == "LinearRing")
+                break;
+
+            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "coordinates")
+            {
+                var coordinates = EnsureClosedRing(await ReadCoordinatesAsync(context));
+                return coordinates.Length >= 4
+                    ? context.Factory.CreateLineString(coordinates)
+                    : throw new UnreadableGeometryException("the LinearRing has fewer than 4 coordinates");
+            }
+        }
+
+        throw new UnreadableGeometryException("the LinearRing has no coordinates");
+    }
+
+    private static async Task<NtsGeometry?> ParseTrackAsync(KmlParseContext context)
+    {
+        var reader = ElementWithContent(context);
+        var trackDepth = reader.Depth;
+        var coordinates = new List<Coordinate>();
+        while (await reader.ReadAsync())
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+
+            if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == trackDepth && reader.LocalName == "Track")
+                break;
+
+            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "coord")
+            {
+                var text = await BoundedXmlCoordinateTextReader.ReadCoordinateTextAsync(reader, FormatLabel, context.CancellationToken);
+                context.Budget.EnsureRoomForVertices(1);
+                coordinates.Add(ParseTrackCoord(text));
+                context.Budget.AddVertices(1);
+            }
+        }
+
+        return coordinates.Count switch
+        {
+            0 => throw new UnreadableGeometryException("the Track has no coordinates"),
+            1 => context.Factory.CreatePoint(coordinates[0]),
+            _ => context.Factory.CreateLineString([.. coordinates])
+        };
+    }
+
+    private static async Task<NtsGeometry?> ParseMultiTrackAsync(KmlParseContext context)
+    {
+        var reader = ElementWithContent(context);
+        var multiTrackDepth = reader.Depth;
+        var tracks = new List<NtsGeometry>();
+        while (await reader.ReadAsync())
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+
+            if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == multiTrackDepth && reader.LocalName == "MultiTrack")
+                break;
+
+            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "Track")
+            {
+                var track = await ParseTrackAsync(context);
+                if (track != null)
+                {
+                    tracks.Add(track);
+                }
+            }
+        }
+
+        return tracks.Count == 0 ? null : context.Factory.BuildGeometry(tracks);
+    }
+
+    private static Coordinate ParseTrackCoord(string text)
+    {
+        var parts = text.Trim().Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is >= 2 and <= MaxTupleComponents &&
+            double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var lon) &&
+            double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var lat) &&
+            double.IsFinite(lon) &&
+            double.IsFinite(lat))
+        {
+            if (parts.Length >= 3)
+            {
+                return double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var alt) && double.IsFinite(alt)
+                    ? new CoordinateZ(lon, lat, alt)
+                    : throw new UnreadableGeometryException("a Track coord altitude is not a finite number");
+            }
+
+            return new Coordinate(lon, lat);
+        }
+
+        throw new UnreadableGeometryException("a Track coord is not a longitude latitude [altitude] list");
+    }
+
     private static async Task<NtsGeometry?> ParseMultiGeometryAsync(KmlParseContext context, int depth)
     {
         if (depth > MaxMultiGeometryDepth)
@@ -348,7 +453,10 @@ internal static partial class KmlFormatReader
             {
                 "Point" => await ParsePointAsync(context),
                 "LineString" => await ParseLineStringAsync(context),
+                "LinearRing" => await ParseLinearRingAsync(context),
                 "Polygon" => await ParsePolygonAsync(context),
+                "Track" => await ParseTrackAsync(context),
+                "MultiTrack" => await ParseMultiTrackAsync(context),
                 "MultiGeometry" => await ParseMultiGeometryAsync(context, depth + 1),
                 _ => null
             };
