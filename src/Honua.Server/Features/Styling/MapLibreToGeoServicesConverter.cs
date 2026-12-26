@@ -386,7 +386,7 @@ internal static partial class MapLibreToGeoServicesConverter
     private static string FormatClassLabel(double boundary)
         => boundary.ToString("G15", CultureInfo.InvariantCulture);
 
-    private static bool TrySelectLayers(
+    internal static bool TrySelectLayers(
         JsonElement layersElement,
         StyleLayerDescriptor descriptor,
         out JsonElement primaryLayer,
