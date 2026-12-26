@@ -107,7 +107,7 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
         var clauses = new List<string>(3);
         if (!string.IsNullOrWhiteSpace(request.Where))
         {
-            clauses.Add(request.Where);
+            clauses.Add($"({request.Where})");
         }
 
         // Watermark (incremental extract): narrow to features changed at/after the

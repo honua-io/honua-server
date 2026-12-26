@@ -106,6 +106,27 @@ public sealed class DagSourceReaderTests
     }
 
     [UnitTest]
+    public async Task GeoServicesFeatureServer_WhereWithOrAndSinceWatermark_ParenthesizesCallerWhere()
+    {
+        var capturedUrls = new List<string>();
+        using var handler = new SequencedJsonHandler(capturedUrls, """{"features":[],"exceededTransferLimit":false}""");
+        var reader = new GeoServicesFeatureServerDagSource(
+            BuildGeoServicesClient(handler),
+            NullLogger<GeoServicesFeatureServerDagSource>.Instance);
+
+        _ = await CollectAsync(reader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/rest/services/Sample/FeatureServer",
+            Where = "kind = 'a' OR kind = 'b'",
+            Since = "2026-01-01T00:00:00Z",
+            WatermarkField = "last_edited_date",
+        }));
+
+        var decoded = Uri.UnescapeDataString(capturedUrls.Should().ContainSingle().Subject);
+        decoded.Should().Contain("(kind = 'a' OR kind = 'b') AND last_edited_date >= TIMESTAMP '2026-01-01T00:00:00Z'");
+    }
+
+    [UnitTest]
     public async Task GeoServicesFeatureServer_WatermarkFieldThatIsNotAFieldName_FailsClosedBeforeQuerying()
     {
         var capturedUrls = new List<string>();
