@@ -65,26 +65,32 @@ public sealed class McpConnectionDiscoveryProjectionTests
         }
     }
 
+    public sealed record ExpectedRefusal(string StatusCode, string Title, string Code, string Message);
+
+    public static TheoryData<ExpectedRefusal> KnownRefusals() => new()
+    {
+        new("400", "Invalid connection identifier", "invalid_argument", "Connection identifier is invalid."),
+        new("403", "Connection access denied", "permission_denied", "Connection discovery is not authorized."),
+        new("404", "Connection not found", "not_found", "Connection was not found."),
+        new("422", "Connection cannot be used", "failed_precondition", "Connection cannot be used."),
+        new("503", "Data connection inactive", "failed_precondition", "Connection is inactive."),
+        new("503", "Connection credentials unavailable", "failed_precondition", "Connection credentials are unavailable and the connection cannot be used."),
+        new("503", "Database Connection Unavailable", "unavailable", "Connection is unreachable."),
+    };
+
     [UnitTheory]
-    [InlineData("400", "Invalid connection identifier", "Connection identifier is invalid.")]
-    [InlineData("403", "Connection access denied", "Connection discovery is not authorized.")]
-    [InlineData("404", "Connection not found", "Connection was not found.")]
-    [InlineData("422", "Connection cannot be used", "Connection cannot be used.")]
-    [InlineData("503", "Data connection inactive", "Connection is inactive.")]
-    [InlineData("503", "Connection credentials unavailable", "Connection credentials are unavailable and the connection cannot be used.")]
-    [InlineData("503", "Database Connection Unavailable", "Connection is unreachable.")]
-    public void CreateResult_KnownProblemTitle_ReturnsDistinctSafeReasonWithoutUpstreamDetail(
-        string statusCode, string title, string expectedMessage)
+    [MemberData(nameof(KnownRefusals))]
+    public void CreateResult_KnownProblemTitle_ReturnsDistinctSafeReasonWithoutUpstreamDetail(ExpectedRefusal expected)
     {
         var operationId = McpConnectionDiscoveryProjection.TablesOperationId;
-        var payload = $"{{\"title\":\"{title}\",\"detail\":\"{Canary}\"}}";
+        var payload = $"{{\"title\":\"{expected.Title}\",\"detail\":\"{Canary}\"}}";
         var handle = Handle(operationId, payload) with
         {
             Status = OperationHandleStatus.Failed,
             Result = new OperationResultSummary
             {
                 Summary = Canary,
-                Details = new Dictionary<string, string> { ["statusCode"] = statusCode, ["response"] = payload },
+                Details = new Dictionary<string, string> { ["statusCode"] = expected.StatusCode, ["response"] = payload },
             },
         };
 
@@ -92,7 +98,8 @@ public sealed class McpConnectionDiscoveryProjectionTests
 
         result.IsError.Should().BeTrue();
         result.StructuredContent.Should().NotBeNull();
-        result.StructuredContent!.Value.GetRawText().Should().NotContain(Canary).And.Contain(expectedMessage);
+        result.StructuredContent!.Value.GetProperty("code").GetString().Should().Be(expected.Code);
+        result.StructuredContent!.Value.GetRawText().Should().NotContain(Canary).And.Contain(expected.Message);
         result.Content.Should().OnlyContain(block => block.Text != null && !block.Text.Contains(Canary));
     }
 

@@ -171,21 +171,25 @@ internal static class McpConnectionDiscoveryProjection
     private static McpToolsCallResult FailedResult(OperationHandle handle)
     {
         var (statusCode, title) = ReadProblemKey(handle);
-        if (statusCode == 403 && title == "Connection access denied")
-            return McpToolHelpers.ErrorResult(new GeoprocessingAuthorizationException(
-                requiresAuthentication: false, message: "Connection discovery is not authorized."));
-
-        var message = (statusCode, title) switch
+        Exception error = (statusCode, title) switch
         {
-            (400, "Invalid connection identifier") => "Connection identifier is invalid.",
-            (404, "Connection not found") => "Connection was not found.",
-            (422, "Connection cannot be used") => "Connection cannot be used.",
-            (503, "Data connection inactive") => "Connection is inactive.",
-            (503, "Connection credentials unavailable") => "Connection credentials are unavailable and the connection cannot be used.",
-            (503, "Database Connection Unavailable") => "Connection is unreachable.",
-            _ => "Connection discovery failed."
+            (400, "Invalid connection identifier") =>
+                new GeoprocessingValidationException("Connection identifier is invalid."),
+            (403, "Connection access denied") =>
+                new GeoprocessingAuthorizationException(requiresAuthentication: false, message: "Connection discovery is not authorized."),
+            (404, "Connection not found") =>
+                new GeoprocessingNotFoundException("Connection was not found."),
+            (422, "Connection cannot be used") =>
+                new GeoprocessingPreconditionFailedException("Connection cannot be used."),
+            (503, "Data connection inactive") =>
+                new GeoprocessingPreconditionFailedException("Connection is inactive."),
+            (503, "Connection credentials unavailable") =>
+                new GeoprocessingPreconditionFailedException("Connection credentials are unavailable and the connection cannot be used."),
+            (503, "Database Connection Unavailable") =>
+                new GeoprocessingStoreUnavailableException("Connection is unreachable."),
+            _ => new InvalidOperationException("Connection discovery failed.")
         };
-        return McpToolHelpers.ErrorResult(new InvalidOperationException(message));
+        return McpToolHelpers.ErrorResult(error);
     }
 
     private static McpToolsCallResult FailedResult() =>
