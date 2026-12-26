@@ -120,7 +120,7 @@ internal sealed class AgentToolCallExecutor(IServiceProvider services)
         catch (Exception exception) when (exception is GeoprocessingPreconditionFailedException or GeoprocessingValidationException
             or GeoprocessingNotFoundException or GeoprocessingAuthorizationException or GeoprocessingApprovalRequiredException)
         {
-            outcome = new AgentToolCallOutcome(new Dictionary<string, string>(StringComparer.Ordinal), exception.Message) { Failed = true };
+            outcome = AgentToolCallOutcome.Failure(exception.Message);
         }
 
         return Handle(context, tool.Name, outcome);
@@ -142,15 +142,22 @@ internal sealed class AgentToolCallExecutor(IServiceProvider services)
         {
             return outcome with
             {
-                Failed = true,
+                Status = OperationHandleStatus.Failed,
                 Message = $"{tool.Name} asked the approving person for a further approval, so it did not run. Approve it as that person's own request.",
             };
         }
 
         var reportedFailure = outcome.Values.GetValueOrDefault("success") == "false";
-        return result.IsError || reportedFailure
-            ? outcome with { Failed = true, Message = outcome.Message ?? outcome.Values.GetValueOrDefault("errorMessage") ?? $"{tool.Name} failed." }
-            : outcome;
+        if (result.IsError || reportedFailure)
+        {
+            return outcome with
+            {
+                Status = OperationHandleStatus.Failed,
+                Message = outcome.Message ?? outcome.Values.GetValueOrDefault("errorMessage") ?? $"{tool.Name} failed.",
+            };
+        }
+
+        return outcome.ResolveNonErrorStatus(tool.Name);
     }
 
     private OperationHandle Handle(OperationPolicyContext context, string toolName, AgentToolCallOutcome outcome)
@@ -161,31 +168,53 @@ internal sealed class AgentToolCallExecutor(IServiceProvider services)
             OperationInstanceId = context.OperationInstanceId ?? $"opinst-{Guid.NewGuid():N}",
             OperationId = OperationId,
             CorrelationId = context.CorrelationId ?? $"corr-{Guid.NewGuid():N}",
-            Status = outcome.Failed ? OperationHandleStatus.Failed : OperationHandleStatus.Completed,
+            Status = outcome.Status,
+            JobId = outcome.TracksJob ? outcome.JobId : null,
             CreatedAt = now,
             UpdatedAt = now,
-            Reason = outcome.Failed ? outcome.Message : null,
+            Reason = outcome.Status == OperationHandleStatus.Completed ? null : outcome.Message,
             ResourceIds = outcome.Values,
             Result = new OperationResultSummary
             {
-                Summary = outcome.Failed ? $"{toolName} did not run: {outcome.Message}" : outcome.CompletionSummary(toolName),
+                Summary = outcome.Summary(toolName),
                 Details = outcome.Values,
             },
         };
     }
 
     public Task<OperationStatus> GetStatusAsync(OperationHandle handle, CancellationToken cancellationToken = default)
-        => Task.FromResult(new OperationStatus
+    {
+        if (handle.Status is OperationHandleStatus.Queued or OperationHandleStatus.Running
+            && !string.IsNullOrWhiteSpace(handle.JobId)
+            && IsTrackedServicePublish(handle))
+        {
+            var publishExecutor = services.GetServices<Honua.Core.Features.Operations.Abstractions.IOperationExecutor>()
+                .FirstOrDefault(candidate => string.Equals(candidate.OperationId, PublishResultTool.PublishOperationId, StringComparison.Ordinal));
+            if (publishExecutor is not null)
+            {
+                return publishExecutor.GetStatusAsync(handle, cancellationToken);
+            }
+        }
+
+        return Task.FromResult(new OperationStatus
         {
             OperationInstanceId = handle.OperationInstanceId,
             OperationId = handle.OperationId,
             CorrelationId = handle.CorrelationId,
             Status = handle.Status,
+            JobId = handle.JobId,
             CreatedAt = handle.CreatedAt,
             UpdatedAt = handle.UpdatedAt,
             Result = handle.Result,
             Reason = handle.Reason,
         });
+    }
+
+    private static bool IsTrackedServicePublish(OperationHandle handle)
+        => string.Equals(
+            handle.ResourceIds.GetValueOrDefault("operationId") ?? handle.Result?.Details.GetValueOrDefault("operationId"),
+            PublishResultTool.PublishOperationId,
+            StringComparison.Ordinal);
 }
 
 internal sealed record ApprovedToolCall(IMcpApprovedReplayTool Tool, string Arguments, OperationApprovalCoverage Approval)
@@ -200,7 +229,17 @@ internal sealed record AgentToolCallOutcome(IReadOnlyDictionary<string, string> 
 
     private const int MaxReportedTextLength = 2000;
 
-    public bool Failed { get; init; }
+    public OperationHandleStatus Status { get; init; } = OperationHandleStatus.Completed;
+
+    public bool Failed => Status == OperationHandleStatus.Failed;
+
+    public string? JobId { get; init; }
+
+    public bool TracksJob => Status is OperationHandleStatus.Queued or OperationHandleStatus.Running
+        && !string.IsNullOrWhiteSpace(JobId);
+
+    public static AgentToolCallOutcome Failure(string message)
+        => new(new Dictionary<string, string>(StringComparer.Ordinal), message) { Status = OperationHandleStatus.Failed };
 
     public static AgentToolCallOutcome From(McpToolsCallResult result)
     {
@@ -218,8 +257,56 @@ internal sealed record AgentToolCallOutcome(IReadOnlyDictionary<string, string> 
 
         AddWarnings(values, structured);
         AddRowErrors(values, structured);
-        return new AgentToolCallOutcome(values, values.GetValueOrDefault("message"));
+        return new AgentToolCallOutcome(values, values.GetValueOrDefault("message"))
+        {
+            JobId = values.GetValueOrDefault("jobId"),
+        };
     }
+
+    public AgentToolCallOutcome ResolveNonErrorStatus(string toolName)
+    {
+        if (!Values.TryGetValue("status", out var statusText)
+            || !Enum.TryParse<OperationHandleStatus>(statusText, ignoreCase: true, out var reported))
+        {
+            return this;
+        }
+
+        return reported switch
+        {
+            OperationHandleStatus.Completed => this,
+            OperationHandleStatus.Queued or OperationHandleStatus.Running when !string.IsNullOrWhiteSpace(JobId) =>
+                this with { Status = reported },
+            OperationHandleStatus.Queued or OperationHandleStatus.Running =>
+                this with
+                {
+                    Status = OperationHandleStatus.Indeterminate,
+                    Message = Message ?? $"{toolName} reported {reported} without a job id; check the affected resources before retrying.",
+                },
+            OperationHandleStatus.Indeterminate =>
+                this with
+                {
+                    Status = OperationHandleStatus.Indeterminate,
+                    Message = Message ?? $"{toolName} ended with an unknown outcome; check the affected resources before retrying.",
+                },
+            OperationHandleStatus.Failed or OperationHandleStatus.Denied
+                or OperationHandleStatus.Cancelled or OperationHandleStatus.Rejected
+                or OperationHandleStatus.DryRunRequired =>
+                this with
+                {
+                    Status = reported,
+                    Message = Message ?? Values.GetValueOrDefault("errorMessage") ?? $"{toolName} ended as {reported}.",
+                },
+            _ => this,
+        };
+    }
+
+    public string Summary(string toolName) => Status switch
+    {
+        OperationHandleStatus.Completed => CompletionSummary(toolName),
+        OperationHandleStatus.Queued or OperationHandleStatus.Running => $"Queued {toolName} (job {JobId}).",
+        OperationHandleStatus.Indeterminate => $"{toolName} ended with an unknown outcome: {Message}",
+        _ => $"{toolName} did not run: {Message}",
+    };
 
     public string CompletionSummary(string toolName)
     {

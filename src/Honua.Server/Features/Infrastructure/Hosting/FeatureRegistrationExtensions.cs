@@ -388,6 +388,7 @@ internal static class FeatureRegistrationExtensions
         endpoints.MapStyleEndpoints();
         endpoints.MapGeoprocessingOutputArtifactEndpoints();
         endpoints.MapStaticMapEndpoints();
+        endpoints.MapFormPackageRuntimeEndpoints();
         endpoints.MapTemporalHistoryEndpoints();
         endpoints.MapTemporalHistorySliceEndpoints();
     }

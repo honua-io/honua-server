@@ -17,14 +17,17 @@ case "$(dpkg --print-architecture)" in
     arm64) checksum=90d2f15242594a20d634a66ed7a2bee7586cfd83498f42b284ca2dcb6ccd29772230172604881e168b5fc12ffd8dda91 ;;
     *) echo "Unsupported runtime architecture" >&2; exit 1 ;;
 esac
+script_dir=$(dirname "$0")
 archive=$(mktemp)
 trap 'rm -f "$archive"' EXIT
-curl --fail --show-error --location --output "$archive" \
-    "https://github.com/canonical/chisel/releases/download/v1.5.0/chisel_v1.5.0_linux_$(dpkg --print-architecture).tar.gz"
+sh "$script_dir/cut-rootfs-download.sh" \
+    "https://github.com/canonical/chisel/releases/download/v1.5.0/chisel_v1.5.0_linux_$(dpkg --print-architecture).tar.gz" \
+    "$archive"
 printf '%s  %s\n' "$checksum" "$archive" | sha384sum -c -
 tar --gzip --extract --no-same-owner --file "$archive" --directory /usr/local/bin/ chisel
-curl --fail --show-error --location --output /usr/local/bin/chisel-wrapper \
-    https://raw.githubusercontent.com/canonical/rocks-toolbox/v1.2.0/chisel-wrapper
+sh "$script_dir/cut-rootfs-download.sh" \
+    https://raw.githubusercontent.com/canonical/rocks-toolbox/v1.2.0/chisel-wrapper \
+    /usr/local/bin/chisel-wrapper
 printf '%s  %s\n' 94f97c7624fbaf84a747e7456726abaf1b5134e75197cfe6f39bd62406714de4 \
     /usr/local/bin/chisel-wrapper | sha256sum -c -
 chmod 755 /usr/local/bin/chisel-wrapper

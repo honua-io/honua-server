@@ -33,7 +33,8 @@ class PrManagedBuildTests(unittest.TestCase):
                                    CI_ROUTER_RESULT='success', AFFECTED_SHARDS_RESULT='success',
                                    PROTOCOL_CLIENT_RESULT='success', SERVING_SMOKE_RESULT='skipped',
                                    POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped',
-                                   PROTOCOL_PROFILES_RESULT='skipped', PREVIOUS_IMAGE_RESULT='success')
+                                   PROTOCOL_PROFILES_RESULT='skipped', JS_TYPECHECK_RESULT='skipped',
+                                   PREVIOUS_IMAGE_RESULT='success')
                 actual = subprocess.run(['bash', '-e', '-c', guard['run']], env=environment,
                                         capture_output=True)
                 self.assertEqual(actual.returncode == 0, result == 'success')
@@ -85,7 +86,7 @@ class PrManagedBuildTests(unittest.TestCase):
 
     def test_required_results_fail_closed(self):
         required = job('required')
-        self.assertIn('needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility]', required)
+        self.assertIn('needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]', required)
         self.assertIn("steps.server-restore.outputs.restored == 'true' && 'test' || 'all'", job('fast-server-tests'))
         self.assertIn('if: always()', required)
         import yaml
@@ -99,7 +100,7 @@ class PrManagedBuildTests(unittest.TestCase):
             self.assertIn(key+': ${{ needs.'+dependency+'.result }}', required)
         success = {key: 'success' for key in keys}
         success.update(GITHUB_EVENT_NAME='pull_request', PROTOCOL_CLIENT_RESULT='success', SERVING_SMOKE_RESULT='skipped',
-                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped', PROTOCOL_PROFILES_RESULT='skipped', PREVIOUS_IMAGE_RESULT='success')
+                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped', PROTOCOL_PROFILES_RESULT='skipped', JS_TYPECHECK_RESULT='skipped', PREVIOUS_IMAGE_RESULT='success')
         self.assertEqual(subprocess.run(['bash','-e','-c',script], env=dict(os.environ,**success),capture_output=True).returncode, 0)
         for proof in ('PROTOCOL_CLIENT_RESULT', 'SERVING_SMOKE_RESULT'):
             for result in ['failure', 'cancelled', '']:

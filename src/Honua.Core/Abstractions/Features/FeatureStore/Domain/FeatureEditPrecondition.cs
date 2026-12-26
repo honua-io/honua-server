@@ -20,6 +20,9 @@ public readonly record struct FeatureEditPrecondition
     // An absent row is a successful idempotent delete, while a row inserted under the same id is a precondition failure.
     public bool ExpectedRowAbsent { get; init; }
 
+    // Rejects the mutation when the row's latest change-log generation exceeds this value.
+    public long? ExpectedMaxGeneration { get; init; }
+
     public ImmutableArray<string> MaskedFields { get; init; }
 }
 

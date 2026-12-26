@@ -180,6 +180,127 @@ public sealed class KmlFormatReaderTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ReadStreamingAsync_LinearRing_IsImportedAsClosedLineString()
+    {
+        var features = await ReadAllAsync("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2">
+              <Document>
+                <Placemark>
+                  <name>ring</name>
+                  <LinearRing><coordinates>-122,37 -121,37 -121,38 -122,38</coordinates></LinearRing>
+                </Placemark>
+              </Document>
+            </kml>
+            """);
+
+        var line = features.Should().ContainSingle().Subject.Geometry.Should().BeOfType<LineString>().Subject;
+        line.IsClosed.Should().BeTrue();
+        line.Coordinates.Should().HaveCount(5);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_GxTrack_ImportsLineOrPointAndIgnoresWhen()
+    {
+        var features = await ReadAllAsync("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+              <Document>
+                <Placemark>
+                  <name>two-points</name>
+                  <gx:Track>
+                    <when>2026-01-01T00:00:00Z</when>
+                    <when>2026-01-01T00:01:00Z</when>
+                    <gx:coord>-122.1 37.1 10</gx:coord>
+                    <gx:coord>-122.2 37.2 20</gx:coord>
+                  </gx:Track>
+                </Placemark>
+                <Placemark>
+                  <name>one-point</name>
+                  <gx:Track>
+                    <when>2026-01-01T00:00:00Z</when>
+                    <gx:coord>-122.3 37.3 30</gx:coord>
+                  </gx:Track>
+                </Placemark>
+              </Document>
+            </kml>
+            """);
+
+        features.Should().HaveCount(2);
+        features[0].Attributes.Exists("when").Should().BeFalse();
+        var line = features[0].Geometry.Should().BeOfType<LineString>().Subject;
+        line.Coordinates.Select(c => (c.X, c.Y, c.Z)).Should().Equal((-122.1, 37.1, 10d), (-122.2, 37.2, 20d));
+        features[1].Attributes.Exists("when").Should().BeFalse();
+        var point = features[1].Geometry.Should().BeOfType<Point>().Subject;
+        (point.X, point.Y, point.Coordinate.Z).Should().Be((-122.3, 37.3, 30d));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_GxMultiTrackAndMultiGeometry_ImportsLines()
+    {
+        var features = await ReadAllAsync("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+              <Document>
+                <Placemark>
+                  <gx:MultiTrack>
+                    <gx:Track><gx:coord>-122.1 37.1</gx:coord><gx:coord>-122.2 37.2</gx:coord></gx:Track>
+                    <gx:Track><gx:coord>-122.3 37.3</gx:coord><gx:coord>-122.4 37.4</gx:coord></gx:Track>
+                  </gx:MultiTrack>
+                </Placemark>
+                <Placemark>
+                  <MultiGeometry>
+                    <LinearRing><coordinates>0,0 1,0 1,1 0,1 0,0</coordinates></LinearRing>
+                    <gx:Track><gx:coord>2 3</gx:coord><gx:coord>4 5</gx:coord></gx:Track>
+                    <gx:MultiTrack>
+                      <gx:Track><gx:coord>6 7</gx:coord><gx:coord>8 9</gx:coord></gx:Track>
+                    </gx:MultiTrack>
+                  </MultiGeometry>
+                </Placemark>
+              </Document>
+            </kml>
+            """);
+
+        features.Should().HaveCount(2);
+        features[0].Geometry.Should().BeOfType<MultiLineString>().Which.NumGeometries.Should().Be(2);
+        var multiLine = features[1].Geometry.Should().BeOfType<MultiLineString>().Subject;
+        multiLine.NumGeometries.Should().Be(3);
+        multiLine.Geometries.Should().AllBeOfType<LineString>();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_NestedNameAndDescription_DoNotReplacePlacemarkValues()
+    {
+        var features = await ReadAllAsync("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2">
+              <Document>
+                <Placemark>
+                  <name>outer-name</name>
+                  <description>outer-desc</description>
+                  <ExtendedData><name>inner-name</name><description>inner-desc</description></ExtendedData>
+                  <Point><coordinates>0,0</coordinates></Point>
+                </Placemark>
+                <Placemark>
+                  <Region><name>region-name</name><description>region-desc</description></Region>
+                  <Point><coordinates>1,1</coordinates></Point>
+                </Placemark>
+              </Document>
+            </kml>
+            """);
+
+        features.Should().HaveCount(2);
+        features[0].Attributes["name"].Should().Be("outer-name");
+        features[0].Attributes["description"].Should().Be("outer-desc");
+        features[1].Attributes.Exists("name").Should().BeFalse();
+        features[1].Attributes.Exists("description").Should().BeFalse();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ReadStreamingAsync_DeeplyNestedMultiGeometry_ThrowsInvalidDataException()
     {
         const int depth = 40;

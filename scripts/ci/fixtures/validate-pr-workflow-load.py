@@ -237,7 +237,7 @@ class PullRequestLoadTests(unittest.TestCase):
         jobs = workflow("pr-gate.yml")["jobs"]
         required = jobs["required"]
         # Protocol proofs and path-gated lanes run only when the diff selects them, so a skip is a pass.
-        optional_proofs = {"protocol-client-tests", "serving-smoke-verdict", "postgres-compat", "aot-publish-smoke", "protocol-profiles"}
+        optional_proofs = {"protocol-client-tests", "serving-smoke-verdict", "postgres-compat", "aot-publish-smoke", "protocol-profiles", "js-typecheck"}
         dependencies = {"pr-gate", "fast-tests", "fast-server-tests", "format", "ci-router-validation",
                         "affected-shards", "previous-image-compatibility", *optional_proofs}
         if "server-test-producer" in jobs:

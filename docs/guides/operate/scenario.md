@@ -179,7 +179,7 @@ If there is no verified prior revision, stop the protected-update flow.
 
 Replace the three placeholders with those independently observed identities.
 The planning profile needs authority for `POST /api/v1/admin/deploy/plan`;
-do not broaden the separate approver's grants merely to perform this lookup.
+do not broaden the approver's grants merely to perform this lookup.
 
 ```powershell
 $planRequest = @{

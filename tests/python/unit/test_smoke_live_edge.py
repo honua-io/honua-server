@@ -164,3 +164,21 @@ def test_gdal_check_timeout_returns_failed_probe_and_emits_report(tmp_path: Path
     assert "timed out" in checks["client_gdal_oapif"]["detail"]
     assert parsed["summary"]["passed"] == 21
     assert parsed["summary"]["failed"] == 1
+
+
+def test_http_200_geoservices_error_body_fails_probes() -> None:
+    error_body = b'{"error":{"code":500,"message":"boom"}}'
+
+    def error_fetcher(url: str, headers: dict[str, str], timeout: float):
+        if "/rest/services" in url:
+            return smoke.HttpResponse(200, {"content-type": "application/json"}, error_body)
+        return _ok_fetcher(url, headers, timeout)
+
+    cfg = smoke.SmokeConfig(base_url="https://edge.honua.test")
+    report = smoke.run_smoke(cfg, fetcher=error_fetcher)
+    checks = {row["name"]: row for row in report["checks"]}
+
+    assert not checks["rest_services_catalog"]["passed"]
+    assert not checks["waf_where_1eq1"]["passed"]
+    assert not checks["waf_where_sql_like"]["passed"]
+    assert not checks["ua_gdal_rest_services"]["passed"]

@@ -75,6 +75,32 @@ public sealed class ShapefileTextEncodingPreviewTests
         preview.Warnings.Should().BeEmpty();
     }
 
+    public static TheoryData<CutUtf8Case> CutUtf8Cases => new()
+    {
+        new CutUtf8Case(null, [0x63, 0x61, 0x66, 0xC3], "caf") { FieldWidth = 4 },
+        new CutUtf8Case("UTF-8", [0x63, 0x61, 0x66, 0xC3], "caf") { FieldWidth = 4 },
+        new CutUtf8Case("UTF-8", [0xE6, 0x97, 0xA5, 0xE6, 0x9C], "日") { FieldWidth = 5 },
+    };
+
+    [UnitTheory]
+    [Operation(Operations.Import)]
+    [MemberData(nameof(CutUtf8Cases))]
+    public async Task PreviewFileAsync_Utf8CharacterCutAtFieldWidth_KeepsUtf8AndDropsIncompleteCharacter(CutUtf8Case testCase)
+    {
+        var fixture = new ShapefileFixture("places", testCase.NameBytes) { Cpg = testCase.Cpg, FieldWidth = testCase.FieldWidth };
+        await using var zip = await ShapefileFixture.ZipAsync(fixture);
+
+        var preview = await PreviewImportServiceFactory.Create().PreviewFileAsync(zip, "places.zip");
+
+        NameOf(preview).Should().Be(testCase.Expected);
+        preview.Warnings.Should().BeEmpty();
+    }
+
+    public sealed record CutUtf8Case(string? Cpg, byte[] NameBytes, string Expected)
+    {
+        public required int FieldWidth { get; init; }
+    }
+
     [UnitTest]
     [Operation(Operations.Import)]
     public async Task PreviewFileAsync_UndeclaredInvalidUtf8_FallsBackToWindows1252AndWarns()
@@ -158,6 +184,8 @@ public sealed class ShapefileTextEncodingPreviewTests
 
         public byte? LanguageDriverId { get; init; }
 
+        public int FieldWidth { get; init; } = 20;
+
         public static async Task<MemoryStream> ZipAsync(params ShapefileFixture[] fixtures)
         {
             var zip = new MemoryStream();
@@ -207,7 +235,7 @@ public sealed class ShapefileTextEncodingPreviewTests
 
         private void WriteShapefile(string shpPath)
         {
-            var options = new ShapefileWriterOptions(ShapeType.Point, new DbfCharacterField("NAME", 20))
+            var options = new ShapefileWriterOptions(ShapeType.Point, new DbfCharacterField("NAME", FieldWidth))
             {
                 Encoding = Encoding.UTF8
             };

@@ -249,6 +249,30 @@ public sealed class SldFidelityRegressionTests
         entries.RootElement.GetArrayLength().Should().BeInRange(1, diagnostics.Length - 1);
     }
 
+    [UnitTest]
+    public void ExportDiagnosticHeader_SingleDiagnosticOverLimit_ReturnsTruncatedValidJsonEntry()
+    {
+        var diagnostics = new[]
+        {
+            new SldConversionDiagnostic
+            {
+                Severity = SldDiagnosticSeverity.Warning,
+                Construct = "fill-color",
+                RuleName = "oversized-rule",
+                Message = new string('x', 5000)
+            }
+        };
+
+        var header = AdminSldStyleEndpoints.FormatDiagnosticHeader(diagnostics);
+
+        header.Length.Should().BeLessThanOrEqualTo(4096);
+        using var entries = JsonDocument.Parse(header);
+        entries.RootElement.GetArrayLength().Should().Be(1);
+        entries.RootElement[0].GetProperty("construct").GetString().Should().Be("fill-color");
+        entries.RootElement[0].GetProperty("ruleName").GetString().Should().Be("oversized-rule");
+        entries.RootElement[0].GetProperty("message").GetString().Should().EndWith("...");
+    }
+
     private static SldConversionResult ConvertFilter(string predicate, string literal) => SldToMapLibreConverter.Convert(SldParser.Parse($"""
         <StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc">
           <NamedLayer><Name>parcels</Name><UserStyle><FeatureTypeStyle><Rule><Name>class</Name>

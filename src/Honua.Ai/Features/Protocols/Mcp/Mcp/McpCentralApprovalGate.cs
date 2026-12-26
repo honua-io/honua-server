@@ -65,10 +65,13 @@ internal static class McpCentralApprovalGate
             : throw Refusal(call.Tool);
     }
 
-    private static bool RequiresHumanApproval(HttpContext httpContext, IMcpTool tool)
-        => tool.SideEffectClass == McpToolSideEffectClass.MutatesState
+    internal static bool RequiresHumanApproval(HttpContext httpContext, McpToolSideEffectClass sideEffectClass)
+        => sideEffectClass == McpToolSideEffectClass.MutatesState
             && AgentPrincipal.IsAgent(httpContext)
             && !AdminApiKeyPermission.IsServerMintedApprovedOperation(httpContext.User);
+
+    private static bool RequiresHumanApproval(HttpContext httpContext, IMcpTool tool)
+        => RequiresHumanApproval(httpContext, tool.SideEffectClass);
 
     private static GeoprocessingApprovalRequiredException Refusal(IMcpTool tool)
     {

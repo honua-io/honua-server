@@ -324,6 +324,10 @@ internal sealed class GeocodingHandler(
         // WGS84 (4326) per the GeoServices reverseGeocode contract. outSR controls only the
         // spatial reference of the returned address location, never the input location.
         var inputSrid = locationWkid ?? GeocodeDefaultLocationWkid;
+        if (ValidateWgs84Location(context, (x, y, inputSrid)) is { } locationBoundsError)
+        {
+            return locationBoundsError;
+        }
 
         if (!TryParseSpatialReference(GetValue(values, "outSR"), inputSrid, out var outSrid))
         {
@@ -357,6 +361,11 @@ internal sealed class GeocodingHandler(
                 return StandardErrorHelpers.CreateBadRequest(
                     context,
                     $"location spatial reference {inputSrid} is not supported for reprojection.");
+            }
+
+            if (ValidateWgs84Location(context, (inputPoint.Value.X, inputPoint.Value.Y, _options.DefaultSpatialReferenceWkid)) is { } projectedBoundsError)
+            {
+                return projectedBoundsError;
             }
 
             var langCode = GetValue(values, "langCode");
@@ -1382,6 +1391,14 @@ internal sealed class GeocodingHandler(
         var biasLocation = new Honua.Geocoding.Features.Geocoding.Domain.GeocodePoint(biasLon, biasLat, _options.DefaultSpatialReferenceWkid);
         return (true, biasLocation, distanceMeters, null);
     }
+
+    private static IResult? ValidateWgs84Location(HttpContext context, (double X, double Y, int Srid) point)
+        => !double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
+            (point.Srid == GeocodeDefaultLocationWkid && !IsValidCoordinate(point.X, point.Y))
+            ? StandardErrorHelpers.CreateBadRequest(
+                context,
+                "location longitude must be between -180 and 180 and latitude must be between -90 and 90.")
+            : null;
 
     private static bool IsValidCoordinate(double longitude, double latitude)
         => double.IsFinite(longitude)

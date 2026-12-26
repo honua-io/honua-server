@@ -77,6 +77,8 @@ PR_GATE_LANES = {
         r'|^eng/Honua[.]ProtocolProfiles[.]props$|^eng/protocol-profiles[.]v1[.]json$'
         r'|^scripts/ci/(protocol-profile-selection|build-selected-protocol-profiles)[.]py$)'
     ),
+    # TypeScript type check for tests/js and shared helpers (no Vitest run).
+    'js_typecheck': r'^tests/(js|shared)/',
 }
 
 # Changes to common runtime/contracts/build inputs or shared seeds invalidate
