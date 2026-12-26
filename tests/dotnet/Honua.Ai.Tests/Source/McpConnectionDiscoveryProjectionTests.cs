@@ -65,17 +65,23 @@ public sealed class McpConnectionDiscoveryProjectionTests
         }
     }
 
-    public sealed record ExpectedRefusal(string StatusCode, string Title, string Code, string Message);
+    public sealed class ExpectedRefusal
+    {
+        public required string StatusCode { get; init; }
+        public required string Title { get; init; }
+        public required string Code { get; init; }
+        public required string Message { get; init; }
+    }
 
     public static TheoryData<ExpectedRefusal> KnownRefusals() => new()
     {
-        new("400", "Invalid connection identifier", "invalid_argument", "Connection identifier is invalid."),
-        new("403", "Connection access denied", "permission_denied", "Connection discovery is not authorized."),
-        new("404", "Connection not found", "not_found", "Connection was not found."),
-        new("422", "Connection cannot be used", "failed_precondition", "Connection cannot be used."),
-        new("503", "Data connection inactive", "failed_precondition", "Connection is inactive."),
-        new("503", "Connection credentials unavailable", "failed_precondition", "Connection credentials are unavailable and the connection cannot be used."),
-        new("503", "Database Connection Unavailable", "unavailable", "Connection is unreachable."),
+        new() { StatusCode = "400", Title = "Invalid connection identifier", Code = "invalid_argument", Message = "Connection identifier is invalid." },
+        new() { StatusCode = "403", Title = "Connection access denied", Code = "permission_denied", Message = "Connection discovery is not authorized." },
+        new() { StatusCode = "404", Title = "Connection not found", Code = "not_found", Message = "Connection was not found." },
+        new() { StatusCode = "422", Title = "Connection cannot be used", Code = "failed_precondition", Message = "Connection cannot be used." },
+        new() { StatusCode = "503", Title = "Data connection inactive", Code = "failed_precondition", Message = "Connection is inactive." },
+        new() { StatusCode = "503", Title = "Connection credentials unavailable", Code = "failed_precondition", Message = "Connection credentials are unavailable and the connection cannot be used." },
+        new() { StatusCode = "503", Title = "Database Connection Unavailable", Code = "unavailable", Message = "Connection is unreachable." },
     };
 
     [UnitTheory]
