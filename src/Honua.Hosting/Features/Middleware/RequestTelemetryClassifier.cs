@@ -936,6 +936,24 @@ internal static class RequestTelemetryClassifier
         return "serviceInfo";
     }
 
+    private const string EventStreamContentType = "text/event-stream";
+
+    internal static string? ResolveServingProtocol(PathString path)
+    {
+        var protocol = ResolveProtocol(path);
+        return protocol is not null &&
+               Array.IndexOf(HonuaTelemetry.Protocols.NonServingPlane, protocol) < 0
+            ? protocol
+            : null;
+    }
+
+    internal static bool IsLongLivedConnection(HttpContext context)
+        => context.WebSockets.IsWebSocketRequest
+            || context.Response.StatusCode == StatusCodes.Status101SwitchingProtocols
+            || (context.Response.ContentType?.StartsWith(EventStreamContentType, StringComparison.OrdinalIgnoreCase) ?? false)
+            || context.GetEndpoint()?.Metadata.GetMetadata<GrpcMethodMetadata>()?.Method.Type is MethodType.ServerStreaming
+                or MethodType.ClientStreaming or MethodType.DuplexStreaming;
+
     internal static int ResolveServingStatusCode(HttpContext context, string protocol)
     {
         var statusCode = ServedOutcome.ResolveStatusCode(context);

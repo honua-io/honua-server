@@ -115,13 +115,13 @@ internal sealed class PerformanceMonitoringMiddleware
             _performanceMonitor.RecordActiveHttpRequestDelta(-1);
 
             // Record request metrics
-            RecordRequestMetrics(context, endpoint, elapsed);
+            var effectiveStatusCode = RecordRequestMetrics(context, endpoint, elapsed);
             var isError = requestErrored ||
-                          context.Response.StatusCode >= StatusCodes.Status500InternalServerError ||
-                          context.Response.StatusCode == StatusCodes.Status408RequestTimeout;
+                          effectiveStatusCode >= StatusCodes.Status500InternalServerError ||
+                          effectiveStatusCode == StatusCodes.Status408RequestTimeout;
             _systemMetricsCollector.RecordRequest(elapsed, isError);
 
-            operationScope?.WithTag("status_code", context.Response.StatusCode.ToString(CultureInfo.InvariantCulture));
+            operationScope?.WithTag("status_code", effectiveStatusCode.ToString(CultureInfo.InvariantCulture));
 
             // Log slow requests
             if (elapsed > _options.SlowRequestThreshold)
@@ -138,19 +138,16 @@ internal sealed class PerformanceMonitoringMiddleware
         }
     }
 
-    private void RecordRequestMetrics(HttpContext context, string endpoint, TimeSpan duration)
+    private int RecordRequestMetrics(HttpContext context, string endpoint, TimeSpan duration)
     {
-        var method = context.Request.Method;
-        var statusCode = context.Response.StatusCode;
-
-        _performanceMonitor.RecordHttpRequest(method, endpoint, statusCode, duration);
+        var effectiveStatusCode = RecordMonitoringOutcome(context, endpoint, duration);
 
         // Record additional metrics for detailed monitoring
         var tags = new TagList
         {
-            { "method", method },
+            { "method", context.Request.Method },
             { "endpoint", endpoint },
-            { "status_code", statusCode.ToString(CultureInfo.InvariantCulture) },
+            { "status_code", effectiveStatusCode.ToString(CultureInfo.InvariantCulture) },
             { "protocol", context.Request.Protocol }
         };
 
@@ -161,6 +158,46 @@ internal sealed class PerformanceMonitoringMiddleware
         {
             _performanceMonitor.RecordHistogram("honua_request_size_bytes", context.Request.ContentLength.Value, tags);
         }
+
+        return effectiveStatusCode;
+    }
+
+    private int RecordMonitoringOutcome(HttpContext context, string endpoint, TimeSpan duration)
+    {
+        var statusCode = context.Response.StatusCode;
+        var servingProtocol = RequestTelemetryClassifier.ResolveServingProtocol(context.Request.Path);
+        var effectiveStatusCode = servingProtocol is not null
+            ? RequestTelemetryClassifier.ResolveServingStatusCode(context, servingProtocol)
+            : statusCode;
+        var metric = new HttpRequestMetric
+        {
+            Method = context.Request.Method,
+            Endpoint = endpoint,
+            StatusCode = statusCode,
+            Duration = duration
+        };
+
+        if (_performanceMonitor is IHttpRequestMetricsRecorder recorder)
+        {
+            recorder.RecordHttpRequestMetric(metric);
+            if (servingProtocol is not null)
+            {
+                if (RequestTelemetryClassifier.IsLongLivedConnection(context))
+                {
+                    recorder.RecordServingRequestOutcome(effectiveStatusCode);
+                }
+                else
+                {
+                    recorder.RecordServingRequest(effectiveStatusCode, duration);
+                }
+            }
+        }
+        else
+        {
+            _performanceMonitor.RecordHttpRequest(metric);
+        }
+
+        return effectiveStatusCode;
     }
 
     private void RecordMemoryMetrics()
