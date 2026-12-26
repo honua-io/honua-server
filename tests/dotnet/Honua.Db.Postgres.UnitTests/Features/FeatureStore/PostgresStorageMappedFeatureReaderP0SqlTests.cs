@@ -138,7 +138,7 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
     [UnitTest]
     public void BuildTileSql_ThinnedPointGridWithSeparateObjectId_EmitsPublishedObjectId()
     {
-        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.DensePoint, ObjectIdVisibility.Visible, StorageSrid: 3760));
+        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.DensePoint, ObjectIdVisibility.Visible, StorageSrid: 3760, Zoom: 0));
 
         sql.Should().Contain("_mvt.objectid");
         sql.Should().Contain("\"objectid\"::bigint AS objectid");
@@ -152,7 +152,7 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
     {
         var omittedHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase(new MvtTileBudgetStep(2, 0d, true), ObjectIdVisibility.Hidden));
         var pointSampleMasked = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.DensePoint, ObjectIdVisibility.Visible, MaskedFields: ["objectid"]));
-        var pointGridHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.DensePoint, ObjectIdVisibility.Hidden, StorageSrid: 3760));
+        var pointGridHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.DensePoint, ObjectIdVisibility.Hidden, StorageSrid: 3760, Zoom: 0));
         var fullHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.Full, ObjectIdVisibility.Hidden));
 
         omittedHidden.Should().NotContain("AS objectid");
@@ -171,7 +171,8 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
         MvtTileBudgetStep Step,
         ObjectIdVisibility Visibility,
         int StorageSrid = 3857,
-        string[]? MaskedFields = null);
+        string[]? MaskedFields = null,
+        int Zoom = 5);
 
     private static string BuildTileSqlWithCustomObjectId(TileSqlCase tileCase)
     {
@@ -189,7 +190,7 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
         var query = new FeatureQuery { SpatialReferenceSrid = 3857, EnforcedMaskedFields = tileCase.MaskedFields is null ? null : [.. tileCase.MaskedFields] };
         var tileRequest = new MvtTileRequest
         {
-            LayerId = 1, X = 0, Y = 0, Z = 5, Query = query,
+            LayerId = 1, X = 0, Y = 0, Z = tileCase.Zoom, Query = query,
             TileOptions = new TileOptions { SimplifyZoom = 10, TileBuffer = 64, TileExtent = 4096 },
             TileLimits = new TileLimits { MaxFeaturesPerTile = 100 }
         };

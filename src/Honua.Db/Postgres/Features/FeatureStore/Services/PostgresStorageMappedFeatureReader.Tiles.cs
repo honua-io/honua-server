@@ -539,9 +539,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
     // A feature holds each key once: objectid is the published field of that exact name when the table has one
     // apart from its key, and the key otherwise. When objectid is hidden or masked it is omitted.
-    private string? BuildTileAttributeColumns(SqlBuilder sql, FeatureQuery query, MvtTileBudgetStep step)
+    private string? BuildTileAttributeColumns(SqlBuilder sql, (FeatureQuery Query, MvtTileBudgetStep Step, TileObjectIdProjection ObjectId) ctx)
     {
-        var objectId = ResolveTileObjectId(sql, query);
+        var (query, step, objectId) = ctx;
         var keyColumn = objectId.IsIncluded ? $"{objectId.OuterExpression} AS objectid" : null;
         if (step.OmitAttributes || query.ExcludeAttributes)
         {
@@ -576,7 +576,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
         var objectId = ResolveTileObjectId(sql, spec.EffectiveQuery);
-        var attributeColumns = BuildTileAttributeColumns(sql, spec.EffectiveQuery, tile.Geom.Step);
+        var attributeColumns = BuildTileAttributeColumns(sql, (spec.EffectiveQuery, tile.Geom.Step, objectId));
         var attributeSelect = attributeColumns is null ? string.Empty : $"{attributeColumns},\n                    ";
         var geomSql = MvtTileBudget.EncodeGeometry(
             tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
@@ -604,7 +604,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         TileBuildSpec spec,
         (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
-        var attributeColumns = BuildTileAttributeColumns(sql, spec.EffectiveQuery, tile.Geom.Step);
+        var objectId = ResolveTileObjectId(sql, spec.EffectiveQuery);
+        var attributeColumns = BuildTileAttributeColumns(sql, (spec.EffectiveQuery, tile.Geom.Step, objectId));
         var attributeSelect = attributeColumns is null ? string.Empty : $"{attributeColumns},\n                    ";
         var geomSql = MvtTileBudget.EncodeGeometry(
             tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
@@ -674,7 +675,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
         if (!query.ExcludeAttributes)
         {
-            var fields = GetStatementAttributeFields(sql, query);
+            var fields = GetStatementAttributeFields(sql, query)
+                .Where(field => !_resource.IsHiddenSchemaField(field.Name))
+                .ToArray();
             if (string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
             {
                 foreach (var field in fields)
