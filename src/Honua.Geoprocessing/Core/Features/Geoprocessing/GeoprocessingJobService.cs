@@ -288,6 +288,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             .ConfigureAwait(false)).Plan;
         await _authorizer.EnsurePlanLayerAccessAsync(principal, plan, _processCatalog, cancellationToken)
             .ConfigureAwait(false);
+        await _authorizer.EnsureSinkDestinationsAuthorizedAsync(plan, principal, cancellationToken)
+            .ConfigureAwait(false);
 
         if (!MayRouteToGpuRuntime(plan))
         {
@@ -900,6 +902,9 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             // cannot inherit the proposal-time decision.
             await _authorizer
                 .EnsurePlanLayerAccessAsync(authorizationPrincipal, plan, processCatalog, cancellationToken)
+                .ConfigureAwait(false);
+            await _authorizer
+                .EnsureSinkDestinationsAuthorizedAsync(plan, authorizationPrincipal, cancellationToken)
                 .ConfigureAwait(false);
 
             // The enrichment-specific guard additionally resolves its indirect dataset layer and

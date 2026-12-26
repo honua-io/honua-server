@@ -94,7 +94,8 @@ internal static class ProcessExecutionCapabilityCatalog
         "conversion.raster-reproject",
         "pcloud.translate",
         "gdal.gdalwarp",
-        "gdal.ogr2ogr");
+        "gdal.ogr2ogr",
+        "sink.honua-layer");
 
     private static readonly FrozenSet<string> ProtocolOnlyProcessIds = IdSet(
         "analytics.cluster",
@@ -113,8 +114,7 @@ internal static class ProcessExecutionCapabilityCatalog
         "source.ogr",
         "sink.geojson-file",
         "sink.quarantine",
-        "sink.external-postgis",
-        "sink.honua-layer");
+        "sink.external-postgis");
 
     private static readonly FrozenSet<string> SyncJobProcessIds = IdSet(
         "geometry.buffer",

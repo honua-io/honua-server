@@ -9,9 +9,11 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Security;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Geoprocessing;
 
@@ -287,6 +289,76 @@ internal sealed class GeoprocessingJobAuthorizer
                 OperatorResourceType.Catalog,
                 operatorOperation,
                 AuthorizationDenialReason.InsufficientGrant);
+        }
+    }
+
+    public async Task EnsureSinkDestinationsAuthorizedAsync(
+        AnalysisPlan plan,
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default)
+    {
+        foreach (var step in plan.Steps)
+        {
+            if (step.Kind != AnalysisPlanStepKind.Geoprocess
+                || !string.Equals(step.ProcessId, HonuaLayerSinkExecutor.HandledProcessId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            await AuthorizeSinkStepAsync(step, principal, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task AuthorizeSinkStepAsync(
+        AnalysisPlanStep step,
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken)
+    {
+        var scopeFactory = _layerAccessGuard.ServiceScopeFactory;
+        var tenantId = _httpContextAccessor.HttpContext?.RequestServices
+            .GetService<ITenantContext>()?.TenantId;
+        var destination = ParseSinkDestinationOrThrow(step);
+
+        if (scopeFactory is null)
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                "The sink destination could not be authorized: no authorization scope is available in this deployment.",
+                OperatorResourceType.Catalog,
+                OperatorOperation.ExecuteMutatingProcess,
+                AuthorizationDenialReason.InsufficientGrant);
+        }
+
+        using var scope = scopeFactory.CreateScopeForTenant(tenantId);
+        var denial = await HonuaLayerSinkAccess.FindDenialAsync(
+            new HonuaLayerSinkAccessRequest
+            {
+                Services = scope.ServiceProvider,
+                Principal = principal,
+                Destination = destination
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (denial is not null)
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                denial,
+                OperatorResourceType.Catalog,
+                OperatorOperation.ExecuteMutatingProcess,
+                AuthorizationDenialReason.InsufficientGrant);
+        }
+    }
+
+    private static HonuaLayerSinkDestination ParseSinkDestinationOrThrow(AnalysisPlanStep step)
+    {
+        try
+        {
+            return HonuaLayerSinkAccess.ParseDestination(step.Inputs);
+        }
+        catch (TransformInputException ex)
+        {
+            throw new GeoprocessingValidationException(
+                $"Invalid {HonuaLayerSinkExecutor.HandledProcessId} inputs: {ex.PublicMessage}");
         }
     }
 
