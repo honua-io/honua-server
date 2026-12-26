@@ -523,4 +523,47 @@ public sealed class GroundingToolMapperTests
         wire.Clarification.Questions.Should().ContainSingle()
             .Which.Options.Should().HaveCount(2);
     }
+
+    [UnitTest]
+    public void ToWire_DatasetCandidate_CopiesServiceIdAndLayerIndex()
+    {
+        var result = new GroundingResult
+        {
+            WorkflowFamily = new WorkflowFamilyClassification
+            {
+                Value = WorkflowFamily.Analyze,
+                Confidence = 0.9
+            },
+            DraftIntent = new DraftIntent
+            {
+                IntentId = "i",
+                Goal = "parcels",
+                WorkflowFamily = WorkflowFamily.Analyze,
+                Provenance = new ProvenanceRecord { Sources = [], ProcessDefinitions = [] }
+            },
+            Candidates = new CandidateRanking
+            {
+                Datasets =
+                [
+                    new GroundingCandidate
+                    {
+                        Id = "42",
+                        Kind = CandidateKind.Dataset,
+                        DatasetSubtype = DatasetSubtype.Layer,
+                        DisplayName = "Tax Parcels",
+                        ServiceId = "svc-parcels",
+                        ServiceLayerIndex = 0,
+                        Score = 0.95,
+                        ConfidenceBand = ConfidenceBand.High
+                    }
+                ]
+            },
+            Engine = "deterministic"
+        };
+
+        var dataset = GroundingToolMapper.ToWire(result).Candidates.Datasets.Should().ContainSingle().Subject;
+        dataset.DisplayName.Should().Be("Tax Parcels");
+        dataset.ServiceId.Should().Be("svc-parcels");
+        dataset.ServiceLayerIndex.Should().Be(0);
+    }
 }

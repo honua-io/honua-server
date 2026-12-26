@@ -311,6 +311,13 @@ internal sealed class McpRenderMapOutput
     [JsonPropertyName("bboxSrid")]
     public int BboxSrid { get; set; }
 
+    [JsonPropertyName("isBlank")]
+    public bool IsBlank { get; set; }
+
+    [JsonPropertyName("warnings")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Warnings { get; set; }
+
     [JsonPropertyName("layers")]
     public IReadOnlyList<McpRenderedLayer> Layers { get; set; } = [];
 
@@ -325,6 +332,10 @@ internal sealed class McpRenderedLayer
 
     [JsonPropertyName("serviceLayerIndex")]
     public int ServiceLayerIndex { get; set; }
+
+    [JsonPropertyName("featureCount")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? FeatureCount { get; set; }
 
     [JsonPropertyName("styleId")]
     public string? StyleId { get; set; }

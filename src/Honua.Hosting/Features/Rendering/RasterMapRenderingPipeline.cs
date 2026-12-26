@@ -527,6 +527,33 @@ internal static partial class RasterMapRenderingPipeline
         bool transparent,
         SKColor? backgroundColor,
         CancellationToken cancellationToken)
+        => (await RenderBoundStyleVectorLayersWithCountsAsync(
+            featureReader,
+            styleCatalog,
+            layers,
+            requestExtent,
+            requestSrid,
+            imageWidth,
+            imageHeight,
+            maxFeatures,
+            format,
+            transparent,
+            backgroundColor,
+            cancellationToken).ConfigureAwait(false)).Data;
+
+    internal static async Task<(byte[] Data, int[] LayerFeatureCounts)> RenderBoundStyleVectorLayersWithCountsAsync(
+        IFeatureReader featureReader,
+        ILayerStyleCatalog styleCatalog,
+        IReadOnlyList<BoundStyleVectorLayer> layers,
+        SkiaMapRenderer.RenderExtent requestExtent,
+        int requestSrid,
+        int imageWidth,
+        int imageHeight,
+        int maxFeatures,
+        string format,
+        bool transparent,
+        SKColor? backgroundColor,
+        CancellationToken cancellationToken)
     {
         using var surface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (surface is null)
@@ -542,8 +569,10 @@ internal static partial class RasterMapRenderingPipeline
         var renderZoom = RenderZoom.FromExtent(requestExtent, imageWidth, imageHeight, requestSrid);
         RecordRenderZoom(renderZoom);
 
-        foreach (var layer in layers)
+        var featureCounts = new int[layers.Count];
+        for (var i = 0; i < layers.Count; i++)
         {
+            var layer = layers[i];
             cancellationToken.ThrowIfCancellationRequested();
 
             if (layer.GeometryType == MetadataV2GeometryType.None)
@@ -564,7 +593,7 @@ internal static partial class RasterMapRenderingPipeline
                 maxFeatures,
                 temporalFilter: layer.TemporalFilter);
 
-            await DrawAllLayerFeaturesAsync(
+            featureCounts[i] = await DrawAllLayerFeaturesAsync(
                 new RasterLayerDraw
                 {
                     Canvas = canvas,
@@ -583,7 +612,7 @@ internal static partial class RasterMapRenderingPipeline
                 cancellationToken).ConfigureAwait(false);
         }
 
-        return SkiaMapRenderer.EncodeSurface(surface, format);
+        return (SkiaMapRenderer.EncodeSurface(surface, format), featureCounts);
     }
 
     // A style with nothing the renderer can draw (labels only, say) falls back to the default

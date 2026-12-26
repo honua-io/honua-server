@@ -83,7 +83,10 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             fallback: rasterResult with { Data = [] },
             cancellationToken).ConfigureAwait(false);
         return vectorOverlay.Data.Length > 0
-            ? DrawVectorsOverRaster(rasterResult, vectorOverlay.Data, request)
+            ? DrawVectorsOverRaster(rasterResult, vectorOverlay.Data, request) with
+                {
+                    LayerFeatureCounts = vectorOverlay.LayerFeatureCounts
+                }
             : ApplyBackgroundOptions(rasterResult, request);
     }
 
@@ -239,8 +242,11 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             request.BoundingBox[3]);
 
         var layers = new List<RasterMapRenderingPipeline.BoundStyleVectorLayer>(geometryLayers.Count);
-        foreach (var (layerId, resource, source) in geometryLayers)
+        var layerSlots = new List<int>(geometryLayers.Count);
+        var allCounts = new int[geometryLayers.Count];
+        for (var i = 0; i < geometryLayers.Count; i++)
         {
+            var (layerId, resource, source) = geometryLayers[i];
             var geometryType = ResolveGeometryType(resource);
             var storageSrid = resource.ReadSrid() ?? requestSrid;
             var temporalFilter = request.TemporalFiltersByResourceId is not null &&
@@ -275,6 +281,7 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
                     resource, layerId, styleConverter);
             }
 
+            layerSlots.Add(i);
             layers.Add(new RasterMapRenderingPipeline.BoundStyleVectorLayer(
                 layerId,
                 geometryType,
@@ -288,9 +295,10 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
         }
 
         byte[] imageBytes;
+        int[] drawnCounts;
         try
         {
-            imageBytes = await RasterMapRenderingPipeline.RenderBoundStyleVectorLayersAsync(
+            (imageBytes, drawnCounts) = await RasterMapRenderingPipeline.RenderBoundStyleVectorLayersWithCountsAsync(
                 featureReader,
                 styleCatalog,
                 layers,
@@ -317,13 +325,19 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             throw new RasterRenderingUnavailableException(ex);
         }
 
+        for (var i = 0; i < layerSlots.Count; i++)
+        {
+            allCounts[layerSlots[i]] = drawnCounts[i];
+        }
+
         return new RasterResult
         {
             Data = imageBytes,
             ContentType = request.Format.ToContentType(),
             Width = request.Width,
             Height = request.Height,
-            Srid = requestSrid
+            Srid = requestSrid,
+            LayerFeatureCounts = allCounts
         };
     }
 

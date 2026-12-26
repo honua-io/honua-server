@@ -247,6 +247,26 @@ public sealed class DeterministicGroundingEngineTests
     }
 
     [UnitTest]
+    public void ScoreLayers_CarriesTitleServiceIdAndServiceLayerIndex()
+    {
+        var request = new GroundingRequest { Goal = "Tax parcels" };
+        var layers = new List<LayerCandidate>
+        {
+            new(42, "parcels_v2", "County land parcels")
+            {
+                Title = "Tax Parcels",
+                ServiceId = "svc-parcels",
+                ServiceLayerIndex = 0
+            }
+        };
+
+        var candidate = _engine.ScoreLayers(request, layers).Should().ContainSingle().Subject;
+        candidate.DisplayName.Should().Be("Tax Parcels");
+        candidate.ServiceId.Should().Be("svc-parcels");
+        candidate.ServiceLayerIndex.Should().Be(0);
+    }
+
+    [UnitTest]
     public void ScoreServices_RanksServicesByNameOverlap()
     {
         var request = new GroundingRequest { Goal = "Show parcels service" };

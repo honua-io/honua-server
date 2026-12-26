@@ -53,12 +53,34 @@ public sealed class McpDiscoveryToolTests
         var matches = structured.GetProperty("matches").EnumerateArray().ToArray();
         var top = matches[0];
         top.GetProperty("serviceId").GetString().Should().Be("svc-parcels");
+        structured.GetProperty("returnedCount").GetInt32().Should().Be(matches.Length);
+        structured.GetProperty("truncated").GetBoolean().Should().BeFalse();
         // The exact-name layer match must outrank the unrelated "Roads" layer.
         matches.Should().Contain(m =>
             m.GetProperty("kind").GetString() == "layer"
             && m.GetProperty("name").GetString()!.Contains("Parcels", StringComparison.OrdinalIgnoreCase));
         matches.Should().NotContain(m =>
             m.GetProperty("name").GetString()!.Contains("Roads", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_resolve_entity")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ResolveEntity_WhenLimited_ReportsTotalAndTruncated()
+    {
+        var surface = BuildSurface();
+        var response = await surface.DispatchAsync(
+            AuthenticatedContext(BuildServices()),
+            ToolCall("resolve-trunc", ResolveEntityTool.ToolName, """{"text":"parcels","limit":1}"""),
+            CancellationToken.None);
+
+        response!.Error.Should().BeNull();
+        var structured = response.Result!.Value.GetProperty("structuredContent");
+        structured.GetProperty("matchCount").GetInt32().Should().BeGreaterThan(1);
+        structured.GetProperty("returnedCount").GetInt32().Should().Be(1);
+        structured.GetProperty("truncated").GetBoolean().Should().BeTrue();
+        structured.GetProperty("matches").GetArrayLength().Should().Be(1);
     }
 
     [UnitTest]

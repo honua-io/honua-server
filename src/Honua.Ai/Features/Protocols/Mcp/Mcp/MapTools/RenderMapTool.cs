@@ -103,6 +103,9 @@ internal sealed class RenderMapTool : IMcpTool
         var appliedStyleJson = new Dictionary<int, string>();
         var hasRasterCoverage = false;
         var hasVectorLayer = false;
+        var isRasterLayer = new bool[layers.Count];
+        var bboxWarnings = new List<string>();
+        var seenWarnings = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < layers.Count; i++)
         {
             var layerRef = layers[i];
@@ -119,8 +122,16 @@ internal sealed class RenderMapTool : IMcpTool
                     Snapshot = snapshot
                 }
             };
-            if (IsRasterCoverage(resolved.Resource))
+            isRasterLayer[i] = IsRasterCoverage(resolved.Resource);
+            if (isRasterLayer[i])
             {
+                if (hasVectorLayer)
+                {
+                    throw new GeoprocessingValidationException(
+                        "'layers' places a raster coverage layer above a vector feature layer. "
+                        + "Order raster coverage layers first (beneath vector feature layers) to composite them in one image.");
+                }
+
                 hasRasterCoverage = true;
             }
             else
@@ -128,15 +139,7 @@ internal sealed class RenderMapTool : IMcpTool
                 hasVectorLayer = true;
             }
 
-            if (hasRasterCoverage && hasVectorLayer)
-            {
-                // The renderer returns raster coverage pixels as soon as any requested layer
-                // has coverage and never composites vector layers over them, so a mixed
-                // request would silently drop the vector layers.
-                throw new GeoprocessingValidationException(
-                    "'layers' mixes raster coverage layers with vector feature layers, which honua_render_map cannot composite in one image. "
-                    + "Render the raster coverage layers and the vector layers in separate honua_render_map calls.");
-            }
+            AddDistinctWarnings(bboxWarnings, seenWarnings, McpBboxCrsWarnings.Build(bbox, bboxSrid, resolved.Resource));
 
             var appliedStyle = await ResolveVisibleAppliedStyleAsync(
                 httpContext,
@@ -190,6 +193,19 @@ internal sealed class RenderMapTool : IMcpTool
                 "Map rendering produced no output: the requested layer(s) have no raster coverage or renderable features within the requested bounding box.");
         }
 
+        var isBlank = PopulateLayerCountsAndBlankState(
+            renderedLayers,
+            new LayerComposition(isRasterLayer, hasRasterCoverage),
+            result.LayerFeatureCounts);
+        if (isBlank)
+        {
+            bboxWarnings.Add("The rendered image is blank: no vector features were drawn in the requested bounding box.");
+        }
+
+        var warnings = bboxWarnings.Count > 0 ? bboxWarnings : null;
+        var renderSummary = new RenderSummary(bbox, bboxSrid, isBlank, warnings);
+        var warningsNote = warnings is null ? string.Empty : " Warnings: " + string.Join(" ", warnings);
+
         var extentDescription = string.Format(
             CultureInfo.InvariantCulture,
             "over bbox [{0}, {1}, {2}, {3}] (SRID {4})",
@@ -222,10 +238,11 @@ internal sealed class RenderMapTool : IMcpTool
             var rendered = new RenderedMap
             {
                 Result = result,
-                Bbox = bbox,
-                BboxSrid = bboxSrid,
+                Summary = renderSummary,
                 Layers = renderedLayers,
-                Caption = InlineCaption(result, layerCountDescription, extentDescription) + (styleNote is null ? string.Empty : " " + styleNote),
+                Caption = InlineCaption(result, layerCountDescription, extentDescription)
+                    + (styleNote is null ? string.Empty : " " + styleNote)
+                    + warningsNote,
             };
             if (FitInlineResult(rendered, base64) is { } inlineResult)
             {
@@ -247,8 +264,7 @@ internal sealed class RenderMapTool : IMcpTool
 
         var linkedOutput = BuildRenderOutput(
             result,
-            bbox,
-            bboxSrid,
+            renderSummary,
             renderedLayers,
             new McpRenderedImage
             {
@@ -279,6 +295,8 @@ internal sealed class RenderMapTool : IMcpTool
             caption = caption + " " + styleNote;
         }
 
+        caption += warningsNote;
+
         return new McpToolsCallResult
         {
             IsError = false,
@@ -298,10 +316,59 @@ internal sealed class RenderMapTool : IMcpTool
         };
     }
 
+    private sealed record RenderSummary(
+        IReadOnlyList<double> Bbox,
+        int BboxSrid,
+        bool IsBlank,
+        IReadOnlyList<string>? Warnings);
+
+    private static void AddDistinctWarnings(List<string> target, HashSet<string> seen, IEnumerable<string> warnings)
+    {
+        foreach (var warning in warnings)
+        {
+            if (seen.Add(warning))
+            {
+                target.Add(warning);
+            }
+        }
+    }
+
+    private readonly record struct LayerComposition(bool[] IsRasterLayer, bool HasRasterCoverage);
+
+    private static bool PopulateLayerCountsAndBlankState(
+        McpRenderedLayer[] renderedLayers,
+        LayerComposition composition,
+        IReadOnlyList<int>? vectorCounts)
+    {
+        if (vectorCounts is null)
+        {
+            return false;
+        }
+
+        var vectorIndex = 0;
+        var anyVectorFeature = false;
+        for (var i = 0; i < renderedLayers.Length; i++)
+        {
+            if (composition.IsRasterLayer[i])
+            {
+                continue;
+            }
+
+            if (vectorIndex < vectorCounts.Count)
+            {
+                var count = vectorCounts[vectorIndex];
+                renderedLayers[i].FeatureCount = count;
+                anyVectorFeature |= count > 0;
+                vectorIndex++;
+            }
+        }
+
+        return !composition.HasRasterCoverage && !anyVectorFeature;
+    }
+
     private static McpRenderMapOutput BuildRenderOutput(
         RasterResult result,
-        IReadOnlyList<double> bbox,
-        int bboxSrid,
+        RenderSummary summary,
         IReadOnlyList<McpRenderedLayer> layers,
         McpRenderedImage image) => new()
         {
@@ -309,8 +376,10 @@ internal sealed class RenderMapTool : IMcpTool
             Width = result.Width,
             Height = result.Height,
             ByteLength = result.Data.Length,
-            Bbox = bbox,
-            BboxSrid = bboxSrid,
+            Bbox = summary.Bbox,
+            BboxSrid = summary.BboxSrid,
+            IsBlank = summary.IsBlank,
+            Warnings = summary.Warnings,
             Layers = layers,
             Image = image
         };
@@ -487,8 +556,7 @@ internal sealed class RenderMapTool : IMcpTool
     private sealed class RenderedMap
     {
         public required RasterResult Result { get; init; }
-        public required IReadOnlyList<double> Bbox { get; init; }
-        public required int BboxSrid { get; init; }
+        public required RenderSummary Summary { get; init; }
         public required McpRenderedLayer[] Layers { get; init; }
         public required string Caption { get; init; }
     }
@@ -511,8 +579,7 @@ internal sealed class RenderMapTool : IMcpTool
         var result = rendered.Result;
         var output = BuildRenderOutput(
             result,
-            rendered.Bbox,
-            rendered.BboxSrid,
+            rendered.Summary,
             rendered.Layers,
             new McpRenderedImage
             {

@@ -15,7 +15,9 @@ internal static class MetadataV2GroundingCatalog
         ArgumentNullException.ThrowIfNull(snapshot);
 
         var layers = new List<GroundingCatalogLayer>();
-        foreach (var entry in publications.DistinctBy(entry => entry.Resource.Metadata.Id))
+        foreach (var entry in publications
+            .OrderByDescending(static entry => entry.Publication.LayerIndex.HasValue)
+            .DistinctBy(static entry => entry.Resource.Metadata.Id))
         {
             var resource = entry.Resource;
             if (!IsDatasetResource(resource.Type))
@@ -37,7 +39,13 @@ internal static class MetadataV2GroundingCatalog
                 continue;
             }
 
-            layers.Add(new GroundingCatalogLayer(layerId.Value, name, resource.Metadata.Description));
+            var title = ResolveLayerTitle(entry, name);
+            layers.Add(new GroundingCatalogLayer(layerId.Value, name, resource.Metadata.Description)
+            {
+                Title = title,
+                ServiceId = entry.Service.Metadata.Id,
+                ServiceLayerIndex = entry.Publication.LayerIndex
+            });
         }
 
         return layers
@@ -45,6 +53,13 @@ internal static class MetadataV2GroundingCatalog
             .ThenBy(layer => layer.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
+
+    private static string ResolveLayerTitle(ReadableMetadataPublication entry, string fallbackName)
+        => !string.IsNullOrWhiteSpace(entry.Publication.TitleOverride)
+            ? entry.Publication.TitleOverride!
+            : !string.IsNullOrWhiteSpace(entry.Resource.Metadata.Title)
+                ? entry.Resource.Metadata.Title!
+                : fallbackName;
 
     private static bool IsDatasetResource(MetadataV2ObjectType type)
         => type is MetadataV2ObjectType.FeatureDataset
@@ -56,4 +71,11 @@ internal static class MetadataV2GroundingCatalog
 internal sealed record GroundingCatalogLayer(
     int LayerId,
     string Name,
-    string? Description);
+    string? Description)
+{
+    public string? Title { get; init; }
+
+    public string? ServiceId { get; init; }
+
+    public int? ServiceLayerIndex { get; init; }
+}

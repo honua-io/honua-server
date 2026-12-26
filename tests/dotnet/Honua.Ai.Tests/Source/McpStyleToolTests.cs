@@ -994,6 +994,8 @@ public sealed partial class McpStyleToolTests
     [InlineData(MetadataV2GeometryType.Point, "{\"layers\":[{\"id\":\"p\",\"type\":\"circle\",\"paint\":{\"circle-color\":\"#f00\"},\"layout\":{\"circle-sort-key\":1}}]}", "layout property 'circle-sort-key'")]
     [InlineData(MetadataV2GeometryType.Polygon, "{\"layers\":[{\"id\":\"a\",\"type\":\"fill\"}]}", "has no paint properties")]
     [InlineData(MetadataV2GeometryType.Point, "{\"layers\":[{\"id\":\"h\",\"type\":\"heatmap\",\"paint\":{}}]}", "type 'heatmap'")]
+    [InlineData(MetadataV2GeometryType.Point, "{\"layers\":[{\"id\":\"i\",\"type\":\"symbol\",\"layout\":{\"icon-image\":\"pin\",\"icon-size\":1.2},\"paint\":{\"icon-color\":\"#f00\"}}]}", null)]
+    [InlineData(MetadataV2GeometryType.Point, "{\"layers\":[{\"id\":\"lbl\",\"type\":\"symbol\",\"layout\":{\"text-field\":\"name\"}}]}", "type 'symbol'")]
     [InlineData(MetadataV2GeometryType.Point, "{\"version\":8,\"layers\":[]}", "nothing was drawn")]
     [InlineData(MetadataV2GeometryType.Point, "not json", "nothing was drawn")]
     [Operation(Operations.Render)]
@@ -1040,9 +1042,77 @@ public sealed partial class McpStyleToolTests
     [Operation(Operations.Query)]
     [Endpoint("POST /mcp tools/call honua_render_map")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_RenderMap_MixedRasterAndVectorLayers_IsRefusedBeforeRendering()
+    public async Task ToolsCall_RenderMap_RasterBeneathVector_RendersBothInOrder()
     {
-        var graph = new TestMetadataV2GraphBuilder()
+        var graph = BuildMixedRasterVectorGraph();
+        var renderer = RendererReturningPng(out var captured);
+
+        var response = await DispatchAsync(
+            RenderMapTool.ToolName,
+            $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":1},{"serviceId":"{{ServiceId}}","serviceLayerIndex":0}], "bbox":[-10,-10,10,10] }""",
+            new() { Renderer = renderer, GraphProvider = graph });
+
+        var result = response!.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeFalse(result.ToString());
+        captured.Should().ContainSingle();
+        captured[0].ResolvedLayers!.Select(static layer => layer.LayerId)
+            .Should().Equal(StorageLayerId + 1, StorageLayerId);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_render_map")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_RenderMap_RasterAboveVector_IsRefusedBeforeRendering()
+    {
+        var graph = BuildMixedRasterVectorGraph();
+        var renderer = RendererReturningPng(out var captured);
+
+        var response = await DispatchAsync(
+            RenderMapTool.ToolName,
+            $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":0},{"serviceId":"{{ServiceId}}","serviceLayerIndex":1}], "bbox":[-10,-10,10,10] }""",
+            new() { Renderer = renderer, GraphProvider = graph });
+
+        var result = response!.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeTrue(result.ToString());
+        result.ToString().Should().Contain("beneath vector feature layers");
+        captured.Should().BeEmpty("a raster coverage above a vector layer cannot preserve the requested order");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_render_map")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_RenderMap_ZeroFeaturesAndOutOfRangeBbox_ReportsBlankAndCrsWarning()
+    {
+        var renderer = Substitute.For<IRasterMapRenderer>();
+        renderer.RenderDatasetMapAsync(Arg.Any<int[]>(), Arg.Any<MapRenderRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new RasterResult
+            {
+                Data = [137, 80, 78, 71, 13, 10, 26, 10],
+                ContentType = "image/png",
+                Width = 64,
+                Height = 64,
+                LayerFeatureCounts = [0]
+            });
+
+        var response = await DispatchAsync(
+            RenderMapTool.ToolName,
+            $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}], "bbox":[500000,500000,600000,600000], "bboxSrid":4326 }""",
+            new() { Renderer = renderer });
+
+        var result = response!.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeFalse(result.ToString());
+        var structured = result.GetProperty("structuredContent");
+        structured.GetProperty("isBlank").GetBoolean().Should().BeTrue();
+        structured.GetProperty("layers")[0].GetProperty("featureCount").GetInt32().Should().Be(0);
+        var warnings = structured.GetProperty("warnings").EnumerateArray().Select(static w => w.GetString()).ToArray();
+        warnings.Should().Contain(w => w != null && w.Contains("blank", StringComparison.OrdinalIgnoreCase));
+        warnings.Should().Contain(w => w != null && w.Contains("wrong CRS", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static IMetadataV2GraphProvider BuildMixedRasterVectorGraph()
+        => new TestMetadataV2GraphBuilder()
             .AddResource(ResourceId, "Parcels Dataset", spatial: new MetadataV2ObjectSpatial
             {
                 GeometryType = MetadataV2GeometryType.Polygon,
@@ -1055,18 +1125,6 @@ public sealed partial class McpStyleToolTests
             .AddPublication("pub-parcels", ServiceId, ResourceId, layerIndex: 0, storageBindingId: "bind-parcels")
             .AddPublication("pub-dem", ServiceId, "res-dem", layerIndex: 1, storageBindingId: "bind-dem")
             .BuildProvider();
-        var renderer = RendererReturningPng(out var captured);
-
-        var response = await DispatchAsync(
-            RenderMapTool.ToolName,
-            $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":1},{"serviceId":"{{ServiceId}}","serviceLayerIndex":0}], "bbox":[-10,-10,10,10] }""",
-            new() { Renderer = renderer, GraphProvider = graph });
-
-        var result = response!.Result!.Value;
-        result.GetProperty("isError").GetBoolean().Should().BeTrue(result.ToString());
-        result.ToString().Should().Contain("separate honua_render_map calls");
-        captured.Should().BeEmpty("a mixed request must not render vector layers that would be silently dropped");
-    }
 
     [UnitTest]
     [Operation(Operations.Query)]
