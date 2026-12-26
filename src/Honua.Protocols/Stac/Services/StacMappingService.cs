@@ -5,6 +5,7 @@ using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -656,7 +657,8 @@ internal sealed partial class StacMappingService
                 : ImmutableArray.Create(-180.0, -90.0, 180.0, 90.0);
             return new StacSpatialExtent { Bbox = ImmutableArray.Create(bounds) };
         }
-        catch (Exception ex) when (OgcQueryablesUtilities.IsUnavailableSourceFailure(ex, cancellationToken))
+        catch (Exception ex) when (ex is not SourceSchemaDriftException
+            && OgcQueryablesUtilities.IsUnavailableSourceFailure(ex, cancellationToken))
         {
             if (source.Logger is not null)
             {
