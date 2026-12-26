@@ -156,11 +156,16 @@ public sealed partial class EnhancedExceptionTelemetry : IDisposable
         Suppress
     }
 
-    private sealed record RecordRequest(
-        string CorrelationId,
-        string OperationType,
-        IDictionary<string, object>? AdditionalProperties,
-        ExceptionLogPolicy LogPolicy);
+    private sealed record RecordRequest
+    {
+        public required string CorrelationId { get; init; }
+
+        public required string OperationType { get; init; }
+
+        public IDictionary<string, object>? AdditionalProperties { get; init; }
+
+        public ExceptionLogPolicy LogPolicy { get; init; } = ExceptionLogPolicy.Emit;
+    }
 
     public void RecordException(Exception exception, ExceptionContext? context = null)
     {
@@ -171,11 +176,26 @@ public sealed partial class EnhancedExceptionTelemetry : IDisposable
         var additionalProperties = context?.AdditionalProperties ?? new Dictionary<string, object>();
         var logPolicy = context?.EmitLog == false ? ExceptionLogPolicy.Suppress : ExceptionLogPolicy.Emit;
 
-        RecordExceptionCore(exception, new RecordRequest(correlationId, operationType, additionalProperties, logPolicy));
+        RecordExceptionCore(exception, new RecordRequest
+        {
+            CorrelationId = correlationId,
+            OperationType = operationType,
+            AdditionalProperties = additionalProperties,
+            LogPolicy = logPolicy
+        });
     }
 
     public void RecordException(Exception exception, string correlationId, string operationType, IDictionary<string, object>? additionalProperties = null)
-        => RecordExceptionCore(exception, new RecordRequest(correlationId, operationType, additionalProperties, ExceptionLogPolicy.Emit));
+    {
+        if (_disposed || exception == null) return;
+
+        RecordExceptionCore(exception, new RecordRequest
+        {
+            CorrelationId = correlationId,
+            OperationType = operationType,
+            AdditionalProperties = additionalProperties
+        });
+    }
 
     private void RecordExceptionCore(Exception exception, RecordRequest request)
     {
