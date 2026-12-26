@@ -48,7 +48,13 @@ public class DefaultPerformanceMonitorTests
             ["honua_http_request_total", "honua_http_request_duration_ms"],
             recorded);
 
-        _monitor.RecordHttpRequest("GET", "/api/test", 200, TimeSpan.FromMilliseconds(85));
+        _monitor.RecordHttpRequest(new HttpRequestMetric
+        {
+            Method = "GET",
+            Endpoint = "/api/test",
+            StatusCode = 200,
+            Duration = TimeSpan.FromMilliseconds(85)
+        });
 
         Assert.Contains(recorded, m => m.Instrument == "honua_http_request_total"
             && Math.Abs(m.Value - 1) < 1e-6
@@ -285,7 +291,13 @@ public class DefaultPerformanceMonitorTests
     public void RecordHttpRequestMetric_DoesNotChangeServingSnapshot()
     {
         _monitor.RecordServingRequest(500, TimeSpan.FromMilliseconds(200));
-        _monitor.RecordHttpRequestMetric("GET", "/healthz/live", 200, TimeSpan.FromMilliseconds(1));
+        _monitor.RecordHttpRequestMetric(new HttpRequestMetric
+        {
+            Method = "GET",
+            Endpoint = "/healthz/live",
+            StatusCode = 200,
+            Duration = TimeSpan.FromMilliseconds(1)
+        });
 
         var snapshot = _monitor.GetHttpRequestMetricsSnapshot();
         Assert.Equal(1, snapshot.TotalRequests);

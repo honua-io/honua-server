@@ -140,17 +140,47 @@ internal sealed class PerformanceMonitoringMiddleware
 
     private int RecordRequestMetrics(HttpContext context, string endpoint, TimeSpan duration)
     {
-        var method = context.Request.Method;
+        var effectiveStatusCode = RecordMonitoringOutcome(context, endpoint, duration);
+
+        // Record additional metrics for detailed monitoring
+        var tags = new TagList
+        {
+            { "method", context.Request.Method },
+            { "endpoint", endpoint },
+            { "status_code", effectiveStatusCode.ToString(CultureInfo.InvariantCulture) },
+            { "protocol", context.Request.Protocol }
+        };
+
+        _performanceMonitor.RecordHistogram("honua_request_duration_detailed_ms", duration.TotalMilliseconds, tags);
+
+        // Track payload sizes if available
+        if (context.Request.ContentLength.HasValue)
+        {
+            _performanceMonitor.RecordHistogram("honua_request_size_bytes", context.Request.ContentLength.Value, tags);
+        }
+
+        return effectiveStatusCode;
+    }
+
+    private int RecordMonitoringOutcome(HttpContext context, string endpoint, TimeSpan duration)
+    {
         var statusCode = context.Response.StatusCode;
-        var isServing = RequestTelemetryClassifier.IsServingRequest(context.Request.Path, out var protocol);
-        var effectiveStatusCode = isServing
-            ? RequestTelemetryClassifier.ResolveServingStatusCode(context, protocol)
+        var servingProtocol = RequestTelemetryClassifier.ResolveServingProtocol(context.Request.Path);
+        var effectiveStatusCode = servingProtocol is not null
+            ? RequestTelemetryClassifier.ResolveServingStatusCode(context, servingProtocol)
             : statusCode;
+        var metric = new HttpRequestMetric
+        {
+            Method = context.Request.Method,
+            Endpoint = endpoint,
+            StatusCode = statusCode,
+            Duration = duration
+        };
 
         if (_performanceMonitor is IHttpRequestMetricsRecorder recorder)
         {
-            recorder.RecordHttpRequestMetric(method, endpoint, statusCode, duration);
-            if (isServing)
+            recorder.RecordHttpRequestMetric(metric);
+            if (servingProtocol is not null)
             {
                 if (RequestTelemetryClassifier.IsLongLivedConnection(context))
                 {
@@ -164,24 +194,7 @@ internal sealed class PerformanceMonitoringMiddleware
         }
         else
         {
-            _performanceMonitor.RecordHttpRequest(method, endpoint, statusCode, duration);
-        }
-
-        // Record additional metrics for detailed monitoring
-        var tags = new TagList
-        {
-            { "method", method },
-            { "endpoint", endpoint },
-            { "status_code", effectiveStatusCode.ToString(CultureInfo.InvariantCulture) },
-            { "protocol", context.Request.Protocol }
-        };
-
-        _performanceMonitor.RecordHistogram("honua_request_duration_detailed_ms", duration.TotalMilliseconds, tags);
-
-        // Track payload sizes if available
-        if (context.Request.ContentLength.HasValue)
-        {
-            _performanceMonitor.RecordHistogram("honua_request_size_bytes", context.Request.ContentLength.Value, tags);
+            _performanceMonitor.RecordHttpRequest(metric);
         }
 
         return effectiveStatusCode;

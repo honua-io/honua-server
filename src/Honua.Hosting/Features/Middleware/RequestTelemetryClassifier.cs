@@ -938,11 +938,13 @@ internal static class RequestTelemetryClassifier
 
     private const string EventStreamContentType = "text/event-stream";
 
-    internal static bool IsServingRequest(PathString path, out string protocol)
+    internal static string? ResolveServingProtocol(PathString path)
     {
-        protocol = ResolveProtocol(path) ?? string.Empty;
-        return protocol.Length > 0 &&
-               Array.IndexOf(HonuaTelemetry.Protocols.NonServingPlane, protocol) < 0;
+        var protocol = ResolveProtocol(path);
+        return protocol is not null &&
+               Array.IndexOf(HonuaTelemetry.Protocols.NonServingPlane, protocol) < 0
+            ? protocol
+            : null;
     }
 
     internal static bool IsLongLivedConnection(HttpContext context)

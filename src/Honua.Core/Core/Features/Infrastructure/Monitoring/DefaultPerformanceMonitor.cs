@@ -47,15 +47,15 @@ internal sealed partial class DefaultPerformanceMonitor : IPerformanceMonitor, I
         PerformanceMetrics.DatabaseQueryRecordCount.Record(recordCount, tags);
     }
 
-    public void RecordHttpRequest(string method, string endpoint, int statusCode, TimeSpan duration)
+    public void RecordHttpRequest(HttpRequestMetric metric)
     {
-        EmitHttpRequestInstruments(method, endpoint, statusCode, duration);
-        _requestMetrics.RecordRequest(statusCode, duration.TotalMilliseconds);
+        EmitHttpRequestInstruments(metric);
+        _requestMetrics.RecordRequest(metric.StatusCode, metric.Duration.TotalMilliseconds);
     }
 
-    public void RecordHttpRequestMetric(string method, string endpoint, int statusCode, TimeSpan duration)
+    public void RecordHttpRequestMetric(HttpRequestMetric metric)
     {
-        EmitHttpRequestInstruments(method, endpoint, statusCode, duration);
+        EmitHttpRequestInstruments(metric);
     }
 
     public void RecordServingRequest(int statusCode, TimeSpan duration)
@@ -68,16 +68,16 @@ internal sealed partial class DefaultPerformanceMonitor : IPerformanceMonitor, I
         _requestMetrics.RecordRequestWithoutDuration(statusCode);
     }
 
-    private static void EmitHttpRequestInstruments(string method, string endpoint, int statusCode, TimeSpan duration)
+    private static void EmitHttpRequestInstruments(HttpRequestMetric metric)
     {
         var tags = new TagList
         {
-            { "method", method },
-            { "endpoint", endpoint },
-            { "status_code", statusCode.ToString(CultureInfo.InvariantCulture) }
+            { "method", metric.Method },
+            { "endpoint", metric.Endpoint },
+            { "status_code", metric.StatusCode.ToString(CultureInfo.InvariantCulture) }
         };
 
-        PerformanceMetrics.HttpRequestDuration.Record(duration.TotalMilliseconds, in tags);
+        PerformanceMetrics.HttpRequestDuration.Record(metric.Duration.TotalMilliseconds, in tags);
         PerformanceMetrics.HttpRequestCount.Add(1, in tags);
     }
 

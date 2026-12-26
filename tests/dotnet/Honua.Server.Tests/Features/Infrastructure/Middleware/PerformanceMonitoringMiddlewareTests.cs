@@ -49,10 +49,7 @@ public class PerformanceMonitoringMiddlewareTests
         // Assert
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         performanceMonitor.Received().RecordHttpRequest(
-            Arg.Is("GET"),
-            Arg.Any<string>(),
-            Arg.Is(200),
-            Arg.Any<TimeSpan>());
+            Arg.Is<HttpRequestMetric>(m => m.Method == "GET" && m.StatusCode == 200));
     }
 
     [IntegrationTest]
@@ -82,10 +79,7 @@ public class PerformanceMonitoringMiddlewareTests
         // Assert
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         performanceMonitor.Received().RecordHttpRequest(
-            Arg.Is("GET"),
-            Arg.Any<string>(),
-            Arg.Is(200),
-            Arg.Any<TimeSpan>());
+            Arg.Is<HttpRequestMetric>(m => m.Method == "GET" && m.StatusCode == 200));
     }
 
     [IntegrationTest]
@@ -171,10 +165,10 @@ public class PerformanceMonitoringMiddlewareTests
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         performanceMonitor.Received().RecordHttpRequest(
-            "GET",
-            "/{unmatched}",
-            StatusCodes.Status404NotFound,
-            Arg.Any<TimeSpan>());
+            Arg.Is<HttpRequestMetric>(m =>
+                m.Method == "GET" &&
+                m.Endpoint == "/{unmatched}" &&
+                m.StatusCode == StatusCodes.Status404NotFound));
         // TagList is an inline array, so NSubstitute argument matchers cannot compare it; read the received call instead.
         var detailedTags = performanceMonitor.ReceivedCalls()
             .Select(call => call.GetArguments())
@@ -216,10 +210,10 @@ public class PerformanceMonitoringMiddlewareTests
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         performanceMonitor.Received().RecordHttpRequest(
-            "GET",
-            expectedEndpointTag,
-            StatusCodes.Status404NotFound,
-            Arg.Any<TimeSpan>());
+            Arg.Is<HttpRequestMetric>(m =>
+                m.Method == "GET" &&
+                m.Endpoint == expectedEndpointTag &&
+                m.StatusCode == StatusCodes.Status404NotFound));
     }
 
     [IntegrationTest]

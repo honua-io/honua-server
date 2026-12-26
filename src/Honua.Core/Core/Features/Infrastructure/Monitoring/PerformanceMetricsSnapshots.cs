@@ -18,11 +18,22 @@ public interface IHttpRequestMetricsSnapshotProvider
     HttpRequestMetricsSnapshot GetHttpRequestMetricsSnapshot();
 }
 
+public readonly record struct HttpRequestMetric
+{
+    public required string Method { get; init; }
+
+    public required string Endpoint { get; init; }
+
+    public required int StatusCode { get; init; }
+
+    public required TimeSpan Duration { get; init; }
+}
+
 // Separates process-wide HTTP instrument emission from the serving-plane snapshot
 // reported by performance metrics and support telemetry.
 public interface IHttpRequestMetricsRecorder
 {
-    void RecordHttpRequestMetric(string method, string endpoint, int statusCode, TimeSpan duration);
+    void RecordHttpRequestMetric(HttpRequestMetric metric);
 
     void RecordServingRequest(int statusCode, TimeSpan duration);
 

@@ -146,7 +146,7 @@ internal sealed class CorrelationIdMiddleware(
     // Health probes and the metrics scrape are excluded from the serving histogram, because their volume would dilute the error-budget denominator.
     private void RecordServingRequestMetric(HttpContext context, long startTimestamp)
     {
-        if (!RequestTelemetryClassifier.IsServingRequest(context.Request.Path, out var protocol))
+        if (RequestTelemetryClassifier.ResolveServingProtocol(context.Request.Path) is not { } protocol)
         {
             return;
         }

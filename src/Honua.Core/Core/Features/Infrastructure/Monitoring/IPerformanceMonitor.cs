@@ -9,7 +9,7 @@ public interface IPerformanceMonitor
 {
     void RecordDatabaseQuery(string queryType, string layerId, TimeSpan duration, int recordCount);
 
-    void RecordHttpRequest(string method, string endpoint, int statusCode, TimeSpan duration);
+    void RecordHttpRequest(HttpRequestMetric metric);
 
     void RecordActiveHttpRequestDelta(int delta);
 
