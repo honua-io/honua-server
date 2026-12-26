@@ -65,6 +65,17 @@ def without_length(headers: Headers) -> Headers:
     return [(name, value) for name, value in headers if name.lower() != "content-length"]
 
 
+def _parse_content_length(raw_head: bytes) -> int | None:
+    for line in raw_head.split(b"\r\n")[1:]:
+        name, sep, value = line.partition(b":")
+        if sep and name.strip().lower() == b"content-length":
+            try:
+                return max(0, int(value.strip()))
+            except ValueError:
+                return None
+    return None
+
+
 def has_links(response: http.client.HTTPResponse) -> bool:
     return LINKED_CONTENT.search(response.getheader("Content-Type", "")) is not None
 
@@ -85,13 +96,12 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
             super().handle()
 
     def proxy(self) -> None:
-        received = self.receive()
-        if self.headers.get("Upgrade"):
-            self.answer(self.begin(received), 501, Content([], b"The conformance proxy does not carry upgraded connections"))
-        else:
-            self.handle_exchange(received)
+        self.handle_exchange(self.receive())
 
     def forward(self, exchange: Exchange) -> None:
+        if self.headers.get("Upgrade"):
+            self.tunnel_upgrade(exchange)
+            return
         upstream = urlsplit(self.context.settings.upstream)
         connection = http.client.HTTPConnection(upstream.hostname, upstream.port)
         try:
@@ -100,6 +110,88 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
                 self.act_on_response(exchange, response)
         finally:
             connection.close()
+
+    def tunnel_upgrade(self, exchange: Exchange) -> None:
+        upstream = urlsplit(self.context.settings.upstream)
+        try:
+            upstream_sock = socket.create_connection((upstream.hostname, upstream.port))
+        except OSError as error:
+            self.upstream_failed(exchange, error)
+            return
+        with upstream_sock:
+            try:
+                upstream_sock.sendall(self._upgrade_request_bytes(exchange))
+                raw_head, rest = self._read_response_head(upstream_sock)
+                status = int(raw_head.split(b"\r\n", 1)[0].split(b" ", 2)[1])
+            except (OSError, ServerLost, IndexError, ValueError) as error:
+                self.upstream_failed(exchange, error)
+                return
+            self.close_connection = True
+            self.finish_exchange(exchange, status, {})
+            try:
+                self.connection.sendall(raw_head + b"\r\n\r\n" + rest)
+            except OSError:
+                return
+            if status == 101:
+                self.context.faults.delivered(exchange.request)
+                self._relay_upgrade(upstream_sock)
+            else:
+                self._forward_rejection_body(upstream_sock, raw_head, rest)
+
+    def _upgrade_request_bytes(self, exchange: Exchange) -> bytes:
+        request = exchange.request
+        headers = "".join(
+            f"{name}: {value}\r\n"
+            for name, value in request.received.headers
+            if name.lower() != "proxy-connection")
+        head = f"{request.method} {exchange.target} {self.request_version}\r\n{headers}\r\n"
+        return head.encode("latin-1") + request.received.body
+
+    @staticmethod
+    def _read_response_head(upstream_sock: socket.socket) -> tuple[bytes, bytes]:
+        buffer = bytearray()
+        while b"\r\n\r\n" not in buffer:
+            chunk = upstream_sock.recv(READ_SIZE)
+            if not chunk:
+                raise ServerLost
+            buffer += chunk
+        head, _, rest = bytes(buffer).partition(b"\r\n\r\n")
+        return head, rest
+
+    def _relay_upgrade(self, upstream_sock: socket.socket) -> None:
+        upstream_writer = threading.Thread(
+            target=self._copy_socket,
+            args=(partial(self.rfile.read1, READ_SIZE), upstream_sock),
+            daemon=True)
+        upstream_writer.start()
+        self._copy_socket(partial(upstream_sock.recv, READ_SIZE), self.connection)
+        upstream_writer.join(timeout=1.0)
+
+    def _forward_rejection_body(self, upstream_sock: socket.socket, raw_head: bytes, rest: bytes) -> None:
+        content_length = _parse_content_length(raw_head)
+        if content_length is None:
+            self._copy_socket(partial(upstream_sock.recv, READ_SIZE), self.connection)
+            return
+        remaining = content_length - len(rest)
+        try:
+            while remaining > 0:
+                chunk = upstream_sock.recv(min(READ_SIZE, remaining))
+                if not chunk:
+                    break
+                self.connection.sendall(chunk)
+                remaining -= len(chunk)
+            self.connection.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _copy_socket(read: Callable[[], bytes], target: socket.socket) -> None:
+        try:
+            while chunk := read():
+                target.sendall(chunk)
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
 
     def response_from(self, connection: http.client.HTTPConnection, exchange: Exchange) -> http.client.HTTPResponse | None:
         try:

@@ -15,29 +15,14 @@ internal static class MetadataV2GroundingCatalog
         ArgumentNullException.ThrowIfNull(snapshot);
 
         var layers = new List<GroundingCatalogLayer>();
-        foreach (var entry in publications.DistinctBy(entry => entry.Resource.Metadata.Id))
+        foreach (var entry in publications
+            .OrderByDescending(static entry => entry.Publication.LayerIndex.HasValue)
+            .DistinctBy(static entry => entry.Resource.Metadata.Id))
         {
-            var resource = entry.Resource;
-            if (!IsDatasetResource(resource.Type))
+            if (TryBuildLayer(snapshot, entry) is { } layer)
             {
-                continue;
+                layers.Add(layer);
             }
-
-            var layerId = snapshot.ResolveStorageLayerId(entry.Publication) ?? snapshot.ResolveStorageLayerId(resource);
-            if (layerId is null)
-            {
-                continue;
-            }
-
-            var name = string.IsNullOrWhiteSpace(resource.Metadata.Name)
-                ? resource.Metadata.Id
-                : resource.Metadata.Name;
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                continue;
-            }
-
-            layers.Add(new GroundingCatalogLayer(layerId.Value, name, resource.Metadata.Description));
         }
 
         return layers
@@ -45,6 +30,45 @@ internal static class MetadataV2GroundingCatalog
             .ThenBy(layer => layer.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
+
+    private static GroundingCatalogLayer? TryBuildLayer(
+        MetadataV2GraphSnapshot snapshot,
+        ReadableMetadataPublication entry)
+    {
+        var resource = entry.Resource;
+        if (!IsDatasetResource(resource.Type))
+        {
+            return null;
+        }
+
+        var layerId = snapshot.ResolveStorageLayerId(entry.Publication) ?? snapshot.ResolveStorageLayerId(resource);
+        if (layerId is null)
+        {
+            return null;
+        }
+
+        var name = string.IsNullOrWhiteSpace(resource.Metadata.Name)
+            ? resource.Metadata.Id
+            : resource.Metadata.Name;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        return new GroundingCatalogLayer(layerId.Value, name, resource.Metadata.Description)
+        {
+            Title = ResolveLayerTitle(entry, name),
+            ServiceId = entry.Service.Metadata.Id,
+            ServiceLayerIndex = entry.Publication.LayerIndex
+        };
+    }
+
+    private static string ResolveLayerTitle(ReadableMetadataPublication entry, string fallbackName)
+        => !string.IsNullOrWhiteSpace(entry.Publication.TitleOverride)
+            ? entry.Publication.TitleOverride!
+            : !string.IsNullOrWhiteSpace(entry.Resource.Metadata.Title)
+                ? entry.Resource.Metadata.Title!
+                : fallbackName;
 
     private static bool IsDatasetResource(MetadataV2ObjectType type)
         => type is MetadataV2ObjectType.FeatureDataset
@@ -56,4 +80,11 @@ internal static class MetadataV2GroundingCatalog
 internal sealed record GroundingCatalogLayer(
     int LayerId,
     string Name,
-    string? Description);
+    string? Description)
+{
+    public string? Title { get; init; }
+
+    public string? ServiceId { get; init; }
+
+    public int? ServiceLayerIndex { get; init; }
+}

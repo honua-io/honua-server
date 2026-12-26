@@ -83,8 +83,12 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             fallback: rasterResult with { Data = [] },
             cancellationToken).ConfigureAwait(false);
         return vectorOverlay.Data.Length > 0
-            ? DrawVectorsOverRaster(rasterResult, vectorOverlay.Data, request)
-            : ApplyBackgroundOptions(rasterResult, request);
+            ? DrawVectorsOverRaster(rasterResult, vectorOverlay.Data, request) with
+            {
+                LayerFeatureCounts = vectorOverlay.LayerFeatureCounts,
+                HasRasterCoverage = true
+            }
+            : ApplyBackgroundOptions(rasterResult, request) with { HasRasterCoverage = true };
     }
 
     public async Task<RasterResult> RenderStyledMapAsync(
@@ -239,47 +243,30 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             request.BoundingBox[3]);
 
         var layers = new List<RasterMapRenderingPipeline.BoundStyleVectorLayer>(geometryLayers.Count);
-        foreach (var (layerId, resource, source) in geometryLayers)
+        var layerSlots = new List<int>(geometryLayers.Count);
+        var allCounts = new int[geometryLayers.Count];
+        for (var i = 0; i < geometryLayers.Count; i++)
         {
+            var layer = geometryLayers[i];
+            var (layerId, resource, source) = layer;
             var geometryType = ResolveGeometryType(resource);
             var storageSrid = resource.ReadSrid() ?? requestSrid;
             var temporalFilter = request.TemporalFiltersByResourceId is not null &&
                 request.TemporalFiltersByResourceId.TryGetValue(resource.Metadata.Id, out var resolvedTemporalFilter)
                     ? resolvedTemporalFilter
                     : (TemporalFilter?)null;
-            // An explicit styleId (OGC styled-map route) wins; otherwise a caller-resolved
-            // applied style (the layer's primary catalog binding, e.g. a preset applied
-            // through style.apply-preset) replaces the stored default style; otherwise the
-            // layer's saved presentation (drawingInfo override) replaces it, as in every other
-            // server-rendered image.
-            var layerStyleJson = explicitStyleJson;
-            if (layerStyleJson is null &&
-                request.AppliedStyleJsonByLayerId is { } appliedStyles &&
-                appliedStyles.TryGetValue(layerId, out var appliedStyleJson))
+            var styleChoice = ResolveLayerStyleJson(layer, (request, explicitStyleJson, styleConverter));
+            if (styleChoice is null)
             {
-                if (StyleTranslator.ParseStyleLayers(appliedStyleJson).Length == 0)
-                {
-                    // An applied style with no (parseable) style layers has nothing to draw.
-                    // The pipeline would substitute its generic default paints for a
-                    // zero-layer plan, so the layer is skipped instead: the pixels match
-                    // the applied style, and the caller reports the layer as not drawn.
-                    continue;
-                }
-
-                layerStyleJson = appliedStyleJson;
+                continue;
             }
 
-            if (layerStyleJson is null && styleConverter is not null)
-            {
-                layerStyleJson = RasterMapRenderingPipeline.ResolveSavedDrawingInfoMapLibreStyle(
-                    resource, layerId, styleConverter);
-            }
-
+            layerSlots.Add(i);
             layers.Add(new RasterMapRenderingPipeline.BoundStyleVectorLayer(
                 layerId,
                 geometryType,
                 storageSrid,
-                layerStyleJson,
+                styleChoice.StyleJson,
                 temporalFilter)
             {
                 Reader = await LayerFeatureReaders.ResolveSourceAsync(_services, source, cancellationToken).ConfigureAwait(false),
@@ -288,20 +275,24 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
         }
 
         byte[] imageBytes;
+        int[] drawnCounts;
         try
         {
-            imageBytes = await RasterMapRenderingPipeline.RenderBoundStyleVectorLayersAsync(
-                featureReader,
-                styleCatalog,
-                layers,
-                extent,
-                requestSrid,
-                request.Width,
-                request.Height,
-                RasterMapRenderingPipeline.MaxFeaturesPerLayer,
-                format,
-                request.Transparent,
-                RasterMapRenderingPipeline.ResolveBackgroundColor(request.BackgroundColor),
+            (imageBytes, drawnCounts) = await RasterMapRenderingPipeline.RenderBoundStyleVectorLayersWithCountsAsync(
+                new RasterMapRenderingPipeline.BoundVectorRenderRequest
+                {
+                    FeatureReader = featureReader,
+                    StyleCatalog = styleCatalog,
+                    Layers = layers,
+                    RequestExtent = extent,
+                    RequestSrid = requestSrid,
+                    ImageWidth = request.Width,
+                    ImageHeight = request.Height,
+                    MaxFeatures = RasterMapRenderingPipeline.MaxFeaturesPerLayer,
+                    Format = format,
+                    Transparent = request.Transparent,
+                    BackgroundColor = RasterMapRenderingPipeline.ResolveBackgroundColor(request.BackgroundColor)
+                },
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException &&
@@ -317,13 +308,20 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             throw new RasterRenderingUnavailableException(ex);
         }
 
+        for (var i = 0; i < layerSlots.Count; i++)
+        {
+            allCounts[layerSlots[i]] = drawnCounts[i];
+        }
+
         return new RasterResult
         {
             Data = imageBytes,
             ContentType = request.Format.ToContentType(),
             Width = request.Width,
             Height = request.Height,
-            Srid = requestSrid
+            Srid = requestSrid,
+            LayerFeatureCounts = allCounts,
+            HasRasterCoverage = false
         };
     }
 
@@ -398,6 +396,37 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             : null;
 
     private sealed record VectorMapLayer(int LayerId, MetadataV2Object Resource, MetadataV2ServiceLayerTriple? Source);
+
+    private sealed class LayerStyleChoice
+    {
+        public string? StyleJson { get; init; }
+    }
+
+    private static LayerStyleChoice? ResolveLayerStyleJson(
+        VectorMapLayer layer,
+        (MapRenderRequest Request, string? ExplicitStyleJson, IGeoServicesStyleConverter? StyleConverter) context)
+    {
+        var layerStyleJson = context.ExplicitStyleJson;
+        if (layerStyleJson is null &&
+            context.Request.AppliedStyleJsonByLayerId is { } appliedStyles &&
+            appliedStyles.TryGetValue(layer.LayerId, out var appliedStyleJson))
+        {
+            if (StyleTranslator.ParseStyleLayers(appliedStyleJson).Length == 0)
+            {
+                return null;
+            }
+
+            layerStyleJson = appliedStyleJson;
+        }
+
+        if (layerStyleJson is null && context.StyleConverter is not null)
+        {
+            layerStyleJson = RasterMapRenderingPipeline.ResolveSavedDrawingInfoMapLibreStyle(
+                layer.Resource, layer.LayerId, context.StyleConverter);
+        }
+
+        return new LayerStyleChoice { StyleJson = layerStyleJson };
+    }
 
     private static bool HasGeometry(MetadataV2Object resource)
         => resource.ReadGeometryType() != MetadataV2GeometryType.None ||

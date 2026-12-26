@@ -98,6 +98,37 @@ public sealed class TileOperationProviderRoutingTests
     }
 
     [Fact]
+    public async Task TileCacheTargetResolver_WholeServiceSkipsDisabledLayer_WhileNamedLayerIsKeptForRejection()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddConnection("connection", "routed", provider: DataProviderNames.Postgis)
+            .AddResource("res-enabled", "enabled")
+            .AddStorageBinding("bind-enabled", "res-enabled", "public.enabled", connectionId: "connection", storageLayerId: 41)
+            .AddResource("res-disabled", "disabled")
+            .AddStorageBinding("bind-disabled", "res-disabled", "public.disabled", connectionId: "connection", storageLayerId: 42)
+            .AddService("service", "svc")
+            .AddPublication("pub-enabled", "service", "res-enabled", layerIndex: 0, storageBindingId: "bind-enabled")
+            .AddPublication("pub-disabled", "service", "res-disabled", layerIndex: 1, storageBindingId: "bind-disabled")
+            .BuildProvider();
+        var current = await graph.GetCurrentAsync();
+        var disabled = current.Graph.Publications.Select(p =>
+            p.Metadata.Id == "pub-disabled"
+                ? p with { Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Retired } }
+                : p).ToArray();
+        var provider = Substitute.For<IMetadataV2GraphProvider>();
+        provider.GetCurrentAsync(Arg.Any<CancellationToken>())
+            .Returns(new MetadataV2GraphSnapshot(current.Graph with { Publications = disabled }, "etag", DateTimeOffset.UtcNow));
+
+        var wholeService = await TileCacheTargetResolver.ResolveLayerIdsAsync(
+            new TileOperationStartRequest { Operation = "seed", ServiceId = "svc" }, provider, CancellationToken.None);
+        var namedDisabled = await TileCacheTargetResolver.ResolveLayerIdsAsync(
+            new TileOperationStartRequest { Operation = "seed", ServiceId = "svc", LayerId = 1 }, provider, CancellationToken.None);
+
+        wholeService.Should().Equal(0);
+        namedDisabled.Should().Equal(1);
+    }
+
+    [Fact]
     public async Task Execute_ServiceWideSeed_ResolvesEachLayerBindingIndependently()
     {
         var fallback = Substitute.For<ITileProvider>();

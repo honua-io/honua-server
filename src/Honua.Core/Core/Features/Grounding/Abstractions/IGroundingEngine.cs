@@ -28,6 +28,18 @@ public interface IGroundingEngine
 }
 
 // This record stays free of the catalog assembly so the engine does not take that dependency.
-public sealed record LayerCandidate(int Id, string Name, string? Description);
+public sealed record LayerCandidate(int Id, string Name, string? Description)
+{
+    public string? Title { get; init; }
 
-public sealed record ServiceCandidate(string Name, string? Description);
+    public string? ServiceId { get; init; }
+
+    public int? ServiceLayerIndex { get; init; }
+}
+
+public sealed record ServiceCandidate(string Name, string? Description)
+{
+    public string? Title { get; init; }
+
+    public string? ServiceId { get; init; }
+}

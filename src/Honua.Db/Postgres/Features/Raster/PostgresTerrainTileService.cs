@@ -190,11 +190,11 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
             WHERE layer_id = @layerId
               AND srid > 0
               AND ST_Intersects(
-                  convex_hull,
                   CASE
-                      WHEN srid = 3857 THEN tb.geom
-                      ELSE ST_Transform(tb.geom, srid)
-                  END)
+                      WHEN srid = 3857 THEN convex_hull
+                      ELSE ST_Transform(convex_hull, 3857)
+                  END,
+                  tb.geom)
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
             """;
         AddParameter(command, "@layerId", layerId);
@@ -213,7 +213,10 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
     }
 
     // RasterPoint places point p in the CRS of raster r; NULL skips the point.
-    private readonly record struct SampleGrid(string PointsCte, string[] KeyColumns, string RasterPoint);
+    private readonly record struct SampleGrid(string PointsCte, string[] KeyColumns, string RasterPoint)
+    {
+        public string? HullEnvelopeExpression { get; init; }
+    }
 
     // Samples band 1 of every requested raster at the grid points it covers. Each raster reads only
     // the native blocks around its own reprojected sample points, so no sampled pixel is missed.
@@ -228,7 +231,12 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
 
     // The requested rasters, and each grid point placed in every raster whose hull covers it.
     private string CoveredPointCtes(SampleGrid grid)
-        => $"""
+    {
+        var hullEnvelopeSelect = grid.HullEnvelopeExpression is { } expr
+            ? $",\n                       {expr} AS hull_env"
+            : string.Empty;
+        var hullEnvelopeColumn = grid.HullEnvelopeExpression is not null ? ", r.hull_env" : string.Empty;
+        return $"""
             sources AS MATERIALIZED (
                 SELECT r.id,
                        r.created_at,
@@ -238,7 +246,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                        r.scale_y,
                        r.skew_x,
                        r.skew_y,
-                       r.convex_hull AS hull
+                       r.convex_hull AS hull{hullEnvelopeSelect}
                 FROM {_rasterDataTable} r
                 WHERE r.layer_id = @layerId
                   AND r.id = ANY(@rasterIds)
@@ -246,13 +254,14 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
             covered AS MATERIALIZED (
                 SELECT {SampleKeys(grid, "sampled")}, sampled.id, sampled.geom
                 FROM (
-                    SELECT {SampleKeys(grid, "p")}, r.id, r.hull, {grid.RasterPoint} AS geom
+                    SELECT {SampleKeys(grid, "p")}, r.id, r.hull{hullEnvelopeColumn}, {grid.RasterPoint} AS geom
                     FROM {grid.PointsCte} p
                     JOIN sources r ON TRUE
                 ) AS sampled
                 WHERE ST_Intersects(sampled.hull, sampled.geom)
             )
             """;
+    }
 
     private string WindowedSampleCtes(SampleGrid grid)
         => $"""
@@ -316,7 +325,10 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
             {SampleCtes(new SampleGrid(
                 "pixels",
                 ["px", "py"],
-                "CASE WHEN r.srid = 3857 THEN p.geom ELSE ST_Transform(p.geom, r.srid) END"))}
+                "CASE WHEN r.srid = 3857 THEN p.geom WHEN ST_Intersects(r.hull_env, p.geom) THEN ST_Transform(p.geom, r.srid) ELSE NULL END")
+        {
+            HullEnvelopeExpression = "CASE WHEN r.srid = 3857 THEN NULL ELSE ST_Envelope(ST_Transform(r.convex_hull, 3857)) END"
+        })}
             SELECT p.px,
                    p.py,
                    CASE @mergeStrategy

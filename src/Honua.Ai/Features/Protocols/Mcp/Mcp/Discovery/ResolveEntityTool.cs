@@ -121,7 +121,9 @@ internal sealed class ResolveEntityTool : IMcpTool
         {
             Query = text,
             EntityType = entityType,
-            MatchCount = page.Count,
+            MatchCount = matches.Count,
+            ReturnedCount = page.Count,
+            Truncated = matches.Count > page.Count,
             Matches = page
         };
 

@@ -296,6 +296,8 @@ internal static partial class StaticMapEndpoints
 
             // Query features and render
             var styleCatalog = context.RequestServices.GetRequiredService<ILayerStyleCatalog>();
+            var styleConverter = context.RequestServices.GetService<IGeoServicesStyleConverter>();
+            var styleSources = new RasterStyleSources(styleCatalog, styleConverter);
 
             var totalFeatureCount = 0;
             var spatialFilter = CreateBboxSpatialFilter(extent);
@@ -346,7 +348,8 @@ internal static partial class StaticMapEndpoints
                 }
             : transform;
 
-            foreach (var layer in renderLayers)
+            // Map services list layer 0 on top, so paint from the end of that list.
+            foreach (var layer in Enumerable.Reverse(renderLayers))
             {
                 context.RequestAborted.ThrowIfCancellationRequested();
 
@@ -365,8 +368,10 @@ internal static partial class StaticMapEndpoints
                     SqlFilter = sqlFilter
                 };
 
-                var style = await styleCatalog.GetLayerStyleAsync(layer.StorageLayerId, context.RequestAborted);
-                var styleLayers = StyleTranslator.ParseStyleLayers(style?.MapLibreStyleJson);
+                var stylePlan = await RasterMapRenderingPipeline
+                    .GetRasterStylePlanAsync(styleSources, layer.Resource, layer.StorageLayerId, context.RequestAborted)
+                    .ConfigureAwait(false);
+                var styleLayers = stylePlan.StyleLayers;
 
                 var source = new LayerFeatureSource
                 {

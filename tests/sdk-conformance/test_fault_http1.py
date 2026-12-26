@@ -117,11 +117,68 @@ class RequestTests(ScriptedTestCase):
         self.arm(kind="respond", status=503, match={"path": "^/$"})
         self.assertEqual(self.send("GET", "/gis")[0], 503)
 
-    def test_a_connection_upgrade_is_refused(self):
-        head, _ = self.raw_reply("GET /item HTTP/1.1\r\nHost: test\r\nConnection: close\r\nUpgrade: websocket\r\n\r\n")
-        self.assertIn(" 501 ", head)
-        self.assertEqual(self.upstream.seen, [])
-        self.assertEqual([(entry["outcome"], entry["status"]) for entry in self.logged()], [("answered-by-proxy", 501)])
+    def _start_upgrade_echo_server(self, seen_head: list[bytes]) -> threading.Thread:
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+        settings = self.proxy.RequestHandlerClass.context.settings
+        original_upstream = settings.upstream
+        host, port = listener.getsockname()
+        object.__setattr__(settings, "upstream", f"http://{host}:{port}")
+        self.addCleanup(object.__setattr__, settings, "upstream", original_upstream)
+
+        def echo_upgrade() -> None:
+            conn, _ = listener.accept()
+            with conn:
+                buf = bytearray()
+                while b"\r\n\r\n" not in buf and (chunk := conn.recv(4096)):
+                    buf += chunk
+                head, _, rest = bytes(buf).partition(b"\r\n\r\n")
+                seen_head.append(head)
+                conn.sendall(
+                    b"HTTP/1.1 101 Switching Protocols\r\n"
+                    b"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ok\r\n\r\n" + rest)
+                while data := conn.recv(4096):
+                    conn.sendall(data)
+
+        server_thread = threading.Thread(target=echo_upgrade, daemon=True)
+        server_thread.start()
+        return server_thread
+
+    def test_a_connection_upgrade_is_relayed_both_ways(self):
+        seen_head: list[bytes] = []
+        server_thread = self._start_upgrade_echo_server(seen_head)
+        client = self.raw(
+            "GET /gis/ws HTTP/1.1\r\nHost: test\r\nUpgrade: websocket\r\n"
+            "Connection: Upgrade\r\nSec-WebSocket-Key: abc123\r\n\r\npipelined")
+        client.settimeout(WAIT_SECONDS)
+        reply = b""
+        while b"\r\n\r\n" not in reply:
+            reply += client.recv(4096)
+        head, _, rest = reply.partition(b"\r\n\r\n")
+        self.assertIn(b" 101 Switching Protocols", head)
+        self.assertIn(b"Sec-WebSocket-Accept: ok", head)
+        echoed = rest
+        while len(echoed) < len(b"pipelined"):
+            echoed += client.recv(4096)
+        self.assertEqual(echoed, b"pipelined")
+        client.sendall(b"ping")
+        self.assertEqual(client.recv(4096), b"ping")
+        client.shutdown(socket.SHUT_WR)
+        server_thread.join(timeout=WAIT_SECONDS)
+        self.assertIn(b"GET /ws HTTP/1.1", seen_head[0])
+        self.assertIn(b"Upgrade: websocket", seen_head[0])
+        self.assertIn(b"Sec-WebSocket-Key: abc123", seen_head[0])
+        self.assertEqual([(entry["outcome"], entry["status"]) for entry in self.logged()], [("forwarded", 101)])
+
+    def test_a_rejected_upgrade_is_forwarded_verbatim(self):
+        self.upstream.reply = whole(b"upgrade denied", status=403)
+        head, body = self.raw_reply(
+            "GET /ws HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+        self.assertIn(" 403 ", head)
+        self.assertEqual(body, b"upgrade denied")
+        self.assertEqual([(entry["outcome"], entry["status"]) for entry in self.logged()], [("forwarded", 403)])
 
 
 class CapTests(ScriptedTestCase):

@@ -196,7 +196,11 @@ internal sealed class DeterministicGroundingEngine : IGroundingEngine
         var results = new List<GroundingCandidate>(layers.Count);
         foreach (var layer in layers)
         {
-            var score = ScoreText(layer.Name, layer.Description, tokens, out var evidence);
+            var displayName = string.IsNullOrWhiteSpace(layer.Title) ? layer.Name : layer.Title!;
+            var secondary = string.Equals(displayName, layer.Name, StringComparison.OrdinalIgnoreCase)
+                ? layer.Description
+                : $"{layer.Name} {layer.Description}";
+            var score = ScoreText(displayName, secondary, tokens, out var evidence);
             if (score <= 0)
             {
                 continue;
@@ -207,7 +211,9 @@ internal sealed class DeterministicGroundingEngine : IGroundingEngine
                 Id = layer.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Kind = CandidateKind.Dataset,
                 DatasetSubtype = DatasetSubtype.Layer,
-                DisplayName = layer.Name,
+                DisplayName = displayName,
+                ServiceId = layer.ServiceId,
+                ServiceLayerIndex = layer.ServiceLayerIndex,
                 Score = Math.Round(score, 3),
                 ConfidenceBand = ConfidenceBand.Low,
                 Evidence = evidence
@@ -235,7 +241,8 @@ internal sealed class DeterministicGroundingEngine : IGroundingEngine
         var results = new List<GroundingCandidate>(services.Count);
         foreach (var service in services)
         {
-            var score = ScoreText(service.Name, service.Description, tokens, out var evidence);
+            var displayName = string.IsNullOrWhiteSpace(service.Title) ? service.Name : service.Title!;
+            var score = ScoreText(displayName, service.Description, tokens, out var evidence);
             if (score <= 0)
             {
                 continue;
@@ -246,7 +253,8 @@ internal sealed class DeterministicGroundingEngine : IGroundingEngine
                 Id = service.Name,
                 Kind = CandidateKind.Dataset,
                 DatasetSubtype = DatasetSubtype.Service,
-                DisplayName = service.Name,
+                DisplayName = displayName,
+                ServiceId = service.ServiceId,
                 Score = Math.Round(score, 3),
                 ConfidenceBand = ConfidenceBand.Low,
                 Evidence = evidence

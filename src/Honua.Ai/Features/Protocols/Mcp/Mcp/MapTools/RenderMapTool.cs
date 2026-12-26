@@ -90,75 +90,14 @@ internal sealed class RenderMapTool : IMcpTool
         var graphProvider = httpContext.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
-        // The styleId-keyed catalog is the canonical binding honua_apply_style_preset
-        // writes and the /ogc/styles surface authors. Each layer's primary catalog style
-        // is resolved here and handed to the renderer (AppliedStyleJsonByLayerId), so the
-        // shared styled-vector path draws the applied style instead of the layer's stored
-        // default. The per-layer styleRendering outcome reports what was actually drawn.
-        var styleCatalog = httpContext.RequestServices.GetService<IStyleCatalog>();
-
-        var storageLayerIds = new int[layers.Count];
-        var renderedLayers = new McpRenderedLayer[layers.Count];
-        var resolvedLayers = new ResolvedMapLayer[layers.Count];
-        var appliedStyleJson = new Dictionary<int, string>();
-        var hasRasterCoverage = false;
-        var hasVectorLayer = false;
-        for (var i = 0; i < layers.Count; i++)
-        {
-            var layerRef = layers[i];
-            var resolved = await MapToolLayerResolver.ResolveForReadAsync(
-                httpContext, snapshot, layerRef.ServiceId, layerRef.ServiceLayerIndex, AuthorizationOperation.Query, cancellationToken)
-                .ConfigureAwait(false);
-            EnsureDistinctStorageIdentity(resolvedLayers, i, resolved);
-            storageLayerIds[i] = resolved.StorageLayerId;
-            resolvedLayers[i] = new ResolvedMapLayer(resolved.StorageLayerId, resolved.Resource.Metadata.Id)
-            {
-                Source = new MetadataV2ServiceLayerTriple(resolved.Service, resolved.Publication, resolved.Resource)
-                {
-                    StorageLayerId = resolved.StorageLayerId,
-                    Snapshot = snapshot
-                }
-            };
-            if (IsRasterCoverage(resolved.Resource))
-            {
-                hasRasterCoverage = true;
-            }
-            else
-            {
-                hasVectorLayer = true;
-            }
-
-            if (hasRasterCoverage && hasVectorLayer)
-            {
-                // The renderer returns raster coverage pixels as soon as any requested layer
-                // has coverage and never composites vector layers over them, so a mixed
-                // request would silently drop the vector layers.
-                throw new GeoprocessingValidationException(
-                    "'layers' mixes raster coverage layers with vector feature layers, which honua_render_map cannot composite in one image. "
-                    + "Render the raster coverage layers and the vector layers in separate honua_render_map calls.");
-            }
-
-            var appliedStyle = await ResolveVisibleAppliedStyleAsync(
-                httpContext,
-                new AppliedStyleRequest(styleCatalog, resolved.StorageLayerId, resolved.Resource),
-                cancellationToken).ConfigureAwait(false);
-            if (appliedStyle is not null)
-            {
-                // Forwarded even when the document has no style layers: the renderer then
-                // draws nothing for the layer rather than the stored default style.
-                appliedStyleJson[resolved.StorageLayerId] = appliedStyle.MapLibreStyleJson ?? string.Empty;
-            }
-
-            var (styleRendering, unsupported) = ClassifyStyleRendering(resolved.Resource, appliedStyle);
-            renderedLayers[i] = new McpRenderedLayer
-            {
-                ServiceId = resolved.Service.Metadata.Id,
-                ServiceLayerIndex = layerRef.ServiceLayerIndex!.Value,
-                StyleId = appliedStyle?.StyleId,
-                StyleRendering = styleRendering,
-                UnsupportedStyleConstructs = unsupported
-            };
-        }
+        var resolvedState = await ResolveRenderLayersAsync(
+            httpContext,
+            new LayerResolveRequest { Snapshot = snapshot, Layers = layers, Bbox = bbox, BboxSrid = bboxSrid },
+            cancellationToken).ConfigureAwait(false);
+        var (storageLayerIds, renderedLayers, resolvedLayers, appliedStyleJson) =
+            (resolvedState.StorageLayerIds, resolvedState.RenderedLayers, resolvedState.ResolvedLayers, resolvedState.AppliedStyleJson);
+        var (hasRasterCoverage, isRasterLayer, bboxWarnings) =
+            (resolvedState.HasRasterCoverage, resolvedState.IsRasterLayer, resolvedState.BboxWarnings);
 
         var request = new MapRenderRequest
         {
@@ -189,6 +128,29 @@ internal sealed class RenderMapTool : IMcpTool
             throw new GeoprocessingStoreUnavailableException(
                 "Map rendering produced no output: the requested layer(s) have no raster coverage or renderable features within the requested bounding box.");
         }
+
+        var isBlank = PopulateLayerCountsAndBlankState(
+            renderedLayers,
+            new LayerComposition
+            {
+                IsRasterLayer = isRasterLayer,
+                HasRasterCoverage = result.HasRasterCoverage ?? hasRasterCoverage
+            },
+            result.LayerFeatureCounts);
+        if (isBlank)
+        {
+            bboxWarnings.Add("The rendered image is blank: no vector features were drawn in the requested bounding box.");
+        }
+
+        var warnings = bboxWarnings.Count > 0 ? bboxWarnings : null;
+        var renderSummary = new RenderSummary
+        {
+            Bbox = bbox,
+            BboxSrid = bboxSrid,
+            IsBlank = isBlank,
+            Warnings = warnings
+        };
+        var warningsNote = warnings is null ? string.Empty : " Warnings: " + string.Join(" ", warnings);
 
         var extentDescription = string.Format(
             CultureInfo.InvariantCulture,
@@ -222,10 +184,11 @@ internal sealed class RenderMapTool : IMcpTool
             var rendered = new RenderedMap
             {
                 Result = result,
-                Bbox = bbox,
-                BboxSrid = bboxSrid,
+                Summary = renderSummary,
                 Layers = renderedLayers,
-                Caption = InlineCaption(result, layerCountDescription, extentDescription) + (styleNote is null ? string.Empty : " " + styleNote),
+                Caption = InlineCaption(result, layerCountDescription, extentDescription)
+                    + (styleNote is null ? string.Empty : " " + styleNote)
+                    + warningsNote,
             };
             if (FitInlineResult(rendered, base64) is { } inlineResult)
             {
@@ -247,8 +210,7 @@ internal sealed class RenderMapTool : IMcpTool
 
         var linkedOutput = BuildRenderOutput(
             result,
-            bbox,
-            bboxSrid,
+            renderSummary,
             renderedLayers,
             new McpRenderedImage
             {
@@ -279,6 +241,8 @@ internal sealed class RenderMapTool : IMcpTool
             caption = caption + " " + styleNote;
         }
 
+        caption += warningsNote;
+
         return new McpToolsCallResult
         {
             IsError = false,
@@ -298,10 +262,199 @@ internal sealed class RenderMapTool : IMcpTool
         };
     }
 
+    private sealed class LayerResolveRequest
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required List<McpRenderLayerRef> Layers { get; init; }
+        public required double[] Bbox { get; init; }
+        public required int BboxSrid { get; init; }
+    }
+
+    private sealed class ResolvedRenderLayers
+    {
+        public required int[] StorageLayerIds { get; init; }
+        public required McpRenderedLayer[] RenderedLayers { get; init; }
+        public required ResolvedMapLayer[] ResolvedLayers { get; init; }
+        public required Dictionary<int, string> AppliedStyleJson { get; init; }
+        public required bool HasRasterCoverage { get; init; }
+        public required bool[] IsRasterLayer { get; init; }
+        public required List<string> BboxWarnings { get; init; }
+    }
+
+    private sealed class LayerResolveAccumulator
+    {
+        public required int[] StorageLayerIds { get; init; }
+        public required McpRenderedLayer[] RenderedLayers { get; init; }
+        public required ResolvedMapLayer[] ResolvedLayers { get; init; }
+        public Dictionary<int, string> AppliedStyleJson { get; } = new();
+        public required bool[] IsRasterLayer { get; init; }
+        public List<string> BboxWarnings { get; } = [];
+        public HashSet<string> SeenWarnings { get; } = new(StringComparer.Ordinal);
+        public bool HasRasterCoverage { get; set; }
+        public bool HasVectorLayer { get; set; }
+    }
+
+    private static async Task<ResolvedRenderLayers> ResolveRenderLayersAsync(
+        HttpContext httpContext,
+        LayerResolveRequest input,
+        CancellationToken cancellationToken)
+    {
+        var styleCatalog = httpContext.RequestServices.GetService<IStyleCatalog>();
+        var count = input.Layers.Count;
+        var state = new LayerResolveAccumulator
+        {
+            StorageLayerIds = new int[count],
+            RenderedLayers = new McpRenderedLayer[count],
+            ResolvedLayers = new ResolvedMapLayer[count],
+            IsRasterLayer = new bool[count]
+        };
+        for (var i = 0; i < count; i++)
+        {
+            await ResolveSingleLayerAsync(httpContext, (input, styleCatalog, state, i), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return new ResolvedRenderLayers
+        {
+            StorageLayerIds = state.StorageLayerIds,
+            RenderedLayers = state.RenderedLayers,
+            ResolvedLayers = state.ResolvedLayers,
+            AppliedStyleJson = state.AppliedStyleJson,
+            HasRasterCoverage = state.HasRasterCoverage,
+            IsRasterLayer = state.IsRasterLayer,
+            BboxWarnings = state.BboxWarnings
+        };
+    }
+
+    private static async Task ResolveSingleLayerAsync(
+        HttpContext httpContext,
+        (LayerResolveRequest Input, IStyleCatalog? StyleCatalog, LayerResolveAccumulator State, int Index) ctx,
+        CancellationToken cancellationToken)
+    {
+        var (input, state, i) = (ctx.Input, ctx.State, ctx.Index);
+        var layerRef = input.Layers[i];
+        var resolved = await MapToolLayerResolver.ResolveForReadAsync(
+            httpContext, input.Snapshot, layerRef.ServiceId, layerRef.ServiceLayerIndex, AuthorizationOperation.Query, cancellationToken)
+            .ConfigureAwait(false);
+        EnsureDistinctStorageIdentity(state.ResolvedLayers, i, resolved);
+        state.StorageLayerIds[i] = resolved.StorageLayerId;
+        state.ResolvedLayers[i] = new ResolvedMapLayer(resolved.StorageLayerId, resolved.Resource.Metadata.Id)
+        {
+            Source = new MetadataV2ServiceLayerTriple(resolved.Service, resolved.Publication, resolved.Resource)
+            {
+                StorageLayerId = resolved.StorageLayerId,
+                Snapshot = input.Snapshot
+            }
+        };
+        RecordLayerKind(state, i, resolved.Resource);
+        AddDistinctWarnings(state.BboxWarnings, state.SeenWarnings, McpBboxCrsWarnings.Build(input.Bbox, input.BboxSrid, resolved.Resource));
+        await RecordLayerStyleAsync(httpContext, (ctx.StyleCatalog, state, i, resolved, layerRef.ServiceLayerIndex!.Value), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task RecordLayerStyleAsync(
+        HttpContext httpContext,
+        (IStyleCatalog? StyleCatalog, LayerResolveAccumulator State, int Index, MapToolLayerContext Resolved, int LayerIndex) ctx,
+        CancellationToken cancellationToken)
+    {
+        var appliedStyle = await ResolveVisibleAppliedStyleAsync(
+            httpContext,
+            new AppliedStyleRequest(ctx.StyleCatalog, ctx.Resolved.StorageLayerId, ctx.Resolved.Resource),
+            cancellationToken).ConfigureAwait(false);
+        if (appliedStyle is not null)
+        {
+            ctx.State.AppliedStyleJson[ctx.Resolved.StorageLayerId] = appliedStyle.MapLibreStyleJson ?? string.Empty;
+        }
+
+        var (styleRendering, unsupported) = ClassifyStyleRendering(ctx.Resolved.Resource, appliedStyle);
+        ctx.State.RenderedLayers[ctx.Index] = new McpRenderedLayer
+        {
+            ServiceId = ctx.Resolved.Service.Metadata.Id,
+            ServiceLayerIndex = ctx.LayerIndex,
+            StyleId = appliedStyle?.StyleId,
+            StyleRendering = styleRendering,
+            UnsupportedStyleConstructs = unsupported
+        };
+    }
+
+    private static void RecordLayerKind(LayerResolveAccumulator state, int index, MetadataV2Object resource)
+    {
+        state.IsRasterLayer[index] = IsRasterCoverage(resource);
+        if (!state.IsRasterLayer[index])
+        {
+            state.HasVectorLayer = true;
+            return;
+        }
+
+        if (state.HasVectorLayer)
+        {
+            throw new GeoprocessingValidationException(
+                "'layers' places a raster coverage layer above a vector feature layer. "
+                + "Order raster coverage layers first (beneath vector feature layers) to composite them in one image.");
+        }
+
+        state.HasRasterCoverage = true;
+    }
+
+    private sealed class RenderSummary
+    {
+        public required IReadOnlyList<double> Bbox { get; init; }
+        public required int BboxSrid { get; init; }
+        public required bool IsBlank { get; init; }
+        public IReadOnlyList<string>? Warnings { get; init; }
+    }
+
+    private static void AddDistinctWarnings(List<string> target, HashSet<string> seen, IEnumerable<string> warnings)
+    {
+        foreach (var warning in warnings)
+        {
+            if (seen.Add(warning))
+            {
+                target.Add(warning);
+            }
+        }
+    }
+
+    private sealed class LayerComposition
+    {
+        public required bool[] IsRasterLayer { get; init; }
+        public required bool HasRasterCoverage { get; init; }
+    }
+
+    private static bool PopulateLayerCountsAndBlankState(
+        McpRenderedLayer[] renderedLayers,
+        LayerComposition composition,
+        IReadOnlyList<int>? vectorCounts)
+    {
+        if (vectorCounts is null)
+        {
+            return false;
+        }
+
+        var vectorIndex = 0;
+        var anyVectorFeature = false;
+        for (var i = 0; i < renderedLayers.Length; i++)
+        {
+            if (composition.IsRasterLayer[i])
+            {
+                continue;
+            }
+
+            if (vectorIndex < vectorCounts.Count)
+            {
+                var count = vectorCounts[vectorIndex];
+                renderedLayers[i].FeatureCount = count;
+                anyVectorFeature |= count > 0;
+                vectorIndex++;
+            }
+        }
+
+        return !composition.HasRasterCoverage && !anyVectorFeature;
+    }
+
     private static McpRenderMapOutput BuildRenderOutput(
         RasterResult result,
-        IReadOnlyList<double> bbox,
-        int bboxSrid,
+        RenderSummary summary,
         IReadOnlyList<McpRenderedLayer> layers,
         McpRenderedImage image) => new()
         {
@@ -309,8 +462,10 @@ internal sealed class RenderMapTool : IMcpTool
             Width = result.Width,
             Height = result.Height,
             ByteLength = result.Data.Length,
-            Bbox = bbox,
-            BboxSrid = bboxSrid,
+            Bbox = summary.Bbox,
+            BboxSrid = summary.BboxSrid,
+            IsBlank = summary.IsBlank,
+            Warnings = summary.Warnings,
             Layers = layers,
             Image = image
         };
@@ -487,8 +642,7 @@ internal sealed class RenderMapTool : IMcpTool
     private sealed class RenderedMap
     {
         public required RasterResult Result { get; init; }
-        public required IReadOnlyList<double> Bbox { get; init; }
-        public required int BboxSrid { get; init; }
+        public required RenderSummary Summary { get; init; }
         public required McpRenderedLayer[] Layers { get; init; }
         public required string Caption { get; init; }
     }
@@ -511,8 +665,7 @@ internal sealed class RenderMapTool : IMcpTool
         var result = rendered.Result;
         var output = BuildRenderOutput(
             result,
-            rendered.Bbox,
-            rendered.BboxSrid,
+            rendered.Summary,
             rendered.Layers,
             new McpRenderedImage
             {

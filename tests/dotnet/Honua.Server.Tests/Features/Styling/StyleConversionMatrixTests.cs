@@ -122,6 +122,42 @@ public class StyleConversionMatrixTests
     }
 
     [Fact]
+    public void GeoServicesToMapLibre_LabelOffsets_ConvertToTextSizesWithYDown()
+    {
+        var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);
+        const string drawingInfoJson = """
+        {
+          "renderer": {
+            "type": "simple",
+            "symbol": { "type": "esriSMS", "color": [0, 0, 0, 255], "size": 6 }
+          },
+          "labelingInfo": [
+            {
+              "labelExpression": "[name]",
+              "symbol": {
+                "type": "esriTS",
+                "color": [0, 0, 0, 255],
+                "xoffset": 6,
+                "yoffset": 6,
+                "font": { "family": "Arial", "size": 12 }
+              }
+            }
+          ]
+        }
+        """;
+
+        using var doc = JsonDocument.Parse(drawingInfoJson);
+        var styleJson = GeoServicesToMapLibreConverter.Convert(doc.RootElement, layer);
+
+        using var styleDoc = JsonDocument.Parse(styleJson);
+        var labelLayer = FindLayer(styleDoc.RootElement, "symbol");
+        var offset = labelLayer.GetProperty("layout").GetProperty("text-offset")
+            .EnumerateArray().Select(GetNumber).ToArray();
+        Assert.Equal(0.5d, offset[0], 4);
+        Assert.Equal(-0.5d, offset[1], 4);
+    }
+
+    [Fact]
     public void GeoServicesToMapLibre_UniqueValuePoint_UsesMatchExpression()
     {
         var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);
