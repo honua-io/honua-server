@@ -15,7 +15,14 @@ namespace Honua.Protocols.Ogc.Api.Features;
 internal readonly record struct OgcCollectionCacheEntry(
     MetadataV2Layer Publication,
     MetadataV2Service? Service,
-    MetadataV2Object Resource);
+    MetadataV2Object Resource)
+{
+    internal bool? Editable { get; init; }
+}
+
+internal readonly record struct OgcCollectionsKeyScope(
+    IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)> VisiblePublications,
+    IReadOnlyDictionary<string, bool>? EditableByPublicationId = null);
 
 internal sealed class CollectionsResponseFormatArgs
 {
@@ -35,6 +42,7 @@ internal sealed class CollectionsBuildArgs
     internal required string BaseUrl { get; init; }
     internal required string OutputFormat { get; init; }
     internal required IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)> VisiblePublications { get; init; }
+    internal IReadOnlyDictionary<string, bool>? EditableByPublicationId { get; init; }
     internal required MetadataV2GraphSnapshot Snapshot { get; init; }
     internal required IFeatureReader FeatureReader { get; init; }
     internal required ICrsRegistry CrsRegistry { get; init; }
@@ -51,6 +59,7 @@ internal sealed class SingleCollectionBuildArgs
     internal required MetadataV2Object Resource { get; init; }
     internal required MetadataV2Layer Publication { get; init; }
     internal required MetadataV2Service? Service { get; init; }
+    internal bool? Editable { get; init; }
     internal required MetadataV2GraphSnapshot Snapshot { get; init; }
     internal required IFeatureReader FeatureReader { get; init; }
     internal required ICrsRegistry CrsRegistry { get; init; }
@@ -63,7 +72,7 @@ internal static class CollectionsCacheHelper
     internal static string BuildCollectionsKey(
         MetadataV2GraphSnapshot snapshot,
         HttpContext context,
-        IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)> visiblePublications)
+        OgcCollectionsKeyScope scope)
     {
         var sb = PooledTextBuilder.Rent();
         try
@@ -72,7 +81,7 @@ internal static class CollectionsCacheHelper
                 .Append('|').Append(BaseUrlResolver.GetBaseUrl(context))
                 .Append('|').Append(context.Request.QueryString.Value ?? string.Empty);
 
-            foreach (var (publication, service, resource) in visiblePublications)
+            foreach (var (publication, service, resource) in scope.VisiblePublications)
             {
                 sb.Append('|').Append(publication.Metadata.Id)
                     .Append(':').Append(publication.Metadata.Generation.GetValueOrDefault())
@@ -81,6 +90,11 @@ internal static class CollectionsCacheHelper
                     .Append(':').Append(resource.Metadata.Id)
                     .Append(':').Append(resource.Metadata.Generation.GetValueOrDefault())
                     .Append(':').Append(resource.HiddenSchemaFieldsKey());
+                if (scope.EditableByPublicationId is not null &&
+                    scope.EditableByPublicationId.TryGetValue(publication.Metadata.Id, out var editable))
+                {
+                    sb.Append(editable ? ":rw" : ":ro");
+                }
             }
 
             return MetadataDocumentByteCache.HashKey(sb);
@@ -110,6 +124,10 @@ internal static class CollectionsCacheHelper
                 .Append(':').Append(entry.Resource.Metadata.Id)
                 .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault())
                 .Append(':').Append(entry.Resource.HiddenSchemaFieldsKey());
+            if (entry.Editable is { } isEditable)
+            {
+                sb.Append(isEditable ? ":rw" : ":ro");
+            }
 
             return MetadataDocumentByteCache.HashKey(sb);
         }

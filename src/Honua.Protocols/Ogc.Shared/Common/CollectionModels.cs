@@ -56,4 +56,9 @@ public sealed record CollectionInfo
 
     [JsonPropertyName("storageCrs")]
     public string? StorageCrs { get; init; }
+
+    // True when this caller may perform at least one edit (create, update, or delete) on this collection.
+    [JsonPropertyName("editable")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Editable { get; init; }
 }
