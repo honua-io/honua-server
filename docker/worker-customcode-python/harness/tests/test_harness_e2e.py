@@ -304,7 +304,14 @@ def test_e2e_refused_redemption_never_fetches_or_runs_source(tmp_path, monkeypat
 
 def test_e2e_sys_exit_zero_fails_job_and_skips_upload(tmp_path) -> None:
     FakeUploader.instances.clear()
-    tool = "import sys\n\ndef execute(context):\n    sys.exit(0)\n"
+    tool = (
+        "import sys\n\n"
+        "def execute(context):\n"
+        "    p = context.workdir / 'r.txt'\n"
+        "    p.write_text('partial')\n"
+        "    context.output.add_artifact('r.txt', p)\n"
+        "    sys.exit(0)\n"
+    )
 
     rc = run(
         env=_env(tmp_path),
@@ -318,4 +325,8 @@ def test_e2e_sys_exit_zero_fails_job_and_skips_upload(tmp_path) -> None:
     )
 
     assert rc == EXIT_TOOL_FAILED
-    assert FakeUploader.instances == []
+    assert len(FakeUploader.instances) == 1
+    assert [a.name for a in FakeUploader.instances[0].uploaded] == ["honua-events.v1.jsonl"]
+    events = [json.loads(line) for line in (tmp_path / "out" / "honua-events.v1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert events[-2]["kind"] == "failure" and events[-2]["error"]["type"] == "SystemExit"
+    assert events[-1]["kind"] == "terminal" and events[-1]["status"] == "failed" and events[-1]["phase"] == "execute"
