@@ -17,7 +17,11 @@ internal enum ODataResultCount
     Included
 }
 
-internal sealed record ODataApplyResultOptions(string? OrderBy, ODataResultPage Page, ODataResultCount Count);
+internal sealed record ODataApplyResultOptions(string? OrderBy, ODataResultPage Page, ODataResultCount Count)
+{
+    public string? Filter { get; init; }
+    public Func<IEnumerable<Dictionary<string, object?>>, string, IEnumerable<Dictionary<string, object?>>>? ApplyFilter { get; init; }
+}
 
 // Exact decimals arrive as text, so ordering needs to know which properties hold them.
 internal sealed record ODataApplyResultSchema(ParsedAggregation Terminal, IReadOnlySet<string> DecimalFields);
@@ -37,6 +41,11 @@ internal static class ODataApplyResultShaper
         }
 
         var rows = result.Value.Cast<Dictionary<string, object?>>().ToList();
+        if (!string.IsNullOrWhiteSpace(options.Filter) && options.ApplyFilter is not null)
+        {
+            rows = options.ApplyFilter(rows, options.Filter).ToList();
+        }
+
         var columns = new OrderingColumns(ResultProperties(schema.Terminal, rows), schema.DecimalFields);
         IEnumerable<Dictionary<string, object?>> shaped = Order(rows, columns, options.OrderBy);
         if (options.Page.Skip is > 0)
@@ -131,7 +140,7 @@ internal static class ODataApplyResultShaper
 
     private sealed record OrderingColumns(HashSet<string>? Names, IReadOnlySet<string> DecimalFields);
 
-    private sealed class ResultValueComparer : IComparer<object?>
+    internal sealed class ResultValueComparer : IComparer<object?>
     {
         public static readonly ResultValueComparer Instance = new();
 

@@ -173,8 +173,9 @@ internal sealed partial class ODataCrudService
                 return ODataCrudResult<Dictionary<string, object?>>.BadRequest(geometryResult.ErrorMessage!);
             }
 
+            var encoding = request.Ieee754Compatible ? ODataNumberEncoding.Ieee754Compatible : ODataNumberEncoding.Standard;
             var attributesResult = resource.ValidateAttributesV2(
-                ODataExactNumbers.Read(payload.Attributes, resource),
+                ODataExactNumbers.Read(payload.Attributes, resource, encoding),
                 ValidationExtensions.AttributeValidationMode.Strict);
             if (!attributesResult.IsValid)
             {
@@ -342,8 +343,9 @@ internal sealed partial class ODataCrudService
             var mergedAttributes = replace
                 ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, object?>(existingFeatureValue.Attributes, StringComparer.OrdinalIgnoreCase);
+            var updateEncoding = request.Ieee754Compatible ? ODataNumberEncoding.Ieee754Compatible : ODataNumberEncoding.Standard;
             var submittedAttributes = UpdateEchoes.Omit(
-                resource, ODataExactNumbers.Read(payload.Attributes, resource), existingFeatureValue.Attributes);
+                resource, ODataExactNumbers.Read(payload.Attributes, resource, updateEncoding), existingFeatureValue.Attributes);
             if (submittedAttributes.Count > 0)
             {
                 var attributesResult = resource.ValidateUpdateV2(

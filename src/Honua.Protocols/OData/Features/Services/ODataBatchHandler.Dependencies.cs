@@ -23,8 +23,12 @@ internal sealed partial class ODataBatchHandler
     // on them. Generated ids of parts without a Content-ID can repeat a client id from another segment.
     private static DependencyOrderResult OrderRequestsByDependencies(
         ImmutableArray<ODataBatchRequestItem> requests,
-        Dictionary<string, ODataBatchResponseItem> completed)
+        Dictionary<string, ODataBatchResponseItem> completed,
+        IEnumerable<string>? completedGroups = null)
     {
+        var groupSet = completedGroups is null
+            ? null
+            : new HashSet<string>(completedGroups, StringComparer.Ordinal);
         var errorsById = new Dictionary<string, ODataBatchResponseItem>(StringComparer.Ordinal);
         var requestById = new Dictionary<string, ODataBatchRequestItem>(StringComparer.Ordinal);
         var orderedIds = new List<string>(requests.Length);
@@ -88,7 +92,8 @@ internal sealed partial class ODataBatchHandler
                         break;
                     }
 
-                    if (!requestById.ContainsKey(dependencyId) && !completed.ContainsKey(dependencyId))
+                    if (!requestById.ContainsKey(dependencyId) && !completed.ContainsKey(dependencyId) &&
+                        groupSet?.Contains(dependencyId) != true)
                     {
                         errorsById[request.Id] = CreateErrorResponse(
                             request.Id,

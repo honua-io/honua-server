@@ -11,6 +11,9 @@ public sealed class ODataBatchRequest
 {
     [JsonPropertyName("requests")]
     public required ImmutableArray<ODataBatchRequestItem> Requests { get; init; }
+
+    [JsonIgnore]
+    public bool StopOnError { get; init; }
 }
 
 public sealed record ODataBatchRequestItem
@@ -35,6 +38,9 @@ public sealed record ODataBatchRequestItem
 
     [JsonPropertyName("dependsOn")]
     public string[]? DependsOn { get; init; }
+
+    [JsonPropertyName("if")]
+    public System.Text.Json.JsonElement? If { get; init; }
 }
 
 public sealed class ODataBatchResponse

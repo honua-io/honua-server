@@ -9,7 +9,10 @@ namespace Honua.Protocols.OData.Services;
 
 internal sealed record ODataCreateRequest(
     int LayerId, ParsedFeaturePayload Payload, string BaseUrl, int StorageLayerId,
-    MetadataV2Object? Resource, IFeatureReader Reader);
+    MetadataV2Object? Resource, IFeatureReader Reader)
+{
+    public bool Ieee754Compatible { get; init; }
+}
 
 internal sealed record ODataMutationTarget(
     int StorageLayerId, MetadataV2Object Resource, IFeatureReader Reader)
@@ -27,6 +30,8 @@ internal sealed record ODataUpdateRequest(
     public string? BodyETag { get; init; }
 
     public MetadataV2Object? CallerSchema { get; init; }
+
+    public bool Ieee754Compatible { get; init; }
 
     public ODataEditConditions Conditions => new(IfMatch, IfNoneMatch, BodyETag);
 }

@@ -247,10 +247,17 @@ internal sealed partial class ODataQueryService
             return expression.Operator == BinaryOperator.And ? leftBool && rightBool : leftBool || rightBool;
         }
 
-        if (expression.Operator is BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Modulo)
+        if (expression.Operator is BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Div or BinaryOperator.Modulo)
         {
-            var leftNumber = ToNumber(EvaluateExpression(expression.Left, payload));
-            var rightNumber = ToNumber(EvaluateExpression(expression.Right, payload));
+            var leftRaw = EvaluateExpression(expression.Left, payload);
+            var rightRaw = EvaluateExpression(expression.Right, payload);
+            if (leftRaw is null || rightRaw is null)
+            {
+                return null;
+            }
+
+            var leftNumber = ToNumber(leftRaw);
+            var rightNumber = ToNumber(rightRaw);
 
             return expression.Operator switch
             {
@@ -258,6 +265,7 @@ internal sealed partial class ODataQueryService
                 BinaryOperator.Subtract => leftNumber - rightNumber,
                 BinaryOperator.Multiply => leftNumber * rightNumber,
                 BinaryOperator.Divide => NumericTolerance.IsEffectivelyZero(rightNumber) ? throw new ArgumentException("Division by zero.") : leftNumber / rightNumber,
+                BinaryOperator.Div => NumericTolerance.IsEffectivelyZero(rightNumber) ? throw new ArgumentException("Division by zero.") : Math.Truncate(leftNumber / rightNumber),
                 BinaryOperator.Modulo => NumericTolerance.IsEffectivelyZero(rightNumber) ? throw new ArgumentException("Modulo by zero.") : leftNumber % rightNumber,
                 _ => throw new ArgumentException($"Unsupported arithmetic operator {expression.Operator}.")
             };

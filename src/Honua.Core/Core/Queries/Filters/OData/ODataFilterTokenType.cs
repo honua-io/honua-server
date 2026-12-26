@@ -30,6 +30,7 @@ internal enum ODataFilterTokenType
     Sub,
     Mul,
     Div,
+    DivBy,
     Mod,
     Minus
 }

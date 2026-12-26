@@ -39,30 +39,21 @@ internal sealed partial class ODataAggregationHandler
     }
 
     [RequiresPublishedLayerScope]
-    public async Task<ODataAggregationResult> ProcessAggregationAsync(
-        int layerId,
-        MetadataV2Object resource,
-        string applyExpression,
-        string? filter,
-        string baseUrl,
-        int? publicLayerId,
+    private async Task<ODataAggregationResult> ExecuteAggregationAsync(
+        ODataAggregationRequest request,
         CancellationToken cancellationToken)
     {
+        var layerId = request.LayerId;
+        var resource = request.Resource;
+        var applyExpression = request.ApplyExpression;
+        var filter = request.Filter;
+        var baseUrl = request.BaseUrl;
+        var publicLayerId = request.PublicLayerId;
+        var bbox = request.Bbox;
         ArgumentNullException.ThrowIfNull(resource);
 
-        // $apply is a transformation pipeline: segments separated by a top-level '/' are applied
-        // left to right (e.g. filter(...)/groupby(...)). Leading filter(...) transforms refine the
-        // underlying query before the terminal aggregate/groupby/compute runs. Parsing only a
-        // single transform would let the filter() regex greedily swallow the remaining segments
-        // and produce a broken filter — 400ing extent-scoped aggregation such as
-        // filter(geo.intersects(...))/groupby(...).
         var segments = SplitApplyTransforms(applyExpression);
-
-        // Build the query, starting from the $filter query option (composes with $apply).
-        // Read one sentinel row beyond the budget so truncation never produces a
-        // plausible but incorrect aggregate. Apply the same bound to every transform.
-        var query = new FeatureQuery { Limit = _maxInputRows + 1 };
-        query = ApplyODataFilter(query, filter, resource, publicLayerId);
+        var query = ApplyBboxFilter(ApplyODataFilter(new FeatureQuery { Limit = _maxInputRows + 1 }, filter, resource, publicLayerId), bbox, resource);
 
         var hiddenFields = resource.HiddenSchemaFieldNames();
 
@@ -120,6 +111,19 @@ internal sealed partial class ODataAggregationHandler
             Value = aggregatedValues
         };
     }
+
+    private static FeatureQuery ApplyBboxFilter(FeatureQuery query, BoundingBox? bbox, MetadataV2Object resource)
+        => bbox is { } box
+            ? query with
+            {
+                SpatialFilter = SpatialFilterHelpers.CreateBboxSpatialFilter(
+                    box.MinX,
+                    box.MinY,
+                    box.MaxX,
+                    box.MaxY,
+                    box.SpatialReferenceId ?? resource.ReadSrid() ?? 4326)
+            }
+            : query;
 
     // Grouping and countdistinct compare values by key, so equal exact decimals spelled with different
     // scales, such as 1.0 and 1.00, are given one spelling before they are aggregated.
@@ -627,86 +631,6 @@ internal sealed partial class ODataAggregationHandler
         builder.Append(':');
         builder.Append(value);
         builder.Append('|');
-    }
-
-    private sealed class AggregateAccumulator
-    {
-        public AggregateAccumulator(AggregateExpression expression)
-        {
-            Field = expression.Field;
-            Alias = expression.Alias;
-            Function = expression.Function.ToLowerInvariant();
-        }
-
-        public string Field { get; }
-        public string Alias { get; }
-        public string Function { get; }
-
-        private double _sum;
-        private long _count;
-        private double? _min;
-        private double? _max;
-        private HashSet<string>? _distinct;
-
-        public void Add(object? value)
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            switch (Function)
-            {
-                case "count":
-                    _count++;
-                    return;
-                case "countdistinct":
-                    _distinct ??= new HashSet<string>(StringComparer.Ordinal);
-                    _distinct.Add(GetDistinctKey(value));
-                    return;
-            }
-
-            if (NumericValue(value) is { } number)
-            {
-                AddNumber(number);
-            }
-        }
-
-        private void AddNumber(double number)
-        {
-            _count++;
-            switch (Function)
-            {
-                case "sum":
-                case "avg":
-                case "average":
-                    _sum += number;
-                    break;
-                case "min":
-                    _min = _min.HasValue ? Math.Min(_min.Value, number) : number;
-                    break;
-                case "max":
-                    _max = _max.HasValue ? Math.Max(_max.Value, number) : number;
-                    break;
-                default:
-                    throw new ArgumentException($"Unsupported aggregate function: {Function}");
-            }
-        }
-
-        [SuppressMessage("Performance", "CA1859:Use concrete types when possible")]
-        public object? GetResult()
-        {
-            return Function switch
-            {
-                "sum" => _count == 0 || !double.IsFinite(_sum) ? null : _sum,
-                "avg" or "average" => _count == 0 || !double.IsFinite(_sum / _count) ? null : _sum / _count,
-                "min" => _count == 0 ? null : _min,
-                "max" => _count == 0 ? null : _max,
-                "count" => _count,
-                "countdistinct" => _distinct?.Count ?? 0,
-                _ => throw new ArgumentException($"Unsupported aggregate function: {Function}")
-            };
-        }
     }
 
     private sealed class GroupAggregation(ImmutableArray<string> groupByFields, ImmutableArray<AggregateExpression> aggregates)

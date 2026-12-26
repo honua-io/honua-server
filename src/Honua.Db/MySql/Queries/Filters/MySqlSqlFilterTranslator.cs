@@ -49,41 +49,19 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
         var left = TranslateExpression(binary.Left, context);
         var right = TranslateExpression(binary.Right, context);
 
-        var op = binary.Operator switch
+        if (binary.Operator == BinaryOperator.Div)
         {
-            BinaryOperator.And => "AND",
-            BinaryOperator.Or => "OR",
-            BinaryOperator.Equal => "=",
-            BinaryOperator.NotEqual => "<>",
-            BinaryOperator.LessThan => "<",
-            BinaryOperator.LessThanOrEqual => "<=",
-            BinaryOperator.GreaterThan => ">",
-            BinaryOperator.GreaterThanOrEqual => ">=",
-            BinaryOperator.Like => "LIKE",
-            BinaryOperator.NotLike => "NOT LIKE",
-            BinaryOperator.In => "IN",
-            BinaryOperator.NotIn => "NOT IN",
-            BinaryOperator.Add => "+",
-            BinaryOperator.Subtract => "-",
-            BinaryOperator.Multiply => "*",
-            BinaryOperator.Divide => "/",
-            BinaryOperator.Modulo => "%",
-            _ => throw MySqlUnsupportedFeature.Create(
-                $"Binary operator '{binary.Operator}' is not supported by the MySQL/MariaDB provider.")
-        };
-
-        if (binary.Operator is BinaryOperator.And or BinaryOperator.Or)
-        {
-            return $"({left} {op} {right})";
+            return $"TRUNCATE(({left}) / ({right}), 0)";
         }
 
-        if (binary.Operator is BinaryOperator.Add or BinaryOperator.Subtract or
-            BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Modulo)
-        {
-            return $"({left} {op} {right})";
-        }
-
-        return $"{left} {op} {right}";
+        var op = TryMapStandardBinaryOperator(binary.Operator)
+            ?? throw MySqlUnsupportedFeature.Create(
+                $"Binary operator '{binary.Operator}' is not supported by the MySQL/MariaDB provider.");
+        return binary.Operator is BinaryOperator.And or BinaryOperator.Or
+            or BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply
+            or BinaryOperator.Divide or BinaryOperator.Modulo
+            ? $"({left} {op} {right})"
+            : $"{left} {op} {right}";
     }
 
     protected override string TranslateUnary(UnaryExpression unary, FilterTranslationContext context)

@@ -103,6 +103,28 @@ public abstract class SqlFilterExpressionVisitorBase
         return $"({string.Join(", ", values)})";
     }
 
+    protected static string? TryMapStandardBinaryOperator(BinaryOperator op) => op switch
+    {
+        BinaryOperator.And => "AND",
+        BinaryOperator.Or => "OR",
+        BinaryOperator.Equal => "=",
+        BinaryOperator.NotEqual => "<>",
+        BinaryOperator.LessThan => "<",
+        BinaryOperator.LessThanOrEqual => "<=",
+        BinaryOperator.GreaterThan => ">",
+        BinaryOperator.GreaterThanOrEqual => ">=",
+        BinaryOperator.Like => "LIKE",
+        BinaryOperator.NotLike => "NOT LIKE",
+        BinaryOperator.In => "IN",
+        BinaryOperator.NotIn => "NOT IN",
+        BinaryOperator.Add => "+",
+        BinaryOperator.Subtract => "-",
+        BinaryOperator.Multiply => "*",
+        BinaryOperator.Divide => "/",
+        BinaryOperator.Modulo => "%",
+        _ => null
+    };
+
     protected abstract string TranslateBinary(BinaryExpression binary, FilterTranslationContext context);
 
     protected abstract string TranslateUnary(UnaryExpression unary, FilterTranslationContext context);

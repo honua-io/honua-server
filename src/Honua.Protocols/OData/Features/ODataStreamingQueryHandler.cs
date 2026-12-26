@@ -283,9 +283,13 @@ internal sealed partial class ODataStreamingQueryHandler(
 
                 var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
                 var result = await _querySearchService.HandleApplyAsync(
-                    new(resolvedLayerId.Value, apply, filter, baseUrl, context)
+                    new(resolvedLayerId.Value, apply, layerId.HasValue ? null : filter, baseUrl, context)
                     {
+                        Bbox = bboxFilter,
                         ResultOptions = new ODataApplyResultOptions(orderby, new ODataResultPage(skipValue, topValue), countValue == true ? ODataResultCount.Included : ODataResultCount.Omitted)
+                        {
+                            Filter = layerId.HasValue ? filter : null
+                        }
                     },
                     effectiveToken);
                 if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
@@ -341,17 +345,18 @@ internal sealed partial class ODataStreamingQueryHandler(
 
                 var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
                 var result = await _querySearchService.HandleSearchAsync(
-                    resolvedLayerId.Value,
-                    search,
-                    baseUrl,
-                    topValue,
-                    skipValue,
-                    countValue,
-                    filter,
-                    orderby,
-                    select,
-                    expand,
-                    context,
+                    new ODataSearchRequest(resolvedLayerId.Value, search, baseUrl)
+                    {
+                        Top = topValue,
+                        Skip = skipValue,
+                        Count = countValue,
+                        Filter = filter,
+                        OrderBy = orderby,
+                        Select = select,
+                        Expand = expand,
+                        Bbox = bboxFilter,
+                        Context = context
+                    },
                     effectiveToken);
                 if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
                 {
@@ -611,7 +616,8 @@ internal sealed partial class ODataStreamingQueryHandler(
                     IncludeContext = includeContext,
                     ComputeExpressions = computeExpressions,
                     GeometryService = _geometryService,
-                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.None
+                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.None,
+                    Ieee754Compatible = ODataProtocolHeaders.IsIeee754Compatible(context.Request, format)
                 },
                 effectiveToken);
 

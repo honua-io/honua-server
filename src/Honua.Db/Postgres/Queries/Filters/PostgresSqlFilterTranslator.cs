@@ -627,7 +627,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             "FLOOR" => $"FLOOR({argString})",
             "ROUND" => args.Length == 2
                 ? $"ROUND(CAST({args[0]} AS numeric), CAST({args[1]} AS integer))"
-                : $"ROUND({argString})",
+                : $"ROUND(CAST({argString} AS numeric))",
             "NOW" => args.Length == 0
                 ? "NOW()"
                 : throw new ArgumentException("NOW does not accept arguments"),

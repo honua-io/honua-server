@@ -144,8 +144,9 @@ public sealed class ODataBboxShorthandTests : IAsyncLifetime
         overflow.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await overflow.Content.ReadAsStringAsync()).Should().Contain("maximum input row count of 2");
 
+        // Per OData Data Aggregation 4.0, pre-aggregation filtering uses filter()/... in $apply.
         var exact = await _fixture.Client.GetAsync(
-            $"{path}?$apply=aggregate(state%20with%20countdistinct%20as%20n)&$filter=ObjectId%20lt%203");
+            $"{path}?$apply=filter(ObjectId%20lt%203)/aggregate(state%20with%20countdistinct%20as%20n)");
         exact.StatusCode.Should().Be(HttpStatusCode.OK, await exact.Content.ReadAsStringAsync());
         using var json = JsonDocument.Parse(await exact.Content.ReadAsStringAsync());
         json.RootElement.GetProperty("value")[0].GetProperty("n").GetInt64().Should().Be(1);
@@ -167,8 +168,9 @@ public sealed class ODataBboxShorthandTests : IAsyncLifetime
         allJson.RootElement.GetProperty("value")[0].GetProperty("s").GetDouble().Should().Be(13828136);
         allJson.RootElement.GetProperty("value")[0].GetProperty("n").GetInt64().Should().Be(15);
 
+        // Per OData Data Aggregation 4.0, pre-aggregation filtering uses filter()/... in $apply.
         var filtered = await _fixture.Client.GetAsync(
-            $"{path}?$apply=aggregate(population%20with%20sum%20as%20s,%20$count%20as%20n)&$filter=state%20eq%20%27California%27");
+            $"{path}?$apply=filter(state%20eq%20%27California%27)/aggregate(population%20with%20sum%20as%20s,%20$count%20as%20n)");
         var filteredBody = await filtered.Content.ReadAsStringAsync();
         filtered.StatusCode.Should().Be(HttpStatusCode.OK, filteredBody);
         using var filteredJson = JsonDocument.Parse(filteredBody);
