@@ -39,7 +39,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
     [Endpoint("GET /api/v1/admin/version")]
     public async Task MtlsEnabled_ModeDisabled_ValidBearerToken_ReturnsOk()
     {
-        using var factory = CreateFactory(new CoexistenceFactoryOptions("Disabled"));
+        using var factory = CreateFactory(new CoexistenceFactoryOptions { Mode = "Disabled" });
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt());
@@ -51,7 +51,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
     [Endpoint("GET /api/v1/admin/version")]
     public async Task MtlsEnabled_ModeOptional_ValidBearerWithoutCertificate_ReturnsOk()
     {
-        using var factory = CreateFactory(new CoexistenceFactoryOptions("Optional"));
+        using var factory = CreateFactory(new CoexistenceFactoryOptions { Mode = "Optional" });
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt());
@@ -69,7 +69,13 @@ public sealed class ClientCertificateBearerCoexistenceTests
             AdminSanUri);
         using var _1 = trustedCa;
         using var _2 = trustedLeaf;
-        using var factory = CreateFactory(new CoexistenceFactoryOptions("Optional", trustedCa, AdminSanUri, "admin"));
+        using var factory = CreateFactory(new CoexistenceFactoryOptions
+        {
+            Mode = "Optional",
+            TrustedCa = trustedCa,
+            SanUri = AdminSanUri,
+            Role = "admin",
+        });
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt(), trustedLeaf);
@@ -96,7 +102,13 @@ public sealed class ClientCertificateBearerCoexistenceTests
             AdminSanUri);
         using var _3 = untrustedCa;
         using var _4 = untrustedLeaf;
-        using var factory = CreateFactory(new CoexistenceFactoryOptions("Optional", trustedCa, AdminSanUri, "admin"));
+        using var factory = CreateFactory(new CoexistenceFactoryOptions
+        {
+            Mode = "Optional",
+            TrustedCa = trustedCa,
+            SanUri = AdminSanUri,
+            Role = "admin",
+        });
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt(), untrustedLeaf);
@@ -110,7 +122,7 @@ public sealed class ClientCertificateBearerCoexistenceTests
     [Endpoint("GET /api/v1/admin/version")]
     public async Task MtlsEnabled_ModeRequiredForAdmin_ValidBearerWithoutCertificate_RejectsWith401()
     {
-        using var factory = CreateFactory(new CoexistenceFactoryOptions("RequiredForAdmin"));
+        using var factory = CreateFactory(new CoexistenceFactoryOptions { Mode = "RequiredForAdmin" });
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt());
@@ -133,7 +145,13 @@ public sealed class ClientCertificateBearerCoexistenceTests
             ViewerSanUri);
         using var _1 = trustedCa;
         using var _2 = trustedLeaf;
-        using var factory = CreateFactory(new CoexistenceFactoryOptions("RequiredForAdmin", trustedCa, ViewerSanUri, "viewer"));
+        using var factory = CreateFactory(new CoexistenceFactoryOptions
+        {
+            Mode = "RequiredForAdmin",
+            TrustedCa = trustedCa,
+            SanUri = ViewerSanUri,
+            Role = "viewer",
+        });
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt(), trustedLeaf);
@@ -153,7 +171,13 @@ public sealed class ClientCertificateBearerCoexistenceTests
             AdminSanUri);
         using var _1 = trustedCa;
         using var _2 = trustedLeaf;
-        using var factory = CreateFactory(new CoexistenceFactoryOptions("RequiredForAdmin", trustedCa, AdminSanUri, "admin"));
+        using var factory = CreateFactory(new CoexistenceFactoryOptions
+        {
+            Mode = "RequiredForAdmin",
+            TrustedCa = trustedCa,
+            SanUri = AdminSanUri,
+            Role = "admin",
+        });
         using var client = factory.CreateClient();
 
         using var response = await SendAdminRequestAsync(client, GenerateAdminJwt(), trustedLeaf);
@@ -176,11 +200,16 @@ public sealed class ClientCertificateBearerCoexistenceTests
         return await client.SendAsync(request);
     }
 
-    private sealed record CoexistenceFactoryOptions(
-        string Mode,
-        X509Certificate2? TrustedCa = null,
-        string? SanUri = null,
-        string? Role = null);
+    private sealed record CoexistenceFactoryOptions
+    {
+        public required string Mode { get; init; }
+
+        public X509Certificate2? TrustedCa { get; init; }
+
+        public string? SanUri { get; init; }
+
+        public string? Role { get; init; }
+    }
 
     private static WebApplicationFactory<Program> CreateFactory(CoexistenceFactoryOptions options)
     {
