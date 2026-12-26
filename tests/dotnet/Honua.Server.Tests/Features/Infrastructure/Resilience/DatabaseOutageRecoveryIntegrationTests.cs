@@ -107,7 +107,8 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
         using var adminDoc = JsonDocument.Parse(await adminResponse.Content.ReadAsStringAsync());
         adminDoc.RootElement.GetProperty("status").GetInt32().Should().Be(503);
         adminDoc.RootElement.GetProperty("retryable").GetBoolean().Should().BeTrue();
-        adminDoc.RootElement.GetProperty("code").GetString().Should().Be("service_unavailable");
+        adminDoc.RootElement.GetProperty("code").GetString().Should().Be(
+            Honua.Core.Features.Infrastructure.Backpressure.BackpressureMetadata.ConfigurationDatabaseUnavailableCode);
     }
 
     private static async Task WaitForDatabaseRecoveryAsync(HttpClient client)

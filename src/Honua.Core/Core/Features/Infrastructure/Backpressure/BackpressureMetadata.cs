@@ -7,6 +7,7 @@ public static class BackpressureMetadata
 {
     public const string RateLimitExceededCode = "rate_limit_exceeded";
     public const string ServiceUnavailableCode = "service_unavailable";
+    public const string ConfigurationDatabaseUnavailableCode = "configuration_database_unavailable";
     public const string ErrorCodeKey = "honua-error-code";
     public const string RetryableKey = "honua-retryable";
     public const string RetryAfterKey = "retry-after";

@@ -15,15 +15,102 @@ internal static class ServingLatencyBreachDetector
     private static readonly TimeSpan BucketWidth = TimeSpan.FromMinutes(1);
 
     internal static TimeSpan ReadWindow(OpsFindingsOptions options)
-        => Window(options) * options.ServingLatencyBreachWindowCount + BucketWidth;
+    {
+        var breachSpan = Window(options) * options.ServingLatencyBreachWindowCount;
+        var quietSpan = TimeSpan.FromMinutes(options.ServingLatencyQuietRetentionMinutes);
+        return (quietSpan > breachSpan ? quietSpan : breachSpan) + BucketWidth;
+    }
 
-    internal static IEnumerable<OpsHealthLatencyPoint> SustainedBreaches(
-        IReadOnlyList<OpsHealthLatencyRow> rows, OpsFindingsOptions options)
-        => rows
-            .GroupBy(row => row.Point.Protocol, StringComparer.Ordinal)
-            .Select(protocol => RecentBuckets(protocol, options))
-            .Where(buckets => IsSustained(buckets, options))
-            .Select(buckets => buckets[0].Point);
+    internal static IEnumerable<OpsFinding> SustainedBreachFindings(
+        IReadOnlyList<OpsHealthLatencyRow> rows,
+        OpsFindingsOptions options,
+        DateTimeOffset now)
+    {
+        foreach (var protocol in rows.GroupBy(row => row.Point.Protocol, StringComparer.Ordinal))
+        {
+            var merged = MergeBucketsNewestFirst(protocol);
+            if (EvaluateProtocol(merged, options, now) is { } finding)
+            {
+                yield return finding;
+            }
+        }
+    }
+
+    private static OpsFinding? EvaluateProtocol(
+        List<(DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)> merged,
+        OpsFindingsOptions options,
+        DateTimeOffset now)
+    {
+        var recent = RecentBuckets(merged, options);
+        if (IsSustained(recent, options))
+        {
+            return ToFinding(recent[0].Point, options, now);
+        }
+
+        if (merged[0].Point.RequestCount >= options.ServingLatencyMinSampleCount)
+        {
+            return null;
+        }
+
+        var quietRetention = TimeSpan.FromMinutes(options.ServingLatencyQuietRetentionMinutes);
+        var lastBreach = FindLastSustainedBreach(merged, options);
+        if (lastBreach is null || now - lastBreach.Value.BucketStart >= quietRetention)
+        {
+            return null;
+        }
+
+        var expiresAt = lastBreach.Value.BucketStart + quietRetention;
+        return ToQuietFinding(
+            merged[0].Point,
+            new QuietBreachInfo(lastBreach.Value.BucketStart, expiresAt, now),
+            options);
+    }
+
+    private readonly record struct QuietBreachInfo(
+        DateTimeOffset LastMeasuredAt,
+        DateTimeOffset ExpiresAt,
+        DateTimeOffset Now);
+
+    private static (DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)? FindLastSustainedBreach(
+        List<(DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)> merged,
+        OpsFindingsOptions options)
+    {
+        var window = Window(options);
+        for (var i = 0; i < merged.Count; i++)
+        {
+            var oldestAllowed = merged[i].BucketStart - (window * options.ServingLatencyBreachWindowCount);
+            var slice = merged.Skip(i).TakeWhile(bucket => bucket.BucketStart > oldestAllowed).ToList();
+            if (slice.Count > 0 && IsSustained(slice, options))
+            {
+                return slice[0];
+            }
+        }
+
+        return null;
+    }
+
+    private static OpsFinding ToQuietFinding(
+        OpsHealthLatencyPoint latest,
+        QuietBreachInfo quiet,
+        OpsFindingsOptions options)
+    {
+        var subject = new OpsFindingSubject { Protocol = latest.Protocol };
+        var explanation = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Not enough traffic to confirm recovery ({latest.RequestCount} requests in the latest minute; need at least {options.ServingLatencyMinSampleCount}). Last measured breach at {quiet.LastMeasuredAt:O}. This finding ends at {quiet.ExpiresAt:O} if no new measurement arrives.");
+        return new OpsFinding
+        {
+            Id = OpsFindingId.Create(OpsFindingsService.RuleServingLatencySlo, subject),
+            Rule = OpsFindingsService.RuleServingLatencySlo,
+            Severity = OpsFindingSeverity.Warning,
+            Title = $"{latest.Protocol} requests breached targets (traffic is now quiet)",
+            Explanation = explanation,
+            DetectedAt = quiet.Now,
+            Subject = subject,
+            EvidenceRefs = ["GET /api/v1/admin/observability/ops-health/history", $"protocol:{latest.Protocol}"],
+            RecommendedAction = null,
+        };
+    }
 
     internal static OpsFinding ToFinding(OpsHealthLatencyPoint point, OpsFindingsOptions options, DateTimeOffset now)
     {
@@ -45,15 +132,18 @@ internal static class ServingLatencyBreachDetector
     private static TimeSpan Window(OpsFindingsOptions options) => TimeSpan.FromMinutes(options.ServingLatencyLookbackMinutes);
 
     // The buckets of the newest consecutive windows, newest first, with replicas merged per minute.
-    private static List<(DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)> RecentBuckets(
-        IGrouping<string, OpsHealthLatencyRow> protocol, OpsFindingsOptions options)
-    {
-        var merged = protocol
+    private static List<(DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)> MergeBucketsNewestFirst(
+        IGrouping<string, OpsHealthLatencyRow> protocol)
+        => protocol
             .GroupBy(row => row.BucketStart)
             .Select(bucket => (BucketStart: bucket.Key, Point: OpsHealthRollupAggregation.MergeAcrossReplicas(
                 protocol.Key, bucket.Select(row => row.Point).ToArray())))
             .OrderByDescending(bucket => bucket.BucketStart)
             .ToList();
+
+    private static List<(DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)> RecentBuckets(
+        List<(DateTimeOffset BucketStart, OpsHealthLatencyPoint Point)> merged, OpsFindingsOptions options)
+    {
         var oldestAllowed = merged[0].BucketStart - (Window(options) * options.ServingLatencyBreachWindowCount);
         return merged.TakeWhile(bucket => bucket.BucketStart > oldestAllowed).ToList();
     }

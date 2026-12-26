@@ -54,6 +54,20 @@ public sealed class OpsFindingsOptions
     [Range(0, 120)]
     public double ServingLatencyWarmUpMinutes { get; set; } = 10;
 
+    // A quiet open serving finding stays open this long before expiring without a new measurement.
+    [Range(1, 1440)]
+    public double ServingLatencyQuietRetentionMinutes { get; set; } = 60;
+
+    // Per-resource server error finding thresholds.
+    [Range(1, long.MaxValue)]
+    public long ServingResourceErrorMinCount { get; set; } = 5;
+
+    [Range(1, long.MaxValue)]
+    public long ServingResourceErrorMinRequests { get; set; } = 10;
+
+    [Range(0.01, 1.0)]
+    public double ServingResourceErrorRateThreshold { get; set; } = 0.2;
+
     // The cache hit ratio is not judged until the cache has seen this many lookups.
     [Range(1, long.MaxValue)]
     public long CacheHitRatioMinLookups { get; set; } = 200;

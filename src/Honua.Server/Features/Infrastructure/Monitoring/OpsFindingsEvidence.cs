@@ -91,6 +91,8 @@ internal static class OpsFindingEvidenceMap
             [OpsFindingsService.RuleServingLatencySlo] = ServingLatencySources,
             [OpsFindingsService.RulePlatformReleaseRuntimeDivergence] = ReleaseDivergenceSources,
             [OpsFindingsService.RuleCatalogActivationRolledBack] = CatalogRollbackSources,
+            [OpsFindingsService.RuleCatalogActivationUnjudged] = CatalogRollbackSources,
+            [OpsFindingsService.RuleServingResourceErrors] = ServingLatencySources,
             [OpsFindingsService.RuleCacheHitRatioLow] = CacheObservabilitySources,
             [OpsFindingsService.RuleCacheInvalidationLag] = CacheObservabilitySources,
             [OpsFindingsService.RuleCachePurgeStorm] = CacheObservabilitySources,
