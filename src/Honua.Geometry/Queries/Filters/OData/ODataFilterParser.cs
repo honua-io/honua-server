@@ -973,70 +973,7 @@ public sealed class ODataFilterParser
     }
 
     private static FilterExpression RewriteNegatedIn(BinaryExpression membership)
-    {
-        if (membership.Right is not ValueList values || values.Values.Count == 0)
-        {
-            return new UnaryExpression(UnaryOperator.Not, membership);
-        }
-
-        var (hasNullLiteral, nonNullLiterals, dynamicValues) = PartitionInValues(values.Values);
-        FilterExpression? combined = hasNullLiteral ? new UnaryExpression(UnaryOperator.IsNotNull, membership.Left) : null;
-        if (nonNullLiterals.Count > 1)
-        {
-            combined = CombineAnd(combined, BuildNegatedNotInTerm(membership.Left, nonNullLiterals, hasNullLiteral));
-        }
-        else if (nonNullLiterals.Count == 1)
-        {
-            var term = hasNullLiteral
-                ? new BinaryExpression(membership.Left, BinaryOperator.NotEqual, nonNullLiterals[0])
-                : BuildNullSafeNotEqual(membership.Left, nonNullLiterals[0]);
-            combined = CombineAnd(combined, term);
-        }
-
-        foreach (var value in dynamicValues)
-        {
-            combined = CombineAnd(combined, BuildNullSafeNotEqual(membership.Left, value));
-        }
-
-        return combined!;
-    }
-
-    private static (bool HasNullLiteral, List<FilterExpression> NonNullLiterals, List<FilterExpression> DynamicValues)
-        PartitionInValues(IReadOnlyList<FilterExpression> values)
-    {
-        var hasNullLiteral = false;
-        var nonNullLiterals = new List<FilterExpression>(values.Count);
-        var dynamicValues = new List<FilterExpression>();
-        foreach (var value in values)
-        {
-            if (value is Literal { Type: LiteralType.Null })
-            {
-                hasNullLiteral = true;
-            }
-            else if (IsNonNullValue(value))
-            {
-                nonNullLiterals.Add(value);
-            }
-            else
-            {
-                dynamicValues.Add(value);
-            }
-        }
-
-        return (hasNullLiteral, nonNullLiterals, dynamicValues);
-    }
-
-    private static FilterExpression BuildNegatedNotInTerm(
-        FilterExpression left, List<FilterExpression> nonNullLiterals, bool hasNullLiteral)
-    {
-        FilterExpression notIn = new BinaryExpression(left, BinaryOperator.NotIn, new ValueList(nonNullLiterals));
-        return !hasNullLiteral && !IsNonNullValue(left)
-            ? new BinaryExpression(notIn, BinaryOperator.Or, new UnaryExpression(UnaryOperator.IsNull, left))
-            : notIn;
-    }
-
-    private static FilterExpression CombineAnd(FilterExpression? existing, FilterExpression next)
-        => existing is null ? next : new BinaryExpression(existing, BinaryOperator.And, next);
+        => ODataNegatedInRewriter.Rewrite(membership, new ODataNegatedInRules(IsNonNullValue, BuildNullSafeNotEqual));
 
     private static FilterExpression NormalizeComparison(FilterExpression left, BinaryOperator op, FilterExpression right, int position)
     {
