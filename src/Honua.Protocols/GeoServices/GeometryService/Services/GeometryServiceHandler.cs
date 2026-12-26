@@ -2108,7 +2108,14 @@ internal sealed partial class GeometryServiceHandler(
         var lineIndexed = new LengthIndexedLine(line);
         var reshaperIndexed = new LengthIndexedLine(reshaper);
         var lineEpsilon = RingIndexEpsilon(line.Length);
-        var crossings = BuildSortedReshapeCrossings(line, reshaper, lineIndexed, reshaperIndexed, lineEpsilon);
+        var crossings = BuildSortedReshapeCrossings(new ReshapeCrossingRequest
+        {
+            Line = line,
+            Reshaper = reshaper,
+            LineIndexed = lineIndexed,
+            ReshaperIndexed = reshaperIndexed,
+            LineEpsilon = lineEpsilon
+        });
         if (crossings.Count < 2 || NumericTolerance.NearlyEqual(crossings[0].LineIndex, crossings[^1].LineIndex, lineEpsilon))
         {
             return line;
@@ -2121,27 +2128,33 @@ internal sealed partial class GeometryServiceHandler(
         return coordinates.Count < 2 ? line : line.Factory.CreateLineString(coordinates.ToArray());
     }
 
-    private static List<(double LineIndex, double ReshaperIndex)> BuildSortedReshapeCrossings(
-        LineString line,
-        Geometry reshaper,
-        LengthIndexedLine lineIndexed,
-        LengthIndexedLine reshaperIndexed,
-        double lineEpsilon)
+    private readonly record struct ReshapeCrossingRequest
+    {
+        public required LineString Line { get; init; }
+        public required Geometry Reshaper { get; init; }
+        public required LengthIndexedLine LineIndexed { get; init; }
+        public required LengthIndexedLine ReshaperIndexed { get; init; }
+        public required double LineEpsilon { get; init; }
+    }
+
+    private static List<(double LineIndex, double ReshaperIndex)> BuildSortedReshapeCrossings(ReshapeCrossingRequest request)
     {
         var points = new List<Coordinate>();
-        AppendCoordinates(line.Intersection(reshaper), points);
+        AppendCoordinates(request.Line.Intersection(request.Reshaper), points);
         if (points.Count > MaxReshapeCrossings)
         {
             throw new GeometryServiceLimitException(
                 $"The reshaper crosses this line in more than {MaxReshapeCrossings} places. Send a simpler reshaper or target geometry.");
         }
 
-        var raw = points.ConvertAll(point => (LineIndex: lineIndexed.Project(point), ReshaperIndex: reshaperIndexed.Project(point)));
+        var raw = points.ConvertAll(point => (
+            LineIndex: request.LineIndexed.Project(point),
+            ReshaperIndex: request.ReshaperIndexed.Project(point)));
         raw.Sort(static (left, right) => left.LineIndex.CompareTo(right.LineIndex));
         var unique = new List<(double LineIndex, double ReshaperIndex)>(raw.Count);
         foreach (var crossing in raw)
         {
-            if (unique.Count == 0 || !NumericTolerance.NearlyEqual(unique[^1].LineIndex, crossing.LineIndex, lineEpsilon))
+            if (unique.Count == 0 || !NumericTolerance.NearlyEqual(unique[^1].LineIndex, crossing.LineIndex, request.LineEpsilon))
             {
                 unique.Add(crossing);
             }

@@ -294,7 +294,8 @@ internal sealed class ImageServerCoordinateMetadataHandler
 
         foreach (var group in groups)
         {
-            if (_transformService is null || !await TransformPointGroupAsync(result, group, rasterSrid.Value, cancellationToken).ConfigureAwait(false))
+            var request = new PointGroupTransform { Result = result, Group = group, RasterSrid = rasterSrid.Value };
+            if (_transformService is null || !await TransformPointGroupAsync(request, cancellationToken).ConfigureAwait(false))
             {
                 return (null, "Input geometries could not be transformed into the raster spatial reference.");
             }
@@ -303,23 +304,28 @@ internal sealed class ImageServerCoordinateMetadataHandler
         return (result, null);
     }
 
+    private readonly record struct PointGroupTransform
+    {
+        public required MapPoint[] Result { get; init; }
+        public required IGrouping<int?, int> Group { get; init; }
+        public required int RasterSrid { get; init; }
+    }
+
     private async ValueTask<bool> TransformPointGroupAsync(
-        MapPoint[] result,
-        IGrouping<int?, int> group,
-        int rasterSrid,
+        PointGroupTransform transform,
         CancellationToken cancellationToken)
     {
-        var indexes = group.ToArray();
-        var xs = indexes.Select(index => result[index].X).ToArray();
-        var ys = indexes.Select(index => result[index].Y).ToArray();
-        if (!await _transformService!.TransformPointsAsync(xs, ys, group.Key!.Value, rasterSrid, cancellationToken).ConfigureAwait(false))
+        var indexes = transform.Group.ToArray();
+        var xs = indexes.Select(index => transform.Result[index].X).ToArray();
+        var ys = indexes.Select(index => transform.Result[index].Y).ToArray();
+        if (!await _transformService!.TransformPointsAsync(xs, ys, transform.Group.Key!.Value, transform.RasterSrid, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
 
         for (var k = 0; k < indexes.Length; k++)
         {
-            result[indexes[k]] = new MapPoint(xs[k], ys[k], rasterSrid);
+            transform.Result[indexes[k]] = new MapPoint(xs[k], ys[k], transform.RasterSrid);
         }
 
         return true;
