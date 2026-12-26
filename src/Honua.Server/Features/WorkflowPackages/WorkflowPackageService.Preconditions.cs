@@ -69,7 +69,7 @@ internal sealed partial class WorkflowPackageService
             CreatedBy = existing.CreatedBy ?? ResolveActor(principal),
             UpdatedBy = ResolveActor(principal),
             LatestVersion = existing.LatestVersion,
-            Metadata = NormalizeMetadata(request.Metadata)
+            Metadata = PreserveIdempotencyHash(existing.Metadata, NormalizeMetadata(request.Metadata))
         };
         var saved = await store.TryUpdatePackageAsync(
             new WorkflowPackageUpdateRequest { Package = package, ExpectedUpdatedAt = expectedUpdatedAt },
@@ -81,4 +81,15 @@ internal sealed partial class WorkflowPackageService
 
         return saved;
     }
+
+    private static IReadOnlyDictionary<string, string> PreserveIdempotencyHash(
+        IReadOnlyDictionary<string, string> existing,
+        IReadOnlyDictionary<string, string> incoming)
+        => existing.TryGetValue(WorkflowPackageEndpoints.IdempotencyHashMetadataKey, out var originalHash)
+            && !incoming.ContainsKey(WorkflowPackageEndpoints.IdempotencyHashMetadataKey)
+                ? new Dictionary<string, string>(incoming, StringComparer.Ordinal)
+                {
+                    [WorkflowPackageEndpoints.IdempotencyHashMetadataKey] = originalHash
+                }
+                : incoming;
 }

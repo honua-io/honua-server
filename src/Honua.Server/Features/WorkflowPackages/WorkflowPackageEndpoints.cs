@@ -222,7 +222,7 @@ internal static class WorkflowPackageEndpoints
         }
     }
 
-    private const string IdempotencyHashMetadataKey = "honua.idempotency.requestHash";
+    internal const string IdempotencyHashMetadataKey = "honua.idempotency.requestHash";
 
     private static async Task<IResult> SaveIdempotentPackageAsync(
         HttpContext context,

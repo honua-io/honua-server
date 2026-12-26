@@ -29,11 +29,12 @@ internal sealed partial class PostgresFormPackageStore
         var formId = string.IsNullOrWhiteSpace(request.Package.FormId)
             ? $"form-{Guid.NewGuid():N}"
             : request.Package.FormId.Trim();
+        var normalized = ClonePackage(request.Package, formId);
         var spec = new IdempotentInsertSpec
         {
-            Normalized = ClonePackage(request.Package, formId),
+            Normalized = normalized,
             Actor = request.Actor,
-            ETag = QuoteETag(Hash(SerializePackage(ClonePackage(request.Package, formId)))),
+            ETag = QuoteETag(Hash(SerializePackage(normalized))),
             Idempotency = idempotency,
         };
         return await InsertWithIdempotencyAsync(spec, cancellationToken).ConfigureAwait(false);
@@ -94,7 +95,9 @@ internal sealed partial class PostgresFormPackageStore
                 cancellationToken).ConfigureAwait(false);
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        catch (PostgresException ex) when (
+            ex.SqlState == PostgresErrorCodes.UniqueViolation
+            && string.Equals(ex.ConstraintName, "ux_form_package_versions_idempotency", StringComparison.Ordinal))
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             return await FindByIdempotencyAsync(spec.Idempotency, cancellationToken).ConfigureAwait(false)

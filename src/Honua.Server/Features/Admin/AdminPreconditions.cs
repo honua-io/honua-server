@@ -18,7 +18,7 @@ internal static class AdminPreconditions
 
     internal static string? ReadIfMatch(HttpContext context)
     {
-        var raw = context.Request.Headers.IfMatch.FirstOrDefault();
+        var raw = string.Join(',', context.Request.Headers.IfMatch.Where(static v => !string.IsNullOrWhiteSpace(v)));
         return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
     }
 
@@ -29,13 +29,17 @@ internal static class AdminPreconditions
             return true;
         }
 
-        var trimmed = expected.Trim();
-        if (string.Equals(trimmed, "*", StringComparison.Ordinal))
+        var normalizedActual = UnquoteETag(actual);
+        foreach (var candidate in expected.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            return true;
+            if (string.Equals(candidate, "*", StringComparison.Ordinal)
+                || string.Equals(UnquoteETag(candidate), normalizedActual, StringComparison.Ordinal))
+            {
+                return true;
+            }
         }
 
-        return string.Equals(UnquoteETag(trimmed), UnquoteETag(actual), StringComparison.Ordinal);
+        return false;
     }
 
     internal static IdempotencyKeyRead ReadIdempotencyKey(HttpContext context)
