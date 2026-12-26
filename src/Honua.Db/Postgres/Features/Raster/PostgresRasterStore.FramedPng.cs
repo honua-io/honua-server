@@ -40,6 +40,40 @@ internal sealed partial class PostgresRasterStore
             """;
     }
 
+    private readonly record struct DisplayExportPlan(
+        bool IsUnrenderedPicture,
+        RasterStatistics[] DisplayStats,
+        bool FramedGray,
+        StretchBounds GrayRange,
+        string SourceRasterExpression);
+
+    private async Task<DisplayExportPlan> PrepareDisplayExportAsync(
+        System.Data.Common.DbConnection connection,
+        RasterQuery query,
+        (int LayerId, long[] RasterIds, bool FrameClipExtent, string SourcePixels) target,
+        CancellationToken cancellationToken)
+    {
+        var isUnrenderedPicture = IsUnrenderedPicture(query);
+        var displayStats = isUnrenderedPicture
+            ? await ReadDisplayStatisticsAsync(
+                new SourceRangeRequest
+                {
+                    Connection = connection,
+                    LayerId = target.LayerId,
+                    RasterIds = target.RasterIds,
+                    Bands = query.Bands
+                },
+                cancellationToken).ConfigureAwait(false)
+            : [];
+        var displayBounds = DefaultDisplayStretch.Resolve(displayStats);
+        var grayRange = displayBounds?[0] ?? StretchBounds.Byte;
+        var framedGray = target.FrameClipExtent && CanFrameGrayPng(query, displayStats, grayRange);
+        var sourceExpr = framedGray
+            ? PrepareGraySource(target.SourcePixels, grayRange, query.ResamplingAlgorithm)
+            : target.SourcePixels;
+        return new DisplayExportPlan(isUnrenderedPicture, displayStats, framedGray, grayRange, sourceExpr);
+    }
+
     // Quantize once, after resampling. The source NoData mask still distinguishes
     // a valid minimum (opaque black) from missing data and out-of-bounds padding.
     private static string BuildFramedGrayPng(StretchBounds range)
