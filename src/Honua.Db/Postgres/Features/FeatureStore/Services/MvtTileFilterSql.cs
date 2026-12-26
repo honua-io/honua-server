@@ -44,6 +44,26 @@ internal static class MvtTileFilterSql
             ? (geometries.TileGeometry, transform.BufferedEnvelope)
             : (geometries.StorageGeometry, BuildTransformedFilterEnvelope(transform));
 
+    internal static bool WrapsAntimeridian(int layerSrid, int targetTileSrid)
+        => GeographicSridClassifier.IsGeographicSrid(layerSrid)
+            && SpatialReferenceExtensions.IsWebMercatorSrid(targetTileSrid);
+
+    internal static string BuildTileIntersectsClause(string geometry, string filterEnvelopeSql)
+        => $"{geometry} && {filterEnvelopeSql} AND ST_Intersects({geometry}, {filterEnvelopeSql})";
+
+    // DatumTransformSql.ClipToWebMercatorBand moves parts past +/-180 degrees by +/-360 degrees
+    // into the Web Mercator band. Probing the envelope and its +/-360 degree shifts as separate
+    // &&/ST_Intersects branches keeps the storage GiST index via BitmapOr while selecting
+    // shapes whose moved part falls inside a far-edge tile.
+    internal static string BuildWrappedTileIntersectsClause(string geometry, string filterEnvelopeSql)
+    {
+        var east = $"(SELECT ST_Translate({filterEnvelopeSql}, 360, 0))";
+        var west = $"(SELECT ST_Translate({filterEnvelopeSql}, -360, 0))";
+        return $"(({BuildTileIntersectsClause(geometry, filterEnvelopeSql)}) "
+            + $"OR ({BuildTileIntersectsClause(geometry, east)}) "
+            + $"OR ({BuildTileIntersectsClause(geometry, west)}))";
+    }
+
     internal static bool ShouldFilterInTileCrs(MvtTileFilterContext context)
         => !context.IsCustomGrid
             && context.LayerSrid != context.TargetTileSrid

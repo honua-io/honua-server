@@ -28,6 +28,7 @@ internal sealed partial class FeatureQueryBuilder
         // The stored geometry column, when its GiST index can answer nearest-point probes.
         internal string? IndexedGeometry { get; init; }
         internal required string TileEnvelopeForFilter { get; init; }
+        internal bool WrapAntimeridian { get; init; }
         internal required string? AttributesSelect { get; init; }
         internal required TileBounds TileBounds { get; init; }
         internal required FeatureQuery? Query { get; init; }
@@ -217,8 +218,9 @@ internal sealed partial class FeatureQueryBuilder
             state.ParamIndex = paramIndex;
         }
 
-        state.Sql.Append(CultureInfo.InvariantCulture, $@"
-                    AND {spec.FilterGeometryOperand} && {filterEnvelopeSql}
-                    AND ST_Intersects({spec.FilterGeometryOperand}, {filterEnvelopeSql})");
+        var intersects = spec.WrapAntimeridian
+            ? MvtTileFilterSql.BuildWrappedTileIntersectsClause(spec.FilterGeometryOperand, filterEnvelopeSql)
+            : MvtTileFilterSql.BuildTileIntersectsClause(spec.FilterGeometryOperand, filterEnvelopeSql);
+        state.Sql.Append(CultureInfo.InvariantCulture, $"\n                    AND {intersects}");
     }
 }
