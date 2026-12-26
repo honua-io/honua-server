@@ -338,10 +338,9 @@ internal sealed partial class ODataCrudService
                 geometryBytes = null;
             }
 
-            // PATCH merges attributes; PUT replaces them with the supplied open-type payload.
-            var mergedAttributes = replace
-                ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, object?>(existingFeatureValue.Attributes, StringComparer.OrdinalIgnoreCase);
+            // Send only validated submitted attributes; PATCH sets PreserveOmittedMaskedAttributes
+            // so untouched stored values (including numbers outside Int64/double) stay verbatim.
+            var mergedAttributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             var submittedAttributes = UpdateEchoes.Omit(
                 resource, ODataExactNumbers.Read(payload.Attributes, resource), existingFeatureValue.Attributes);
             if (submittedAttributes.Count > 0)
