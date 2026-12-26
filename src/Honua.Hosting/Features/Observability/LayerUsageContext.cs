@@ -119,16 +119,17 @@ internal static class LayerUsageContext
 
     private static string InferProtocol(string path, IQueryCollection query)
     {
-        var queryService = FirstQueryValue(query, "SERVICE", "service");
-        if (queryService is not null)
+        var queryService = FirstQueryValue(query, "SERVICE", "service")?.ToLowerInvariant();
+        if (queryService is "wms" or "wfs" or "wcs" or "wmts")
         {
-            var normalized = queryService.ToLowerInvariant();
-            if (normalized is "wms" or "wfs" or "wcs" or "wmts")
-            {
-                return normalized;
-            }
+            return queryService;
         }
 
+        return InferPathProtocol(path);
+    }
+
+    private static string InferPathProtocol(string path)
+    {
         if (path.Contains("FeatureServer", StringComparison.OrdinalIgnoreCase)
             || path.Contains("MapServer", StringComparison.OrdinalIgnoreCase)
             || path.Contains("ImageServer", StringComparison.OrdinalIgnoreCase)
@@ -137,31 +138,11 @@ internal static class LayerUsageContext
             return "geoservices";
         }
 
-        if (path.Contains("/wmts", StringComparison.OrdinalIgnoreCase))
-        {
-            return "wmts";
-        }
-
-        if (path.Contains("/wms", StringComparison.OrdinalIgnoreCase))
-        {
-            return "wms";
-        }
-
-        if (path.Contains("/wfs", StringComparison.OrdinalIgnoreCase))
-        {
-            return "wfs";
-        }
-
-        if (path.Contains("/wcs", StringComparison.OrdinalIgnoreCase))
-        {
-            return "wcs";
-        }
-
-        if (path.Contains("/collections/", StringComparison.OrdinalIgnoreCase))
-        {
-            return "ogc-api";
-        }
-
+        if (path.Contains("/wmts", StringComparison.OrdinalIgnoreCase)) return "wmts";
+        if (path.Contains("/wms", StringComparison.OrdinalIgnoreCase)) return "wms";
+        if (path.Contains("/wfs", StringComparison.OrdinalIgnoreCase)) return "wfs";
+        if (path.Contains("/wcs", StringComparison.OrdinalIgnoreCase)) return "wcs";
+        if (path.Contains("/collections/", StringComparison.OrdinalIgnoreCase)) return "ogc-api";
         return path.Contains("/odata", StringComparison.OrdinalIgnoreCase) ? "odata" : "unknown";
     }
 
