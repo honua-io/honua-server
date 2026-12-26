@@ -31,7 +31,7 @@ internal static class ClassificationAlgorithms
         if (sortedValues.Length == 0 || classCount < 2)
             return [];
 
-        var breaks = new double[classCount - 1];
+        var breaks = new List<double>(classCount - 1);
         for (var i = 1; i < classCount; i++)
         {
             var position = (double)i / classCount * (sortedValues.Length - 1);
@@ -39,10 +39,14 @@ internal static class ClassificationAlgorithms
             var upper = Math.Min(lower + 1, sortedValues.Length - 1);
             var fraction = position - lower;
 
-            breaks[i - 1] = Lerp(sortedValues[lower], sortedValues[upper], fraction);
+            var value = Lerp(sortedValues[lower], sortedValues[upper], fraction);
+            if (breaks.Count == 0 || value > breaks[^1])
+            {
+                breaks.Add(value);
+            }
         }
 
-        return breaks;
+        return [.. breaks];
     }
 
     public static double[] NaturalBreaks(ReadOnlySpan<double> values, int classCount)

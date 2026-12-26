@@ -120,6 +120,17 @@ public sealed class ClassificationAlgorithmsTests
         breaks[0].Should().Be(42d);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Quantile_RepeatedValues_ReturnsStrictlyAscendingBreaks()
+    {
+        double[] sorted = [0, 0, 0, 0, 1, 2];
+        var breaks = ClassificationAlgorithms.Quantile(sorted, 5);
+
+        breaks.Should().OnlyHaveUniqueItems();
+        breaks.Should().BeInAscendingOrder();
+    }
+
     // ──────────────────── NaturalBreaks ────────────────────
 
     [Trait("Tier", "Fast")]

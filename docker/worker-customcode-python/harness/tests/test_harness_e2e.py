@@ -300,3 +300,33 @@ def test_e2e_refused_redemption_never_fetches_or_runs_source(tmp_path, monkeypat
 
     assert rc == EXIT_HARNESS_ERROR
     assert cloned == []
+
+
+def test_e2e_sys_exit_zero_fails_job_and_skips_upload(tmp_path) -> None:
+    FakeUploader.instances.clear()
+    tool = (
+        "import sys\n\n"
+        "def execute(context):\n"
+        "    p = context.workdir / 'r.txt'\n"
+        "    p.write_text('partial')\n"
+        "    context.output.add_artifact('r.txt', p)\n"
+        "    sys.exit(0)\n"
+    )
+
+    rc = run(
+        env=_env(tmp_path),
+        source_root=tmp_path / "src",
+        workdir=tmp_path / "out",
+        client_factory=lambda b, t: FakeClient(),
+        uploader_factory=FakeUploader,
+        clone_fn=_make_clone_fn(tool),
+        restore_fn=lambda root, manifest: None,
+        strip_env=False,
+    )
+
+    assert rc == EXIT_TOOL_FAILED
+    assert len(FakeUploader.instances) == 1
+    assert [a.name for a in FakeUploader.instances[0].uploaded] == ["honua-events.v1.jsonl"]
+    events = [json.loads(line) for line in (tmp_path / "out" / "honua-events.v1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert events[-2]["kind"] == "failure" and events[-2]["error"]["type"] == "SystemExit"
+    assert events[-1]["kind"] == "terminal" and events[-1]["status"] == "failed" and events[-1]["phase"] == "execute"
