@@ -186,7 +186,7 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
 
         using var client = _fixture.CreateClient();
         using var nextJson = JsonDocument.Parse(await client.GetStringAsync(nextLink!));
-        nextJson.RootElement.GetProperty("features")[0].GetProperty("id").GetString().Should().Be("84");
+        nextJson.RootElement.GetProperty("features")[0].GetProperty("id").GetInt64().Should().Be(84);
 
         BindSource();
         (await NextLinkAtMaximumOffsetAsync()).Should().Contain("cursor=");
