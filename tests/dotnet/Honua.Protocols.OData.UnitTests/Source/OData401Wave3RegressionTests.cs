@@ -102,7 +102,7 @@ public sealed class OData401Wave3RegressionTests
             ]
         };
         var schema = new ODataApplyResultSchema(
-            new ParsedAggregation { Type = AggregationType.GroupBy, GroupByFields = ["name"], Aggregates = [new AggregateExpression("total", "sum", "total")] },
+            new ParsedAggregation { Type = AggregationType.GroupBy, GroupByFields = ["name"], Aggregates = [new AggregateExpression { Field = "total", Function = "sum", Alias = "total" }] },
             new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         var queryService = CreateQueryService();
         var options = new ODataApplyResultOptions("total desc", new ODataResultPage(0, 1), ODataResultCount.Included)
@@ -149,7 +149,7 @@ public sealed class OData401Wave3RegressionTests
         reader.QueryStatisticsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(ImmutableArray<IReadOnlyDictionary<string, object?>>.Empty);
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new FeatureQueryResult { Items = items, HasMoreResults = false, TotalCount = 2 });
+            .Returns(QueryResult<Feature>.Create(2, items));
         var handler = new ODataAggregationHandler(reader, null, CreateQueryService());
 
         var result = await handler.ProcessAggregationAsync(
@@ -171,15 +171,15 @@ public sealed class OData401Wave3RegressionTests
     public async Task ODataQueryParameterAdapter_SelectComputedColumn_KeepsOperandFields()
     {
         var adapter = new ODataQueryParameterAdapter(
-            new FilterExpressionService(),
+            new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>()),
             Options.Create(new ODataOptions()),
             NullLogger<ODataQueryParameterAdapter>.Instance);
         var result = await adapter.ConvertAsync(
             new ODataQueryParameters { Compute = "a add b as total", Select = "total" },
             NumericResource());
         result.IsSuccess.Should().BeTrue();
-        result.Query!.OutFields.Should().NotBeNull();
-        result.Query.OutFields!.Value.Should().BeEquivalentTo(["a", "b"]);
+        result.Query!.Value.OutFields.Should().NotBeNull();
+        result.Query.Value.OutFields!.Value.Should().BeEquivalentTo(["a", "b"]);
     }
 
     [UnitTheory]
@@ -249,8 +249,8 @@ public sealed class OData401Wave3RegressionTests
 
     private static ODataQueryService CreateQueryService()
     {
-        var filterService = new FilterExpressionService();
+        var filterService = new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>());
         var adapter = new ODataQueryParameterAdapter(filterService, Options.Create(new ODataOptions()), NullLogger<ODataQueryParameterAdapter>.Instance);
-        return new ODataQueryService(filterService, adapter, null!, null!);
+        return new ODataQueryService(filterService, adapter, null!);
     }
 }
