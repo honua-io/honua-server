@@ -392,8 +392,9 @@ def test_qflt02_bbox_filter(
         oapif_dsn, layer=geopandas_collection_id, bbox=fixture.SUBSET_BBOX
     )
 
-    expected = fixture.SUBSET_BBOX_FEATURE_COUNT + (fixture.TOTAL_FEATURES - fixture.FEATURES_WITH_GEOMETRY)
-    assert len(frame) == expected
+    # GDAL's OAPIF driver drops null-geometry rows client-side after fetching the
+    # server's Req 24 C bbox response, so the dataframe keeps only the located subset.
+    assert len(frame) == fixture.SUBSET_BBOX_FEATURE_COUNT
 
     record_pass(
         ogc_features_evidence,
@@ -1129,7 +1130,7 @@ def test_nb_flt04_out_of_range_bbox(
     items_url: str,
     ogc_features_evidence: CertificationEvidenceCollector,
 ) -> None:
-    """A valid bbox far from the data returns nothing rather than failing."""
+    """A valid bbox far from the data returns only null-geometry rows per Req 24 C."""
     timer = CaseTimer()
     frame = read_items(
         items_url,
@@ -1138,17 +1139,19 @@ def test_nb_flt04_out_of_range_bbox(
         bbox__crs=EPSG_4326_URI,
     )
 
-    assert len(frame) == 0
+    null_geom_count = fixture.TOTAL_FEATURES - fixture.FEATURES_WITH_GEOMETRY
+    assert len(frame) == null_geom_count
+    assert frame.geometry.isna().all()
 
     record_pass(
         ogc_features_evidence,
         "NB-GPD-FLT-04",
         timer,
-        measured_count=0,
+        measured_count=len(frame),
         notes=(
-            "An Antarctic bbox in EPSG:4326 (lat/lon axis order) returned an "
-            "empty FeatureCollection, confirming the server treats a "
-            "disjoint-but-valid envelope as a zero-result query."
+            "An Antarctic bbox in EPSG:4326 (lat/lon axis order) returned only "
+            f"{len(frame)} null-geometry row(s) per OGC API Features Req 24 C, "
+            "confirming no geometry-bearing feature matched the distant envelope."
         ),
     )
 
