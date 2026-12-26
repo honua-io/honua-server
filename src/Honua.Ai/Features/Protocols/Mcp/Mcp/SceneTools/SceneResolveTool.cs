@@ -66,49 +66,58 @@ internal sealed class SceneResolveTool : IMcpTool
 
         var preferred = ParsePreferredFormats(arg.PreferredFormats);
 
-        var catalogReader = httpContext.RequestServices.GetRequiredService<ISceneCatalogReader>();
-        var entry = await catalogReader.FindActiveAsync(arg.SceneId.Trim(), cancellationToken).ConfigureAwait(false);
-        if (entry is null)
+        var (catalogReader, entry) = await LoadReadableSceneAsync(httpContext, arg.SceneId, cancellationToken)
+            .ConfigureAwait(false);
+        var resolution = catalogReader.ResolveEndpoints(entry, SceneToolProjection.ResolveBaseUrl(httpContext));
+        var policyRequest = new SceneDeliveryRequest
         {
-            throw new GeoprocessingNotFoundException($"Scene '{arg.SceneId}' was not found.");
-        }
-
-        SceneToolProjection.EnsureReadable(httpContext, entry);
-
-        var baseUrl = SceneToolProjection.ResolveBaseUrl(httpContext);
-        var resolution = catalogReader.ResolveEndpoints(entry, baseUrl);
-        var (projectedResolution, permittedEndpoints) = await ApplyDeliveryPolicyAsync(
-            httpContext.RequestServices,
-            entry.Id,
-            resolution,
-            cancellationToken).ConfigureAwait(false);
-        var endpoints = OrderEndpoints(permittedEndpoints, preferred);
-        var output = SceneToolProjection.ToResolveOutput(projectedResolution, endpoints);
-
+            Services = httpContext.RequestServices,
+            SceneId = entry.Id,
+            Resolution = resolution,
+            CancellationToken = cancellationToken
+        };
+        var (projectedResolution, permittedEndpoints) = await ApplyDeliveryPolicyAsync(policyRequest).ConfigureAwait(false);
+        var output = SceneToolProjection.ToResolveOutput(projectedResolution, OrderEndpoints(permittedEndpoints, preferred));
         return McpToolHelpers.SuccessResult(output, SceneToolJsonContext.Default.McpSceneResolveOutput);
     }
 
-    private static async Task<(SceneCatalogResolution Resolution, IReadOnlyList<SceneCatalogEndpoint> Endpoints)>
-        ApplyDeliveryPolicyAsync(
-            IServiceProvider services,
-            string sceneId,
-            SceneCatalogResolution resolution,
-            CancellationToken cancellationToken)
+    private static async Task<(ISceneCatalogReader Reader, SceneCatalogEntry Entry)> LoadReadableSceneAsync(
+        HttpContext httpContext,
+        string sceneId,
+        CancellationToken cancellationToken)
     {
-        var registration = services.GetService<ISceneRegistrationService>();
+        var catalogReader = httpContext.RequestServices.GetRequiredService<ISceneCatalogReader>();
+        var entry = await catalogReader.FindActiveAsync(sceneId.Trim(), cancellationToken).ConfigureAwait(false)
+            ?? throw new GeoprocessingNotFoundException($"Scene '{sceneId}' was not found.");
+        SceneToolProjection.EnsureReadable(httpContext, entry);
+        return (catalogReader, entry);
+    }
+
+    private sealed class SceneDeliveryRequest
+    {
+        public required IServiceProvider Services { get; init; }
+        public required string SceneId { get; init; }
+        public required SceneCatalogResolution Resolution { get; init; }
+        public required CancellationToken CancellationToken { get; init; }
+    }
+
+    private static async Task<(SceneCatalogResolution Resolution, IReadOnlyList<SceneCatalogEndpoint> Endpoints)>
+        ApplyDeliveryPolicyAsync(SceneDeliveryRequest request)
+    {
+        var registration = request.Services.GetService<ISceneRegistrationService>();
         var record = registration is null
             ? null
-            : await registration.GetBySceneIdAsync(sceneId, cancellationToken).ConfigureAwait(false);
+            : await registration.GetBySceneIdAsync(request.SceneId, request.CancellationToken).ConfigureAwait(false);
         var permitted = await FilterPermittedEndpointsAsync(
-            services,
+            request.Services,
             record?.EditionGate,
-            resolution.Endpoints).ConfigureAwait(false);
+            request.Resolution.Endpoints).ConfigureAwait(false);
         var hasThreeDTiles = permitted.Any(static endpoint =>
             string.Equals(
                 endpoint.EndpointFormat,
                 SceneServingProjection.ThreeDTilesWireFormat,
                 StringComparison.Ordinal));
-        return (hasThreeDTiles ? resolution : resolution with { TilesetUrl = null }, permitted);
+        return (hasThreeDTiles ? request.Resolution : request.Resolution with { TilesetUrl = null }, permitted);
     }
 
     private static Task<IReadOnlyList<SceneCatalogEndpoint>> FilterPermittedEndpointsAsync(
