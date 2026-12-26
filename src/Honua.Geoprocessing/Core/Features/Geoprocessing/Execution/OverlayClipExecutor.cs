@@ -8,10 +8,13 @@ using NetTopologySuite.Features;
 namespace Honua.Geoprocessing.Execution;
 
 internal sealed class OverlayClipExecutor(
-    IOptionsMonitor<GeoprocessingExecutorOptions> options)
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    CrsMeasurementFrame? measurementFrame = null)
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "overlay.clip";
+
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
 
     protected override string ProcessId => HandledProcessId;
 
@@ -24,7 +27,7 @@ internal sealed class OverlayClipExecutor(
         var opts = _options.CurrentValue;
         var clipLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "clip", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        OverlayExecutorSupport.AlignToInputSrid(clipLayer, source);
+        await OverlayExecutorSupport.AlignToInputSridAsync(clipLayer, (source, _measurementFrame), cancellationToken).ConfigureAwait(false);
         var clipGeometry = OverlayExecutorSupport.UnionGeometry(clipLayer);
 
         var output = new List<IFeature>(source.Count);

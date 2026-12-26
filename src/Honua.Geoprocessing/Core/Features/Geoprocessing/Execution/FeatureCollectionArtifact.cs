@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
+using Honua.Core.Features.Shared.Models;
 using NetTopologySuite.Features;
 
 namespace Honua.Geoprocessing.Execution;
@@ -242,8 +243,34 @@ internal static class FeatureCollectionArtifact
             return new JsonFrame(topLevelSrid);
         }
 
+        if (ReadDeclaredCrsSrid(root) is { } crsSrid)
+        {
+            return new JsonFrame(crsSrid);
+        }
+
         // Plain GeoJSON without a producer frame is RFC 7946 longitude/latitude.
         return new JsonFrame(Wgs84Srid);
+    }
+
+    private static int? ReadDeclaredCrsSrid(System.Text.Json.JsonElement root)
+    {
+        if (!root.TryGetProperty("crs", out var crs) || crs.ValueKind == System.Text.Json.JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        string? name = crs.ValueKind switch
+        {
+            System.Text.Json.JsonValueKind.String => crs.GetString(),
+            System.Text.Json.JsonValueKind.Object
+                when crs.TryGetProperty("properties", out var properties)
+                && properties.ValueKind == System.Text.Json.JsonValueKind.Object
+                && properties.TryGetProperty("name", out var nameElement)
+                && nameElement.ValueKind == System.Text.Json.JsonValueKind.String => nameElement.GetString(),
+            _ => null
+        };
+
+        return CrsIdentifier.TryParseEpsgCode(name, out var srid) && srid > 0 ? srid : null;
     }
 
     private static bool TryReadPositiveSrid(System.Text.Json.JsonElement obj, string propertyName, out int srid)

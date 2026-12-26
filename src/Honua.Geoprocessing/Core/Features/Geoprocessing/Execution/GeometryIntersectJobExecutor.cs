@@ -83,7 +83,7 @@ internal sealed partial class GeometryIntersectJobExecutor : IProcessExecutor
 
         if (intersection == null || intersection.IsEmpty)
         {
-            return JobExecutionResult.Failed(
+            return JobExecutionResult.InvalidInput(
                 "Intersect computation produced an empty geometry; verify that the two geometries overlap.");
         }
 
