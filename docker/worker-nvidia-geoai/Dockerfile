@@ -53,7 +53,7 @@ RUN apt-get update \
 
 # Geospatial stack + GeoNeMo Clay dependencies + Honua SDK (strictly pinned versions)
 # hadolint ignore=DL3013
-RUN python3 -m pip install --no-cache-dir \
+RUN python3 -m pip install --no-cache-dir --break-system-packages \
       "Brotli==1.2.1" \
       "certifi==2026.10.18" \
       "dnspython==2.9.2" \
@@ -77,7 +77,7 @@ RUN python3 -m pip install --no-cache-dir \
       "wheel==0.46.2" \
  && git clone --no-checkout https://github.com/Clay-foundation/model.git /opt/clay-source \
  && git -C /opt/clay-source checkout "${CLAY_SOURCE_SHA}" \
- && python3 -m pip install --no-cache-dir --no-deps /opt/clay-source \
+ && python3 -m pip install --no-cache-dir --break-system-packages --no-deps /opt/clay-source \
  && rm -rf /opt/clay-source/.git \
  && git clone --no-checkout https://github.com/NVIDIA/GeoNeMo.git /opt/geonemo-src \
  && git -C /opt/geonemo-src checkout "${GEONEMO_GIT_SHA}" \
@@ -90,7 +90,7 @@ RUN python3 -m pip install --no-cache-dir \
 # Install Honua's shared custom-code harness (ENTRYPOINT)
 COPY docker/worker-customcode-python/harness /opt/honua-customcode-harness
 # hadolint ignore=DL3013
-RUN python3 -m pip install --no-cache-dir /opt/honua-customcode-harness
+RUN python3 -m pip install --no-cache-dir --break-system-packages /opt/honua-customcode-harness
 
 # Bake pinned Apache-2.0 honua-nvidia-packs at exact 40-hex commit SHA
 RUN git clone --no-checkout "${HONUA_NVIDIA_PACKS_REPO}" /opt/honua-packs \
