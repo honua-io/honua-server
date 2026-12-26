@@ -8,13 +8,11 @@ namespace Honua.Infrastructure.Filtering;
 
 internal sealed partial class Cql2FilterProcessor
 {
-    private static FilterExpression? TryFoldCollectionMembership(
-        BinaryExpression binary,
-        string? collectionId)
+    private static FilterExpression? TryFoldCollectionMembership(BinaryExpression binary, string? collectionId)
     {
-        if (binary.Operator is not (BinaryOperator.In or BinaryOperator.NotIn) ||
-            !IsCollectionReference(binary.Left) ||
-            binary.Right is not ValueList list)
+        if (binary.Operator is not (BinaryOperator.In or BinaryOperator.NotIn)
+            || !IsCollectionReference(binary.Left)
+            || binary.Right is not ValueList list)
         {
             return null;
         }
@@ -29,12 +27,10 @@ internal sealed partial class Cql2FilterProcessor
                 hasNull = true;
                 continue;
             }
-
             if (item is not Literal { Value: { } value })
             {
                 return null;
             }
-
             if (string.Equals(target, Convert.ToString(value, CultureInfo.InvariantCulture), StringComparison.Ordinal))
             {
                 matched = true;
