@@ -354,7 +354,22 @@ internal sealed partial class AlertPipeline : IAlertPipeline
             foreach (var publication in snapshot.PublicationsForService(service.Metadata.Id)
                          .Where(snapshot.IsRoutable))
             {
-                var storageLayerId = snapshot.ResolveStorageLayerId(publication) ?? publication.LayerIndex;
+                var resource = snapshot.ResolveResource(publication);
+                if (resource is not null && resource.Type != MetadataV2ObjectType.FeatureDataset)
+                {
+                    continue;
+                }
+
+                var binding = snapshot.ResolveStorageBinding(publication);
+                if (binding is not null
+                    && (resource is null || !FeatureStorageMapping.IsServerManagedTable(resource, binding)))
+                {
+                    continue;
+                }
+
+                var storageLayerId = binding is not null
+                    ? snapshot.ResolveStorageLayerId(publication)
+                    : snapshot.ResolveStorageLayerId(publication) ?? publication.LayerIndex;
                 if (!storageLayerId.HasValue)
                 {
                     continue;

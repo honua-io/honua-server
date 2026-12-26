@@ -115,6 +115,16 @@ internal static class PublicationFilterAdminEndpoints
             return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Layer not found"));
         }
 
+        if (request.PermanentFilter is not null
+            && resource.Type is not (MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table))
+        {
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(
+                context,
+                StatusCodes.Status400BadRequest,
+                "Invalid layer filter",
+                $"Permanent filters are only supported on feature datasets and tables, not '{resource.Type}'."));
+        }
+
         var validation = AdminLayerFilterConfigurationEndpoints.ValidateAndBuildPermanentFilter(
             resource,
             request.PermanentFilter,

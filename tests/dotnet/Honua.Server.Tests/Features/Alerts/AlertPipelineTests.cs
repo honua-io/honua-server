@@ -116,6 +116,134 @@ public sealed class AlertPipelineTests
     }
 
     [UnitTest]
+    public async Task ProcessChangesAsync_ExternalConnectionAndRasterSharingStorageLayerId_OnlyEvaluatesServerManagedFeatureDataset()
+    {
+        var graph = new MetadataV2Graph
+        {
+            Services =
+            [
+                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-ext", Name = "svc-external" } },
+                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-img", Name = "svc-raster" } },
+                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-mgd", Name = "svc-managed" } }
+            ],
+            Resources =
+            [
+                new MetadataV2Object
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "res-ext", Name = "ext" },
+                    Type = MetadataV2ObjectType.FeatureDataset,
+                    PrimaryStorageBindingId = "bind-ext",
+                    StorageBindingIds = ["bind-ext"]
+                },
+                new MetadataV2Object
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "res-img", Name = "img" },
+                    Type = MetadataV2ObjectType.RasterDataset,
+                    PrimaryStorageBindingId = "bind-img",
+                    StorageBindingIds = ["bind-img"]
+                },
+                new MetadataV2Object
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "res-mgd", Name = "mgd" },
+                    Type = MetadataV2ObjectType.FeatureDataset,
+                    PrimaryStorageBindingId = "bind-mgd",
+                    StorageBindingIds = ["bind-mgd"]
+                }
+            ],
+            StorageBindings =
+            [
+                new MetadataV2StorageBinding
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "bind-ext", Name = "bind-ext" },
+                    ResourceId = "res-ext",
+                    ConnectionId = "conn-other",
+                    StorageType = MetadataV2StorageType.RelationalTable,
+                    Locator = "public.ext",
+                    StorageLayerId = 7
+                },
+                new MetadataV2StorageBinding
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "bind-img", Name = "bind-img" },
+                    ResourceId = "res-img",
+                    ConnectionId = null,
+                    StorageType = MetadataV2StorageType.RelationalTable,
+                    Locator = "public.img",
+                    StorageLayerId = 7
+                },
+                new MetadataV2StorageBinding
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "bind-mgd", Name = "bind-mgd" },
+                    ResourceId = "res-mgd",
+                    ConnectionId = null,
+                    StorageType = MetadataV2StorageType.RelationalTable,
+                    Locator = "honua.features",
+                    StorageLayerId = 7
+                }
+            ],
+            Publications =
+            [
+                new MetadataV2Layer
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "pub-ext", Name = "pub-ext" },
+                    ServiceId = "svc-ext",
+                    ResourceId = "res-ext",
+                    StorageBindingId = "bind-ext",
+                    LayerIndex = 0
+                },
+                new MetadataV2Layer
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "pub-img", Name = "pub-img" },
+                    ServiceId = "svc-img",
+                    ResourceId = "res-img",
+                    StorageBindingId = "bind-img",
+                    LayerIndex = 0
+                },
+                new MetadataV2Layer
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "pub-mgd", Name = "pub-mgd" },
+                    ServiceId = "svc-mgd",
+                    ResourceId = "res-mgd",
+                    StorageBindingId = "bind-mgd",
+                    LayerIndex = 0
+                }
+            ]
+        };
+        var changeReader = Substitute.For<IAlertChangeReader>();
+        var ruleRepository = Substitute.For<IAlertRuleRepository>();
+        var stateStore = Substitute.For<IAlertStateStore>();
+        var outbox = Substitute.For<IAlertOutboxWriter>();
+        var featureReader = Substitute.For<IFeatureReader>();
+        var evaluator = Substitute.For<IAlertEvaluator>();
+        var editionPolicy = Substitute.For<IAlertEditionPolicy>();
+        changeReader.GetChangesAfterAsync(0, 10, Arg.Any<CancellationToken>())
+            .Returns([new AlertChange { Generation = 1, LayerId = 7, ObjectId = 100, Operation = AlertChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow }]);
+        ruleRepository.GetActiveRulesAsync(Arg.Any<IReadOnlyCollection<AlertRuleLookupKey>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<AlertRuleLookupKey, IReadOnlyList<AlertRuleDefinition>>());
+        ruleRepository.GetZonesAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<long, AlertZoneDefinition>());
+        stateStore.GetManyAsync(Arg.Any<IReadOnlyCollection<AlertStateLookupKey>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<AlertStateLookupKey, AlertStateSnapshot>());
+
+        var sut = new AlertPipeline(
+            changeReader,
+            ruleRepository,
+            stateStore,
+            featureReader,
+            new TestMetadataV2GraphProvider(graph),
+            evaluator,
+            editionPolicy,
+            new AlertDispatchWriter(outbox, TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<AlertDispatchWriter>.Instance),
+            NullLogger<AlertPipeline>.Instance);
+
+        await sut.ProcessChangesAsync(0, 10, DateTimeOffset.UtcNow, CancellationToken.None);
+
+        await ruleRepository.Received(1).GetActiveRulesAsync(
+            Arg.Is<IReadOnlyCollection<AlertRuleLookupKey>>(keys =>
+                keys.Count == 1 && keys.Single() == new AlertRuleLookupKey("svc-managed", 7)),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
     public async Task SweepDwellAsync_BatchesRuleAndZoneLookups()
     {
         var changeReader = Substitute.For<IAlertChangeReader>();

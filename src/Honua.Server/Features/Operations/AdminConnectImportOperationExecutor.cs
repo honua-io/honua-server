@@ -116,7 +116,10 @@ internal sealed class AdminConnectImportOperationExecutor(
             current.User.Identity?.IsAuthenticated == true &&
             !string.IsNullOrWhiteSpace(context.OperationInstanceId) &&
             !string.IsNullOrWhiteSpace(context.AuditId) &&
-            await ImportAdminAuthorization.IsAuthorizedAsync(current, current.User, cancellationToken).ConfigureAwait(false);
+            TryResolveImportLoadMode(request, out var importLoadMode) &&
+            await ImportAdminAuthorization.IsAuthorizedAsync(
+                new ImportAuthorizationRequest(current, current.User, importLoadMode),
+                cancellationToken).ConfigureAwait(false);
         AdminApiKeyRecord? executionCredential = null;
         if (!string.IsNullOrWhiteSpace(context.ApprovedProposalId) || authorizedUrlImport)
         {
@@ -332,6 +335,31 @@ internal sealed class AdminConnectImportOperationExecutor(
             else content.Add(part, pair.Key);
         }
         return content;
+    }
+
+    private static bool TryResolveImportLoadMode(OperationRequest request, out ImportLoadMode loadMode)
+    {
+        var rawLoadMode = request.Parameters
+            .FirstOrDefault(static pair => string.Equals(pair.Key, "loadMode", StringComparison.OrdinalIgnoreCase))
+            .Value;
+        switch (rawLoadMode?.Trim().ToLowerInvariant())
+        {
+            case null or "" or "createonly":
+                loadMode = ImportLoadMode.CreateOnly;
+                return true;
+            case "createvalidated":
+                loadMode = ImportLoadMode.CreateValidated;
+                return true;
+            case "append":
+                loadMode = ImportLoadMode.Append;
+                return true;
+            case "replace":
+                loadMode = ImportLoadMode.Replace;
+                return true;
+            default:
+                loadMode = default;
+                return false;
+        }
     }
 
     internal static Dictionary<string, string> ReadQueuedResources(string payload)
