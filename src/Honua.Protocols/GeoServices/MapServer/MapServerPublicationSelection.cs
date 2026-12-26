@@ -7,6 +7,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Observability;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.GeoServices.MapServer;
@@ -40,7 +41,29 @@ internal static partial class MapServerEndpoints
 
     private static MapServerPublicationSelection SelectMapServerPublications(
         HttpContext context, MetadataV2Service service, MetadataV2GraphSnapshot snapshot)
-        => new(service, snapshot, ResolveMapServerMetadataLayers(snapshot, service, context));
+    {
+        var layers = ResolveMapServerMetadataLayers(snapshot, service, context);
+        if (!HasExplicitLayerSelector(context.Request.Query))
+        {
+            LayerUsageContext.RecordPublications(context, service, layers.Select(static layer => layer.Publication).ToArray());
+        }
+
+        return new(service, snapshot, layers);
+    }
+
+    private static bool HasExplicitLayerSelector(IQueryCollection query)
+    {
+        ReadOnlySpan<string> keys = ["layers", "LAYERS", "layerDefs", "layerdefs", "layerId", "layerid"];
+        foreach (var key in keys)
+        {
+            if (query.TryGetValue(key, out var values) && !string.IsNullOrWhiteSpace(values.ToString()))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static async Task<(ResourceAccessSet Access, IResult? Error)> AuthorizeMapServerExportAsync(
         HttpContext context, MapServerPublicationSelection selection, CancellationToken cancellationToken)

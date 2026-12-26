@@ -2709,6 +2709,7 @@ internal static class ImageServerEndpoints
             authorizationOperation,
             cancellationToken).ConfigureAwait(false);
         ImageServerV2Lookups.RecordRouteBinding(context, resolution, authorizationOperation);
+        RecordImageServerLayerUsage(context, resolution);
         return resolution;
     }
 
@@ -2737,6 +2738,7 @@ internal static class ImageServerEndpoints
         // different publication that shares the layer.
         if (ImageServerV2Lookups.TryGetRouteBinding(context, layerId, authorizationOperation, out var routeResolution))
         {
+            RecordImageServerLayerUsage(context, routeResolution);
             return routeResolution;
         }
 
@@ -2747,7 +2749,31 @@ internal static class ImageServerEndpoints
             authorizationOperation,
             cancellationToken).ConfigureAwait(false);
         ImageServerV2Lookups.RecordRouteBinding(context, resolution, authorizationOperation);
+        RecordImageServerLayerUsage(context, resolution);
         return resolution;
+    }
+
+    private static void RecordImageServerLayerUsage(HttpContext context, ImageServerLayerResolution resolution)
+    {
+        if (resolution.ErrorResult is not null)
+        {
+            return;
+        }
+
+        var layerId = resolution.PublicationLayerIndex?.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            ?? resolution.LayerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var path = context.Request.Path.Value ?? string.Empty;
+        var lastSlash = path.LastIndexOf('/');
+        var operation = lastSlash >= 0 && lastSlash + 1 < path.Length ? path[(lastSlash + 1)..] : context.Request.Method;
+        Honua.Infrastructure.Observability.LayerUsageContext.Record(
+            context,
+            new Honua.Infrastructure.Observability.LayerUsageObservation("geoservices", operation, [layerId])
+            {
+                Service = resolution.ServiceId,
+                Bbox = context.Request.Query.TryGetValue("bbox", out var bbox) && !string.IsNullOrWhiteSpace(bbox.ToString())
+                    ? bbox.ToString().Trim()
+                    : null
+            });
     }
 
     private static bool IsSupportedJsonResponseFormat(string? format)

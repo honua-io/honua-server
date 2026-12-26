@@ -114,6 +114,7 @@ internal sealed partial class Wfs20Handler
             context,
             requestedTypes.Length == 0 ? await WithoutRefusedTypesAsync(context, describedTypes, cancellationToken).ConfigureAwait(false) : describedTypes,
             cancellationToken).ConfigureAwait(false);
+        RecordWfsLayerUsage(context, Wfs20Utilities.Operations.DescribeFeatureType, selectedTypes);
         if (selectedTypes.Length == 0 && requestedTypes.Length > 0)
         {
             throw new ArgumentException($"Requested feature type(s) not found: {string.Join(", ", requestedTypes)}.");
@@ -198,6 +199,7 @@ internal sealed partial class Wfs20Handler
                 context,
                 SelectRequestedFeatureTypes(publishedTypes, requestedTypes, ResourceIdSelectingTypes(featureId, normalizedFilter)),
                 cancellationToken).ConfigureAwait(false);
+            RecordWfsLayerUsage(context, Wfs20Utilities.Operations.GetFeature, selectedTypes);
             var planSet = await BuildLayerQueryPlansAsync(
                 selectedTypes,
                 new LayerQueryRequest(new LayerPage(0, limit))

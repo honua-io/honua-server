@@ -117,6 +117,7 @@ internal static partial class VectorTileServerEndpoints
 
             var (publication, resource) = primary;
             SharedCacheResponse.UsePublication(context, service, publication);
+            Honua.Infrastructure.Observability.LayerUsageContext.RecordPublication(context, service, publication);
 
             var storageLayerId = ResolveStorageLayerId(snapshot, primary);
             if (storageLayerId is null)
