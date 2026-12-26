@@ -154,7 +154,7 @@ internal static partial class MapServerEndpoints
         }
 
         private static Dictionary<string, object?> FilterPublicAttributes(
-            IReadOnlyDictionary<string, object?> source,
+            ImmutableDictionary<string, object?> source,
             IReadOnlySet<string> hiddenFields)
         {
             var attributes = new Dictionary<string, object?>(source.Count, StringComparer.Ordinal);

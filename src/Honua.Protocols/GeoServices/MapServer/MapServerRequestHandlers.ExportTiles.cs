@@ -63,8 +63,8 @@ internal static partial class MapServerEndpoints
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var (plan, error) = await TryBuildExportTilesPlanAsync(
             context,
-            cancellationToken,
-            new ExportTilesPlanRequest(null, ExportTilesFormatMode.Estimate)).ConfigureAwait(false);
+            new ExportTilesPlanRequest(null, ExportTilesFormatMode.Estimate),
+            cancellationToken).ConfigureAwait(false);
         if (error is not null)
         {
             return error;
@@ -113,8 +113,8 @@ internal static partial class MapServerEndpoints
 
         var (plan, error) = await TryBuildExportTilesPlanAsync(
             context,
-            cancellationToken,
-            new ExportTilesPlanRequest(preRead, ExportTilesFormatMode.Export)).ConfigureAwait(false);
+            new ExportTilesPlanRequest(preRead, ExportTilesFormatMode.Export),
+            cancellationToken).ConfigureAwait(false);
         if (error is not null)
         {
             return error;
@@ -323,8 +323,8 @@ internal static partial class MapServerEndpoints
 
     private static async Task<(ExportTilesPlan? Plan, IResult? Error)> TryBuildExportTilesPlanAsync(
         HttpContext context,
-        CancellationToken cancellationToken,
-        ExportTilesPlanRequest request)
+        ExportTilesPlanRequest request,
+        CancellationToken cancellationToken)
     {
         var serviceError = RouteValidationHelpers.ValidateServiceId(context, out var serviceId);
         if (serviceError is not null)
