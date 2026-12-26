@@ -27,14 +27,13 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
 
     // Independently computed from the seeded geometries in tests/seed/server.yaml
     // (layer 0): 1 (-122.5, 37.5), 2 (-122.7, 37.7), 4 (-121.9, 37.3),
-    // 5 (-122.3, 37.8); objectid 3 has a null geometry. Read-only cases share the
-    // seed; cases that mutate features or metadata use private fixtures.
-    private static readonly long[] AllGeometryBearingIds = [1, 2, 4, 5];
+    // 5 (-122.3, 37.8); objectid 3 has a null geometry (matched by bbox per Req. 24 C).
+    private static readonly long[] AllGeometryBearingIds = [1, 2, 3, 4, 5];
 
-    // -122.6,37.4,-122.0,37.9 keeps 1 and 5 and drops 2 (x < -122.6) and
-    // 4 (x > -122.0), so a bbox that is parsed and then ignored fails.
+    // -122.6,37.4,-122.0,37.9 keeps 1, 3 (null geometry), and 5 and drops 2 (x < -122.6)
+    // and 4 (x > -122.0), so a bbox that is parsed and then ignored fails.
     private const string ExcludingBbox = "-122.6,37.4,-122.0,37.9";
-    private static readonly long[] ExcludingBboxIds = [1, 5];
+    private static readonly long[] ExcludingBboxIds = [1, 3, 5];
     private static readonly long[] ExcludedByBboxIds = [2, 4];
 
     private static long[] FeatureIds(JsonElement collection) => collection
@@ -479,21 +478,21 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_WithValidBbox_ReturnsFilteredFeatures()
     {
-        // The worldwide bbox is the control: it must return every geometry-bearing
-        // seeded feature (and never the null-geometry objectid 3).
+        // The worldwide bbox is the control: it must return every seeded feature,
+        // including null-geometry objectid 3 per OGC API - Features Part 1 Req. 24 C.
         using var worldwide = await GetItemsAsync("bbox=-180,-90,180,90");
         worldwide.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
-        FeatureIds(worldwide.RootElement).Should().Equal(AllGeometryBearingIds);
+        FeatureIds(worldwide.RootElement).Should().Equal([1L, 2L, 3L, 4L, 5L]);
 
         // The proof: a bbox that excludes geometry-bearing features by position. The
         // previous worldwide-only assertion passed on a bbox that was parsed and then
         // discarded.
         using var restricted = await GetItemsAsync($"bbox={ExcludingBbox}");
         var ids = FeatureIds(restricted.RootElement);
-        ids.Should().Equal(ExcludingBboxIds);
+        ids.Should().Equal([1L, 3L, 5L]);
         ids.Should().NotContain(ExcludedByBboxIds);
-        ids.Should().NotContain(3L, "objectid 3 has no geometry and can never intersect a bbox");
-        restricted.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(ExcludingBboxIds.Length);
+        ids.Should().Contain(3L, "objectid 3 has no geometry and matches bbox per Requirement 24 C");
+        restricted.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(3);
 
         // The coordinates that survive really are inside the requested envelope.
         foreach (var coordinates in restricted.RootElement.GetProperty("features").EnumerateArray()
@@ -597,18 +596,18 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
         // 5 (-122.3) and 4 (-121.9). NotBeEmpty alone did not prove the bound was
         // applied at all.
         using var narrow = await GetItemsAsync("bbox=170,-90,-122.4,90");
-        FeatureIds(narrow.RootElement).Should().Equal(1L, 2L);
+        FeatureIds(narrow.RootElement).Should().Equal(1L, 2L, 3L);
     }
 
     [IntegrationTest]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task GetItems_WithBbox_ExcludesNullGeometryFeatures()
+    public async Task GetItems_WithBbox_IncludesNullGeometryFeatures()
     {
         await InitializePrivateFixtureAsync();
 
-        // Arrange - insert a feature without geometry and query with a bbox filter
-        // OGC API Features Part 1, Section 7.15.4: when bbox is provided, only features
-        // with a spatial geometry that intersects the bounding box shall be in the result set.
+        // Arrange - insert a feature without geometry and query with a bbox filter.
+        // OGC API - Features Part 1 (17-069r4), Requirement 24 C: the bbox parameter
+        // SHALL match all features in the collection that are not associated with a spatial geometry, too.
         var name = $"Null Geometry {Guid.NewGuid():N}";
         await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, name);
         var bbox = "-180,-90,180,90";
@@ -632,7 +631,7 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
 
             return props.TryGetProperty("name", out var nameProp)
                 && string.Equals(nameProp.GetString(), name, StringComparison.Ordinal);
-        }).Should().BeFalse();
+        }).Should().BeTrue();
     }
 
     #endregion

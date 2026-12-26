@@ -29,6 +29,24 @@ public sealed class OgcFilterProcessorCombinedFilterTests
     };
 
     [UnitTest]
+    public async Task ProcessFiltersAsync_WithBbox_IncludesNullGeometryPerRequirement24C()
+    {
+        var processor = new OgcFilterProcessor(
+            new CapturingFilterService(),
+            new StubCrsRegistry(),
+            NullLogger<OgcFilterProcessor>.Instance);
+
+        var httpContext = new DefaultHttpContext();
+        var result = await processor.ProcessFiltersAsync(
+            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource, Bbox = "-122.6,37.4,-122.0,37.9" },
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.SpatialFilter.Should().NotBeNull();
+        result.IncludeNullGeometry.Should().BeTrue();
+    }
+
+    [UnitTest]
     public async Task ProcessFiltersAsync_OrFilterWithQueryableParam_WrapsUserFilterInParens()
     {
         var capturingService = new CapturingFilterService();

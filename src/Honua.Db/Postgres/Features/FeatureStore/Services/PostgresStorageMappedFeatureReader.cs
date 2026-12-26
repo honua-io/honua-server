@@ -1556,7 +1556,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // extra OR branch can change which geometries GiST filters out.
         var predicate = TryBuildPointEnvelopeFilter(query, sql, geometryColumn)
             ?? BuildSpatialRelationshipPredicate(query, sql, geometryColumn);
-        return query.IncludeNullGeometry ? $"({predicate} OR {_geometryColumn} IS NULL)" : predicate;
+        if (!query.IncludeNullGeometry)
+        {
+            return predicate;
+        }
+
+        if (query.VersionContext is { IsDefault: false } || string.IsNullOrEmpty(_primaryKeyColumn))
+        {
+            return $"({predicate} OR {_geometryColumn} IS NULL)";
+        }
+
+        // Split via UNION ALL so PostgreSQL uses the GiST spatial index and null-geometry
+        // index independently instead of scanning every page of the spatial index for OR IS NULL.
+        return $"{_primaryKeyColumn} IN (SELECT {_primaryKeyColumn} FROM {_qualifiedTableName} WHERE {predicate} UNION ALL SELECT {_primaryKeyColumn} FROM {_qualifiedTableName} WHERE {_geometryColumn} IS NULL)";
     }
 
     private string BuildSpatialRelationshipPredicate(FeatureQuery query, SqlBuilder sql, string geometryColumn)

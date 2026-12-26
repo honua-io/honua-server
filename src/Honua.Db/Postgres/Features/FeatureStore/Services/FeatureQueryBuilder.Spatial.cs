@@ -228,8 +228,18 @@ internal sealed partial class FeatureQueryBuilder
 
         if (query.IncludeNullGeometry && filter.SpatialRelationship != SpatialRelationship.NearestNeighbor)
         {
-            sql.Append(CultureInfo.InvariantCulture,
-                $" AND ({clause} OR {DatabaseSchema.GeometryColumn} IS NULL)");
+            if (IsVersionedQuery(query))
+            {
+                sql.Append(CultureInfo.InvariantCulture,
+                    $" AND ({clause} OR {DatabaseSchema.GeometryColumn} IS NULL)");
+            }
+            else
+            {
+                // Split via UNION ALL so PostgreSQL uses the GiST spatial index and null-geometry
+                // index independently instead of scanning every page of the spatial index for OR IS NULL.
+                sql.Append(CultureInfo.InvariantCulture,
+                    $" AND {DatabaseSchema.ObjectIdColumn} IN (SELECT {DatabaseSchema.ObjectIdColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1 AND {clause} UNION ALL SELECT {DatabaseSchema.ObjectIdColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1 AND {DatabaseSchema.GeometryColumn} IS NULL)");
+            }
         }
         else
         {
