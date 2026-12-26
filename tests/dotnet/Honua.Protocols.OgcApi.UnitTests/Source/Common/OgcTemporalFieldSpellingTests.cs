@@ -65,7 +65,8 @@ public sealed class OgcTemporalFieldSpellingTests
             .Returns(TemporalExtentResult.Create(min, max));
 
         var extent = await OgcQueryablesUtilities.BuildTemporalExtentAsync(
-            Resource, LayerIndex, reader, CancellationToken.None);
+            new OgcQueryablesUtilities.TemporalExtentRead { Resource = Resource, LayerIndex = LayerIndex, FeatureReader = reader },
+            CancellationToken.None);
 
         extent.Should().NotBeNull();
         extent!.Interval[0][0].Should().Be("2024-01-01T00:00:00Z");
@@ -105,8 +106,10 @@ public sealed class OgcTemporalFieldSpellingTests
             .Returns<TemporalExtentResult?>(_ => throw new TimeoutException("timed out"));
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => OgcQueryablesUtilities.BuildTemporalExtentAsync(
-            Resource, LayerIndex, cancelledReader, CancellationToken.None));
+            new OgcQueryablesUtilities.TemporalExtentRead { Resource = Resource, LayerIndex = LayerIndex, FeatureReader = cancelledReader },
+            CancellationToken.None));
         await Assert.ThrowsAsync<TimeoutException>(() => OgcQueryablesUtilities.BuildTemporalExtentAsync(
-            Resource, LayerIndex, timeoutReader, CancellationToken.None));
+            new OgcQueryablesUtilities.TemporalExtentRead { Resource = Resource, LayerIndex = LayerIndex, FeatureReader = timeoutReader },
+            CancellationToken.None));
     }
 }

@@ -631,7 +631,7 @@ internal sealed partial class StacMappingService
         context.Http!.Response.Headers.CacheControl = "no-store";
         return extent with
         {
-            Spatial = await ReadSourceSpatialExtentAsync(resolved.Resource, (sourceReader, sourceLayerId), logger, cancellationToken)
+            Spatial = await ReadSourceSpatialExtentAsync(resolved.Resource, (sourceReader, sourceLayerId, logger), cancellationToken)
                 .ConfigureAwait(false)
         };
     }
@@ -640,8 +640,7 @@ internal sealed partial class StacMappingService
     [RequiresPublishedLayerScope]
     private static async Task<StacSpatialExtent> ReadSourceSpatialExtentAsync(
         MetadataV2Object resource,
-        (IFeatureReader Reader, int StorageLayerId) source,
-        ILogger? logger,
+        (IFeatureReader Reader, int StorageLayerId, ILogger? Logger) source,
         CancellationToken cancellationToken)
     {
         var query = new FeatureQuery
@@ -659,9 +658,9 @@ internal sealed partial class StacMappingService
         }
         catch (Exception ex) when (OgcQueryablesUtilities.IsUnavailableSourceFailure(ex, cancellationToken))
         {
-            if (logger is not null)
+            if (source.Logger is not null)
             {
-                Log.SpatialExtentReadFailed(logger, source.StorageLayerId, ex);
+                Log.SpatialExtentReadFailed(source.Logger, source.StorageLayerId, ex);
             }
 
             return new StacSpatialExtent { Bbox = ImmutableArray<ImmutableArray<double>>.Empty };

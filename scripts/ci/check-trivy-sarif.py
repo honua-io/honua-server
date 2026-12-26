@@ -51,43 +51,26 @@ def write_summary(summary_path: str | None, lines: Sequence[str]) -> None:
         handle.write("\n".join(lines) + "\n")
 
 
-def evaluate(args: argparse.Namespace) -> int:
-    sarif_path = Path(args.sarif)
-    mode = args.mode
-    try:
-        findings = count_sarif_findings(sarif_path)
-    except ValueError as exc:
-        print(f"::error::{exc}", file=sys.stderr)
-        write_summary(
-            args.summary,
-            [
-                "### Trivy image scan",
-                f"- Mode: `{mode}`",
-                "- Status: **failed — scan did not produce a valid SARIF report**",
-                f"- Detail: {exc}",
-            ],
-        )
-        return 2
-
+def report_outcome(args: argparse.Namespace, findings: int) -> int:
     if findings == 0:
         write_summary(
             args.summary,
             [
                 "### Trivy image scan",
-                f"- Mode: `{mode}`",
+                f"- Mode: `{args.mode}`",
                 "- Status: **clean** (0 CRITICAL/HIGH fixable findings)",
             ],
         )
         return 0
 
-    if mode == "publish":
+    if args.mode == "publish":
         message = f"Trivy found {findings} CRITICAL/HIGH fixable finding(s); image publish blocked."
         print(f"::error::{message}", file=sys.stderr)
         write_summary(
             args.summary,
             [
                 "### Trivy image scan",
-                f"- Mode: `{mode}`",
+                f"- Mode: `{args.mode}`",
                 f"- Status: **failed — {findings} CRITICAL/HIGH fixable finding(s), publish blocked**",
             ],
         )
@@ -100,11 +83,30 @@ def evaluate(args: argparse.Namespace) -> int:
         args.summary,
         [
             "### Trivy image scan",
-            f"- Mode: `{mode}`",
+            f"- Mode: `{args.mode}`",
             f"- Status: **reported {findings} CRITICAL/HIGH fixable finding(s)** (non-blocking)",
         ],
     )
     return 0
+
+
+def evaluate(args: argparse.Namespace) -> int:
+    try:
+        findings = count_sarif_findings(Path(args.sarif))
+    except ValueError as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        write_summary(
+            args.summary,
+            [
+                "### Trivy image scan",
+                f"- Mode: `{args.mode}`",
+                "- Status: **failed — scan did not produce a valid SARIF report**",
+                f"- Detail: {exc}",
+            ],
+        )
+        return 2
+
+    return report_outcome(args, findings)
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:

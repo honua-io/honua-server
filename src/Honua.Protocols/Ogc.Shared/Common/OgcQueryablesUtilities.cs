@@ -53,21 +53,6 @@ internal static partial class OgcQueryablesUtilities
     }
 
     [RequiresPublishedLayerScope]
-    public static Task<TemporalExtent?> BuildTemporalExtentAsync(
-        MetadataV2Object resource,
-        int layerIndex,
-        IFeatureReader featureReader,
-        CancellationToken cancellationToken)
-        => BuildTemporalExtentAsync(
-            new TemporalExtentRead
-            {
-                Resource = resource,
-                LayerIndex = layerIndex,
-                FeatureReader = featureReader
-            },
-            cancellationToken);
-
-    [RequiresPublishedLayerScope]
     public static async Task<TemporalExtent?> BuildTemporalExtentAsync(
         TemporalExtentRead request,
         CancellationToken cancellationToken)

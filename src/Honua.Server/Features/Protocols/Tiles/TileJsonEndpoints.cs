@@ -88,8 +88,7 @@ internal static partial class TileJsonEndpoints
         using var layerScope = LayerDefinitionFilterScope.Push(publication);
         var extent = await TryReadExtentAsync(
             context,
-            resource,
-            (layerReader, featureReader, extentLayerId),
+            (resource, layerReader, featureReader, extentLayerId),
             cancellationToken).ConfigureAwait(false);
         var bounds = extent.HasValue ? ToTileBounds(extent.Value, maxZoom) : null;
 
@@ -154,15 +153,14 @@ internal static partial class TileJsonEndpoints
     [RequiresPublishedLayerScope]
     private static async Task<FeatureExtent?> TryReadExtentAsync(
         HttpContext context,
-        MetadataV2Object resource,
-        (IFeatureReader? LayerReader, IFeatureReader DefaultReader, int LayerId) source,
+        (MetadataV2Object Resource, IFeatureReader? LayerReader, IFeatureReader DefaultReader, int LayerId) source,
         CancellationToken cancellationToken)
     {
         try
         {
             return source.LayerReader is null
-                ? await ResolveExtentAsync(resource, source.LayerId, source.DefaultReader, cancellationToken).ConfigureAwait(false)
-                : await source.LayerReader.GetExtentAsync(source.LayerId, CreateExtentQuery(resource), cancellationToken).ConfigureAwait(false);
+                ? await ResolveExtentAsync(source.Resource, source.LayerId, source.DefaultReader, cancellationToken).ConfigureAwait(false)
+                : await source.LayerReader.GetExtentAsync(source.LayerId, CreateExtentQuery(source.Resource), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (
             !cancellationToken.IsCancellationRequested
