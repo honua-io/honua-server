@@ -97,7 +97,7 @@ public sealed class TileOperationProviderRoutingTests
         fallback.ReceivedCalls().Should().BeEmpty();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task TileCacheTargetResolver_WholeServiceSkipsDisabledLayer_WhileNamedLayerIsKeptForRejection()
     {
         var graph = new TestMetadataV2GraphBuilder()

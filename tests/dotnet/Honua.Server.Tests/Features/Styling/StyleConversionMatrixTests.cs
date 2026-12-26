@@ -121,7 +121,7 @@ public class StyleConversionMatrixTests
         Assert.Equal(24d, GetNumber(imageEntry.GetProperty("height")), 3);
     }
 
-    [Fact]
+    [UnitTest]
     public void GeoServicesToMapLibre_LabelOffsets_ConvertToTextSizesWithYDown()
     {
         var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);
