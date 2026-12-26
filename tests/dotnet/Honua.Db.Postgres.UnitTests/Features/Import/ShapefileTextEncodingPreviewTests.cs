@@ -75,22 +75,28 @@ public sealed class ShapefileTextEncodingPreviewTests
         preview.Warnings.Should().BeEmpty();
     }
 
+    public static TheoryData<CutUtf8Case> CutUtf8Cases => new()
+    {
+        new CutUtf8Case(null, [0x63, 0x61, 0x66, 0xC3], 4, "caf"),
+        new CutUtf8Case("UTF-8", [0x63, 0x61, 0x66, 0xC3], 4, "caf"),
+        new CutUtf8Case("UTF-8", [0xE6, 0x97, 0xA5, 0xE6, 0x9C], 5, "日"),
+    };
+
     [UnitTheory]
     [Operation(Operations.Import)]
-    [InlineData(null, new byte[] { 0x63, 0x61, 0x66, 0xC3 }, 4, "caf")]
-    [InlineData("UTF-8", new byte[] { 0x63, 0x61, 0x66, 0xC3 }, 4, "caf")]
-    [InlineData("UTF-8", new byte[] { 0xE6, 0x97, 0xA5, 0xE6, 0x9C }, 5, "日")]
-    public async Task PreviewFileAsync_Utf8CharacterCutAtFieldWidth_KeepsUtf8AndDropsIncompleteCharacter(
-        string? cpg, byte[] nameBytes, int fieldWidth, string expected)
+    [MemberData(nameof(CutUtf8Cases))]
+    public async Task PreviewFileAsync_Utf8CharacterCutAtFieldWidth_KeepsUtf8AndDropsIncompleteCharacter(CutUtf8Case testCase)
     {
-        var fixture = new ShapefileFixture("places", nameBytes) { Cpg = cpg, FieldWidth = fieldWidth };
+        var fixture = new ShapefileFixture("places", testCase.NameBytes) { Cpg = testCase.Cpg, FieldWidth = testCase.FieldWidth };
         await using var zip = await ShapefileFixture.ZipAsync(fixture);
 
         var preview = await PreviewImportServiceFactory.Create().PreviewFileAsync(zip, "places.zip");
 
-        NameOf(preview).Should().Be(expected);
+        NameOf(preview).Should().Be(testCase.Expected);
         preview.Warnings.Should().BeEmpty();
     }
+
+    public sealed record CutUtf8Case(string? Cpg, byte[] NameBytes, int FieldWidth, string Expected);
 
     [UnitTest]
     [Operation(Operations.Import)]

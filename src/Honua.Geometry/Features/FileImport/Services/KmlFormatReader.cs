@@ -449,18 +449,7 @@ internal static partial class KmlFormatReader
             if (reader.NodeType != XmlNodeType.Element)
                 continue;
 
-            NtsGeometry? geometry = reader.LocalName switch
-            {
-                "Point" => await ParsePointAsync(context),
-                "LineString" => await ParseLineStringAsync(context),
-                "LinearRing" => await ParseLinearRingAsync(context),
-                "Polygon" => await ParsePolygonAsync(context),
-                "Track" => await ParseTrackAsync(context),
-                "MultiTrack" => await ParseMultiTrackAsync(context),
-                "MultiGeometry" => await ParseMultiGeometryAsync(context, depth + 1),
-                _ => null
-            };
-
+            var geometry = await ParseMultiGeometryChildAsync(context, depth);
             if (geometry != null)
             {
                 geometries.Add(geometry);
@@ -469,6 +458,19 @@ internal static partial class KmlFormatReader
 
         return geometries.Count == 0 ? null : context.Factory.BuildGeometry(geometries);
     }
+
+    private static Task<NtsGeometry?> ParseMultiGeometryChildAsync(KmlParseContext context, int depth)
+        => context.Reader.LocalName switch
+        {
+            "Point" => ParsePointAsync(context),
+            "LineString" => ParseLineStringAsync(context),
+            "LinearRing" => ParseLinearRingAsync(context),
+            "Polygon" => ParsePolygonAsync(context),
+            "Track" => ParseTrackAsync(context),
+            "MultiTrack" => ParseMultiTrackAsync(context),
+            "MultiGeometry" => ParseMultiGeometryAsync(context, depth + 1),
+            _ => Task.FromResult<NtsGeometry?>(null)
+        };
 
     private static async Task<NtsGeometry?> ParsePolygonAsync(KmlParseContext context)
     {
