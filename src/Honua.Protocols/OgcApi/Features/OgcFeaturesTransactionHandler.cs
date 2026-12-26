@@ -384,12 +384,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         return null;
     }
 
-    private sealed record UpdateTarget(
+    internal sealed record UpdateTarget(
         LayerValidationHelpers.MetadataV2ValidationResult Validation,
         (int LayerId, OgcFeatureIdentifierResolver.ResolvedFeature Feature) Storage,
         OgcFeaturesTransactionHandler Handler);
 
-    private sealed record UpdateResponse(HttpContext Context, string CollectionId, CrsDefinition Crs)
+    internal sealed record UpdateResponse(HttpContext Context, string CollectionId, CrsDefinition Crs)
     {
         internal bool GeometryChanged { get; init; }
         internal Activity? Activity { get; init; }
@@ -435,22 +435,20 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     }
 
     [RequiresPublishedLayerScope]
-    private async Task<IResult> CompleteUpdateAsync(UpdateTarget target, UpdateResponse response, CancellationToken cancellationToken)
+    internal async Task<IResult> CompleteUpdateAsync(UpdateTarget target, UpdateResponse response, CancellationToken cancellationToken)
     {
         var (layerId, row) = target.Storage;
         var resource = target.Validation.Resource!;
         await _mutationEventService.InvalidatePublishedLayerAsync(target.Validation.Publication!, layerId);
+        var updated = await CommittedEditReadback.ReadOrFallbackAsync(
+            () => _featureReader.GetAsync(layerId, row.ObjectId, cancellationToken), null).ConfigureAwait(false);
+        await PublishUpdateMutationAsync(target, response, updated).ConfigureAwait(false);
+        HonuaTelemetry.SetSuccess(response.Activity);
         var hasQueryAccess = await AccessPolicyHelpers.IsResourceAccessibleAsync(
             response.Context, resource, target.Validation.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
         var visibleResource = hasQueryAccess
             ? await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(response.Context, resource, cancellationToken).ConfigureAwait(false)
             : null;
-        var updated = visibleResource is not null
-            ? await CommittedEditReadback.ReadOrFallbackAsync(
-                () => _featureReader.GetAsync(layerId, row.ObjectId, cancellationToken), null).ConfigureAwait(false)
-            : null;
-        await PublishUpdateMutationAsync(target, response, updated).ConfigureAwait(false);
-        HonuaTelemetry.SetSuccess(response.Activity);
         return visibleResource is null || updated is not { } stored
             ? Results.NoContent()
             : await BuildUpdateGeoJsonResultAsync(target, response, (visibleResource, stored), cancellationToken).ConfigureAwait(false);
