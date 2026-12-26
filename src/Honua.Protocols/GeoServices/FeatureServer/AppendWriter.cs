@@ -74,21 +74,10 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
 
     private async Task<AppendWriteResult> WriteOnceAsync(CancellationToken cancellationToken)
     {
-        var partition = AppendPartition.AddsOnly(request.Features);
-        var expectedAbsences = ImmutableArray<ExpectedAbsence>.Empty;
-        if (request.Upsert is { } upsert)
+        var (partition, expectedAbsences, errorResult) = await PrepareWriteAsync(cancellationToken).ConfigureAwait(false);
+        if (errorResult is not null)
         {
-            var (found, error) = request.SkipInserts
-                ? await FindMatchesAsync(upsert, cancellationToken).ConfigureAwait(false)
-                : await FindMatchesInTurnAsync(upsert, cancellationToken).ConfigureAwait(false);
-            if (found is null)
-            {
-                return new AppendWriteResult(
-                    StandardErrorHelpers.CreateBadRequest(context, "Invalid upsertMatchingField", [error!]), partition);
-            }
-
-            partition = FeatureServerEndpoints.PartitionAppendFeatures(request.Features, found.ObjectIdByKey, upsert.MatchField);
-            expectedAbsences = found.ExpectedAbsences;
+            return new AppendWriteResult(errorResult, partition);
         }
 
         if (request.SkipInserts)
@@ -113,6 +102,25 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
             new ApplyEditsIdempotencyChoice(null) { WriteOutcome = Outcome },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return new AppendWriteResult(result, partition);
+    }
+
+    private async Task<(AppendPartition Partition, ImmutableArray<ExpectedAbsence> ExpectedAbsences, IResult? Error)>
+        PrepareWriteAsync(CancellationToken cancellationToken)
+    {
+        var partition = AppendPartition.AddsOnly(request.Features);
+        if (request.Upsert is not { } upsert)
+        {
+            return (partition, ImmutableArray<ExpectedAbsence>.Empty, null);
+        }
+
+        var (found, error) = request.SkipInserts
+            ? await FindMatchesAsync(upsert, cancellationToken).ConfigureAwait(false)
+            : await FindMatchesInTurnAsync(upsert, cancellationToken).ConfigureAwait(false);
+        return found is null
+            ? (partition, ImmutableArray<ExpectedAbsence>.Empty,
+                StandardErrorHelpers.CreateBadRequest(context, "Invalid upsertMatchingField", [error!]))
+            : (FeatureServerEndpoints.PartitionAppendFeatures(request.Features, found.ObjectIdByKey, upsert.MatchField),
+                found.ExpectedAbsences, null);
     }
 
     private AppendWriteResult EmptySkipInsertsResult(AppendPartition partition)

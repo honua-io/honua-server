@@ -21,8 +21,10 @@ internal static partial class FeatureServerEndpoints
     internal readonly record struct AppendRequestOptions(
         bool RollbackOnFailure,
         bool Upsert,
-        string? UpsertMatchingField,
-        bool SkipInserts = false);
+        string? UpsertMatchingField)
+    {
+        public bool SkipInserts { get; init; }
+    }
 
     private static readonly string[] UnsupportedAppendControlNames =
     [
@@ -50,8 +52,10 @@ internal static partial class FeatureServerEndpoints
         options = new AppendRequestOptions(
             rollbackOnFailure,
             upsert,
-            string.IsNullOrWhiteSpace(matchingField) ? null : matchingField,
-            skipInserts);
+            string.IsNullOrWhiteSpace(matchingField) ? null : matchingField)
+        {
+            SkipInserts = skipInserts
+        };
         return true;
     }
 
