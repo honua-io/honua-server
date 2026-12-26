@@ -37,6 +37,24 @@ public sealed class OgcCoveragesSharedCacheTests
 
         // Anonymous public metadata and discovery routes declare MetadataDocument shared caching.
         using var anonymousClient = fixture.CreateClient();
+        await AssertPublicMetadataSharedCacheAsync(anonymousClient);
+        await AssertCoverageNotSharedCachedAsync(anonymousClient);
+
+        // Credentialed requests must never leave as shared-cacheable even on metadata routes.
+        // Use CreateAdminClient() explicitly because custom ConfigureWebHost fixtures do not
+        // attach X-API-Key to fixture.Client.
+        using var credentialedClient = fixture.CreateAdminClient();
+        await AssertCredentialedMetadataPrivateAsync(credentialedClient);
+
+        // Restricted collections must stay private, no-store for anonymous callers too.
+        fixture.UpdateV2ResourceMetadata(
+            WebAppFixture.TestLayerId,
+            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["catalog-reader"] });
+        await AssertRestrictedMetadataPrivateAsync(anonymousClient);
+    }
+
+    private static async Task AssertPublicMetadataSharedCacheAsync(HttpClient anonymousClient)
+    {
         foreach (var path in new[]
         {
             "/ogc/coverages",
@@ -55,20 +73,19 @@ public sealed class OgcCoveragesSharedCacheTests
             cacheControl!.Public.Should().BeTrue("{0} is public metadata and should be shared-cacheable", path);
             cacheControl.SharedMaxAge.Should().BeGreaterThan(TimeSpan.Zero, "{0} should advertise s-maxage", path);
         }
+    }
 
-        // Ad-hoc spatial/subset coverage reads are intentionally never shared-cached.
-        using (var coverage = await anonymousClient.GetAsync(
-            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?bbox=-122.45,37.75,-122.35,37.85"))
-        {
-            coverage.StatusCode.Should().Be(HttpStatusCode.OK);
-            coverage.Headers.CacheControl?.Private.Should().BeTrue("/coverage must not be shared-cached");
-            coverage.Headers.CacheControl?.NoStore.Should().BeTrue("/coverage must not be stored");
-        }
+    private static async Task AssertCoverageNotSharedCachedAsync(HttpClient anonymousClient)
+    {
+        using var coverage = await anonymousClient.GetAsync(
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?bbox=-122.45,37.75,-122.35,37.85");
+        coverage.StatusCode.Should().Be(HttpStatusCode.OK);
+        coverage.Headers.CacheControl?.Private.Should().BeTrue("/coverage must not be shared-cached");
+        coverage.Headers.CacheControl?.NoStore.Should().BeTrue("/coverage must not be stored");
+    }
 
-        // Credentialed requests must never leave as shared-cacheable even on metadata routes.
-        // Use CreateAdminClient() explicitly because custom ConfigureWebHost fixtures do not
-        // attach X-API-Key to fixture.Client.
-        using var credentialedClient = fixture.CreateAdminClient();
+    private static async Task AssertCredentialedMetadataPrivateAsync(HttpClient credentialedClient)
+    {
         foreach (var path in new[]
         {
             "/ogc/coverages",
@@ -81,12 +98,10 @@ public sealed class OgcCoveragesSharedCacheTests
             credentialed.Headers.CacheControl?.Private.Should().BeTrue("credentialed {0} must stay private", path);
             credentialed.Headers.CacheControl?.NoStore.Should().BeTrue("credentialed {0} must not be stored", path);
         }
+    }
 
-        // Restricted collections must stay private, no-store for anonymous callers too.
-        fixture.UpdateV2ResourceMetadata(
-            WebAppFixture.TestLayerId,
-            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["catalog-reader"] });
-
+    private static async Task AssertRestrictedMetadataPrivateAsync(HttpClient anonymousClient)
+    {
         foreach (var path in new[]
         {
             $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}",
