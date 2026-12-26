@@ -234,6 +234,67 @@ public sealed class MetadataReleaseControlEndpointsTests : IAsyncLifetime
         result.Detail.Should().Contain("newFieldName");
     }
 
+    [UnitTest]
+    public async Task CoordinatedMetadataStepExecutor_WhenStartedAfterContainerDeploy_LinksDeployOperationId()
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var metadataService = new Honua.ControlPlane.MetadataReleaseControlService([store]);
+        var executor = new Honua.ControlPlane.CoordinatedMetadataStepExecutor(
+            metadataService,
+            NSubstitute.Substitute.For<IMetadataReleaseOperationReconciler>(),
+            [store]);
+        var plan = CreateLinkedMetadataReleasePlan();
+        var context = new CoordinatedReleaseContext
+        {
+            PackageId = plan.PackageId,
+            TargetEnvironment = "dev",
+            Container = new CoordinatedReleaseContainerSpec { TargetId = "svc-1", DesiredImage = "honua/server:rev-2" },
+            MetadataPlan = plan,
+            CurrentStep = CoordinatedReleaseStep.MetadataAndSchema,
+            ContainerOperationId = "deploy-container-42",
+        };
+        var operation = new WorkflowOperationRecord
+        {
+            OperationId = "coord-op-linked",
+            Kind = WorkflowOperationKind.CoordinatedRelease,
+            Status = WorkflowOperationStatus.Reconciling,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Audit = new OperationAuditInfo { RequestedBy = "admin", CorrelationId = "corr-2" },
+            CoordinatedRelease = context,
+        };
+
+        var result = await executor.StartAsync(context, operation);
+
+        result.ChildOperationId.Should().NotBeNullOrWhiteSpace();
+        var created = await store.GetAsync(result.ChildOperationId!);
+        created!.MetadataRelease!.DeployOperationId.Should().Be("deploy-container-42");
+    }
+
+    private static MetadataReleaseExecutionPlan CreateLinkedMetadataReleasePlan() => new()
+    {
+        PackageId = "pkg-coord-linked",
+        TargetEnvironment = "dev",
+        ResourceSemanticId = "public.parcels",
+        NewFieldName = "zone_code",
+        Script = new MetadataReleaseScript
+        {
+            ScriptId = "add-zone-code",
+            Reversible = true,
+            ForwardOperations =
+            [
+                new MetadataReleaseScriptOperation
+                {
+                    Kind = MetadataReleaseScriptOperationKind.AddColumn,
+                    ResourceSemanticId = "public.parcels",
+                    FieldName = "zone_code",
+                    FieldType = "text",
+                    Nullable = true,
+                }
+            ]
+        }
+    };
+
     private static MetadataReleaseExecutionPlan CreateInvalidFieldPlan(string packageId, string scriptId) =>
         new()
         {

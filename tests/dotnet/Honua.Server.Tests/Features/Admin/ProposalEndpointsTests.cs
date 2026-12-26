@@ -215,6 +215,8 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
         document.RootElement.TryGetProperty("sealedPlanHash", out _).Should().BeFalse();
         document.RootElement.TryGetProperty("executionPayload", out _).Should().BeFalse();
         document.RootElement.GetProperty("riskLevel").GetString().Should().Be("Medium");
+        document.RootElement.GetProperty("expiresAt").GetDateTimeOffset()
+            .Should().Be(OperationProposalApprovalWindow.GetDeadline(proposal));
     }
 
     [IntegrationTest]
