@@ -254,7 +254,7 @@ public sealed class ProximityExecutorTests
         var near = kind switch
         {
             "MISSING" => Uri(Feature(Point(1, 0), ("OTHER", 99L))),
-            "NULL" => Uri(Feature(Point(1, 0), ("OID", null))),
+            "NULL" => Uri(new Feature(Point(1, 0), new AttributesTable { { "OID", null } })),
             "TEXT" => Uri(Feature(Point(1, 0), ("OID", "abc"))),
             _ => Uri(Feature(Point(1, 0), ("OID", 3.5))),
         };
