@@ -493,6 +493,7 @@ internal sealed partial class ODataBatchHandler
             return responses.ToImmutableArray();
         }
 
+        var pendingDeletedResponses = new List<ODataBatchResponseItem>();
         // Process writes in a batch with rollback on failure
         try
         {
@@ -509,7 +510,7 @@ internal sealed partial class ODataBatchHandler
 
                 var batch = new FeatureEditBatch { RollbackOnFailure = true };
 
-                var layerCreates = FilterPendingCreates(createRequests, contentIdState, (layerId, baseUrl, layer.PublicLayerId), responses);
+                var layerCreates = FilterPendingCreates(createRequests, contentIdState, (layerId, baseUrl, layer.PublicLayerId), pendingDeletedResponses);
                 updateRequests.TryGetValue(layerId, out var layerUpdates);
                 deleteRequests.TryGetValue(layerId, out var layerDeletes);
                 if ((layerCreates?.Count ?? 0) == 0 && (layerUpdates?.Count ?? 0) == 0 && (layerDeletes?.Count ?? 0) == 0)
@@ -776,6 +777,8 @@ internal sealed partial class ODataBatchHandler
                     }
                 }
             }
+
+            responses.AddRange(pendingDeletedResponses);
         }
         catch (ResourceAccessDeniedException)
         {

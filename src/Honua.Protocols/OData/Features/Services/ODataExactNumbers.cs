@@ -62,7 +62,7 @@ internal static class ODataExactNumbers
 
         return type switch
         {
-            MetadataV2FieldType.BigInteger when long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            MetadataV2FieldType.BigInteger when long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed) && !text.StartsWith('+') => parsed,
             MetadataV2FieldType.Decimal when ODataDecimalText.Parse(text) is not null => text.Trim(),
             _ => null
         };

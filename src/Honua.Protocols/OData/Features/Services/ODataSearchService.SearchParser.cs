@@ -13,14 +13,15 @@ internal sealed partial class ODataSearchService
             return [];
         }
 
+        const int maxDepth = 32;
         var parser = new SearchExpressionParser(tokens);
-        var expression = parser.ParseOr();
+        var expression = parser.ParseOr(0);
         if (!parser.AtEnd)
         {
             throw new ArgumentException("Invalid $search expression: unexpected closing parenthesis.");
         }
 
-        return ExpandSearchDnf(expression);
+        return ExpandSearchDnf(expression, maxDepth);
     }
 
     private abstract record SearchNode;
@@ -30,39 +31,46 @@ internal sealed partial class ODataSearchService
 
     private sealed class SearchExpressionParser(string[] tokens)
     {
+        private const int MaxDepth = 32;
         private int _index;
         public bool AtEnd => _index >= tokens.Length;
 
-        public SearchNode ParseOr()
+        public SearchNode ParseOr(int depth)
         {
-            var left = ParseAnd();
+            EnsureDepth(depth);
+            var left = ParseAnd(depth + 1);
             while (MatchKeyword("OR"))
             {
-                left = new SearchOrNode(left, ParseAnd());
+                left = new SearchOrNode(left, ParseAnd(depth + 1));
             }
 
             return left;
         }
 
-        private SearchNode ParseAnd()
+        private SearchNode ParseAnd(int depth)
         {
-            var left = ParseUnary();
+            EnsureDepth(depth);
+            var left = ParseUnary(depth + 1);
             while (!AtEnd && !Peek(")") && !PeekKeyword("OR"))
             {
                 MatchKeyword("AND");
-                left = new SearchAndNode(left, ParseUnary());
+                left = new SearchAndNode(left, ParseUnary(depth + 1));
             }
 
             return left;
         }
 
-        private SearchNode ParseUnary()
-            => MatchKeyword("NOT")
-                ? NegateNode(ParseUnary())
-                : ParsePrimary();
-
-        private SearchNode ParsePrimary()
+        private SearchNode ParseUnary(int depth)
         {
+            EnsureDepth(depth);
+            return MatchKeyword("NOT")
+                ? NegateNode(ParseUnary(depth + 1), depth + 1)
+                : ParsePrimary(depth + 1);
+        }
+
+        private SearchNode ParsePrimary(int depth)
+        {
+            EnsureDepth(depth);
             if (AtEnd)
             {
                 throw new ArgumentException("Invalid $search expression: expected search term.");
@@ -71,7 +79,7 @@ internal sealed partial class ODataSearchService
             var token = tokens[_index++];
             if (token == "(")
             {
-                var inner = ParseOr();
+                var inner = ParseOr(depth + 1);
                 if (!Match(")"))
                 {
                     throw new ArgumentException("Invalid $search expression: missing closing parenthesis.");
@@ -94,6 +102,14 @@ internal sealed partial class ODataSearchService
             }
 
             return new SearchTermNode(term, false, isPhrase);
+        }
+
+        private static void EnsureDepth(int depth)
+        {
+            if (depth > MaxDepth)
+            {
+                throw new ArgumentException($"$search expression exceeds maximum nesting depth of {MaxDepth}.");
+            }
         }
 
         private bool MatchKeyword(string keyword)
@@ -122,22 +138,35 @@ internal sealed partial class ODataSearchService
         private bool Peek(string literal) => !AtEnd && tokens[_index] == literal;
     }
 
-    private static SearchNode NegateNode(SearchNode node) => node switch
+    private static SearchNode NegateNode(SearchNode node, int depth)
     {
-        SearchTermNode term => term with { IsNegated = !term.IsNegated },
-        SearchAndNode and => new SearchOrNode(NegateNode(and.Left), NegateNode(and.Right)),
-        SearchOrNode or => new SearchAndNode(NegateNode(or.Left), NegateNode(or.Right)),
-        _ => throw new ArgumentException("Invalid $search expression.")
-    };
+        if (depth > 64)
+        {
+            throw new ArgumentException("$search expression exceeds maximum negation depth.");
+        }
 
-    private static List<List<(string term, bool isNegated, bool isPhrase)>> ExpandSearchDnf(SearchNode node)
+        return node switch
+        {
+            SearchTermNode term => term with { IsNegated = !term.IsNegated },
+            SearchAndNode and => new SearchOrNode(NegateNode(and.Left, depth + 1), NegateNode(and.Right, depth + 1)),
+            SearchOrNode or => new SearchAndNode(NegateNode(or.Left, depth + 1), NegateNode(or.Right, depth + 1)),
+            _ => throw new ArgumentException("Invalid $search expression.")
+        };
+    }
+
+    private static List<List<(string term, bool isNegated, bool isPhrase)>> ExpandSearchDnf(SearchNode node, int remainingDepth)
     {
+        if (remainingDepth < 0)
+        {
+            throw new ArgumentException("$search expression exceeds maximum nesting depth.");
+        }
+
         const int maxDnfClauses = 64;
         return node switch
         {
             SearchTermNode term => [[(term.Term, term.IsNegated, term.IsPhrase)]],
-            SearchOrNode or => CombineOr(ExpandSearchDnf(or.Left), ExpandSearchDnf(or.Right), maxDnfClauses),
-            SearchAndNode and => CombineAnd(ExpandSearchDnf(and.Left), ExpandSearchDnf(and.Right), maxDnfClauses),
+            SearchOrNode or => CombineOr(ExpandSearchDnf(or.Left, remainingDepth - 1), ExpandSearchDnf(or.Right, remainingDepth - 1), maxDnfClauses),
+            SearchAndNode and => CombineAnd(ExpandSearchDnf(and.Left, remainingDepth - 1), ExpandSearchDnf(and.Right, remainingDepth - 1), maxDnfClauses),
             _ => []
         };
     }

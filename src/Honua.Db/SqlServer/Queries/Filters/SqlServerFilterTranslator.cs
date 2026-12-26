@@ -23,6 +23,12 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
         }
 
         var left = TranslateExpression(binary.Left, context);
+        if (binary.Operator == BinaryOperator.Div)
+        {
+            var divisor = TranslateExpression(binary.Right, context);
+            return $"ROUND(({left}) / ({divisor}), 0, 1)";
+        }
+
         var op = OperatorToken(binary.Operator);
         if (binary.Operator is BinaryOperator.Like or BinaryOperator.NotLike)
         {

@@ -197,6 +197,10 @@ public sealed class OData401Wave3RegressionTests
 
         var bad = () => ODataSearchService.ParseSearchExpression("(a OR b");
         bad.Should().Throw<ArgumentException>();
+
+        var deep = new string('(', 40) + "a" + new string(')', 40);
+        var tooDeep = () => ODataSearchService.ParseSearchExpression(deep);
+        tooDeep.Should().Throw<ArgumentException>();
     }
 
     [UnitFact]

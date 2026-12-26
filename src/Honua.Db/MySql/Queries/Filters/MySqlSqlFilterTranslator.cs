@@ -49,6 +49,11 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
         var left = TranslateExpression(binary.Left, context);
         var right = TranslateExpression(binary.Right, context);
 
+        if (binary.Operator == BinaryOperator.Div)
+        {
+            return $"TRUNCATE(({left}) / ({right}), 0)";
+        }
+
         var op = binary.Operator switch
         {
             BinaryOperator.And => "AND",

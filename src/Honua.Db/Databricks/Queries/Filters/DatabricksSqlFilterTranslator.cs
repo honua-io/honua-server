@@ -45,6 +45,11 @@ internal sealed class DatabricksSqlFilterTranslator : SqlFilterExpressionVisitor
         var left = TranslateExpression(binary.Left, context);
         var right = TranslateExpression(binary.Right, context);
 
+        if (binary.Operator == BinaryOperator.Div)
+        {
+            return $"TRUNC(({left}) / ({right}))";
+        }
+
         var op = binary.Operator switch
         {
             BinaryOperator.And => "AND",
