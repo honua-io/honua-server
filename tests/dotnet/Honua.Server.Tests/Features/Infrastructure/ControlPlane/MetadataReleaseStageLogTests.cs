@@ -103,8 +103,10 @@ public sealed class MetadataReleaseStageLogTests
     {
         var graph = new TestMetadataV2GraphBuilder().WithEnvironment("staging").Build();
         var graphStore = Substitute.For<IMetadataV2GraphStore, IMetadataV2GraphRevisionStager>();
+#pragma warning disable CA2012 // NSubstitute setup configures ValueTask return value without consuming it.
         graphStore.GetCurrentAsync(Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(new MetadataV2GraphSnapshot(graph with { Revision = 1 }, "\"r1\"", DateTimeOffset.UtcNow)));
+            .Returns(_ => ValueTask.FromResult(new MetadataV2GraphSnapshot(graph with { Revision = 1 }, "\"r1\"", DateTimeOffset.UtcNow)));
+#pragma warning restore CA2012
         ((IMetadataV2GraphRevisionStager)graphStore)
             .DiscardStagedAsync(Arg.Any<long>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(true));
