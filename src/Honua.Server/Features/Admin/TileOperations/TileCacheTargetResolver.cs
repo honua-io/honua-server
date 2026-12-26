@@ -48,6 +48,8 @@ internal static class TileCacheTargetResolver
             .Where(static publication => publication.CacheLayerId.HasValue)
             .Where(publication =>
                 !request.LayerId.HasValue || publication.CacheLayerId == request.LayerId.Value)
+            .Where(publication =>
+                request.LayerId.HasValue || snapshot.IsRoutable(publication.Publication))
             .ToArray();
         var layerIds = publications
             .Select(static publication => publication.CacheLayerId!.Value)

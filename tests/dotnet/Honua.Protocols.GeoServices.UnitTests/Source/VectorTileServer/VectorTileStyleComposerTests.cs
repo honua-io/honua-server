@@ -364,4 +364,64 @@ public sealed class VectorTileStyleComposerTests
         source.GetProperty("data").GetProperty("type").GetString().Should().Be("FeatureCollection");
         source.EnumerateObject().Select(static member => member.Name).Should().BeEquivalentTo("type", "data");
     }
+
+    [UnitTest]
+    public void Compose_ForeignNonVectorSource_IsDroppedWithItsStyleLayersWhileInlineGeoJsonIsKept()
+    {
+        const string storedStyle = """
+            {
+              "version": 8,
+              "sources": {
+                "service": { "type": "vector", "url": "https://old/VectorTileServer" },
+                "inline": { "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } },
+                "other-raster": { "type": "raster", "tiles": ["https://other.example/{z}/{x}/{y}.png"] },
+                "other-geojson": { "type": "geojson", "data": "https://other.example/data.geojson" }
+              },
+              "layers": [
+                { "id": "roads", "type": "line", "source": "service", "source-layer": "layer" },
+                { "id": "inline-pts", "type": "circle", "source": "inline" },
+                { "id": "foreign-raster", "type": "raster", "source": "other-raster" },
+                { "id": "foreign-geojson", "type": "circle", "source": "other-geojson" }
+              ]
+            }
+            """;
+
+        using var document = JsonDocument.Parse(ComposeWithSpriteAndGlyphs(storedStyle, MetadataV2GeometryType.LineString));
+        var sources = document.RootElement.GetProperty("sources");
+        sources.EnumerateObject().Select(static s => s.Name).Should().BeEquivalentTo("service", "inline");
+        AssertIsOwnGeoJson(sources.GetProperty("inline"));
+        document.RootElement.GetProperty("layers").EnumerateArray()
+            .Select(static l => l.GetProperty("id").GetString())
+            .Should().Equal("roads", "inline-pts");
+    }
+
+    [UnitTest]
+    public void ComposeLayers_ForeignNonVectorSource_IsDroppedWithItsStyleLayers()
+    {
+        const string storedStyle = """
+            {
+              "version": 8,
+              "sources": {
+                "old": { "type": "vector", "url": "https://old/VectorTileServer" },
+                "other-raster": { "type": "raster", "tiles": ["https://other.example/{z}/{x}/{y}.png"] }
+              },
+              "layers": [
+                { "id": "roads", "type": "line", "source": "old", "source-layer": "layer" },
+                { "id": "foreign-raster", "type": "raster", "source": "other-raster" }
+              ]
+            }
+            """;
+        var options = new VectorTileStyleOptions { ServiceName = ServiceName, SourceId = SourceId, TileUrl = TileUrl, ServiceUrl = ServiceUrl };
+
+        var json = VectorTileStyleComposer.ComposeLayers(options,
+        [
+            new VectorTileStyleLayer("roads", storedStyle, MetadataV2GeometryType.LineString)
+        ]);
+
+        using var document = JsonDocument.Parse(json);
+        document.RootElement.GetProperty("sources").EnumerateObject().Select(static s => s.Name).Should().Equal(SourceId);
+        document.RootElement.GetProperty("layers").EnumerateArray()
+            .Select(static l => l.GetProperty("id").GetString())
+            .Should().Equal("roads/roads");
+    }
 }

@@ -121,16 +121,20 @@ public static class SceneQuadtreePartitioner
         if (nonEmptyQuadrants <= 1)
         {
             var envelope = CentroidEnvelope(centroids, memberIndices);
-            return envelope.Equals(cell.Bounds)
-                ? BuildLeaf(features, memberIndices, cell)
-                : BuildNode(
-                    features,
-                    centroids,
-                    memberIndices,
-                    envelope.West, envelope.South, envelope.East, envelope.North,
-                    depth,
-                    geometricError,
-                    options);
+            if (envelope.Equals(cell.Bounds))
+            {
+                return BuildLeaf(features, memberIndices, cell);
+            }
+
+            var tightError = Math.Min(geometricError, ComputeEnvelopeGeometricError(features, memberIndices, envelope));
+            return BuildNode(
+                features,
+                centroids,
+                memberIndices,
+                envelope.West, envelope.South, envelope.East, envelope.North,
+                depth,
+                tightError,
+                options);
         }
 
         var childError = geometricError * 0.5;
@@ -205,6 +209,33 @@ public static class SceneQuadtreePartitioner
         }
 
         return (west, south, east, north);
+    }
+
+    private static double ComputeEnvelopeGeometricError(
+        IReadOnlyList<SceneFeature> features,
+        int[] memberIndices,
+        (double West, double South, double East, double North) envelope)
+    {
+        var minHeight = double.PositiveInfinity;
+        var maxHeight = double.NegativeInfinity;
+        foreach (var index in memberIndices)
+        {
+            foreach (var vertex in features[index].Geometry.Vertices)
+            {
+                var height = vertex.Height ?? 0d;
+                if (height < minHeight) minHeight = height;
+                if (height > maxHeight) maxHeight = height;
+            }
+        }
+
+        if (!double.IsFinite(minHeight) || !double.IsFinite(maxHeight))
+        {
+            minHeight = 0d;
+            maxHeight = 0d;
+        }
+
+        return GeodesicError.RootGeometricError(
+            envelope.West, envelope.South, envelope.East, envelope.North, minHeight, maxHeight);
     }
 
     private static void ExpandBoundsToFeatures(

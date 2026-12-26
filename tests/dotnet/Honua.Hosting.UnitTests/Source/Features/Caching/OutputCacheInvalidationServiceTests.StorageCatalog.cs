@@ -210,4 +210,37 @@ public sealed partial class OutputCacheInvalidationServiceTests
         await invalidator.InvalidateEditedLayerAsync("alpha", 0, CancellationToken.None);
         return (outputCache, captured);
     }
+
+    [UnitTest]
+    [Operation(Operations.Cache)]
+    public async Task InvalidateEditedLayerAsync_FilteredPublication_AlsoPurgesTileJsonPublicLayerAddress()
+    {
+        var graph = CreateFeatureServerGraph(("alpha", [7]));
+        var primaryPub = graph.Publications[0] with { LayerIndex = 0, IsPrimary = true };
+        var filteredPub = primaryPub with
+        {
+            Metadata = primaryPub.Metadata with { Id = "pub-alpha-filtered" },
+            LayerIndex = 12,
+            IsPrimary = false,
+            PermanentFilter = new Honua.Core.Features.Metadata.Domain.V2.MetadataV2PermanentFilter { Expression = "status = 'open'" }
+        };
+        graph = graph with { Publications = [primaryPub, filteredPub] };
+
+        var captured = new List<string>();
+        var cdnClient = Substitute.For<ICdnInvalidator>();
+        cdnClient.InvalidateAsync(Arg.Do<IReadOnlyCollection<string>>(items => captured.AddRange(items)), Arg.Any<CancellationToken>())
+            .Returns(new CdnInvalidationResult(CdnInvalidationOutcome.Submitted));
+        var options = Substitute.For<IOptionsMonitor<SharedCacheOptions>>();
+        options.CurrentValue.Returns(new SharedCacheOptions { CacheTagHeader = null });
+        var cdnService = new CdnInvalidationService(
+            cdnClient, NullLogger<CdnInvalidationService>.Instance, new CdnPurgeCoordination { Options = options });
+        var outputCache = Substitute.For<IOutputCacheStore>();
+        var invalidator = new OutputCacheInvalidationService(outputCache, null, null,
+            CreateScopeFactory(graph), null, NullLogger<OutputCacheInvalidationService>.Instance, cdnService);
+
+        await invalidator.InvalidateEditedLayerAsync("alpha", 12, CancellationToken.None);
+
+        captured.Should().Contain("/tiles/7/*");
+        captured.Should().Contain("/tiles/12/*");
+    }
 }

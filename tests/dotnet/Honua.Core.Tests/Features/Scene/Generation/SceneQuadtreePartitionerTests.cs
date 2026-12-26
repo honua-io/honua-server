@@ -408,4 +408,28 @@ public sealed class SceneQuadtreePartitionerTests
             Vertices = [new SceneVertex(lon, lat, 10.0)]
         }
     };
+
+    [UnitTest]
+    public void Partition_DenseClusterBesideDistantFeature_GivesClusterItsOwnGeometricError()
+    {
+        var features = new List<SceneFeature>();
+        for (var i = 0; i < 40; i++)
+        {
+            features.Add(MakePoint(i, -122.4000 + (i % 8) * 0.0001, 37.7000 + (i / 8) * 0.0001));
+        }
+
+        // One distant feature stretches the root bounds far beyond the cluster.
+        features.Add(MakePoint(999, -112.4000, 47.7000));
+        double[] bounds = [-122.4000, 37.7000, -112.4000, 47.7000];
+        var rootError = GeodesicError.RootGeometricError(bounds, 10.0, 10.0);
+        var clusterError = GeodesicError.RootGeometricError(-122.4000, 37.7000, -122.3993, 37.7004, 10.0, 10.0);
+        var options = new SceneLodOptions { MaxFeaturesPerTile = 10, MaxDepth = 8, InteriorSampleCount = 4 };
+
+        var tree = SceneQuadtreePartitioner.Partition(features, bounds, rootError, options);
+
+        var clusterNode = tree.Root.Children
+            .First(child => child.West < -122.0 && child.East < -122.0);
+        clusterNode.GeometricError.Should().BeLessThanOrEqualTo(clusterError * 1.01);
+        clusterNode.GeometricError.Should().BeLessThan(rootError * 0.01);
+    }
 }
