@@ -211,6 +211,7 @@ internal static partial class LayerValidationHelpers
 
         ValidatedMetadataSnapshot.Remember(context, resource!, snapshot);
         SharedCacheResponse.UsePublication(context, service, publication);
+        Honua.Infrastructure.Observability.LayerUsageContext.RecordPublication(context, service, publication);
         return new MetadataV2ValidationResult(true, publication, resource, service, null, snapshot);
     }
 
@@ -292,6 +293,7 @@ internal static partial class LayerValidationHelpers
 
         ValidatedMetadataSnapshot.Remember(context, resource!, snapshot);
         SharedCacheResponse.UsePublication(context, service, publication);
+        Honua.Infrastructure.Observability.LayerUsageContext.RecordPublication(context, service, publication);
         return new MetadataV2ValidationResult(true, publication, resource, service, null, snapshot);
     }
 
@@ -625,6 +627,7 @@ internal static partial class LayerValidationHelpers
         EnsureNameLeadsTo(snapshot, publication, collectionId);
         ValidatedMetadataSnapshot.Remember(context, resource!, snapshot);
         SharedCacheResponse.UsePublication(context, service, publication);
+        Honua.Infrastructure.Observability.LayerUsageContext.RecordPublication(context, service, publication);
         return new MetadataV2ValidationResult(true, publication, resource, service, null, snapshot);
     }
 

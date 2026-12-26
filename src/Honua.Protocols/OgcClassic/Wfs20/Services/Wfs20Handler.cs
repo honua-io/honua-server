@@ -1907,6 +1907,33 @@ internal sealed partial class Wfs20Handler
     private static string FormatNumberMatched(long? totalCount)
         => totalCount?.ToString(CultureInfo.InvariantCulture) ?? "unknown";
 
+    private static void RecordWfsLayerUsage(
+        HttpContext context,
+        string operation,
+        IReadOnlyList<WfsFeatureTypeDescriptor> descriptors)
+    {
+        if (descriptors.Count == 0)
+        {
+            return;
+        }
+
+        var layerIds = descriptors
+            .Select(static d => d.QualifiedName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var bbox = context.Request.Query.TryGetValue("BBOX", out var upper) && !string.IsNullOrWhiteSpace(upper.ToString())
+            ? upper.ToString().Trim()
+            : context.Request.Query.TryGetValue("bbox", out var lower) && !string.IsNullOrWhiteSpace(lower.ToString())
+                ? lower.ToString().Trim()
+                : null;
+        Honua.Infrastructure.Observability.LayerUsageContext.Record(
+            context,
+            new Honua.Infrastructure.Observability.LayerUsageObservation("wfs", operation, layerIds)
+            {
+                Bbox = bbox
+            });
+    }
+
     private sealed record WfsFeatureTypeDescriptor(
         MetadataV2Object Resource,
         MetadataV2Layer Publication,

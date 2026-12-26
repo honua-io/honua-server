@@ -160,6 +160,7 @@ internal sealed partial class Wfs20Handler
             var selectedTypes = registration is null
                 ? await WithCallerMasksAsync(context, requested, cancellationToken).ConfigureAwait(false)
                 : ImmutableArray.Create(WithVisibleResource(requested[0], registration.CallerResource));
+            RecordWfsLayerUsage(context, Wfs20Utilities.Operations.GetFeature, selectedTypes);
             var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
             if (selectedTypes.Length == 0)
             {
@@ -430,6 +431,7 @@ internal sealed partial class Wfs20Handler
             .SelectMany(query => ResolveRequestedFeatureTypes(publishedTypes, Wfs20Utilities.ParseTypeNames(query.TypeNames)))
             .DistinctBy(static descriptor => descriptor.QualifiedName, StringComparer.Ordinal)
             .ToArray();
+        RecordWfsLayerUsage(context, Wfs20Utilities.Operations.GetFeature, selectedTypes);
         var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
 
         // Collect per-query FILTER and PROPERTYNAME values as semicolon-delimited strings,

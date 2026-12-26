@@ -6046,15 +6046,14 @@ public sealed partial class GeoprocessingJobServiceTests
             {
                 StepId = "step-sink",
                 Kind = AnalysisPlanStepKind.Geoprocess,
-                ProcessId = "sink.honua-layer",
+                ProcessId = "sink.geojson-file",
                 Inputs = new Dictionary<string, string>
                 {
                     // Minimal canonical geo+json data URI ({"type":"FeatureCollection","features":[]}).
                     ["input"] =
                         "data:application/geo+json;base64," +
                         "eyJ0eXBlIjoiRmVhdHVyZUNvbGxlY3Rpb24iLCJmZWF0dXJlcyI6W119",
-                    ["layer"] = "sink_layer",
-                    ["targetSrid"] = "4326"
+                    ["path"] = "sink-output.geojson"
                 }
             }
         ]

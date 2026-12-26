@@ -197,6 +197,7 @@ internal sealed partial class Wfs20Handler
                 context,
                 requestedTypes.Length == 0 ? await WithoutRefusedTypesAsync(context, describedTypes, cancellationToken).ConfigureAwait(false) : describedTypes,
                 cancellationToken).ConfigureAwait(false);
+            RecordWfsLayerUsage(context, Wfs20Utilities.Operations.DescribeFeatureType, selectedTypes);
             var schema = GenerateFeatureSchema(selectedTypes, context, "2.0.0");
 
             Wfs20Log.DescribeFeatureTypeReturned(_logger, selectedTypes.Length == 0 ? requestedTypes.Length : selectedTypes.Length);

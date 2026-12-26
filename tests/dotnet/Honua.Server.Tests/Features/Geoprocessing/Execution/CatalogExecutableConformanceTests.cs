@@ -29,9 +29,9 @@ public sealed class CatalogExecutableConformanceTests
         definitions.Should().HaveCount(101);
         definitions.Should().OnlyHaveUniqueItems(process => process.ProcessId);
         definitions.Should().NotContain(process => process.ExecutionKind == ProcessExecutionKind.Unclassified);
-        definitions.Count(process => process.ExecutionKind == ProcessExecutionKind.Job).Should().Be(85);
+        definitions.Count(process => process.ExecutionKind == ProcessExecutionKind.Job).Should().Be(86);
         definitions.Count(process => process.ExecutionKind == ProcessExecutionKind.ProtocolOnly).Should().Be(4);
-        definitions.Count(process => process.ExecutionKind == ProcessExecutionKind.WorkflowOnly).Should().Be(12);
+        definitions.Count(process => process.ExecutionKind == ProcessExecutionKind.WorkflowOnly).Should().Be(11);
         definitions.Should().NotContain(
             process => process.ExecutionKind == ProcessExecutionKind.Unavailable,
             "the entry-point ruling admits no advertised-but-unexecutable operation (#4409)");

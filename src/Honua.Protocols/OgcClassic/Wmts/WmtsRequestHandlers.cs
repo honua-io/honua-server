@@ -571,6 +571,7 @@ internal static partial class WmtsRequestHandlers
         }
 
         SharedCacheResponse.UsePublication(context, service, layer.Publication);
+        Honua.Infrastructure.Observability.LayerUsageContext.RecordPublication(context, service, layer.Publication);
         return (layer, null);
     }
 
