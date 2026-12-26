@@ -305,24 +305,7 @@ internal sealed partial class ODataSearchService
             .Prepend(filter);
         await ThrowOnUnsupportedSridAsync(applyFilters, cancellationToken).ConfigureAwait(false);
 
-        // Use existing aggregation handler for processing
-        var reader = resolvedLayer.Reader;
-        var stream = ReferenceEquals(reader, _featureReader)
-            ? _streamingFeatureStore
-            : reader as IStreamingFeatureStore;
-        var handler = new ODataAggregationHandler(reader, stream, _queryService, _maxApplyInputRows);
-        var result = await handler.ProcessAggregationAsync(
-            new ODataAggregationRequest(
-                resolvedLayer.StorageLayerId,
-                resource,
-                applyExpression)
-            {
-                BaseUrl = baseUrl,
-                Filter = filter,
-                PublicLayerId = resolvedLayer.PublicLayerId,
-                Bbox = request.Bbox
-            },
-            cancellationToken);
+        var result = await RunApplyHandlerAsync(request, (resolvedLayer, resource, aggregation), cancellationToken).ConfigureAwait(false);
         var shapeOptions = request.ResultOptions is { Filter.Length: > 0 } opts
             ? opts with { ApplyFilter = _queryService.ApplyBasicFilter }
             : request.ResultOptions;
@@ -330,6 +313,27 @@ internal sealed partial class ODataSearchService
             result,
             new(aggregation, ODataDecimalText.FieldsOf(resource)),
             shapeOptions);
+    }
+
+    private Task<ODataAggregationResult> RunApplyHandlerAsync(
+        ODataApplyRequest request,
+        (ResolvedODataLayer Layer, MetadataV2Object Resource, ParsedAggregation Aggregation) context,
+        CancellationToken cancellationToken)
+    {
+        var reader = context.Layer.Reader;
+        var stream = ReferenceEquals(reader, _featureReader)
+            ? _streamingFeatureStore
+            : reader as IStreamingFeatureStore;
+        var handler = new ODataAggregationHandler(reader, stream, _queryService, _maxApplyInputRows);
+        return handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(context.Layer.StorageLayerId, context.Resource, request.Expression)
+            {
+                BaseUrl = request.BaseUrl,
+                Filter = request.Filter,
+                PublicLayerId = context.Layer.PublicLayerId,
+                Bbox = request.Bbox
+            },
+            cancellationToken);
     }
 
     private static ParsedAggregation[] ParseApplyPipeline(string applyExpression)
