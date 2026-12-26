@@ -668,22 +668,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                 : update);
         }
 
-        // Both update and delete rules read these snapshots. Bind each target to the row
-        // the writer will lock so a concurrent change cannot bypass the validation.
-        foreach (var stored in storedById.Values)
-        {
-            if (guarded.Add(stored.Id))
-            {
-                preconditions.Add(new FeatureEditPrecondition
-                {
-                    ObjectId = stored.Id,
-                    ExpectedStateToken = FeatureStateToken.FromReadSnapshot(stored),
-                    MaskedFields = stored.EditValidationAttributes is { } full
-                        ? full.Keys.Except(stored.Attributes.Keys, StringComparer.OrdinalIgnoreCase).ToImmutableArray()
-                        : ImmutableArray<string>.Empty
-                });
-            }
-        }
+        AddSnapshotPreconditions(preconditions, guarded, storedById);
 
         return editBatch with
         {
@@ -691,6 +676,31 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             // Count is not known up front, so this builder cannot use MoveToImmutable.
             Preconditions = preconditions.ToImmutable()
         };
+    }
+
+    // Both update and delete rules read these snapshots. Bind each target to the row
+    // the writer will lock so a concurrent change cannot bypass the validation.
+    private static void AddSnapshotPreconditions(
+        ImmutableArray<FeatureEditPrecondition>.Builder preconditions,
+        HashSet<long> guarded,
+        Dictionary<long, Feature> storedById)
+    {
+        foreach (var stored in storedById.Values)
+        {
+            if (!guarded.Add(stored.Id))
+            {
+                continue;
+            }
+
+            preconditions.Add(new FeatureEditPrecondition
+            {
+                ObjectId = stored.Id,
+                ExpectedStateToken = FeatureStateToken.FromReadSnapshot(stored),
+                MaskedFields = stored.EditValidationAttributes is { } full
+                    ? full.Keys.Except(stored.Attributes.Keys, StringComparer.OrdinalIgnoreCase).ToImmutableArray()
+                    : ImmutableArray<string>.Empty
+            });
+        }
     }
 
     private static List<FeatureEditHookRejection> FindMissingTargetRejections(
