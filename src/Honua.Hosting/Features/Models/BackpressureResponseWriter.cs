@@ -85,29 +85,7 @@ internal static class BackpressureResponseWriter
         }
 
         await using var writer = new Utf8JsonWriter(output);
-        if (request.IsBatch)
-        {
-            writer.WriteStartArray();
-            var ids = request.Ids.Count == 0 && request.OmittedCount == 0
-                ? new JsonElement?[] { null }
-                : request.Ids;
-            foreach (var id in ids)
-            {
-                WriteMcpError(writer, id, frame);
-            }
-
-            if (request.OmittedCount > 0)
-            {
-                WriteMcpError(writer, id: null, BuildOmittedSummaryFrame(frame, request));
-            }
-
-            writer.WriteEndArray();
-        }
-        else
-        {
-            WriteMcpError(writer, request.Ids.Count == 0 ? null : request.Ids[0], frame);
-        }
-
+        WriteMcpPayload(writer, request, frame);
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
         if (buffered is not null)
         {
@@ -116,6 +94,31 @@ internal static class BackpressureResponseWriter
             await context.Response.Body.WriteAsync(SseSuffix, cancellationToken).ConfigureAwait(false);
             await context.Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private static void WriteMcpPayload(Utf8JsonWriter writer, McpRequestInspection request, McpErrorFrame frame)
+    {
+        if (!request.IsBatch)
+        {
+            WriteMcpError(writer, request.Ids.Count == 0 ? null : request.Ids[0], frame);
+            return;
+        }
+
+        writer.WriteStartArray();
+        var ids = request.Ids.Count == 0 && request.OmittedCount == 0
+            ? new JsonElement?[] { null }
+            : request.Ids;
+        foreach (var id in ids)
+        {
+            WriteMcpError(writer, id, frame);
+        }
+
+        if (request.OmittedCount > 0)
+        {
+            WriteMcpError(writer, id: null, BuildOmittedSummaryFrame(frame, request));
+        }
+
+        writer.WriteEndArray();
     }
 
     private static McpErrorFrame BuildOmittedSummaryFrame(McpErrorFrame frame, McpRequestInspection request)
