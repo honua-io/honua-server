@@ -3,10 +3,12 @@
 
 using System.Collections.Immutable;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Infrastructure.Caching;
 using Honua.Protocols.Ogc.Api.Features.Services;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.Services;
 
@@ -220,7 +222,11 @@ public sealed class OgcFeatureEntityTagTests
     [UnitTest]
     public async Task ReadGeoJsonFeatureAsync_NonStringType_ReturnsBadRequestError()
     {
-        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        using var services = new ServiceCollection()
+            .AddOptions<LimitsOptions>()
+            .Services
+            .BuildServiceProvider();
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
         var bytes = System.Text.Encoding.UTF8.GetBytes("{\"type\":123,\"geometry\":null,\"properties\":{}}");
         context.Request.Body = new MemoryStream(bytes);
         context.Request.ContentLength = bytes.Length;
