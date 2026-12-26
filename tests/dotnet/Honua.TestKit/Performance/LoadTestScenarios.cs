@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using NBomber.Contracts;
 using NBomber.Contracts.Stats;
 using NBomber.CSharp;
@@ -90,6 +91,29 @@ public static class LoadTestScenarios
         return await client.GetAsync(url, deadline.Token).ConfigureAwait(false);
     }
 
+    public static async Task<bool> IsGeoServicesOkAsync(HttpResponseMessage response)
+    {
+        if (!response.IsSuccessStatusCode)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var content = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var document = await JsonDocument.ParseAsync(content).ConfigureAwait(false);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && !document.RootElement.TryGetProperty("error", out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<IResponse> GeoServicesResponseAsync(HttpResponseMessage response)
+        => await IsGeoServicesOkAsync(response).ConfigureAwait(false) ? Response.Ok() : Response.Fail();
+
     private static LoadSimulation[] CreateLoadSimulations(int copies, LoadTestProfile profile)
     {
         return new[]
@@ -107,9 +131,9 @@ public static class LoadTestScenarios
         return Scenario.Create(FeatureQueryScenarioName, async _ =>
             {
                 // Test simple feature query
-                var response = await GetWithDeadlineAsync(httpClient, $"{baseUrl}/rest/services/test/FeatureServer/{layerId}/query?f=json&where=1=1");
+                using var response = await GetWithDeadlineAsync(httpClient, $"{baseUrl}/rest/services/test/FeatureServer/{layerId}/query?f=json&where=1=1");
 
-                return response.IsSuccessStatusCode ? Response.Ok() : Response.Fail();
+                return await GeoServicesResponseAsync(response);
             })
             .WithLoadSimulations(CreateLoadSimulations(profile.FeatureQueryUsers, profile))
             .WithClean(_ =>
@@ -137,11 +161,11 @@ public static class LoadTestScenarios
                 var maxY = centerY + halfHeight;
 
                 var bbox = string.Format(CultureInfo.InvariantCulture, "{0},{1},{2},{3}", minX, minY, maxX, maxY);
-                var response = await GetWithDeadlineAsync(
+                using var response = await GetWithDeadlineAsync(
                     httpClient,
                     $"{baseUrl}/rest/services/test/FeatureServer/{layerId}/query?f=json&geometry={bbox}&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&inSR=4326");
 
-                return response.IsSuccessStatusCode ? Response.Ok() : Response.Fail();
+                return await GeoServicesResponseAsync(response);
             })
             .WithLoadSimulations(CreateLoadSimulations(profile.SpatialQueryUsers, profile))
             .WithClean(_ =>
@@ -205,9 +229,11 @@ public static class LoadTestScenarios
                 var endpoint = template.Contains("{0}", StringComparison.Ordinal)
                     ? template.Replace("{0}", layerId, StringComparison.Ordinal)
                     : template;
-                var response = await GetWithDeadlineAsync(httpClient, $"{baseUrl}{endpoint}");
+                using var response = await GetWithDeadlineAsync(httpClient, $"{baseUrl}{endpoint}");
 
-                return response.IsSuccessStatusCode ? Response.Ok() : Response.Fail();
+                return endpoint.StartsWith("/rest/services", StringComparison.Ordinal)
+                    ? await GeoServicesResponseAsync(response)
+                    : response.IsSuccessStatusCode ? Response.Ok() : Response.Fail();
             })
             .WithLoadSimulations(CreateLoadSimulations(profile.ODataUsers, profile))
             .WithClean(_ =>
@@ -226,9 +252,11 @@ public static class LoadTestScenarios
                 // Mix of different endpoints to stress connection pool
                 var endpointIndex = (int)(context.InvocationNumber % _connectionPoolEndpoints.Length);
                 var endpoint = _connectionPoolEndpoints[endpointIndex];
-                var response = await GetWithDeadlineAsync(httpClient, $"{baseUrl}{endpoint}");
+                using var response = await GetWithDeadlineAsync(httpClient, $"{baseUrl}{endpoint}");
 
-                return response.IsSuccessStatusCode ? Response.Ok() : Response.Fail();
+                return endpoint.StartsWith("/rest/services", StringComparison.Ordinal)
+                    ? await GeoServicesResponseAsync(response)
+                    : response.IsSuccessStatusCode ? Response.Ok() : Response.Fail();
             })
             .WithLoadSimulations(CreateLoadSimulations(profile.ConnectionPoolUsers, profile))
             .WithClean(_ =>
@@ -245,11 +273,11 @@ public static class LoadTestScenarios
         return Scenario.Create(MemoryStressScenarioName, async _ =>
             {
                 // Request large result sets
-                var response = await GetWithDeadlineAsync(
+                using var response = await GetWithDeadlineAsync(
                     httpClient,
                     $"{baseUrl}/rest/services/test/FeatureServer/{layerId}/query?f=json&where=1=1&resultRecordCount=1000");
 
-                return response.IsSuccessStatusCode ? Response.Ok() : Response.Fail();
+                return await GeoServicesResponseAsync(response);
             })
             .WithLoadSimulations(CreateLoadSimulations(profile.MemoryStressUsers, profile))
             .WithClean(_ =>

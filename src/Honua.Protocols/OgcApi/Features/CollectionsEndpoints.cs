@@ -218,18 +218,23 @@ internal static class CollectionsEndpoints
                 }
             }
 
+            var editableByPublicationId = await CollectionEditability.ResolveMapAsync(
+                context, visiblePublications, cancellationToken).ConfigureAwait(false);
+
             var result = await CollectionsCacheHelper.FormatCollectionsResponseAsync(
                 context,
                 outputFormat,
                 new CollectionsResponseFormatArgs
                 {
-                    CacheKey = CollectionsCacheHelper.BuildCollectionsKey(snapshot, context, visiblePublications),
+                    CacheKey = CollectionsCacheHelper.BuildCollectionsKey(
+                        snapshot, context, new OgcCollectionsKeyScope(visiblePublications, editableByPublicationId)),
                     BuildAsync = () => BuildCollectionsPayloadAsync(new CollectionsBuildArgs
                     {
                         Request = request,
                         BaseUrl = baseUrl,
                         OutputFormat = outputFormat,
                         VisiblePublications = visiblePublications,
+                        EditableByPublicationId = editableByPublicationId,
                         Snapshot = snapshot,
                         FeatureReader = featureReader,
                         CrsRegistry = crsRegistry,
@@ -332,13 +337,16 @@ internal static class CollectionsEndpoints
             var service = validation.Service;
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
+            var editable = await CollectionEditability.IsEditableAsync(
+                context, new OgcCollectionCacheEntry(publication, service, resource), cancellationToken).ConfigureAwait(false);
+
             var result = await CollectionsCacheHelper.FormatCollectionResponseAsync(
                 context,
                 outputFormat,
                 new CollectionResponseFormatArgs
                 {
                     CacheKey = CollectionsCacheHelper.BuildCollectionKey(
-                        snapshot, context, new OgcCollectionCacheEntry(publication, service, resource)),
+                        snapshot, context, new OgcCollectionCacheEntry(publication, service, resource) { Editable = editable }),
                     BuildAsync = () => BuildSingleCollectionPayloadAsync(new SingleCollectionBuildArgs
                     {
                         Request = request,
@@ -348,6 +356,7 @@ internal static class CollectionsEndpoints
                         Resource = resource,
                         Publication = publication,
                         Service = service,
+                        Editable = editable,
                         Snapshot = snapshot,
                         FeatureReader = featureReader,
                         CrsRegistry = crsRegistry,
@@ -515,13 +524,21 @@ internal static class CollectionsEndpoints
             ?.CreateLogger("Honua.Protocols.OgcApi.Features.CollectionsEndpoints");
         var collections = await OgcCommonUtilities.ProjectWithLimitedConcurrencyAsync(
             args.VisiblePublications,
-            async (entry, ct) => await CreateCollectionAsync(
-                entry.Resource, entry.Publication, entry.Service,
-                args.Snapshot, args.BaseUrl,
-                (await ResolveCollectionReaderAsync(
-                    args.Request, CollectionLayer(args.Snapshot, (entry.Service, entry.Publication, entry.Resource)), args.FeatureReader)
-                    .ConfigureAwait(false), logger),
-                args.CrsRegistry, args.CoordinateTransformService, ct).ConfigureAwait(false),
+            async (entry, ct) =>
+            {
+                var built = await CreateCollectionAsync(
+                    entry.Resource, entry.Publication, entry.Service,
+                    args.Snapshot, args.BaseUrl,
+                    (await ResolveCollectionReaderAsync(
+                        args.Request, CollectionLayer(args.Snapshot, (entry.Service, entry.Publication, entry.Resource)), args.FeatureReader)
+                        .ConfigureAwait(false), logger),
+                    args.CrsRegistry, args.CoordinateTransformService, ct).ConfigureAwait(false);
+                var editable = args.EditableByPublicationId is not null
+                    && args.EditableByPublicationId.TryGetValue(entry.Publication.Metadata.Id, out var isEditable)
+                    ? isEditable
+                    : (bool?)null;
+                return built with { Editable = editable };
+            },
             args.CancellationToken).ConfigureAwait(false);
         return CollectionsCacheHelper.FinalizeCollectionsResponse(args, collections);
     }
@@ -539,7 +556,7 @@ internal static class CollectionsEndpoints
             args.Resource, args.Publication, args.Service,
             args.Snapshot, args.BaseUrl, (featureReader, logger),
             args.CrsRegistry, args.CoordinateTransformService, args.CancellationToken).ConfigureAwait(false);
-        return CollectionsCacheHelper.FinalizeSingleCollectionResponse(args, built);
+        return CollectionsCacheHelper.FinalizeSingleCollectionResponse(args, built with { Editable = args.Editable });
     }
 
     // A collection's temporal extent is read like its items: a layer published from a customer's table through

@@ -135,6 +135,47 @@ public sealed class McpMrtrApprovalTests
         JsonNode.DeepEquals(JsonNode.Parse(text), JsonNode.Parse(output.GetRawText())).Should().BeTrue();
     }
 
+    [UnitTest]
+    public Task TryResume_FailedWithOwnIndeterminateExecutionWithoutJob_ReportsIndeterminate()
+        => AssertFailedIndeterminateOwnershipAsync(ProposalId, ("Indeterminate", "timed out after commit", false));
+
+    [UnitTest]
+    public Task TryResume_FailedWithForeignIndeterminateExecutionWithoutJob_StaysFailed()
+        => AssertFailedIndeterminateOwnershipAsync("other-proposal", ("Failed", "recorded failure", true));
+
+    private async Task AssertFailedIndeterminateOwnershipAsync(
+        string executionProposalId,
+        (string Status, string Reason, bool IsError) expected)
+    {
+        var proposal = Proposal(OperationProposalStatus.Failed) with
+        {
+            Audit = new() { OperationInstanceId = "opinst-1" },
+            ResolutionReason = "recorded failure",
+            ExecutionOperationId = null,
+        };
+        _store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
+        var operations = Substitute.For<IOperationInstanceStore>();
+        operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(Pending() with
+        {
+            Status = OperationHandleStatus.Indeterminate,
+            JobId = null,
+            ProposalId = executionProposalId,
+            UpdatedAt = DateTimeOffset.UnixEpoch.AddMinutes(1),
+            Reason = "timed out after commit",
+        });
+        await using var services = Services(Substitute.For<IGroundingService>(), _store, "https://console.example");
+        var context = Attach(services, UrlCapable, "accept");
+        await using var stores = new ServiceCollection().AddSingleton(_store).AddSingleton(operations).BuildServiceProvider();
+        context.RequestServices = stores;
+
+        var result = await ApprovalContinuation.TryResumeAsync(context, new(OperationId, "reader"), CancellationToken.None);
+
+        var output = result!.StructuredContent!.Value;
+        output.GetProperty("status").GetString().Should().Be(expected.Status);
+        output.GetProperty("message").GetString().Should().Be(expected.Reason);
+        result.IsError.Should().Be(expected.IsError);
+    }
+
     [UnitTheory]
     [InlineData("someone-else", OperationId)]
     [InlineData("reader", "access-policy.set")]

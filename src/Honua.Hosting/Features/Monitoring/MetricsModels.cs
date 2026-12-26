@@ -68,6 +68,7 @@ public sealed class DatabaseMetrics
 
 public sealed class HttpRequestMetrics
 {
+    // Total serving-plane requests since process start (excludes health probes and monitoring endpoints).
     public required long TotalRequests { get; init; }
 
     public required long TotalServerErrors { get; init; }
@@ -76,16 +77,20 @@ public sealed class HttpRequestMetrics
 
     public required int ActiveRequests { get; init; }
 
+    // Average duration of timed serving-plane requests (excludes long-lived streams and WebSockets).
     public required double AvgDurationMs { get; init; }
 
+    // Maximum duration of timed serving-plane requests (excludes long-lived streams and WebSockets).
     public required double MaxDurationMs { get; init; }
 
+    // 95th-percentile duration across the last 512 timed serving-plane requests.
     public required double P95DurationMs { get; init; }
 
     public required long SlowRequests { get; init; }
 
     public required double SlowRequestThresholdMs { get; init; }
 
+    // Fraction of serving-plane requests ending in a server error (including failed gRPC statuses).
     public required double ServerErrorRate { get; init; }
 }
 

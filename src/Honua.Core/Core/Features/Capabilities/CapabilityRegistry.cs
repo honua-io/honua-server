@@ -321,6 +321,8 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             // Aggregated operational status (A12): the server-authoritative operate/status surface —
             // one server-computed verdict + per-domain rollups + SLO/error-budget contract. Ungated GA.
             ("operate.status", "operate", null, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
+            ("identity.portal-sharing", "identity", "identity.portal-sharing", CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Implemented),
+            ("process.ogc-api-processes", "process", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Preview),
         ];
 
         foreach (var (id, category, entitlementKey, kind, packageSchemaVersion, maturity) in capabilities)
@@ -338,7 +340,9 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
                 ImplementationStatus = maturity == CapabilityMaturity.Planned
                     ? CapabilityImplementationStatus.KnownGap
                     : CapabilityImplementationStatus.Served,
-                RequiresOptIn = id is not ("serve.sensorthings" or "serve.geoservices-imageserver" or "serve.wmts" or "serve.ogc-api-coverages"),
+                RequiresOptIn = id is not (
+                    "serve.sensorthings" or "serve.geoservices-imageserver" or "serve.wmts"
+                    or "serve.ogc-api-coverages" or "process.ogc-api-processes"),
                 EntitlementKey = entitlementKey,
                 MinimumEdition = ResolveMinimumEdition(entitlementKey),
                 PackageSchemaVersion = packageSchemaVersion,

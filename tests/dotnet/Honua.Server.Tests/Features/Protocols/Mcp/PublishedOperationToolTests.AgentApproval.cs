@@ -73,6 +73,27 @@ public sealed partial class PublishedOperationToolTests
             .Should().Be(OperationApprovalModel.None);
     }
 
+    [UnitTest]
+    public void EveryToolAcceptingLoadMode_ReportsDestructiveAndNonIdempotentHints()
+    {
+        var ingestAnnotations = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance).Describe().Annotations!;
+        ingestAnnotations.DestructiveHint.Should().BeTrue();
+        ingestAnnotations.IdempotentHint.Should().BeFalse();
+
+        var loadModeDescriptors = AdminConnectImportOperationCatalog.Descriptors
+            .Where(d => d.InputSchema.Any(p => string.Equals(p.Name, "loadMode", StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+        loadModeDescriptors.Select(d => d.OperationId)
+            .Should().Contain(["admin.import.upload-url", "admin.import.upload", "admin.import.upload-object"]);
+
+        foreach (var descriptor in loadModeDescriptors)
+        {
+            var annotations = new PublishedOperationTool(descriptor, "cat-loadmode", NullLogger.Instance).Describe().Annotations!;
+            annotations.DestructiveHint.Should().Be(ingestAnnotations.DestructiveHint, $"{descriptor.OperationId} can replace rows");
+            annotations.IdempotentHint.Should().Be(ingestAnnotations.IdempotentHint, $"{descriptor.OperationId} can append rows");
+        }
+    }
+
     [UnitTheory]
     [InlineData("admin.services.access-policy.set", """{"serviceName":"roads","allowAnonymous":true}""")]
     [InlineData("admin.layer.publish", """{"connectionId":"conn-1"}""")]

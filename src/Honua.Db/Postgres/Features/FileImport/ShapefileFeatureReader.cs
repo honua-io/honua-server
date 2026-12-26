@@ -33,7 +33,10 @@ internal static class ShapefileFeatureReader
         };
 
         using var reader = Shapefile.OpenRead(shpPath, options);
-        using var commaValues = new DbfDecimalCommaValues(Path.ChangeExtension(shpPath, ".dbf"), structure.Dbf);
+        var dbfPath = Path.ChangeExtension(shpPath, ".dbf");
+        using var commaValues = new DbfDecimalCommaValues(dbfPath, structure.Dbf);
+        using var cutUtf8Values = new DbfCutUtf8Values(dbfPath, structure.Dbf, encoding);
+        var recordSource = new RecordSource(structure, commaValues, limits) { CutUtf8Values = cutUtf8Values };
         for (var recordIndex = 0; ReadRecord(reader, recordIndex) is { } record; recordIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -42,7 +45,7 @@ internal static class ShapefileFeatureReader
                 continue;
             }
 
-            yield return RecordFeature(record.Feature, recordIndex, new RecordSource(structure, commaValues, limits));
+            yield return RecordFeature(record.Feature, recordIndex, recordSource);
             if (recordIndex % 256 == 255)
             {
                 await Task.Yield();
@@ -50,7 +53,10 @@ internal static class ShapefileFeatureReader
         }
     }
 
-    private readonly record struct RecordSource(ShapefileStructure Structure, DbfDecimalCommaValues CommaValues, ImportLimits Limits);
+    private readonly record struct RecordSource(ShapefileStructure Structure, DbfDecimalCommaValues CommaValues, ImportLimits Limits)
+    {
+        public required DbfCutUtf8Values CutUtf8Values { get; init; }
+    }
 
     // A geometry over the size limits is passed on as read, for the import to reject.
     private static IFeature RecordFeature(
@@ -62,6 +68,8 @@ internal static class ShapefileFeatureReader
         {
             return new UnreadableSourceFeature(recordIndex, unreadableValue);
         }
+
+        source.CutUtf8Values.Apply(recordIndex, feature.Attributes);
 
         if (feature.Geometry is null or { IsEmpty: true } && source.Structure.RecordHasCoordinates(recordIndex))
         {

@@ -327,6 +327,7 @@ run_fixture override-references validate_override_references
 echo "Validating PR Gate affected-shard selection..."
 if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-affected-shards.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-affected-shards.py
+  run_fixture scripts/ci/fixtures/validate-pr-gate-type-ranking.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-gate-type-ranking.py
 else
   echo "⚠️  Skipping PR Gate affected-shard selection (no working Python 3)."
 fi

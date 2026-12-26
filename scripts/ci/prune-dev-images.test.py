@@ -35,9 +35,21 @@ sys.exit(subprocess.run(["jq", "-r", expression], input=json.dumps({"workflow_ru
 """
 
 
-def version(version_id: int, days_old: float, *tag_names: str) -> dict:
+def lock_payload(source_commit: str, digest: str) -> dict:
+    import base64
+    raw = json.dumps({
+        "serverSourceCommit": source_commit,
+        "serverImage": f"ghcr.io/honua-io/honua-server@{digest}",
+    }).encode("utf-8")
+    return {"encoding": "base64", "content": base64.b64encode(raw).decode("ascii")}
+
+
+def version(version_id: int, days_old: float, *tag_names: str, name: str = "") -> dict:
     stamp = (NOW - dt.timedelta(days=days_old)).isoformat().replace("+00:00", "Z")
-    return {"id": version_id, "updated_at": stamp, "metadata": {"container": {"tags": list(tag_names)}}}
+    entry = {"id": version_id, "updated_at": stamp, "metadata": {"container": {"tags": list(tag_names)}}}
+    if name:
+        entry["name"] = name
+    return entry
 
 
 class PruneTests(unittest.TestCase):
@@ -64,15 +76,44 @@ class PruneTests(unittest.TestCase):
         self.assertEqual(MODULE.prunable(versions, NOW), [])
 
     def test_failed_deletions_fail_the_run(self):
-        import subprocess
         from unittest import mock
         failed = subprocess.CompletedProcess([], 1, "", "HTTP 403")
         listing = [version(1, 9, "dev-aaaaaaa"), version(2, 1, "dev-bbbbbbb")]
-        with mock.patch.object(MODULE.gh_api, "get_json", side_effect=[listing]), \
+        commit = "c" * 40
+        digest = "sha256:" + "d" * 64
+        responses = [
+            [{"sha": commit}],
+            lock_payload("b" * 40, digest),
+            listing,
+        ]
+        with mock.patch.object(MODULE.gh_api, "get_json", side_effect=responses), \
                 mock.patch.object(MODULE.dt, "datetime", wraps=dt.datetime) as clock, \
                 mock.patch("sys.stderr"), mock.patch("sys.stdout"):
             clock.now.return_value = NOW
             self.assertEqual(MODULE.main(["--org", "o", "--package", "p"], delete=lambda path: failed), 1)
+
+    def test_conformance_lock_pinned_images_and_arch_tags_are_kept(self):
+        digest_a = "sha256:" + "1" * 64
+        versions = [
+            version(1, 20, "dev-aaaaaaa", name=digest_a),
+            version(2, 20, "dev-aaaaaaa-amd64"),
+            version(3, 20, "dev-aaaaaaa-arm64"),
+            version(4, 20, "dev-bbbbbbb"),
+            version(5, 20, "dev-bbbbbbb-amd64"),
+            version(6, 1, "dev-ccccccc"),
+        ]
+        kept_by_sha = MODULE.prunable(versions, NOW, MODULE.PinnedImages(sha7s=frozenset(["a" * 40])))
+        self.assertEqual([v["id"] for v in kept_by_sha], [4, 5])
+        kept_by_digest = MODULE.prunable(versions, NOW, MODULE.PinnedImages(digests=frozenset([digest_a])))
+        self.assertEqual([v["id"] for v in kept_by_digest], [4, 5])
+
+    def test_unreadable_conformance_lock_history_deletes_nothing(self):
+        from unittest import mock
+        deleted = []
+        with mock.patch.object(MODULE.gh_api, "get_json", side_effect=MODULE.PruneError("HTTP 500")), \
+                self.assertRaises(MODULE.PruneError):
+            MODULE.main(["--org", "o", "--package", "p"], delete=lambda path: deleted.append(path))
+        self.assertEqual(deleted, [])
 
 
 class WorkflowTests(unittest.TestCase):

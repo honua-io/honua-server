@@ -346,12 +346,11 @@ internal static partial class PrintingToolsRequestHandlers
             if (!serviceResult.IsValid || serviceResult.Resource is null) continue;
 
             var service = serviceResult.Resource;
+            var servedLayers = snapshot.LayersServedThrough(
+                service, (opLayer.ResolvedServiceType ?? ServiceProtocols.MapServer, tenantId));
             var targetLayers = opLayer.ResolvedLayerId.HasValue
-                ? ResolveSinglePublication(snapshot, service.Metadata.Id, opLayer.ResolvedLayerId.Value)
-                : ServiceSublayersBottomFirst(
-                    snapshot,
-                    snapshot.LayersServedThrough(service, (opLayer.ResolvedServiceType ?? ServiceProtocols.MapServer, tenantId)),
-                    opLayer);
+                ? servedLayers.Where(publication => publication.LayerIndex == opLayer.ResolvedLayerId.Value)
+                : ServiceSublayersBottomFirst(snapshot, servedLayers, opLayer);
 
             foreach (var publication in targetLayers)
             {
@@ -394,18 +393,6 @@ internal static partial class PrintingToolsRequestHandlers
                     SqlFilter = sqlFilter
                 };
             }
-        }
-    }
-
-    private static IEnumerable<MetadataV2Layer> ResolveSinglePublication(
-        MetadataV2GraphSnapshot snapshot,
-        string serviceId,
-        int layerIndex)
-    {
-        var publication = snapshot.FindPublicationByLayerIndex(serviceId, layerIndex);
-        if (publication is not null)
-        {
-            yield return publication;
         }
     }
 

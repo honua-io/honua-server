@@ -15,7 +15,7 @@ internal sealed class AwsOpsHeartbeatPublisher(
     IAlertDeliveryHealthTracker? alertDeliveryHealth = null) : IOpsHeartbeatPublisher, IDisposable
 {
     private const string MetricNamespace = "Honua/Operations";
-    private const int MaxDatumsPerRequest = 11;
+    private const int MaxDatumsPerRequest = 12;
 
     public async Task PublishAsync(string stackName, CancellationToken cancellationToken)
     {
@@ -75,6 +75,11 @@ internal sealed class AwsOpsHeartbeatPublisher(
         if (metrics.MigrationFailed is { } migrationFailed)
         {
             datums.Add(BuildCountDatum("MigrationFailed", migrationFailed ? 1 : 0, envelope));
+        }
+
+        if (metrics.TaskNotReady is { } taskNotReady)
+        {
+            datums.Add(BuildCountDatum("TaskNotReady", taskNotReady ? 1 : 0, envelope));
         }
     }
 

@@ -914,7 +914,7 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
+        var (fullResyncRequired, compactedThrough) = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         activity?.SetTag("honua.extractChanges.sinceGen", sinceByLayer.Values.DefaultIfEmpty(0).Min());
         activity?.SetTag("honua.extractChanges.throughGen", throughGeneration);
         activity?.SetTag("honua.extractChanges.returnIdsOnly", returnIdsOnly);
@@ -931,6 +931,11 @@ internal static partial class FeatureServerEndpoints
         if (extractError is not null)
         {
             return extractError;
+        }
+
+        if (TryCreateUncontinuableStatelessResyncError(context, compactedThrough, extract!) is { } resyncLimitError)
+        {
+            return resyncLimitError;
         }
 
         // No replica: replicaID is omitted and the window is reported through serverGen/minServerGen/
@@ -1123,11 +1128,10 @@ internal static partial class FeatureServerEndpoints
         // `manualReview` withholds the conflicting edit so the durable conflict record is the only
         // carrier of the client intent until an operator resolves it. Both modes require a provider that
         // can persist conflicts; without one the canonical sync service falls back to last-write-wins.
-        if (!TryParseConflictHandling(values, out var lastWriteWins, out var conflictHandlingError))
+        var (lastWriteWins, expectedServerGen, syncOptionsError) = ParseSyncConflictAndPrecondition(context, values);
+        if (syncOptionsError is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid conflictHandling parameter",
-                [conflictHandlingError!]);
+            return syncOptionsError;
         }
 
         var changeTracker = context.RequestServices.GetRequiredService<IChangeTracker>();
@@ -1190,7 +1194,14 @@ internal static partial class FeatureServerEndpoints
                 }
 
                 uploadStore = context.RequestServices.GetRequiredService<DistributedReplicaUploadIdempotencyStore>();
-                uploadFingerprint = ComputeReplicaUploadFingerprint(syncDirection, rollbackOnFailure, lastWriteWins, editsJson!);
+                uploadFingerprint = ComputeReplicaUploadFingerprint(new ReplicaUploadFingerprintInput
+                {
+                    SyncDirection = syncDirection,
+                    RollbackOnFailure = rollbackOnFailure,
+                    LastWriteWins = lastWriteWins,
+                    EditsJson = editsJson!,
+                    ExpectedServerGen = expectedServerGen,
+                });
                 keylessUpload = explicitUploadKey is null;
                 // The replica's stored service id, not the route value: service lookup is case-insensitive,
                 // so path casing must not fork the key.
@@ -1286,7 +1297,10 @@ internal static partial class FeatureServerEndpoints
                         LayerEdits: layerEdits,
                         LastWriteWins: lastWriteWins,
                         SyncOperationId: context.TraceIdentifier,
-                        RollbackOnFailure: rollbackOnFailure);
+                        RollbackOnFailure: rollbackOnFailure)
+                    {
+                        ExpectedMaxGeneration = expectedServerGen
+                    };
                     var layerReceipts = await ReplicaUploadLayerReceipts.LoadAsync(
                         uploadStore!,
                         new ReplicaUploadLayerReceiptScope(uploadScope!.Value, replica.UploadBaseGeneration, uploadRequest),
@@ -1559,21 +1573,6 @@ internal static partial class FeatureServerEndpoints
     // Never regress a replica's stored sync watermark backwards when an older replicaServerGen retry is windowed.
     internal static long ClampDownloadWatermark(long currentLastSyncGeneration, long downloadThroughGeneration)
         => Math.Max(currentLastSyncGeneration, downloadThroughGeneration);
-
-    // Hash the effective rollback semantics so omitted rollbackOnFailure (which defaults to true) matches explicit true and never collides with explicit false.
-    internal static string ComputeReplicaUploadFingerprint(
-        string syncDirection,
-        bool rollbackOnFailure,
-        bool lastWriteWins,
-        string editsJson)
-    {
-        var material = string.Concat(
-            syncDirection.Trim().ToLowerInvariant(), "\n",
-            rollbackOnFailure ? "rollback" : "best-effort", "\n",
-            lastWriteWins ? "lastWriteWins" : "manualReview", "\n",
-            editsJson);
-        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(material)));
-    }
 
     private static string FingerprintUploadKey(string fingerprint, long uploadCursor)
         => string.Concat("fingerprint:", fingerprint, ":", uploadCursor.ToString(System.Globalization.CultureInfo.InvariantCulture));

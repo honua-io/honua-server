@@ -48,7 +48,13 @@ public class DefaultPerformanceMonitorTests
             ["honua_http_request_total", "honua_http_request_duration_ms"],
             recorded);
 
-        _monitor.RecordHttpRequest("GET", "/api/test", 200, TimeSpan.FromMilliseconds(85));
+        _monitor.RecordHttpRequest(new HttpRequestMetric
+        {
+            Method = "GET",
+            Endpoint = "/api/test",
+            StatusCode = 200,
+            Duration = TimeSpan.FromMilliseconds(85)
+        });
 
         Assert.Contains(recorded, m => m.Instrument == "honua_http_request_total"
             && Math.Abs(m.Value - 1) < 1e-6
@@ -278,6 +284,44 @@ public class DefaultPerformanceMonitorTests
         Assert.DoesNotContain("factory_time_ms", recordedTags);
         Assert.Contains("cache_type", recordedTags);
         Assert.Contains("result", recordedTags);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void RecordHttpRequestMetric_DoesNotChangeServingSnapshot()
+    {
+        var recorder = Assert.IsAssignableFrom<IHttpRequestMetricsRecorder>(_monitor);
+        recorder.RecordServingRequest(500, TimeSpan.FromMilliseconds(200));
+        recorder.RecordHttpRequestMetric(new HttpRequestMetric
+        {
+            Method = "GET",
+            Endpoint = "/healthz/live",
+            StatusCode = 200,
+            Duration = TimeSpan.FromMilliseconds(1)
+        });
+
+        var snapshot = _monitor.GetHttpRequestMetricsSnapshot();
+        Assert.Equal(1, snapshot.TotalRequests);
+        Assert.Equal(1, snapshot.TotalServerErrors);
+        Assert.Equal(200.0, snapshot.AvgDurationMs, precision: 3);
+        Assert.Equal(200.0, snapshot.MaxDurationMs, precision: 3);
+        Assert.Equal(200.0, snapshot.P95DurationMs, precision: 3);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void RecordServingRequestOutcome_CountsErrorsWithoutSkewingDurations()
+    {
+        var recorder = Assert.IsAssignableFrom<IHttpRequestMetricsRecorder>(_monitor);
+        recorder.RecordServingRequest(200, TimeSpan.FromMilliseconds(50));
+        recorder.RecordServingRequestOutcome(500);
+
+        var snapshot = _monitor.GetHttpRequestMetricsSnapshot();
+        Assert.Equal(2, snapshot.TotalRequests);
+        Assert.Equal(1, snapshot.TotalServerErrors);
+        Assert.Equal(50.0, snapshot.AvgDurationMs, precision: 3);
+        Assert.Equal(50.0, snapshot.MaxDurationMs, precision: 3);
+        Assert.Equal(50.0, snapshot.P95DurationMs, precision: 3);
     }
 
     private static MeterListener CaptureInstrument(string instrumentName, ConcurrentBag<Dictionary<string, object?>> sink)
