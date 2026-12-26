@@ -494,9 +494,15 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
         ids.Should().Contain(3L, "objectid 3 has no geometry and matches bbox per Requirement 24 C");
         restricted.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(3);
 
-        // The coordinates that survive really are inside the requested envelope.
-        foreach (var coordinates in restricted.RootElement.GetProperty("features").EnumerateArray()
-                     .Select(feature => feature.GetProperty("geometry").GetProperty("coordinates")))
+        // The coordinates that survive really are inside the requested envelope;
+        // null-geometry objectid 3 has no coordinates and is allowed per Requirement 24 C.
+        var survivingCoordinates = restricted.RootElement.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("geometry"))
+            .Where(geometry => geometry.ValueKind != JsonValueKind.Null)
+            .Select(geometry => geometry.GetProperty("coordinates"))
+            .ToList();
+        survivingCoordinates.Should().HaveCount(2);
+        foreach (var coordinates in survivingCoordinates)
         {
             coordinates[0].GetDouble().Should().BeInRange(-122.6, -122.0);
             coordinates[1].GetDouble().Should().BeInRange(37.4, 37.9);
