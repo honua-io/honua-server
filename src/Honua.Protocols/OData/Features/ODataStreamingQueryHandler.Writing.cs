@@ -70,6 +70,7 @@ internal sealed partial class ODataStreamingQueryHandler
             WriteStreamedContinuationLink(writer, request, page);
             writer.WriteEndObject();
             await writer.FlushAsync(cancellationToken);
+            await request.Context.Response.BodyWriter.FlushAsync(cancellationToken);
         }
         catch
         {
