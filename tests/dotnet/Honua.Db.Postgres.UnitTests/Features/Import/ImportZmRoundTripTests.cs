@@ -249,4 +249,84 @@ public sealed class ImportZmRoundTripTests
             ring.Coordinates.Should().OnlyContain(c => double.IsNaN(c.Z));
         }
     }
+
+    [Theory]
+    [InlineData("""{"x":1,"y":2,"m":null}""")]
+    [InlineData("""{"x":1,"y":2,"m":"NaN"}""")]
+    [InlineData("""{"x":1,"y":2}""")]
+    public void ConvertGsrGeometryToEwkb_PointWithEmptyMeasure_StoresNaNMeasure(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var ewkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            document.RootElement, new GeoservicesImportService.GeometryDimensions { HasZ = false, HasM = true }, srid: 4326);
+
+        ewkb.Should().NotBeNull();
+        var point = (Point)new WKBReader().Read(ewkb!);
+        point.SRID.Should().Be(4326);
+        point.X.Should().Be(1.0);
+        point.Y.Should().Be(2.0);
+        double.IsNaN(point.Coordinate.M).Should().BeTrue();
+        double.IsNaN(point.Coordinate.Z).Should().BeTrue();
+    }
+
+    [Fact]
+    public void ConvertGsrGeometryToEwkb_LineAndPolygonWithMixedEmptyMeasures_PreserveMeasureDimensions()
+    {
+        using var lineDoc = JsonDocument.Parse("""{"paths":[[[0,0,10],[1,1,null],[2,2,"NaN"],[3,3]]]}""");
+        var lineEwkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            lineDoc.RootElement, new GeoservicesImportService.GeometryDimensions { HasZ = false, HasM = true }, srid: 4326);
+        lineEwkb.Should().NotBeNull();
+        var line = (MultiLineString)new WKBReader().Read(lineEwkb!);
+        var lineCoords = line.GetGeometryN(0).Coordinates;
+        lineCoords[0].M.Should().Be(10.0);
+        double.IsNaN(lineCoords[1].M).Should().BeTrue();
+        double.IsNaN(lineCoords[2].M).Should().BeTrue();
+        double.IsNaN(lineCoords[3].M).Should().BeTrue();
+
+        using var polyDoc = JsonDocument.Parse("""{"rings":[[[0,0,5],[0,1,null],[1,1,"NaN"],[1,0],[0,0,5]]]}""");
+        var polyEwkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            polyDoc.RootElement, new GeoservicesImportService.GeometryDimensions { HasZ = false, HasM = true }, srid: 4326);
+        polyEwkb.Should().NotBeNull();
+        var polygon = (MultiPolygon)new WKBReader().Read(polyEwkb!);
+        var ring = ((Polygon)polygon.GetGeometryN(0)).ExteriorRing;
+        ring.Coordinates.Select(c => c.M).Count(double.IsNaN).Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData("""{"x":1,"y":2,"z":null}""")]
+    [InlineData("""{"x":1,"y":2,"z":"NaN"}""")]
+    [InlineData("""{"x":1,"y":2}""")]
+    [InlineData("""{"paths":[[[0,0,10],[1,1,null]]]}""")]
+    [InlineData("""{"rings":[[[0,0,10],[0,1,"NaN"],[1,1,10],[1,0,10],[0,0,10]]]}""")]
+    public void ConvertGsrGeometryToEwkb_EmptyElevationZOnly_ThrowsWithReason(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var act = () => GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            document.RootElement, new GeoservicesImportService.GeometryDimensions { HasZ = true, HasM = false }, srid: 4326);
+
+        act.Should().Throw<InvalidDataException>()
+            .WithMessage("*empty Z elevation*");
+    }
+
+    [Fact]
+    public void ConvertGsrGeometryToEwkb_EmptyElevationWithMeasure_ThrowsWithReason()
+    {
+        using var document = JsonDocument.Parse("""{"x":1,"y":2,"z":null,"m":5}""");
+        var act = () => GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            document.RootElement, new GeoservicesImportService.GeometryDimensions { HasZ = true, HasM = true }, srid: 4326);
+
+        act.Should().Throw<InvalidDataException>()
+            .WithMessage("*empty Z elevation*");
+    }
+
+    [Fact]
+    public void FinitePointAndSimplifySql_AllowMissingMeasureInPointAndStripDimensionsForSimplify()
+    {
+        var pointSql = Honua.Db.Postgres.Features.FeatureStore.Services.FiniteGeometrySql.IsFinitePoint("geom");
+        pointSql.Should().Contain("COALESCE(ST_M(geom), 0) NOT IN ('Infinity'::float8, '-Infinity'::float8)");
+        pointSql.Should().NotContain("COALESCE(ST_M(geom), 0) * 0");
+
+        var simplifySql = Honua.Db.Postgres.Features.FeatureStore.Services.MvtTileBudget.Generalize("geom", 1.5, _ => "$1");
+        simplifySql.Should().Be("ST_SimplifyPreserveTopology(ST_Force2D(geom), $1)");
+    }
 }

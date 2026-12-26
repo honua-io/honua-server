@@ -219,7 +219,8 @@ internal sealed partial class FeatureQueryBuilder
                 : EnsureMeters(geometryOperand, query.SpatialReferenceSrid);
 
             var distanceExpression = ScaleMetersToProjectedUnits(distanceParam, query.SpatialReferenceSrid);
-            var bufferedGeometry = $"ST_Buffer(geom_m, {distanceExpression})";
+            // ST_Buffer only uses 2D coordinates; drop Z/M first so a missing (NaN) measure does not fail the query.
+            var bufferedGeometry = $"ST_Buffer(ST_Force2D(geom_m), {distanceExpression})";
             string bufferGeoJson;
             if (adaptiveGround)
             {

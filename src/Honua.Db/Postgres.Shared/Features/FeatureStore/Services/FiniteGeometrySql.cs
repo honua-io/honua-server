@@ -36,9 +36,11 @@ internal static class FiniteGeometrySql
 
     // The planner prices the perimeter, length and centroid of IsFinite highly enough to move a
     // page of points onto a parallel plan; a point's own ordinates are priced as cheap column reads.
+    // NaN represents a missing measure, so M only rejects Infinity/-Infinity (matching WithMeasureCheck).
     public static string IsFinitePoint(string column)
         => $"COALESCE(ST_X({column}) * 0 + ST_Y({column}) * 0 "
-            + $"+ COALESCE(ST_Z({column}), 0) * 0 + COALESCE(ST_M({column}), 0) * 0, 0) = 0";
+            + $"+ COALESCE(ST_Z({column}), 0) * 0, 0) = 0"
+            + $" AND COALESCE(ST_M({column}), 0) NOT IN ('Infinity'::float8, '-Infinity'::float8)";
 
     // Length, perimeter and box3d do not examine M. NaN represents a missing measure.
     // Only expand measured non-points. The point guard already checks its single M.
