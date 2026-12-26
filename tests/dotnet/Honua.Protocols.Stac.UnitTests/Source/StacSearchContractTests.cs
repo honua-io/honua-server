@@ -140,9 +140,9 @@ public sealed class StacSearchContractTests
             .Select(static i => $"c{i}")
             .ToImmutableArray();
 
-        var ok = SearchEndpoints.ValidateCollectionCount(collections, out var error);
+        var error = SearchEndpoints.ValidateCollectionCount(collections);
 
-        ok.Should().BeFalse();
+        error.Should().NotBeNull();
         error.Should().Contain(SearchEndpoints.MaxSearchCollections.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 

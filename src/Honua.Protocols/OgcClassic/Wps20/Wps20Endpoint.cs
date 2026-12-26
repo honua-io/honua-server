@@ -238,7 +238,9 @@ internal static partial class Wps20Endpoint
         }
 
         var descriptions = new StringBuilder();
-        var error = AppendProcessDescriptions(catalog, echo, uniqueTokens, descriptions);
+        var error = AppendProcessDescriptions(
+            new ProcessDescriptionRequest { Catalog = catalog, Echo = echo, Identifiers = uniqueTokens },
+            descriptions);
         if (error is not null)
         {
             return error;
@@ -250,33 +252,38 @@ internal static partial class Wps20Endpoint
             """);
     }
 
+    private sealed class ProcessDescriptionRequest
+    {
+        public required IProcessCatalog Catalog { get; init; }
+        public required Wps20ConformanceEcho Echo { get; init; }
+        public required List<string> Identifiers { get; init; }
+    }
+
     private static IResult? AppendProcessDescriptions(
-        IProcessCatalog catalog,
-        Wps20ConformanceEcho echo,
-        List<string> uniqueTokens,
+        ProcessDescriptionRequest request,
         StringBuilder descriptions)
     {
-        if (uniqueTokens.Contains("ALL", StringComparer.OrdinalIgnoreCase))
+        if (request.Identifiers.Contains("ALL", StringComparer.OrdinalIgnoreCase))
         {
-            foreach (var process in catalog.ListProcesses()
+            foreach (var process in request.Catalog.ListProcesses()
                          .Where(ProcessExecutionEligibility.IsJobCallable)
                          .OrderBy(process => process.ProcessId, StringComparer.Ordinal))
             {
                 descriptions.Append(DescribeCanonicalProcess(process));
             }
-            if (echo.Enabled)
+            if (request.Echo.Enabled)
             {
-                descriptions.Append(DescribeEchoProcess(echo.ProcessId));
+                descriptions.Append(DescribeEchoProcess(request.Echo.ProcessId));
             }
             return null;
         }
-        foreach (var token in uniqueTokens)
+        foreach (var token in request.Identifiers)
         {
-            if (echo.IsEchoProcess(token))
+            if (request.Echo.IsEchoProcess(token))
             {
                 descriptions.Append(DescribeEchoProcess(token));
             }
-            else if (catalog.GetProcess(token) is { } process
+            else if (request.Catalog.GetProcess(token) is { } process
                      && ProcessExecutionEligibility.IsJobCallable(process))
             {
                 descriptions.Append(DescribeCanonicalProcess(process));

@@ -118,7 +118,7 @@ internal static class SkiaFeatureDrawing
                             IsAntialias = true
                         };
 
-                        DrawLineFeature(canvas, result.Path, lineStyle, linePaint);
+                        DrawLineFeature(canvas, new LineDrawRequest { Path = result.Path, Style = lineStyle, Paint = linePaint });
 
                         break;
                     }
@@ -221,33 +221,36 @@ internal static class SkiaFeatureDrawing
         return doubled;
     }
 
-    private static void DrawLineFeature(
-        SKCanvas canvas,
-        SKPath? path,
-        ResolvedLineStyle lineStyle,
-        SKPaint linePaint)
+    private readonly record struct LineDrawRequest
     {
-        if (path is null)
+        public required SKPath? Path { get; init; }
+        public required ResolvedLineStyle Style { get; init; }
+        public required SKPaint Paint { get; init; }
+    }
+
+    private static void DrawLineFeature(SKCanvas canvas, LineDrawRequest request)
+    {
+        if (request.Path is null)
         {
             return;
         }
 
-        if (lineStyle.DashArray is not { Length: > 0 })
+        if (request.Style.DashArray is not { Length: > 0 })
         {
-            canvas.DrawPath(path, linePaint);
+            canvas.DrawPath(request.Path, request.Paint);
             return;
         }
 
-        var normalizedDash = NormalizeDashArray(lineStyle.DashArray);
-        if (!ShouldApplyDash(path, normalizedDash))
+        var normalizedDash = NormalizeDashArray(request.Style.DashArray);
+        if (!ShouldApplyDash(request.Path, normalizedDash))
         {
-            canvas.DrawPath(path, linePaint);
+            canvas.DrawPath(request.Path, request.Paint);
             return;
         }
 
         using var dashEffect = SKPathEffect.CreateDash(normalizedDash, 0);
-        linePaint.PathEffect = dashEffect;
-        canvas.DrawPath(path, linePaint);
+        request.Paint.PathEffect = dashEffect;
+        canvas.DrawPath(request.Path, request.Paint);
     }
 
     internal static bool ShouldApplyDash(SKPath path, float[] dashArray)

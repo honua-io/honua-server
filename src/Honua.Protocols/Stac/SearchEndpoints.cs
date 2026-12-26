@@ -1621,8 +1621,13 @@ internal static partial class SearchEndpoints
         if (!string.IsNullOrWhiteSpace(collections))
         {
             // STAC API spec: collections are string IDs — accept any non-empty token, not just integers.
-            if (!TryParseStringTokens(collections, out var collectionValues, out error)
-                || !ValidateCollectionCount(collectionValues, out error))
+            if (!TryParseStringTokens(collections, out var collectionValues, out error))
+            {
+                return false;
+            }
+
+            error = ValidateCollectionCount(collectionValues);
+            if (error is not null)
             {
                 return false;
             }
@@ -1710,17 +1715,10 @@ internal static partial class SearchEndpoints
         return true;
     }
 
-    internal static bool ValidateCollectionCount(ImmutableArray<string> collections, out string? error)
-    {
-        if (collections.Length > MaxSearchCollections)
-        {
-            error = $"collections supports at most {MaxSearchCollections} entries.";
-            return false;
-        }
-
-        error = null;
-        return true;
-    }
+    internal static string? ValidateCollectionCount(ImmutableArray<string> collections)
+        => collections.Length > MaxSearchCollections
+            ? $"collections supports at most {MaxSearchCollections} entries."
+            : null;
 
     private static bool TryParseBbox(string bbox, out ImmutableArray<double> values, out string? error)
     {
