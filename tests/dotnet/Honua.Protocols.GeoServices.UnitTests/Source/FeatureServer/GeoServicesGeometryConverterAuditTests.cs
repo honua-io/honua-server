@@ -104,25 +104,51 @@ public sealed class GeoServicesGeometryConverterAuditTests
         converted.Area.Should().Be((20 * 20) - (16 * 16) + (12 * 12) - (8 * 8));
     }
 
-    [UnitTest]
-    public void ConvertPolygon_WithSameOrientationNestedShells_PreservesFirstContainingShellSelection()
+    [UnitTheory]
+    [InlineData(0, 1, 2)]
+    [InlineData(0, 2, 1)]
+    [InlineData(1, 0, 2)]
+    [InlineData(1, 2, 0)]
+    [InlineData(2, 0, 1)]
+    [InlineData(2, 1, 0)]
+    public void ConvertPolygon_WithClockwiseNestedShells_PreservesIslandRegardlessOfRingOrder(
+        int first, int second, int third)
     {
-        var geometry = new GeoServicesGeometry
-        {
-            Rings =
-            [
-                ClockwiseSquare(0, 0, 20, 20),
-                ClockwiseSquare(2, 2, 18, 18),
-                ClockwiseSquare(5, 5, 15, 15)
-            ]
-        };
+        double[][][] ordered =
+            [ClockwiseSquare(0, 0, 20, 20), ClockwiseSquare(2, 2, 18, 18), ClockwiseSquare(5, 5, 15, 15)];
+        AssertNestedShellsPreserveIsland([ordered[first], ordered[second], ordered[third]]);
+    }
 
-        var converted = new WKBReader().Read(GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry));
+    [UnitTheory]
+    [InlineData(0, 1, 2)]
+    [InlineData(0, 2, 1)]
+    [InlineData(1, 0, 2)]
+    [InlineData(1, 2, 0)]
+    [InlineData(2, 0, 1)]
+    [InlineData(2, 1, 0)]
+    public void ConvertPolygon_WithCounterClockwiseNestedShells_PreservesIslandRegardlessOfRingOrder(
+        int first, int second, int third)
+    {
+        double[][][] ordered =
+            [CounterClockwiseSquare(0, 0, 20, 20), CounterClockwiseSquare(2, 2, 18, 18), CounterClockwiseSquare(5, 5, 15, 15)];
+        AssertNestedShellsPreserveIsland([ordered[first], ordered[second], ordered[third]]);
+    }
 
-        converted.Should().BeOfType<Polygon>();
-        var polygon = (Polygon)converted;
-        polygon.Shell.EnvelopeInternal.Should().BeEquivalentTo(new Envelope(0, 20, 0, 20));
-        polygon.NumInteriorRings.Should().Be(2);
+    private static void AssertNestedShellsPreserveIsland(double[][][] rings)
+    {
+        var converted = new WKBReader().Read(
+            GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(new GeoServicesGeometry { Rings = rings }));
+
+        converted.IsValid.Should().BeTrue();
+        var polygons = converted.Should().BeOfType<MultiPolygon>().Which
+            .Geometries.Cast<Polygon>().OrderByDescending(p => p.Area).ToArray();
+        polygons.Should().HaveCount(2);
+        polygons[0].Shell.EnvelopeInternal.Should().BeEquivalentTo(new Envelope(0, 20, 0, 20));
+        polygons[0].NumInteriorRings.Should().Be(1);
+        polygons[0].GetInteriorRingN(0).EnvelopeInternal.Should().BeEquivalentTo(new Envelope(2, 18, 2, 18));
+        polygons[1].Shell.EnvelopeInternal.Should().BeEquivalentTo(new Envelope(5, 15, 5, 15));
+        polygons[1].NumInteriorRings.Should().Be(0);
+        converted.Area.Should().Be((20 * 20) - (16 * 16) + (10 * 10));
     }
 
     [UnitTest]
