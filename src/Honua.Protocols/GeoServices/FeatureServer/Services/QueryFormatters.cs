@@ -1188,12 +1188,11 @@ internal sealed class StreamingQueryFormatter
 
         writer.WriteEndArray();
 
-        if (hasMoreResults())
-        {
-            // Top-level only; the nested `properties` object duplicated this flag and is
-            // not part of the GeoJSON spec.
-            writer.WriteBoolean("exceededTransferLimit", true);
-        }
+        // Always emit exceededTransferLimit (including false) so clients can distinguish a
+        // complete reply from a capped reply without issuing an extra count request.
+        // Top-level only; the nested `properties` object duplicated this flag and is
+        // not part of the GeoJSON spec.
+        writer.WriteBoolean("exceededTransferLimit", hasMoreResults());
 
         writer.WriteEndObject();
 
