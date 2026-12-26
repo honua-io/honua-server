@@ -172,13 +172,13 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         // any layer read — an unstamped job never cleared the gate.
         if (CheckAuthorizedDatasetLayer(inputs, dataset, job.OperationId) is { } bindingError)
         {
-            return JobExecutionResult.Failed(bindingError);
+            return JobExecutionResult.InvalidInput(bindingError);
         }
 
         if (CheckLicenseGate(services, dataset) is { } licenseError)
         {
             Log.LicenseDenied(_logger, job.OperationId, dataset.Id);
-            return JobExecutionResult.Failed(licenseError);
+            return JobExecutionResult.InvalidInput(licenseError);
         }
 
         EnrichmentPlan plan;
@@ -348,12 +348,14 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
     {
         var entitlementService = services.GetService<ILicenseEntitlementService>();
         var statusProvider = services.GetService<ILicenseStatusProvider>();
-        var edition = statusProvider?.GetCurrentStatus().Edition ?? HonuaEdition.Community;
+        var statusEdition = statusProvider?.GetCurrentStatus().Edition ?? HonuaEdition.Community;
 
         // Enrichment compute reuses the analytics.spatial-join entitlement (Pro tier).
-        var entitled = entitlementService is not null
-            ? entitlementService.CheckEntitlement(EnrichmentEntitlementKey).IsActive
-            : edition >= HonuaEdition.Pro;
+        // Take the effective edition from the same entitlement decision when present so a
+        // dev/test Licensing:DevGrantEdition override agrees with the entitlement check.
+        var decision = entitlementService?.CheckEntitlement(EnrichmentEntitlementKey);
+        var edition = decision?.Edition ?? statusEdition;
+        var entitled = decision is not null ? decision.IsActive : edition >= HonuaEdition.Pro;
         if (!entitled)
         {
             return $"Data enrichment requires an active '{EnrichmentEntitlementKey}' entitlement "

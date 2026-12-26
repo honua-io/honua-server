@@ -551,6 +551,7 @@ public sealed class EnrichmentJobExecutorTests
         error.Should().Contain("re-pointed");
         error.Should().Contain(ReboundLayerId.ToString(CultureInfo.InvariantCulture));
         error.Should().Contain(DatasetLayerId.ToString(CultureInfo.InvariantCulture));
+        _lastRetryable.Should().BeFalse();
 
         var reboundSource = (FakeLayeredDagFeatureSource)services
             .GetServices<IDagFeatureSource>()
@@ -608,6 +609,7 @@ public sealed class EnrichmentJobExecutorTests
 
         status.Should().Be(ExecutionJobStatus.Failed);
         error.Should().Contain("Enterprise");
+        _lastRetryable.Should().BeFalse();
     }
 
     [UnitTest]
@@ -622,6 +624,38 @@ public sealed class EnrichmentJobExecutorTests
 
         status.Should().Be(ExecutionJobStatus.Failed);
         error.Should().Contain("analytics.spatial-join");
+        _lastRetryable.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task Enrich_DevGrantProWithCommunityStatus_UsesEntitlementDecisionEdition()
+    {
+        var entitlement = Substitute.For<ILicenseEntitlementService>();
+        entitlement.CheckEntitlement("analytics.spatial-join").Returns(new LicenseEntitlementDecision(
+            "analytics.spatial-join", IsActive: true, HonuaEdition.Pro, LicenseValidationState.Valid, HonuaEdition.Pro, string.Empty));
+
+        var proServices = WithEntitlementOverride(DefaultServices(dataset: Dataset(), edition: HonuaEdition.Community), entitlement);
+        var (okStatus, _) = await RunAsync(proServices, ("datasetId", DatasetId), ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)));
+        okStatus.Should().Be(ExecutionJobStatus.Succeeded);
+
+        var entServices = WithEntitlementOverride(
+            DefaultServices(dataset: Dataset() with { MinimumEdition = HonuaEdition.Enterprise }, edition: HonuaEdition.Community), entitlement);
+        var (failStatus, error) = await RunExpectingFailureAsync(
+            entServices, ("datasetId", DatasetId), ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)));
+        failStatus.Should().Be(ExecutionJobStatus.Failed);
+        error.Should().Contain("Enterprise").And.Contain("Pro");
+        _lastRetryable.Should().BeFalse();
+    }
+
+    private static ServiceProvider WithEntitlementOverride(ServiceProvider baseServices, ILicenseEntitlementService entitlement)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(baseServices.GetRequiredService<IEnrichmentDatasetResolver>());
+        services.AddSingleton(baseServices.GetRequiredService<ILicenseStatusProvider>());
+        foreach (var source in baseServices.GetServices<IDagFeatureSource>())
+            services.AddSingleton(source);
+        services.AddSingleton(entitlement);
+        return services.BuildServiceProvider();
     }
 
     [UnitTest]
