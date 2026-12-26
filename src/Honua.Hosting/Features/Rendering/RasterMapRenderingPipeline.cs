@@ -514,6 +514,78 @@ internal static partial class RasterMapRenderingPipeline
         public required MetadataV2Layer? Publication { get; init; }
     }
 
+    internal static async Task<byte[]> RenderBoundStyleVectorLayersAsync(
+        IFeatureReader featureReader,
+        ILayerStyleCatalog styleCatalog,
+        IReadOnlyList<BoundStyleVectorLayer> layers,
+        SkiaMapRenderer.RenderExtent requestExtent,
+        int requestSrid,
+        int imageWidth,
+        int imageHeight,
+        int maxFeatures,
+        string format,
+        bool transparent,
+        SKColor? backgroundColor,
+        CancellationToken cancellationToken)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        if (surface is null)
+        {
+            throw new InvalidOperationException($"Skia failed to allocate a render surface at {imageWidth}x{imageHeight}.");
+        }
+
+        var canvas = surface.Canvas;
+        var effectiveTransparent = transparent && string.Equals(format, "png", StringComparison.OrdinalIgnoreCase);
+        canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor ?? SKColors.White);
+
+        var transform = SkiaMapRenderer.BuildTransform(requestExtent, imageWidth, imageHeight);
+        var renderZoom = RenderZoom.FromExtent(requestExtent, imageWidth, imageHeight, requestSrid);
+        RecordRenderZoom(renderZoom);
+
+        foreach (var layer in layers)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (layer.GeometryType == MetadataV2GeometryType.None)
+            {
+                continue;
+            }
+
+            var stylePlan = layer.ExplicitMapLibreStyleJson is { } explicitJson
+                ? BuildRasterStylePlanFromJson(explicitJson)
+                : await GetRasterStylePlanAsync(styleCatalog, layer.LayerId, cancellationToken).ConfigureAwait(false);
+
+            var spatialFilter = CreateBboxSpatialFilter(requestExtent, requestSrid);
+            var featureQuery = CreateRasterFeatureQuery(
+                stylePlan,
+                spatialFilter,
+                layer.StorageSrid,
+                requestSrid,
+                maxFeatures,
+                temporalFilter: layer.TemporalFilter);
+
+            await DrawAllLayerFeaturesAsync(
+                new RasterLayerDraw
+                {
+                    Canvas = canvas,
+                    Reader = layer.Reader ?? featureReader,
+                    LayerId = layer.LayerId,
+                    Publication = layer.Publication,
+                    GeometryType = layer.GeometryType,
+                    StylePlan = stylePlan,
+                    Query = featureQuery,
+                    Extent = requestExtent,
+                    ImageWidth = imageWidth,
+                    ImageHeight = imageHeight,
+                    Transform = transform,
+                    Zoom = renderZoom
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        return SkiaMapRenderer.EncodeSurface(surface, format);
+    }
+
     internal sealed class BoundVectorRenderRequest
     {
         public required IFeatureReader FeatureReader { get; init; }
@@ -528,36 +600,6 @@ internal static partial class RasterMapRenderingPipeline
         public bool Transparent { get; init; }
         public SKColor? BackgroundColor { get; init; }
     }
-
-    internal static async Task<byte[]> RenderBoundStyleVectorLayersAsync(
-        IFeatureReader featureReader,
-        ILayerStyleCatalog styleCatalog,
-        IReadOnlyList<BoundStyleVectorLayer> layers,
-        SkiaMapRenderer.RenderExtent requestExtent,
-        int requestSrid,
-        int imageWidth,
-        int imageHeight,
-        int maxFeatures,
-        string format,
-        bool transparent,
-        SKColor? backgroundColor,
-        CancellationToken cancellationToken)
-        => (await RenderBoundStyleVectorLayersWithCountsAsync(
-            new BoundVectorRenderRequest
-            {
-                FeatureReader = featureReader,
-                StyleCatalog = styleCatalog,
-                Layers = layers,
-                RequestExtent = requestExtent,
-                RequestSrid = requestSrid,
-                ImageWidth = imageWidth,
-                ImageHeight = imageHeight,
-                MaxFeatures = maxFeatures,
-                Format = format,
-                Transparent = transparent,
-                BackgroundColor = backgroundColor
-            },
-            cancellationToken).ConfigureAwait(false)).Data;
 
     internal static async Task<(byte[] Data, int[] LayerFeatureCounts)> RenderBoundStyleVectorLayersWithCountsAsync(
         BoundVectorRenderRequest request,

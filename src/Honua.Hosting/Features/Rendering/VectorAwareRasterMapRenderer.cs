@@ -255,7 +255,8 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
                 request.TemporalFiltersByResourceId.TryGetValue(resource.Metadata.Id, out var resolvedTemporalFilter)
                     ? resolvedTemporalFilter
                     : (TemporalFilter?)null;
-            if (!TryResolveLayerStyleJson(layer, (request, explicitStyleJson, styleConverter), out var layerStyleJson))
+            var styleChoice = ResolveLayerStyleJson(layer, (request, explicitStyleJson, styleConverter));
+            if (styleChoice is null)
             {
                 continue;
             }
@@ -265,7 +266,7 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
                 layerId,
                 geometryType,
                 storageSrid,
-                layerStyleJson,
+                styleChoice.StyleJson,
                 temporalFilter)
             {
                 Reader = await LayerFeatureReaders.ResolveSourceAsync(_services, source, cancellationToken).ConfigureAwait(false),
@@ -396,19 +397,23 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
 
     private sealed record VectorMapLayer(int LayerId, MetadataV2Object Resource, MetadataV2ServiceLayerTriple? Source);
 
-    private static bool TryResolveLayerStyleJson(
-        VectorMapLayer layer,
-        (MapRenderRequest Request, string? ExplicitStyleJson, IGeoServicesStyleConverter? StyleConverter) context,
-        out string? layerStyleJson)
+    private sealed class LayerStyleChoice
     {
-        layerStyleJson = context.ExplicitStyleJson;
+        public string? StyleJson { get; init; }
+    }
+
+    private static LayerStyleChoice? ResolveLayerStyleJson(
+        VectorMapLayer layer,
+        (MapRenderRequest Request, string? ExplicitStyleJson, IGeoServicesStyleConverter? StyleConverter) context)
+    {
+        var layerStyleJson = context.ExplicitStyleJson;
         if (layerStyleJson is null &&
             context.Request.AppliedStyleJsonByLayerId is { } appliedStyles &&
             appliedStyles.TryGetValue(layer.LayerId, out var appliedStyleJson))
         {
             if (StyleTranslator.ParseStyleLayers(appliedStyleJson).Length == 0)
             {
-                return false;
+                return null;
             }
 
             layerStyleJson = appliedStyleJson;
@@ -420,7 +425,7 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
                 layer.Resource, layer.LayerId, context.StyleConverter);
         }
 
-        return true;
+        return new LayerStyleChoice { StyleJson = layerStyleJson };
     }
 
     private static bool HasGeometry(MetadataV2Object resource)

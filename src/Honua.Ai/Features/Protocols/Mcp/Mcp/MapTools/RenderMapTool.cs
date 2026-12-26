@@ -348,21 +348,29 @@ internal sealed class RenderMapTool : IMcpTool
         };
         RecordLayerKind(state, i, resolved.Resource);
         AddDistinctWarnings(state.BboxWarnings, state.SeenWarnings, McpBboxCrsWarnings.Build(input.Bbox, input.BboxSrid, resolved.Resource));
+        await RecordLayerStyleAsync(httpContext, (ctx.StyleCatalog, state, i, resolved, layerRef.ServiceLayerIndex!.Value), cancellationToken)
+            .ConfigureAwait(false);
+    }
 
+    private static async Task RecordLayerStyleAsync(
+        HttpContext httpContext,
+        (IStyleCatalog? StyleCatalog, LayerResolveAccumulator State, int Index, MapToolLayerContext Resolved, int LayerIndex) ctx,
+        CancellationToken cancellationToken)
+    {
         var appliedStyle = await ResolveVisibleAppliedStyleAsync(
             httpContext,
-            new AppliedStyleRequest(ctx.StyleCatalog, resolved.StorageLayerId, resolved.Resource),
+            new AppliedStyleRequest(ctx.StyleCatalog, ctx.Resolved.StorageLayerId, ctx.Resolved.Resource),
             cancellationToken).ConfigureAwait(false);
         if (appliedStyle is not null)
         {
-            state.AppliedStyleJson[resolved.StorageLayerId] = appliedStyle.MapLibreStyleJson ?? string.Empty;
+            ctx.State.AppliedStyleJson[ctx.Resolved.StorageLayerId] = appliedStyle.MapLibreStyleJson ?? string.Empty;
         }
 
-        var (styleRendering, unsupported) = ClassifyStyleRendering(resolved.Resource, appliedStyle);
-        state.RenderedLayers[i] = new McpRenderedLayer
+        var (styleRendering, unsupported) = ClassifyStyleRendering(ctx.Resolved.Resource, appliedStyle);
+        ctx.State.RenderedLayers[ctx.Index] = new McpRenderedLayer
         {
-            ServiceId = resolved.Service.Metadata.Id,
-            ServiceLayerIndex = layerRef.ServiceLayerIndex!.Value,
+            ServiceId = ctx.Resolved.Service.Metadata.Id,
+            ServiceLayerIndex = ctx.LayerIndex,
             StyleId = appliedStyle?.StyleId,
             StyleRendering = styleRendering,
             UnsupportedStyleConstructs = unsupported
