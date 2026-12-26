@@ -17,7 +17,7 @@ using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Moq;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -35,11 +35,11 @@ public sealed class MetadataReleaseStageLogTests
             new PassingSmokeChecker(),
             loggerFactory.CreateLogger<MetadataReleaseReconciler>());
         var operation = CreateOperation(MetadataReleaseStage.ServicePublication);
-        await workflow.Object.TryCreateAsync(operation);
+        await workflow.TryCreateAsync(operation);
 
         await reconciler.ReconcileMetadataReleaseAsync(operation.OperationId);
 
-        var updated = (await workflow.Object.GetAsync(operation.OperationId))!;
+        var updated = (await workflow.GetAsync(operation.OperationId))!;
         updated.ErrorMessage.Should().Be("Data-populate job failed before activation (InvalidOperationException).");
         updated.ErrorMessage.Should().NotContain(secret);
         capture.Events.Should().ContainSingle(entry =>
@@ -59,11 +59,11 @@ public sealed class MetadataReleaseStageLogTests
             new ThrowingSmokeChecker(new InvalidOperationException(secret)),
             loggerFactory.CreateLogger<MetadataReleaseReconciler>());
         var operation = CreateOperation(MetadataReleaseStage.Smoke);
-        await workflow.Object.TryCreateAsync(operation);
+        await workflow.TryCreateAsync(operation);
 
         await reconciler.ReconcileMetadataReleaseAsync(operation.OperationId);
 
-        var updated = (await workflow.Object.GetAsync(operation.OperationId))!;
+        var updated = (await workflow.GetAsync(operation.OperationId))!;
         updated.ErrorMessage.Should().Be("Candidate smoke check threw InvalidOperationException.");
         updated.ErrorMessage.Should().NotContain(secret);
         capture.Events.Should().ContainSingle(entry =>
@@ -83,11 +83,11 @@ public sealed class MetadataReleaseStageLogTests
             new ThrowingSmokeChecker(new InvalidOperationException(secret)),
             loggerFactory.CreateLogger<MetadataReleaseReconciler>());
         var operation = CreateOperation(MetadataReleaseStage.SloWatch);
-        await workflow.Object.TryCreateAsync(operation);
+        await workflow.TryCreateAsync(operation);
 
         await reconciler.ReconcileMetadataReleaseAsync(operation.OperationId);
 
-        var updated = (await workflow.Object.GetAsync(operation.OperationId))!;
+        var updated = (await workflow.GetAsync(operation.OperationId))!;
         updated.ErrorMessage.Should().Contain("Smoke check threw InvalidOperationException after activation of revision");
         updated.ErrorMessage.Should().NotContain(secret);
         capture.Events.Should().ContainSingle(entry =>
@@ -96,34 +96,34 @@ public sealed class MetadataReleaseStageLogTests
             && entry.Exception.Message == secret);
     }
 
-    private static (Mock<IWorkflowOperationStore> Workflow, MetadataReleaseReconciler Reconciler) BuildReconciler(
+    private static (IWorkflowOperationStore Workflow, MetadataReleaseReconciler Reconciler) BuildReconciler(
         IMetadataReleaseDataJobDispatcher dataJobs,
         IMetadataReleaseSmokeChecker smokeChecker,
         ILogger<MetadataReleaseReconciler> logger)
     {
         var graph = new TestMetadataV2GraphBuilder().WithEnvironment("staging").Build();
-        var graphStore = new Mock<IMetadataV2GraphStore>();
-        graphStore.Setup(s => s.GetCurrentAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new MetadataV2GraphSnapshot(graph with { Revision = 1 }, "\"r1\"", DateTimeOffset.UtcNow));
-        graphStore.As<IMetadataV2GraphRevisionStager>()
-            .Setup(s => s.DiscardStagedAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+        var graphStore = Substitute.For<IMetadataV2GraphStore, IMetadataV2GraphRevisionStager>();
+        graphStore.GetCurrentAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new MetadataV2GraphSnapshot(graph with { Revision = 1 }, "\"r1\"", DateTimeOffset.UtcNow)));
+        ((IMetadataV2GraphRevisionStager)graphStore)
+            .DiscardStagedAsync(Arg.Any<long>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
 
         var services = new ServiceCollection();
-        services.AddSingleton(graphStore.Object);
-        services.AddSingleton<IMetadataV2GraphProvider>(Mock.Of<IMetadataV2GraphProvider>());
+        services.AddSingleton(graphStore);
+        services.AddSingleton(Substitute.For<IMetadataV2GraphProvider>());
         services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
         services.AddSingleton<IFeatureDataProviderRegistry>(new FeatureDataProviderRegistry([]));
         services.AddSingleton(sp => new FeatureProviderQueryRouter(
-            Mock.Of<ISecureConnectionRegistry>(),
+            Substitute.For<ISecureConnectionRegistry>(),
             sp.GetRequiredService<IFeatureDataProviderRegistry>(),
             DataProviderNames.Postgis));
         var scopeFactory = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
 
         var workflow = CreateWorkflowStore();
         var reconciler = new MetadataReleaseReconciler(
-            workflow.Object,
-            Mock.Of<IMetadataReleasePreflightGate>(),
+            workflow,
+            Substitute.For<IMetadataReleasePreflightGate>(),
             new MetadataReleaseScriptExecutor(NullLogger<MetadataReleaseScriptExecutor>.Instance),
             dataJobs,
             new MetadataReleaseActivator(scopeFactory),
@@ -132,23 +132,24 @@ public sealed class MetadataReleaseStageLogTests
         return (workflow, reconciler);
     }
 
-    private static Mock<IWorkflowOperationStore> CreateWorkflowStore()
+    private static IWorkflowOperationStore CreateWorkflowStore()
     {
         var operations = new Dictionary<string, WorkflowOperationRecord>(StringComparer.Ordinal);
-        var store = new Mock<IWorkflowOperationStore>();
-        store.Setup(s => s.TryAcquireLeaseAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
-        store.Setup(s => s.RenewLeaseAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
-        store.Setup(s => s.TryCreateAsync(It.IsAny<WorkflowOperationRecord>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((WorkflowOperationRecord op, TimeSpan? _, CancellationToken _) => operations.TryAdd(op.OperationId, op));
-        store.Setup(s => s.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string id, CancellationToken _) => operations.GetValueOrDefault(id));
-        store.Setup(s => s.TrySetAsync(It.IsAny<WorkflowOperationRecord>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((WorkflowOperationRecord op, TimeSpan? _, CancellationToken _) =>
+        var store = Substitute.For<IWorkflowOperationStore>();
+        store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
+        store.RenewLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
+        store.TryCreateAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(operations.TryAdd(call.ArgAt<WorkflowOperationRecord>(0).OperationId, call.ArgAt<WorkflowOperationRecord>(0))));
+        store.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(operations.GetValueOrDefault(call.ArgAt<string>(0))));
+        store.TrySetAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
             {
+                var op = call.ArgAt<WorkflowOperationRecord>(0);
                 operations[op.OperationId] = op;
-                return true;
+                return Task.FromResult(true);
             });
         return store;
     }
