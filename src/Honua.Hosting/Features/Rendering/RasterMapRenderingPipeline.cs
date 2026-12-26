@@ -74,6 +74,7 @@ internal static partial class RasterMapRenderingPipeline
     }
 
     internal const int TileSize = 256;
+    internal const int TileQueryBufferPixels = 16;
     internal const int TileSrid = 3857;
     internal const int GeographicTileSrid = 4326;
     internal const int MaxFeaturesPerLayer = 10_000;
@@ -234,7 +235,7 @@ internal static partial class RasterMapRenderingPipeline
         // WorldCRS84Quad). Build the spatial filter in that CRS and let the canonical query
         // pipeline reproject the data from the storage CRS (SpatialReferenceSrid) into the gridset
         // CRS (OutputSrid). This mirrors the OGC API Tiles raster path so no geodesy is duplicated.
-        var spatialFilter = CreateBboxSpatialFilter(renderExtent, tileSrid);
+        var spatialFilter = CreateBufferedTileSpatialFilter(renderExtent, tileSrid);
         var totalFeatureCount = 0;
 
         using var surface = SKSurface.Create(new SKImageInfo(TileSize, TileSize, SKColorType.Rgba8888, SKAlphaType.Premul));
@@ -1018,6 +1019,26 @@ internal static partial class RasterMapRenderingPipeline
 
     internal static SpatialFilter CreateBboxSpatialFilter(SkiaMapRenderer.RenderExtent extent, int srid)
         => SpatialFilterHelpers.CreateBboxSpatialFilter(extent.MinX, extent.MinY, extent.MaxX, extent.MaxY, srid);
+
+    // Match OGC API Tiles' query margin so point symbols and wide strokes crossing a tile border render in both tiles.
+    internal static SpatialFilter CreateBufferedTileSpatialFilter(SkiaMapRenderer.RenderExtent renderExtent, int tileSrid)
+    {
+        var marginX = (renderExtent.MaxX - renderExtent.MinX) * TileQueryBufferPixels / TileSize;
+        var marginY = (renderExtent.MaxY - renderExtent.MinY) * TileQueryBufferPixels / TileSize;
+        var minX = renderExtent.MinX - marginX;
+        var minY = renderExtent.MinY - marginY;
+        var maxX = renderExtent.MaxX + marginX;
+        var maxY = renderExtent.MaxY + marginY;
+        if (tileSrid == 4326)
+        {
+            minX = Math.Max(-180d, minX);
+            minY = Math.Max(-90d, minY);
+            maxX = Math.Min(180d, maxX);
+            maxY = Math.Min(90d, maxY);
+        }
+
+        return CreateBboxSpatialFilter(new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY), tileSrid);
+    }
 
     internal static SKColor? ResolveBackgroundColor(string? backgroundColor)
     {

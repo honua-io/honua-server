@@ -75,6 +75,18 @@ internal sealed class TemporaryFileCleanupService : BackgroundService
         TemporaryFileCleanupLog.ServiceStopped(_logger);
     }
 
+    internal static void EnsureTempDirectories(IServiceProvider services)
+    {
+        var tempPath = Path.GetTempPath();
+        if (!string.IsNullOrWhiteSpace(tempPath))
+        {
+            Directory.CreateDirectory(tempPath);
+        }
+
+        // FileSystemTemporaryFileService creates TemporaryFiles:StorageDirectory with owner-only perms in its constructor.
+        _ = services.GetService<FileSystemTemporaryFileService>();
+    }
+
     internal async Task PerformCleanupAsync(CancellationToken cancellationToken)
     {
         using var scope = _serviceScopeFactory.CreateScope();
