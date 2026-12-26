@@ -510,7 +510,7 @@ internal sealed partial class ODataBatchHandler
 
                 var batch = new FeatureEditBatch { RollbackOnFailure = true };
 
-                var layerCreates = FilterPendingCreates(createRequests, contentIdState, (layerId, baseUrl, layer.PublicLayerId), pendingDeletedResponses);
+                var layerCreates = FilterPendingCreates(createRequests, contentIdState, (layerId, baseUrl, layer.PublicLayerId, pendingDeletedResponses));
                 updateRequests.TryGetValue(layerId, out var layerUpdates);
                 deleteRequests.TryGetValue(layerId, out var layerDeletes);
                 if ((layerCreates?.Count ?? 0) == 0 && (layerUpdates?.Count ?? 0) == 0 && (layerDeletes?.Count ?? 0) == 0)

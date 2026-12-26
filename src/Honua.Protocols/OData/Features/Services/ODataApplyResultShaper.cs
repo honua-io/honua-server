@@ -20,6 +20,7 @@ internal enum ODataResultCount
 internal sealed record ODataApplyResultOptions(string? OrderBy, ODataResultPage Page, ODataResultCount Count)
 {
     public string? Filter { get; init; }
+    public Func<IEnumerable<Dictionary<string, object?>>, string, IEnumerable<Dictionary<string, object?>>>? ApplyFilter { get; init; }
 }
 
 // Exact decimals arrive as text, so ordering needs to know which properties hold them.
@@ -32,8 +33,7 @@ internal static class ODataApplyResultShaper
     public static ODataAggregationResult Shape(
         ODataAggregationResult result,
         ODataApplyResultSchema schema,
-        ODataApplyResultOptions? options,
-        Func<IEnumerable<Dictionary<string, object?>>, string, IEnumerable<Dictionary<string, object?>>>? applyFilter = null)
+        ODataApplyResultOptions? options)
     {
         if (options is null)
         {
@@ -41,9 +41,9 @@ internal static class ODataApplyResultShaper
         }
 
         var rows = result.Value.Cast<Dictionary<string, object?>>().ToList();
-        if (!string.IsNullOrWhiteSpace(options.Filter) && applyFilter is not null)
+        if (!string.IsNullOrWhiteSpace(options.Filter) && options.ApplyFilter is not null)
         {
-            rows = applyFilter(rows, options.Filter).ToList();
+            rows = options.ApplyFilter(rows, options.Filter).ToList();
         }
 
         var columns = new OrderingColumns(ResultProperties(schema.Terminal, rows), schema.DecimalFields);

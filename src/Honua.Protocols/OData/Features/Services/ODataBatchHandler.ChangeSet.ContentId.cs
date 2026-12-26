@@ -43,23 +43,10 @@ internal sealed partial class ODataBatchHandler
         ODataBatchRequestItem request,
         CancellationToken cancellationToken)
     {
-        var refToken = request.Url.Trim()[1..];
-        if (string.IsNullOrWhiteSpace(refToken) || refToken.Contains('/', StringComparison.Ordinal))
+        var (target, refToken, targetError) = ResolveAtomicContentIdTarget(ctx.State, request);
+        if (targetError is not null)
         {
-            return CreateErrorResponse(
-                request.Id, 400, "InvalidRequest", "Unsupported Content-ID reference inside atomicity group.");
-        }
-
-        if (!ctx.State.CreatedByContentId.TryGetValue(refToken, out var target))
-        {
-            return CreateErrorResponse(
-                request.Id, 400, "InvalidRequest", $"Unknown Content-ID reference '${refToken}' in atomicity group.");
-        }
-
-        if (ctx.State.DeletedCreateIds.Contains(refToken))
-        {
-            return CreateErrorResponse(
-                request.Id, 404, "NotFound", $"Feature created by '${refToken}' was deleted earlier in this atomicity group.");
+            return targetError;
         }
 
         var method = request.Method.ToUpperInvariant();
@@ -82,7 +69,33 @@ internal sealed partial class ODataBatchHandler
             return null;
         }
 
-        return await ApplyAtomicContentIdUpdateAsync(ctx, (target, refToken, request), layer, cancellationToken).ConfigureAwait(false);
+        return await ApplyAtomicContentIdUpdateAsync(ctx, (target, refToken, request, layer), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static ((int LayerId, int CreateIndex) Target, string RefToken, ODataBatchResponseItem? Error) ResolveAtomicContentIdTarget(
+        AtomicContentIdState state,
+        ODataBatchRequestItem request)
+    {
+        var refToken = request.Url.Trim()[1..];
+        if (string.IsNullOrWhiteSpace(refToken) || refToken.Contains('/', StringComparison.Ordinal))
+        {
+            return (default, refToken, CreateErrorResponse(
+                request.Id, 400, "InvalidRequest", "Unsupported Content-ID reference inside atomicity group."));
+        }
+
+        if (!state.CreatedByContentId.TryGetValue(refToken, out var target))
+        {
+            return (default, refToken, CreateErrorResponse(
+                request.Id, 400, "InvalidRequest", $"Unknown Content-ID reference '${refToken}' in atomicity group."));
+        }
+
+        if (state.DeletedCreateIds.Contains(refToken))
+        {
+            return (default, refToken, CreateErrorResponse(
+                request.Id, 404, "NotFound", $"Feature created by '${refToken}' was deleted earlier in this atomicity group."));
+        }
+
+        return (target, refToken, null);
     }
 
     private async Task<(ODataBatchLayerContext? Layer, ODataBatchResponseItem? Error)> ResolveAtomicContentIdLayerAsync(
@@ -108,8 +121,7 @@ internal sealed partial class ODataBatchHandler
 
     private async Task<ODataBatchResponseItem?> ApplyAtomicContentIdUpdateAsync(
         AtomicContentIdContext ctx,
-        ((int LayerId, int CreateIndex) Target, string RefToken, ODataBatchRequestItem Request) item,
-        ODataBatchLayerContext layer,
+        ((int LayerId, int CreateIndex) Target, string RefToken, ODataBatchRequestItem Request, ODataBatchLayerContext Layer) item,
         CancellationToken cancellationToken)
     {
         if (item.Request.Body is null)
@@ -122,7 +134,7 @@ internal sealed partial class ODataBatchHandler
         var isPatch = item.Request.Method.Equals("PATCH", StringComparison.OrdinalIgnoreCase);
         var updated = await CreateFeatureFromBodyAsync(
             item.Request.Body,
-            layer,
+            item.Layer,
             existing: isPatch ? currentFeature : null,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         var geomChanged = currentGeomChanged || TryGetGeometrySpecified(item.Request.Body);
@@ -153,8 +165,7 @@ internal sealed partial class ODataBatchHandler
     private static List<(string requestId, Feature feature, bool geometryChanged)>? FilterPendingCreates(
         Dictionary<int, List<(string requestId, Feature feature, bool geometryChanged)>> createRequests,
         AtomicContentIdState state,
-        (int LayerId, string BaseUrl, int PublicLayerId) target,
-        List<ODataBatchResponseItem> responses)
+        (int LayerId, string BaseUrl, int PublicLayerId, List<ODataBatchResponseItem> Responses) target)
     {
         if (!createRequests.TryGetValue(target.LayerId, out var rawLayerCreates))
         {
@@ -168,8 +179,8 @@ internal sealed partial class ODataBatchHandler
 
         foreach (var (deletedId, _, _) in rawLayerCreates.Where(c => state.DeletedCreateIds.Contains(c.requestId)))
         {
-            responses.Add(CreateSuccessResponse(deletedId, StatusCodes.Status201Created, null));
-            AppendAtomicFollowUpResponses(state, (deletedId, null, target.BaseUrl, target.PublicLayerId), responses);
+            target.Responses.Add(CreateSuccessResponse(deletedId, StatusCodes.Status201Created, null));
+            AppendAtomicFollowUpResponses(state, (deletedId, null, target.BaseUrl, target.PublicLayerId), target.Responses);
         }
 
         return rawLayerCreates.Where(c => !state.DeletedCreateIds.Contains(c.requestId)).ToList();

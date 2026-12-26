@@ -25,7 +25,11 @@ internal sealed partial class ODataSearchService
     }
 
     private abstract record SearchNode;
-    private sealed record SearchTermNode(string Term, bool IsNegated, bool IsPhrase) : SearchNode;
+    private sealed record SearchTermNode(string Term) : SearchNode
+    {
+        public bool IsNegated { get; init; }
+        public bool IsPhrase { get; init; }
+    }
     private sealed record SearchAndNode(SearchNode Left, SearchNode Right) : SearchNode;
     private sealed record SearchOrNode(SearchNode Left, SearchNode Right) : SearchNode;
 
@@ -101,7 +105,7 @@ internal sealed partial class ODataSearchService
                     $"$search term must be non-empty and at most {MaxSearchTermLength} characters.");
             }
 
-            return new SearchTermNode(term, false, isPhrase);
+            return new SearchTermNode(term) { IsPhrase = isPhrase };
         }
 
         private static void EnsureDepth(int depth)

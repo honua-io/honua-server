@@ -11,9 +11,9 @@ namespace Honua.Protocols.OData.Services;
 internal sealed record ODataAggregationRequest(
     int LayerId,
     MetadataV2Object Resource,
-    string ApplyExpression,
-    string BaseUrl)
+    string ApplyExpression)
 {
+    public string BaseUrl { get; init; } = string.Empty;
     public string? Filter { get; init; }
     public int? PublicLayerId { get; init; }
     public BoundingBox? Bbox { get; init; }

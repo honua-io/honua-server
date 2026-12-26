@@ -50,37 +50,14 @@ internal sealed class DatabricksSqlFilterTranslator : SqlFilterExpressionVisitor
             return $"TRUNCATE(({left}) / ({right}), 0)";
         }
 
-        var op = binary.Operator switch
-        {
-            BinaryOperator.And => "AND",
-            BinaryOperator.Or => "OR",
-            BinaryOperator.Equal => "=",
-            BinaryOperator.NotEqual => "<>",
-            BinaryOperator.LessThan => "<",
-            BinaryOperator.LessThanOrEqual => "<=",
-            BinaryOperator.GreaterThan => ">",
-            BinaryOperator.GreaterThanOrEqual => ">=",
-            BinaryOperator.Like => "LIKE",
-            BinaryOperator.NotLike => "NOT LIKE",
-            BinaryOperator.In => "IN",
-            BinaryOperator.NotIn => "NOT IN",
-            BinaryOperator.Add => "+",
-            BinaryOperator.Subtract => "-",
-            BinaryOperator.Multiply => "*",
-            BinaryOperator.Divide => "/",
-            BinaryOperator.Modulo => "%",
-            _ => throw new NotSupportedException(
-                $"Binary operator '{binary.Operator}' is not supported by the Databricks provider."),
-        };
-
-        if (binary.Operator is BinaryOperator.And or BinaryOperator.Or
+        var op = TryMapStandardBinaryOperator(binary.Operator)
+            ?? throw new NotSupportedException(
+                $"Binary operator '{binary.Operator}' is not supported by the Databricks provider.");
+        return binary.Operator is BinaryOperator.And or BinaryOperator.Or
             or BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply
-            or BinaryOperator.Divide or BinaryOperator.Modulo)
-        {
-            return $"({left} {op} {right})";
-        }
-
-        return $"{left} {op} {right}";
+            or BinaryOperator.Divide or BinaryOperator.Modulo
+            ? $"({left} {op} {right})"
+            : $"{left} {op} {right}";
     }
 
     protected override string TranslateUnary(UnaryExpression unary, FilterTranslationContext context)

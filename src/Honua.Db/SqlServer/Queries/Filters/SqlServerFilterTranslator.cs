@@ -45,18 +45,21 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
         var right = TranslateExpression(binary.Right, context);
         if (IsText(binary.Left, context) || IsText(binary.Right, context))
         {
-            if (binary.Operator is BinaryOperator.Equal or BinaryOperator.NotEqual)
-            {
-                return $"({TerminatedText(left)} {op} {TerminatedText(right)})";
-            }
-            if (binary.Operator is BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual
-                or BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual)
-            {
-                return TranslateTextOrder(left, op, right);
-            }
+            return TranslateTextComparison((left, op, right), binary.Operator);
         }
         return $"({left} {op} {right})";
     }
+
+    private static string TranslateTextComparison((string Left, string Op, string Right) args, BinaryOperator operatorKind)
+        => operatorKind switch
+        {
+            BinaryOperator.Equal or BinaryOperator.NotEqual =>
+                $"({TerminatedText(args.Left)} {args.Op} {TerminatedText(args.Right)})",
+            BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual
+                or BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual =>
+                TranslateTextOrder(args.Left, args.Op, args.Right),
+            _ => $"({args.Left} {args.Op} {args.Right})"
+        };
 
     private static string TranslateEmptyList(BinaryOperator op) => op switch
     {

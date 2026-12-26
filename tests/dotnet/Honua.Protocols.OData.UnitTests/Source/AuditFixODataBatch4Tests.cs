@@ -202,9 +202,8 @@ public sealed class AuditFixODataBatch4Tests
             new ODataAggregationRequest(
                 1,
                 resource,
-                "groupby((state), aggregate(population with sum as Total))/aggregate(Total with max as MaxPop)",
-                "https://example.test")
-            { PublicLayerId = 1 },
+                "groupby((state), aggregate(population with sum as Total))/aggregate(Total with max as MaxPop)")
+            { BaseUrl = "https://example.test", PublicLayerId = 1 },
             CancellationToken.None);
 
         await act.Should().ThrowAsync<ArgumentException>(

@@ -112,30 +112,10 @@ internal sealed partial class ODataBatchHandler
             .ToImmutableArray();
         foreach (var segment in SplitIntoSegments(requests))
         {
-            if (segment.AtomicityGroup is null)
-            {
-                var failed = await ProcessNonAtomicSegmentAsync(run, segment.Requests, cancellationToken);
-                if (run.StopOnError && failed)
-                {
-                    break;
-                }
-                continue;
-            }
-
-            run.ResolvedRequests.AddRange(segment.Requests);
-            var groupResponses = await ProcessAtomicSegmentAsync(run, segment, cancellationToken);
-            var allSucceeded = true;
-            foreach (var response in groupResponses)
-            {
-                if (response.Status >= 400)
-                {
-                    allSucceeded = false;
-                }
-                run.Record(response with { AtomicityGroup = segment.AtomicityGroup });
-            }
-
-            run.GroupSucceeded[segment.AtomicityGroup] = allSucceeded;
-            if (run.StopOnError && !allSucceeded)
+            var failed = segment.AtomicityGroup is null
+                ? await ProcessNonAtomicSegmentAsync(run, segment.Requests, cancellationToken)
+                : await ProcessAtomicSegmentAndRecordAsync(run, segment, cancellationToken);
+            if (run.StopOnError && failed)
             {
                 break;
             }
@@ -147,6 +127,25 @@ internal sealed partial class ODataBatchHandler
                 Responses = run.Responses.ToArray()
             },
             run.ResolvedRequests.ToImmutableArray());
+    }
+
+    private async Task<bool> ProcessAtomicSegmentAndRecordAsync(
+        BatchRun run, BatchSegment segment, CancellationToken cancellationToken)
+    {
+        run.ResolvedRequests.AddRange(segment.Requests);
+        var groupResponses = await ProcessAtomicSegmentAsync(run, segment, cancellationToken);
+        var allSucceeded = true;
+        foreach (var response in groupResponses)
+        {
+            if (response.Status >= 400)
+            {
+                allSucceeded = false;
+            }
+            run.Record(response with { AtomicityGroup = segment.AtomicityGroup });
+        }
+
+        run.GroupSucceeded[segment.AtomicityGroup!] = allSucceeded;
+        return !allSucceeded;
     }
 
     // A group split by other requests is refused whole, before any of its parts run.

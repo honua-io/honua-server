@@ -128,7 +128,7 @@ public sealed class ODataCloudNativeRegressionTests
         var handler = new ODataAggregationHandler(reader, stream, null!);
 
         await handler.ProcessAggregationAsync(
-            new ODataAggregationRequest(41, Resource(), "aggregate($count as n)", "https://example.test"),
+            new ODataAggregationRequest(41, Resource(), "aggregate($count as n)") { BaseUrl = "https://example.test" },
             CancellationToken.None);
 
         observed.Should().NotBeNull();
@@ -146,7 +146,7 @@ public sealed class ODataCloudNativeRegressionTests
         var handler = new ODataAggregationHandler(Substitute.For<IFeatureReader>(), stream, null!);
 
         var act = () => handler.ProcessAggregationAsync(
-            new ODataAggregationRequest(41, Resource(), apply, "https://example.test"),
+            new ODataAggregationRequest(41, Resource(), apply) { BaseUrl = "https://example.test" },
             CancellationToken.None);
 
         await act.Should().ThrowAsync<Honua.Core.Exceptions.ValidationException>().WithMessage("*10000*");
@@ -164,7 +164,7 @@ public sealed class ODataCloudNativeRegressionTests
         var handler = new ODataAggregationHandler(reader, null, null!, maxInputRows: 2);
 
         var act = () => handler.ProcessAggregationAsync(
-            new ODataAggregationRequest(41, Resource(), apply, "https://example.test"),
+            new ODataAggregationRequest(41, Resource(), apply) { BaseUrl = "https://example.test" },
             CancellationToken.None);
 
         await act.Should().ThrowAsync<Honua.Core.Exceptions.ValidationException>().WithMessage("*maximum input row count of 2*");
@@ -185,7 +185,7 @@ public sealed class ODataCloudNativeRegressionTests
         var resource = AmountResource();
 
         var result = await handler.ProcessAggregationAsync(
-            new ODataAggregationRequest(41, resource, "aggregate(amount with sum as s, $count as n)", "https://example.test"),
+            new ODataAggregationRequest(41, resource, "aggregate(amount with sum as s, $count as n)") { BaseUrl = "https://example.test" },
             CancellationToken.None);
 
         captured.Should().NotBeNull();

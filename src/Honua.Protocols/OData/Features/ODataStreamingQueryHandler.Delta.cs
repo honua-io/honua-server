@@ -165,7 +165,7 @@ internal sealed partial class ODataStreamingQueryHandler
         }
 
         var bytes = await WriteDeltaResponseBytesAsync(
-            context, snapshot, (offset, pageSize, ODataUtilityService.GetBaseUrl(context.Request)), cancellationToken).ConfigureAwait(false);
+            snapshot, (context, offset, pageSize, ODataUtilityService.GetBaseUrl(context.Request)), cancellationToken).ConfigureAwait(false);
         ODataCrsUtilities.SetFeatureResponseHeaders(context, resource.ReadSrid() ?? 4326);
         ODataUtilityService.ApplyTrackChangesPreference(context);
         HonuaTelemetry.SetSuccess(Activity.Current, (int)Math.Min(pageSize, SnapshotRows(snapshot).Length - offset));
@@ -173,11 +173,11 @@ internal sealed partial class ODataStreamingQueryHandler
     }
 
     private static async Task<byte[]> WriteDeltaResponseBytesAsync(
-        HttpContext context,
         ODataQuerySnapshot snapshot,
-        (int Offset, int PageSize, string BaseUrl) pageSpec,
+        (HttpContext Context, int Offset, int PageSize, string BaseUrl) pageSpec,
         CancellationToken cancellationToken)
     {
+        var context = pageSpec.Context;
         var isV4 = ODataProtocolHeaders.GetResponseVersion(context) == ODataProtocolHeaders.V4CompatibleVersion;
         var ieee754 = ODataProtocolHeaders.IsIeee754Compatible(context.Request, snapshot.Query.Format);
         using var response = new MemoryStream();

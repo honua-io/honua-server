@@ -103,7 +103,7 @@ public sealed class ODataApplyPipelineTests
         };
 
         var result = await handler.ProcessAggregationAsync(
-            new ODataAggregationRequest(1, resource, $"aggregate(val with {function} as Total)", "https://example.test") { PublicLayerId = 1 },
+            new ODataAggregationRequest(1, resource, $"aggregate(val with {function} as Total)") { BaseUrl = "https://example.test", PublicLayerId = 1 },
             CancellationToken.None);
 
         var row = Assert.IsType<Dictionary<string, object?>>(Assert.Single(result.Value));
@@ -134,7 +134,7 @@ public sealed class ODataApplyPipelineTests
         };
 
         var result = await handler.ProcessAggregationAsync(
-            new ODataAggregationRequest(1, resource, "groupby((REGION), aggregate(REVENUE with sum as total))", "https://example.test") { PublicLayerId = 1 },
+            new ODataAggregationRequest(1, resource, "groupby((REGION), aggregate(REVENUE with sum as total))") { BaseUrl = "https://example.test", PublicLayerId = 1 },
             CancellationToken.None);
 
         var row = Assert.IsType<Dictionary<string, object?>>(Assert.Single(result.Value));

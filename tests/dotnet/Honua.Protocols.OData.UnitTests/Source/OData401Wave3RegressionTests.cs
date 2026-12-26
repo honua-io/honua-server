@@ -40,12 +40,16 @@ public sealed class OData401Wave3RegressionTests
     };
 
     [UnitTheory]
-    [InlineData("odata.continue-on-error", true)]
-    [InlineData("continue-on-error", true)]
-    [InlineData("return=minimal", false)]
-    [InlineData(null, false)]
-    public void HasContinueOnErrorPreference_MatchesODataTokens(string? prefer, bool expected)
-        => ODataUtilityService.HasContinueOnErrorPreference(prefer).Should().Be(expected);
+    [InlineData("odata.continue-on-error")]
+    [InlineData("continue-on-error")]
+    public void HasContinueOnErrorPreference_MatchingTokens_ReturnsTrue(string prefer)
+        => ODataUtilityService.HasContinueOnErrorPreference(prefer).Should().BeTrue();
+
+    [UnitTheory]
+    [InlineData("return=minimal")]
+    [InlineData(null)]
+    public void HasContinueOnErrorPreference_OtherValues_ReturnsFalse(string? prefer)
+        => ODataUtilityService.HasContinueOnErrorPreference(prefer).Should().BeFalse();
 
     [UnitFact]
     public void WriteDeltaRow_OData40_UsesDeletedEntityFormat()
@@ -100,12 +104,13 @@ public sealed class OData401Wave3RegressionTests
         var schema = new ODataApplyResultSchema(
             new ParsedAggregation { Type = AggregationType.GroupBy, GroupByFields = ["name"], Aggregates = [new AggregateExpression("total", "sum", "total")] },
             new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var queryService = CreateQueryService();
         var options = new ODataApplyResultOptions("total desc", new ODataResultPage(0, 1), ODataResultCount.Included)
         {
-            Filter = "total gt 10"
+            Filter = "total gt 10",
+            ApplyFilter = queryService.ApplyBasicFilter
         };
-        var queryService = CreateQueryService();
-        var shaped = ODataApplyResultShaper.Shape(input, schema, options, queryService.ApplyBasicFilter);
+        var shaped = ODataApplyResultShaper.Shape(input, schema, options);
         shaped.Count.Should().Be(2);
         shaped.Value.Should().ContainSingle();
         ((Dictionary<string, object?>)shaped.Value[0])["name"].Should().Be("b");
@@ -122,8 +127,9 @@ public sealed class OData401Wave3RegressionTests
         var bbox = BoundingBox.Create(-10, -10, 10, 10, 4326);
 
         await handler.ProcessAggregationAsync(
-            new ODataAggregationRequest(1, NumericResource(), "aggregate($count as n)", "https://example.test")
+            new ODataAggregationRequest(1, NumericResource(), "aggregate($count as n)")
             {
+                BaseUrl = "https://example.test",
                 PublicLayerId = 1,
                 Bbox = bbox
             },
@@ -150,9 +156,8 @@ public sealed class OData401Wave3RegressionTests
             new ODataAggregationRequest(
                 1,
                 NumericResource(),
-                "aggregate(big with min as minBig, big with max as maxBig, dec with min as minDec, dec with max as maxDec)",
-                "https://example.test")
-            { PublicLayerId = 1 },
+                "aggregate(big with min as minBig, big with max as maxBig, dec with min as minDec, dec with max as maxDec)")
+            { BaseUrl = "https://example.test", PublicLayerId = 1 },
             CancellationToken.None);
 
         var row = (Dictionary<string, object?>)result.Value[0];

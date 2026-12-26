@@ -315,19 +315,21 @@ internal sealed partial class ODataSearchService
             new ODataAggregationRequest(
                 resolvedLayer.StorageLayerId,
                 resource,
-                applyExpression,
-                baseUrl)
+                applyExpression)
             {
+                BaseUrl = baseUrl,
                 Filter = filter,
                 PublicLayerId = resolvedLayer.PublicLayerId,
                 Bbox = request.Bbox
             },
             cancellationToken);
+        var shapeOptions = request.ResultOptions is { Filter.Length: > 0 } opts
+            ? opts with { ApplyFilter = _queryService.ApplyBasicFilter }
+            : request.ResultOptions;
         return ODataApplyResultShaper.Shape(
             result,
             new(aggregation, ODataDecimalText.FieldsOf(resource)),
-            request.ResultOptions,
-            request.ResultOptions?.Filter is { Length: > 0 } ? _queryService.ApplyBasicFilter : null);
+            shapeOptions);
     }
 
     private static ParsedAggregation[] ParseApplyPipeline(string applyExpression)
