@@ -655,7 +655,13 @@ internal sealed class ODataCrudHandler(
                 new AuthorizedReadBinding(context, layerValidation, updateStorageLayerId), effectiveToken).ConfigureAwait(false);
             result = await _crudService.UpdateFeatureAsync(new ODataUpdateRequest(
                 layerId, objectId, payload, baseUrl, ifMatch, ifNoneMatch, updateStorageLayerId,
-                replace, layerValidation.Resource, reader), effectiveToken);
+                replace, layerValidation.Resource, reader)
+            {
+                BodyETag = ReadBodyETag(context.Request, payload),
+                CallerSchema = replace
+                    ? await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false)
+                    : null
+            }, effectiveToken);
         }
         if (result.IsSuccess)
         {
@@ -823,6 +829,11 @@ internal sealed class ODataCrudHandler(
 
         return ODataUtilityService.CreateResultFromCrudResult(context, result);
     }
+
+    private static string? ReadBodyETag(HttpRequest request, ParsedFeaturePayload payload)
+        => ODataProtocolHeaders.IsPayloadBeforeV401(
+            request.Headers[ODataProtocolHeaders.ODataVersionHeader],
+            request.Headers[ODataProtocolHeaders.ODataMaxVersionHeader]) ? null : payload.ETag;
 
     private static async Task<(ODataFeatureRequest? Request, IResult? Error)> ReadFeatureRequestAsync(
         HttpContext context,

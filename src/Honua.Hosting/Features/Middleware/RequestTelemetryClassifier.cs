@@ -938,7 +938,7 @@ internal static class RequestTelemetryClassifier
 
     internal static int ResolveServingStatusCode(HttpContext context, string protocol)
     {
-        var statusCode = context.Response.StatusCode;
+        var statusCode = ServedOutcome.ResolveStatusCode(context);
         if (!string.Equals(protocol, HonuaTelemetry.Protocols.Grpc, StringComparison.Ordinal) ||
             statusCode != StatusCodes.Status200OK)
         {

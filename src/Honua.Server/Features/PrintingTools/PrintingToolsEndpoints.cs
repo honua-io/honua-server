@@ -509,7 +509,15 @@ internal static partial class PrintingToolsEndpoints
         var jobId = Guid.NewGuid().ToString("N");
         var totalElements = 1 + (webMap.OperationalLayers?.Length ?? 0); // map frame + layers
         var submitter = CaptureSubmitter(context);
-        var job = new PrintJob(jobId, webMap, format, templateName, dpi, totalElements, submitter);
+        // Resolve the temporary-file owner binding key from the live request principal.
+        // The background worker restores a JobSecurityContext whose AuthenticationType
+        // intentionally marks it as non-live and strips framework claim provenance, so
+        // deriving the owner key from the restored principal would not match GET /temp/{id}.
+        var temporaryFileOwnerKey = TemporaryFilePrincipalKey.ResolveForStorage(context.User);
+        var job = new PrintJob(jobId, webMap, format, templateName, dpi, totalElements, submitter)
+        {
+            TemporaryFileOwnerKey = temporaryFileOwnerKey
+        };
 
         // Persist progress BEFORE publishing to the channel so a fast worker
         // cannot finish and have its Completed state overwritten by a late Queued write.

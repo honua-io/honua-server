@@ -35,6 +35,11 @@ internal static class ApiKeyAuthenticationFailure
                 && context.GetEndpoint()?.Metadata.GetMetadata<EndpointValidatesApiKeyHeader>() is null);
     }
 
+    internal static bool IsBearerFailure(HttpContext context)
+        => (IsMarked(context, BearerFailureKey) || IsMarked(context, RefusedBearerCredentialKey))
+            && !IsMarked(context, RefusedCredentialKey)
+            && !IsMarked(context, ApiKeyHeaderFailureKey);
+
     private static bool IsMarked(HttpContext context, object key)
         => context.Items.TryGetValue(key, out var failure) && failure is true;
 
@@ -229,9 +234,7 @@ internal static class ApiKeyAuthenticationFailure
                 return;
             }
 
-            if ((IsMarked(context, BearerFailureKey) || IsMarked(context, RefusedBearerCredentialKey)) &&
-                !IsMarked(context, RefusedCredentialKey) &&
-                !IsMarked(context, ApiKeyHeaderFailureKey))
+            if (IsBearerFailure(context))
             {
                 AuthenticationChallenge.AppendUniqueChallenge(context, "Bearer");
                 await StandardErrorResponseFormatter.WriteErrorAsync(

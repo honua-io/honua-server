@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Honua.Server.Features.Identity.Scim.Models;
@@ -102,6 +103,8 @@ public sealed class ScimResourceType
 
 public sealed class ScimSchemaResource
 {
+    public IReadOnlyList<string> Schemas { get; init; } = [ScimSchemas.Schema];
+
     public string? Id { get; init; }
 
     public string? Name { get; init; }
@@ -149,7 +152,8 @@ public sealed class ScimUser
 
     public string? DisplayName { get; init; }
 
-    public bool Active { get; init; } = true;
+    // A boolean or its text; Undefined when the request does not name it.
+    public JsonElement Active { get; init; }
 
     public IReadOnlyList<ScimEmail>? Emails { get; init; }
 
@@ -206,6 +210,7 @@ public sealed class ScimListResponse<T>
 
     public int ItemsPerPage { get; init; }
 
+    [JsonPropertyName("Resources")]
     public IReadOnlyList<T> Resources { get; init; } = [];
 }
 
@@ -222,7 +227,7 @@ public sealed class ScimPatchOperation
 
     public string? Path { get; init; }
 
-    public System.Text.Json.JsonElement? Value { get; init; }
+    public JsonElement? Value { get; init; }
 }
 
 public sealed class ScimError
@@ -238,8 +243,10 @@ public sealed class ScimError
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = false)]
+[JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(ScimUser))]
 [JsonSerializable(typeof(ScimGroupResource))]
 [JsonSerializable(typeof(ScimListResponse<ScimUser>))]

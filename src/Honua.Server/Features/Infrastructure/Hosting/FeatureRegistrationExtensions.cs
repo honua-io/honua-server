@@ -22,6 +22,7 @@ using Honua.Alerts;
 using Honua.Server.Features.CloudDemo;
 using Honua.Server.Features.DataEnrichment;
 using Honua.Server.Features.Protocols.Cog;
+using Honua.Server.Features.Protocols.Rasters;
 using Honua.Server.Features.Protocols.Coverages.Multidimensional;
 using Honua.Server.Features.Protocols.Zarr;
 #if !HONUA_EXCLUDE_GEOSERVICES
@@ -377,6 +378,7 @@ internal static class FeatureRegistrationExtensions
         endpoints.MapCloudDemoEndpoints();
         endpoints.MapWorkTaskEndpoints();
         endpoints.MapTileJsonEndpoints();
+        endpoints.MapRasterColormapEndpoints();
         endpoints.MapTerrainEndpoints();
         endpoints.MapTravelTimeAreaEndpoints();
         endpoints.MapElevationEndpoints();

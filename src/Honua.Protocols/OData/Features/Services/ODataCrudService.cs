@@ -174,7 +174,7 @@ internal sealed partial class ODataCrudService
             }
 
             var attributesResult = resource.ValidateAttributesV2(
-                payload.Attributes,
+                ODataExactNumbers.Read(payload.Attributes, resource),
                 ValidationExtensions.AttributeValidationMode.Strict);
             if (!attributesResult.IsValid)
             {
@@ -264,6 +264,7 @@ internal sealed partial class ODataCrudService
     {
         var (layerId, objectId, payload, baseUrl, ifMatch, ifNoneMatch, storageLayerId,
             replace, resolvedResource, reader) = request;
+        var conditions = request.Conditions;
         try
         {
             // HTTP callers already resolved and authorized the OData publication. Keep
@@ -303,24 +304,21 @@ internal sealed partial class ODataCrudService
             var currentAttributes = ODataAttributeSerializer.Serialize(existingFeatureValue.Attributes);
             var currentEtag = FeatureVersionToken.Compute(existingFeatureValue, resource);
 
-            if (!string.IsNullOrWhiteSpace(ifMatch) &&
-                !_etagService.MatchesPrecondition(ifMatch, currentEtag))
+            if (conditions.DescribeFailure(_etagService, currentEtag) is { } failedCondition)
             {
-                return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed(
-                    "ETag does not match the current resource.");
+                return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed(failedCondition);
             }
 
-            if (!string.IsNullOrWhiteSpace(ifNoneMatch) &&
-                !_etagService.IsModified(ifNoneMatch, currentEtag))
+            if (replace && request.CallerSchema is { } callerSchema &&
+                EditProcessor.DescribeReplaceAttributeRejection(callerSchema, payload.Attributes) is { } missingFields)
             {
-                return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed(
-                    "Resource has not changed.");
+                return ODataCrudResult<Dictionary<string, object?>>.BadRequest(missingFields);
             }
 
             // PATCH merges a read snapshot, so protect that snapshot inside the write
             // transaction even without If-Match. Otherwise an omitted property or
             // geometry could overwrite a concurrent edit. Unconditional PUT is a replacement.
-            var expectedStateToken = !replace || !string.IsNullOrWhiteSpace(ifMatch)
+            var expectedStateToken = !replace || conditions.ExpectsVersion
                 ? FeatureStateToken.FromReadSnapshot(existingFeatureValue)
                 : null;
 
@@ -344,7 +342,8 @@ internal sealed partial class ODataCrudService
             var mergedAttributes = replace
                 ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, object?>(existingFeatureValue.Attributes, StringComparer.OrdinalIgnoreCase);
-            var submittedAttributes = UpdateEchoes.Omit(resource, payload.Attributes, existingFeatureValue.Attributes);
+            var submittedAttributes = UpdateEchoes.Omit(
+                resource, ODataExactNumbers.Read(payload.Attributes, resource), existingFeatureValue.Attributes);
             if (submittedAttributes.Count > 0)
             {
                 var attributesResult = resource.ValidateUpdateV2(
@@ -391,21 +390,17 @@ internal sealed partial class ODataCrudService
             if (editResult.Result is { } updateEditResult &&
                 updateEditResult.UpdateResults.Any(static result => result.IsPreconditionFailure))
             {
-                if (!string.IsNullOrWhiteSpace(ifMatch) || !string.IsNullOrWhiteSpace(ifNoneMatch))
+                if (!conditions.IsEmpty)
                 {
                     var current = updateEditResult.UpdateResults.First(static result => result.IsPreconditionFailure).PreconditionFailureFeature;
-                    if (!current.HasValue && !string.IsNullOrWhiteSpace(ifMatch))
+                    if (!current.HasValue && conditions.ExpectsVersion)
                     {
                         return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed("Resource no longer exists.");
                     }
-                    if (current.HasValue)
+                    if (current.HasValue &&
+                        conditions.DescribeFailure(_etagService, FeatureVersionToken.Compute(current.Value, resource)) is not null)
                     {
-                        var latestEtag = FeatureVersionToken.Compute(current.Value, resource);
-                        if ((!string.IsNullOrWhiteSpace(ifMatch) && !_etagService.MatchesPrecondition(ifMatch, latestEtag)) ||
-                            (!string.IsNullOrWhiteSpace(ifNoneMatch) && !_etagService.IsModified(ifNoneMatch, latestEtag)))
-                        {
-                            return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed("The conditional request does not match the current resource.");
-                        }
+                        return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed("The conditional request does not match the current resource.");
                     }
                 }
 

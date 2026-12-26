@@ -820,7 +820,7 @@ internal sealed partial class FeatureServerQueryHandler(
                     new(queryLayer.Target, query, ExtentFallback.Sequential), cancellationToken).ConfigureAwait(false);
                 stopwatch.Stop();
                 FeatureServerLog.QueryExecuted(_logger, "extent", serviceId, layerId, stopwatch.Elapsed.TotalMilliseconds);
-                extent ??= await ResolveExtentFallbackAsync(context, validatedParams, queryLayer.Resource, outputSrid, cancellationToken);
+                // Do not substitute the layer's declared bbox: callers cannot distinguish it from a computed extent.
                 HonuaTelemetry.SetSuccess(featureActivity, (int)Math.Min(extentCount, int.MaxValue));
                 var extentInfo = extent.HasValue ? extent.Value.ToExtentInfo() : null;
 
@@ -1530,8 +1530,10 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             // RFC 7946 section 4 fixes GeoJSON coordinates to WGS84, so f=geojson answers in
             // WGS84 whatever outSR asks for. GSR clients pair f=geojson with the service's own
-            // spatial reference (3857 on MapServer) and must still get features.
+            // spatial reference (3857 on MapServer) and must still get features. Declare the
+            // actual coordinate system in Content-Crs rather than returning WGS84 silently.
             outputSrid = wgs84Srid;
+            context.Response.Headers["Content-Crs"] = $"<{CrsIdentifier.Crs84Uri}>";
         }
 
         var isCloudNativeFormat = string.Equals(format, "parquet", StringComparison.OrdinalIgnoreCase)
@@ -2075,7 +2077,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 new(queryLayer.Target, query, ExtentFallback.Concurrent), cancellationToken).ConfigureAwait(false);
             stopwatch.Stop();
             FeatureServerLog.QueryExecuted(_logger, "extent", serviceId, layerId, stopwatch.Elapsed.TotalMilliseconds);
-            extent ??= await ResolveExtentFallbackAsync(context, validatedParams, queryLayer.Resource, outputSrid, cancellationToken).ConfigureAwait(false);
+            // Do not substitute the layer's declared bbox: callers cannot distinguish it from a computed extent.
             return new QueryResponse
             {
                 Extent = extent.HasValue ? extent.Value.ToExtentInfo() : null,
@@ -2196,79 +2198,6 @@ internal sealed partial class FeatureServerQueryHandler(
     private sealed class StreamingResult : IResult
     {
         public Task ExecuteAsync(HttpContext httpContext) => Task.CompletedTask;
-    }
-
-    internal static async ValueTask<FeatureExtent?> ResolveExtentFallbackAsync(
-        HttpContext context,
-        QueryParameters queryParams,
-        MetadataV2Object resource,
-        int? outputSrid,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(queryParams);
-        ArgumentNullException.ThrowIfNull(resource);
-
-        var bbox = resource.ReadBbox();
-        if (!CanFallbackToLayerExtent(queryParams) || bbox is null)
-        {
-            return null;
-        }
-
-        var layerExtent = FeatureExtent.Create(
-            bbox.West,
-            bbox.South,
-            bbox.East,
-            bbox.North,
-            resource.ReadSrid() ?? SpatialReference.WGS84.Wkid);
-        if (!outputSrid.HasValue || outputSrid.Value == layerExtent.SpatialReference)
-        {
-            return layerExtent;
-        }
-
-        var transformService = context.RequestServices.GetService<ICoordinateTransformService>();
-        if (transformService is null)
-        {
-            return null;
-        }
-
-        var transformedExtent = await transformService.TransformExtentAsync(
-            layerExtent.MinX,
-            layerExtent.MinY,
-            layerExtent.MaxX,
-            layerExtent.MaxY,
-            layerExtent.SpatialReference,
-            outputSrid.Value,
-            cancellationToken);
-
-        return transformedExtent.HasValue
-            ? FeatureExtent.Create(
-                transformedExtent.Value.MinX,
-                transformedExtent.Value.MinY,
-                transformedExtent.Value.MaxX,
-                transformedExtent.Value.MaxY,
-                outputSrid.Value)
-            : null;
-    }
-
-    internal static bool CanFallbackToLayerExtent(QueryParameters queryParams)
-    {
-        ArgumentNullException.ThrowIfNull(queryParams);
-
-        if (queryParams.ObjectIds is not null ||
-            !string.IsNullOrWhiteSpace(queryParams.Geometry) ||
-            !string.IsNullOrWhiteSpace(queryParams.Time))
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(queryParams.Where))
-        {
-            return true;
-        }
-
-        var normalizedWhere = string.Concat(queryParams.Where.Where(ch => !char.IsWhiteSpace(ch)));
-        return string.Equals(normalizedWhere, "1=1", StringComparison.Ordinal);
     }
 
     private static ValidationResult ValidateBboxAreaLimit(

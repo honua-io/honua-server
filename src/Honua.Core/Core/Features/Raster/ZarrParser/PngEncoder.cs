@@ -6,7 +6,7 @@ using System.IO.Compression;
 
 namespace Honua.Core.Features.Raster.ZarrParser;
 
-internal static class PngEncoder
+public static class PngEncoder
 {
     private static readonly byte[] Signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 

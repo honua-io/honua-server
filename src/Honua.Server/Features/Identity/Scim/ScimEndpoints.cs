@@ -173,7 +173,7 @@ internal static partial class ScimEndpoints
                 ExternalIssuer = options.Value.OidcIssuer,
                 DisplayName = input.DisplayName,
                 Email = email,
-                Active = input.Active,
+                Active = ReadActive(input) is true,
             },
             context.RequestAborted).ConfigureAwait(false);
 
@@ -240,7 +240,7 @@ internal static partial class ScimEndpoints
                     ExternalIssuer = options.Value.OidcIssuer,
                     DisplayName = input.DisplayName,
                     Email = email,
-                    Active = input.Active,
+                    Active = ReadActive(input) is true,
                     // Roles are owned by group membership sync; PUT preserves the current set.
                     Roles = existing?.Roles ?? [],
                 },
@@ -305,7 +305,7 @@ internal static partial class ScimEndpoints
         }
 
         // The dominant IdP PATCH on a user is toggling "active" for deprovision/reactivate.
-        if (!TryResolveActivePatch(patch, out var active))
+        if (ResolveActivePatch(patch.Operations) is not { } active)
         {
             return ScimErrorResult(StatusCodes.Status400BadRequest, "Unsupported PATCH operation; only the 'active' attribute is patchable.", "invalidValue");
         }
@@ -610,7 +610,7 @@ internal static partial class ScimEndpoints
         ExternalId = user.ExternalId,
         UserName = user.UserId,
         DisplayName = user.DisplayName,
-        Active = user.IsActive,
+        Active = JsonSerializer.SerializeToElement(user.IsActive, ScimJsonContext.Default.Boolean),
         Emails = string.IsNullOrWhiteSpace(user.Email)
             ? null
             : [new ScimEmail { Value = user.Email, Primary = true, Type = "work" }],
@@ -655,6 +655,11 @@ internal static partial class ScimEndpoints
         {
             return ScimErrorResult(StatusCodes.Status400BadRequest,
                 $"userName must be at most {MaxUserNameLength} characters.", "invalidValue");
+        }
+
+        if (ReadActive(input) is null)
+        {
+            return ScimErrorResult(StatusCodes.Status400BadRequest, "active must be true or false.", "invalidValue");
         }
 
         if (input.ExternalId?.Trim() is { Length: > MaxExternalIdLength })
@@ -705,67 +710,45 @@ internal static partial class ScimEndpoints
 
     // ---- Patch resolution -------------------------------------------------------------
 
-    private static bool TryResolveActivePatch(ScimPatchRequest patch, out bool active)
+    private static bool? ResolveActivePatch(IReadOnlyList<ScimPatchOperation> operations)
     {
-        active = true;
-        var resolved = false;
-
-        foreach (var op in patch.Operations!)
+        bool? active = null;
+        foreach (var op in operations)
         {
-            var verb = op.Op?.Trim().ToLowerInvariant();
-            if (verb is not ("add" or "replace"))
+            active = ReadActiveOperation(op);
+            if (active is null)
             {
-                return false;
-            }
-
-            // Accept both path-form ({"path":"active","value":true}) and value-object form
-            // ({"value":{"active":false}}) which different IdPs emit.
-            if (string.Equals(op.Path, "active", StringComparison.OrdinalIgnoreCase) && op.Value.HasValue)
-            {
-                if (!TryReadBool(op.Value.Value, out active))
-                {
-                    return false;
-                }
-
-                resolved = true;
-            }
-            else if (string.IsNullOrEmpty(op.Path) && op.Value is { ValueKind: JsonValueKind.Object } obj
-                     && obj.TryGetProperty("active", out var activeProp))
-            {
-                if (!TryReadBool(activeProp, out active))
-                {
-                    return false;
-                }
-
-                resolved = true;
-            }
-            else
-            {
-                return false;
+                return null;
             }
         }
 
-        return resolved;
+        return active;
     }
 
-    private static bool TryReadBool(JsonElement element, out bool value)
+    // Identity providers send either the path "active" with a value, or no path and an object that holds "active".
+    private static bool? ReadActiveOperation(ScimPatchOperation op)
     {
-        switch (element.ValueKind)
-        {
-            case JsonValueKind.True:
-                value = true;
-                return true;
-            case JsonValueKind.False:
-                value = false;
-                return true;
-            case JsonValueKind.String when bool.TryParse(element.GetString(), out var parsed):
-                value = parsed;
-                return true;
-            default:
-                value = false;
-                return false;
-        }
+        JsonElement? active = NamesAttribute(op.Path, "active")
+            ? op.Value
+            : string.IsNullOrEmpty(op.Path) && op.Value is { ValueKind: JsonValueKind.Object } attributes
+                ? ReadAttribute(attributes, "active")
+                : null;
+        return op.Op?.Trim().ToLowerInvariant() is "add" or "replace" && active is { } value
+            ? ParseBoolean(value)
+            : null;
     }
+
+    private static bool? ReadActive(ScimUser input)
+        => input.Active.ValueKind == JsonValueKind.Undefined ? true : ParseBoolean(input.Active);
+
+    // Identity providers send a boolean as true or as the text "True".
+    private static bool? ParseBoolean(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        JsonValueKind.String when bool.TryParse(element.GetString(), out var parsed) => parsed,
+        _ => null,
+    };
 
     private static ScimGroupMemberChange? ResolveMemberPatch(IReadOnlyList<ScimPatchOperation> operations)
     {
@@ -796,7 +779,7 @@ internal static partial class ScimEndpoints
     {
         var verb = op.Op?.Trim().ToLowerInvariant();
         return verb is "add" or "remove"
-            && string.Equals(op.Path, "members", StringComparison.OrdinalIgnoreCase)
+            && NamesAttribute(op.Path, "members")
             && op.Value is { } value
             && ReadMemberValues(value) is { } ids
                 ? (verb, ids)
@@ -812,7 +795,7 @@ internal static partial class ScimEndpoints
 
     private static string? ReadMemberId(JsonElement member)
     {
-        var id = member.ValueKind == JsonValueKind.Object && member.TryGetProperty("value", out var value) ? value : member;
+        var id = member.ValueKind == JsonValueKind.Object && ReadAttribute(member, "value") is { } value ? value : member;
         return id.ValueKind == JsonValueKind.String && id.GetString() is { } text && !string.IsNullOrWhiteSpace(text)
             ? text.Trim()
             : null;

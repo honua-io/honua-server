@@ -163,6 +163,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // Recheck the exact persisted write base. A concurrent graph change is then protected
         // by its ETag; a rejected scope leaves the SQL layer transaction uncommitted.
         ValidatePublicationScope(graph, serviceName, publicationScope, requireExistingScopedService);
+        PublishedServiceOrganization.RequireNewService(graph, serviceName, request);
         var now = DateTimeOffset.UtcNow;
         // Managed storage belongs to the server, even when the source route has a connection ID.
         var storageConnectionId = storage.IsManagedStore ? null : request.ConnectionId;

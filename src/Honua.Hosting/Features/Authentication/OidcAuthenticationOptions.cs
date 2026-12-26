@@ -55,6 +55,10 @@ public sealed class OidcAuthenticationOptions
     // OAuth/OIDC client identifiers (azp or client_id) that identify an agent credential on every route.
     public string[] AgentClientIds { get; set; } = [];
 
+    // Keys of the providers (azuread, google, okta, auth0, oidc) that issue honua.mcp.* scopes.
+    // /mcp offers OAuth sign-in only through these: a token without such a scope can call no tool.
+    public string[] McpAuthorizationProviders { get; set; } = [];
+
     public bool RequireHttps { get; set; } = true;
 
     // Permits OIDC backchannel requests in Production to reach private addresses for configured authority origins; link-local addresses stay blocked.

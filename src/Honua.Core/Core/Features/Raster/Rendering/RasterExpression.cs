@@ -25,7 +25,7 @@ public sealed class RasterExpressionException : Exception
         JsonPointer = jsonPointer;
     }
 
-    public string Code => "expression_invalid";
+    public string Code => RasterRenderErrorCodes.ExpressionInvalid;
 
     public int? Position { get; }
 
@@ -34,6 +34,8 @@ public sealed class RasterExpressionException : Exception
 
 public abstract record RasterExpressionNode
 {
+    internal virtual IReadOnlyList<RasterExpressionNode> Children => [];
+
     internal abstract void WriteCanonicalJson(Utf8JsonWriter writer);
 }
 
@@ -89,6 +91,8 @@ public sealed record RasterAssetBandNode(string Asset, int Band) : RasterExpress
 
 public sealed record RasterUnaryNode(string Operator, RasterExpressionNode Operand) : RasterExpressionNode
 {
+    internal override IReadOnlyList<RasterExpressionNode> Children => [Operand];
+
     internal override void WriteCanonicalJson(Utf8JsonWriter writer)
     {
         writer.WriteStartArray();
@@ -101,6 +105,8 @@ public sealed record RasterUnaryNode(string Operator, RasterExpressionNode Opera
 public sealed record RasterBinaryNode(string Operator, RasterExpressionNode Left, RasterExpressionNode Right)
     : RasterExpressionNode
 {
+    internal override IReadOnlyList<RasterExpressionNode> Children => [Left, Right];
+
     internal override void WriteCanonicalJson(Utf8JsonWriter writer)
     {
         writer.WriteStartArray();
@@ -114,6 +120,8 @@ public sealed record RasterBinaryNode(string Operator, RasterExpressionNode Left
 public sealed record RasterCallNode(string Function, IReadOnlyList<RasterExpressionNode> Arguments)
     : RasterExpressionNode
 {
+    internal override IReadOnlyList<RasterExpressionNode> Children => Arguments;
+
     internal override void WriteCanonicalJson(Utf8JsonWriter writer)
     {
         writer.WriteStartArray();
@@ -144,6 +152,32 @@ public sealed class RasterExpression
     public IReadOnlyList<RasterExpressionNode> Outputs { get; }
 
     public static RasterExpression Parse(string infix) => RasterExpressionParser.Parse(infix);
+
+    public static RasterExpression ParseJson(string json) => RasterJsonExpressionParser.Parse(json);
+
+    internal IEnumerable<RasterExpressionNode> EnumerateNodes()
+    {
+        var pending = new Stack<RasterExpressionNode>(Outputs.Reverse());
+        while (pending.TryPop(out var node))
+        {
+            yield return node;
+            foreach (var child in node.Children.Reverse())
+            {
+                pending.Push(child);
+            }
+        }
+    }
+
+    internal string ToCanonicalJson()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            WriteCanonicalJson(writer);
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
+    }
 
     internal void WriteCanonicalJson(Utf8JsonWriter writer)
     {

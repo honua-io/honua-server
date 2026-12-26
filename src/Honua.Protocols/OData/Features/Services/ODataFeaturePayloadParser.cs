@@ -13,6 +13,7 @@ internal sealed record ParsedFeaturePayload
     public long? ObjectId { get; init; }
     public ODataSpatialGeometry? Geometry { get; init; }
     public bool GeometrySpecified { get; init; }
+    public string? ETag { get; init; }
     public Dictionary<string, object?> Attributes { get; init; } =
         new(StringComparer.OrdinalIgnoreCase);
 }
@@ -51,7 +52,7 @@ internal static class ODataFeaturePayloadParser
         out ParsedFeaturePayload payload,
         out string? errorMessage)
     {
-        payload = new ParsedFeaturePayload();
+        payload = new ParsedFeaturePayload { ETag = ReadETag(properties) };
         errorMessage = null;
 
         if (properties == null)
@@ -104,18 +105,32 @@ internal static class ODataFeaturePayloadParser
             payload = payload with { Attributes = attributes };
         }
 
-        foreach (var (key, value) in properties)
+        foreach (var (key, value) in properties.Where(static property => !ODataUtilityService.IsReservedFeatureProperty(property.Key)))
         {
-            if (ODataUtilityService.IsReservedFeatureProperty(key) ||
-                key.Contains("@odata.", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
             payload.Attributes[key] = value;
         }
 
+        foreach (var annotation in payload.Attributes.Keys.Where(IsAnnotation).ToArray())
+        {
+            payload.Attributes.Remove(annotation);
+        }
+
         return true;
+    }
+
+    // JSON 4.5 and 20: control information and annotations carry an "@" and must not stop the request.
+    private static bool IsAnnotation(string name) => name.Contains('@', StringComparison.Ordinal);
+
+    // OData 4.01 lets a payload leave out the "odata." prefix of control information.
+    public static string? ReadETag(IDictionary<string, object?>? properties)
+    {
+        if (properties is null ||
+            (!TryGetProperty(properties, "@odata.etag", out var value) && !TryGetProperty(properties, "@etag", out value)))
+        {
+            return null;
+        }
+
+        return value is JsonElement { ValueKind: JsonValueKind.String } element ? element.GetString() : value as string;
     }
 
     private static bool TryGetProperty(

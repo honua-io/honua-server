@@ -243,7 +243,10 @@ internal static class StandardErrorResponseFormatter
             """;
         BypassOutputCacheOnErrorEnvelopePolicy.MarkErrorEnvelope(context, errorResponse.StatusCode);
         // WMS 1.3.0 §7.3.3.4: ServiceExceptionReport MUST be returned with HTTP 200 OK.
-        return Results.Content(xmlContent, "application/xml", System.Text.Encoding.UTF8, StatusCodes.Status200OK);
+        return new ErrorEnvelopeResult(
+            Results.Content(xmlContent, "application/xml", System.Text.Encoding.UTF8, StatusCodes.Status200OK),
+            errorResponse.StatusCode,
+            errorResponse.StatusCode);
     }
 
     private static string MapWmsAliasCode(StandardErrorResponse errorResponse)
@@ -264,7 +267,7 @@ internal static class StandardErrorResponseFormatter
         return FormatProblem(context, "https://honua.io/problems/admin", errorResponse, options);
     }
 
-    private static IResult FormatGeoServicesError(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)
+    private static ErrorEnvelopeResult FormatGeoServicesError(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)
     {
         var details = BuildGeoServicesDetails(context, errorResponse, options);
 
@@ -306,13 +309,16 @@ internal static class StandardErrorResponseFormatter
         var forbiddenUsesHttpStatus = errorResponse.StatusCode == StatusCodes.Status403Forbidden &&
             bodyCode == StatusCodes.Status403Forbidden &&
             context.GetEndpoint()?.Metadata.GetMetadata<GeoServicesForbiddenHttpStatusMetadata>() is not null;
+        var endpointUsesHttpStatus =
+            context.GetEndpoint()?.Metadata.GetMetadata<GeoServicesErrorHttpStatusMetadata>() is not null;
 
-        return Results.Json(
+        var envelope = Results.Json(
             apiErrorResponse,
             LimitsEnforcementJsonContext.Default.ApiErrorResponse,
-            statusCode: options.GeoServicesUseHttpStatus || forbiddenUsesHttpStatus
+            statusCode: options.GeoServicesUseHttpStatus || forbiddenUsesHttpStatus || endpointUsesHttpStatus
                 ? errorResponse.StatusCode
                 : StatusCodes.Status200OK);
+        return new ErrorEnvelopeResult(envelope, errorResponse.StatusCode, bodyCode);
     }
 
     private static IResult FormatGenericError(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)
@@ -327,23 +333,23 @@ internal static class StandardErrorResponseFormatter
         StandardErrorResponse errorResponse,
         ErrorResponseFormatterOptions options)
     {
-        var detail = BuildDetailWithExtras(errorResponse, options);
-        return string.IsNullOrWhiteSpace(options.MachineCode)
-            ? ProblemDetailsHelpers.CreateProblem(
-                context,
-                type,
-                errorResponse.StatusCode,
-                errorResponse.Title,
-                detail)
-            : ProblemDetailsHelpers.CreateProblem(
-                context,
-                type,
-                errorResponse.StatusCode,
-                errorResponse.Title,
-                detail,
-                options.MachineCode!,
-                options.Retryable,
-                options.RetryAfterSeconds);
+        var problem = ProblemDetailsHelpers.CreateProblemDetails(
+            type,
+            errorResponse.StatusCode,
+            errorResponse.Title,
+            BuildDetailWithExtras(errorResponse, options),
+            ProblemDetailsHelpers.BuildInstance(context),
+            context);
+        return ProblemDetailsHelpers.ToResult(string.IsNullOrWhiteSpace(options.MachineCode)
+            ? problem
+            : problem with
+            {
+                Code = options.MachineCode,
+                Position = options.Position,
+                JsonPointer = options.JsonPointer,
+                Retryable = options.Retryable,
+                RetryAfterSeconds = options.RetryAfterSeconds,
+            });
     }
 
     private static string[]? BuildGeoServicesDetails(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)

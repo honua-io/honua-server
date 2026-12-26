@@ -40,7 +40,7 @@ public sealed class HealthProbesDuringDatabaseOutageTests
     public async Task ProductionHost_WhenDatabaseIsUnavailable_StaysLiveAndReportsNotReady(DatabaseOutage outage)
     {
         await using var container = new PostgreSqlBuilder()
-            .WithImage("postgis/postgis:18-3.6")
+            .WithImage(PostgresFixture.DefaultImage)
             .WithDatabase("honua_probe_outage_test")
             .WithUsername("postgres")
             .WithPassword("outage_test_password")

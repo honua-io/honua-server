@@ -134,7 +134,7 @@ Instead of stitching the endpoints above and inventing your own "is the system h
 
 > Call `GET /api/v1/operate/status`; Console/Operate routes are not exposed by the OpenAPI explorer. Honua Console's **Operate → Health** view shows the related operational snapshot from `GET /api/v1/admin/observability/ops-health` (and its history from `/api/v1/admin/observability/ops-health/history`).
 
-It returns a server-computed `status` (`healthy` / `degraded` / `unhealthy`) with the machine-readable `reasons` that drove it, per-domain rollups (`deploys`, `jobs`, `alerts`, `migrations`, `findings`, `telemetryBackends`) each carrying a `source` hint you can drill down to, and a `schemaVersion` + `generatedAt` so a consumer can version its parsing. The verdict rules are fixed and documented server-side: the health-check roll-up being `Unhealthy` ⇒ `unhealthy`; a `Critical` finding, a deploy parked in manual intervention, dead-lettered alerts, or an impaired dispatcher ⇒ `degraded`; otherwise `healthy`.
+It returns a server-computed `status` (`healthy` / `degraded` / `unhealthy`) with the machine-readable `reasons` that drove it, per-domain rollups (`deploys`, `jobs`, `alerts`, `migrations`, `findings`, `telemetryBackends`) each carrying a `source` hint you can drill down to, and a `schemaVersion` + `generatedAt` so a consumer can version its parsing. The verdict rules are fixed and documented server-side: the health-check roll-up being `Unhealthy` ⇒ `unhealthy`; the roll-up being `Degraded`, a `Critical` finding, a deploy parked in manual intervention, dead-lettered alerts, or an impaired dispatcher ⇒ `degraded`; otherwise `healthy`.
 
 Honua Console's Operate views read the same server-owned APIs described here.
 
@@ -151,7 +151,7 @@ Slo__Availability__RollingWindowSeconds=300
 The server does not compute platform availability, burn rate, or error budget from its in-process
 reservoir. Instead, `slo.nodeLocalRetainedTail` names that reservoir honestly as `replica-local`, marks
 `isPlatformSli: false`, and exposes its configured capacity, retained population, samples overwritten
-since reset, actual oldest/newest retained ages, HTTP-5xx-only success ratio, and reset behavior. A
+since reset, actual oldest/newest retained ages, a success ratio that counts only server errors (5xx, in-band ones included), and reset behavior. A
 rolling replacement resets that diagnostic on one replica; it never changes the platform verdict.
 
 ### Read-only ops credential
@@ -160,7 +160,7 @@ Provision an ops-reader credential so a status dashboard or copilot can read the
 
 With a full-admin credential, `POST /api/v1/admin/api-keys` with `{"name":"ops-dashboard","permissions":["ops:read"]}` — see [Authenticate clients](../secure/authentication.md#2-create-scoped-api-keys-for-automation) for the call.
 
-The returned key authorizes the read-only ops surfaces — `GET /api/v1/operate/status`, `GET /api/v1/admin/observability/{ops-health,findings}`, and `GET /api/v1/admin/observability/alerts` (mapped only when the experimental `Capabilities:Experimental:alerts.geofence:Enabled=true` is set; otherwise every `/api/v1/admin/observability/alerts*` route returns `404` for every credential, and `GET /api/v1/operate/status` reports `domains.alerts.enabled: false` unless `Alerts:Ops:Enabled=true`) — but is rejected with a `403` on every mutating ops operation (deploy rollback/promote/submit, `findings/{id}/propose`, alert `acknowledge`/`suppress`/`resolve`) and on non-ops admin surfaces such as key management. Full-admin keys and client-certificate admins are unaffected.
+The returned key authorizes the read-only ops surfaces — `GET /api/v1/operate/status`, `GET /api/v1/admin/observability/{ops-health,findings}`, and `GET /api/v1/admin/observability/alerts` (mapped only when the experimental `Capabilities:Experimental:alerts.geofence:Enabled=true` is set; otherwise every `/api/v1/admin/observability/alerts*` route returns `404` for every credential, and `GET /api/v1/operate/status` reports `domains.alerts.enabled: false`, whatever `Alerts:Ops:Enabled` says) — but is rejected with a `403` on every mutating ops operation (deploy rollback/promote/submit, `findings/{id}/propose`, alert `acknowledge`/`suppress`/`resolve`) and on non-ops admin surfaces such as key management. Full-admin keys and client-certificate admins are unaffected.
 
 ## Steps
 
@@ -185,6 +185,16 @@ endpoints:
 ```
 
 A plain Prometheus `scrape_config` takes the same `authorization` block (`type: ApiKey` plus `credentials_file`). On `/metrics` and the Admin API, `Authorization: Bearer` does not carry an API key. For OTLP export instead of scraping, set the standard `OTEL_*` variables (for example `OTEL_EXPORTER_OTLP_ENDPOINT`) and metrics, traces and logs flow to your collector.
+
+A raster worker (`honua-worker-gdal`) serves no HTTP endpoint, so there is nothing to scrape. Set the same `OTEL_EXPORTER_OTLP_ENDPOINT` on the worker and it pushes its metrics and traces to your collector. Without a collector, Prometheus can receive the metrics itself: start it with `--web.enable-otlp-receiver`, as the bundled compose file does, and give the worker these settings. Prometheus stores no traces, so tracing is off here:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://prometheus:9090/api/v1/otlp
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+Tracing__Enabled=false
+```
+
+[Raster execution telemetry](../../reference/raster-execution-telemetry.md) lists the series, their labels and what they never contain.
 
 > Verify the configured Prometheus target is **UP** and inspect the scraped `honua_*` series; `/metrics` is a scraper endpoint, not an OpenAPI-explorer operation.
 
@@ -244,7 +254,7 @@ Expected: `Healthy` followed by a JSON health snapshot with status fields.
 
 - **Request health**: error rate and p95 latency from `/metrics` — these same signals gate automatic deploy rollback (see [Upgrade and roll back](upgrade-and-rollback.md)).
 - **Connection pool**: `GET /monitoring/metrics/connection-pool` for utilization, failures, and timeouts; tune with [Scale and tune performance](scaling-and-performance.md).
-- **Jobs and workflows**: durable job history at `GET /api/v1/admin/jobs`, per-job logs at `/api/v1/admin/jobs/{jobId}/logs`, and the Operate event timeline at `GET /api/v1/admin/observability/events?kind=job`. Workflow runs are covered in [Automate workflows](../query-analyze/automate-workflows.md).
+- **Jobs and workflows**: durable job history at `GET /api/v1/admin/jobs`, per-job logs at `/api/v1/admin/jobs/{jobId}/logs`, the estimate and actual resource use of a raster job under `rasterExecution` in `GET /api/v1/admin/jobs/{jobId}`, and the Operate event timeline at `GET /api/v1/admin/observability/events?kind=job`. Workflow runs are covered in [Automate workflows](../query-analyze/automate-workflows.md).
 - **License state**: surfaced under `license` in `/healthz/metrics` and `/monitoring/health/production`.
 
 ## Troubleshoot
@@ -252,6 +262,7 @@ Expected: `Healthy` followed by a JSON health snapshot with status fields.
 - **`/metrics` returns 401 or 403** — the endpoint requires the `Admin` policy. A `401` means the scrape sent no credential: add the `X-API-Key` header (or an OIDC bearer token). A `403` means the credential is not an admin one. Scrape it with an admin credential, or keep it on an interface Prometheus can reach and your users cannot.
 - **`/metrics` returns 404** — the path was moved with `Observability__Prometheus__Path`, or no meter provider is registered (the server logs that it skipped mapping the endpoint).
 - **No traces in your backend** — set `OTEL_EXPORTER_OTLP_ENDPOINT`, and check `Tracing__Enabled` has not been turned off; confirm status via `GET /api/v1/admin/observability/telemetry`.
+- **No `raster_*` series** — `raster_execution_queue_age` comes from the server's `/metrics`; every other raster series comes from a worker. Set `OTEL_EXPORTER_OTLP_ENDPOINT` on the worker, not only on the server.
 - **`/healthz/ready` flaps** — usually database connectivity; check `GET /monitoring/health/comprehensive` for the failing dependency. Readiness checks include migrations, PostgreSQL connectivity, the per-replica cache, and feature-change storage. Inspect server logs for the named failing check; a healthy cache alone does not prove durable shared-state availability.
 
 ## Next steps

@@ -182,6 +182,11 @@ internal sealed class Wfs20EditParameterAdapter(
                 feature.Geometry,
                 feature.Attributes,
                 updateMode,
-                EditConstraints.WithExpectedState(FeatureStateToken.FromReadSnapshot(feature))));
+                EditConstraints.WithExpectedState(FeatureStateToken.FromReadSnapshot(feature))) with
+            {
+                PreserveOmittedMaskedAttributes = feature.PreserveOmittedMaskedAttributes,
+                PreserveOmittedGeometry = feature.PreserveOmittedGeometry,
+                ExplicitAttributeRemovals = feature.ExplicitAttributeRemovals
+            });
     }
 }

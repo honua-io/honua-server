@@ -39,6 +39,29 @@ public sealed partial class TemporaryFileServiceTests
         await AssertOwnershipIsolationAsync(cloudService);
         await AssertOwnedReadNeedsARecordedOwnerAsync(localService);
         await AssertOwnedReadNeedsARecordedOwnerAsync(cloudService);
+        await AssertStoreForOwnerAsync(localService);
+        await AssertStoreForOwnerAsync(cloudService);
+    }
+
+    private static async Task AssertStoreForOwnerAsync(ITemporaryFileOwnerKeyStore ownerStore)
+    {
+        var service = (ITemporaryFileService)ownerStore;
+        var owner = CreateManagedAdminApiKeyPrincipal(Guid.NewGuid());
+        var other = CreateManagedAdminApiKeyPrincipal(Guid.NewGuid());
+        var ownerKey = TemporaryFilePrincipalKey.ResolveForStorage(owner)!;
+
+        var url = await ownerStore.StoreTemporaryFileForOwnerAsync(
+            new TemporaryFileOwnerWrite([7, 8, 9], "image/png", ownerKey));
+        var fileId = Path.GetFileName(url);
+
+        (await service.GetTemporaryFileAsync(fileId, owner))!.Value.data.Should().Equal(7, 8, 9);
+        (await service.GetOwnedTemporaryFileAsync(fileId, owner))!.Value.data.Should().Equal(7, 8, 9);
+        (await service.GetTemporaryFileAsync(fileId, other)).Should().BeNull();
+        (await service.GetTemporaryFileAsync(fileId, principal: null)).Should().BeNull();
+
+        var emptyKey = () => ownerStore.StoreTemporaryFileForOwnerAsync(
+            new TemporaryFileOwnerWrite([1], "image/png", " "));
+        await emptyKey.Should().ThrowAsync<ArgumentException>("an explicit owner store must never fall back to anonymous");
     }
 
     private static async Task AssertOwnedReadNeedsARecordedOwnerAsync(ITemporaryFileService service)

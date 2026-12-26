@@ -872,11 +872,9 @@ internal sealed partial class Wfs20Handler
         TransactionFeatureChanges changes,
         CancellationToken cancellationToken)
     {
-        // The shared feature writer currently replaces both geometry and attributes; it
-        // does not carry EditUpdateMode through to the provider. Materialize the merged
-        // row here so a property-only WFS-T update cannot clear omitted fields or geometry.
-        // Only the submitted changes are checked against the update contract (read-only
-        // fields); untouched stored values are carried through unchanged.
+        // Only the submitted changes are validated and sent to the writer; untouched
+        // attributes and omitted geometry stay in the database verbatim so numbers
+        // outside Int64/double precision are never rounded on round-trip.
         var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
         var validatedChanges = RequireValidAttributes(Edits.MutationValidator.ValidateUpdate(
             resource,
@@ -893,7 +891,9 @@ internal sealed partial class Wfs20Handler
             : await Edits.MutationValidator.ValidateGeometryAsync(existing.Geometry, MetadataV2GeometryType.None, cancellationToken).ConfigureAwait(false));
         return Feature.Create(existing.Id, geometry) with
         {
-            Attributes = EditorTrackingBatch.OmitClientValues(resource, existing.Attributes.SetItems(validatedChanges)),
+            Attributes = EditorTrackingBatch.OmitClientValues(resource, validatedChanges),
+            PreserveOmittedMaskedAttributes = true,
+            PreserveOmittedGeometry = !changes.GeometrySpecified,
             ReadStateToken = FeatureStateToken.FromReadSnapshot(existing)
         };
     }

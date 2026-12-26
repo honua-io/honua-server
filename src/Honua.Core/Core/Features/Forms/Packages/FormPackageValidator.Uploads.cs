@@ -36,11 +36,11 @@ public sealed partial class FormPackageValidator
     }
 
     private void ValidateSubmittedAttachments(
-        FormPackageDocument package,
-        (FormSubmissionRequest Request, MetadataV2Object Resource) submission,
+        SubmittedAnswers answers,
+        MetadataV2Object resource,
         List<FormValidationIssue> issues)
     {
-        var (request, _) = submission;
+        var (package, request) = answers;
         if (OperationEquals(request.Operation, FormSubmissionOperations.Delete))
         {
             if (request.Attachments.Length > 0)
@@ -52,7 +52,7 @@ public sealed partial class FormPackageValidator
 
         if (request.Attachments.Length == 0)
         {
-            ValidateRequiredAttachmentFields(package, request, issues);
+            ValidateRequiredAttachmentFields(answers, issues);
             return;
         }
 
@@ -62,8 +62,8 @@ public sealed partial class FormPackageValidator
             return;
         }
 
-        ValidateSubmittedAttachmentDescriptors(package, submission, issues);
-        ValidateRequiredAttachmentFields(package, request, issues);
+        ValidateSubmittedAttachmentDescriptors(package, (request, resource), issues);
+        ValidateRequiredAttachmentFields(answers, issues);
     }
 
     private void ValidateSubmittedAttachmentDescriptors(
@@ -188,10 +188,10 @@ public sealed partial class FormPackageValidator
     }
 
     private static void ValidateRequiredAttachmentFields(
-        FormPackageDocument package,
-        FormSubmissionRequest request,
+        SubmittedAnswers answers,
         List<FormValidationIssue> issues)
     {
+        var package = answers.Package;
         var fieldPolicies = BuildAttachmentFieldPolicies(package.AttachmentPolicy);
         var repeatableSectionIds = package.Sections
             .Where(static section => section.Repeatable && !string.IsNullOrWhiteSpace(section.SectionId))
@@ -206,23 +206,24 @@ public sealed partial class FormPackageValidator
 
         foreach (var field in requiredAttachmentFields)
         {
-            ValidateRequiredAttachmentField(field, (request, repeatableSectionIds), issues);
+            ValidateRequiredAttachmentField(field, (answers, repeatableSectionIds), issues);
         }
     }
 
     private static void ValidateRequiredAttachmentField(
         FormFieldDefinition field,
-        (FormSubmissionRequest Request, HashSet<string> RepeatableSectionIds) context,
+        (SubmittedAnswers Answers, HashSet<string> RepeatableSectionIds) context,
         List<FormValidationIssue> issues)
     {
-        var (request, repeatableSectionIds) = context;
+        var (answers, repeatableSectionIds) = context;
+        var request = answers.Request;
         var fieldId = field.FieldId!;
         if (!string.IsNullOrWhiteSpace(field.SectionId) && repeatableSectionIds.Contains(field.SectionId))
         {
             var rowIds = ResolveRepeatRowIds(request, field.SectionId);
             if (rowIds is not null)
             {
-                var missingRow = rowIds.Any(rowId => !request.Attachments.Any(attachment =>
+                var missingRow = rowIds.Any(rowId => answers.IsVisible(field, rowId) && !request.Attachments.Any(attachment =>
                     string.Equals(attachment.FieldId, fieldId, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(attachment.RepeatFieldId, field.SectionId, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(attachment.RepeatRowId, rowId, StringComparison.Ordinal)));
@@ -235,7 +236,8 @@ public sealed partial class FormPackageValidator
             }
         }
 
-        if (!request.Attachments.Any(attachment => string.Equals(attachment.FieldId, fieldId, StringComparison.OrdinalIgnoreCase)))
+        if (answers.IsVisible(field) &&
+            !request.Attachments.Any(attachment => string.Equals(attachment.FieldId, fieldId, StringComparison.OrdinalIgnoreCase)))
         {
             AddError(issues, "requiredAttachmentMissing", $"Required attachment field '{fieldId}' is missing.", fieldId);
         }

@@ -1156,6 +1156,14 @@ internal sealed class McpToolErrorOutput
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? NextAction { get; set; }
 
+    [JsonPropertyName("correlationId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CorrelationId { get; set; }
+
+    [JsonPropertyName("exceptionType")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExceptionType { get; set; }
+
     [JsonPropertyName("requiresReauthentication")]
     public bool? RequiresReauthentication { get; set; }
 

@@ -119,6 +119,14 @@ discovery, JWKS, and token requests in Production to reach private-network addre
 only for configured authority origins; off-origin endpoints stay public-only and
 link-local metadata addresses remain blocked.
 
+`Oidc__McpAuthorizationProviders__0`, `__1` and so on (default empty) name the
+identity providers whose sign-in `/mcp` offers to agents: `azuread`, `google`, `okta`,
+`auth0`, or `oidc` for the generic provider. Name only a provider that is configured in
+these `Oidc__*` settings and issues `honua.mcp.*` scopes. A provider added in Console cannot
+be named: `/mcp` does not accept its tokens. While the list names no configured provider,
+`/mcp` offers no sign-in, agents connect with an API key, and the server logs one
+information message at startup. A change takes effect after a restart.
+
 OIDC provider configuration (`Oidc__*` — Azure AD, Google, Okta, Auth0, generic) and API-key management are covered in the [authentication guide](../../guides/secure/authentication.md).
 
 ### Operation policy
@@ -504,6 +512,8 @@ Each replica shares the following limits across rendering and raster decoding op
 | `Limits__HeavyWork__MemoryPressureRetryAfterSeconds` | `5` | Suggested retry delay under memory pressure. |
 
 Callers share these slots, the 256 MiB of image memory behind them, print capacity, and the temporary-file limits below. Anonymous requests together use at most half of each and never the last slot. Within that, a caller can hold only as much as it leaves free for others: a signed-in account, or a client address for anonymous requests (a /64 for IPv6). Set `ForwardedHeaders` correctly behind a proxy, or every anonymous request counts as one caller.
+
+On a 1 GiB container (the smallest supported deployment size), auto-sizing sets two active heavy-work slots (`512 MiB` per slot, minimum `2`) and eight queue positions (`4` waiters per slot). Because a caller may hold only half of a pool while leaving room for others, any single caller — anonymous or signed-in — gets at most **one active slot** and **four queue positions**. Anonymous callers share that single active slot and four waiters collectively, and never take the last slot; the second slot stays reserved for signed-in callers and server work. Excess requests wait up to `2000 ms` by default and are then shed with HTTP `503` and `Retry-After: 2` (logged as `active=1/2`). Two distinct signed-in callers together can use both active slots (`2/2`) and all eight queue positions. Adjust `Limits__HeavyWork__MaxConcurrentOperations` or `Limits__HeavyWork__AcquireTimeoutMs` only after sizing memory headroom for the workload.
 
 When the timeout is unset, a request waits up to two seconds for its turn, which absorbs bursts from map viewers. A full queue or memory pressure triggers an immediate retry response.
 

@@ -156,8 +156,8 @@ internal sealed class CorrelationIdMiddleware(
         var operation = RequestTelemetryClassifier.ResolveOperation(context);
         var elapsedMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
 
-        // gRPC answers HTTP 200 for failed calls; the classifier maps grpc-status to the HTTP
-        // equivalent so gRPC errors count as errors in the histogram and the ops-health reservoir.
+        // gRPC, GeoServices and WMS answer HTTP 200 for failed calls; the classifier returns the status the call really
+        // ended with, so those errors count as errors in the histogram and the ops-health reservoir.
         var statusCode = RequestTelemetryClassifier.ResolveServingStatusCode(context, protocol);
         HonuaTelemetry.RecordServingRequest(protocol, operation, statusCode, elapsedMs);
         if (ServingLatencySampling.Counts(context, findingsOptions.CurrentValue))

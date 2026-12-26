@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Text.Json;
 using Honua.Protocols.OData.Models;
 
@@ -543,9 +542,9 @@ internal sealed partial class ODataBatchHandler
             return true;
         }
 
-        if (referencedResponse.Body is Dictionary<string, object?> dictionary &&
-            TryGetInt(dictionary, "LayerId", out var layerId) &&
-            TryGetLong(dictionary, "ObjectId", out var objectId))
+        if (ToJsonObject(referencedResponse.Body) is { } body &&
+            body.TryGetProperty("LayerId", out var layerId) &&
+            body.TryGetProperty("ObjectId", out var objectId))
         {
             targetUrl = $"/odata/Features(LayerId={layerId},ObjectId={objectId})";
             return true;
@@ -555,27 +554,10 @@ internal sealed partial class ODataBatchHandler
         return false;
     }
 
-    private static bool TryGetInt(Dictionary<string, object?> values, string key, out int result)
+    private static JsonElement? ToJsonObject(object? body) => body switch
     {
-        result = 0;
-        return values.TryGetValue(key, out var value) && value switch
-        {
-            int i => (result = i) >= 0,
-            long l when l is >= int.MinValue and <= int.MaxValue => (result = (int)l) >= 0,
-            string s when int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => (result = parsed) >= 0,
-            _ => false
-        };
-    }
-
-    private static bool TryGetLong(Dictionary<string, object?> values, string key, out long result)
-    {
-        result = 0;
-        return values.TryGetValue(key, out var value) && value switch
-        {
-            long l => (result = l) >= 0,
-            int i => (result = i) >= 0,
-            string s when long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => (result = parsed) >= 0,
-            _ => false
-        };
-    }
+        JsonElement { ValueKind: JsonValueKind.Object } element => element,
+        Dictionary<string, object?> dictionary => JsonSerializer.SerializeToElement(dictionary, ODataJsonContext.Default.DictionaryStringObject),
+        _ => null
+    };
 }

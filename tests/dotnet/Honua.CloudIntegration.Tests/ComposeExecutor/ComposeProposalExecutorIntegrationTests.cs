@@ -18,6 +18,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Server.Hosting.ComposeExecutor;
 using Honua.Server.Tests.Features.Infrastructure.ControlPlane;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -29,7 +30,7 @@ namespace Honua.CloudIntegration.Tests.ComposeExecutor;
 
 public sealed class ComposeProposalExecutorIntegrationTests
 {
-    private const string PostgisImage = "postgis/postgis:16-3.4";
+    private const string PostgisImage = PostgresFixture.DefaultImage;
     private readonly ITestOutputHelper _output;
 
     public ComposeProposalExecutorIntegrationTests(ITestOutputHelper output)

@@ -269,6 +269,11 @@ public static partial class Extensions
             return new ParentBasedSampler(new AdaptiveOpenTelemetrySampler(adaptiveSampler, tracingOptions));
         }
 
+        return CreateRatioSampler(tracingOptions);
+    }
+
+    private static Sampler CreateRatioSampler(TracingOptions tracingOptions)
+    {
         // Clamp ratio to the valid [0,1] range and short-circuit the edges.
         // TraceIdRatioBasedSampler accepts any double but documenting a negative
         // or >1 value as either "off" or "on" is clearer than relying on library
@@ -294,7 +299,7 @@ public static partial class Extensions
             return tracingOptions.OtlpEndpoint;
         }
 
-        return configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+        return configuration[OtlpEndpointKey];
     }
 
     private static string? ResolveOtlpHeaders(IConfiguration configuration, TracingOptions tracingOptions)
@@ -304,7 +309,7 @@ public static partial class Extensions
             return tracingOptions.OtlpHeaders;
         }
 
-        return configuration["OTEL_EXPORTER_OTLP_HEADERS"];
+        return configuration[OtlpHeadersKey];
     }
 
     private static bool ResolveXRayEnabled(IConfiguration configuration, TracingOptions tracingOptions)

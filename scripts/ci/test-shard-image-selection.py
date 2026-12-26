@@ -34,7 +34,7 @@ PARENT_IMAGES = {
     "Server Features Admin Release Control": [],
     "Server Features Collaboration Mobile and Identity": [],
     "Server Features Packages and Temporal": [],
-    "Core and Cloud Contracts": ['ryuk', 'postgis16', 'postgis18'],
+    "Core and Cloud Contracts": ['ryuk', 'postgis16'],
     "Raster Serving Scene Geometry and Terrain": [],
     "STAC and API Governance": [],
     "OGC API Maps Rendering and Records": [],

@@ -129,7 +129,7 @@ internal static partial class MapLibreToGeoServicesConverter
             ? GeoServicesStyleMappings.FillStyleNull
             : null;
 
-        var symbol = GeoServicesStyleBuilder.BuildSymbol(layer.GeometryType, color, outline?.Color, outline?.Width, size);
+        var symbol = GeoServicesStyleBuilder.BuildSymbol(layer.GeometryType, color, outline?.Color, outline?.Width ?? lineWidth, size);
         ApplySymbolStyles(layer.GeometryType, symbol, fillStyle, lineStyle);
         var renderer = new Dictionary<string, object?>
         {

@@ -21,6 +21,7 @@ using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -1332,7 +1333,7 @@ internal static partial class WmsRequestHandlers
                 SharedCacheResponse.DoNotShare(context);
             }
 
-            return CreateWmsImageException(context, code, message, exceptionsValue);
+            return CreateWmsImageException(context, statusCode, $"{code}: {message}", exceptionsValue);
         }
 
         var version = context is null ? Wms13Version : GetRequestedWmsVersion(context.Request.Query);
@@ -1347,8 +1348,8 @@ internal static partial class WmsRequestHandlers
 
     private static WmsImageExceptionResult CreateWmsImageException(
         HttpContext? context,
-        string code,
-        string message,
+        int statusCode,
+        string errorText,
         string? exceptionsValue)
     {
         var query = context?.Request.Query;
@@ -1371,9 +1372,8 @@ internal static partial class WmsRequestHandlers
             height,
             imageFormat,
             contentType,
-            isInImage,
-            code,
-            message);
+            isInImage ? errorText : null,
+            statusCode);
     }
 
     private sealed class WmsImageExceptionResult(
@@ -1381,9 +1381,8 @@ internal static partial class WmsRequestHandlers
         int height,
         string imageFormat,
         string contentType,
-        bool isInImage,
-        string code,
-        string message) : IResult
+        string? drawnText,
+        int errorCode) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -1421,7 +1420,7 @@ internal static partial class WmsRequestHandlers
                 }
 
                 surface.Canvas.Clear(!string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase) ? SKColors.Transparent : SKColors.White);
-                if (isInImage)
+                if (drawnText is not null)
                 {
                     var textSize = Math.Max(12, Math.Min(width, height) / 12f);
                     using var paint = new SKPaint
@@ -1430,10 +1429,11 @@ internal static partial class WmsRequestHandlers
                         IsAntialias = true
                     };
                     using var font = new SKFont(RenderingTypeface.Default, textSize);
-                    surface.Canvas.DrawText($"{code}: {message}", 4, Math.Min(height - 4, font.Size + 4), SKTextAlign.Left, font, paint);
+                    surface.Canvas.DrawText(drawnText, 4, Math.Min(height - 4, font.Size + 4), SKTextAlign.Left, font, paint);
                 }
 
                 var bytes = SkiaMapRenderer.EncodeSurface(surface, imageFormat);
+                ServedOutcome.RecordError(httpContext, errorCode, errorCode);
                 httpContext.Response.StatusCode = StatusCodes.Status200OK;
                 httpContext.Response.ContentType = contentType;
                 httpContext.Response.ContentLength = bytes.Length;

@@ -3,17 +3,20 @@
 
 using System.Collections.Frozen;
 using Honua.Core.Features.Import.ObjectStore;
+using Honua.Core.Features.Infrastructure.Logging;
 
 namespace Honua.Core.Features.Import.Domain;
 
 // What a background import job shows when it fails. A failure the importer marked with a code whose
-// message is known to be safe keeps that message; every other failure shows the generic text.
+// message is known to be safe keeps that message; an unexpected exception shows only its type.
 public sealed record BackgroundImportFailure(string? Code, string Message)
 {
     public const string GenericMessage = "Import failed.";
+    private const string UnexpectedOutcome = "Import failed";
 
     private static readonly FrozenSet<string> CodesWithSafeMessages = FrozenSet.Create(
         StringComparer.Ordinal,
+        ImportFailureCodes.ServerFault,
         ImportFailureCodes.TargetIdsExhausted,
         ImportFailureCodes.SourceUnreadable,
         ImportFailureCodes.ReplaceNotApplied,
@@ -43,7 +46,7 @@ public sealed record BackgroundImportFailure(string? Code, string Message)
     public static BackgroundImportFailure From(Exception exception) => exception switch
     {
         ImportTargetSchemaRefusedException => new(ImportValidationErrorCodes.TargetSchemaNotOperational, ImportTargetSchemaPolicy.NotOperationalSchemaMessage),
-        ImportObjectStoreException storeFailure => new(storeFailure.Code, GenericMessage),
-        _ => new(null, GenericMessage),
+        ImportObjectStoreException storeFailure => new(storeFailure.Code, storeFailure.Message),
+        _ => new(null, FailureText.Unexpected(UnexpectedOutcome, exception)),
     };
 }
