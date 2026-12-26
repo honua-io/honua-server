@@ -120,6 +120,37 @@ public sealed class I3sPersistedResourceEncoderTests
         stats.Max.Should().Be(12.5);
     }
 
+    [UnitTest]
+    public void MergeCompatibleTextures_RequiresIdenticalKeySetAndBindingsAcrossAllMeshes()
+    {
+        var texA = new SceneTextureBinding(new([1, 2, 3], "image/png", "png"), TexCoord: 0, Factor: null);
+        var texADifferent = new SceneTextureBinding(new([1, 2, 4], "image/png", "png"), TexCoord: 0, Factor: null);
+        var texB = new SceneTextureBinding(new([9, 8, 7], "image/png", "png"), TexCoord: 0, Factor: null);
+
+        var meshWithA = BuildSimpleMesh([new(1, new Dictionary<string, object?>())]) with
+        {
+            Textures = new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal) { ["0"] = texA },
+        };
+        var meshWithASame = BuildSimpleMesh([new(2, new Dictionary<string, object?>())]) with
+        {
+            Textures = new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal) { ["0"] = texA },
+        };
+        var meshUntextured = BuildSimpleMesh([new(3, new Dictionary<string, object?>())]);
+        var meshWithB = BuildSimpleMesh([new(4, new Dictionary<string, object?>())]) with
+        {
+            Textures = new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal) { ["2"] = texB },
+        };
+        var meshWithADiff = BuildSimpleMesh([new(5, new Dictionary<string, object?>())]) with
+        {
+            Textures = new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal) { ["0"] = texADifferent },
+        };
+
+        HostedI3sSceneResourceProvider.MergeCompatibleTextures([meshWithA, meshWithASame]).Should().ContainKey("0");
+        HostedI3sSceneResourceProvider.MergeCompatibleTextures([meshUntextured, meshWithA]).Should().BeEmpty();
+        HostedI3sSceneResourceProvider.MergeCompatibleTextures([meshWithA, meshWithB]).Should().BeEmpty();
+        HostedI3sSceneResourceProvider.MergeCompatibleTextures([meshWithA, meshWithADiff]).Should().BeEmpty();
+    }
+
     private static SceneDecodedMesh BuildSimpleMesh(IReadOnlyList<SceneCachedFeature> features)
     {
         var triangles = features.Select((_, index) =>

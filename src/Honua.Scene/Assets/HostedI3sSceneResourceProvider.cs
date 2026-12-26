@@ -139,6 +139,37 @@ internal sealed partial class HostedI3sSceneResourceProvider(
 
     private sealed record CacheEntry(DateTimeOffset Created, I3sSceneResources Resources);
 
+    internal static IReadOnlyDictionary<string, SceneTextureBinding> MergeCompatibleTextures(SceneDecodedMesh[] meshes)
+    {
+        if (meshes.Length == 0)
+        {
+            return new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
+        }
+
+        var baseline = meshes[0].Textures;
+        for (var index = 1; index < meshes.Length; index++)
+        {
+            var candidate = meshes[index].Textures;
+            if (candidate.Count != baseline.Count)
+            {
+                return new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
+            }
+
+            foreach (var (key, expected) in baseline)
+            {
+                if (!candidate.TryGetValue(key, out var actual)
+                    || actual.TexCoord != expected.TexCoord
+                    || !Nullable.Equals(actual.Factor, expected.Factor)
+                    || !actual.Resource.Bytes.AsSpan().SequenceEqual(expected.Resource.Bytes))
+                {
+                    return new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
+                }
+            }
+        }
+
+        return baseline;
+    }
+
     private sealed class ResourceBuilder(SceneDataset scene, CancellationToken cancellationToken)
     {
         private readonly List<Node> _nodes = [];
@@ -316,36 +347,6 @@ internal sealed partial class HostedI3sSceneResourceProvider(
                 preservedTextures);
             var encoded = I3sPersistedResourceEncoder.Encode(compositeMesh, rootObb, attributes, cancellationToken);
             return encoded.Geometry;
-        }
-
-        private static IReadOnlyDictionary<string, SceneTextureBinding> MergeCompatibleTextures(SceneDecodedMesh[] meshes)
-        {
-            if (meshes.Length == 1)
-            {
-                return meshes[0].Textures;
-            }
-
-            var merged = new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
-            foreach (var mesh in meshes)
-            {
-                foreach (var (key, binding) in mesh.Textures)
-                {
-                    if (merged.TryGetValue(key, out var existing))
-                    {
-                        if (!existing.Resource.Bytes.AsSpan().SequenceEqual(binding.Resource.Bytes)
-                            || existing.TexCoord != binding.TexCoord)
-                        {
-                            return new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
-                        }
-                    }
-                    else
-                    {
-                        merged[key] = binding;
-                    }
-                }
-            }
-
-            return merged;
         }
 
         private void Walk(JsonElement tile, double[] parentTransform, string directory, string? upAxis, int? parent, int depth, bool root = false, string inheritedRefine = "REPLACE")
