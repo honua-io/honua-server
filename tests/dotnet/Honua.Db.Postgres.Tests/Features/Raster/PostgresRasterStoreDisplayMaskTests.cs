@@ -45,19 +45,10 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
                     OutputHeight = 2
                 });
 
-            await using var connection = await fixture.GetConnectionAsync(schemaName);
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                WITH r AS (SELECT ST_FromGDALRaster(@png) AS rast)
-                SELECT ST_NumBands(rast), ST_Value(rast, 1, 1, 1, FALSE), ST_Value(rast, 2, 1, 1, FALSE)
-                FROM r
-                """;
-            command.Parameters.AddWithValue("png", exported.Data);
-            await using var reader = await command.ExecuteReaderAsync();
-            (await reader.ReadAsync()).Should().BeTrue();
-            reader.GetInt32(0).Should().Be(2, "framed gray PNG must carry an explicit alpha band");
-            reader.GetDouble(1).Should().Be(0d, "valid zero must stay black");
-            reader.GetDouble(2).Should().Be(255d, "valid zero must stay opaque");
+            var bands = await ReadPngBandsAsync(schemaName, exported.Data, [(1, 1, 1), (2, 1, 1)]);
+            bands.NumBands.Should().Be(2, "framed gray PNG must carry an explicit alpha band");
+            bands.Values[0].Should().Be(0d, "valid zero must stay black");
+            bands.Values[1].Should().Be(255d, "valid zero must stay opaque");
         }
         finally
         {
@@ -85,23 +76,11 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
                     Stretch = new RasterStretch { StretchType = RasterStretchType.MinMax }
                 });
 
-            await using var connection = await fixture.GetConnectionAsync(schemaName);
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                WITH r AS (SELECT ST_FromGDALRaster(@png) AS rast)
-                SELECT ST_NumBands(rast),
-                       ST_Value(rast, 1, 1, 1, FALSE),
-                       ST_Value(rast, 2, 1, 1, FALSE),
-                       ST_Value(rast, 2, 2, 1, FALSE)
-                FROM r
-                """;
-            command.Parameters.AddWithValue("png", exported.Data);
-            await using var reader = await command.ExecuteReaderAsync();
-            (await reader.ReadAsync()).Should().BeTrue();
-            reader.GetInt32(0).Should().Be(2);
-            reader.GetDouble(1).Should().Be(0d, "minimum valid sample maps to black");
-            reader.GetDouble(2).Should().Be(255d, "minimum valid sample must remain opaque");
-            reader.GetDouble(3).Should().Be(0d, "NoData sample must remain transparent");
+            var bands = await ReadPngBandsAsync(schemaName, exported.Data, [(1, 1, 1), (2, 1, 1), (2, 2, 1)]);
+            bands.NumBands.Should().Be(2);
+            bands.Values[0].Should().Be(0d, "minimum valid sample maps to black");
+            bands.Values[1].Should().Be(255d, "minimum valid sample must remain opaque");
+            bands.Values[2].Should().Be(0d, "NoData sample must remain transparent");
         }
         finally
         {
@@ -130,23 +109,11 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
                 RasterMergeStrategy.Newest,
                 new RasterQuery { OutputFormat = RasterFormat.PNG });
 
-            await using var connection = await fixture.GetConnectionAsync(schemaName);
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                WITH r AS (SELECT ST_FromGDALRaster(@png) AS rast)
-                SELECT ST_NumBands(rast),
-                       ST_Value(rast, 1, 1, 1, FALSE),
-                       ST_Value(rast, 2, 1, 1, FALSE),
-                       ST_Value(rast, 2, 2, 1, FALSE)
-                FROM r
-                """;
-            command.Parameters.AddWithValue("png", exported.Data);
-            await using var reader = await command.ExecuteReaderAsync();
-            (await reader.ReadAsync()).Should().BeTrue();
-            reader.GetInt32(0).Should().Be(2);
-            reader.GetDouble(1).Should().Be(0d);
-            reader.GetDouble(2).Should().Be(255d, "valid zero must stay opaque");
-            reader.GetDouble(3).Should().Be(0d, "NoData -9999 must be transparent instead of opaque black");
+            var bands = await ReadPngBandsAsync(schemaName, exported.Data, [(1, 1, 1), (2, 1, 1), (2, 2, 1)]);
+            bands.NumBands.Should().Be(2);
+            bands.Values[0].Should().Be(0d);
+            bands.Values[1].Should().Be(255d, "valid zero must stay opaque");
+            bands.Values[2].Should().Be(0d, "NoData -9999 must be transparent instead of opaque black");
         }
         finally
         {
@@ -160,44 +127,71 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
         var schemaName = await CreateIsolatedRasterSchemaAsync();
         try
         {
-            await using var connection = await fixture.GetConnectionAsync(schemaName);
-            const string grid = "ST_MakeEmptyRaster(2, 1, 0, 1, 1, -1, 0, 0, 4326)";
-            const string source = """
-                ST_SetValues(
-                    ST_SetValues(
-                        ST_SetValues(
-                            ST_AddBand(
-                                ST_AddBand(
-                                    ST_AddBand(ST_MakeEmptyRaster(2, 1, 0, 1, 1, -1, 0, 0, 4326), '16BUI'::text, 0, NULL),
-                                    '16BUI'::text, 0, NULL),
-                                '16BUI'::text, 0, NULL),
-                            1, 1, 1, ARRAY[ARRAY[200, 100]]::double precision[][]),
-                        2, 1, 1, ARRAY[ARRAY[150, 50]]::double precision[][]),
-                    3, 1, 1, ARRAY[ARRAY[100, 25]]::double precision[][])
-                """;
-            var displayExpr = PostgresRasterStore.BuildTileDisplayRasterExpression(
-                "src.rast", grid, RasterFormat.PNG, stretchBounds: null);
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = $"""
-                WITH src AS (SELECT {source} AS rast),
-                     png AS (SELECT ST_FromGDALRaster(ST_AsGDALRaster({displayExpr}, 'PNG')) AS rast FROM src)
-                SELECT ST_BandPixelType(rast, 1), ST_NumBands(rast),
-                       ST_Value(rast, 1, 1, 1), ST_Value(rast, 2, 1, 1), ST_Value(rast, 3, 1, 1)
-                FROM png
-                """;
-            await using var reader = await command.ExecuteReaderAsync();
-            (await reader.ReadAsync()).Should().BeTrue();
-            reader.GetString(0).Should().Be("8BUI");
-            reader.GetInt32(1).Should().Be(3);
-            reader.GetDouble(2).Should().Be(200d);
-            reader.GetDouble(3).Should().Be(150d);
-            reader.GetDouble(4).Should().Be(100d);
+            var (pixelType, numBands, r, g, b) = await EvaluateUnstretched16BitRgbTileAsync(schemaName);
+            pixelType.Should().Be("8BUI");
+            numBands.Should().Be(3);
+            r.Should().Be(200d);
+            g.Should().Be(150d);
+            b.Should().Be(100d);
         }
         finally
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    private async Task<(int NumBands, double[] Values)> ReadPngBandsAsync(
+        string schemaName,
+        byte[] png,
+        (int Band, int X, int Y)[] samples)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        var projections = samples.Select(s => $"ST_Value(rast, {s.Band}, {s.X}, {s.Y}, FALSE)");
+        command.CommandText = $"""
+            WITH r AS (SELECT ST_FromGDALRaster(@png) AS rast)
+            SELECT ST_NumBands(rast), {string.Join(", ", projections)}
+            FROM r
+            """;
+        command.Parameters.AddWithValue("png", png);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        var values = Enumerable.Range(1, samples.Length).Select(reader.GetDouble).ToArray();
+        return (reader.GetInt32(0), values);
+    }
+
+    private async Task<(string PixelType, int NumBands, double R, double G, double B)> EvaluateUnstretched16BitRgbTileAsync(
+        string schemaName)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        const string grid = "ST_MakeEmptyRaster(2, 1, 0, 1, 1, -1, 0, 0, 4326)";
+        const string source = """
+            ST_SetValues(
+                ST_SetValues(
+                    ST_SetValues(
+                        ST_AddBand(
+                            ST_AddBand(
+                                ST_AddBand(ST_MakeEmptyRaster(2, 1, 0, 1, 1, -1, 0, 0, 4326), '16BUI'::text, 0, NULL),
+                                '16BUI'::text, 0, NULL),
+                            '16BUI'::text, 0, NULL),
+                        1, 1, 1, ARRAY[ARRAY[200, 100]]::double precision[][]),
+                    2, 1, 1, ARRAY[ARRAY[150, 50]]::double precision[][]),
+                3, 1, 1, ARRAY[ARRAY[100, 25]]::double precision[][])
+            """;
+        var displayExpr = PostgresRasterStore.BuildTileDisplayRasterExpression(
+            "src.rast", grid, RasterFormat.PNG, stretchBounds: null);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            WITH src AS (SELECT {source} AS rast),
+                 png AS (SELECT ST_FromGDALRaster(ST_AsGDALRaster({displayExpr}, 'PNG')) AS rast FROM src)
+            SELECT ST_BandPixelType(rast, 1), ST_NumBands(rast),
+                   ST_Value(rast, 1, 1, 1), ST_Value(rast, 2, 1, 1), ST_Value(rast, 3, 1, 1)
+            FROM png
+            """;
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return (reader.GetString(0), reader.GetInt32(1), reader.GetDouble(2), reader.GetDouble(3), reader.GetDouble(4));
     }
 
     private PostgresRasterStore CreateStore(string schemaName)

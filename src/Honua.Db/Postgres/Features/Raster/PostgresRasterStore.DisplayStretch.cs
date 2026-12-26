@@ -23,16 +23,23 @@ internal sealed partial class PostgresRasterStore
         public int[]? Bands { get; init; }
     }
 
+    private readonly record struct DefaultDisplayStretchRequest
+    {
+        public required string RasterExpression { get; init; }
+
+        public required SourceRangeRequest Source { get; init; }
+
+        public required RasterFormat Format { get; init; }
+    }
+
     // PNG and JPEG carry 8-bit samples, so a picture of a deeper raster with no rendering rule gets
     // the same automatic stretch as a tile. TIFF, COG and raw output keep the source values.
     private async Task<string> ApplyDefaultDisplayStretchAsync(
-        string rasterExpr,
-        SourceRangeRequest source,
-        RasterFormat format,
+        DefaultDisplayStretchRequest request,
         CancellationToken cancellationToken)
     {
-        var stats = await ReadDisplayStatisticsAsync(source, cancellationToken).ConfigureAwait(false);
-        return BuildDefaultDisplayExpression(rasterExpr, stats, format);
+        var stats = await ReadDisplayStatisticsAsync(request.Source, cancellationToken).ConfigureAwait(false);
+        return BuildDefaultDisplayExpression(request.RasterExpression, stats, request.Format);
     }
 
     private static string BuildDefaultDisplayExpression(

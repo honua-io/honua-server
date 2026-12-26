@@ -132,51 +132,73 @@ public sealed partial class LayerPublishingIntegrationTests
         var table = $"projected_26904_{Guid.NewGuid():N}";
         try
         {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-                CREATE TABLE public.{table} (
-                    id integer PRIMARY KEY,
-                    name text NOT NULL,
-                    geom geometry(Point, 26904) NOT NULL);
-                INSERT INTO public.{table} VALUES
-                    (1, 'west', ST_Transform(ST_SetSRID(ST_Point(-157.9077, 21.2953), 4326), 26904)),
-                    (2, 'east', ST_Transform(ST_SetSRID(ST_Point(-157.8059, 21.3674), 4326), 26904));
-                """);
-
-            var published = await PublishLayerAsync(new PublishLayerRequest
-            {
-                Schema = "public",
-                Table = table,
-                LayerName = "UTM Honolulu",
-                ServiceName = _serviceName,
-                GeometryColumn = "geom",
-                GeometryType = "Point",
-                Srid = 26904,
-                PrimaryKey = "id",
-                Fields = _idNameFields,
-                Enabled = true
-            });
+            await SeedHonolulu26904TableAsync(table);
+            var published = await PublishLayerAsync(Honolulu26904LayerRequest(table));
             TrackPublishedLayer(published);
 
-            await AssertFeatureServerExtentAsync(
-                $"/rest/services/{_serviceName}/FeatureServer/{published.ServiceLayerIndex}?f=json",
-                26904, (613302.2939, 2355222.5932, 623802.3397, 2363280.2266), "extent");
-            await AssertFeatureServerExtentAsync(
-                $"/rest/services/{_serviceName}/FeatureServer?f=json",
-                26904, (613302.2939, 2355222.5932, 623802.3397, 2363280.2266), "fullExtent");
-
+            await AssertHonolulu26904ExtentsAsync(published.ServiceLayerIndex);
             var copiedIndex = await CopyLayerInFixtureSchemaAsync(published.StorageLayerId, "UTM Honolulu copy");
-
-            await AssertFeatureServerExtentAsync(
-                $"/rest/services/{_serviceName}/FeatureServer/{copiedIndex}?f=json",
-                26904, (613302.2939, 2355222.5932, 623802.3397, 2363280.2266), "extent");
-            await AssertFeatureServerExtentAsync(
-                $"/rest/services/{_serviceName}/FeatureServer?f=json",
-                26904, (613302.2939, 2355222.5932, 623802.3397, 2363280.2266), "fullExtent");
+            await AssertHonolulu26904ExtentsAsync(copiedIndex);
         }
         finally
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
         }
+    }
+
+    private Task SeedHonolulu26904TableAsync(string table)
+        => _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            CREATE TABLE public.{table} (
+                id integer PRIMARY KEY,
+                name text NOT NULL,
+                geom geometry(Point, 26904) NOT NULL);
+            INSERT INTO public.{table} VALUES
+                (1, 'west', ST_Transform(ST_SetSRID(ST_Point(-157.9077, 21.2953), 4326), 26904)),
+                (2, 'east', ST_Transform(ST_SetSRID(ST_Point(-157.8059, 21.3674), 4326), 26904));
+            """);
+
+    private PublishLayerRequest Honolulu26904LayerRequest(string table) => new()
+    {
+        Schema = "public",
+        Table = table,
+        LayerName = "UTM Honolulu",
+        ServiceName = _serviceName,
+        GeometryColumn = "geom",
+        GeometryType = "Point",
+        Srid = 26904,
+        PrimaryKey = "id",
+        Fields = _idNameFields,
+        Enabled = true
+    };
+
+    private async Task AssertHonolulu26904ExtentsAsync(int? layerIndex)
+    {
+        var bounds = (613302.2939, 2355222.5932, 623802.3397, 2363280.2266);
+        await AssertFeatureServerExtentAsync(new FeatureServerExtentExpectation
+        {
+            Url = $"/rest/services/{_serviceName}/FeatureServer/{layerIndex}?f=json",
+            ExpectedWkid = 26904,
+            Bounds = bounds,
+            PropertyName = "extent"
+        });
+        await AssertFeatureServerExtentAsync(new FeatureServerExtentExpectation
+        {
+            Url = $"/rest/services/{_serviceName}/FeatureServer?f=json",
+            ExpectedWkid = 26904,
+            Bounds = bounds,
+            PropertyName = "fullExtent"
+        });
+    }
+
+    private readonly record struct FeatureServerExtentExpectation
+    {
+        public required string Url { get; init; }
+
+        public required int ExpectedWkid { get; init; }
+
+        public required (double MinX, double MinY, double MaxX, double MaxY) Bounds { get; init; }
+
+        public required string PropertyName { get; init; }
     }
 
     private async Task<int> CopyLayerInFixtureSchemaAsync(int sourceLayerId, string targetLayerName)
@@ -203,19 +225,18 @@ public sealed partial class LayerPublishingIntegrationTests
         }
     }
 
-    private async Task AssertFeatureServerExtentAsync(
-        string url, int expectedWkid, (double MinX, double MinY, double MaxX, double MaxY) expected, string propertyName)
+    private async Task AssertFeatureServerExtentAsync(FeatureServerExtentExpectation expectation)
     {
-        using var response = await _client.GetAsync(url);
+        using var response = await _client.GetAsync(expectation.Url);
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
         using var document = JsonDocument.Parse(payload);
-        var extent = document.RootElement.GetProperty(propertyName);
-        extent.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(expectedWkid);
-        extent.GetProperty("xmin").GetDouble().Should().BeApproximately(expected.MinX, 1.0);
-        extent.GetProperty("ymin").GetDouble().Should().BeApproximately(expected.MinY, 1.0);
-        extent.GetProperty("xmax").GetDouble().Should().BeApproximately(expected.MaxX, 1.0);
-        extent.GetProperty("ymax").GetDouble().Should().BeApproximately(expected.MaxY, 1.0);
+        var extent = document.RootElement.GetProperty(expectation.PropertyName);
+        extent.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(expectation.ExpectedWkid);
+        extent.GetProperty("xmin").GetDouble().Should().BeApproximately(expectation.Bounds.MinX, 1.0);
+        extent.GetProperty("ymin").GetDouble().Should().BeApproximately(expectation.Bounds.MinY, 1.0);
+        extent.GetProperty("xmax").GetDouble().Should().BeApproximately(expectation.Bounds.MaxX, 1.0);
+        extent.GetProperty("ymax").GetDouble().Should().BeApproximately(expectation.Bounds.MaxY, 1.0);
     }
 
     private PublishLayerRequest ProjectedEdgeRequest(string table) => new()

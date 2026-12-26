@@ -105,30 +105,39 @@ public sealed class GeoServicesGeometryConverterAuditTests
     }
 
     [UnitTheory]
-    [InlineData(0, 1, 2, true)]
-    [InlineData(0, 2, 1, true)]
-    [InlineData(1, 0, 2, true)]
-    [InlineData(1, 2, 0, true)]
-    [InlineData(2, 0, 1, true)]
-    [InlineData(2, 1, 0, true)]
-    [InlineData(0, 1, 2, false)]
-    [InlineData(0, 2, 1, false)]
-    [InlineData(1, 0, 2, false)]
-    [InlineData(1, 2, 0, false)]
-    [InlineData(2, 0, 1, false)]
-    [InlineData(2, 1, 0, false)]
-    public void ConvertPolygon_WithSameOrientationNestedShells_PreservesIslandRegardlessOfRingOrder(
-        int first, int second, int third, bool clockwise)
+    [InlineData(0, 1, 2)]
+    [InlineData(0, 2, 1)]
+    [InlineData(1, 0, 2)]
+    [InlineData(1, 2, 0)]
+    [InlineData(2, 0, 1)]
+    [InlineData(2, 1, 0)]
+    public void ConvertPolygon_WithClockwiseNestedShells_PreservesIslandRegardlessOfRingOrder(
+        int first, int second, int third)
     {
-        double[][][] ordered = clockwise
-            ? [ClockwiseSquare(0, 0, 20, 20), ClockwiseSquare(2, 2, 18, 18), ClockwiseSquare(5, 5, 15, 15)]
-            : [CounterClockwiseSquare(0, 0, 20, 20), CounterClockwiseSquare(2, 2, 18, 18), CounterClockwiseSquare(5, 5, 15, 15)];
-        var geometry = new GeoServicesGeometry
-        {
-            Rings = [ordered[first], ordered[second], ordered[third]]
-        };
+        double[][][] ordered =
+            [ClockwiseSquare(0, 0, 20, 20), ClockwiseSquare(2, 2, 18, 18), ClockwiseSquare(5, 5, 15, 15)];
+        AssertNestedShellsPreserveIsland([ordered[first], ordered[second], ordered[third]]);
+    }
 
-        var converted = new WKBReader().Read(GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry));
+    [UnitTheory]
+    [InlineData(0, 1, 2)]
+    [InlineData(0, 2, 1)]
+    [InlineData(1, 0, 2)]
+    [InlineData(1, 2, 0)]
+    [InlineData(2, 0, 1)]
+    [InlineData(2, 1, 0)]
+    public void ConvertPolygon_WithCounterClockwiseNestedShells_PreservesIslandRegardlessOfRingOrder(
+        int first, int second, int third)
+    {
+        double[][][] ordered =
+            [CounterClockwiseSquare(0, 0, 20, 20), CounterClockwiseSquare(2, 2, 18, 18), CounterClockwiseSquare(5, 5, 15, 15)];
+        AssertNestedShellsPreserveIsland([ordered[first], ordered[second], ordered[third]]);
+    }
+
+    private static void AssertNestedShellsPreserveIsland(double[][][] rings)
+    {
+        var converted = new WKBReader().Read(
+            GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(new GeoServicesGeometry { Rings = rings }));
 
         converted.IsValid.Should().BeTrue();
         var polygons = converted.Should().BeOfType<MultiPolygon>().Which

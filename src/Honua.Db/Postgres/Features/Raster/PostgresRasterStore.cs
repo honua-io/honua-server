@@ -586,9 +586,12 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         if (IsUnrenderedPicture(query))
         {
             sourceExpr = await ApplyDefaultDisplayStretchAsync(
-                sourceExpr,
-                new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [referenceRasterId], Bands = query.Bands },
-                query.OutputFormat,
+                new DefaultDisplayStretchRequest
+                {
+                    RasterExpression = sourceExpr,
+                    Source = new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [referenceRasterId], Bands = query.Bands },
+                    Format = query.OutputFormat
+                },
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -1914,13 +1917,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             ("@rasterIds", rasterIds)
         };
 
-        // Covering the clip envelope (GSR exportImage bbox) replaces the in-place
-        // reprojection and resize with the frame CTEs, exactly as on the single-raster path.
-        var hasOutputDimensions = query.OutputWidth is > 0 && query.OutputHeight is > 0;
-        var frameClipExtent = ShouldFrameClipExtent(query, hasOutputDimensions);
-
+        var frameClipExtent = ShouldFrameClipExtent(query, query.OutputWidth is > 0 && query.OutputHeight is > 0);
         var displayPlan = await PrepareDisplayExportAsync(
-            connection, query, (layerId, rasterIds, frameClipExtent, sourcePixels), cancellationToken).ConfigureAwait(false);
+            BuildMosaicDisplayRequest((connection, query), (layerId, rasterIds, frameClipExtent)), cancellationToken).ConfigureAwait(false);
         sourceRasterExpr = displayPlan.SourceRasterExpression;
         var framedGray = displayPlan.FramedGray;
 
