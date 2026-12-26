@@ -118,6 +118,12 @@ public sealed class OAuthClientEndpointsTests : IAsyncLifetime
 
         var get = await _client.GetAsync($"/api/v1/admin/oauth-clients/{created.Client.Id}");
         Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+        var fetched = JsonSerializer.Deserialize<ApiResponse<OAuthClientResponse>>(
+            await get.Content.ReadAsStringAsync(), _jsonOptions);
+        Assert.NotNull(fetched?.Data);
+        Assert.Equal(created.Client.Id, fetched!.Data!.Id);
+        Assert.Equal("deletable", fetched.Data.Name);
+        Assert.Equal("active", fetched.Data.Status);
 
         var delete = await _client.DeleteAsync($"/api/v1/admin/oauth-clients/{created.Client.Id}");
         Assert.Equal(HttpStatusCode.OK, delete.StatusCode);
