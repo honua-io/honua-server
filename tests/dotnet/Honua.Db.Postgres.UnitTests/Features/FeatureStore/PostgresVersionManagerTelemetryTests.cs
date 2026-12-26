@@ -47,7 +47,29 @@ public sealed class PostgresVersionManagerTelemetryTests
     public void RecordMetrics_UsesCanonicalNamesAndLowCardinalityTags()
     {
         var measurements = new List<(string Name, double Value, KeyValuePair<string, object?>[] Tags)>();
-        using var listener = new MeterListener
+        using var listener = CreateVersioningMeterListener(measurements);
+
+        var op = $"unit_test_{Guid.NewGuid():N}";
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = op,
+            Outcome = "ok",
+            Duration = TimeSpan.FromMilliseconds(25),
+            Mode = "edit",
+        });
+        PostgresVersionManagerTelemetry.RecordSessionsPurged(2);
+        PostgresVersionManagerTelemetry.RecordSessionsPurged(0);
+        PostgresVersionManagerTelemetry.RecordRowsRestored(3);
+        PostgresVersionManagerTelemetry.RecordDifferencesReturned(4);
+        listener.RecordObservableInstruments();
+
+        AssertRecordedVersioningMetrics(measurements.ToArray(), op);
+    }
+
+    private static MeterListener CreateVersioningMeterListener(
+        List<(string Name, double Value, KeyValuePair<string, object?>[] Tags)> measurements)
+    {
+        var listener = new MeterListener
         {
             InstrumentPublished = (instrument, meterListener) =>
             {
@@ -73,25 +95,22 @@ public sealed class PostgresVersionManagerTelemetryTests
             }
         });
         listener.Start();
+        return listener;
+    }
 
-        var op = $"unit_test_{Guid.NewGuid():N}";
-        PostgresVersionManagerTelemetry.RecordOperation(op, "ok", TimeSpan.FromMilliseconds(25), "edit");
-        PostgresVersionManagerTelemetry.RecordSessionsPurged(2);
-        PostgresVersionManagerTelemetry.RecordSessionsPurged(0);
-        PostgresVersionManagerTelemetry.RecordRowsRestored(3);
-        PostgresVersionManagerTelemetry.RecordDifferencesReturned(4);
-        listener.RecordObservableInstruments();
-
-        var snapshot = measurements.ToArray();
+    private static void AssertRecordedVersioningMetrics(
+        (string Name, double Value, KeyValuePair<string, object?>[] Tags)[] snapshot,
+        string operation)
+    {
         var opCount = snapshot.Should().ContainSingle(m =>
             m.Name == "honua_versioning_operations_total"
-            && m.Tags.Any(t => t.Key == "operation" && Equals(t.Value, op))).Subject;
+            && m.Tags.Any(t => t.Key == "operation" && Equals(t.Value, operation))).Subject;
         opCount.Value.Should().Be(1);
         opCount.Tags.Select(t => t.Key).Should().BeEquivalentTo(["operation", "outcome", "mode"]);
 
         var opDuration = snapshot.Should().ContainSingle(m =>
             m.Name == "honua_versioning_operation_duration_seconds"
-            && m.Tags.Any(t => t.Key == "operation" && Equals(t.Value, op))).Subject;
+            && m.Tags.Any(t => t.Key == "operation" && Equals(t.Value, operation))).Subject;
         opDuration.Value.Should().BeGreaterThanOrEqualTo(0.025);
         opDuration.Tags.Select(t => t.Key).Should().BeEquivalentTo(["operation", "outcome", "mode"]);
 
@@ -108,17 +127,6 @@ public sealed class PostgresVersionManagerTelemetryTests
     {
         var logger = new RecordingVersionLogger();
         var versionId = Guid.NewGuid();
-        var session = new VersionSessionInfo
-        {
-            SessionId = Guid.NewGuid(),
-            VersionId = versionId,
-            Mode = VersionSessionMode.Edit,
-            Owner = "secret-owner",
-            AcquiredAt = DateTimeOffset.UtcNow,
-            LastHeartbeatAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(30),
-            Moment = 12,
-        };
         var diff = new VersionDifferencesResult
         {
             FromMoment = 1,
@@ -127,26 +135,47 @@ public sealed class PostgresVersionManagerTelemetryTests
             ExceededTransferLimit = false,
             TotalCount = 0,
         };
-        var restored = new VersionRestoreRowsResult(1, 13, ImmutableArray<VersionRestoreRowOutcome>.Empty);
+        var restored = new PostgresVersionManagerTelemetry.RowsRestoredEvent
+        {
+            VersionId = versionId,
+            RequestedCount = 2,
+            Result = new VersionRestoreRowsResult(1, 13, ImmutableArray<VersionRestoreRowOutcome>.Empty),
+        };
 
-        PostgresVersionManagerTelemetry.LogSessionStarted(logger, VersionSessionMode.Edit, session);
+        PostgresVersionManagerTelemetry.LogSessionStarted(logger, VersionSessionMode.Edit, CreateSampleSession(versionId));
         PostgresVersionManagerTelemetry.LogSessionLocked(logger, VersionSessionMode.Edit, versionId);
-        PostgresVersionManagerTelemetry.LogSessionStopped(logger, VersionSessionMode.Read, versionId, true);
-        PostgresVersionManagerTelemetry.LogLockPurged(logger, versionId, 2, true);
+        PostgresVersionManagerTelemetry.LogSessionRemoved(logger, VersionSessionMode.Read, versionId);
+        PostgresVersionManagerTelemetry.LogSessionStopNotFound(logger, VersionSessionMode.Read, versionId);
+        PostgresVersionManagerTelemetry.LogLockPurgedForOwner(logger, versionId, 2);
+        PostgresVersionManagerTelemetry.LogLockPurgedAll(logger, versionId, 1);
         PostgresVersionManagerTelemetry.LogDifferencesQueried(logger, versionId, diff);
-        PostgresVersionManagerTelemetry.LogRowsRestored(logger, versionId, 2, restored);
+        PostgresVersionManagerTelemetry.LogRowsRestored(logger, restored);
         PostgresVersionManagerTelemetry.LogRestoreRowsBlocked(logger, versionId, "locked");
 
         logger.Entries.Select(e => (e.EventId, e.Level)).Should().Equal(
             (7780, LogLevel.Information),
             (7781, LogLevel.Warning),
             (7782, LogLevel.Information),
+            (7782, LogLevel.Information),
+            (7783, LogLevel.Information),
             (7783, LogLevel.Information),
             (7784, LogLevel.Information),
             (7785, LogLevel.Information),
             (7786, LogLevel.Warning));
         logger.Entries.Should().OnlyContain(e => !e.Message.Contains("secret-owner", StringComparison.Ordinal));
     }
+
+    private static VersionSessionInfo CreateSampleSession(Guid versionId) => new()
+    {
+        SessionId = Guid.NewGuid(),
+        VersionId = versionId,
+        Mode = VersionSessionMode.Edit,
+        Owner = "secret-owner",
+        AcquiredAt = DateTimeOffset.UtcNow,
+        LastHeartbeatAt = DateTimeOffset.UtcNow,
+        ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(30),
+        Moment = 12,
+    };
 
     [UnitTest]
     public void StructuredLogs_NullLogger_NoOpsCleanly()
@@ -155,8 +184,10 @@ public sealed class PostgresVersionManagerTelemetryTests
         var act = () =>
         {
             PostgresVersionManagerTelemetry.LogSessionLocked(null, VersionSessionMode.Edit, versionId);
-            PostgresVersionManagerTelemetry.LogSessionStopped(null, VersionSessionMode.Read, versionId, false);
-            PostgresVersionManagerTelemetry.LogLockPurged(null, versionId, 0, false);
+            PostgresVersionManagerTelemetry.LogSessionRemoved(null, VersionSessionMode.Read, versionId);
+            PostgresVersionManagerTelemetry.LogSessionStopNotFound(null, VersionSessionMode.Read, versionId);
+            PostgresVersionManagerTelemetry.LogLockPurgedAll(null, versionId, 0);
+            PostgresVersionManagerTelemetry.LogLockPurgedForOwner(null, versionId, 0);
             PostgresVersionManagerTelemetry.LogRestoreRowsBlocked(null, versionId, "access_denied");
         };
 

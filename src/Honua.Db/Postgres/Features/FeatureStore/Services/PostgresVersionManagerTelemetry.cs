@@ -53,28 +53,43 @@ internal static partial class PostgresVersionManagerTelemetry
         return activity;
     }
 
-    internal static void RecordOperation(string operation, string outcome, TimeSpan duration, string? mode = null)
+    internal readonly record struct OperationMetric
     {
-        var seconds = Math.Max(0d, duration.TotalSeconds);
-        if (mode is null)
+        public required string Operation { get; init; }
+        public required string Outcome { get; init; }
+        public required TimeSpan Duration { get; init; }
+        public string? Mode { get; init; }
+    }
+
+    internal readonly record struct RowsRestoredEvent
+    {
+        public required Guid VersionId { get; init; }
+        public required int RequestedCount { get; init; }
+        public required VersionRestoreRowsResult Result { get; init; }
+    }
+
+    internal static void RecordOperation(OperationMetric metric)
+    {
+        var seconds = Math.Max(0d, metric.Duration.TotalSeconds);
+        if (metric.Mode is null)
         {
             OperationsTotal.Add(1,
-                new KeyValuePair<string, object?>("operation", operation),
-                new KeyValuePair<string, object?>("outcome", outcome));
+                new KeyValuePair<string, object?>("operation", metric.Operation),
+                new KeyValuePair<string, object?>("outcome", metric.Outcome));
             OperationDurationSeconds.Record(seconds,
-                new KeyValuePair<string, object?>("operation", operation),
-                new KeyValuePair<string, object?>("outcome", outcome));
+                new KeyValuePair<string, object?>("operation", metric.Operation),
+                new KeyValuePair<string, object?>("outcome", metric.Outcome));
             return;
         }
 
         OperationsTotal.Add(1,
-            new KeyValuePair<string, object?>("operation", operation),
-            new KeyValuePair<string, object?>("outcome", outcome),
-            new KeyValuePair<string, object?>("mode", mode));
+            new KeyValuePair<string, object?>("operation", metric.Operation),
+            new KeyValuePair<string, object?>("outcome", metric.Outcome),
+            new KeyValuePair<string, object?>("mode", metric.Mode));
         OperationDurationSeconds.Record(seconds,
-            new KeyValuePair<string, object?>("operation", operation),
-            new KeyValuePair<string, object?>("outcome", outcome),
-            new KeyValuePair<string, object?>("mode", mode));
+            new KeyValuePair<string, object?>("operation", metric.Operation),
+            new KeyValuePair<string, object?>("outcome", metric.Outcome),
+            new KeyValuePair<string, object?>("mode", metric.Mode));
     }
 
     internal static void RecordSessionsPurged(int count)
@@ -121,20 +136,37 @@ internal static partial class PostgresVersionManagerTelemetry
         }
     }
 
-    internal static void LogSessionStopped(ILogger? logger, VersionSessionMode mode, Guid versionId, bool removed)
+    internal static void LogSessionRemoved(ILogger? logger, VersionSessionMode mode, Guid versionId)
     {
         if (logger is not null && logger.IsEnabled(LogLevel.Information))
         {
             var modeTag = ModeTag(mode);
-            SessionStopped(logger, modeTag, versionId, removed);
+            SessionStopped(logger, modeTag, versionId, true);
         }
     }
 
-    internal static void LogLockPurged(ILogger? logger, Guid versionId, int purgedCount, bool ownerFiltered)
+    internal static void LogSessionStopNotFound(ILogger? logger, VersionSessionMode mode, Guid versionId)
     {
         if (logger is not null && logger.IsEnabled(LogLevel.Information))
         {
-            LockPurged(logger, versionId, purgedCount, ownerFiltered);
+            var modeTag = ModeTag(mode);
+            SessionStopped(logger, modeTag, versionId, false);
+        }
+    }
+
+    internal static void LogLockPurgedAll(ILogger? logger, Guid versionId, int purgedCount)
+    {
+        if (logger is not null && logger.IsEnabled(LogLevel.Information))
+        {
+            LockPurged(logger, versionId, purgedCount, false);
+        }
+    }
+
+    internal static void LogLockPurgedForOwner(ILogger? logger, Guid versionId, int purgedCount)
+    {
+        if (logger is not null && logger.IsEnabled(LogLevel.Information))
+        {
+            LockPurged(logger, versionId, purgedCount, true);
         }
     }
 
@@ -153,11 +185,16 @@ internal static partial class PostgresVersionManagerTelemetry
         }
     }
 
-    internal static void LogRowsRestored(ILogger? logger, Guid versionId, int requestedCount, VersionRestoreRowsResult result)
+    internal static void LogRowsRestored(ILogger? logger, RowsRestoredEvent restored)
     {
         if (logger is not null && logger.IsEnabled(LogLevel.Information))
         {
-            RowsRestored(logger, versionId, result.RestoredCount, requestedCount, result.BranchGeneration);
+            RowsRestored(
+                logger,
+                restored.VersionId,
+                restored.Result.RestoredCount,
+                restored.RequestedCount,
+                restored.Result.BranchGeneration);
         }
     }
 

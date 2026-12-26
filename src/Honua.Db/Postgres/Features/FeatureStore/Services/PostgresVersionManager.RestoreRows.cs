@@ -17,6 +17,8 @@ internal sealed partial class PostgresVersionManager
 {
     private const int MaxRestoreRows = 1000;
 
+    private readonly record struct RestoreBlockEvent(Activity? Activity, Guid VersionId, string Reason, long Started);
+
     public async Task<VersionRestoreRowsResult> RestoreRowsAsync(
         VersionRestoreRowsRequest request,
         CancellationToken cancellationToken = default)
@@ -27,52 +29,89 @@ internal sealed partial class PostgresVersionManager
 
         try
         {
-            AgentFeatureWriteGuard.EnsureAllowed();
-            var targets = ValidateAndDedupeRestoreTargets(request);
-
-            var result = await RunUnderVersionLockAsync(
-                request.VersionId,
-                token => RestoreRowsUnderLockAsync(request, targets, token),
-                cancellationToken).ConfigureAwait(false);
-
-            activity?.SetTag("honua.version.restored_count", result.RestoredCount);
-            activity?.SetTag("honua.version.branch_generation", result.BranchGeneration);
-            activity?.SetTag("honua.version.outcome", "ok");
-            activity?.SetStatus(ActivityStatusCode.Ok);
-            PostgresVersionManagerTelemetry.RecordOperation("restore_rows", "ok", Stopwatch.GetElapsedTime(started));
-            PostgresVersionManagerTelemetry.RecordRowsRestored(result.RestoredCount);
-            PostgresVersionManagerTelemetry.LogRowsRestored(_logger, request.VersionId, targets.Length, result);
+            var (result, requestedCount) = await ExecuteRestoreRowsAsync(request, cancellationToken).ConfigureAwait(false);
+            RecordRestoreSucceeded(activity, new PostgresVersionManagerTelemetry.RowsRestoredEvent
+            {
+                VersionId = request.VersionId,
+                RequestedCount = requestedCount,
+                Result = result,
+            }, started);
             return result;
         }
         catch (VersionLockedException)
         {
-            RecordRestoreBlocked(activity, request.VersionId, "locked", started);
+            RecordRestoreBlocked(new RestoreBlockEvent(activity, request.VersionId, "locked", started));
             throw;
         }
         catch (ResourceAccessDeniedException)
         {
-            RecordRestoreBlocked(activity, request.VersionId, "access_denied", started);
+            RecordRestoreBlocked(new RestoreBlockEvent(activity, request.VersionId, "access_denied", started));
             throw;
         }
         catch (NotSupportedException)
         {
-            RecordRestoreBlocked(activity, request.VersionId, "unsupported_moment", started);
+            RecordRestoreBlocked(new RestoreBlockEvent(activity, request.VersionId, "unsupported_moment", started));
             throw;
         }
         catch (Exception ex)
         {
-            activity?.SetTag("honua.version.outcome", "error");
-            activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
-            PostgresVersionManagerTelemetry.RecordOperation("restore_rows", "error", Stopwatch.GetElapsedTime(started));
+            RecordRestoreError(activity, ex, started);
             throw;
         }
     }
 
-    private void RecordRestoreBlocked(Activity? activity, Guid versionId, string reason, long started)
+    [RequiresPublishedLayerScope]
+    private async Task<(VersionRestoreRowsResult Result, int RequestedCount)> ExecuteRestoreRowsAsync(
+        VersionRestoreRowsRequest request,
+        CancellationToken cancellationToken)
     {
-        activity?.SetTag("honua.version.outcome", reason);
-        PostgresVersionManagerTelemetry.RecordOperation("restore_rows", reason, Stopwatch.GetElapsedTime(started));
-        PostgresVersionManagerTelemetry.LogRestoreRowsBlocked(_logger, versionId, reason);
+        AgentFeatureWriteGuard.EnsureAllowed();
+        var targets = ValidateAndDedupeRestoreTargets(request);
+        var result = await RunUnderVersionLockAsync(
+            request.VersionId,
+            token => RestoreRowsUnderLockAsync(request, targets, token),
+            cancellationToken).ConfigureAwait(false);
+        return (result, targets.Length);
+    }
+
+    private void RecordRestoreSucceeded(Activity? activity, PostgresVersionManagerTelemetry.RowsRestoredEvent restored, long started)
+    {
+        activity?.SetTag("honua.version.restored_count", restored.Result.RestoredCount);
+        activity?.SetTag("honua.version.branch_generation", restored.Result.BranchGeneration);
+        activity?.SetTag("honua.version.outcome", "ok");
+        activity?.SetStatus(ActivityStatusCode.Ok);
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = "restore_rows",
+            Outcome = "ok",
+            Duration = Stopwatch.GetElapsedTime(started),
+        });
+        PostgresVersionManagerTelemetry.RecordRowsRestored(restored.Result.RestoredCount);
+        PostgresVersionManagerTelemetry.LogRowsRestored(_logger, restored);
+    }
+
+    private void RecordRestoreBlocked(RestoreBlockEvent block)
+    {
+        block.Activity?.SetTag("honua.version.outcome", block.Reason);
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = "restore_rows",
+            Outcome = block.Reason,
+            Duration = Stopwatch.GetElapsedTime(block.Started),
+        });
+        PostgresVersionManagerTelemetry.LogRestoreRowsBlocked(_logger, block.VersionId, block.Reason);
+    }
+
+    private static void RecordRestoreError(Activity? activity, Exception ex, long started)
+    {
+        activity?.SetTag("honua.version.outcome", "error");
+        activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = "restore_rows",
+            Outcome = "error",
+            Duration = Stopwatch.GetElapsedTime(started),
+        });
     }
 
     private static VersionRowTarget[] ValidateAndDedupeRestoreTargets(VersionRestoreRowsRequest request)
