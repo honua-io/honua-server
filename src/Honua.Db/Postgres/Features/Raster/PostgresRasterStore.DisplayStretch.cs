@@ -169,7 +169,8 @@ internal sealed partial class PostgresRasterStore
     // Three bounds over four bands means the display selection kept a recorded alpha band. Opacity
     // is an absolute scale, so it is converted to bytes instead of stretched over its observed range.
     // On PNG, stretched bands clear their inherited 0 NoData and carry an explicit validity alpha
-    // band so a valid minimum (mapped to 0) stays opaque black while missing samples stay transparent.
+    // band when a color band defines NoData, so a valid minimum (mapped to 0) stays opaque black
+    // while missing samples stay transparent and NoData-free RGB stays 3-band opaque.
     internal static string BuildStretchedDisplayExpression(
         string rasterExpression,
         IReadOnlyList<StretchBounds> bounds,
@@ -197,10 +198,14 @@ internal sealed partial class PostgresRasterStore
             var colors = ClearBandNoData("colors", DefaultDisplayStretch.ColorBands);
             var recordedAlpha = $"ST_SetBandNoDataValue({BuildByteAlphaExpression("rast", 4)}, 1, NULL::double precision)";
             var validityAlpha = BuildValidMaskAlphaBand("rast");
+            var hasNoData = "ST_BandNoDataValue(rast, 1) IS NOT NULL "
+                + "OR ST_BandNoDataValue(rast, 2) IS NOT NULL "
+                + "OR ST_BandNoDataValue(rast, 3) IS NOT NULL";
             return $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast), "
                 + $"display_colors AS MATERIALIZED (SELECT rast, {BuildStretchedRasterExpression("display_source.rast", bounds)} AS colors FROM display_source) "
                 + $"SELECT CASE WHEN ST_NumBands(rast) = 4 THEN ST_AddBand({colors}, {recordedAlpha}) "
-                + $"ELSE ST_AddBand({colors}, {validityAlpha}) END FROM display_colors)";
+                + $"WHEN {hasNoData} THEN ST_AddBand({colors}, {validityAlpha}) "
+                + $"ELSE {colors} END FROM display_colors)";
         }
 
         return BuildStretchedRasterExpression(rasterExpression, bounds);

@@ -290,6 +290,8 @@ public sealed class PostgresRasterStoreStretchTests
         sql.Should().Contain("ST_SetBandNoDataValue(");
         sql.Should().Contain("ST_MapAlgebra(rast, 1, '8BUI', '255', 0)");
         sql.Should().Contain("ST_NumBands(rast) = 4");
+        sql.Should().Contain("ST_BandNoDataValue(rast, 1) IS NOT NULL");
+        sql.Should().Contain("ELSE ST_SetBandNoDataValue(");
     }
 
     [UnitTest]
