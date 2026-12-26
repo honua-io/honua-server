@@ -392,7 +392,8 @@ def test_qflt02_bbox_filter(
         oapif_dsn, layer=geopandas_collection_id, bbox=fixture.SUBSET_BBOX
     )
 
-    assert len(frame) == fixture.SUBSET_BBOX_FEATURE_COUNT
+    expected = fixture.SUBSET_BBOX_FEATURE_COUNT + (fixture.TOTAL_FEATURES - fixture.FEATURES_WITH_GEOMETRY)
+    assert len(frame) == expected
 
     record_pass(
         ogc_features_evidence,
@@ -742,9 +743,9 @@ def test_nb_crs04_bbox_crs_equivalence(
         bbox__crs=EPSG_3857_URI,
     )
 
-    assert len(frame) == fixture.SUBSET_BBOX_FEATURE_COUNT, (
-        f"EPSG:3857 bbox-crs selected {len(frame)} rows; expected "
-        f"{fixture.SUBSET_BBOX_FEATURE_COUNT}"
+    expected = fixture.SUBSET_BBOX_FEATURE_COUNT + (fixture.TOTAL_FEATURES - fixture.FEATURES_WITH_GEOMETRY)
+    assert len(frame) == expected, (
+        f"EPSG:3857 bbox-crs selected {len(frame)} rows; expected {expected}"
     )
 
     record_pass(

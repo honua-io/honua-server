@@ -540,13 +540,13 @@ def test_qflt_02_bbox_filter(
     evidence: CertificationEvidenceCollector,
     watch: Stopwatch,
 ) -> None:
-    """A server-side ``bbox`` selects the stable three-feature subset."""
+    """A server-side ``bbox`` selects the subset plus null-geometry rows per Req 24 C."""
     bbox = ",".join(str(value) for value in fx.SUBSET_BBOX)
     url = items_url(base_url, fx.COLLECTION_ID, bbox=bbox, limit=1000)
     count = one(duckdb_connection, f"SELECT count(*) FROM ST_Read('{vsicurl(url)}')")[0]
-    assert count == fx.SUBSET_BBOX_FEATURE_COUNT, (
-        f"bbox {bbox} returned {count} rows; expected "
-        f"{fx.SUBSET_BBOX_FEATURE_COUNT}"
+    expected = fx.SUBSET_BBOX_FEATURE_COUNT + (fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY)
+    assert count == expected, (
+        f"bbox {bbox} returned {count} rows; expected {expected}"
     )
     evidence.record(
         "CERT-QFLT-02", "pass",
@@ -1356,7 +1356,8 @@ def test_ext_crs_03_bbox_crs(
         f"bbox-crs=EPSG:3857 selected {mercator_ids} but the CRS84 bbox selected "
         f"{geographic_ids}"
     )
-    assert len(mercator_ids) == fx.SUBSET_BBOX_FEATURE_COUNT
+    expected = fx.SUBSET_BBOX_FEATURE_COUNT + (fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY)
+    assert len(mercator_ids) == expected
     evidence.record(
         "NB-DDB-CRS-03", "pass",
         duration_ms=watch.ms,
@@ -1395,7 +1396,7 @@ def test_ext_push_01_bbox_matches_client_intersects(
         for row in rows(
             duckdb_connection,
             f"SELECT OGC_FID FROM ST_Read('{oapif_dsn}', layer='{fx.COLLECTION_ID}') "
-            "WHERE geom IS NOT NULL AND ST_Intersects(geom, ST_MakeEnvelope("
+            "WHERE geom IS NULL OR ST_Intersects(geom, ST_MakeEnvelope("
             f"{minx}, {miny}, {maxx}, {maxy}))",
         )
     )
@@ -1403,7 +1404,8 @@ def test_ext_push_01_bbox_matches_client_intersects(
         f"pushdown mismatch: server bbox -> {server_ids}, client ST_Intersects "
         f"-> {client_ids}"
     )
-    assert len(server_ids) == fx.SUBSET_BBOX_FEATURE_COUNT
+    expected = fx.SUBSET_BBOX_FEATURE_COUNT + (fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY)
+    assert len(server_ids) == expected
     evidence.record(
         "NB-DDB-PUSH-01", "pass",
         duration_ms=watch.ms,
@@ -1692,20 +1694,21 @@ def test_ext_page_04_paging_edges(
         f"to {oversized_body['numberReturned']}"
     )
 
+    expected = fx.SUBSET_BBOX_FEATURE_COUNT + (fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY)
     filtered = http.get(
         items_url(
             base_url,
             fx.COLLECTION_ID,
             bbox=",".join(str(v) for v in fx.SUBSET_BBOX),
-            limit=fx.SUBSET_BBOX_FEATURE_COUNT - 1,
+            limit=expected - 1,
         )
     )
     filtered_body = filtered.json()
-    assert filtered_body["numberMatched"] == fx.SUBSET_BBOX_FEATURE_COUNT, (
+    assert filtered_body["numberMatched"] == expected, (
         "numberMatched must count the whole filtered set, not the page: "
         f"{filtered_body['numberMatched']}"
     )
-    assert filtered_body["numberReturned"] == fx.SUBSET_BBOX_FEATURE_COUNT - 1
+    assert filtered_body["numberReturned"] == expected - 1
 
     past_end = one(
         duckdb_connection,
