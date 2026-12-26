@@ -10,7 +10,7 @@ namespace Honua.Server.Tests.Features.Admin;
 
 public partial class SecureConnectionEndpointsTests
 {
-    [IntegrationFact]
+    [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/connections/{id}")]
     public async Task UpdateConnection_TargetChange_ResetsHealthStatusAndCheckTime()
     {
@@ -32,7 +32,7 @@ public partial class SecureConnectionEndpointsTests
         Assert.Null(stored.LastHealthCheck);
     }
 
-    [IntegrationFact]
+    [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/connections/{id}")]
     public async Task UpdateConnection_DescriptionOnlyChange_PreservesHealthStatusAndCheckTime()
     {
