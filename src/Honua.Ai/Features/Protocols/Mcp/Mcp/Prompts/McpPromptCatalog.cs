@@ -41,7 +41,9 @@ internal static class McpPromptCatalog
                 + "3. When the plan buffers a published layer, use process analytics.buffer-aggregate with the plan's layerId, which identifies storage; map-tool serviceLayerIndex identifies a service publication. "
                 + "geometry.buffer accepts one WKB geometry and must not be used to buffer a published layer.\n"
                 + "4. Call honua_validate_plan and honua_dry_run_plan to confirm the plan is executable and to estimate cost.\n"
-                + "5. Call honua_execute_plan; poll the honua://jobs/{jobId} resource until the job completes, and track it with honua_list_jobs. "
+                + "5. Call honua_execute_plan. Over MCP it files a proposal and does not run immediately: give the person its proposalId "
+                + "and ask them to approve it in Console Approvals. Read honua://proposals/{proposalId} until Succeeded to get executionOperationId "
+                + "(the jobId), then poll honua://jobs/{jobId} until the job completes and track it with honua_list_jobs. "
                 + "When that status is terminal, call honua_get_job_results for the result package. Status polling stays on honua_list_jobs and the job resource.\n"
                 + "Summarize the ranked candidate sites and cite the honua://jobs/{jobId}/results artifacts."),
 
@@ -74,7 +76,9 @@ internal static class McpPromptCatalog
                 + "2. Call honua_ground_candidates, then hand-author an overlay/intersection plan from honua://catalog/processes.\n"
                 + "3. When the plan buffers a published layer, use process analytics.buffer-aggregate with the plan's layerId, which identifies storage; map-tool serviceLayerIndex identifies a service publication. "
                 + "geometry.buffer accepts one WKB geometry and must not be used to buffer a published layer.\n"
-                + "4. Call honua_validate_plan, then honua_execute_plan, and poll honua://jobs/{jobId}.\n"
+                + "4. Call honua_validate_plan, then honua_execute_plan. Over MCP it files a proposal and does not run immediately: give the person "
+                + "its proposalId and ask them to approve it in Console Approvals. Read honua://proposals/{proposalId} until Succeeded to get "
+                + "executionOperationId (the jobId), then poll honua://jobs/{jobId}.\n"
                 + "5. Read honua://jobs/{jobId}/report for the rendered analysis report.\n"
                 + "Report the count and share of exposed assets and the most affected sub-areas."),
 
