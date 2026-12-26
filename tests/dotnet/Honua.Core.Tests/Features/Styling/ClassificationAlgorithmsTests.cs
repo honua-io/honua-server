@@ -128,7 +128,7 @@ public sealed class ClassificationAlgorithmsTests
         var breaks = ClassificationAlgorithms.Quantile(sorted, 5);
 
         breaks.Should().OnlyHaveUniqueItems();
-        breaks.Should().BeInStrictlyAscendingOrder();
+        breaks.Should().BeInAscendingOrder();
     }
 
     // ──────────────────── NaturalBreaks ────────────────────
