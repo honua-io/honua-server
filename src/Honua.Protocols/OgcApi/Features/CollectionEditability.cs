@@ -21,6 +21,12 @@ internal static class CollectionEditability
         OgcCollectionCacheEntry entry,
         CancellationToken cancellationToken)
     {
+        if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                context, entry.Resource, cancellationToken).ConfigureAwait(false) is null)
+        {
+            return false;
+        }
+
         foreach (var operation in EditOperations)
         {
             if (LayerValidationHelpers.FindUndeclaredEditCapability(entry.Service, entry.Publication, operation) is not null)
