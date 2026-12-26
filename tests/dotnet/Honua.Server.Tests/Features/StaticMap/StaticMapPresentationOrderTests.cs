@@ -86,7 +86,7 @@ public sealed class StaticMapPresentationOrderTests : IAsyncLifetime
         var bottomResource = BuildPolygonResource("res-static-bottom", "bottom_layer", GreenDrawingInfo);
         var topBinding = BuildBinding("bind-static-top", topResource.Metadata.Id, TopStorageLayerId);
         var bottomBinding = BuildBinding("bind-static-bottom", bottomResource.Metadata.Id, BottomStorageLayerId);
-        var publicationType = snapshot.PublicationsForService(service.Metadata.Id).First().PublicationType;
+        var publicationType = snapshot.PublicationsForService(service.Metadata.Id)[0].PublicationType;
         var topPub = BuildPublication(new PublicationSpec
         {
             Id = "pub-static-top",
