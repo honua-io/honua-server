@@ -166,4 +166,30 @@ public sealed class ContingentValueValidatorTests
 
         return dictionary;
     }
+
+    [UnitTest]
+    public void Validate_LongDecimal_ComparesWithoutDoubleRounding()
+    {
+        var group = new MetadataV2ContingentValueGroup
+        {
+            Name = "exact",
+            Restrictive = true,
+            Fields = ["amount"],
+            ContingentValues =
+            [
+                new MetadataV2ContingentValue
+                {
+                    Id = 1,
+                    Values = new Dictionary<string, MetadataV2ContingentFieldValue>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["amount"] = new() { Type = "code", Code = JsonElementOf("12345678901234567890.12") }
+                    }
+                }
+            ]
+        };
+        var resource = ResourceWithGroup(group);
+
+        ContingentValueValidator.Validate(resource, Attributes(("amount", "12345678901234567890.12"))).IsValid.Should().BeTrue();
+        ContingentValueValidator.Validate(resource, Attributes(("amount", "12345678901234567890.13"))).IsValid.Should().BeFalse();
+    }
 }

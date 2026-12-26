@@ -43,6 +43,8 @@ public sealed record ExecutionJobQuery
 
     public DateTimeOffset? CreatedTo { get; init; }
 
+    public DateTimeOffset? UpdatedFrom { get; init; }
+
     public string? Cursor { get; init; }
 
     public int Limit { get; init; } = 50;

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Infrastructure.Models;
 using Microsoft.Extensions.Options;
@@ -24,6 +25,8 @@ internal sealed class RecentErrorBuffer
     public int Capacity => _capacity;
 
     public string InstanceId => _instanceId;
+
+    internal Action<RecentErrorEntry>? OnRecorded { get; set; }
 
     public void Record(HttpContext context, StandardErrorResponse errorResponse)
     {
@@ -49,22 +52,7 @@ internal sealed class RecentErrorBuffer
             return;
         }
 
-        var message = RecentErrorSanitizer.Sanitize(errorResponse.Detail);
-        if (string.IsNullOrWhiteSpace(message))
-        {
-            message = RecentErrorSanitizer.Sanitize(errorResponse.Title);
-        }
-
-        var entry = new RecentErrorEntry
-        {
-            Timestamp = DateTimeOffset.UtcNow,
-            CorrelationId = string.IsNullOrWhiteSpace(context.TraceIdentifier) ? "unknown" : context.TraceIdentifier,
-            Path = RedactRequestPath(context),
-            StatusCode = errorResponse.StatusCode,
-            Message = message,
-            ErrorType = errorType,
-            RouteTemplate = RecentErrorClassification.RouteTemplateOf(context)
-        };
+        var entry = BuildEntry(context, errorResponse, errorType);
 
         lock (_lock)
         {
@@ -75,6 +63,40 @@ internal sealed class RecentErrorBuffer
 
             _entries.Enqueue(entry);
         }
+
+        OnRecorded?.Invoke(entry);
+    }
+
+    private RecentErrorEntry BuildEntry(
+        HttpContext context,
+        StandardErrorResponse errorResponse,
+        string errorType)
+    {
+        var message = RecentErrorSanitizer.Sanitize(errorResponse.Detail);
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            message = RecentErrorSanitizer.Sanitize(errorResponse.Title);
+        }
+
+        var activity = Activity.Current;
+        var layerTag = activity?.GetTagItem("honua.layer.id")?.ToString();
+        string[]? layerIds = string.IsNullOrWhiteSpace(layerTag) ? null : [layerTag];
+        return new RecentErrorEntry
+        {
+            Timestamp = DateTimeOffset.UtcNow,
+            InstanceId = _instanceId,
+            CorrelationId = string.IsNullOrWhiteSpace(context.TraceIdentifier) ? "unknown" : context.TraceIdentifier,
+            Path = RedactRequestPath(context),
+            StatusCode = errorResponse.StatusCode,
+            Message = message,
+            ErrorType = errorType,
+            RouteTemplate = RecentErrorClassification.RouteTemplateOf(context),
+            Protocol = activity?.GetTagItem("honua.protocol")?.ToString(),
+            Operation = activity?.GetTagItem("honua.operation")?.ToString(),
+            Service = activity?.GetTagItem("honua.service.id")?.ToString(),
+            LayerIds = layerIds,
+            ExceptionType = errorResponse.ExceptionType?.FullName ?? errorResponse.ExceptionType?.Name,
+        };
     }
 
     public void RecordSeed(RecentErrorEntry entry)

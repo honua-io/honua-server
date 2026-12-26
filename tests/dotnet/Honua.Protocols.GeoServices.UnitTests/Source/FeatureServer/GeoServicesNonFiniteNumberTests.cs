@@ -105,4 +105,13 @@ public sealed class GeoServicesNonFiniteNumberTests
         ImageServerSoapEndpoints.TryCoerceEpochMilliseconds(1_700_000_000_000L, out var epoch).Should().BeTrue();
         epoch.Should().Be(1_700_000_000_000L);
     }
+
+    [Fact]
+    public void FormatValue_Decimals_DropTrailingZerosWithoutLosingIntegerPrecision()
+    {
+        FeatureServerQueryHandler.FormatValue(12.00m).Should().Be("12");
+        FeatureServerQueryHandler.FormatValue(12.50m).Should().Be("12.5");
+        FeatureServerQueryHandler.FormatValue(0.00m).Should().Be("0");
+        FeatureServerQueryHandler.FormatValue(9007199254740993.00m).Should().Be("9007199254740993");
+    }
 }

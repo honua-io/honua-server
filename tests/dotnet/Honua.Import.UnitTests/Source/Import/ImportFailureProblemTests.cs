@@ -26,4 +26,17 @@ public sealed class ImportFailureProblemTests
 
         ImportFailureProblem.StatusCodeFor(ImportFailureCodes.KindOf(result)).Should().Be(expectedStatus);
     }
+
+    [UnitTheory]
+    [InlineData(ImportValidationErrorCodes.TargetExists, "Table 'parcels' already exists.")]
+    [InlineData(ImportValidationErrorCodes.TargetPublishedElsewhere, "Table 'parcels' is published by another service.")]
+    public void BackgroundImportFailure_PreservesSafeMessageForTargetConflicts(string errorCode, string message)
+    {
+        var result = ImportResult.CreateFailure("parcels", SupportedFileFormat.GeoJson, message, errorCode: errorCode);
+
+        var failure = BackgroundImportFailure.From(result);
+
+        failure.Code.Should().Be(errorCode);
+        failure.Message.Should().Be(message);
+    }
 }

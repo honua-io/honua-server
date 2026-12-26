@@ -384,4 +384,29 @@ public sealed class FeatureAttributeValidatorTests
     {
         SchemaFields = [new() { Name = "value", Type = type, Editable = true, Nullable = true }],
     };
+
+    [UnitTheory]
+    [InlineData("999.99")]
+    [InlineData("1.200")]
+    public void DecimalPrecisionAndScale_AcceptsInRangeValues(string raw)
+    {
+        var result = FeatureAttributeValidator.Validate(DecimalResource(5, 2), new Dictionary<string, object?> { ["amount"] = raw });
+
+        result.IsValid.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("1000.00")]
+    [InlineData("1.234")]
+    public void DecimalPrecisionAndScale_RejectsOutOfRangeValues(string raw)
+    {
+        var result = FeatureAttributeValidator.Validate(DecimalResource(5, 2), new Dictionary<string, object?> { ["amount"] = raw });
+
+        result.IsValid.Should().BeFalse();
+    }
+
+    private static MetadataV2Object DecimalResource(int precision, int scale) => new()
+    {
+        SchemaFields = [new() { Name = "amount", Type = MetadataV2FieldType.Decimal, Precision = precision, Scale = scale, Editable = true, Nullable = true }],
+    };
 }

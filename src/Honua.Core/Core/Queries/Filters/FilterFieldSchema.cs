@@ -63,7 +63,8 @@ public readonly struct FilterFieldSchema
             return true;
         }
 
-        if (fieldName.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
+        if (fieldName.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase) ||
+            fieldName.Equals("object_id", StringComparison.OrdinalIgnoreCase))
         {
             fieldType = MetadataV2FieldType.BigInteger;
             return true;

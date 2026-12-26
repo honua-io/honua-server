@@ -98,7 +98,11 @@ internal sealed partial class DeployWorkflowReconciler
     // one failed read does not undo a healthy deploy and a restart does not extend the hold.
     internal const string AlarmHoldSinceParameterKey = "deployment.protection.alarm_hold_since";
 
+    internal const string AlarmHoldLastSeenParameterKey = "deployment.protection.alarm_hold_last_seen";
+
     internal static readonly TimeSpan ProtectedCandidateAlarmHoldLimit = TimeSpan.FromMinutes(5);
+
+    internal static readonly TimeSpan ProtectedCandidateAlarmHoldMaxGap = TimeSpan.FromMinutes(1);
 
     private readonly record struct ProtectedCandidate(WorkflowOperationRecord Operation, IDeployBackend Backend);
 
@@ -107,16 +111,33 @@ internal sealed partial class DeployWorkflowReconciler
     {
         var current = candidate.Operation;
         var now = DateTimeOffset.UtcNow;
-        var heldSince = ReadTimestamp(current.Deploy!, AlarmHoldSinceParameterKey) ?? now;
+        var heldSince = ReadTimestamp(current.Deploy!, AlarmHoldSinceParameterKey);
+        var lastSeen = ReadTimestamp(current.Deploy!, AlarmHoldLastSeenParameterKey);
+        if (heldSince is null || lastSeen is null || now - lastSeen > ProtectedCandidateAlarmHoldMaxGap)
+        {
+            heldSince = now;
+        }
+
         return now - heldSince >= ProtectedCandidateAlarmHoldLimit
             ? await RollBackAsync(candidate, refusal.Message, cancellationToken).ConfigureAwait(false)
             : current with
             {
                 ErrorMessage = refusal.Message,
                 UpdatedAt = now,
-                Deploy = WithTimestamp(current.Deploy!, AlarmHoldSinceParameterKey, heldSince)
+                Deploy = WithAlarmHold(current.Deploy!, heldSince.Value, now)
             };
     }
+
+    private static DeployOperationSpec WithAlarmHold(
+        DeployOperationSpec spec, DateTimeOffset heldSince, DateTimeOffset lastSeen)
+        => spec with
+        {
+            Parameters = new Dictionary<string, string>(spec.Parameters, StringComparer.Ordinal)
+            {
+                [AlarmHoldSinceParameterKey] = heldSince.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                [AlarmHoldLastSeenParameterKey] = lastSeen.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+            }
+        };
 
     private Task<WorkflowOperationRecord> RollBackAsync(
         ProtectedCandidate candidate, string? reason, CancellationToken cancellationToken)
@@ -126,13 +147,15 @@ internal sealed partial class DeployWorkflowReconciler
 
     private static DeployOperationSpec WithoutAlarmHold(DeployOperationSpec spec)
     {
-        if (!spec.Parameters.ContainsKey(AlarmHoldSinceParameterKey))
+        if (!spec.Parameters.ContainsKey(AlarmHoldSinceParameterKey)
+            && !spec.Parameters.ContainsKey(AlarmHoldLastSeenParameterKey))
         {
             return spec;
         }
 
         var parameters = new Dictionary<string, string>(spec.Parameters, StringComparer.Ordinal);
         parameters.Remove(AlarmHoldSinceParameterKey);
+        parameters.Remove(AlarmHoldLastSeenParameterKey);
         return spec with { Parameters = parameters };
     }
 

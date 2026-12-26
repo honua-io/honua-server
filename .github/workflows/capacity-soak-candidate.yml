@@ -502,7 +502,13 @@ jobs:
           SOAK_LICENSE_CONTENT="$(cat "$RUNNER_TEMP/license/license.json")" \
             docker compose --project-directory . -f docker/compose/docker-compose.soak.yml restart honua
           scripts/soak/capacity-substrate.sh wait
-          curl -fsS "$BASE_URL/rest/services/test/FeatureServer/0/query?f=json&where=1%3D1&returnCountOnly=true"
+          count="$(curl -fsS "$BASE_URL/rest/services/test/FeatureServer/0/query?f=json&where=1%3D1&returnCountOnly=true")"
+          echo "seeded layer 0: $count"
+          case "$count" in
+            *'"error"'*) echo "seeded catalogue returned an error body"; exit 1;;
+            *'"count"'*) ;;
+            *) echo "seeded catalogue is not being served"; exit 1;;
+          esac
 
       - name: Refuse a server whose effective configuration differs from the envelope
         working-directory: producer

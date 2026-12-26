@@ -580,6 +580,12 @@ internal sealed class CapabilityManifestService(
             // Aggregated operate status (A12) — the server-authoritative operate/status surface. Ungated
             // GA; read-authorized (ops:read) at the HTTP layer. Kept last to mirror the registry order.
             Capability("operate.status", "operate", context, requiresAuthentication: true),
+            Capability("identity.portal-sharing", "identity", context,
+                maturity: CapabilityMaturity.Implemented,
+                configured: options.PortalSharingReadSurfaceEnabled,
+                entitlementKey: "identity.portal-sharing"),
+            Capability("process.ogc-api-processes", "process", context,
+                maturity: CapabilityMaturity.Preview),
             .. BuildOperationCapabilities(context, operationCapabilities)
         ];
     }
@@ -760,6 +766,12 @@ internal sealed class CapabilityManifestService(
             },
             ["versioning.branch"] = new() { EntitlementKey = FeatureCatalog.BranchVersioningKey },
             ["operate.status"] = new() { RequiresAuthentication = true },
+            ["identity.portal-sharing"] = new()
+            {
+                Configured = options.PortalSharingReadSurfaceEnabled,
+                EntitlementKey = "identity.portal-sharing",
+            },
+            ["process.ogc-api-processes"] = new(),
             ["ops.findings"] = new() { RequiresAuthentication = true },
             [OperationsProposalsCapabilityId] = ProposalStoreSpec(),
             ["ops.autonomy"] = new()

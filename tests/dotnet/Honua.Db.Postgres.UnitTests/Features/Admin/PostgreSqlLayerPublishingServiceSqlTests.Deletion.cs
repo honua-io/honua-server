@@ -108,6 +108,32 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         updated.Resources.Select(r => r.Metadata.Id).Should().Equal("resource-8");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void LayerDeletion_SiblingLayerOnSameDataset_ScopesDeletedExportSourceToPublicationId()
+    {
+        var graph = CreateTwoServiceDeletionGraph();
+        graph = graph with
+        {
+            Services = graph.Services.Select(service => service.Metadata.Id == "service-b"
+                ? service with { PublicationIds = [.. service.PublicationIds, "pub-b-7-sibling"] }
+                : service).ToArray(),
+            StorageBindings = [.. graph.StorageBindings, CreateDeletionBinding(9) with { ResourceId = "resource-7" }],
+            Publications =
+            [
+                .. graph.Publications,
+                CreatePublication("pub-b-7-sibling", "service-b", "resource-7", "binding-9", 2, MetadataV2LayerType.OgcCollection),
+            ],
+        };
+        var scope = new PostgreSqlLayerPublishingService.LayerDeletionScope(new HashSet<int> { 7 }, _sourceScope);
+
+        var plan = PostgreSqlLayerPublishingService.PlanLayerDeletionGraph(graph, scope);
+        var sources = PostgreSqlLayerPublishingService.ServedExportSources(plan);
+
+        sources.Should().ContainEquivalentOf(new { Service = "service-a", Layer = "resource-7", PublicationId = (string?)null });
+        sources.Should().ContainEquivalentOf(new { Service = "service-b", Layer = "resource-7", PublicationId = "pub-b-7" });
+    }
+
     // Layer 7 is published in both services; layer 8 only in service B.
     private static MetadataV2Graph CreateTwoServiceDeletionGraph() => new()
     {

@@ -26,6 +26,7 @@ public sealed class CapabilityManifestRegistryProjectionTests
     [InlineData("serve.geoservices-imageserver", CapabilityMaturity.Implemented)]
     [InlineData("serve.wmts", CapabilityMaturity.Preview)]
     [InlineData("serve.ogc-api-coverages", CapabilityMaturity.Preview)]
+    [InlineData("process.ogc-api-processes", CapabilityMaturity.Preview)]
     public void Registry_LifecycleOnlyPreviews_RemainEnabledWithoutOptIn(string id, CapabilityMaturity expected)
     {
         // ImageServer moved Preview -> Implemented on 2026-10-24; its gating is unchanged.
@@ -84,6 +85,7 @@ public sealed class CapabilityManifestRegistryProjectionTests
         // are absent here and Registry_InReleaseManifestDescriptors_StayImplemented asserts them.
         "serve.wmts",
         "serve.ogc-api-coverages",
+        "process.ogc-api-processes",
     ];
 
     [Trait("Tier", "Fast")]

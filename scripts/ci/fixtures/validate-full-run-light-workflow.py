@@ -11,10 +11,10 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 LIGHT_SHARD_RUNNER = (
-    "${{ vars.HONUA_LIGHT_RUNNER"
+    "${{ vars.HONUA_LIGHT_SHARD_RUNNER"
     " && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
     " && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository)"
-    " && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}"
+    " && fromJSON(vars.HONUA_LIGHT_SHARD_RUNNER) || 'ubuntu-latest' }}"
 )
 FULL_RUN_WITHOUT_AFFECTED_CAP = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.selective_base)"
 PLAN = "needs.shard-runner-split.outputs.plan"
@@ -48,7 +48,7 @@ class FullRunLightShareTests(unittest.TestCase):
 const repository = 'owner/repo', source = fork ? 'fork/repo' : repository;
 const payload = event === 'pull_request' ? {pull_request: {head: {repo: {full_name: source}}}} :
     event === 'workflow_run' ? {workflow_run: {head_repository: {full_name: source}}} : {};
-const github = {repository, event_name: event, event: payload}, vars = {HONUA_LIGHT_RUNNER: light};
+const github = {repository, event_name: event, event: payload}, vars = {HONUA_LIGHT_SHARD_RUNNER: light};
 process.stdout.write(JSON.stringify(new Function('github', 'vars', 'fromJSON', `return (${expression});`)(github, vars, JSON.parse)));
 """
         pool = {"group": "honua-light", "labels": ["honua-light"]}
@@ -106,7 +106,7 @@ process.stdout.write(JSON.stringify([evaluate(hosted), runsLight, runsLight ? ev
         self.assertEqual(self.split["runs-on"], "ubuntu-latest")
         self.assertEqual(self.split["needs"], ["changes", "targeted-shards"])
         for clause in (FULL_RUN_WITHOUT_AFFECTED_CAP, "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
-                       "vars.HONUA_LIGHT_RUNNER != ''"):
+                       "vars.HONUA_LIGHT_SHARD_RUNNER != ''"):
             self.assertIn(clause, self.split["if"])
         self.assertEqual(self.split["permissions"], {"contents": "read", "id-token": "write"})
         for shard_job in (self.hosted, self.light):

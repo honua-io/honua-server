@@ -1132,6 +1132,7 @@ public sealed partial class LocalOperateEventFeedTests
                 .Where(job => string.IsNullOrWhiteSpace(query.ChangeSetId) || MatchesParameter(job, ExecutionJobParameterKeys.ChangeSetId, query.ChangeSetId))
                 .Where(job => !query.CreatedFrom.HasValue || job.CreatedAt >= query.CreatedFrom.Value)
                 .Where(job => !query.CreatedTo.HasValue || job.CreatedAt < query.CreatedTo.Value)
+                .Where(job => !query.UpdatedFrom.HasValue || (job.CompletedAt ?? job.UpdatedAt) >= query.UpdatedFrom.Value)
                 .OrderByDescending(job => job.CreatedAt)
                 .ThenByDescending(job => job.OperationId, StringComparer.Ordinal)
                 .ToArray();

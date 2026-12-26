@@ -100,12 +100,15 @@ internal sealed class CapabilityManifestOptionsSnapshot
 
     public bool McpEnabled { get; private set; } = true;
 
+    public bool PortalSharingReadSurfaceEnabled { get; private set; } = true;
+
     internal void ApplyRuntimeProtocols(IConfiguration configuration, McpOptions? mcpOptions)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         SurfacePlane = ServerSurfacePlaneSelection.Resolve(configuration);
         EnabledProtocolModules = Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(configuration);
         McpEnabled = SurfacePlane.IncludesAdmin && (mcpOptions?.Enabled ?? McpOptions.IsEnabled(configuration));
+        PortalSharingReadSurfaceEnabled = configuration.GetValue("Sharing:ReadSurface:Enabled", true);
     }
 
     public bool IsProtocolModuleEnabled(string module) => EnabledProtocolModules.Contains(module);

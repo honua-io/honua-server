@@ -12,7 +12,7 @@ public sealed class NoopPerformanceMonitor : IPerformanceMonitor
     {
     }
 
-    public void RecordHttpRequest(string method, string endpoint, int statusCode, TimeSpan duration)
+    public void RecordHttpRequest(HttpRequestMetric metric)
     {
     }
 

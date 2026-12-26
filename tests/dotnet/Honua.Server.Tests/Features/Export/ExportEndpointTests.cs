@@ -334,6 +334,26 @@ public sealed class ExportEndpointTests(WebAppFixture fixture) : IClassFixture<W
     [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
     public async Task Export_WithOutFields_PushesProjectionIntoStreamingQuery()
     {
+        var streamedQuery = await CaptureDirectStreamQueryAsync(
+            "/api/v1/admin/services/test/layers/0/export?format=csv&outFields=name");
+
+        streamedQuery.OutFields.Should().NotBeNull();
+        streamedQuery.OutFields!.Value.Should().ContainSingle().Which.Should().Be("name");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
+    public async Task Export_DirectStream_UsesQueuedExportStatementBudget()
+    {
+        var streamedQuery = await CaptureDirectStreamQueryAsync(
+            "/api/v1/admin/services/test/layers/0/export?format=csv");
+
+        streamedQuery.StatementBudget.Should().Be(JobTimeoutPolicy.LongRunning.MaxDuration);
+    }
+
+    private static async Task<FeatureQuery> CaptureDirectStreamQueryAsync(string url)
+    {
         var featureReader = Substitute.For<IFeatureReader>();
         featureReader
             .CountAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
@@ -361,13 +381,11 @@ public sealed class ExportEndpointTests(WebAppFixture fixture) : IClassFixture<W
         await fixture.InitializeAsync();
         try
         {
-            var response = await fixture.Client.GetAsync(
-                "/api/v1/admin/services/test/layers/0/export?format=csv&outFields=name");
+            var response = await fixture.Client.GetAsync(url);
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             streamedQuery.Should().NotBeNull();
-            streamedQuery!.Value.OutFields.Should().NotBeNull();
-            streamedQuery.Value.OutFields!.Value.Should().ContainSingle().Which.Should().Be("name");
+            return streamedQuery!.Value;
         }
         finally
         {

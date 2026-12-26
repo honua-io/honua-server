@@ -35,6 +35,7 @@ public static class MetricsEndpoints
         group.MapGet("/performance", GetPerformanceMetrics)
             .WithName("GetPerformanceMetrics")
             .WithSummary("Get detailed performance metrics")
+            .WithDescription("HTTP totals, error rate, and durations cover serving-plane requests (excluding health probes and monitoring endpoints). gRPC errors are classified from grpc-status, and long-lived streams/WebSockets are excluded from duration statistics.")
             .Produces<PerformanceMetricsResponse>();
 
         group.MapGet("/database", GetDatabaseMetrics)

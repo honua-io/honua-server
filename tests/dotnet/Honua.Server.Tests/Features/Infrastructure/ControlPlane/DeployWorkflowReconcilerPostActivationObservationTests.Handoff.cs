@@ -13,6 +13,8 @@ public sealed partial class DeployWorkflowReconcilerPostActivationObservationTes
 {
     private const string AlarmHoldSince = "deployment.protection.alarm_hold_since";
 
+    private const string AlarmHoldLastSeen = "deployment.protection.alarm_hold_last_seen";
+
     [UnitTest]
     public async Task Reconcile_HandoffRecommendsRollback_RollsBackAndSettlesAfterRestart()
     {
@@ -52,13 +54,48 @@ public sealed partial class DeployWorkflowReconcilerPostActivationObservationTes
         var held = (await store.GetAsync(operation.OperationId))!;
         held.Status.Should().Be(WorkflowOperationStatus.Reconciling, "one failed alarm read must not undo a healthy deploy");
         held.Deploy!.Parameters.Should().ContainKey(AlarmHoldSince);
+        held.Deploy.Parameters.Should().ContainKey(AlarmHoldLastSeen);
         backend.RollbackCalls.Should().Be(0);
 
-        await store.SetAsync(HeldSince(held, minutesAgo: 6));
+        await store.SetAsync(HeldSince(held, minutesAgo: 6, lastSeenSecondsAgo: 15));
         await CreateReconciler(store, backend).ReconcileWorkflowOperationAsync(operation.OperationId);
 
         (await store.GetAsync(operation.OperationId))!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         backend.RollbackCalls.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task Reconcile_AlarmBlocksHandoffAfterReadGap_RestartsHoldClock()
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var backend = AlarmHeldHandoff();
+        var operation = HeldSince(ExposedWithElapsedWindow(), minutesAgo: 6, lastSeenSecondsAgo: 120);
+        await store.TryCreateAsync(operation);
+
+        await CreateReconciler(store, backend).ReconcileWorkflowOperationAsync(operation.OperationId);
+
+        var held = (await store.GetAsync(operation.OperationId))!;
+        held.Status.Should().Be(WorkflowOperationStatus.Reconciling, "a gap between failed reads must restart the hold clock");
+        backend.RollbackCalls.Should().Be(0);
+        DateTimeOffset.Parse(held.Deploy!.Parameters[AlarmHoldSince], CultureInfo.InvariantCulture)
+            .Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromSeconds(5));
+        held.Deploy.Parameters.Should().ContainKey(AlarmHoldLastSeen);
+    }
+
+    [UnitTest]
+    public async Task Reconcile_AlarmBlocksHandoffWithoutLastSeen_RestartsHoldClock()
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var backend = AlarmHeldHandoff();
+        var operation = HeldSince(ExposedWithElapsedWindow(), minutesAgo: 6, lastSeenSecondsAgo: null);
+        await store.TryCreateAsync(operation);
+
+        await CreateReconciler(store, backend).ReconcileWorkflowOperationAsync(operation.OperationId);
+
+        var held = (await store.GetAsync(operation.OperationId))!;
+        held.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        backend.RollbackCalls.Should().Be(0);
+        held.Deploy!.Parameters.Should().ContainKey(AlarmHoldLastSeen);
     }
 
     [UnitTest]
@@ -98,6 +135,7 @@ public sealed partial class DeployWorkflowReconcilerPostActivationObservationTes
         var completed = (await store.GetAsync(operation.OperationId))!;
         completed.Status.Should().Be(WorkflowOperationStatus.Succeeded);
         completed.Deploy!.Parameters.Should().NotContainKey(AlarmHoldSince);
+        completed.Deploy.Parameters.Should().NotContainKey(AlarmHoldLastSeen);
         backend.RollbackCalls.Should().Be(0);
     }
 
@@ -128,15 +166,18 @@ public sealed partial class DeployWorkflowReconcilerPostActivationObservationTes
         return operation;
     }
 
-    private static WorkflowOperationRecord HeldSince(WorkflowOperationRecord operation, int minutesAgo)
-        => operation with
+    private static WorkflowOperationRecord HeldSince(
+        WorkflowOperationRecord operation, int minutesAgo, int? lastSeenSecondsAgo = 15)
+    {
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            Deploy = operation.Deploy! with
-            {
-                Parameters = new Dictionary<string, string>(operation.Deploy.Parameters, StringComparer.Ordinal)
-                {
-                    [AlarmHoldSince] = DateTimeOffset.UtcNow.AddMinutes(-minutesAgo).ToString("O", CultureInfo.InvariantCulture)
-                }
-            }
+            [AlarmHoldSince] = DateTimeOffset.UtcNow.AddMinutes(-minutesAgo).ToString("O", CultureInfo.InvariantCulture)
         };
+        if (lastSeenSecondsAgo is { } secondsAgo)
+        {
+            parameters[AlarmHoldLastSeen] = DateTimeOffset.UtcNow.AddSeconds(-secondsAgo).ToString("O", CultureInfo.InvariantCulture);
+        }
+
+        return operation with { Deploy = operation.Deploy! with { Parameters = parameters } };
+    }
 }

@@ -226,9 +226,7 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
             windowBaselineErrors += protocol.ErrorCount;
         }
 
-        performanceMonitor.RecordHttpRequest("GET", "/collections", StatusCodes.Status200OK, TimeSpan.FromMilliseconds(12));
-        performanceMonitor.RecordHttpRequest("GET", "/collections/places/items", StatusCodes.Status500InternalServerError, TimeSpan.FromMilliseconds(37));
-        performanceMonitor.RecordHttpRequest("GET", "/collections/places/items", StatusCodes.Status404NotFound, TimeSpan.FromMilliseconds(19));
+        RecordSampleHttpRequests(performanceMonitor);
 
         HonuaTelemetry.RecordServingLatencySample("ogc-api", StatusCodes.Status200OK, 12);
         HonuaTelemetry.RecordServingLatencySample("ogc-api", StatusCodes.Status500InternalServerError, 37);
@@ -266,6 +264,31 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
         metrics.GetProperty("totalErrors").GetInt64().Should().Be(expectedServerErrors);
         var errorRate = metrics.GetProperty("errorRate");
         (errorRate.ValueKind == JsonValueKind.Null ? (double?)null : errorRate.GetDouble()).Should().Be(expectedErrorRate);
+    }
+
+    private static void RecordSampleHttpRequests(IPerformanceMonitor performanceMonitor)
+    {
+        performanceMonitor.RecordHttpRequest(new HttpRequestMetric
+        {
+            Method = "GET",
+            Endpoint = "/collections",
+            StatusCode = StatusCodes.Status200OK,
+            Duration = TimeSpan.FromMilliseconds(12)
+        });
+        performanceMonitor.RecordHttpRequest(new HttpRequestMetric
+        {
+            Method = "GET",
+            Endpoint = "/collections/places/items",
+            StatusCode = StatusCodes.Status500InternalServerError,
+            Duration = TimeSpan.FromMilliseconds(37)
+        });
+        performanceMonitor.RecordHttpRequest(new HttpRequestMetric
+        {
+            Method = "GET",
+            Endpoint = "/collections/places/items",
+            StatusCode = StatusCodes.Status404NotFound,
+            Duration = TimeSpan.FromMilliseconds(19)
+        });
     }
 
     [IntegrationTest]

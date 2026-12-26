@@ -215,6 +215,81 @@ public sealed class AnalysisPlanPackageReviewAdapterTests
         actual.Should().Be("Analysis plan payload JSON is malformed or has an unexpected shape.");
     }
 
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ReviewAsync_RasterSourceWithoutSourceType_ReturnsInvalidPayloadFinding()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        var adapter = new AnalysisPlanPackageReviewAdapter(jobService);
+        using var document = JsonDocument.Parse(
+            """
+            {
+              "planId": "plan-raster-missing-type",
+              "intentId": "intent-raster",
+              "steps": [
+                {
+                  "stepId": "step-1",
+                  "kind": "Geoprocess",
+                  "processId": "raster.slope",
+                  "rasterSources": {
+                    "dem": {
+                      "version": "object-v1",
+                      "objectKey": "tenant/source.tif"
+                    }
+                  }
+                }
+              ],
+              "outputs": [ "RasterLayer" ]
+            }
+            """);
+        var request = new PackageReviewRequest
+        {
+            PackageFamily = PackageReviewFamilies.AnalysisPlan,
+            PackagePayload = document.RootElement.Clone(),
+        };
+
+        var result = await adapter.ReviewAsync(request, CreateContext(), CancellationToken.None);
+
+        result.Findings.Should().ContainSingle(f => f.Code == "invalid_analysis_plan_payload");
+        jobService.DidNotReceive().ValidatePlan(Arg.Any<AnalysisPlan>(), Arg.Any<ClaimsPrincipal>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ReviewAsync_DryRunWithoutDurationEstimate_OmitsDurationAndReportsLowConfidence()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.ValidatePlan(Arg.Any<AnalysisPlan>(), Arg.Any<ClaimsPrincipal>())
+            .Returns(new PlanValidationResult { IsExecutable = true });
+        jobService.DryRunPlan(Arg.Any<AnalysisPlan>(), Arg.Any<ClaimsPrincipal>())
+            .Returns(new DryRunResult { DurationEstimateAvailable = false, EstimatedDurationSeconds = 0 });
+        var adapter = new AnalysisPlanPackageReviewAdapter(jobService);
+
+        var result = await adapter.ReviewAsync(CreateRequest(includePreview: true), CreateContext(), CancellationToken.None);
+
+        result.Estimate.Should().NotBeNull();
+        result.Estimate!.DurationSeconds.Should().BeNull();
+        result.Estimate.Confidence.Should().Be("low");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ReviewAsync_DryRunWithPositiveDurationEstimate_ReportsDurationAndMediumConfidence()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.ValidatePlan(Arg.Any<AnalysisPlan>(), Arg.Any<ClaimsPrincipal>())
+            .Returns(new PlanValidationResult { IsExecutable = true });
+        jobService.DryRunPlan(Arg.Any<AnalysisPlan>(), Arg.Any<ClaimsPrincipal>())
+            .Returns(new DryRunResult { DurationEstimateAvailable = true, EstimatedDurationSeconds = 12 });
+        var adapter = new AnalysisPlanPackageReviewAdapter(jobService);
+
+        var result = await adapter.ReviewAsync(CreateRequest(includePreview: true), CreateContext(), CancellationToken.None);
+
+        result.Estimate.Should().NotBeNull();
+        result.Estimate!.DurationSeconds.Should().Be(12);
+        result.Estimate.Confidence.Should().Be("medium");
+    }
+
     private static PackageReviewRequest CreateRequest(bool includePreview = false)
     {
         using var document = JsonDocument.Parse(

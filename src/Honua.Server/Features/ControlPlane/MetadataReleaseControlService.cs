@@ -31,6 +31,62 @@ internal sealed partial class MetadataReleaseControlService(
     [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z", RegexOptions.CultureInvariant)]
     private static partial Regex FieldIdentifierPattern();
 
+    public sealed class DeployMetadataReleaseRequest
+    {
+        public required MetadataReleaseExecutionPlan Plan { get; init; }
+        public required WorkflowOperationRecord Parent { get; init; }
+        public string? DeployOperationId { get; init; }
+    }
+
+    public async Task<WorkflowOperationRecord> CreateForDeployAsync(
+        DeployMetadataReleaseRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var created = await CreateAsync(
+                request.Plan,
+                request.Parent.Audit.RequestedBy,
+                $"Coordinated release {request.Parent.OperationId} DB schema + metadata activation.",
+                idempotencyKey: $"{request.Parent.OperationId}-metadata",
+                correlationId: request.Parent.Audit.CorrelationId,
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        return await LinkDeployOperationAsync(created, request.DeployOperationId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<WorkflowOperationRecord> LinkDeployOperationAsync(
+        WorkflowOperationRecord created,
+        string? deployOperationId,
+        CancellationToken cancellationToken)
+    {
+        var normalized = string.IsNullOrWhiteSpace(deployOperationId) ? null : deployOperationId.Trim();
+        if (normalized is null || _workflowStore is null || created.MetadataRelease is null)
+        {
+            return created;
+        }
+
+        var current = created;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (current.MetadataRelease is null || !string.IsNullOrWhiteSpace(current.MetadataRelease.DeployOperationId))
+            {
+                return current;
+            }
+
+            var updated = current with
+            {
+                MetadataRelease = current.MetadataRelease with { DeployOperationId = normalized },
+            };
+            if (await _workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
+            {
+                return updated with { Version = current.Version + 1 };
+            }
+
+            current = await _workflowStore.GetAsync(created.OperationId, cancellationToken).ConfigureAwait(false) ?? created;
+        }
+
+        return current;
+    }
+
     public async Task<WorkflowOperationRecord> CreateAsync(
         MetadataReleaseExecutionPlan plan,
         string? requestedBy,

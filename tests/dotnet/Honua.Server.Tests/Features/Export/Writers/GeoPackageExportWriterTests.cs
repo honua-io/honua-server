@@ -176,6 +176,46 @@ public sealed class GeoPackageExportWriterTests
         }
     }
 
+    [UnitTest]
+    public async Task WriteAsync_NotNullableFieldWithMissingOrNaNValue_WritesNullAndExports()
+    {
+        var tempPath = CreateTempGeoPackagePath();
+        var fields = new[] { new ExportField("height_m", ExportFieldType.Double, Nullable: false) };
+        static Feature Row(long id, params (string Key, object? Value)[] attrs) => Feature.Create(
+            id, CreatePointWkb(id, id), attrs.Aggregate(ImmutableDictionary<string, object?>.Empty, (d, a) => d.Add(a.Key, a.Value)));
+        try
+        {
+            var written = await GeoPackageExportWriter.WriteAsync(
+                tempPath,
+                AsAsyncEnumerable(Row(1), Row(2, ("height_m", null)), Row(3, ("height_m", double.NaN)), Row(4, ("height_m", 42.5))),
+                fields, ExportGeometryType.Point, 4326, "EPSG:4326", null, CancellationToken.None);
+
+            written.WrittenCount.Should().Be(4);
+            (await ReadDoubleColumnAsync(tempPath, "height_m")).Should().Equal(null, null, null, 42.5);
+        }
+        finally
+        {
+            File.Delete(tempPath);
+        }
+    }
+
+    private static async Task<List<double?>> ReadDoubleColumnAsync(string tempPath, string column)
+    {
+        var connectionString = new SqliteConnectionStringBuilder { DataSource = tempPath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString();
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync();
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"SELECT {column} FROM features ORDER BY fid";
+        var values = new List<double?>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            values.Add(reader.IsDBNull(0) ? null : reader.GetDouble(0));
+        }
+
+        return values;
+    }
+
     // False positive: the second segment is a generated relative filename, never absolute.
     private static string CreateTempGeoPackagePath()
         => Path.Join(Path.GetTempPath(), $"gpkg-export-{Guid.NewGuid():N}.gpkg");

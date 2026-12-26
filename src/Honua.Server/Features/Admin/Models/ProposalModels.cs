@@ -100,6 +100,8 @@ public sealed record ProposalDetailResponse
 
     public required DateTimeOffset UpdatedAt { get; init; }
 
+    public DateTimeOffset? ExpiresAt { get; init; }
+
     public DateTimeOffset? ResolvedAt { get; init; }
 }
 

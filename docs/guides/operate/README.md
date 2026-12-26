@@ -96,15 +96,15 @@ required telemetry. See the [inventory](metrics.md#platform-slo-and-local-diagno
 ## The two seats
 
 The Console `/operate` seat is the human seat. It reads the same status,
-history, events, alerts, and findings as the REST APIs, and it is where an
-operator reviews approval proposals. An independently authenticated Admin CLI
-approver can make the same decision; Console is optional and observes the same
-durable proposal and operation IDs.
+history, events, alerts, and findings as the REST APIs, and it is where one
+person approves proposals with an interactive sign-in (the requester may
+approve unless an operator turned self-approval off). A separate approver is
+needed only when self-approval is disabled.
 
 The MCP seat is the agent seat. It can observe through read-only tools and
 resources, diagnose findings, and propose in-scope control-plane operations. It
 does not get a second approval path. If the gateway returns a `proposalId`, the
-agent waits for a separate authorized terminal or Console principal to resolve it.
+agent waits for an authorized person to resolve it in Console.
 
 The useful split is:
 

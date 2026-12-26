@@ -132,7 +132,10 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             // every masked output pixel to NaN in gdal_calc.py (NaN * 0 == NaN), so
             // fall back to the finite type default probe whenever the inherited
             // sentinel is missing or non-finite. --hideNoData is never used.
-            var effectiveNoData = explicitNoData ?? sourceNoData[0];
+            // Skip an inherited nodata value of 0 so valid zero results (unchanged
+            // differences, false comparisons) are not masked out as nodata.
+            var inheritedNoData = sourceNoData[0] is { } srcNd && srcNd is not 0d ? srcNd : (double?)null;
+            var effectiveNoData = explicitNoData ?? inheritedNoData;
             if (effectiveNoData is { } nodata && !double.IsFinite(nodata))
             {
                 effectiveNoData = null;

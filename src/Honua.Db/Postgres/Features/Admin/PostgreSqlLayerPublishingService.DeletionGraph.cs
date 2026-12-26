@@ -25,6 +25,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         // Every service a deleted publication belonged to.
         public IReadOnlyList<MetadataV2Service> AffectedServices { get; init; } = [];
+
+        // (ServiceId, ResourceId) pairs that still have a non-deleted sibling publication.
+        public IReadOnlySet<(string ServiceId, string ResourceId)> SurvivingSiblingSources { get; init; } =
+            new HashSet<(string, string)>();
     }
 
     internal static LayerDeletionGraphPlan PlanLayerDeletionGraph(MetadataV2Graph graph, LayerDeletionScope scope)
@@ -49,10 +53,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ToArray();
         var affectedServiceIds = publications.Select(publication => publication.ServiceId).OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
+        var deletedPublicationIds = publications.Select(publication => publication.Metadata.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        var survivingSiblingSources = graph.Publications
+            .Where(publication => publication.ServiceId is not null
+                && !deletedPublicationIds.Contains(publication.Metadata.Id))
+            .Select(publication => (publication.ServiceId!, publication.ResourceId))
+            .ToHashSet();
         return new LayerDeletionGraphPlan(bindingIds, resourceIds, publications)
         {
             Service = service,
-            AffectedServices = graph.Services.Where(candidate => affectedServiceIds.Contains(candidate.Metadata.Id)).ToArray()
+            AffectedServices = graph.Services.Where(candidate => affectedServiceIds.Contains(candidate.Metadata.Id)).ToArray(),
+            SurvivingSiblingSources = survivingSiblingSources
         };
     }
 

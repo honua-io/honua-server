@@ -2,8 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
-using Grpc.AspNetCore.Server;
-using Grpc.Core;
 using Honua.Infrastructure.Monitoring;
 
 namespace Honua.Infrastructure.Middleware;
@@ -13,8 +11,6 @@ namespace Honua.Infrastructure.Middleware;
 // client stayed connected, so neither is a latency sample.
 internal static class ServingLatencySampling
 {
-    private const string EventStreamContentType = "text/event-stream";
-
     private static readonly DateTimeOffset ProcessStartedAt = ReadProcessStartedAt();
 
     internal static bool Counts(HttpContext context, OpsFindingsOptions options)
@@ -24,11 +20,7 @@ internal static class ServingLatencySampling
         => now < processStartedAt + TimeSpan.FromMinutes(options.ServingLatencyWarmUpMinutes);
 
     internal static bool IsLongLivedConnection(HttpContext context)
-        => context.WebSockets.IsWebSocketRequest
-            || context.Response.StatusCode == StatusCodes.Status101SwitchingProtocols
-            || (context.Response.ContentType?.StartsWith(EventStreamContentType, StringComparison.OrdinalIgnoreCase) ?? false)
-            || context.GetEndpoint()?.Metadata.GetMetadata<GrpcMethodMetadata>()?.Method.Type is MethodType.ServerStreaming
-                or MethodType.ClientStreaming or MethodType.DuplexStreaming;
+        => RequestTelemetryClassifier.IsLongLivedConnection(context);
 
     private static DateTimeOffset ReadProcessStartedAt()
     {

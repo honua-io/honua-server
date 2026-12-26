@@ -276,6 +276,57 @@ public sealed class OpsHeartbeatHealthMetricsTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task Coordinator_NotReadyTaskBesideReadyOne_ReportsTaskNotReadyAfterThresholdWithoutReadinessAlarm()
+    {
+        var clock = new SteppingTimeProvider();
+        var publisher = Substitute.For<IOpsHeartbeatPublisher>();
+        var reports = new List<OpsHeartbeatHealthMetrics>();
+        publisher.PublishAsync("honua-stack", Arg.Do<OpsHeartbeatHealthMetrics>(reports.Add), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+        await using var replica = new OpsHeartbeatReplica(Substitute.For<IExecutionJobStore>(), publisher, clock) { IsReady = false };
+
+        await replica.PublishAsync("honua-stack");
+        reports.Should().ContainSingle();
+        reports[0].TaskNotReady.Should().BeNull();
+        reports[0].ReadinessHealthy.Should().BeNull();
+
+        clock.Now += OpsHeartbeatCoordinator.SustainedNotReadyThreshold;
+        await replica.PublishAsync("honua-stack");
+
+        reports.Should().HaveCount(2);
+        reports[1].TaskNotReady.Should().BeTrue();
+        reports[1].ReadinessHealthy.Should().BeNull();
+        reports[1].MigrationFailed.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Coordinator_NotReadyTaskRecoversBeforeThreshold_ResetsSustainedTimer()
+    {
+        var clock = new SteppingTimeProvider();
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(false);
+        var publisher = Substitute.For<IOpsHeartbeatPublisher>();
+        var reports = new List<OpsHeartbeatHealthMetrics>();
+        publisher.PublishAsync("honua-stack", Arg.Do<OpsHeartbeatHealthMetrics>(reports.Add), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+        await using var replica = new OpsHeartbeatReplica(jobStore, publisher, clock) { IsReady = false };
+
+        await replica.PublishAsync("honua-stack");
+        clock.Now += OpsHeartbeatCoordinator.SustainedNotReadyThreshold - TimeSpan.FromSeconds(10);
+        replica.IsReady = true;
+        await replica.PublishAsync("honua-stack");
+        replica.IsReady = false;
+        clock.Now += OpsHeartbeatCoordinator.OwnReportInterval;
+        await replica.PublishAsync("honua-stack");
+
+        reports.Should().HaveCount(2);
+        reports.Should().OnlyContain(report => report.TaskNotReady == null && report.ReadinessHealthy == null);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task Coordinator_FailedMigrationBesideAnotherReporter_IsReportedInEveryAlarmPeriod()
     {
         var clock = new SteppingTimeProvider();

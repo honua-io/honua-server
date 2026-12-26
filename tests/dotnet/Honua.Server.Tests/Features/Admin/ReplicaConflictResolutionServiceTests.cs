@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Admin;
 
-public sealed class ReplicaConflictResolutionServiceTests
+public sealed partial class ReplicaConflictResolutionServiceTests
 {
     [UnitTest]
     public async Task ResolveAsync_WhenWriteFailsOnACancelledRequest_ReleasesTheClaim()
@@ -1413,11 +1413,13 @@ public sealed class ReplicaConflictResolutionServiceTests
 
         public List<string> Trace { get; } = [];
 
+        public ReplicaConflictRowSnapshot Snapshot { get; init; } = new(true, "token-1", "{\"attributes\":{}}");
+
         public Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
             ReplicaConflictRow row, CancellationToken cancellationToken = default)
         {
             Trace.Add("capture");
-            return Task.FromResult(new ReplicaConflictRowSnapshot(true, "token-1", "{\"attributes\":{}}"));
+            return Task.FromResult(Snapshot);
         }
 
         public Task<ReplicaConflictApplyResult> ApplyAsync(

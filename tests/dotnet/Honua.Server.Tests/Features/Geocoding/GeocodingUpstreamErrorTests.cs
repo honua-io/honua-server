@@ -100,6 +100,48 @@ public sealed class GeocodingUpstreamErrorTests
         Assert.DoesNotContain(secretDetail, body, StringComparison.Ordinal);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{locatorName}/GeocodeServer/suggest")]
+    public async Task Suggest_WhenNoProviderIsConfigured_ReturnsClientErrorAndOmitsSuggestFromMetadata()
+    {
+        using var factory = CreateNoProviderFactory();
+        using var client = factory.CreateClient();
+
+        using var suggest = await client.GetAsync(
+            "/rest/services/World/GeocodeServer/suggest?text=1600&f=json");
+
+        await suggest.AssertGeoServicesErrorAsync(400);
+        var suggestBody = await suggest.Content.ReadAsStringAsync();
+        Assert.Contains("No configured geocoding provider supports this operation.", suggestBody, StringComparison.Ordinal);
+
+        using var metadata = await client.GetAsync("/rest/services/World/GeocodeServer?f=json");
+        await metadata.AssertGeoServicesErrorAsync(400);
+        Assert.DoesNotContain("Suggest", await metadata.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static WebApplicationFactory<Program> CreateNoProviderFactory()
+        => ConfiguredWebApplicationFactory.Create(builder =>
+        {
+            TestWebApplicationFactory.ConfigureForTests(builder);
+            builder.ConfigureAppConfiguration((_, configBuilder) =>
+            {
+                configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Geocoding:Enabled"] = "true",
+                    ["Geocoding:DefaultProvider"] = string.Empty,
+                    ["Geocoding:LocatorName"] = "World",
+                    ["Geocoding:DefaultSpatialReferenceWkid"] = "4326",
+                    ["Geocoding:EnableFailover"] = "false"
+                });
+            });
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ICoordinateTransformService>();
+                services.AddSingleton(Substitute.For<ICoordinateTransformService>());
+            });
+        });
+
     private static WebApplicationFactory<Program> CreateSingleProviderFactory(ThrowingGeocodeProvider provider)
         => ConfiguredWebApplicationFactory.Create(builder =>
         {

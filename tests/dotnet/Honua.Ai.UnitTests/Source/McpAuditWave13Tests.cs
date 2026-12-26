@@ -109,7 +109,74 @@ public sealed class McpAuditWave13Tests
         artifact.FeatureSummary!.MatchedFeatureCount.Should().Be(0);
     }
 
+    [UnitTheory]
+    [InlineData("not-a-date")]
+    [InlineData("../..")]
+    [InlineData("2026-01-01")]
+    [InlineData("2026-01-02T00:00:00Z/2026-01-01T00:00:00Z")]
+    [InlineData("2026-01-01T00:00:00Z/2026-01-02T00:00:00Z/2026-01-03T00:00:00Z")]
+    public async Task SearchStacCatalogTool_InvalidDatetime_RejectsBeforeSendingHttpRequest(string datetime)
+    {
+        var calls = 0;
+        var tool = CreateStacTool(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+        });
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        using var args = JsonDocument.Parse(JsonSerializer.Serialize(new { bbox = new[] { -1, -1, 1, 1 }, datetime }));
+
+        var act = () => tool.InvokeAsync(context, args.RootElement.Clone(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingValidationException>();
+        calls.Should().Be(0);
+    }
+
+    [UnitTheory]
+    [InlineData("2026-01-01T00:00:00Z")]
+    [InlineData("2026-01-01T00:00:00Z/..")]
+    [InlineData("../2026-01-01T00:00:00Z")]
+    public async Task SearchStacCatalogTool_ValidDatetimeForms_Succeed(string datetime)
+    {
+        var tool = CreateStacTool("""{"features":[]}""");
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        using var args = JsonDocument.Parse(JsonSerializer.Serialize(new { bbox = new[] { -1, -1, 1, 1 }, datetime }));
+
+        var result = await tool.InvokeAsync(context, args.RootElement.Clone(), CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [InlineData("http503", "Service Unavailable")]
+    [InlineData("timeout", "timed out")]
+    [InlineData("network", "NameResolutionError")]
+    [InlineData("badjson", "invalid JSON")]
+    public async Task SearchStacCatalogTool_Failure_NamesEndpointHostAndReason(string mode, string expectedReason)
+    {
+        var tool = CreateStacTool(_ => mode switch
+        {
+            "http503" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { ReasonPhrase = "Service Unavailable" },
+            "timeout" => throw new TaskCanceledException("timeout"),
+            "network" => throw new HttpRequestException(HttpRequestError.NameResolutionError, "dns failed"),
+            _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{bad", Encoding.UTF8, "application/json") }
+        });
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        using var args = JsonDocument.Parse("""{"bbox":[-1,-1,1,1],"datetime":"2026-01-01T00:00:00Z"}""");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tool.InvokeAsync(context, args.RootElement.Clone(), CancellationToken.None));
+
+        ex.Message.Should().Contain("stac.example.test").And.Contain(expectedReason);
+    }
+
     private static SearchStacCatalogTool CreateStacTool(string responseJson)
+        => CreateStacTool(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(responseJson, Encoding.UTF8, "application/json")
+        });
+
+    private static SearchStacCatalogTool CreateStacTool(Func<HttpRequestMessage, HttpResponseMessage> handler)
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
         jobService.EnsureCallerAuthorizedAsync(
@@ -123,16 +190,13 @@ public sealed class McpAuditWave13Tests
         });
         var factory = Substitute.For<IHttpClientFactory>();
         factory.CreateClient(SearchStacCatalogTool.HttpClientName)
-            .Returns(_ => new HttpClient(new StaticJsonHandler(responseJson)));
+            .Returns(_ => new HttpClient(new DelegateJsonHandler(handler)));
         return new SearchStacCatalogTool(jobService, options, factory, NullLogger<SearchStacCatalogTool>.Instance);
     }
 
-    private sealed class StaticJsonHandler(string body) : HttpMessageHandler
+    private sealed class DelegateJsonHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(body, Encoding.UTF8, "application/json")
-            });
+            => Task.FromResult(handler(request));
     }
 }
