@@ -210,6 +210,11 @@ public sealed partial class PublishedOperationToolTests
             .ToArray();
 
         operatorGated.Should().NotBeEmpty();
+        AssertOperatorGateProposalDescriptions(operatorGated);
+    }
+
+    private static void AssertOperatorGateProposalDescriptions(IEnumerable<PublishedOperationTool> operatorGated)
+    {
         foreach (var tool in operatorGated)
         {
             tool.Resumes(McpRequestStateKind.Approval).Should().BeTrue(

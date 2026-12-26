@@ -199,12 +199,19 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
         (mcp.RootElement.TryGetProperty("resolutionReason", out var mcpReason) ? mcpReason.GetString() : null).Should().Be(reason);
     }
 
-    [IntegrationTheory]
+    [IntegrationTest]
     [Endpoint("GET /api/v1/admin/proposals/{id}")]
-    [InlineData(true, "Indeterminate", "timed out after commit")]
-    [InlineData(false, "Failed", "recorded failure")]
-    public async Task GetProposal_FailedWithIndeterminateExecutionWithoutJob_ChecksOwnership(
-        bool sameProposal, string expectedStatus, string expectedReason)
+    public Task GetProposal_FailedWithOwnIndeterminateExecutionWithoutJob_ReportsIndeterminate()
+        => AssertFailedIndeterminateReadersAsync(null, ("Indeterminate", "timed out after commit"));
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/proposals/{id}")]
+    public Task GetProposal_FailedWithForeignIndeterminateExecutionWithoutJob_StaysFailed()
+        => AssertFailedIndeterminateReadersAsync("other-proposal", ("Failed", "recorded failure"));
+
+    private async Task AssertFailedIndeterminateReadersAsync(
+        string? overrideProposalId,
+        (string Status, string Reason) expected)
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim("api_key_id", Guid.NewGuid().ToString())], "ApiKey"));
@@ -223,28 +230,37 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
             Status = OperationHandleStatus.Indeterminate,
             Reason = "timed out after commit",
             JobId = null,
-            ProposalId = sameProposal ? proposal.ProposalId : "other-proposal",
+            ProposalId = overrideProposalId ?? proposal.ProposalId,
             UpdatedAt = DateTimeOffset.UtcNow,
         }, instance.Version));
 
-        var response = await _client.GetAsync($"/api/v1/admin/proposals/{proposal.ProposalId}");
+        await AssertRestAndMcpProposalStatusAsync(principal, proposal.ProposalId, expected);
+    }
+
+    private async Task AssertRestAndMcpProposalStatusAsync(
+        ClaimsPrincipal principal,
+        string proposalId,
+        (string Status, string Reason) expected)
+    {
+        var response = await _client.GetAsync($"/api/v1/admin/proposals/{proposalId}");
         response.EnsureSuccessStatusCode();
         using var rest = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        rest.RootElement.GetProperty("status").GetString().Should().Be(expectedStatus);
-        rest.RootElement.GetProperty("resolutionReason").GetString().Should().Be(expectedReason);
+        rest.RootElement.GetProperty("status").GetString().Should().Be(expected.Status);
+        rest.RootElement.GetProperty("resolutionReason").GetString().Should().Be(expected.Reason);
 
         var tenant = new RequestTenantContext();
         tenant.Set("public", TenantContextSource.Default);
+        var instances = _fixture.Services.GetRequiredService<IOperationInstanceStore>();
         await using var services = new ServiceCollection().AddSingleton<IOperationProposalStore>(_proposalStore)
             .AddSingleton(instances).AddSingleton<ITenantContext>(tenant)
             .AddSingleton(Microsoft.Extensions.Options.Options.Create(new TenantContextOptions()))
             .BuildServiceProvider();
-        var context = new DefaultHttpContext { User = principal, RequestServices = services };
-        var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
-        var read = await resource.ReadAsync(context, $"honua://proposals/{proposal.ProposalId}", CancellationToken.None);
+        var read = await new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance)
+            .ReadAsync(new DefaultHttpContext { User = principal, RequestServices = services },
+                $"honua://proposals/{proposalId}", CancellationToken.None);
         using var mcp = JsonDocument.Parse(read.Contents[0].Text!);
-        mcp.RootElement.GetProperty("status").GetString().Should().Be(expectedStatus);
-        mcp.RootElement.GetProperty("resolutionReason").GetString().Should().Be(expectedReason);
+        mcp.RootElement.GetProperty("status").GetString().Should().Be(expected.Status);
+        mcp.RootElement.GetProperty("resolutionReason").GetString().Should().Be(expected.Reason);
     }
 
     [IntegrationTest]

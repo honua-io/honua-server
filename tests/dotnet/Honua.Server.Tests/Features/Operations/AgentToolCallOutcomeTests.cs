@@ -118,47 +118,14 @@ public sealed class AgentToolCallOutcomeTests
     {
         var publishExecutor = Substitute.For<IOperationExecutor>();
         publishExecutor.OperationId.Returns(PublishResultTool.PublishOperationId);
-        var handle = new OperationHandle
-        {
-            OperationInstanceId = "opinst-1",
-            OperationId = McpApprovedToolCall.OperationId,
-            CorrelationId = "corr-1",
-            Status = OperationHandleStatus.Queued,
-            JobId = "job-publish-99",
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            ResourceIds = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["operationId"] = PublishResultTool.PublishOperationId,
-                ["jobId"] = "job-publish-99",
-            },
-        };
-        var expected = new OperationStatus
-        {
-            OperationInstanceId = handle.OperationInstanceId,
-            OperationId = handle.OperationId,
-            CorrelationId = handle.CorrelationId,
-            Status = expectedStatus,
-            JobId = handle.JobId,
-            Reason = expectedReason,
-            CreatedAt = handle.CreatedAt,
-            UpdatedAt = handle.UpdatedAt,
-            ResourceIds = expectedStatus == OperationHandleStatus.Completed
-                ? new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["serviceName"] = "parcels",
-                    ["serviceLayerIndex"] = "0",
-                }
-                : new Dictionary<string, string>(StringComparer.Ordinal),
-        };
-        publishExecutor.GetStatusAsync(handle, Arg.Any<CancellationToken>()).Returns(expected);
+        var handle = QueuedPublishHandle("job-publish-99");
+        publishExecutor.GetStatusAsync(handle, Arg.Any<CancellationToken>())
+            .Returns(ExpectedPublishStatus(handle, expectedStatus, expectedReason));
 
         await using var services = new ServiceCollection()
             .AddSingleton(publishExecutor)
             .BuildServiceProvider();
-        var executor = new AgentToolCallExecutor(services);
-
-        var observed = await executor.GetStatusAsync(handle, CancellationToken.None);
+        var observed = await new AgentToolCallExecutor(services).GetStatusAsync(handle, CancellationToken.None);
 
         observed.Status.Should().Be(expectedStatus);
         observed.Reason.Should().Be(expectedReason);
@@ -168,6 +135,44 @@ public sealed class AgentToolCallOutcomeTests
                 .And.Contain("serviceLayerIndex", "0");
         }
     }
+
+    private static OperationHandle QueuedPublishHandle(string jobId) => new()
+    {
+        OperationInstanceId = "opinst-1",
+        OperationId = McpApprovedToolCall.OperationId,
+        CorrelationId = "corr-1",
+        Status = OperationHandleStatus.Queued,
+        JobId = jobId,
+        CreatedAt = DateTimeOffset.UtcNow,
+        UpdatedAt = DateTimeOffset.UtcNow,
+        ResourceIds = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["operationId"] = PublishResultTool.PublishOperationId,
+            ["jobId"] = jobId,
+        },
+    };
+
+    private static OperationStatus ExpectedPublishStatus(
+        OperationHandle handle,
+        OperationHandleStatus status,
+        string? reason) => new()
+    {
+        OperationInstanceId = handle.OperationInstanceId,
+        OperationId = handle.OperationId,
+        CorrelationId = handle.CorrelationId,
+        Status = status,
+        JobId = handle.JobId,
+        Reason = reason,
+        CreatedAt = handle.CreatedAt,
+        UpdatedAt = handle.UpdatedAt,
+        ResourceIds = status == OperationHandleStatus.Completed
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["serviceName"] = "parcels",
+                ["serviceLayerIndex"] = "0",
+            }
+            : new Dictionary<string, string>(StringComparer.Ordinal),
+    };
 
     private static McpToolsCallResult Result(string structured)
     {

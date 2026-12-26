@@ -135,11 +135,17 @@ public sealed class McpMrtrApprovalTests
         JsonNode.DeepEquals(JsonNode.Parse(text), JsonNode.Parse(output.GetRawText())).Should().BeTrue();
     }
 
-    [UnitTheory]
-    [InlineData(true, "Indeterminate", "timed out after commit", false)]
-    [InlineData(false, "Failed", "recorded failure", true)]
-    public async Task TryResume_FailedWithIndeterminateExecutionWithoutJob_ChecksOwnership(
-        bool sameProposal, string expectedStatus, string expectedReason, bool expectedIsError)
+    [UnitTest]
+    public Task TryResume_FailedWithOwnIndeterminateExecutionWithoutJob_ReportsIndeterminate()
+        => AssertFailedIndeterminateOwnershipAsync(ProposalId, ("Indeterminate", "timed out after commit", false));
+
+    [UnitTest]
+    public Task TryResume_FailedWithForeignIndeterminateExecutionWithoutJob_StaysFailed()
+        => AssertFailedIndeterminateOwnershipAsync("other-proposal", ("Failed", "recorded failure", true));
+
+    private async Task AssertFailedIndeterminateOwnershipAsync(
+        string executionProposalId,
+        (string Status, string Reason, bool IsError) expected)
     {
         var proposal = Proposal(OperationProposalStatus.Failed) with
         {
@@ -149,15 +155,14 @@ public sealed class McpMrtrApprovalTests
         };
         _store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
         var operations = Substitute.For<IOperationInstanceStore>();
-        var operation = Pending() with
+        operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(Pending() with
         {
             Status = OperationHandleStatus.Indeterminate,
             JobId = null,
-            ProposalId = sameProposal ? ProposalId : "other-proposal",
+            ProposalId = executionProposalId,
             UpdatedAt = DateTimeOffset.UnixEpoch.AddMinutes(1),
             Reason = "timed out after commit",
-        };
-        operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(operation);
+        });
         await using var services = Services(Substitute.For<IGroundingService>(), _store, "https://console.example");
         var context = Attach(services, UrlCapable, "accept");
         await using var stores = new ServiceCollection().AddSingleton(_store).AddSingleton(operations).BuildServiceProvider();
@@ -166,9 +171,9 @@ public sealed class McpMrtrApprovalTests
         var result = await ApprovalContinuation.TryResumeAsync(context, new(OperationId, "reader"), CancellationToken.None);
 
         var output = result!.StructuredContent!.Value;
-        output.GetProperty("status").GetString().Should().Be(expectedStatus);
-        output.GetProperty("message").GetString().Should().Be(expectedReason);
-        result.IsError.Should().Be(expectedIsError);
+        output.GetProperty("status").GetString().Should().Be(expected.Status);
+        output.GetProperty("message").GetString().Should().Be(expected.Reason);
+        result.IsError.Should().Be(expected.IsError);
     }
 
     [UnitTheory]
