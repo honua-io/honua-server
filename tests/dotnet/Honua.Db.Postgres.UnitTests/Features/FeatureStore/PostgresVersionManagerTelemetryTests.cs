@@ -126,7 +126,23 @@ public sealed class PostgresVersionManagerTelemetryTests
     public void StructuredLogs_EmitExpectedEventIdsLevelsAndNoOwner()
     {
         var logger = new RecordingVersionLogger();
-        var versionId = Guid.NewGuid();
+        EmitAllSampleLogs(logger, Guid.NewGuid());
+
+        logger.Entries.Select(e => (e.EventId, e.Level)).Should().Equal(
+            (7780, LogLevel.Information),
+            (7781, LogLevel.Warning),
+            (7782, LogLevel.Information),
+            (7782, LogLevel.Information),
+            (7783, LogLevel.Information),
+            (7783, LogLevel.Information),
+            (7784, LogLevel.Information),
+            (7785, LogLevel.Information),
+            (7786, LogLevel.Warning));
+        logger.Entries.Should().OnlyContain(e => !e.Message.Contains("secret-owner", StringComparison.Ordinal));
+    }
+
+    private static void EmitAllSampleLogs(RecordingVersionLogger logger, Guid versionId)
+    {
         var diff = new VersionDifferencesResult
         {
             FromMoment = 1,
@@ -151,18 +167,6 @@ public sealed class PostgresVersionManagerTelemetryTests
         PostgresVersionManagerTelemetry.LogDifferencesQueried(logger, versionId, diff);
         PostgresVersionManagerTelemetry.LogRowsRestored(logger, restored);
         PostgresVersionManagerTelemetry.LogRestoreRowsBlocked(logger, versionId, "locked");
-
-        logger.Entries.Select(e => (e.EventId, e.Level)).Should().Equal(
-            (7780, LogLevel.Information),
-            (7781, LogLevel.Warning),
-            (7782, LogLevel.Information),
-            (7782, LogLevel.Information),
-            (7783, LogLevel.Information),
-            (7783, LogLevel.Information),
-            (7784, LogLevel.Information),
-            (7785, LogLevel.Information),
-            (7786, LogLevel.Warning));
-        logger.Entries.Should().OnlyContain(e => !e.Message.Contains("secret-owner", StringComparison.Ordinal));
     }
 
     private static VersionSessionInfo CreateSampleSession(Guid versionId) => new()

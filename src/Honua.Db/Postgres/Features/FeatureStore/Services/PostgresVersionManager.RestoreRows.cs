@@ -17,7 +17,13 @@ internal sealed partial class PostgresVersionManager
 {
     private const int MaxRestoreRows = 1000;
 
-    private readonly record struct RestoreBlockEvent(Activity? Activity, Guid VersionId, string Reason, long Started);
+    private readonly record struct RestoreBlockEvent
+    {
+        public Activity? Activity { get; init; }
+        public required Guid VersionId { get; init; }
+        public required string Reason { get; init; }
+        public required long Started { get; init; }
+    }
 
     public async Task<VersionRestoreRowsResult> RestoreRowsAsync(
         VersionRestoreRowsRequest request,
@@ -40,17 +46,17 @@ internal sealed partial class PostgresVersionManager
         }
         catch (VersionLockedException)
         {
-            RecordRestoreBlocked(new RestoreBlockEvent(activity, request.VersionId, "locked", started));
+            RecordRestoreBlocked(new RestoreBlockEvent { Activity = activity, VersionId = request.VersionId, Reason = "locked", Started = started });
             throw;
         }
         catch (ResourceAccessDeniedException)
         {
-            RecordRestoreBlocked(new RestoreBlockEvent(activity, request.VersionId, "access_denied", started));
+            RecordRestoreBlocked(new RestoreBlockEvent { Activity = activity, VersionId = request.VersionId, Reason = "access_denied", Started = started });
             throw;
         }
         catch (NotSupportedException)
         {
-            RecordRestoreBlocked(new RestoreBlockEvent(activity, request.VersionId, "unsupported_moment", started));
+            RecordRestoreBlocked(new RestoreBlockEvent { Activity = activity, VersionId = request.VersionId, Reason = "unsupported_moment", Started = started });
             throw;
         }
         catch (Exception ex)

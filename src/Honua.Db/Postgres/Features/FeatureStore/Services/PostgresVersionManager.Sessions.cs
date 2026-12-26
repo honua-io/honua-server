@@ -16,6 +16,37 @@ internal sealed partial class PostgresVersionManager
     private static readonly TimeSpan DefaultSessionLease = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan MaxSessionLease = TimeSpan.FromHours(24);
 
+    private readonly record struct SessionTelemetryEvent
+    {
+        public Activity? Activity { get; init; }
+        public required string Operation { get; init; }
+        public required string Outcome { get; init; }
+        public required long Started { get; init; }
+        public string? Mode { get; init; }
+        public Exception? Error { get; init; }
+    }
+
+    private static void RecordSessionOutcome(SessionTelemetryEvent telemetry)
+    {
+        telemetry.Activity?.SetTag("honua.version.outcome", telemetry.Outcome);
+        if (telemetry.Error is { } ex)
+        {
+            telemetry.Activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
+        }
+        else if (!string.Equals(telemetry.Outcome, "locked", StringComparison.Ordinal))
+        {
+            telemetry.Activity?.SetStatus(ActivityStatusCode.Ok);
+        }
+
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = telemetry.Operation,
+            Outcome = telemetry.Outcome,
+            Duration = Stopwatch.GetElapsedTime(telemetry.Started),
+            Mode = telemetry.Mode,
+        });
+    }
+
     public async Task<VersionSessionInfo> StartSessionAsync(
         VersionSessionRequest request,
         CancellationToken cancellationToken = default)
@@ -30,42 +61,19 @@ internal sealed partial class PostgresVersionManager
             var session = await StartSessionCoreAsync(request, cancellationToken).ConfigureAwait(false);
             activity?.SetTag("honua.version.session_id", session.SessionId.ToString());
             activity?.SetTag("honua.version.moment", session.Moment);
-            activity?.SetTag("honua.version.outcome", "ok");
-            activity?.SetStatus(ActivityStatusCode.Ok);
-            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
-            {
-                Operation = "session.start",
-                Outcome = "ok",
-                Duration = Stopwatch.GetElapsedTime(started),
-                Mode = modeTag,
-            });
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.start", Outcome = "ok", Started = started, Mode = modeTag });
             PostgresVersionManagerTelemetry.LogSessionStarted(_logger, request.Mode, session);
             return session;
         }
         catch (VersionLockedException)
         {
-            activity?.SetTag("honua.version.outcome", "locked");
-            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
-            {
-                Operation = "session.start",
-                Outcome = "locked",
-                Duration = Stopwatch.GetElapsedTime(started),
-                Mode = modeTag,
-            });
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.start", Outcome = "locked", Started = started, Mode = modeTag });
             PostgresVersionManagerTelemetry.LogSessionLocked(_logger, request.Mode, request.VersionId);
             throw;
         }
         catch (Exception ex)
         {
-            activity?.SetTag("honua.version.outcome", "error");
-            activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
-            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
-            {
-                Operation = "session.start",
-                Outcome = "error",
-                Duration = Stopwatch.GetElapsedTime(started),
-                Mode = modeTag,
-            });
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.start", Outcome = "error", Started = started, Mode = modeTag, Error = ex });
             throw;
         }
     }
@@ -122,17 +130,8 @@ internal sealed partial class PostgresVersionManager
         try
         {
             var removed = await StopSessionCoreAsync(request, cancellationToken).ConfigureAwait(false);
-            var outcome = removed ? "removed" : "not_found";
             activity?.SetTag("honua.version.session_removed", removed);
-            activity?.SetTag("honua.version.outcome", outcome);
-            activity?.SetStatus(ActivityStatusCode.Ok);
-            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
-            {
-                Operation = "session.stop",
-                Outcome = outcome,
-                Duration = Stopwatch.GetElapsedTime(started),
-                Mode = modeTag,
-            });
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.stop", Outcome = removed ? "removed" : "not_found", Started = started, Mode = modeTag });
             if (removed)
             {
                 PostgresVersionManagerTelemetry.LogSessionRemoved(_logger, request.Mode, request.VersionId);
@@ -146,15 +145,7 @@ internal sealed partial class PostgresVersionManager
         }
         catch (Exception ex)
         {
-            activity?.SetTag("honua.version.outcome", "error");
-            activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
-            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
-            {
-                Operation = "session.stop",
-                Outcome = "error",
-                Duration = Stopwatch.GetElapsedTime(started),
-                Mode = modeTag,
-            });
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.stop", Outcome = "error", Started = started, Mode = modeTag, Error = ex });
             throw;
         }
     }
@@ -252,17 +243,9 @@ internal sealed partial class PostgresVersionManager
         try
         {
             var result = await PurgeLockCoreAsync(request, ownerFilter, cancellationToken).ConfigureAwait(false);
-            var outcome = result.LockReleased ? "released" : "noop";
             activity?.SetTag("honua.version.purged_count", result.PurgedSessionCount);
             activity?.SetTag("honua.version.lock_released", result.LockReleased);
-            activity?.SetTag("honua.version.outcome", outcome);
-            activity?.SetStatus(ActivityStatusCode.Ok);
-            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
-            {
-                Operation = "session.purge_lock",
-                Outcome = outcome,
-                Duration = Stopwatch.GetElapsedTime(started),
-            });
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.purge_lock", Outcome = result.LockReleased ? "released" : "noop", Started = started });
             PostgresVersionManagerTelemetry.RecordSessionsPurged(result.PurgedSessionCount);
             if (ownerFilter is not null)
             {
@@ -277,14 +260,7 @@ internal sealed partial class PostgresVersionManager
         }
         catch (Exception ex)
         {
-            activity?.SetTag("honua.version.outcome", "error");
-            activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
-            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
-            {
-                Operation = "session.purge_lock",
-                Outcome = "error",
-                Duration = Stopwatch.GetElapsedTime(started),
-            });
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.purge_lock", Outcome = "error", Started = started, Error = ex });
             throw;
         }
     }
