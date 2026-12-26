@@ -72,26 +72,27 @@ public sealed class OgcBboxFilterTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/OGC/1.3/CRS84", true)]
-    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/OGC/0/CRS84h", true)]
-    [InlineData("10,20,0,30,40,100", "http://www.opengis.net/def/crs/OGC/0/CRS84h", true)]
-    [InlineData("10,20,0,30,40,100", "http://www.opengis.net/def/crs/OGC/1.3/CRS84", false)]
-    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/EPSG/0/3857", false)]
-    public void TryParse_WithBboxCrs_EnforcesSupportedCrsAndDimensionality(string bbox, string crs, bool expected)
+    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
+    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/OGC/0/CRS84h")]
+    [InlineData("10,20,0,30,40,100", "http://www.opengis.net/def/crs/OGC/0/CRS84h")]
+    public void Parse_WithSupportedBboxCrs_ReturnsFilter(string bbox, string crs)
     {
-        var parsed = OgcBboxFilter.TryParse(bbox, crs, out var filter, out var error);
+        var result = OgcBboxFilter.Parse(bbox, crs);
 
-        parsed.Should().Be(expected);
-        if (expected)
-        {
-            filter.Should().NotBeNull();
-            error.Should().BeNull();
-        }
-        else
-        {
-            filter.Should().BeNull();
-            error.Should().NotBeNullOrWhiteSpace();
-        }
+        result.Filter.Should().NotBeNull();
+        result.Error.Should().BeNull();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("10,20,0,30,40,100", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
+    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/EPSG/0/3857")]
+    public void Parse_WithUnsupportedBboxCrsOrDimensionality_ReturnsError(string bbox, string crs)
+    {
+        var result = OgcBboxFilter.Parse(bbox, crs);
+
+        result.Filter.Should().BeNull();
+        result.Error.Should().NotBeNullOrWhiteSpace();
     }
 
     [UnitTest]

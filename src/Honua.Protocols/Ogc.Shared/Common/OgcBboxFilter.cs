@@ -33,60 +33,72 @@ internal sealed record OgcBboxFilter
     private const string Crs84hHttp = "http://www.opengis.net/def/crs/OGC/0/CRS84h";
     private const string Crs84hHttps = "https://www.opengis.net/def/crs/OGC/0/CRS84h";
 
-    internal static bool TryParse(string? value, out OgcBboxFilter? filter, out string? error)
-        => TryParse(value, bboxCrs: null, out filter, out error);
+    internal readonly record struct ParseResult(OgcBboxFilter? Filter, string? Error);
 
-    internal static bool TryParse(string? value, string? bboxCrs, out OgcBboxFilter? filter, out string? error)
+    internal static bool TryParse(string? value, out OgcBboxFilter? filter, out string? error)
     {
-        filter = null;
-        error = null;
-        var isTwoDimensionalCrs = false;
-        if (!string.IsNullOrWhiteSpace(bboxCrs))
+        var result = Parse(value);
+        filter = result.Filter;
+        error = result.Error;
+        return result.Error is null;
+    }
+
+    internal static ParseResult Parse(string? value, string? bboxCrs = null)
+    {
+        var crsResult = ResolveBboxCrs(bboxCrs);
+        if (crsResult.Error is not null)
         {
-            var normalizedCrs = bboxCrs.Trim();
-            if (string.Equals(normalizedCrs, Crs84Http, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(normalizedCrs, Crs84Https, StringComparison.OrdinalIgnoreCase))
-            {
-                isTwoDimensionalCrs = true;
-            }
-            else if (!string.Equals(normalizedCrs, Crs84hHttp, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(normalizedCrs, Crs84hHttps, StringComparison.OrdinalIgnoreCase))
-            {
-                error = UnsupportedCrsError;
-                return false;
-            }
+            return new ParseResult(null, crsResult.Error);
         }
 
         if (string.IsNullOrWhiteSpace(value))
         {
-            return true;
+            return new ParseResult(null, null);
         }
 
         var parsed = BoundingBoxOrdinates.Parse(value);
         if (!parsed.Succeeded)
         {
-            error = MalformedError;
-            return false;
+            return new ParseResult(null, MalformedError);
         }
 
-        if (isTwoDimensionalCrs && parsed.Ordinates.Length == 6)
+        if (crsResult.IsTwoDimensional && parsed.Ordinates.Length == 6)
         {
-            error = TwoDimensionalBboxError;
-            return false;
+            return new ParseResult(null, TwoDimensionalBboxError);
         }
 
-        var (minX, minY, maxX, maxY) = BoundingBoxOrdinates.Horizontal(parsed.Ordinates);
-        var candidate = parsed.Ordinates.Length == 6
-            ? new OgcBboxFilter { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY, MinZ = parsed.Ordinates[2], MaxZ = parsed.Ordinates[5] }
+        var candidate = FromOrdinates(parsed.Ordinates);
+        return candidate.IsWithinCrs84Bounds
+            ? new ParseResult(candidate, null)
+            : new ParseResult(null, OutOfRangeError);
+    }
+
+    private static (bool IsTwoDimensional, string? Error) ResolveBboxCrs(string? bboxCrs)
+    {
+        if (string.IsNullOrWhiteSpace(bboxCrs))
+        {
+            return (false, null);
+        }
+
+        var normalizedCrs = bboxCrs.Trim();
+        if (string.Equals(normalizedCrs, Crs84Http, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalizedCrs, Crs84Https, StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, null);
+        }
+
+        return string.Equals(normalizedCrs, Crs84hHttp, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalizedCrs, Crs84hHttps, StringComparison.OrdinalIgnoreCase)
+            ? (false, null)
+            : (false, UnsupportedCrsError);
+    }
+
+    private static OgcBboxFilter FromOrdinates(double[] ordinates)
+    {
+        var (minX, minY, maxX, maxY) = BoundingBoxOrdinates.Horizontal(ordinates);
+        return ordinates.Length == 6
+            ? new OgcBboxFilter { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY, MinZ = ordinates[2], MaxZ = ordinates[5] }
             : new OgcBboxFilter { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY };
-        if (!candidate.IsWithinCrs84Bounds)
-        {
-            error = OutOfRangeError;
-            return false;
-        }
-
-        filter = candidate;
-        return true;
     }
 
     // MinX > MaxX (or west > east) means the box crosses the antimeridian (RFC 7946 section 5.2)

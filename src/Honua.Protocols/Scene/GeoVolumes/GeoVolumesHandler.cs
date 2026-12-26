@@ -52,10 +52,13 @@ internal static partial class GeoVolumesHandler
             return StandardErrorHelpers.CreateBadRequest(context, pageError);
         }
 
-        if (!OgcBboxFilter.TryParse(request.Bbox, request.BboxCrs, out var bbox, out var bboxError))
+        var bboxResult = OgcBboxFilter.Parse(request.Bbox, request.BboxCrs);
+        if (bboxResult.Error is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, bboxError!);
+            return StandardErrorHelpers.CreateBadRequest(context, bboxResult.Error);
         }
+
+        var bbox = bboxResult.Filter;
 
         return await RunAsync(context, loggerFactory, async () =>
         {

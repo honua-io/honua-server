@@ -301,19 +301,7 @@ internal static class I3sPersistedResourceEncoder
         var type = field.AttributeValues!.ValueType;
         if (type == "String")
         {
-            var strings = values.Select(value => value is null ? [] : Encoding.UTF8.GetBytes(Convert.ToString(value, CultureInfo.InvariantCulture) + '\0')).ToArray();
-            var result = new byte[checked(8 + features.Length * 4 + strings.Sum(value => value.Length))];
-            BinaryPrimitives.WriteUInt32LittleEndian(result, (uint)features.Length);
-            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), (uint)strings.Sum(value => value.Length));
-            var offset = 8 + features.Length * 4;
-            for (var index = 0; index < strings.Length; index++)
-            {
-                BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(8 + index * 4), (uint)strings[index].Length);
-                strings[index].CopyTo(result, offset);
-                offset += strings[index].Length;
-            }
-
-            return result;
+            return EncodeStringAttribute(values);
         }
 
         var width = type is "Float64" or "Int64" or "Oid64" ? 8 : type == "UInt8" ? 1 : 4;
@@ -322,41 +310,64 @@ internal static class I3sPersistedResourceEncoder
         BinaryPrimitives.WriteUInt32LittleEndian(buffer, (uint)features.Length);
         for (var index = 0; index < values.Length; index++)
         {
-            var destination = buffer.AsSpan(header + index * width);
-            var value = values[index];
-            switch (type)
-            {
-                case "Oid32":
-                    var oid32 = Convert.ToInt64(value, CultureInfo.InvariantCulture);
-                    if (oid32 is < 0 or > int.MaxValue)
-                    {
-                        throw new InvalidDataException($"Feature ID {oid32} is outside the supported I3S Oid32 range [0, {int.MaxValue}].");
-                    }
-                    BinaryPrimitives.WriteInt32LittleEndian(destination, (int)oid32);
-                    break;
-                case "Oid64":
-                    var oid64 = Convert.ToInt64(value, CultureInfo.InvariantCulture);
-                    if (oid64 < 0)
-                    {
-                        throw new InvalidDataException($"Feature ID {oid64} must be non-negative for I3S Oid64 encoding.");
-                    }
-                    BinaryPrimitives.WriteUInt64LittleEndian(destination, (ulong)oid64);
-                    break;
-                case "Int64":
-                    if (value is null) { throw new InvalidDataException("Nullable integer attributes require an explicit source null encoding."); }
-                    BinaryPrimitives.WriteInt64LittleEndian(destination, Convert.ToInt64(value, CultureInfo.InvariantCulture)); break;
-                case "UInt8":
-                    if (value is null) { throw new InvalidDataException("Nullable Boolean attributes require a Float64 null encoding."); }
-                    destination[0] = (bool)value ? (byte)1 : (byte)0; break;
-                case "Float64":
-                    var number = value is null ? double.NaN : Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                    if (value is not null && (!double.IsFinite(number) || value is long integer && (long)number != integer))
-                    { throw new InvalidDataException("A scene scalar cannot be narrowed without losing its value."); }
-                    BinaryPrimitives.WriteDoubleLittleEndian(destination, number); break;
-            }
+            WriteScalarAttribute(buffer.AsSpan(header + index * width), type, values[index]);
         }
 
         return buffer;
+    }
+
+    private static byte[] EncodeStringAttribute(object?[] values)
+    {
+        var strings = values.Select(value => value is null ? [] : Encoding.UTF8.GetBytes(Convert.ToString(value, CultureInfo.InvariantCulture) + '\0')).ToArray();
+        var result = new byte[checked(8 + values.Length * 4 + strings.Sum(value => value.Length))];
+        BinaryPrimitives.WriteUInt32LittleEndian(result, (uint)values.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), (uint)strings.Sum(value => value.Length));
+        var offset = 8 + values.Length * 4;
+        for (var index = 0; index < strings.Length; index++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(8 + index * 4), (uint)strings[index].Length);
+            strings[index].CopyTo(result, offset);
+            offset += strings[index].Length;
+        }
+
+        return result;
+    }
+
+    private static void WriteScalarAttribute(Span<byte> destination, string? type, object? value)
+    {
+        switch (type)
+        {
+            case "Oid32":
+                var oid32 = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                if (oid32 is < 0 or > int.MaxValue)
+                {
+                    throw new InvalidDataException($"Feature ID {oid32} is outside the supported I3S Oid32 range [0, {int.MaxValue}].");
+                }
+                BinaryPrimitives.WriteInt32LittleEndian(destination, (int)oid32);
+                break;
+            case "Oid64":
+                var oid64 = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                if (oid64 < 0)
+                {
+                    throw new InvalidDataException($"Feature ID {oid64} must be non-negative for I3S Oid64 encoding.");
+                }
+                BinaryPrimitives.WriteUInt64LittleEndian(destination, (ulong)oid64);
+                break;
+            case "Int64":
+                if (value is null) { throw new InvalidDataException("Nullable integer attributes require an explicit source null encoding."); }
+                BinaryPrimitives.WriteInt64LittleEndian(destination, Convert.ToInt64(value, CultureInfo.InvariantCulture));
+                break;
+            case "UInt8":
+                if (value is null) { throw new InvalidDataException("Nullable Boolean attributes require a Float64 null encoding."); }
+                destination[0] = (bool)value ? (byte)1 : (byte)0;
+                break;
+            case "Float64":
+                var number = value is null ? double.NaN : Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                if (value is not null && (!double.IsFinite(number) || value is long integer && (long)number != integer))
+                { throw new InvalidDataException("A scene scalar cannot be narrowed without losing its value."); }
+                BinaryPrimitives.WriteDoubleLittleEndian(destination, number);
+                break;
+        }
     }
 
     private static object? Value(SceneCachedFeature feature, string name) => name == "OBJECTID" ? feature.Id : feature.Attributes.GetValueOrDefault(name);

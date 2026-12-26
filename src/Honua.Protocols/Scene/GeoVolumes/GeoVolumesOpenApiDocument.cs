@@ -21,9 +21,12 @@ internal static class GeoVolumesOpenApiDocument
     private const string BboxCrsDescription =
         "CRS of the bbox coordinates. Supported: CRS84 (http://www.opengis.net/def/crs/OGC/1.3/CRS84) and CRS84h (http://www.opengis.net/def/crs/OGC/0/CRS84h).";
 
-    private readonly record struct Operation(string Id, string Summary, string? JsonSchemaRef, params string[] MediaTypes);
+    private readonly record struct ResponseSpec(string? JsonSchemaRef, string[] MediaTypes);
+    private readonly record struct SchemaResponse(string Status, string Description, string SchemaRef);
+    private readonly record struct Operation(string Id, string Summary, ResponseSpec Response);
 
     private static readonly string[] MetadataMediaTypes = [MediaTypes.Json, MediaTypes.Html];
+    private static readonly string[] OpenApiMediaTypes = [MediaTypes.OpenApi];
 
     internal static string Build(string serverUrl, int maxLimit)
     {
@@ -35,9 +38,9 @@ internal static class GeoVolumesOpenApiDocument
             WriteInfo(writer, serverUrl);
 
             writer.WriteStartObject("paths");
-            WritePath(writer, "/", new Operation("getLandingPage", "Landing page", "#/components/schemas/landingPage", MetadataMediaTypes));
-            WritePath(writer, "/openapi.json", new Operation("getApiDefinition", "API definition", null, MediaTypes.OpenApi));
-            WritePath(writer, "/conformance", new Operation("getConformanceDeclaration", "Conformance declaration", "#/components/schemas/conformance", MetadataMediaTypes));
+            WritePath(writer, "/", new Operation("getLandingPage", "Landing page", new("#/components/schemas/landingPage", MetadataMediaTypes)));
+            WritePath(writer, "/openapi.json", new Operation("getApiDefinition", "API definition", new(null, OpenApiMediaTypes)));
+            WritePath(writer, "/conformance", new Operation("getConformanceDeclaration", "Conformance declaration", new("#/components/schemas/conformance", MetadataMediaTypes)));
             WriteCollectionsPath(writer, maxLimit);
             WriteCollectionPath(writer);
             writer.WriteEndObject();
@@ -73,7 +76,7 @@ internal static class GeoVolumesOpenApiDocument
 
     private static void WriteCollectionsPath(Utf8JsonWriter writer, int maxLimit)
     {
-        var operation = new Operation("getCollections", "3D containers the caller can read", "#/components/schemas/collections", MetadataMediaTypes);
+        var operation = new Operation("getCollections", "3D containers the caller can read", new("#/components/schemas/collections", MetadataMediaTypes));
         WriteOperationStart(writer, "/collections", operation);
         writer.WriteStringQueryParameter("bbox", BboxDescription);
         writer.WriteStringQueryParameter("bbox-crs", BboxCrsDescription);
@@ -85,13 +88,13 @@ internal static class GeoVolumesOpenApiDocument
 
     private static void WriteCollectionPath(Utf8JsonWriter writer)
     {
-        var operation = new Operation("describeCollection", "One 3D container", "#/components/schemas/collection", MetadataMediaTypes);
+        var operation = new Operation("describeCollection", "One 3D container", new("#/components/schemas/collection", MetadataMediaTypes));
         WriteOperationStart(writer, "/collections/{collectionId}", operation);
         writer.WritePathParameter("collectionId");
         WriteResponsesStart(writer, operation);
-        WriteSchemaResponse(writer, "401", "The scene requires authentication.", ProblemJson, "#/components/schemas/exception");
-        WriteSchemaResponse(writer, "403", "The caller may not read the scene.", ProblemJson, "#/components/schemas/exception");
-        WriteSchemaResponse(writer, "404", "No such 3D container.", ProblemJson, "#/components/schemas/exception");
+        WriteProblemResponse(writer, new SchemaResponse("401", "The scene requires authentication.", "#/components/schemas/exception"));
+        WriteProblemResponse(writer, new SchemaResponse("403", "The caller may not read the scene.", "#/components/schemas/exception"));
+        WriteProblemResponse(writer, new SchemaResponse("404", "No such 3D container.", "#/components/schemas/exception"));
         WriteOperationEnd(writer);
     }
 
@@ -110,8 +113,8 @@ internal static class GeoVolumesOpenApiDocument
         writer.WriteEndArray();
         writer.WriteStartObject("responses");
         WriteSuccessResponse(writer, operation);
-        WriteSchemaResponse(writer, "400", "Invalid request.", ProblemJson, "#/components/schemas/exception");
-        WriteSchemaResponse(writer, "406", "None of the accepted media types is available.", ProblemJson, "#/components/schemas/exception");
+        WriteProblemResponse(writer, new SchemaResponse("400", "Invalid request.", "#/components/schemas/exception"));
+        WriteProblemResponse(writer, new SchemaResponse("406", "None of the accepted media types is available.", "#/components/schemas/exception"));
     }
 
     private static void WriteSuccessResponse(Utf8JsonWriter writer, Operation operation)
@@ -119,13 +122,13 @@ internal static class GeoVolumesOpenApiDocument
         writer.WriteStartObject("200");
         writer.WriteString("description", operation.Summary);
         writer.WriteStartObject("content");
-        foreach (var mediaType in operation.MediaTypes)
+        foreach (var mediaType in operation.Response.MediaTypes)
         {
             writer.WriteStartObject(mediaType);
             writer.WriteStartObject("schema");
-            if (string.Equals(mediaType, MediaTypes.Json, StringComparison.Ordinal) && operation.JsonSchemaRef is not null)
+            if (string.Equals(mediaType, MediaTypes.Json, StringComparison.Ordinal) && operation.Response.JsonSchemaRef is not null)
             {
-                writer.WriteString("$ref", operation.JsonSchemaRef);
+                writer.WriteString("$ref", operation.Response.JsonSchemaRef);
             }
             else
             {
@@ -138,14 +141,14 @@ internal static class GeoVolumesOpenApiDocument
         writer.WriteEndObject();
     }
 
-    private static void WriteSchemaResponse(Utf8JsonWriter writer, string status, string description, string mediaType, string schemaRef)
+    private static void WriteProblemResponse(Utf8JsonWriter writer, SchemaResponse response)
     {
-        writer.WriteStartObject(status);
-        writer.WriteString("description", description);
+        writer.WriteStartObject(response.Status);
+        writer.WriteString("description", response.Description);
         writer.WriteStartObject("content");
-        writer.WriteStartObject(mediaType);
+        writer.WriteStartObject(ProblemJson);
         writer.WriteStartObject("schema");
-        writer.WriteString("$ref", schemaRef);
+        writer.WriteString("$ref", response.SchemaRef);
         writer.WriteEndObject();
         writer.WriteEndObject();
         writer.WriteEndObject();
