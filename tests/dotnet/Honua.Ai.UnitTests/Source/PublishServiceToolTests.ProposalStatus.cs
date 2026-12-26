@@ -190,17 +190,17 @@ public sealed partial class PublishServiceToolTests
         Microsoft.AspNetCore.Http.HttpContext context,
         (string OperationInstanceId, OperationProposalStatus Status) target,
         ProposalContextOptions? options) => new()
-    {
-        ProposalId = PublishProposalId,
-        OperationId = PublishServiceTool.PublishOperationId,
-        Kind = OperationClass.AdminConfigChange,
-        Status = target.Status,
-        RequestedBy = options?.RequestedBy ?? McpAuthorizationHelper.ResolveActorId(context.User),
-        CreatedAt = DateTimeOffset.UtcNow,
-        UpdatedAt = DateTimeOffset.UtcNow,
-        Audit = new() { OperationInstanceId = target.OperationInstanceId },
-        Plan = new OperationProposalPlan { ExecutionPayload = options?.ExecutionPayload },
-    };
+        {
+            ProposalId = PublishProposalId,
+            OperationId = PublishServiceTool.PublishOperationId,
+            Kind = OperationClass.AdminConfigChange,
+            Status = target.Status,
+            RequestedBy = options?.RequestedBy ?? McpAuthorizationHelper.ResolveActorId(context.User),
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Audit = new() { OperationInstanceId = target.OperationInstanceId },
+            Plan = new OperationProposalPlan { ExecutionPayload = options?.ExecutionPayload },
+        };
 
     private static OperationHandle PublishOperation(IReadOnlyDictionary<string, string> publishedIds) => new()
     {
