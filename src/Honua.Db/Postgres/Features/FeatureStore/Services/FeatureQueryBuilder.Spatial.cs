@@ -228,23 +228,26 @@ internal sealed partial class FeatureQueryBuilder
 
         if (query.IncludeNullGeometry && filter.SpatialRelationship != SpatialRelationship.NearestNeighbor)
         {
-            if (IsVersionedQuery(query))
-            {
-                sql.Append(CultureInfo.InvariantCulture,
-                    $" AND ({clause} OR {DatabaseSchema.GeometryColumn} IS NULL)");
-            }
-            else
-            {
-                // Split via UNION ALL so PostgreSQL uses the GiST spatial index and null-geometry
-                // index independently instead of scanning every page of the spatial index for OR IS NULL.
-                sql.Append(CultureInfo.InvariantCulture,
-                    $" AND {DatabaseSchema.ObjectIdColumn} IN (SELECT {DatabaseSchema.ObjectIdColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1 AND {clause} UNION ALL SELECT {DatabaseSchema.ObjectIdColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1 AND {DatabaseSchema.GeometryColumn} IS NULL)");
-            }
+            AppendSpatialWithNullGeometry(sql, query, clause);
         }
         else
         {
             sql.Append(CultureInfo.InvariantCulture, $" AND {clause}");
         }
+    }
+
+    // Split non-versioned queries via UNION ALL so PostgreSQL uses the GiST spatial index and
+    // null-geometry index independently instead of scanning every page of the spatial index for OR IS NULL.
+    private void AppendSpatialWithNullGeometry(StringBuilder sql, FeatureQuery query, string clause)
+    {
+        if (IsVersionedQuery(query))
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" AND ({clause} OR {DatabaseSchema.GeometryColumn} IS NULL)");
+            return;
+        }
+
+        sql.Append(CultureInfo.InvariantCulture,
+            $" AND {DatabaseSchema.ObjectIdColumn} IN (SELECT {DatabaseSchema.ObjectIdColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1 AND {clause} UNION ALL SELECT {DatabaseSchema.ObjectIdColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1 AND {DatabaseSchema.GeometryColumn} IS NULL)");
     }
 
     private static bool CanUseEnvelopeOnlyPointIntersects(FeatureQuery query, SpatialFilter filter)

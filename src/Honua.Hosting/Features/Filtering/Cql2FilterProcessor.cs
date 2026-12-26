@@ -17,7 +17,7 @@ using NetTopologySuite.IO;
 
 namespace Honua.Infrastructure.Filtering;
 
-internal sealed class Cql2FilterProcessor(
+internal sealed partial class Cql2FilterProcessor(
     IFilterExpressionService filterExpressionService,
     ICrsRegistry crsRegistry)
 {
@@ -1095,7 +1095,7 @@ internal sealed class Cql2FilterProcessor(
             : IsIdReference(binary.Right) ? binary.Left as Literal
             : null;
         return IsNonIntegerText(literal)
-            ? ConstantPredicate(binary.Operator == BinaryOperator.NotEqual)
+            ? (binary.Operator == BinaryOperator.NotEqual ? AlwaysTruePredicate() : AlwaysFalsePredicate())
             : null;
     }
 
@@ -1112,7 +1112,7 @@ internal sealed class Cql2FilterProcessor(
             .ToArray();
         if (ids.Length == 0)
         {
-            return ConstantPredicate(binary.Operator == BinaryOperator.NotIn);
+            return binary.Operator == BinaryOperator.NotIn ? AlwaysTruePredicate() : AlwaysFalsePredicate();
         }
 
         return new BinaryExpression(new PropertyReference(idFieldName), binary.Operator, new ValueList(ids));
@@ -1122,11 +1122,11 @@ internal sealed class Cql2FilterProcessor(
         => literal is { Value: string text } &&
            !long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _);
 
-    private static BinaryExpression ConstantPredicate(bool value)
-        => new(
-            new Literal(1L, LiteralType.Number),
-            BinaryOperator.Equal,
-            new Literal(value ? 1L : 0L, LiteralType.Number));
+    private static BinaryExpression AlwaysTruePredicate()
+        => new(new Literal(1L, LiteralType.Number), BinaryOperator.Equal, new Literal(1L, LiteralType.Number));
+
+    private static BinaryExpression AlwaysFalsePredicate()
+        => new(new Literal(1L, LiteralType.Number), BinaryOperator.Equal, new Literal(0L, LiteralType.Number));
 
     private static bool TryCoerceLiteralToNumber(Literal literal, out Literal numeric)
     {
@@ -1157,7 +1157,14 @@ internal sealed class Cql2FilterProcessor(
     {
         if (binary.Operator is BinaryOperator.In or BinaryOperator.NotIn)
         {
-            return TryFoldCollectionMembership(binary, collectionId, out folded);
+            if (TryFoldCollectionMembership(binary, collectionId) is { } membership)
+            {
+                folded = membership;
+                return true;
+            }
+
+            folded = binary;
+            return false;
         }
 
         folded = binary;
@@ -1206,50 +1213,7 @@ internal sealed class Cql2FilterProcessor(
         };
 
         // Fold to a constant predicate the translator can emit (1=1 / 1=0).
-        folded = ConstantPredicate(result);
-        return true;
-    }
-
-    private static bool TryFoldCollectionMembership(
-        BinaryExpression binary,
-        string? collectionId,
-        out FilterExpression folded)
-    {
-        folded = binary;
-        if (!IsCollectionReference(binary.Left) || binary.Right is not ValueList list)
-        {
-            return false;
-        }
-
-        var hasNull = false;
-        var matched = false;
-        var target = collectionId ?? string.Empty;
-        foreach (var item in list.Values)
-        {
-            if (item is Literal { Type: LiteralType.Null })
-            {
-                hasNull = true;
-                continue;
-            }
-
-            if (item is not Literal { Value: { } value })
-            {
-                return false;
-            }
-
-            var candidate = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
-            if (string.Equals(target, candidate, StringComparison.Ordinal))
-            {
-                matched = true;
-            }
-        }
-
-        if (!matched && hasNull)
-        {
-            return false;
-        }
-
-        folded = ConstantPredicate(binary.Operator == BinaryOperator.In ? matched : !matched);
+        folded = result ? AlwaysTruePredicate() : AlwaysFalsePredicate();
         return true;
     }
 
