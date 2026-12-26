@@ -108,7 +108,8 @@ public sealed class AnalysisReportBuilderTests
                 summary: new ResultSummary { Title = "Cancelled analysis" },
                 artifacts: [],
                 workspaceRefs: [],
-                provenance: provenance) with { Status = GeoprocessingWorkflowStatus.Cancelled };
+                provenance: provenance) with
+            { Status = GeoprocessingWorkflowStatus.Cancelled };
 
         var report = builder.Build($"job-{processId}-{status}", package);
 

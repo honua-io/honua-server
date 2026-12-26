@@ -100,19 +100,19 @@ public sealed partial class WorkflowOrchestrationEngineTests
 
     private static Honua.Core.Features.ControlPlane.Domain.ExecutionJobRecord CreateQueuedJob(
         DateTimeOffset now, string jobId) => new()
-    {
-        OperationId = jobId,
-        Status = Honua.Core.Features.ControlPlane.Domain.ExecutionJobStatus.Queued,
-        CreatedAt = now,
-        UpdatedAt = now,
-        Spec = new Honua.Core.Features.ControlPlane.Domain.ExecutionJobSpec
         {
-            Kind = Honua.Core.Features.ControlPlane.Domain.ExecutionJobKind.Geoprocessing,
-            TargetKind = Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.KubernetesJob,
-            Backend = "local",
-            WorkloadName = jobId
-        }
-    };
+            OperationId = jobId,
+            Status = Honua.Core.Features.ControlPlane.Domain.ExecutionJobStatus.Queued,
+            CreatedAt = now,
+            UpdatedAt = now,
+            Spec = new Honua.Core.Features.ControlPlane.Domain.ExecutionJobSpec
+            {
+                Kind = Honua.Core.Features.ControlPlane.Domain.ExecutionJobKind.Geoprocessing,
+                TargetKind = Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.KubernetesJob,
+                Backend = "local",
+                WorkloadName = jobId
+            }
+        };
 
     [UnitTest]
     public async Task ReconcileWorkflowRun_StepSubmissionDenied_FailsImmediately()
