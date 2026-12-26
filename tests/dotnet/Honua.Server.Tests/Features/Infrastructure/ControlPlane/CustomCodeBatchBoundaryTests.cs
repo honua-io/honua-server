@@ -67,10 +67,7 @@ public sealed class CustomCodeBatchBoundaryTests
         var job = AwsBatchComputeBackendTests.CreateJob() with { Audit = new OperationAuditInfo { CustomCodeOwnerScope = owner } };
         var prepared = await backend.PrepareSubmissionAsync(job, CancellationToken.None);
         var startDeadline = DateTimeOffset.FromUnixTimeSeconds(long.Parse(prepared!["env.HONUA_JOB_START_DEADLINE"], System.Globalization.CultureInfo.InvariantCulture));
-        await issuer.Received(1).IssueAsync(Arg.Is<ScopedJobTokenRequest>(request =>
-            request.ExpiresAt > startDeadline.AddHours(1)
-            && request.SubjectId == "sub-owner-42"
-            && request.PrincipalName == "Owner Name"), Arg.Any<CancellationToken>());
+        await AssertIssuedForOwnerAsync(issuer, request => request.ExpiresAt > startDeadline.AddHours(1));
         var firstParameters = job.Spec.Parameters.Concat(prepared!).ToDictionary(pair => pair.Key, pair => pair.Value);
         var first = await backend.StartAsync(job with { Spec = job.Spec with { Parameters = firstParameters } });
         Assert.Equal("1", first.ResolvedParameters!["env.HONUA_JOB_ATTEMPT"]);
@@ -88,13 +85,17 @@ public sealed class CustomCodeBatchBoundaryTests
         await backend.OnPreparationCommittedAsync(job with { Spec = job.Spec with { Parameters = firstParameters } },
             retryJob with { Spec = job.Spec with { Parameters = retryParameters } }, CancellationToken.None);
         await issuer.Received(1).RevokeAsync("capability-1", Arg.Any<CancellationToken>());
-        await issuer.Received(1).IssueAsync(Arg.Is<ScopedJobTokenRequest>(request =>
-            request.Attempt == 2
-            && request.JobId == job.OperationId
-            && request.TenantId == "tenant"
+        await AssertIssuedForOwnerAsync(issuer, request =>
+            request.Attempt == 2 && request.JobId == job.OperationId && request.TenantId == "tenant");
+    }
+
+    private static Task<ScopedJobTokenIssuance> AssertIssuedForOwnerAsync(
+        IScopedJobTokenIssuer issuer,
+        Func<ScopedJobTokenRequest, bool> predicate)
+        => issuer.Received(1).IssueAsync(Arg.Is<ScopedJobTokenRequest>(request =>
+            predicate(request)
             && request.SubjectId == "sub-owner-42"
             && request.PrincipalName == "Owner Name"), Arg.Any<CancellationToken>());
-    }
 
     [UnitTest]
     public async Task Dispatch_ContainerOverrides_CarrySingleUseCodeNotCapability()

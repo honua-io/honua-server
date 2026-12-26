@@ -369,6 +369,11 @@ public sealed partial class GrpcFeatureServiceTests
         }, context);
         deleted.AttachmentId.Should().Be(5);
 
+        await AssertAttachmentReadsDeniedAsync(context);
+    }
+
+    private async Task AssertAttachmentReadsDeniedAsync(ServerCallContext context)
+    {
         var list = () => _sut.ListAttachments(new Proto.ListAttachmentsRequest
         {
             Parent = new Proto.AttachmentParent { ServiceId = "test", LayerId = 7, ObjectId = 17 }
