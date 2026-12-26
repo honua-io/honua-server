@@ -316,9 +316,12 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
 
         response.Be200Ok();
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/geo+json");
+        response.Headers.GetValues("Content-Crs").Should().ContainSingle()
+            .Which.Should().Be("<http://www.opengis.net/def/crs/OGC/1.3/CRS84>");
 
         var content = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(content);
+        document.RootElement.TryGetProperty("crs", out _).Should().BeFalse("RFC 7946 omits the deprecated crs member");
         var coordinates = document.RootElement.GetProperty("features")[0].GetProperty("geometry").GetProperty("coordinates");
 
         coordinates[0].GetDouble().Should().BeApproximately(-122.4194, CoordinateTolerance);

@@ -282,8 +282,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var objectIdExpression = query.ReturnPublicObjectIds && !string.IsNullOrWhiteSpace(query.PublicIdAttributeName)
             ? ResolveColumnExpression(query.PublicIdAttributeName, sql)
             : _primaryKeyColumn;
-        sql.Append(CultureInfo.InvariantCulture, $"SELECT {objectIdExpression}::bigint FROM {BuildFeatureSource(query, sql)}");
-        AppendFilter(sql, query);
+        var selectedId = ReadsNearestRowsByIndex(query) ? NearestObjectIdColumn : objectIdExpression;
+        sql.Append(CultureInfo.InvariantCulture, $"SELECT {selectedId}::bigint");
+        AppendFilteredSource(sql, query, () => [_primaryKeyColumn, $"{objectIdExpression} AS {NearestObjectIdColumn}"]);
         AppendOrderBy(sql, query);
         AppendPagination(sql, query);
 
@@ -724,8 +725,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
         else
         {
-            sql.Append(CultureInfo.InvariantCulture, $" FROM {BuildFeatureSource(query, sql)}");
-            AppendFilter(sql, query);
+            AppendFilteredSource(sql, query, () =>
+                [.. BuildPageColumns(sql, query).Columns, ValidateAndQuoteIdentifier(_mapping.AttributesColumn!)]);
             AppendOrderBy(sql, query);
             if (projection == FeatureSelectProjection.ManagedSnapshot)
             {
@@ -819,7 +820,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         => BuildGeometryExpression(query, FiniteGeometrySql.IsFinite);
 
     private string BuildGeometryExpression(FeatureQuery query, Func<string, string> isFinite)
-        => TryBuildGeometryGuardParts(query, isFinite) is { } parts
+        => TryBuildGeometryGuardParts(query, new(isFinite)) is { } parts
             ? FiniteGeometrySql.NullUnless(parts.Condition, parts.Expression)
             : "NULL";
 
@@ -1089,27 +1090,45 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     // it must intersect the query interval [Start, End].
     private string BuildTemporalFilter(TemporalFilter filter, SqlBuilder sql)
     {
-        var startColumn = ResolveTemporalFilterColumn(filter.PropertyName, sql);
+        var columnType = TemporalColumnType(filter);
+        var startColumn = ResolveTemporalFilterColumn(filter.PropertyName, columnType, sql);
         var hasEndProperty = !string.IsNullOrWhiteSpace(filter.EndPropertyName);
         var rowEnd = hasEndProperty
-            ? $"COALESCE({ResolveTemporalFilterColumn(filter.EndPropertyName!, sql)}, {startColumn})"
+            ? $"COALESCE({ResolveTemporalFilterColumn(filter.EndPropertyName!, columnType, sql)}, {startColumn})"
             : startColumn;
 
-        var clauses = new List<string>();
-        if (filter.Start.HasValue)
+        var reachesStart = filter.Start is { } start
+            ? $"{rowEnd} >= {sql.AddParameter(TemporalBound(start, columnType))}"
+            : null;
+        var startsBeforeEnd = filter.End is { } end
+            ? $"{startColumn} <= {sql.AddParameter(TemporalBound(end, columnType))}"
+            : null;
+        if (reachesStart is null && startsBeforeEnd is null)
         {
-            clauses.Add($"{rowEnd} >= {sql.AddParameter(filter.Start.Value.UtcDateTime)}");
+            return "TRUE";
         }
 
-        if (filter.End.HasValue)
-        {
-            clauses.Add($"{startColumn} <= {sql.AddParameter(filter.End.Value.UtcDateTime)}");
-        }
-
-        return clauses.Count == 0 ? "TRUE" : string.Join(" AND ", clauses);
+        var predicate = reachesStart is not null && startsBeforeEnd is not null
+            ? $"{reachesStart} AND {startsBeforeEnd}"
+            : reachesStart ?? startsBeforeEnd!;
+        return FeatureQueryBuilder.WithUndatedRows(filter, predicate, new(startColumn, reachesStart));
     }
 
-    private string ResolveTemporalFilterColumn(string propertyName, SqlBuilder sql)
+    private TemporalPropertyType TemporalColumnType(TemporalFilter filter)
+        => TryResolveFieldType(filter.PropertyName) switch
+        {
+            MetadataV2FieldType.Date => TemporalPropertyType.Date,
+            MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => TemporalPropertyType.DateTime,
+            _ => filter.PropertyType,
+        };
+
+    // A date column holds whole days, so an instant selects the day it falls on.
+    private static object TemporalBound(DateTimeOffset instant, TemporalPropertyType type)
+        => type == TemporalPropertyType.Date
+            ? DateOnly.FromDateTime(instant.UtcDateTime)
+            : instant.UtcDateTime;
+
+    private string ResolveTemporalFilterColumn(string propertyName, TemporalPropertyType type, SqlBuilder sql)
     {
         var column = ResolveColumnExpression(propertyName, sql);
         if (IsNativeTemporalColumn(propertyName, column))
@@ -1117,7 +1136,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return column;
         }
 
-        return WrapEpochAwareTimestamp(column);
+        var timestamp = WrapEpochAwareTimestamp(column);
+        return type == TemporalPropertyType.Date ? $"({timestamp})::date" : timestamp;
     }
 
     private bool IsNativeTemporalColumn(string propertyName, string columnExpression)
@@ -1327,10 +1347,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         sql.Append(CultureInfo.InvariantCulture, $" HAVING {string.Join(" AND ", clauses)}");
     }
 
+    private static void AppendDefaultStatisticsOrderBy(SqlBuilder sql, FeatureQuery query)
+    {
+        if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query)
+            && query.GroupByFields is { IsDefaultOrEmpty: false } defaultGroups)
+        {
+            // Order by the group columns' output positions (see below) so JSONB keys
+            // reuse the exact grouped expression without binding duplicate parameters.
+            var positions = Enumerable.Range(1, defaultGroups.Length)
+                .Select(static position => $"{position.ToString(CultureInfo.InvariantCulture)} ASC");
+            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", positions)}");
+        }
+    }
+
     private void AppendStatisticsOrderBy(SqlBuilder sql, FeatureQuery query)
     {
         if (query.OrderBy is not { IsDefaultOrEmpty: false } orderBy)
         {
+            AppendDefaultStatisticsOrderBy(sql, query);
             return;
         }
 
@@ -1643,6 +1677,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         if (IsNearestNeighborQuery(query))
         {
             yield return (BuildNearestNeighborOrderExpression(query, sql), string.Empty);
+            yield return (_primaryKeyColumn, string.Empty);
             yield break;
         }
 
@@ -1653,7 +1688,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             {
                 var column = ResolveSortColumnExpression(clause.Field, sql);
                 ordersByPrimaryKey |= column.Equals(_primaryKeyColumn, StringComparison.Ordinal);
-                yield return (column,
+                yield return (OrdersTextByCodePoint(clause) ? FeatureQueryBuilder.InCodePointOrder(column) : column,
                     $" {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
             }
 
@@ -1666,6 +1701,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         yield return (_primaryKeyColumn, string.Empty);
     }
+
+    private bool OrdersTextByCodePoint(OrderByClause clause)
+        => clause.ByCodePoint && TryResolveFieldType(clause.Field) is MetadataV2FieldType.String;
 
     private void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
     {
@@ -1692,19 +1730,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private static void AppendPagination(SqlBuilder sql, FeatureQuery query, bool probeLimit = false)
     {
-        var isNearestNeighbor = IsNearestNeighborQuery(query);
-        var limit = isNearestNeighbor
-            ? query.ResolveNearestNeighborRowLimit()
-            : query.Limit;
-
-        if (limit.HasValue)
+        if ((probeLimit ? ResolveRowLimitWithProbe(query) : ResolveRowLimit(query)) is { } limit)
         {
-            // A nearest-neighbour page needs the probe row only when its count reaches past the page.
-            var probe = probeLimit && (!isNearestNeighbor || query.NearestNeighborCountExceedsLimit());
-            var effectiveLimit = probe
-                ? checked(limit.Value + 1)
-                : limit.Value;
-            sql.Append(CultureInfo.InvariantCulture, $" LIMIT {sql.AddParameter(effectiveLimit)}");
+            sql.Append(CultureInfo.InvariantCulture, $" LIMIT {sql.AddParameter(limit)}");
         }
 
         if (query.Offset.HasValue)
@@ -1712,6 +1740,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             sql.Append(CultureInfo.InvariantCulture, $" OFFSET {sql.AddParameter(query.Offset.Value)}");
         }
     }
+
+    private static int? ResolveRowLimit(FeatureQuery query)
+        => IsNearestNeighborQuery(query) ? query.ResolveNearestNeighborRowLimit() : query.Limit;
+
+    // A nearest-neighbour page needs the probe row only when its count reaches past the page.
+    private static int? ResolveRowLimitWithProbe(FeatureQuery query)
+        => IsNearestNeighborQuery(query) && !query.NearestNeighborCountExceedsLimit()
+            ? ResolveRowLimit(query)
+            : checked(ResolveRowLimit(query) + 1);
 
     private string ParseWhereClause(string whereClause, SqlBuilder sql)
     {

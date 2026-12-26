@@ -74,6 +74,9 @@ internal static partial class McpLog
     [LoggerMessage(8226, LogLevel.Warning, "MCP sessions are in-memory on a multi-instance host; another instance will answer a session id with 404. Set Mcp:SessionSigningKey or configure the PostgreSQL system database. Reason={Reason}")]
     public static partial void SessionModeDegraded(ILogger logger, string reason);
 
+    [LoggerMessage(8230, LogLevel.Information, "Sign-in through an identity provider is on, but /mcp does not offer it: Oidc:McpAuthorizationProviders names no provider from the Oidc settings of this server. Agents connect with an API key. Name a provider there only when it issues honua.mcp.* scopes; a provider added in Console cannot be named")]
+    public static partial void SignInNotAdvertised(ILogger logger);
+
     [LoggerMessage(8192, LogLevel.Warning, "MCP shared session store unavailable: Operation={Operation}")]
     public static partial void SessionStoreUnavailable(ILogger logger, string operation, Exception exception);
 

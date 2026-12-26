@@ -280,7 +280,9 @@ internal sealed partial class JobReconciliationService(
                 CurrentPhase = $"Retrying (attempt {preRetry.AttemptCount + 1}/{retryPolicy.MaxAttempts})",
                 PercentComplete = null,
                 ErrorMessage = null,
+                ErrorCode = null,
                 ProviderOperationId = null,
+                RasterExecutionJson = null,
                 CompletedAt = null,
                 ArtifactReferences = preRetry.CommittedEffectReferences,
                 NextRetryAt = delay > TimeSpan.Zero ? now.Add(delay) : null

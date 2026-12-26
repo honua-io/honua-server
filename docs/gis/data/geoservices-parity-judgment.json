@@ -1734,7 +1734,7 @@
       "knownGaps": [
         "tilemap availability is grid arithmetic and never consults the tile store",
         "no sprite store: sprite resources are content-free placeholders",
-        "glyphs come from one bundled sans-serif face substituted for every served fontstack, Basic Latin and Latin-1 only",
+        "glyphs come from one bundled sans-serif face substituted for every requested fontstack, Basic Latin and Latin-1 only",
         "service metadata hardcodes capabilities/type/exportTilesAllowed and always reports minLOD 0"
       ],
       "evidence": {
@@ -1775,10 +1775,9 @@
           "name": "Tilemap",
           "status": "partial",
           "geoServicesPaths": [
-            "/VectorTileServer/tilemap",
             "/VectorTileServer/tilemap/{z}/{y}/{x}/{dimension}/{dimension2}"
           ],
-          "notes": "Returns a spec-shaped availability document, but availability is computed arithmetically from the grid (in-range \u21d2 available) and never consults the tile store, so an empty tile is still reported as present; the root form is hardcoded to the 1\u00d71 top of the pyramid; adjusted is always false; the block edge is capped at 32 and a zoom above the service maxLOD returns 400."
+          "notes": "Returns a spec-shaped availability document, but availability is computed arithmetically from the grid (in-range \u21d2 available) and never consults the tile store, so an empty tile is still reported as present; the root document is not offered, and the service description names no tilemap, because every tile is drawn on request and the published quadtree would mark tiles as having nothing below them; adjusted is always false; the block edge is capped at 32 and a zoom above the service maxLOD returns 400."
         },
         {
           "name": "Style resource",

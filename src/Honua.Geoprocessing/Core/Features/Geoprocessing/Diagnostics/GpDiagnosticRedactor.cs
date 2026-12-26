@@ -16,6 +16,7 @@ internal static partial class GpDiagnosticRedactor
     internal const string RedactedConnection = "[REDACTED_CONNECTION]";
 
     internal const int DefaultMaxLength = 4000;
+    internal const int ListedMessageLength = 500;
 
     private const int HardCap = 32_768;
 

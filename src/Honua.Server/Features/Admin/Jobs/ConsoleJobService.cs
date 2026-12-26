@@ -142,7 +142,8 @@ internal sealed partial class ConsoleJobService(
             ChildJobIds = SplitList(GetParameter(job, ExecutionJobParameterKeys.ChildIds)),
             SelectedMetadata = SelectMetadata(job),
             Stages = await BuildStagesAsync(job, cancellationToken).ConfigureAwait(false),
-            Actions = await BuildActionsAsync(context, job, cancellationToken).ConfigureAwait(false)
+            Actions = await BuildActionsAsync(context, job, cancellationToken).ConfigureAwait(false),
+            RasterExecution = RasterExecutionTelemetryJson.TryDeserialize(job.RasterExecutionJson)
         };
     }
 
@@ -477,9 +478,11 @@ internal sealed partial class ConsoleJobService(
             ProviderOperationId = null,
             CancellationRequestedAt = null,
             ErrorMessage = null,
+            ErrorCode = null,
             PercentComplete = null,
             NextRetryAt = retryDispatch.IsRemote ? now : null,
             Warnings = Array.Empty<string>(),
+            RasterExecutionJson = null,
             ArtifactReferences = MergeRetainedArtifacts(retryGuard.RetainedArtifacts, job.CommittedEffectReferences),
             CurrentPhase = "Queued for manual retry",
             ManualRetryGeneration = checked(job.ManualRetryGeneration + 1)

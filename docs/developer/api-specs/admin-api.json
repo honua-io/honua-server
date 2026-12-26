@@ -31315,6 +31315,14 @@
               "retryPolicy": {
                 "$ref": "#/components/schemas/ConsoleJobRetryPolicy"
               },
+              "rasterExecution": {
+                "nullable": true,
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/RasterExecutionTelemetrySummary"
+                  }
+                ]
+              },
               "parentJobId": {
                 "type": "string",
                 "nullable": true
@@ -31457,6 +31465,367 @@
             "format": "int64"
           }
         }
+      },
+      "RasterExecutionEstimateSummary": {
+        "type": "object",
+        "required": [
+          "sourceCount",
+          "usesMeasuredInput"
+        ],
+        "properties": {
+          "sourceCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bandCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "zoneCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "inputCells": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "outputCells": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "decodedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "expectedScratchBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "usesMeasuredInput": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RasterExecutionActualSummary": {
+        "type": "object",
+        "properties": {
+          "inputCells": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "outputCells": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "decodedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "outputBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "artifactReadBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "artifactWriteBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "artifactRequestCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "artifactReadRequestCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "artifactWriteRequestCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "artifactReadFailureCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "artifactWriteFailureCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "artifactReadSeconds": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "artifactWriteSeconds": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "artifactRangeRequestCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "cacheHitCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "cacheMissCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "cacheBypassCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "peakRssBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "peakScratchBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "queueSeconds": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "startSeconds": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "runSeconds": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "publicationSeconds": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "registrationSeconds": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cancellationSeconds": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        }
+      },
+      "RasterBatchCostMetadata": {
+        "type": "object",
+        "properties": {
+          "requestedVcpus": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "requestedMemoryBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "requestedGpuCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "requestedScratchBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "attemptCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "submitted",
+              "pending",
+              "runnable",
+              "starting",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "unknown"
+            ]
+          },
+          "observedRunSeconds": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "estimatedCost": {
+            "type": "number",
+            "format": "decimal",
+            "nullable": true
+          },
+          "currencyCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "pricingModel": {
+            "type": "string",
+            "enum": [
+              "on-demand",
+              "spot",
+              "blended",
+              "unknown"
+            ]
+          },
+          "pricingVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "pricedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "RasterExecutionTelemetrySummary": {
+        "type": "object",
+        "required": [
+          "placement",
+          "backendFamily",
+          "workerVersion",
+          "inputResidencies",
+          "admission",
+          "outcome",
+          "reasonCode",
+          "estimate",
+          "actual"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "placement": {
+            "type": "string",
+            "enum": [
+              "local",
+              "batch"
+            ]
+          },
+          "backendFamily": {
+            "type": "string",
+            "enum": [
+              "local-native",
+              "aws-batch",
+              "other-remote"
+            ]
+          },
+          "workerVersion": {
+            "type": "string"
+          },
+          "inputResidencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "object-store",
+                "staged-artifact",
+                "inline",
+                "external",
+                "unknown"
+              ]
+            }
+          },
+          "admission": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "capability",
+              "policy",
+              "health",
+              "capacity",
+              "resource",
+              "security",
+              "semantic",
+              "input",
+              "backend",
+              "unknown"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed",
+              "cancelled",
+              "timed-out",
+              "promoted",
+              "refused"
+            ]
+          },
+          "reasonCode": {
+            "type": "string"
+          },
+          "failureClass": {
+            "type": "string",
+            "enum": [
+              "scratch-capacity",
+              "memory-capacity",
+              "time-limit",
+              "artifact-storage",
+              "algorithm",
+              "input",
+              "other"
+            ],
+            "nullable": true
+          },
+          "estimate": {
+            "$ref": "#/components/schemas/RasterExecutionEstimateSummary"
+          },
+          "actual": {
+            "$ref": "#/components/schemas/RasterExecutionActualSummary"
+          },
+          "batch": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RasterBatchCostMetadata"
+              }
+            ]
+          }
+        },
+        "description": "Estimate, measurements and outcome of the job's latest raster execution. An absent value was not observed; it never means zero."
       },
       "ConsoleJobStage": {
         "type": "object",
@@ -43714,7 +44083,7 @@
           },
           "available": {
             "type": "boolean",
-            "description": "Whether GP queue telemetry is available (an execution-job store is registered)."
+            "description": "Whether the job store was read. False when no job store is registered or when it could not be read; the honua_ops_health.gp_queue source tells which."
           },
           "buckets": {
             "type": "array",
@@ -43917,7 +44286,7 @@
       },
       "ObservabilityOpsDatabase": {
         "type": "object",
-        "description": "Database connection-pool plus cache/error utilization.",
+        "description": "Database connection-pool plus cache/error utilization of the server process that answers, not of the whole cluster.",
         "required": [
           "hasConnectionPoolData",
           "activeConnections",
@@ -43927,6 +44296,17 @@
           "errorRate"
         ],
         "properties": {
+          "replicaId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Identifier of the server process these figures describe, as used by the ops-health history."
+          },
+          "clusterReplicaCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "description": "Number of server processes that recently stored their vitals, or null when it is not known. Unless it is 1, the figures may cover only part of the cluster."
+          },
           "connectionPoolUtilization": {
             "type": "number",
             "format": "double",
@@ -43960,7 +44340,8 @@
           "errorRate": {
             "type": "number",
             "format": "double",
-            "description": "Live HTTP server error rate (0.0 to 1.0)."
+            "nullable": true,
+            "description": "HTTP server error rate (0.0 to 1.0). Null when too few requests were served to measure it; 0 means that none failed."
           }
         }
       },
@@ -44160,7 +44541,8 @@
           "errorRate": {
             "type": "number",
             "format": "double",
-            "description": "Live HTTP server error rate (0.0 to 1.0)."
+            "nullable": true,
+            "description": "HTTP server error rate (0.0 to 1.0). Null when too few requests were served to measure it; 0 means that none failed."
           }
         }
       },

@@ -105,7 +105,6 @@ internal static class ObservabilityEndpoints
             TraceExportState = tracingOptions.Enabled ? otlpExporterState : ExporterStateDisabled,
             MetricsExportState = telemetryPipelineConfigured ? otlpExporterState : ExporterStateDisabled,
             LogExportState = telemetryPipelineConfigured ? otlpExporterState : ExporterStateDisabled,
-            LastExportError = null,
             OtlpProbeState = probeState,
             OtlpLastProbeError = probeSnapshot?.LastError,
             OtlpLastProbedAt = probeSnapshot?.ProbedAt

@@ -1,8 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Buffers.Binary;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.ControlPlane;
@@ -19,6 +20,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
@@ -42,7 +44,7 @@ public sealed class CogTileRenderSpecTests
             ["rescale"] = "-1,1",
         });
 
-        var result = CogTileRenderProcessor.BindQuery(query);
+        var result = CogTileEndpointService.BindRenderParameters(query);
 
         result.IsSuccess.Should().BeTrue();
         result.Spec!.IsDefault.Should().BeFalse();
@@ -52,19 +54,13 @@ public sealed class CogTileRenderSpecTests
 
     [UnitTheory]
     [InlineData("color_formula", "gamma rgb 1.5")]
-    [InlineData("colormap_name", "viridis")]
-    [InlineData("colormap", """{"0":[0,0,0,255]}""")]
-    [InlineData("colormap", """[[[0,5],[0,0,0,255]]]""")]
     [InlineData("algorithm", "hillshade")]
     [InlineData("algorithm_params", """{"z":1}""")]
-    [InlineData("nodata", "0")]
-    [InlineData("resampling", "bilinear")]
-    [InlineData("return_mask", "false")]
     [InlineData("format", "png")]
     [InlineData("format", "jpeg")]
     public void BindQuery_UnsupportedCogRenderParameter_ReturnsUnsupportedParameter(string key, string value)
     {
-        var result = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
+        var result = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
         {
             [key] = value,
         }));
@@ -75,158 +71,153 @@ public sealed class CogTileRenderSpecTests
 
     [UnitTheory]
     [InlineData("bidx", "1,2")]
-    [InlineData("bidx", "1,2,3,4")]
+    [InlineData("bidx", "1,2,3,4,5")]
     [InlineData("expression", "b1;b1")]
-    [InlineData("expression", "b1;b1;b1;b1")]
-    public void BindQuery_UnsupportedOutputBandCount_ReturnsUnsupportedParameter(string key, string value)
+    public void BindQuery_UnsupportedOutputBandCount_ReturnsBandCountUnsupported(string key, string value)
     {
-        var result = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
+        var result = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
         {
             [key] = value,
         }));
 
         result.IsSuccess.Should().BeFalse();
-        result.Error!.Code.Should().Be("unsupported_parameter");
+        result.Error!.Code.Should().Be("band_count_unsupported");
     }
 
+    // protects=the file's own nodata value stays transparent when a tile is rescaled; fails_when=the declared code is
+    // compared at another precision than the samples or drawn as a colour; no_claim=nodata in reprojected tiles.
     [UnitTest]
-    public void Apply_NdviExpressionWithRescale_ProducesScaledSingleBandOutput()
+    public void ToBlock_Float32WithNoDataTagRoundedToDecimal_HidesNoDataPixels()
     {
-        var metadata = CreateMetadata(width: 2, height: 1, bandCount: 2);
-        byte[] samples = [100, 0, 50, 150];
-        var bound = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
-        {
-            ["expression"] = "(b1-b2)/(b1+b2)",
-            ["rescale"] = "-1,1",
-        }));
+        var samples = MemoryMarshal.AsBytes<float>([-9999.9f, 0f, 50f, 100f]).ToArray();
+        var metadata = CreateMetadata(width: 4, height: 1, bandCount: 1) with { BitsPerSample = 32, PixelType = "float32", NoData = "-9999.9" };
+        var spec = new RasterRenderSpec { IsDefault = false, Rescale = [new RasterRescaleRange(0, 100)] };
 
-        var rendered = CogTileRenderProcessor.Apply(metadata, samples, bound.Spec!);
+        var rgba = RasterBlockRenderer.RenderRgba(CogRenderedTileEncoder.ToBlock(samples, metadata, spec)!, spec, default);
 
-        rendered.Should().NotBeNull();
-        rendered!.Metadata.BandCount.Should().Be(1);
-        rendered.Metadata.BitsPerSample.Should().Be(8);
-        rendered.Metadata.NoData.Should().BeNull();
-        rendered.Samples.Should().Equal(255, 64);
+        rgba.Should().Equal(0, 0, 0, 0, 0, 0, 0, 255, 127, 127, 127, 255, 255, 255, 255, 255);
     }
 
+    // protects=a value the caller declares as nodata replaces the file's own; fails_when=the override is ignored or both
+    // codes are hidden; no_claim=how nodata is chosen without the parameter.
     [UnitTest]
-    public void Apply_BandSelection_ReordersRequestedBands()
+    public void ToBlock_NoDataParameter_ReplacesTheValueInTheFile()
     {
-        var metadata = CreateMetadata(width: 1, height: 1, bandCount: 3);
-        byte[] samples = [10, 20, 30];
-        var bound = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
+        var samples = MemoryMarshal.AsBytes<ushort>([100, 200]).ToArray();
+        var metadata = CreateMetadata(width: 2, height: 1, bandCount: 1) with { BitsPerSample = 16, PixelType = "uint16", NoData = "100" };
+        var spec = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
         {
-            ["bidx"] = new(["3", "2", "1"]),
-        }));
+            ["nodata"] = "200",
+            ["rescale"] = "0,255",
+        })).Spec!;
 
-        var rendered = CogTileRenderProcessor.Apply(metadata, samples, bound.Spec!);
+        var rgba = RasterBlockRenderer.RenderRgba(CogRenderedTileEncoder.ToBlock(samples, metadata, spec)!, spec, default);
 
-        rendered.Should().NotBeNull();
-        rendered!.Metadata.BandCount.Should().Be(3);
-        rendered.Samples.Should().Equal(30, 20, 10);
+        rgba.Should().Equal(100, 100, 100, 255, 0, 0, 0, 0);
     }
 
+    // protects=a JPEG file's own nodata value stays transparent; fails_when=it is dropped while the tile is
+    // decoded; no_claim=nodata pixels that JPEG compression changed.
     [UnitTest]
-    public void Apply_UInt16BandOnlySelection_PreservesSourcePrecisionAndStretch()
+    public void DecodeAndFormat_JpegTileWithNoDataAndRenderParameters_HidesNoDataPixels()
     {
-        var metadata = CreateMetadata(width: 2, height: 1, bandCount: 1) with
-        {
-            BitsPerSample = 16,
-            PixelType = "uint16",
-            PhotometricInterpretation = 1,
-            NoData = "65535",
-        };
-        var samples = new byte[4];
-        BinaryPrimitives.WriteUInt16LittleEndian(samples.AsSpan(0, 2), 1000);
-        BinaryPrimitives.WriteUInt16LittleEndian(samples.AsSpan(2, 2), 2000);
-        var bound = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
-        {
-            ["bidx"] = "1",
-        }));
+        var jpeg = EncodeSolidJpeg(new SolidJpegRequest { Width = 8, Height = 8, Red = 0, Green = 0, Blue = 0 });
 
-        var rendered = CogTileRenderProcessor.Apply(metadata, samples, bound.Spec!);
+        var tile = CogTileDecoder.DecodeAndFormat(
+            new CogTileDecodeContext
+            {
+                RegistrationId = 1,
+                Tile = new TileIndex(0, 0, 0),
+                Format = RasterFormat.PNG,
+                OutputFormat = CogTileOutputFormat.Png,
+                Metadata = CreateMetadata(width: 8, height: 8, bandCount: 3) with { Compression = "JPEG", PhotometricInterpretation = 6, NoData = "0" },
+                Overview = new CogOverviewLevel(0, 8, 8, 0, [0], [jpeg.Length]),
+                MetadataSource = "memory",
+                RenderSpec = new RasterRenderSpec { IsDefault = false, Bands = [1, 2, 3] },
+            },
+            jpeg,
+            NullLogger.Instance);
 
-        rendered.Should().NotBeNull();
-        rendered!.Metadata.BitsPerSample.Should().Be(16);
-        rendered.Metadata.PixelType.Should().Be("uint16");
-        rendered.Metadata.NoData.Should().Be("65535");
-        rendered.Samples.Should().Equal(samples);
-        var rgba = CogTileEncoder.DecodeToRgba8888(rendered.Samples, rendered.Metadata);
-        rgba.Should().NotBeNull();
-        rgba![0].Should().Be(0);
-        rgba[4].Should().Be(255);
+        using var bitmap = SKBitmap.Decode(tile!.Value.Data);
+        bitmap.GetPixel(4, 4).Alpha.Should().Be(0);
     }
 
+    // protects=files whose zero means white keep their look when a parameter is added; fails_when=the picture turns into its
+    // negative; no_claim=values the caller maps with rescale, a colormap or an expression, which are the stored numbers.
+    [UnitTheory]
+    [InlineData("bands=1", 245)]
+    [InlineData("resampling=nearest", 245)]
+    [InlineData("rescale=0,255", 10)]
+    public void Encode_MinIsWhiteSource_InvertsOnlyUnmappedValues(string parameter, byte expected)
+    {
+        var metadata = CreateMetadata(width: 1, height: 1, bandCount: 1) with { PhotometricInterpretation = 0 };
+        var spec = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
+        {
+            [parameter.Split('=')[0]] = parameter.Split('=')[1],
+        })).Spec!;
+
+        var png = CogRenderedTileEncoder.Encode(CogRenderedTileEncoder.ToBlock([10], metadata, spec)!, metadata, (spec, CogTileOutputFormat.Png))!.Value.Data;
+
+        using var bitmap = SKBitmap.Decode(png);
+        bitmap.GetPixel(0, 0).Should().Be(new SKColor(expected, expected, expected));
+    }
+
+    // protects=an opacity band keeps its meaning in files whose zero means white; fails_when=it is inverted with the colours and
+    // opaque pixels disappear; no_claim=which band a file uses for opacity.
     [UnitTest]
-    public void Apply_UInt16WithNoDataAndRescale_RemapsNoDataToZeroAndEncodesPng()
+    public void Encode_MinIsWhiteSourceWithOpacityBand_InvertsOnlyTheColours()
     {
-        var metadata = CreateMetadata(width: 3, height: 1, bandCount: 1) with
-        {
-            BitsPerSample = 16,
-            PixelType = "uint16",
-            PhotometricInterpretation = 1,
-            NoData = "65535",
-        };
-        var samples = new byte[6];
-        BinaryPrimitives.WriteUInt16LittleEndian(samples.AsSpan(0, 2), 0);
-        BinaryPrimitives.WriteUInt16LittleEndian(samples.AsSpan(2, 2), 10000);
-        BinaryPrimitives.WriteUInt16LittleEndian(samples.AsSpan(4, 2), 65535);
-        var bound = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
-        {
-            ["bidx"] = "1",
-            ["rescale"] = "0,10000",
-        }));
+        var metadata = CreateMetadata(width: 1, height: 1, bandCount: 2) with { PhotometricInterpretation = 0 };
+        var spec = new RasterRenderSpec { IsDefault = false, Bands = [1, 1, 1, 2] };
 
-        var rendered = CogTileRenderProcessor.Apply(metadata, samples, bound.Spec!);
+        var png = CogRenderedTileEncoder.Encode(CogRenderedTileEncoder.ToBlock([10, 255], metadata, spec)!, metadata, (spec, CogTileOutputFormat.Png))!.Value.Data;
 
-        rendered.Should().NotBeNull();
-        rendered!.Metadata.BitsPerSample.Should().Be(8);
-        rendered.Metadata.NoData.Should().Be("0");
-        rendered.Samples.Should().Equal(1, 255, 0);
-        CogTileEncoder.EncodePng(rendered.Samples, rendered.Metadata).Should().NotBeNull();
+        using var bitmap = SKBitmap.Decode(png);
+        bitmap.GetPixel(0, 0).Should().Be(new SKColor(245, 245, 245, 255));
     }
 
+    // protects=JPEG tiles do not reveal colours that should be hidden; fails_when=opacity is dropped instead of drawn over
+    // black; no_claim=exact colours after JPEG compression.
     [UnitTest]
-    public void Apply_UInt16WithInRangeNoDataAndRescale_PreservesValiditySeparately()
+    public void Encode_TransparentColourAsJpeg_IsDrawnOverBlack()
     {
-        var metadata = CreateMetadata(width: 2, height: 1, bandCount: 1) with
+        var metadata = CreateMetadata(width: 8, height: 8, bandCount: 1);
+        var spec = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
         {
-            BitsPerSample = 16,
-            PixelType = "uint16",
-            PhotometricInterpretation = 1,
-            NoData = "100",
-        };
-        var samples = new byte[4];
-        BinaryPrimitives.WriteUInt16LittleEndian(samples.AsSpan(0, 2), 0);
-        BinaryPrimitives.WriteUInt16LittleEndian(samples.AsSpan(2, 2), 100);
-        var bound = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
-        {
-            ["rescale"] = "0,10000",
-        }));
+            ["colormap"] = """{"1":[255,255,255,0]}""",
+        })).Spec!;
+        var samples = Enumerable.Repeat((byte)1, 64).ToArray();
 
-        var rendered = CogTileRenderProcessor.Apply(metadata, samples, bound.Spec!);
+        var jpeg = CogRenderedTileEncoder.Encode(CogRenderedTileEncoder.ToBlock(samples, metadata, spec)!, metadata, (spec, CogTileOutputFormat.Jpeg))!.Value.Data;
 
-        rendered.Should().NotBeNull();
-        rendered!.Metadata.NoData.Should().Be("0");
-        rendered.Samples.Should().Equal(1, 0);
+        using var bitmap = SKBitmap.Decode(jpeg);
+        bitmap.GetPixel(4, 4).Red.Should().BeLessThan(5);
     }
 
+    // protects=samples that are not colours are never shown as colours; fails_when=palette entries or inks are drawn as they
+    // are stored; no_claim=the colours a caller maps them to.
+    [UnitTheory]
+    [InlineData("rescale_required", "3/NONE", "bands=1")]
+    [InlineData("rescale_required", "5/NONE", "resampling=nearest")]
+    [InlineData("rescale_required", "6/DEFLATE", "resampling=nearest")]
+    [InlineData(null, "6/JPEG", "resampling=nearest")]
+    [InlineData(null, "3/NONE", "colormapName=viridis")]
+    [InlineData(null, "2/NONE", "bands=1")]
+    public void FindColourModelError_SamplesThatAreNotColours_NeedAMapping(string? code, string source, string parameter)
+    {
+        var (photometric, compression) = (int.Parse(source.Split('/')[0], CultureInfo.InvariantCulture), source.Split('/')[1]);
+        var metadata = CreateMetadata(width: 1, height: 1, bandCount: 1) with { PhotometricInterpretation = photometric, Compression = compression };
+        var query = new Dictionary<string, StringValues> { [parameter.Split('=')[0]] = parameter.Split('=')[1] };
+        var spec = CogTileEndpointService.BindRenderParameters(BuildQuery(query)).Spec!;
+
+        (CogRenderedTileEncoder.FindColourModelError(spec, metadata)?.Code).Should().Be(code);
+    }
+
+    // protects=a short tile is a failed read, not a picture; fails_when=missing samples are drawn; no_claim=damaged samples.
     [UnitTest]
-    public void Apply_TwoBandPipelineSelection_RemainsAvailableInSharedPipeline()
-    {
-        var metadata = CreateMetadata(width: 1, height: 1, bandCount: 3);
-        byte[] samples = [10, 20, 30];
-        var bound = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
-        {
-            ["bidx"] = ["3", "1"],
-        });
-
-        var rendered = RasterSampleRenderPipeline.Apply(metadata, samples, bound.Spec!);
-
-        rendered.Should().NotBeNull();
-        rendered!.Metadata.BandCount.Should().Be(2);
-        rendered.Samples.Should().Equal(30, 10);
-    }
+    public void ToBlock_SamplesShorterThanTheTile_ReturnsNull()
+        => CogRenderedTileEncoder.ToBlock(new byte[3], CreateMetadata(width: 2, height: 2, bandCount: 1), new RasterRenderSpec { IsDefault = false })
+            .Should().BeNull();
 
     [UnitTest]
     public void DecodeAndFormat_JpegTileWithExpression_DecodesBeforeRendering()
@@ -244,9 +235,10 @@ public sealed class CogTileRenderSpecTests
             Compression = "JPEG",
             PhotometricInterpretation = 6,
         };
-        var spec = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
+        var spec = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
         {
             ["expression"] = "255-b1",
+            ["rescale"] = "0,255",
         })).Spec!;
         var context = new CogTileDecodeContext
         {
@@ -270,61 +262,42 @@ public sealed class CogTileRenderSpecTests
     }
 
     [UnitTest]
-    public void Apply_OutOfRangeBand_ReturnsNull()
-    {
-        var metadata = CreateMetadata(width: 1, height: 1, bandCount: 2);
-        byte[] samples = [10, 20];
-        var bound = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
-        {
-            ["bidx"] = "3",
-        }));
-
-        CogTileRenderProcessor.Apply(metadata, samples, bound.Spec!).Should().BeNull();
-    }
-
-    [UnitTest]
     public void BindQuery_DifferentExpressions_ProduceDistinctCanonicalHashes()
     {
-        var first = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
+        var first = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
         {
             ["expression"] = "b1+b2",
+            ["rescale"] = "0,255",
         }));
-        var second = CogTileRenderProcessor.BindQuery(BuildQuery(new Dictionary<string, StringValues>
+        var second = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
         {
             ["expression"] = "b1-b2",
+            ["rescale"] = "0,255",
         }));
 
         first.Spec!.CanonicalHash.Should().NotBe(second.Spec!.CanonicalHash);
     }
 
+    // protects=clients can tell what to correct; fails_when=the body loses the code or the place of the mistake, or the
+    // registration is read first; no_claim=problems that depend on the file.
     [UnitTheory]
-    [InlineData("?color_formula=gamma%20rgb%201.5")]
-    [InlineData("?colormap_name=viridis")]
-    [InlineData("?expression=b1;b1")]
-    public async Task HandleTileAsync_UnsupportedRenderParameter_ReturnsBadRequest(string queryString)
+    [InlineData("?color_formula=gamma%20rgb%201.5", "unsupported_parameter", null)]
+    [InlineData("?colormap_name=virids", "invalid_parameter", null)]
+    [InlineData("?expression=b1;b1", "band_count_unsupported", null)]
+    [InlineData("?bands=1&bidx=2", "conflicting_parameter", null)]
+    [InlineData("?expression=b1%2B*2", "expression_invalid", "3")]
+    [InlineData("?expressionJson=[%22band%22,0]", "expression_invalid", "/1")]
+    public async Task HandleTileAsync_RefusedRenderParameter_ReturnsItsCodeAndPlace(
+        string queryString, string code, string? place)
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var store = Substitute.For<ICogStore>();
-        var resolver = new CogTileResolver(
-            [],
-            Substitute.For<ICogMetadataReader>(),
-            store,
-            cache,
-            NullLogger<CogTileResolver>.Instance);
-        var service = new CogTileEndpointService(new CogTileEndpointDependencies
-        {
-            Store = store,
-            Resolver = resolver,
-            GraphProvider = Substitute.For<IMetadataV2GraphProvider>(),
-            LayerAccessAuthorizer = Substitute.For<ILayerAccessAuthorizer>(),
-            ProblemWriter = new CogUnsupportedProblemWriter(
-                new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(Substitute.For<IExecutionJobDefinitionRegistry>()))),
-            TileMatrixSets = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions())),
-        });
-        var context = new DefaultHttpContext();
+        var context = new DefaultHttpContext { RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider() };
+        context.Request.Path = "/api/v1/cloud-rasters/1/tiles/WebMercatorQuad/0/0/0.png";
         context.Request.QueryString = new QueryString(queryString);
+        context.Response.Body = new MemoryStream();
 
-        var result = await service.HandleTileAsync(
+        var result = await CreateService(store, cache).HandleTileAsync(
             new CogTileRouteInput
             {
                 Context = context,
@@ -336,11 +309,31 @@ public sealed class CogTileRenderSpecTests
                 Format = "png",
             },
             CancellationToken.None);
+        await result.ExecuteAsync(context);
 
-        result.Should().BeAssignableTo<IStatusCodeHttpResult>()
-            .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(context.Response.Body);
+        body.RootElement.GetProperty("code").GetString().Should().Be(code);
+        var isPointer = place?.StartsWith('/') == true;
+        ReadOptional(body, "jsonPointer").Should().Be(isPointer ? place : null);
+        ReadOptional(body, "position").Should().Be(isPointer ? null : place);
         await store.DidNotReceiveWithAnyArgs().GetAsync(default, default);
     }
+
+    private static string? ReadOptional(JsonDocument body, string name)
+        => body.RootElement.TryGetProperty(name, out var value) ? value.ToString() : null;
+
+    private static CogTileEndpointService CreateService(ICogStore store, IMemoryCache cache) => new(new CogTileEndpointDependencies
+    {
+        Store = store,
+        Resolver = new CogTileResolver([], Substitute.For<ICogMetadataReader>(), store, cache, NullLogger<CogTileResolver>.Instance),
+        GraphProvider = Substitute.For<IMetadataV2GraphProvider>(),
+        LayerAccessAuthorizer = Substitute.For<ILayerAccessAuthorizer>(),
+        ProblemWriter = new CogUnsupportedProblemWriter(
+            new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(Substitute.For<IExecutionJobDefinitionRegistry>()))),
+        TileMatrixSets = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions())),
+    });
 
     private readonly record struct SolidJpegRequest
     {

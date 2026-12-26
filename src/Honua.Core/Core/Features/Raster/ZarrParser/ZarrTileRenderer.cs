@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 
 namespace Honua.Core.Features.Raster.ZarrParser;
 
@@ -413,7 +414,7 @@ public static class ZarrTileRenderer
             var first = colormap.Entries[0].Value;
             var last = colormap.Entries[^1].Value;
             var colorValue = first + (t * (last - first));
-            var (r, g, b, a) = SampleColormap(colormap, colorValue);
+            var (r, g, b, a) = RasterColormapInterpolator.At(colormap, colorValue);
             pixel[0] = r;
             pixel[1] = g;
             pixel[2] = b;
@@ -504,7 +505,7 @@ public static class ZarrTileRenderer
 
         if (colormap is not null)
         {
-            var (r, g, b, a) = SampleColormap(colormap, value);
+            var (r, g, b, a) = RasterColormapInterpolator.At(colormap, value);
             pixel[0] = r;
             pixel[1] = g;
             pixel[2] = b;
@@ -519,50 +520,6 @@ public static class ZarrTileRenderer
         pixel[2] = gray;
         pixel[3] = 255;
     }
-
-    private static (byte R, byte G, byte B, byte A) SampleColormap(RasterColormap colormap, double value)
-    {
-        var entries = colormap.Entries;
-        if (entries.Count == 0)
-        {
-            return (0, 0, 0, 0);
-        }
-
-        if (value <= entries[0].Value)
-        {
-            var first = entries[0];
-            return (first.Red, first.Green, first.Blue, first.Alpha);
-        }
-
-        var last = entries[^1];
-        if (value >= last.Value)
-        {
-            return (last.Red, last.Green, last.Blue, last.Alpha);
-        }
-
-        for (var i = 1; i < entries.Count; i++)
-        {
-            var hi = entries[i];
-            if (value > hi.Value)
-            {
-                continue;
-            }
-
-            var lo = entries[i - 1];
-            var span = hi.Value - lo.Value;
-            var t = span <= 0 ? 0 : (value - lo.Value) / span;
-            return (
-                Lerp(lo.Red, hi.Red, t),
-                Lerp(lo.Green, hi.Green, t),
-                Lerp(lo.Blue, hi.Blue, t),
-                Lerp(lo.Alpha, hi.Alpha, t));
-        }
-
-        return (last.Red, last.Green, last.Blue, last.Alpha);
-    }
-
-    private static byte Lerp(byte a, byte b, double t)
-        => (byte)Math.Clamp((int)Math.Round(a + ((b - a) * t)), 0, 255);
 
     private static int ElementSize(string normalized, string original) => normalized switch
     {

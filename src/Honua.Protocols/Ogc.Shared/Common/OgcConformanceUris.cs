@@ -21,5 +21,6 @@ internal static class OgcConformanceUris
         "http://honua.dev/spec/ogcapi-features/1.0/conf/ids-parameter",
         "http://honua.dev/spec/ogcapi-features/1.0/conf/properties-parameter",
         "http://honua.dev/spec/ogcapi-features/1.0/conf/batch-operations",
+        "http://honua.dev/spec/ogcapi-features/1.0/conf/adhoc-query",
         Cql2DistanceInMeters);
 }

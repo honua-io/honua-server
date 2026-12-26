@@ -1570,7 +1570,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         new ProcessDefinition
         {
             ProcessId = "source.esri-featureserver",
-            Title = "Esri FeatureServer Source",
+            Title = "GeoServices REST FeatureServer Source",
             Description = "Streams features from an ArcGIS GeoServices FeatureServer/MapServer layer by reusing the migration ArcGIS REST reader (resultOffset/resultRecordCount paging terminated by exceededTransferLimit) and its Esri-JSON to GeoJSON geometry conversion. Reuses the import path's ArcGIS portal-token / HTTP Basic credential handling.",
             Category = "source",
             Parameters =

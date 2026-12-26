@@ -260,7 +260,8 @@ def execute(root, plan, run=subprocess.run, results_directory=None):
     # PATH dotnet preserves the supervisor/Flow admission wrapper.
     try:
         (results / 'result.json').write_text(json.dumps(status, indent=2) + '\n')
-        build_feedback(root, plan['projects'], invoke)
+        if not plan.get('alreadyBuilt'):
+            build_feedback(root, plan['projects'], invoke)
         run_feedback_tests(plan, results, invoke)
         status['status'] = 'passed'
     except (Exception, KeyboardInterrupt) as error:
@@ -275,6 +276,13 @@ def execute(root, plan, run=subprocess.run, results_directory=None):
     return results
 
 
+def run_built_plan(root, args):
+    if args.operation != 'run':
+        raise ValueError('--built-plan needs the run operation')
+    plan = json.loads(args.built_plan.read_text()) | {'alreadyBuilt': True}
+    execute(root, plan, results_directory=args.results_directory)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['plan', 'run'])
@@ -284,8 +292,11 @@ def main():
     parser.add_argument('--unit-only', action='store_true', help='Omit component/integration shards')
     parser.add_argument('--results-directory', type=Path, help='Parent for a unique retained feedback run directory')
     parser.add_argument('--timings-dir', type=Path, help='Optional retained timing evidence; affects order only')
+    parser.add_argument('--built-plan', type=Path, help='Run this earlier plan output; its projects are already built')
     args = parser.parse_args()
     root = args.root.resolve()
+    if args.built_plan:
+        return run_built_plan(root, args)
     module = planner(root)
     catalog = json.loads((root / '.github/test-projects.json').read_text())
     module.validate(root, catalog)

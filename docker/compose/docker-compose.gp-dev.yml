@@ -196,6 +196,9 @@ services:
       ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua_dev;Username=honua_user;Password=honua_password"
       # Per-job scratch root (already set in the image; pinned here for clarity).
       GdalWorker__ScratchRoot: "/tmp/honua-gdal-worker"
+      # Set HONUA_OTLP_ENDPOINT to export worker metrics and traces; empty exports nothing.
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${HONUA_OTLP_ENDPOINT:-}"
+      OTEL_EXPORTER_OTLP_PROTOCOL: "${HONUA_OTLP_PROTOCOL:-grpc}"
       # Local-provider raster and coverage reads resolve only under this root.
       GdalWorker__LocalCoverageRoot: "/var/lib/honua/gp-artifacts"
       # Keep referenced /vsis3 reads on the same registered object store as the API.

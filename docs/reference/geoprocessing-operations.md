@@ -289,7 +289,11 @@ published layer as they were.
 - `geometryColumn` is given and is not `geometry`, the column an import stores geometry in.
 
 It is refused before the replacement is committed when a layer of another service publishes the table, or when
-the new rows cannot be served: for example, they are outside the area of use of the service's coordinate system.
+the new rows cannot be served: for example, they are outside the area of use of the service's coordinate system,
+or the layer's key column repeats. Readers keep the existing rows while the new ones are checked.
+
+Rows are committed before the layer is published. When only publishing fails, the job fails and its message says
+that the table already holds the new rows.
 
 `sink.honua-layer` refuses a `replace` when the input holds no feature it can load, either because the input is
 empty or because every feature lacks a geometry. When only some features lack a geometry, the others replace the

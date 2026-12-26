@@ -404,7 +404,8 @@ public sealed partial class JobReconciliationServiceTests
             {
                 // Large timeout so only the heartbeat check fires.
                 MaxDuration = TimeSpan.FromHours(24)
-            });
+            }) with
+        { RasterExecutionJson = "{}" };
 
         var jobStore = Substitute.For<IExecutionJobStore>().WithTrySet();
         jobStore.ListActiveAsync(kind: null, cancellationToken: Arg.Any<CancellationToken>())
@@ -425,7 +426,7 @@ public sealed partial class JobReconciliationServiceTests
 
         // The reconciler should proceed with the retry transition.
         await jobStore.Received(1).TrySetAsync(
-            Arg.Is<ExecutionJobRecord>(j => j.Status == ExecutionJobStatus.Queued),
+            Arg.Is<ExecutionJobRecord>(j => j.Status == ExecutionJobStatus.Queued && j.RasterExecutionJson == null),
             Arg.Any<TimeSpan?>(),
             Arg.Any<CancellationToken>());
 

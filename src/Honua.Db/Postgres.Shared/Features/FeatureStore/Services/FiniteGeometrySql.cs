@@ -48,9 +48,10 @@ internal static class FiniteGeometrySql
             + $"THEN NOT EXISTS (SELECT 1 FROM ST_DumpPoints({column}) AS vertex "
             + "WHERE ST_M(vertex.geom) IN ('Infinity'::float8, '-Infinity'::float8)) ELSE TRUE END";
 
-    // Longitude and latitude beyond their range make PROJ fail the whole statement when projecting.
-    public static string IsInsideGeographicRange(string column)
-        => $"ST_XMin({column}) >= -180 AND ST_XMax({column}) <= 180 AND ST_YMin({column}) >= -90 AND ST_YMax({column}) <= 90";
+    // Coordinates far beyond their range make PROJ fail the whole statement when projecting. A longitude
+    // up to one turn away still names a place: see DatumTransformSql.TurnIntoLongitudeRange.
+    public static string IsNearGeographicRange(string column)
+        => $"ST_XMin({column}) >= -540 AND ST_XMax({column}) <= 540 AND ST_YMin({column}) >= -90 AND ST_YMax({column}) <= 90";
 
     public const string OmittedByteaSentinel = "''::bytea";
 

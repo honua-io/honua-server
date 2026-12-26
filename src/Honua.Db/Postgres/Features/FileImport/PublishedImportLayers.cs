@@ -9,7 +9,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 // The layers published from an imported table, directly or through its geometry-family views. A layer
 // without a stored coordinate system serves the catalog default, EPSG:4326. Without the metadata
-// catalog there are none.
+// catalog there are none. A layer that reads another database is not published from this one's table.
 internal static class PublishedImportLayers
 {
     internal sealed record Table(string MetadataSchema, string Schema, string Name);
@@ -23,7 +23,28 @@ internal static class PublishedImportLayers
         GeometryFamilyView
     }
 
-    internal sealed record Layer(string Name, int Srid, Binding Binding);
+    internal sealed record Layer(string Name, int Srid, Binding Binding)
+    {
+        public required int Id { get; init; }
+
+        public required string SourceTable { get; init; }
+
+        public required int ServedSrid { get; init; }
+
+        public string? GeometryType { get; init; }
+
+        public string? KeyColumn { get; init; }
+
+        public string? GeometryColumn { get; init; }
+    }
+
+    // True for a catalog row "layer" that serves the rows of @tables in @schema of this database.
+    public const string ReadsTheTable = """
+        layer.table_schema = @schema
+              AND layer.table_name = ANY(@tables)
+              AND layer.source_connection_id IS NULL
+              AND COALESCE(layer.storage_options ->> 'managedStore', 'false') <> 'true'
+        """;
 
     private const int CatalogDefaultSrid = 4326;
 
@@ -41,11 +62,12 @@ internal static class PublishedImportLayers
         }
 
         await using var command = new NpgsqlCommand($"""
-            SELECT layer_name, COALESCE(NULLIF(storage_srid, 0), NULLIF(srid, 0), @defaultSrid), table_name = @table
-            FROM {layersTable}
-            WHERE table_schema = @schema
-              AND table_name = ANY(@tables)
-              AND COALESCE(storage_options ->> 'managedStore', 'false') <> 'true'
+            SELECT layer_name, COALESCE(NULLIF(storage_srid, 0), NULLIF(srid, 0), @defaultSrid), table_name = @table,
+                   table_name, COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @defaultSrid),
+                   NULLIF(geometry_type, ''), NULLIF(primary_key_column, ''), layer_id,
+                   NULLIF(geometry_column, '')
+            FROM {layersTable} layer
+            WHERE {ReadsTheTable}
             ORDER BY layer_name;
             """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("@schema", table.Schema);
@@ -55,7 +77,15 @@ internal static class PublishedImportLayers
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            layers.Add(new Layer(reader.GetString(0), reader.GetInt32(1), reader.GetBoolean(2) ? Binding.Table : Binding.GeometryFamilyView));
+            layers.Add(new Layer(reader.GetString(0), reader.GetInt32(1), reader.GetBoolean(2) ? Binding.Table : Binding.GeometryFamilyView)
+            {
+                Id = reader.GetInt32(7),
+                SourceTable = reader.GetString(3),
+                ServedSrid = reader.GetInt32(4),
+                GeometryType = reader.IsDBNull(5) ? null : reader.GetString(5),
+                KeyColumn = reader.IsDBNull(6) ? null : reader.GetString(6),
+                GeometryColumn = reader.IsDBNull(8) ? null : reader.GetString(8)
+            });
         }
 
         return layers;
@@ -75,10 +105,7 @@ internal static class PublishedImportLayers
         await using var command = new NpgsqlCommand($"""
             SELECT layer.layer_name
             FROM {SchemaSearchPath.QualifyTable("layers", table.MetadataSchema)} layer
-            WHERE layer.table_schema = @schema
-              AND layer.table_name = ANY(@tables)
-              AND layer.source_connection_id IS NULL
-              AND COALESCE(layer.storage_options ->> 'managedStore', 'false') <> 'true'
+            WHERE {ReadsTheTable}
               AND NOT EXISTS (
                   SELECT 1 FROM {SchemaSearchPath.QualifyTable("service_layers", table.MetadataSchema)} link
                   WHERE link.layer_id = layer.layer_id AND link.service_name = @serviceName)

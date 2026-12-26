@@ -43,7 +43,7 @@ public sealed class OperateSloEvaluatorTests
         view.Availability.Should().BeNull();
         view.NodeLocalRetainedTail.Should().NotBeNull();
         view.NodeLocalRetainedTail!.Scope.Should().Be("replica-local");
-        view.NodeLocalRetainedTail.IncludesInBandErrors.Should().BeFalse();
+        view.NodeLocalRetainedTail.IncludesInBandErrors.Should().BeTrue();
     }
 
     [Fact]

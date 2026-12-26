@@ -5,6 +5,7 @@ using System.Diagnostics;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
@@ -125,10 +126,11 @@ internal sealed partial class GeoservicesImportJobExecutor : IJobExecutor, IJobO
 
     private async Task<JobExecutionResult> FailImportAsync(ImportRun run, Exception exception)
     {
-        await run.Progress.SetFinalProgressAsync(run.Terminal(GeoservicesImportStatus.Failed, ImportFailedMessage,
+        var message = FailureText.Unexpected("Import failed", exception);
+        await run.Progress.SetFinalProgressAsync(run.Terminal(GeoservicesImportStatus.Failed, message,
             "Import failed with exception"), CancellationToken.None).ConfigureAwait(false);
         Log.JobException(_logger, run.JobId, exception);
-        return NotRetryable(ImportFailedMessage);
+        return NotRetryable(message);
     }
 
     private async Task<JobExecutionResult?> ValidateSourceAsync(ImportRun run)

@@ -17,7 +17,10 @@ internal sealed partial class PostGisCoordinateTransformService
 
     // The straight edges of a wider box curve by more than a pixel between the few points TransformExtentAsync samples.
     private const double CoarselySampledSpanDegrees = 5;
-    private const int RingSegmentsPerEdge = 64;
+    private const int MinRingSegmentsPerEdge = 64;
+    private const int MaxRingSegmentsPerEdge = 1024;
+    private const double MaxProjectedStepMeters = 10_000;
+    private const double MaxGeographicStepDegrees = 0.5;
 
     private static readonly ConcurrentDictionary<int, GeographicWindow> AreasOfUse = new();
 
@@ -59,7 +62,7 @@ internal sealed partial class PostGisCoordinateTransformService
         (double MinX, double MinY, double MaxX, double MaxY)? union = null;
         foreach (var part in parts)
         {
-            var (xs, ys) = RingAround((part.West, part.South, part.East, part.North));
+            var (xs, ys) = RingAround((part.West, part.South, part.East, part.North), MaxGeographicStepDegrees);
             if (!await TransformPointsAsync(xs, ys, SpatialConstants.DefaultSrid, toSrid, cancellationToken).ConfigureAwait(false))
             {
                 return QueryExtentTransform.Unknown;
@@ -90,7 +93,7 @@ internal sealed partial class PostGisCoordinateTransformService
             return WithinWorld(new((west, east), (south, north)));
         }
 
-        var (xs, ys) = RingAround(box);
+        var (xs, ys) = RingAround(box, MaxProjectedStepMeters);
         if (await TransformPointsAsync(xs, ys, fromSrid, SpatialConstants.DefaultSrid, cancellationToken).ConfigureAwait(false))
         {
             return (GeographicWindow.AroundRing(xs, ys), false);
@@ -112,9 +115,20 @@ internal sealed partial class PostGisCoordinateTransformService
         return (turned, clamped != window);
     }
 
-    private static (double[] Xs, double[] Ys) RingAround((double MinX, double MinY, double MaxX, double MaxY) box)
+    internal static int ComputeRingSegmentsPerEdge((double MinX, double MinY, double MaxX, double MaxY) box, double maxStepSize)
     {
-        const int segments = RingSegmentsPerEdge;
+        var maxSpan = Math.Max(box.MaxX - box.MinX, box.MaxY - box.MinY);
+        if (!double.IsFinite(maxSpan) || maxSpan <= 0)
+        {
+            return MinRingSegmentsPerEdge;
+        }
+
+        return (int)Math.Clamp(Math.Ceiling(maxSpan / maxStepSize), MinRingSegmentsPerEdge, MaxRingSegmentsPerEdge);
+    }
+
+    internal static (double[] Xs, double[] Ys) RingAround((double MinX, double MinY, double MaxX, double MaxY) box, double maxStepSize)
+    {
+        var segments = ComputeRingSegmentsPerEdge(box, maxStepSize);
         var (xs, ys) = (new double[4 * segments], new double[4 * segments]);
         for (var step = 0; step < segments; step++)
         {

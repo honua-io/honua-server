@@ -50,7 +50,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         public bool IsValid => Error is null;
     }
 
-    private readonly record struct ItemsLastObjectIdSource
+    private readonly record struct ItemsLastRowSource
     {
         public PagedQueryResult<RawGeoServicesFeature>? RawPoints { get; init; }
         public PagedQueryResult<RawGeoJsonFeature>? RawGeoJson { get; init; }
@@ -61,9 +61,8 @@ internal sealed partial class OgcFeaturesQueryHandler
         public QueryResult<GmlFeature>? Gml { get; init; }
     }
 
-    private static bool CanUseKeysetCursor(MetadataV2Object resource, string? sortby)
-        => string.IsNullOrWhiteSpace(sortby)
-            && resource.FindPrimaryIdField() is { Type: MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger };
+    private static ItemsCursorKey? ResolveCursorKey(MetadataV2Object resource, string? sortby, MetadataV2StorageBinding? binding)
+        => string.IsNullOrWhiteSpace(sortby) ? ItemsCursorKey.For(resource, binding) : null;
 
     private static UnifiedQuery OrderForCursor(UnifiedQuery query, long? cursor, MetadataV2Object resource)
         => cursor.HasValue && resource.FindPrimaryIdField() is { } idField
@@ -86,15 +85,15 @@ internal sealed partial class OgcFeaturesQueryHandler
             : new CursorParseResult(null, "cursor must be a valid integer.");
     }
 
-    private static long? ResolveLastObjectId(in ItemsLastObjectIdSource source)
+    private static long? ResolveNextCursor(ItemsCursorKey key, in ItemsLastRowSource source)
     {
-        if (source.RawPoints is { Items.Length: > 0 } rp) return rp.Items[^1].Id;
-        if (source.RawGeoJson is { Items.Length: > 0 } rg) return rg.Items[^1].Id;
-        if (source.PagedEncoded is { Items.Length: > 0 } pe) return pe.Items[^1].Id;
-        if (source.PagedFeatures is { Items.Length: > 0 } pf) return pf.Items[^1].Id;
-        if (source.Encoded is { Items.Length: > 0 } e) return e.Items[^1].Id;
-        if (source.Features is { Items.Length: > 0 } f) return f.Items[^1].Id;
-        if (source.Gml is { Items.Length: > 0 } g) return g.Items[^1].Id;
+        if (source.RawPoints is { Items.Length: > 0 } rp) return key.Of(rp.Items[^1]);
+        if (source.RawGeoJson is { Items.Length: > 0 } rg) return key.Of(rg.Items[^1]);
+        if (source.PagedEncoded is { Items.Length: > 0 } pe) return key.Of(pe.Items[^1]);
+        if (source.PagedFeatures is { Items.Length: > 0 } pf) return key.Of(pf.Items[^1]);
+        if (source.Encoded is { Items.Length: > 0 } e) return key.Of(e.Items[^1]);
+        if (source.Features is { Items.Length: > 0 } f) return key.Of(f.Items[^1]);
+        if (source.Gml is { Items.Length: > 0 } g) return key.Of(g.Items[^1]);
         return null;
     }
 
@@ -112,30 +111,42 @@ internal sealed partial class OgcFeaturesQueryHandler
 
     private static ImmutableArray<Link> BuildItemsLinks(ItemsLinkTarget target, ItemsPagingState paging)
     {
-        const int maxPageLinks = 2;
-        const int queryablesLinks = 1;
-        var formats = OgcFeaturesUtilities.FeatureFormats;
-        var links = ImmutableArray.CreateBuilder<Link>(formats.Length + maxPageLinks + queryablesLinks);
-        new OgcFormatLinks(target.Request, target.Format.BasePath, target.Format.OutputFormat).AppendTo(links, formats, "Items");
-        AddItemsPagingLinks(links, target, paging);
-
         // Streams resolve the public URL when emitting their final links.
         var baseUrl = target.BaseUrl ?? BaseUrlResolver.GetBaseUrl(target.Request);
-        links.Add(Link.Create(
+        var queryables = Link.Create(
             href: $"{baseUrl}/ogc/features/collections/{Uri.EscapeDataString(target.CollectionId)}/queryables",
             rel: RelationTypes.Queryables,
             type: MediaTypes.SchemaJson,
-            title: "Queryables schema"));
+            title: "Queryables schema");
+        if (target.Request.HttpContext.Features.Get<AdHocQueryAddress>() is not { } address)
+        {
+            return [.. BuildPageLinks(target, target.Request.Query, paging), queryables];
+        }
+
+        // The body holds the filter, so each page and format is another POST of the same body.
+        var queryTarget = target with { Format = target.Format with { BasePath = baseUrl + FeaturesEndpoints.AdHocQueryPath } };
+        return [.. BuildPageLinks(queryTarget, address.Parameters, paging)
+            .Select(link => link with { Method = HttpMethods.Post }), queryables];
+    }
+
+    private static ImmutableArray<Link> BuildPageLinks(
+        ItemsLinkTarget target, IQueryCollection parameters, ItemsPagingState paging)
+    {
+        const int maxPageLinks = 2;
+        var formats = OgcFeaturesUtilities.FeatureFormats;
+        var links = ImmutableArray.CreateBuilder<Link>(formats.Length + maxPageLinks);
+        new OgcFormatLinks(target.Request, target.Format.BasePath, target.Format.OutputFormat) { Parameters = parameters }
+            .AppendTo(links, formats, "Items");
+        AddItemsPagingLinks(links, new OgcItemsPageLinks(parameters, target.Format.BasePath, target.Format.OutputFormat), paging);
 
         return links.DrainToImmutable();
     }
 
     private static void AddItemsPagingLinks(
         ImmutableArray<Link>.Builder links,
-        ItemsLinkTarget target,
+        OgcItemsPageLinks pages,
         ItemsPagingState paging)
     {
-        var pages = new OgcItemsPageLinks(target.Request.Query, target.Format.BasePath, target.Format.OutputFormat);
         if (!paging.AfterCursor.HasValue)
         {
             var nextOffset = (long)paging.Offset + paging.Limit;
@@ -162,7 +173,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         return BuildItemsLinks(target, paging);
     }
 
-    private static void BuildGmlPagingLinks(
+    private static void AppendItemsLinkHeaders(
         HttpContext httpContext,
         ItemsLinkTarget target,
         ItemsPagingState paging)

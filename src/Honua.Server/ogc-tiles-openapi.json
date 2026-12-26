@@ -247,7 +247,7 @@
     "/tiles": {
       "get": {
         "summary": "Dataset tilesets list",
-        "operationId": "tilesets.getTilesets",
+        "operationId": "tiles.dataset.vector.getTileSetsList",
         "security": [
           {},
           { "ApiKeyAuth": [] },
@@ -315,7 +315,7 @@
     "/tiles/{tileMatrixSetId}": {
       "get": {
         "summary": "Dataset tileset metadata",
-        "operationId": "tilesets.getTileset",
+        "operationId": "tiles.dataset.vector.getTileSet",
         "security": [
           {},
           { "ApiKeyAuth": [] },
@@ -402,7 +402,7 @@
     "/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
       "get": {
         "summary": "Dataset tile",
-        "operationId": "tilesets.getTile",
+        "operationId": "tiles.dataset.vector.getTile",
         "security": [
           {},
           { "ApiKeyAuth": [] },
@@ -539,7 +539,7 @@
     "/collections/{collectionId}/tiles": {
       "get": {
         "summary": "Collection tilesets list",
-        "operationId": "collections.getTilesets",
+        "operationId": "tiles.collection.vector.getTileSetsList",
         "security": [
           {},
           { "ApiKeyAuth": [] },
@@ -617,7 +617,7 @@
     "/collections/{collectionId}/tiles/{tileMatrixSetId}": {
       "get": {
         "summary": "Collection tileset metadata",
-        "operationId": "collections.getTileset",
+        "operationId": "tiles.collection.vector.getTileSet",
         "security": [
           {},
           { "ApiKeyAuth": [] },
@@ -701,7 +701,7 @@
     "/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
       "get": {
         "summary": "Collection tile",
-        "operationId": "collections.getTile",
+        "operationId": "tiles.collection.vector.getTile",
         "security": [
           {},
           { "ApiKeyAuth": [] },

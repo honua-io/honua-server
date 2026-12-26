@@ -167,7 +167,7 @@ public sealed class FeatureQueryBuilderStatisticsTests
 
         var result = queryBuilder.BuildStatisticsQuery(layerId: 1, query);
 
-        result.Sql.Should().EndWith("LIMIT $2");
+        result.Sql.Should().EndWith("ORDER BY attributes->>'category' ASC LIMIT $2");
         result.WhereParameters.Should().ContainSingle().Which.Should().Be(10001);
     }
 
@@ -190,8 +190,31 @@ public sealed class FeatureQueryBuilderStatisticsTests
 
         var result = queryBuilder.BuildStatisticsQuery(layerId: 1, query);
 
-        result.Sql.Should().EndWith("LIMIT $2 OFFSET $3");
+        result.Sql.Should().EndWith("ORDER BY attributes->>'category' ASC LIMIT $2 OFFSET $3");
         result.WhereParameters.Should().Equal(10001, 25);
+    }
+
+    [Fact]
+    public void BuildStatisticsQuery_WithMultipleGroupsAndLimitWithoutOrderBy_OrdersByAllGroupFields()
+    {
+        var queryBuilder = CreateQueryBuilder();
+        var query = new FeatureQuery
+        {
+            OutStatistics = ImmutableArray.Create(new StatisticDefinition
+            {
+                StatisticType = StatisticType.Count,
+                OnStatisticField = "objectid",
+                OutStatisticFieldName = "feature_count"
+            }),
+            GroupByFields = ImmutableArray.Create("region", "category"),
+            Limit = 100,
+            Offset = 50
+        };
+
+        var result = queryBuilder.BuildStatisticsQuery(layerId: 1, query);
+
+        result.Sql.Should().EndWith("ORDER BY attributes->>'region' ASC, attributes->>'category' ASC LIMIT $2 OFFSET $3");
+        result.WhereParameters.Should().Equal(100, 50);
     }
 
     [Fact]

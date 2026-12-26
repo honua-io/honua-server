@@ -23,6 +23,8 @@ public static class ServiceProtocols
 
     public const string OgcApiTiles = "OGC-API-Tiles";
 
+    public const string OgcApiProcesses = "OGC-API-Processes";
+
     public const string Wfs20 = "Wfs20";
 
     public const string Wms = "Wms";
@@ -54,6 +56,7 @@ public static class ServiceProtocols
         OgcApiMaps,
         OgcApiCoverages,
         OgcApiTiles,
+        OgcApiProcesses,
         Wfs20,
         Wms,
         Wmts,
@@ -85,6 +88,16 @@ public static class ServiceProtocols
         Stac
     ];
 
+    // Protocols exposed by geoprocessing services rather than data/layer services.
+    public static readonly string[] Geoprocessing =
+    [
+        GPServer,
+        OgcApiProcesses
+    ];
+
+    // Protocols exposed by data/layer services (excludes geoprocessing-only protocols).
+    public static readonly string[] LayerServices = All.Except(Geoprocessing, StringComparer.Ordinal).ToArray();
+
     // Protocols that read only imported rasters (postgis_raster). ImageServer, coverages and WCS
     // stay: they also serve cloud-optimized GeoTIFF and Zarr sources, which need no raster extension.
     public static readonly string[] RequiringRasterStorage =
@@ -94,6 +107,26 @@ public static class ServiceProtocols
     ];
 
     public static readonly string[] WithoutRasterStorage = All.Except(RequiringRasterStorage, StringComparer.Ordinal).ToArray();
+
+    public static bool IsGeoprocessingService(MetadataV2Service service)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        if (service.Route?.TrimEnd('/').EndsWith("/GPServer", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return true;
+        }
+
+        return service.Protocols.Count > 0 &&
+               service.Protocols.All(protocol => Geoprocessing.Contains(protocol, StringComparer.OrdinalIgnoreCase));
+    }
+
+    public static string[] AvailableFor(IReadOnlyList<MetadataV2Service> services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return services.Count > 0 && services.All(IsGeoprocessingService)
+            ? Geoprocessing
+            : LayerServices;
+    }
 
     public static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)
     {

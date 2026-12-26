@@ -35,6 +35,7 @@ public sealed class SecureConnectionRequestLimitsTests
         { "Description", new string('d', 1001) },
         { "Host", string.Empty },
         { "Host", new string('h', 256) },
+        { "Port", -1 },
         { "Port", 65536 },
         { "DatabaseName", new string('b', 65) },
         { "Username", new string('u', 65) },
@@ -81,6 +82,10 @@ public sealed class SecureConnectionRequestLimitsTests
         InvalidMembers(create).Should().BeEmpty();
         InvalidMembers(update).Should().BeEmpty();
     }
+
+    [UnitTest]
+    public void UpdateRequest_PortZero_PassesValidation()
+        => InvalidMembers(new UpdateSecureConnectionRequest { Port = 0 }).Should().BeEmpty();
 
     private static JsonObject ValidCreate() => new()
     {

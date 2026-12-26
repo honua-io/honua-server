@@ -107,9 +107,25 @@ internal sealed partial class OpsHealthRollupSampler : BackgroundService
 
     private async Task PersistAsync(IOpsHealthRollupStore store, OpsHealthSnapshotResponse snapshot, CancellationToken cancellationToken)
     {
-        var options = _options.Value;
         var now = _timeProvider.GetUtcNow();
 
+        // A stored sample must name a queue depth, and an unread job store has none: a gap in the history, not zero jobs.
+        if (!OpsGpQueueReader.CouldNotRead(snapshot.EvidencePosture?.Sources ?? []))
+        {
+            await store.WriteSampleAsync(BuildSample(snapshot, now), cancellationToken).ConfigureAwait(false);
+        }
+
+        if (now >= _nextMaintenanceUtc)
+        {
+            var options = _options.Value;
+            var pruned = await store.DownsampleAndPruneAsync(now, options.ToRetentionPolicy(), cancellationToken).ConfigureAwait(false);
+            _nextMaintenanceUtc = now.AddSeconds(options.MaintenanceIntervalSeconds);
+            MaintenanceCompleted(_logger, pruned);
+        }
+    }
+
+    private OpsHealthRollupSample BuildSample(OpsHealthSnapshotResponse snapshot, DateTimeOffset now)
+    {
         // Persist THIS replica's local serving latency (not the cluster-merged view) so cross-replica
         // aggregation on read never double-counts. Vitals come from the composed snapshot.
         var local = HonuaTelemetry.GetServingLatencySnapshot();
@@ -123,9 +139,9 @@ internal sealed partial class OpsHealthRollupSampler : BackgroundService
             gpBreakdown[$"{bucket.Status}|{bucket.Backend}"] = bucket.Count;
         }
 
-        var sample = new OpsHealthRollupSample
+        return new OpsHealthRollupSample
         {
-            ReplicaId = options.ResolveReplicaId(),
+            ReplicaId = _options.Value.ResolveReplicaId(),
             CapturedAt = now,
             Latency = latency,
             Vitals = new OpsHealthVitalsPoint
@@ -141,15 +157,6 @@ internal sealed partial class OpsHealthRollupSampler : BackgroundService
                 ErrorRate = snapshot.Database.ErrorRate,
             },
         };
-
-        await store.WriteSampleAsync(sample, cancellationToken).ConfigureAwait(false);
-
-        if (now >= _nextMaintenanceUtc)
-        {
-            var pruned = await store.DownsampleAndPruneAsync(now, options.ToRetentionPolicy(), cancellationToken).ConfigureAwait(false);
-            _nextMaintenanceUtc = now.AddSeconds(options.MaintenanceIntervalSeconds);
-            MaintenanceCompleted(_logger, pruned);
-        }
     }
 
     internal static List<OpsHealthLatencyPoint> BuildLatencyPoints(ServingLatencySnapshot local)

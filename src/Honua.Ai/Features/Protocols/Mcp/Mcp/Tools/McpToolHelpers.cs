@@ -223,8 +223,13 @@ internal static class McpToolHelpers
     }
 
     public static McpToolsCallResult ErrorResult(Exception exception)
+        => ErrorResult(exception, McpErrorMapper.Map(exception));
+
+    public static McpToolsCallResult ErrorResult(Exception exception, HttpContext httpContext)
+        => ErrorResult(exception, McpFailureTrace.AddTo(McpErrorMapper.Map(exception), exception, httpContext));
+
+    private static McpToolsCallResult ErrorResult(Exception exception, McpJsonRpcError jsonRpcError)
     {
-        var jsonRpcError = McpErrorMapper.Map(exception);
         var violations = BuildViolations(exception, jsonRpcError);
         var output = new McpToolErrorOutput
         {
@@ -234,6 +239,8 @@ internal static class McpToolHelpers
             RequiresReauthentication = jsonRpcError.Data?.RequiresReauthentication,
             ApprovalRequired = jsonRpcError.Data?.ApprovalRequired,
             NextAction = jsonRpcError.Data?.NextAction,
+            CorrelationId = jsonRpcError.Data?.CorrelationId,
+            ExceptionType = jsonRpcError.Data?.ExceptionType,
             PolicyRef = jsonRpcError.Data?.PolicyRef,
             StudioAuthorizationCode = jsonRpcError.Data?.StudioAuthorizationCode,
             ProposalId = jsonRpcError.Data?.ProposalId,

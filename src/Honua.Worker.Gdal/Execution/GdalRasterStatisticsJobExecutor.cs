@@ -248,7 +248,9 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
         string standardOutput)
         => request.IsHistogram
             ? null
-            : GdalRasterInputProbe.ParseAndAdmitJson(standardOutput, request.Options, $"Invalid {request.ProcessId} inputs").Failure;
+            : GdalRasterInputProbe.AdmitOpenedInput(
+                request.InputPath,
+                GdalRasterInputProbe.ParseAndAdmitJson(standardOutput, request.Options, $"Invalid {request.ProcessId} inputs")).Failure;
 
     private async Task<string> ReadStatisticsAsync(
         GdalRasterInput sourceInput, string inputPath, string workspace, GdalWorkerOptions opts,

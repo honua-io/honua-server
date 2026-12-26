@@ -1590,7 +1590,7 @@ jobs:
 
       - name: Prepare Python Testcontainers images
         timeout-minutes: 7
-        run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis18
+        run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis16
 
       - name: Run the selected protocol client tests
         working-directory: tests/python
@@ -1754,7 +1754,7 @@ jobs:
       - name: Prepare the PostGIS image
         if: steps.schema.outputs.applies != 'false'
         timeout-minutes: 8
-        run: scripts/ci/prepare-testcontainer-images.sh postgis18
+        run: scripts/ci/prepare-testcontainer-images.sh postgis16
 
       - name: Run the previous image on the new schema
         if: steps.schema.outputs.applies != 'false'

@@ -32,6 +32,7 @@
     <Compile Include="../Shared/ProviderUnitSupport/StubV2Provider.cs" Link="Shared/StubV2Provider.cs" />
     <Compile Include="../Shared/ProviderUnitSupport/ReadPolicySourceStubs.cs" Link="Shared/ReadPolicySourceStubs.cs" />
     <Compile Include="../Shared/ProviderUnitSupport/ScriptedAdoConnection.cs" Link="Shared/ScriptedAdoConnection.cs" />
+    <Compile Include="../Shared/ProviderUnitSupport/PostgresDefaultImage.cs" Link="Shared/PostgresDefaultImage.cs" />
   </ItemGroup>
 
 </Project>

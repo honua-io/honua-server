@@ -238,7 +238,7 @@ internal sealed partial class GeoservicesLayerPublicationService
             HasM = layerInfo.HasM,
             Srid = GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, layerInfo),
             PrimaryKey = FieldNames.ObjectId,
-            GlobalIdField = ResolveImportedGlobalIdField(layerInfo, columnMap),
+            GlobalIdField = GeoservicesImportColumns.ResolveGlobalIdField(layerInfo) is { } globalId ? columnMap.MapReference(globalId.Name) : null,
             EditorTracking = GeoservicesImportColumns.ResolveEditorTracking(layerInfo, columnMap).Tracking,
             SupportsAttachments = layer.SupportsAttachments,
             Fields = [],
@@ -257,7 +257,7 @@ internal sealed partial class GeoservicesLayerPublicationService
         };
     }
 
-    private sealed record ReplacedTable(string ConnectionString, string Schema, string Table);
+    internal sealed record ReplacedTable(string ConnectionString, string Schema, string Table);
 
     // Every Layer whose rows were committed is purged, including those committed before a later Layer failed.
     private async Task RefreshReplacedTableAsync(ReplacedTable replaced, CancellationToken cancellationToken)
@@ -286,15 +286,6 @@ internal sealed partial class GeoservicesLayerPublicationService
         {
             ErrorKind: LayerPublishingErrorKind.Conflict or LayerPublishingErrorKind.Validation or LayerPublishingErrorKind.NotFound
         } ? exception.Message : fallback;
-
-    private static string? ResolveImportedGlobalIdField(GeoservicesLayerInfo layerInfo, GeoservicesImportColumnMap columnMap)
-    {
-        var declared = layerInfo.GlobalIdField;
-        var field = !string.IsNullOrWhiteSpace(declared)
-            ? layerInfo.Fields.FirstOrDefault(field => field.Name.Equals(declared, StringComparison.OrdinalIgnoreCase))
-            : layerInfo.Fields.FirstOrDefault(field => field.Type.Equals("esriFieldTypeGlobalID", StringComparison.OrdinalIgnoreCase));
-        return field is null ? null : columnMap.MapReference(field.Name);
-    }
 
     private async Task RemapReplacedAttachmentsAsync(
         PublishedLayerSummary published,
@@ -456,6 +447,10 @@ internal sealed partial class GeoservicesLayerPublicationService
         [LoggerMessage(7842, LogLevel.Warning,
             "Published field metadata for layer {LayerId} could not be rewritten after replacing table {TableName}")]
         public static partial void PublishedFieldRewriteFailed(ILogger logger, int layerId, string tableName, Exception exception);
+
+        [LoggerMessage(7849, LogLevel.Warning,
+            "Layers published from table {TableName} were not refreshed after its rows were replaced")]
+        public static partial void LayersNotRefreshed(ILogger logger, string tableName, Exception exception);
 
         [LoggerMessage(7843, LogLevel.Warning,
             "Existing attachments for layer {LayerId} could not be remapped onto the replaced object ids")]

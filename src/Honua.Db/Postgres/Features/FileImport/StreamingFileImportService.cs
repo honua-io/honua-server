@@ -8,6 +8,7 @@ using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -715,20 +716,12 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 errorCode: ImportTableOwnershipException.Code);
             return result;
         }
-        catch (ImportTargetExistsException ex)
+        catch (Exception ex) when (TargetRefusalCode(ex) is { } refusalCode)
         {
             ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
             errorMessage = ex.Message;
             result = ImportResult.CreateFailure(request.TableName, format ?? SupportedFileFormat.GeoJson, errorMessage,
-                stopwatch.Elapsed, warnings, ImportValidationErrorCodes.TargetExists);
-            return result;
-        }
-        catch (ImportTargetPublishedElsewhereException ex)
-        {
-            ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
-            errorMessage = ex.Message;
-            result = ImportResult.CreateFailure(request.TableName, format ?? SupportedFileFormat.GeoJson, errorMessage,
-                stopwatch.Elapsed, warnings, ImportValidationErrorCodes.TargetPublishedElsewhere);
+                stopwatch.Elapsed, warnings, refusalCode);
             return result;
         }
         catch (Exception ex) when (ex is UnreadableSourceAfterSkippedFeaturesException || IsUnreadableSource(ex))
@@ -774,7 +767,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         catch (Exception ex) when (startedLogged && ex is not OutOfMemoryException)
         {
             ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
-            errorMessage = "Import failed.";
+            errorMessage = FailureText.Unexpected("Import failed", ex);
             result = ImportResult.CreateFailure(
                 request.TableName,
                 format ?? SupportedFileFormat.GeoJson,

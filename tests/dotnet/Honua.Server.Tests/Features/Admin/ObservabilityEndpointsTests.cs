@@ -243,7 +243,7 @@ public sealed class ObservabilityEndpointsTests : IAsyncLifetime
             root.GetProperty("traceExportState").GetString().Should().Be("notConfigured");
             root.GetProperty("metricsExportState").GetString().Should().Be("notConfigured");
             root.GetProperty("logExportState").GetString().Should().Be("notConfigured");
-            root.GetProperty("lastExportError").ValueKind.Should().Be(JsonValueKind.Null);
+            root.TryGetProperty("lastExportError", out _).Should().BeFalse();
             // Probe state is exposed alongside exporter state so Console can distinguish
             // configuration-derived states from runtime reachability.
             root.GetProperty("otlpProbeState").GetString().Should().BeOneOf("unknown", "disabled");

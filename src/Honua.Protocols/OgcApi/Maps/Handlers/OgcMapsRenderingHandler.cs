@@ -902,12 +902,16 @@ internal sealed class OgcMapsRenderingHandler
             (bboxSrid is null or <= 0 || outputCrs.Srid == bboxSrid))
         {
             crs = $"<{outputCrs.Uri}>";
-            if (bbox is not null && outputCrs.AxisOrder == AxisOrder.NorthEast)
-            {
-                var coordinates = bbox.Split(',');
-                bbox = $"{coordinates[1]},{coordinates[0]},{coordinates[3]},{coordinates[2]}";
-            }
         }
+
+        // The box follows the axis order of the CRS named beside it, whether the request or the source chose that CRS.
+        if (bbox is not null && SpatialReferenceHelpers.TryParseCrsDefinition(crs, out var contentCrs) &&
+            contentCrs.AxisOrder == AxisOrder.NorthEast)
+        {
+            var coordinates = bbox.Split(',');
+            bbox = $"{coordinates[1]},{coordinates[0]},{coordinates[3]},{coordinates[2]}";
+        }
+
         return (crs, bbox);
     }
 

@@ -168,7 +168,7 @@ internal static class ProblemDetailsHelpers
             contentType: ContentType);
     }
 
-    private static string? BuildInstance(HttpContext context)
+    internal static string? BuildInstance(HttpContext context)
     {
         if (!context.Request.Path.HasValue)
         {
@@ -178,7 +178,7 @@ internal static class ProblemDetailsHelpers
         return context.Request.Path.Value ?? string.Empty;
     }
 
-    private static ProblemDetailsResponse CreateProblemDetails(
+    internal static ProblemDetailsResponse CreateProblemDetails(
         string type,
         int statusCode,
         string title,

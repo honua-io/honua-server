@@ -341,7 +341,8 @@ internal sealed partial class DurableImportJobService : IImportJobService, IDisp
             {
                 Status = ImportStatus.Failed,
                 CompletedAt = job.CompletedAt ?? job.UpdatedAt,
-                ErrorMessage = SafeImportFailureMessage,
+                ErrorCode = job.ErrorCode,
+                ErrorMessage = job.ErrorMessage ?? SafeImportFailureMessage,
                 CurrentPhase = job.CurrentPhase ?? "Import failed",
             },
             ExecutionJobStatus.Cancelled => progress with

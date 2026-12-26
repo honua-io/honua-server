@@ -103,6 +103,7 @@ public sealed class RequestLimitDeclarationTests : IDisposable
         "POST /ogc/features/collections/{collectionId}/clusters",
         "POST /ogc/features/collections/{collectionId}/density",
         "POST /ogc/features/collections/{collectionId}/spatial-join",
+        "POST /ogc/features/query",
         "POST /rest/services/{id:int}/ImageServer/jobs/{jobId}/cancel",
         "POST /rest/services/{serviceId:regex(^(?!\\d+$).+$)}/ImageServer/jobs/{jobId}/cancel",
         "POST /rest/services/{serviceId}/FeatureServer/createReplica",

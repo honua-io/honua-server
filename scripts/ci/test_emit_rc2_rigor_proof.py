@@ -259,5 +259,67 @@ class EmitRc2RigorProofTests(unittest.TestCase):
             with self.subTest(env=env), self.assertRaises(KeyError):
                 soak_module.resolve_soak_target(env)
 
+    def test_rc2_soak_mints_two_keys_and_passes_via_env_not_argv(self) -> None:
+        soak_path = Path(__file__).with_name("run-rc2-aot-soak.py")
+        spec = importlib.util.spec_from_file_location("run_rc2_aot_soak", soak_path)
+        assert spec and spec.loader
+        soak_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(soak_module)
+        fake_session = mock.Mock(base_url="http://127.0.0.1:8080", app_container="honua-aot-app")
+        minted = ("minted-key-1", "minted-key-2")
+        env = {
+            "SOAK_ARCH": "amd64",
+            "AMD64_DIGEST": AMD64_DIGEST,
+            "GITHUB_RUN_ID": "42",
+            "POSTGIS_IMAGE": "postgis/postgis:16-3.4",
+            "SOAK_DURATION": "60",
+            "SERVER_SHA": SHA,
+            "SERVER_DIGEST": INDEX_DIGEST,
+            "LOCK_DIGEST": LOCK_DIGEST,
+        }
+        with (
+            mock.patch.dict("os.environ", env, clear=True),
+            mock.patch.object(soak_module, "start_container_stack", return_value=fake_session) as start,
+            mock.patch.object(soak_module, "create_soak_api_keys", return_value=minted) as create_keys,
+            mock.patch.object(soak_module, "stop_container_stack"),
+            mock.patch.object(soak_module, "container_was_oom_killed", return_value=False),
+            mock.patch.object(soak_module, "emit_proof", return_value=0),
+            mock.patch("subprocess.run") as run_proc,
+        ):
+            self.assertEqual(soak_module.main(), 0)
+        expected_admin = "SoakAdmin-42-Aa1!"
+        self.assertIn(f"HONUA_ADMIN_PASSWORD={expected_admin}", start.call_args.args[2].environment)
+        create_keys.assert_called_once_with("http://127.0.0.1:8080", expected_admin, count=2)
+        run_args, run_kwargs = run_proc.call_args.args[0], run_proc.call_args.kwargs
+        joined_args = " ".join(run_args)
+        for secret in (expected_admin, *minted):
+            self.assertNotIn(secret, joined_args)
+        self.assertEqual(run_kwargs["env"]["HONUA_SOAK_API_KEYS"], ",".join(minted))
+
+    def test_create_soak_api_keys_posts_read_wildcard_with_admin_header(self) -> None:
+        soak_path = Path(__file__).with_name("run-rc2-aot-soak.py")
+        spec = importlib.util.spec_from_file_location("run_rc2_aot_soak", soak_path)
+        assert spec and spec.loader
+        soak_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(soak_module)
+        captured: list[tuple[str, str | None, dict[str, object]]] = []
+
+        def fake_urlopen(req, timeout=15):
+            captured.append((req.full_url, req.headers.get("X-api-key"), json.loads(req.data.decode("utf-8"))))
+            resp = mock.MagicMock()
+            resp.__enter__.return_value.read.return_value = json.dumps(
+                {"data": {"key": f"key-{len(captured)}"}}
+            ).encode("utf-8")
+            return resp
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            keys = soak_module.create_soak_api_keys("http://127.0.0.1:8080/", "admin-secret", count=2)
+        self.assertEqual(keys, ("key-1", "key-2"))
+        self.assertEqual(len(captured), 2)
+        for idx, (url, header, body) in enumerate(captured, start=1):
+            self.assertEqual(url, "http://127.0.0.1:8080/api/v1/admin/api-keys")
+            self.assertEqual(header, "admin-secret")
+            self.assertEqual(body, {"name": f"aot-soak-caller-{idx}", "permissions": ["read:*"]})
+
 if __name__ == "__main__":
     unittest.main()

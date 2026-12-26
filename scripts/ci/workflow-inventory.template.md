@@ -765,18 +765,32 @@ execution matrix and enforced test filters remain unchanged.
 
 ### Pre-PR and trailing affected execution
 
-`pre-pr-check.sh --affected-tests` restores once, builds the affected unit-test
-closure without analyzers, then runs unit tests by default. A markdown file under
+`pre-pr-check.sh --affected-tests` starts with the checks of `vendor-terms.yml` and
+`clean-code.yml` (`pr_lints.py`), at the revisions those workflows pin and once per
+commit; only one of them at a time runs on a shared machine, unless the wait exceeds
+three minutes. A check whose tool cannot be fetched or installed fails. The clean-code
+check reads the pull request text from the file that `HONUA_PRE_PR_BODY_FILE` names, where a
+`quality-exception` can stand. `--lint-only` runs just these two, and `--skip-lint`
+all but these two, for a machine that only builds. Then follow the PR Gate's format, architecture source
+and server governance checks from the workflow's own step definitions
+(`pr-gate-checks.py`), plus the affected unit tests. The analyzers, the whole Fast
+suites and `Honua.Architecture.Tests` with the projections it needs stay in the PR
+Gate; so do the affected unit tests of a change to CI files only. A check whose
+shell is not installed is named as not run. It restores and builds once without
+analyzers and changes no file in the working tree. `validate-pr-gate-checks.py` fails when the
+script and the workflow list different checks, or when a step that stays in the PR
+Gate gets new commands. A markdown file under
 `scripts/ci/` does not by itself select every isolated unit; executable files there,
 anything under `.github/`, and the shared build files still do. Pass `--integration`
 with `--affected-tests` to include affected integration shards. The independent
-PR Format check retains analyzer coverage. Positively classified docs/CI-only
-changes use the existing governance checks without starting a .NET build;
+PR analyzer jobs retain analyzer coverage. Positively classified docs/CI-only
+changes run the same PR Gate checks, whose own selection skips the .NET build for
+a docs-only change, and then the existing governance checks;
 unknown or invalid routing still fails closed. A full-build fallback retains
 these Stage 0 CPU limits and disables build analyzers; its validation scope is
-unchanged. Stage 0 uses
-`HONUA_STAGE0_MAX_CPU_COUNT` (default 5, range 1–16) and reports restore, build,
-and test durations separately. After the one build, the no-build test commands
+unchanged. Stage 0 restores and builds with the PR Gate's own CPU limit; its test
+commands use `HONUA_STAGE0_MAX_CPU_COUNT` (default 5, range 1–16). Every check
+reports its duration. After the one build, the no-build test commands
 (affected unit projects and every selected shard, including integration shards
 under `--integration`) run concurrently, `HONUA_STAGE0_TEST_PARALLELISM` at a
 time (default 3, at most the Stage 0 CPU count, checked before the build). Every

@@ -991,7 +991,7 @@ jobs:
           FOUNDATION_FAMILY: ${{ matrix.family }}
         run: |
           case "${FOUNDATION_FAMILY}" in
-            server|protocols) scripts/ci/prepare-testcontainer-images.sh ryuk postgis18 ;;
+            server|protocols) scripts/ci/prepare-testcontainer-images.sh ryuk postgis16 ;;
             providers) scripts/ci/prepare-testcontainer-images.sh ryuk mysql ;;
             *) echo "::error::Unknown container-consuming foundation family"; exit 2 ;;
           esac
@@ -1495,7 +1495,7 @@ jobs:
           fi
           # These real-process/seed proofs create their own PostGIS containers.
           if [[ "${SERVER_SHARD}" == 'Core and Cloud Contracts '[0-9]* ]]; then
-            images+=(postgis16 postgis18)
+            images+=(postgis16)
           fi
           # Pre-pull GeoServer from its GHCR mirror, with a bounded upstream fallback, so a stalled
           # registry cannot hang Testcontainers inside dotnet test.
@@ -1813,7 +1813,7 @@ jobs:
 
       - name: Prepare GDAL Testcontainers images
         timeout-minutes: 12
-        run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis18
+        run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis16
 
       - name: Load validated flaky-test quarantine
         env:
@@ -2034,7 +2034,7 @@ jobs:
 
       - name: Prepare Python Testcontainers images
         timeout-minutes: 7
-        run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis18
+        run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis16
 
       - name: Prove GeoParquet independent-consumer execution
         # GeoParquet GA evidence requires every cell: skips and collection errors fail.

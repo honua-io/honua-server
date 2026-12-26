@@ -112,6 +112,7 @@ internal static class GdalOutputGridProbe
                 return JobExecutionResult.InvalidInput($"{errorPrefix}: {gridError}");
             }
 
+            RasterExecutionRecorder.Current?.ObservePlannedOutput((double)dims.Width * dims.Height);
             return null;
         }
         finally

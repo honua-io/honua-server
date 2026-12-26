@@ -16,7 +16,8 @@ internal enum OperationApprovalDenialReason
     SecondApproverRequired,
     ActorIdentityMissing,
     TenantMismatch,
-    NotAwaitingApproval
+    NotAwaitingApproval,
+    NotShownInFull
 }
 
 internal enum OperationApprovalDecision
@@ -66,6 +67,7 @@ internal static class OperationApprovalDenialRecorder
     {
         SecondApproverRequiredException => OperationApprovalDenialReason.SecondApproverRequired,
         HumanApprovalRefusedException refused => refused.Reason,
+        ProposalNotShownInFullException => OperationApprovalDenialReason.NotShownInFull,
         _ => OperationApprovalDenialReason.HumanSessionRequired,
     };
 
@@ -85,6 +87,7 @@ internal static class OperationApprovalDenialRecorder
             OperationApprovalDenialReason.ActorIdentityMissing => "actor_identity_missing",
             OperationApprovalDenialReason.TenantMismatch => "tenant_mismatch",
             OperationApprovalDenialReason.NotAwaitingApproval => "not_awaiting_approval",
+            OperationApprovalDenialReason.NotShownInFull => "not_shown_in_full",
             _ => throw new ArgumentOutOfRangeException(nameof(denial), reason, "Unknown approval denial reason.")
         };
         var decisionCode = decision switch

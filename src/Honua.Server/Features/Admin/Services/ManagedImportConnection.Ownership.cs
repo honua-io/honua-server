@@ -14,7 +14,7 @@ internal static partial class ManagedImportConnection
         }
 
         var builtin = await work.Registry.GetConnectionAsync(Id, cancellationToken).ConfigureAwait(false);
-        if (builtin is not null && await StoresAsync(work, builtin).ConfigureAwait(false))
+        if (builtin is not null && await StoresSameDatabaseAsync(work, builtin).ConfigureAwait(false))
         {
             return Id;
         }
