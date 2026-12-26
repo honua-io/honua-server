@@ -83,6 +83,21 @@ public sealed class LoadTestsSmokeTests
         Assert.Equal(LoadTestProfile.Soak, LoadTestProfile.FromName("soak"));
     }
 
+    [UnitTheory]
+    [InlineData(200, "{\"features\":[]}", true)]
+    [InlineData(200, "{\"error\":{\"code\":500,\"message\":\"boom\"}}", false)]
+    [InlineData(200, "not-json", false)]
+    [InlineData(500, "{\"features\":[]}", false)]
+    public async Task IsGeoServicesOkAsync_RejectsHttp200ErrorBodies(int statusCode, string body, bool expected)
+    {
+        using var response = new HttpResponseMessage((System.Net.HttpStatusCode)statusCode)
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+        };
+
+        Assert.Equal(expected, await LoadTestScenarios.IsGeoServicesOkAsync(response));
+    }
+
     private const int LockedConcurrentVirtualUsers = 170;
 
     private const int LockedMinimumSteadyStateSeconds = 3600;
