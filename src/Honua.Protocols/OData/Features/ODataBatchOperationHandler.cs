@@ -171,8 +171,7 @@ internal sealed partial class ODataBatchOperationHandler(
                 ODataJsonContext.Default.ODataBatchRequest,
                 cancellationToken);
 
-            if (requestModel != null &&
-                !requestModel.Requests.IsDefault &&
+            if (requestModel != null && !requestModel.Requests.IsDefault &&
                 !TryValidateBatchOperationCount(requestModel.Requests.Length, out var operationLimitError))
             {
                 return (null, false, operationLimitError);

@@ -129,37 +129,36 @@ public sealed class ODataWave18AuditTests
             Id = "1",
             Method = "GET",
             Url = "Features",
-            Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["Host"] = "evil.example.com",
-                ["X-Forwarded-For"] = "127.0.0.1",
-                ["Forwarded"] = "host=evil.example.com",
-                ["Cookie"] = "session=hijack",
-                ["Authorization"] = "Bearer forged",
-                ["X-Honua-Tenant"] = "other-tenant",
-                ["Accept"] = "application/json",
-                ["Prefer"] = "odata.maxpagesize=5",
-                ["OData-Version"] = "4.01",
-            },
+            Headers = BuildMixedSubRequestHeaders(),
         };
 
         var method = typeof(ODataBatchHandler).GetMethod(
             "CreateBatchRequestContext",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        method.Should().NotBeNull();
-
         var subContext = (DefaultHttpContext)method!.Invoke(null, [parent, item, CancellationToken.None])!;
 
         subContext.Request.Host.Value.Should().Be("legit.example.com");
-        subContext.Request.Headers.ContainsKey("X-Forwarded-For").Should().BeFalse();
-        subContext.Request.Headers.ContainsKey("Forwarded").Should().BeFalse();
-        subContext.Request.Headers.ContainsKey("Cookie").Should().BeFalse();
-        subContext.Request.Headers.ContainsKey("Authorization").Should().BeFalse();
-        subContext.Request.Headers.ContainsKey("X-Honua-Tenant").Should().BeFalse();
+        foreach (var blocked in new[] { "X-Forwarded-For", "Forwarded", "Cookie", "Authorization", "X-Honua-Tenant" })
+        {
+            subContext.Request.Headers.ContainsKey(blocked).Should().BeFalse();
+        }
         subContext.Request.Headers["Accept"].ToString().Should().Be("application/json");
         subContext.Request.Headers["Prefer"].ToString().Should().Be("odata.maxpagesize=5");
         subContext.Request.Headers["OData-Version"].ToString().Should().Be("4.01");
     }
+
+    private static Dictionary<string, string> BuildMixedSubRequestHeaders() => new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Host"] = "evil.example.com",
+        ["X-Forwarded-For"] = "127.0.0.1",
+        ["Forwarded"] = "host=evil.example.com",
+        ["Cookie"] = "session=hijack",
+        ["Authorization"] = "Bearer forged",
+        ["X-Honua-Tenant"] = "other-tenant",
+        ["Accept"] = "application/json",
+        ["Prefer"] = "odata.maxpagesize=5",
+        ["OData-Version"] = "4.01",
+    };
 
     private static (DefaultHttpContext Context, ODataBatchOperationHandler Handler, ServiceProvider Provider) CreateHandler(
         string contentType,

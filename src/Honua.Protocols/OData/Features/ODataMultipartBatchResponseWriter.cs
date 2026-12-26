@@ -85,16 +85,7 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
             .Append("\r\n");
 
         _builder.Append("OData-Version: ").Append(SanitizeHeaderValue(odataVersion)).Append("\r\n");
-        foreach (var header in item.Headers ?? [])
-        {
-            var key = SanitizeHeaderValue(header.Key);
-            if (key.Length == 0 || key.Contains(':', StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            _builder.Append(key).Append(": ").Append(SanitizeHeaderValue(header.Value)).Append("\r\n");
-        }
+        AppendResponseHeaders(item.Headers);
 
         var bodyJson = item.Body is null ? null : SerializeBody(item.Body);
         if (bodyJson != null)
@@ -109,6 +100,20 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
         if (bodyJson != null)
         {
             _builder.Append(bodyJson).Append("\r\n");
+        }
+    }
+
+    private void AppendResponseHeaders(Dictionary<string, string>? headers)
+    {
+        foreach (var header in headers ?? [])
+        {
+            var key = SanitizeHeaderValue(header.Key);
+            if (key.Length == 0 || key.Contains(':', StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            _builder.Append(key).Append(": ").Append(SanitizeHeaderValue(header.Value)).Append("\r\n");
         }
     }
 
