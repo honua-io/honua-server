@@ -118,103 +118,11 @@ public sealed class AlertPipelineTests
     [UnitTest]
     public async Task ProcessChangesAsync_ExternalConnectionAndRasterSharingStorageLayerId_OnlyEvaluatesServerManagedFeatureDataset()
     {
-        var graph = new MetadataV2Graph
-        {
-            Services =
-            [
-                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-ext", Name = "svc-external" } },
-                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-img", Name = "svc-raster" } },
-                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-mgd", Name = "svc-managed" } }
-            ],
-            Resources =
-            [
-                new MetadataV2Object
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "res-ext", Name = "ext" },
-                    Type = MetadataV2ObjectType.FeatureDataset,
-                    PrimaryStorageBindingId = "bind-ext",
-                    StorageBindingIds = ["bind-ext"]
-                },
-                new MetadataV2Object
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "res-img", Name = "img" },
-                    Type = MetadataV2ObjectType.RasterDataset,
-                    PrimaryStorageBindingId = "bind-img",
-                    StorageBindingIds = ["bind-img"]
-                },
-                new MetadataV2Object
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "res-mgd", Name = "mgd" },
-                    Type = MetadataV2ObjectType.FeatureDataset,
-                    PrimaryStorageBindingId = "bind-mgd",
-                    StorageBindingIds = ["bind-mgd"]
-                }
-            ],
-            StorageBindings =
-            [
-                new MetadataV2StorageBinding
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "bind-ext", Name = "bind-ext" },
-                    ResourceId = "res-ext",
-                    ConnectionId = "conn-other",
-                    StorageType = MetadataV2StorageType.RelationalTable,
-                    Locator = "public.ext",
-                    StorageLayerId = 7
-                },
-                new MetadataV2StorageBinding
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "bind-img", Name = "bind-img" },
-                    ResourceId = "res-img",
-                    ConnectionId = null,
-                    StorageType = MetadataV2StorageType.RelationalTable,
-                    Locator = "public.img",
-                    StorageLayerId = 7
-                },
-                new MetadataV2StorageBinding
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "bind-mgd", Name = "bind-mgd" },
-                    ResourceId = "res-mgd",
-                    ConnectionId = null,
-                    StorageType = MetadataV2StorageType.RelationalTable,
-                    Locator = "honua.features",
-                    StorageLayerId = 7
-                }
-            ],
-            Publications =
-            [
-                new MetadataV2Layer
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "pub-ext", Name = "pub-ext" },
-                    ServiceId = "svc-ext",
-                    ResourceId = "res-ext",
-                    StorageBindingId = "bind-ext",
-                    LayerIndex = 0
-                },
-                new MetadataV2Layer
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "pub-img", Name = "pub-img" },
-                    ServiceId = "svc-img",
-                    ResourceId = "res-img",
-                    StorageBindingId = "bind-img",
-                    LayerIndex = 0
-                },
-                new MetadataV2Layer
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "pub-mgd", Name = "pub-mgd" },
-                    ServiceId = "svc-mgd",
-                    ResourceId = "res-mgd",
-                    StorageBindingId = "bind-mgd",
-                    LayerIndex = 0
-                }
-            ]
-        };
+        var graph = BuildSharedStorageLayerGraph();
         var changeReader = Substitute.For<IAlertChangeReader>();
         var ruleRepository = Substitute.For<IAlertRuleRepository>();
         var stateStore = Substitute.For<IAlertStateStore>();
         var outbox = Substitute.For<IAlertOutboxWriter>();
-        var featureReader = Substitute.For<IFeatureReader>();
-        var evaluator = Substitute.For<IAlertEvaluator>();
-        var editionPolicy = Substitute.For<IAlertEditionPolicy>();
         changeReader.GetChangesAfterAsync(0, 10, Arg.Any<CancellationToken>())
             .Returns([new AlertChange { Generation = 1, LayerId = 7, ObjectId = 100, Operation = AlertChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow }]);
         ruleRepository.GetActiveRulesAsync(Arg.Any<IReadOnlyCollection<AlertRuleLookupKey>>(), Arg.Any<CancellationToken>())
@@ -228,10 +136,10 @@ public sealed class AlertPipelineTests
             changeReader,
             ruleRepository,
             stateStore,
-            featureReader,
+            Substitute.For<IFeatureReader>(),
             new TestMetadataV2GraphProvider(graph),
-            evaluator,
-            editionPolicy,
+            Substitute.For<IAlertEvaluator>(),
+            Substitute.For<IAlertEditionPolicy>(),
             new AlertDispatchWriter(outbox, TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<AlertDispatchWriter>.Instance),
             NullLogger<AlertPipeline>.Instance);
 
@@ -242,6 +150,73 @@ public sealed class AlertPipelineTests
                 keys.Count == 1 && keys.Single() == new AlertRuleLookupKey("svc-managed", 7)),
             Arg.Any<CancellationToken>());
     }
+
+    private static MetadataV2Graph BuildSharedStorageLayerGraph() => new()
+    {
+        Services =
+            [
+                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-ext", Name = "svc-external" } },
+                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-img", Name = "svc-raster" } },
+                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-mgd", Name = "svc-managed" } }
+            ],
+        Resources =
+            [
+                CreateDatasetResource("res-ext", "ext", MetadataV2ObjectType.FeatureDataset, "bind-ext"),
+                CreateDatasetResource("res-img", "img", MetadataV2ObjectType.RasterDataset, "bind-img"),
+                CreateDatasetResource("res-mgd", "mgd", MetadataV2ObjectType.FeatureDataset, "bind-mgd")
+            ],
+        StorageBindings =
+            [
+                CreateStorageBinding("bind-ext", "res-ext", "conn-other", "public.ext"),
+                CreateStorageBinding("bind-img", "res-img", null, "public.img"),
+                CreateStorageBinding("bind-mgd", "res-mgd", null, "honua.features")
+            ],
+        Publications =
+            [
+                CreatePublication("pub-ext", "svc-ext", "res-ext", "bind-ext"),
+                CreatePublication("pub-img", "svc-img", "res-img", "bind-img"),
+                CreatePublication("pub-mgd", "svc-mgd", "res-mgd", "bind-mgd")
+            ]
+    };
+
+    private static MetadataV2Object CreateDatasetResource(
+        string id,
+        string name,
+        MetadataV2ObjectType type,
+        string bindingId) => new()
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = id, Name = name },
+            Type = type,
+            PrimaryStorageBindingId = bindingId,
+            StorageBindingIds = [bindingId]
+        };
+
+    private static MetadataV2StorageBinding CreateStorageBinding(
+        string id,
+        string resourceId,
+        string? connectionId,
+        string locator) => new()
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id },
+            ResourceId = resourceId,
+            ConnectionId = connectionId,
+            StorageType = MetadataV2StorageType.RelationalTable,
+            Locator = locator,
+            StorageLayerId = 7
+        };
+
+    private static MetadataV2Layer CreatePublication(
+        string id,
+        string serviceId,
+        string resourceId,
+        string bindingId) => new()
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id },
+            ServiceId = serviceId,
+            ResourceId = resourceId,
+            StorageBindingId = bindingId,
+            LayerIndex = 0
+        };
 
     [UnitTest]
     public async Task SweepDwellAsync_BatchesRuleAndZoneLookups()

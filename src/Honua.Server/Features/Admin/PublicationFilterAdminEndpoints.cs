@@ -109,6 +109,37 @@ internal static class PublicationFilterAdminEndpoints
         var graphStore = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
         var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
         var snapshot = await graphStore.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        var (resource, targetError) = ValidateTargetLayer(layerId, request, snapshot, context);
+        if (targetError is not null)
+        {
+            return (null, targetError);
+        }
+
+        var validation = AdminLayerFilterConfigurationEndpoints.ValidateAndBuildPermanentFilter(
+            resource!,
+            request.PermanentFilter,
+            filterExpressionService);
+        if (validation.Error is not null)
+        {
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status400BadRequest, "Invalid layer filter", validation.Error));
+        }
+
+        return (new PersistTarget
+        {
+            Store = graphStore,
+            Snapshot = snapshot,
+            LayerId = layerId,
+            Filter = validation.Filter,
+        }, null);
+    }
+
+    private static (MetadataV2Object? Resource, IResult? Error) ValidateTargetLayer(
+        string layerId,
+        LayerFilterConfigurationUpdateRequest request,
+        MetadataV2GraphSnapshot snapshot,
+        HttpContext context)
+    {
         if (!snapshot.Index.PublicationsById.TryGetValue(layerId, out var layer)
             || snapshot.ResolveResource(layer) is not { } resource)
         {
@@ -125,23 +156,7 @@ internal static class PublicationFilterAdminEndpoints
                 $"Permanent filters are only supported on feature datasets and tables, not '{resource.Type}'."));
         }
 
-        var validation = AdminLayerFilterConfigurationEndpoints.ValidateAndBuildPermanentFilter(
-            resource,
-            request.PermanentFilter,
-            filterExpressionService);
-        if (validation.Error is not null)
-        {
-            return (null, ProblemDetailsHelpers.CreateAdminProblem(
-                context, StatusCodes.Status400BadRequest, "Invalid layer filter", validation.Error));
-        }
-
-        return (new PersistTarget
-        {
-            Store = graphStore,
-            Snapshot = snapshot,
-            LayerId = layerId,
-            Filter = validation.Filter,
-        }, null);
+        return (resource, null);
     }
 
     private static async Task<IResult> PersistAndRespondAsync(HttpContext context, PersistTarget target)

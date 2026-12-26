@@ -354,36 +354,10 @@ internal sealed partial class AlertPipeline : IAlertPipeline
             foreach (var publication in snapshot.PublicationsForService(service.Metadata.Id)
                          .Where(snapshot.IsRoutable))
             {
-                var resource = snapshot.ResolveResource(publication);
-                if (resource is not null && resource.Type != MetadataV2ObjectType.FeatureDataset)
+                var storageLayerId = TryResolveManagedFeatureStorageLayerId(snapshot, publication);
+                if (storageLayerId.HasValue)
                 {
-                    continue;
-                }
-
-                var binding = snapshot.ResolveStorageBinding(publication);
-                if (binding is not null
-                    && (resource is null || !FeatureStorageMapping.IsServerManagedTable(resource, binding)))
-                {
-                    continue;
-                }
-
-                var storageLayerId = binding is not null
-                    ? snapshot.ResolveStorageLayerId(publication)
-                    : snapshot.ResolveStorageLayerId(publication) ?? publication.LayerIndex;
-                if (!storageLayerId.HasValue)
-                {
-                    continue;
-                }
-
-                if (!lookup.TryGetValue(storageLayerId.Value, out var serviceNames))
-                {
-                    serviceNames = [];
-                    lookup[storageLayerId.Value] = serviceNames;
-                }
-
-                if (!serviceNames.Contains(service.Metadata.Name, StringComparer.OrdinalIgnoreCase))
-                {
-                    serviceNames.Add(service.Metadata.Name);
+                    AddServiceName(lookup, storageLayerId.Value, service.Metadata.Name);
                 }
             }
         }
@@ -391,6 +365,45 @@ internal sealed partial class AlertPipeline : IAlertPipeline
         return lookup.ToDictionary(
             static pair => pair.Key,
             static pair => (IReadOnlyList<string>)pair.Value);
+    }
+
+    private static int? TryResolveManagedFeatureStorageLayerId(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication)
+    {
+        var resource = snapshot.ResolveResource(publication);
+        if (resource is not null && resource.Type != MetadataV2ObjectType.FeatureDataset)
+        {
+            return null;
+        }
+
+        var binding = snapshot.ResolveStorageBinding(publication);
+        if (binding is not null
+            && (resource is null || !FeatureStorageMapping.IsServerManagedTable(resource, binding)))
+        {
+            return null;
+        }
+
+        return binding is not null
+            ? snapshot.ResolveStorageLayerId(publication)
+            : snapshot.ResolveStorageLayerId(publication) ?? publication.LayerIndex;
+    }
+
+    private static void AddServiceName(
+        Dictionary<int, List<string>> lookup,
+        int storageLayerId,
+        string serviceName)
+    {
+        if (!lookup.TryGetValue(storageLayerId, out var serviceNames))
+        {
+            serviceNames = [];
+            lookup[storageLayerId] = serviceNames;
+        }
+
+        if (!serviceNames.Contains(serviceName, StringComparer.OrdinalIgnoreCase))
+        {
+            serviceNames.Add(serviceName);
+        }
     }
 
     private async Task<IReadOnlyDictionary<long, AlertZoneDefinition>> LoadZonesAsync(
