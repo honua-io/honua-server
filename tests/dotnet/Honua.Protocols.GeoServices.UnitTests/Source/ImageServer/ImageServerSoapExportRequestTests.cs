@@ -13,6 +13,20 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
 public sealed class ImageServerSoapExportRequestTests
 {
+    [UnitTheory]
+    [InlineData("bsq")]
+    [InlineData("tiff")]
+    [InlineData("jpg")]
+    public void CopyWithResponseFormat_WithPngOverride_IgnoresRequestedImageFormat(string imageFormat)
+    {
+        var request = new ExportImageRequest { Format = imageFormat, F = "json" };
+
+        var copied = ImageServerSoapEndpoints.CopyWithResponseFormat(request, "image", "8BUI", "png");
+
+        copied.Format.Should().Be("png");
+        copied.F.Should().Be("image");
+    }
+
     [UnitTest]
     public void CopyWithResponseFormat_KeepsTheRequestedNoDataInterpretation()
     {
