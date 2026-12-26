@@ -10,6 +10,7 @@ using Honua.Infrastructure.Monitoring;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Http;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -51,7 +52,7 @@ public sealed class OpsResilienceWave4Tests
                 new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
                 new StaticOptionsMonitor<Honua.ControlPlane.ControlPlaneOptions>(new Honua.ControlPlane.ControlPlaneOptions()),
                 Substitute.For<Honua.Alerts.IAlertDispatchHealth>(),
-                Substitute.For<Honua.Server.Features.Admin.IDeployPreflightProbe>());
+                Substitute.For<IDeployPreflightProbe>());
             var findings = await service.EvaluateAsync();
 
             var finding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleServingResourceErrors);
@@ -85,24 +86,24 @@ public sealed class OpsResilienceWave4Tests
         var recovered = breaching with { RequestCount = 30, ErrorCount = 0, P95Ms = 50, P99Ms = 80, MaxMs = 100 };
 
         var breachRows = Enumerable.Range(20, 15)
-            .Select(m => new OpsHealthLatencyRow("r1", now.AddMinutes(-m), breaching))
+            .Select(m => Row("r1", now.AddMinutes(-m), breaching))
             .ToList();
-        var quietRows = breachRows.Prepend(new OpsHealthLatencyRow("r1", now.AddMinutes(-1), quiet)).ToList();
+        var quietRows = breachRows.Prepend(Row("r1", now.AddMinutes(-1), quiet)).ToList();
         var openWhileQuiet = Assert.Single(ServingLatencyBreachDetector.SustainedBreachFindings(quietRows, options, now));
         Assert.Contains("Not enough traffic to confirm recovery", openWhileQuiet.Explanation, StringComparison.Ordinal);
         Assert.Contains("Last measured breach at", openWhileQuiet.Explanation, StringComparison.Ordinal);
         Assert.Contains("This finding ends at", openWhileQuiet.Explanation, StringComparison.Ordinal);
 
-        var recoveredRows = quietRows.Prepend(new OpsHealthLatencyRow("r1", now, recovered)).ToList();
+        var recoveredRows = quietRows.Prepend(Row("r1", now, recovered)).ToList();
         Assert.Empty(ServingLatencyBreachDetector.SustainedBreachFindings(recoveredRows, options, now));
 
         var expiredRows = Enumerable.Range(65, 15)
-            .Select(m => new OpsHealthLatencyRow("r1", now.AddMinutes(-m), breaching))
-            .Prepend(new OpsHealthLatencyRow("r1", now.AddMinutes(-1), quiet))
+            .Select(m => Row("r1", now.AddMinutes(-m), breaching))
+            .Prepend(Row("r1", now.AddMinutes(-1), quiet))
             .ToList();
         Assert.Empty(ServingLatencyBreachDetector.SustainedBreachFindings(expiredRows, options, now));
 
-        var neverBreachedRows = new[] { new OpsHealthLatencyRow("r1", now, quiet) };
+        var neverBreachedRows = new[] { Row("r1", now, quiet) };
         Assert.Empty(ServingLatencyBreachDetector.SustainedBreachFindings(neverBreachedRows, options, now));
     }
 
@@ -127,7 +128,7 @@ public sealed class OpsResilienceWave4Tests
             new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
             new StaticOptionsMonitor<Honua.ControlPlane.ControlPlaneOptions>(new Honua.ControlPlane.ControlPlaneOptions()),
             Substitute.For<Honua.Alerts.IAlertDispatchHealth>(),
-            Substitute.For<Honua.Server.Features.Admin.IDeployPreflightProbe>(),
+            Substitute.For<IDeployPreflightProbe>(),
             extendedSignals: new OpsFindingsExtendedSignals { CatalogActivationWatches = store });
 
         var findings = await service.EvaluateAsync();
@@ -149,16 +150,19 @@ public sealed class OpsResilienceWave4Tests
 
         var quiet = CatalogActivationErrorWatch.MeasureCoverage(evidence, activatedAt.AddMinutes(31),
         [
-            new OpsHealthLatencyRow("r1", activatedAt.AddMinutes(-1), low),
-            new OpsHealthLatencyRow("r1", activatedAt.AddMinutes(10), low),
+            Row("r1", activatedAt.AddMinutes(-1), low),
+            Row("r1", activatedAt.AddMinutes(10), low),
         ]);
         Assert.False(quiet.HadEnoughRequests);
 
         var judged = CatalogActivationErrorWatch.MeasureCoverage(evidence, activatedAt.AddMinutes(31),
         [
-            new OpsHealthLatencyRow("r1", activatedAt.AddMinutes(-1), high),
-            new OpsHealthLatencyRow("r1", activatedAt.AddMinutes(10), high),
+            Row("r1", activatedAt.AddMinutes(-1), high),
+            Row("r1", activatedAt.AddMinutes(10), high),
         ]);
         Assert.True(judged.HadEnoughRequests);
     }
+
+    private static OpsHealthLatencyRow Row(string replicaId, DateTimeOffset bucketStart, OpsHealthLatencyPoint point)
+        => new() { ReplicaId = replicaId, BucketStart = bucketStart, Point = point };
 }
