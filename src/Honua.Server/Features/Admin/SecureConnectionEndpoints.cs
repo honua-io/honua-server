@@ -866,41 +866,24 @@ internal static partial class SecureConnectionEndpoints
                 secretType = null;
             }
 
-            var targetChanged = HasConnectionTargetChanged(existing, new ConnectionTargetValues(
-                host,
-                port,
-                databaseName,
-                username,
-                sslRequired,
-                sslMode,
-                !string.IsNullOrWhiteSpace(request.Password),
-                secretRef,
-                secretType));
-
-            var updatedConnection = new DataConnection
-            {
-                ConnectionId = existing.ConnectionId,
-                Name = existing.Name,
-                Description = description,
-                Host = host,
-                Port = port,
-                DatabaseName = databaseName,
-                Username = username,
-                Provider = existing.Provider,
-                SslRequired = sslRequired,
-                SslMode = sslMode,
-                ConnectionStringEncrypted = encryptedConnection,
-                EncryptionKeyVersion = encryptionVersion,
-                IsEncrypted = encryptedConnection != null,
-                SecretRef = secretRef,
-                SecretType = secretType,
-                CreatedAt = existing.CreatedAt,
-                UpdatedAt = DateTime.UtcNow,
-                CreatedBy = existing.CreatedBy,
-                IsActive = isActive,
-                LastHealthCheck = targetChanged ? null : existing.LastHealthCheck,
-                HealthStatus = targetChanged ? ConnectionHealthStatus.Unknown : existing.HealthStatus
-            };
+            var updatedConnection = BuildUpdatedConnection(
+                existing,
+                new ConnectionUpdateValues
+                {
+                    Description = description,
+                    Host = host,
+                    Port = port,
+                    DatabaseName = databaseName,
+                    Username = username,
+                    SslRequired = sslRequired,
+                    SslMode = sslMode,
+                    EncryptedConnection = encryptedConnection,
+                    EncryptionVersion = encryptionVersion,
+                    PasswordChanged = !string.IsNullOrWhiteSpace(request.Password),
+                    SecretRef = secretRef,
+                    SecretType = secretType,
+                    IsActive = isActive
+                });
 
             var saved = await registry.UpdateConnectionAsync(updatedConnection, context.RequestAborted);
 
@@ -1119,18 +1102,53 @@ internal static partial class SecureConnectionEndpoints
         return connection.ConnectionStringEncrypted != null ? "managed" : "external";
     }
 
-    private sealed record ConnectionTargetValues(
-        string Host,
-        int Port,
-        string DatabaseName,
-        string Username,
-        bool SslRequired,
-        SslMode SslMode,
-        bool PasswordChanged,
-        string? SecretRef,
-        string? SecretType);
+    private sealed class ConnectionUpdateValues
+    {
+        public string? Description { get; init; }
+        public required string Host { get; init; }
+        public required int Port { get; init; }
+        public required string DatabaseName { get; init; }
+        public required string Username { get; init; }
+        public required bool SslRequired { get; init; }
+        public required SslMode SslMode { get; init; }
+        public string? EncryptedConnection { get; init; }
+        public required int EncryptionVersion { get; init; }
+        public required bool PasswordChanged { get; init; }
+        public string? SecretRef { get; init; }
+        public string? SecretType { get; init; }
+        public required bool IsActive { get; init; }
+    }
 
-    private static bool HasConnectionTargetChanged(DataConnection existing, ConnectionTargetValues next)
+    private static DataConnection BuildUpdatedConnection(DataConnection existing, ConnectionUpdateValues next)
+    {
+        var targetChanged = HasConnectionTargetChanged(existing, next);
+        return new DataConnection
+        {
+            ConnectionId = existing.ConnectionId,
+            Name = existing.Name,
+            Description = next.Description,
+            Host = next.Host,
+            Port = next.Port,
+            DatabaseName = next.DatabaseName,
+            Username = next.Username,
+            Provider = existing.Provider,
+            SslRequired = next.SslRequired,
+            SslMode = next.SslMode,
+            ConnectionStringEncrypted = next.EncryptedConnection,
+            EncryptionKeyVersion = next.EncryptionVersion,
+            IsEncrypted = next.EncryptedConnection != null,
+            SecretRef = next.SecretRef,
+            SecretType = next.SecretType,
+            CreatedAt = existing.CreatedAt,
+            UpdatedAt = DateTime.UtcNow,
+            CreatedBy = existing.CreatedBy,
+            IsActive = next.IsActive,
+            LastHealthCheck = targetChanged ? null : existing.LastHealthCheck,
+            HealthStatus = targetChanged ? ConnectionHealthStatus.Unknown : existing.HealthStatus
+        };
+    }
+
+    private static bool HasConnectionTargetChanged(DataConnection existing, ConnectionUpdateValues next)
         => next.PasswordChanged
             || !string.Equals(existing.Host, next.Host, StringComparison.Ordinal)
             || existing.Port != next.Port
