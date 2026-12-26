@@ -47,6 +47,7 @@ internal static partial class ServerErrorLog
         {
             CorrelationId = context.TraceIdentifier,
             OperationType = route,
+            EmitLog = false,
             AdditionalProperties = new Dictionary<string, object>
             {
                 ["RequestPath"] = route,

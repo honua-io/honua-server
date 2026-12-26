@@ -25,6 +25,8 @@ public sealed class ExceptionContext
 
     public bool IsCritical { get; set; }
 
+    public bool EmitLog { get; set; } = true;
+
     public TimeSpan? ExpectedRecoveryTime { get; set; }
 }
 
@@ -148,6 +150,18 @@ public sealed partial class EnhancedExceptionTelemetry : IDisposable
         _cleanupTimer = new Timer(CleanupRateLimiters, null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
     }
 
+    private enum ExceptionLogPolicy
+    {
+        Emit,
+        Suppress
+    }
+
+    private sealed record RecordRequest(
+        string CorrelationId,
+        string OperationType,
+        IDictionary<string, object>? AdditionalProperties,
+        ExceptionLogPolicy LogPolicy);
+
     public void RecordException(Exception exception, ExceptionContext? context = null)
     {
         if (_disposed || exception == null) return;
@@ -155,93 +169,37 @@ public sealed partial class EnhancedExceptionTelemetry : IDisposable
         var correlationId = context?.CorrelationId ?? Activity.Current?.Id ?? GetCorrelationIdFromContext();
         var operationType = context?.OperationType ?? "Unknown";
         var additionalProperties = context?.AdditionalProperties ?? new Dictionary<string, object>();
+        var logPolicy = context?.EmitLog == false ? ExceptionLogPolicy.Suppress : ExceptionLogPolicy.Emit;
 
-        RecordException(exception, correlationId, operationType, additionalProperties);
+        RecordExceptionCore(exception, new RecordRequest(correlationId, operationType, additionalProperties, logPolicy));
     }
 
     public void RecordException(Exception exception, string correlationId, string operationType, IDictionary<string, object>? additionalProperties = null)
+        => RecordExceptionCore(exception, new RecordRequest(correlationId, operationType, additionalProperties, ExceptionLogPolicy.Emit));
+
+    private void RecordExceptionCore(Exception exception, RecordRequest request)
     {
         if (_disposed || exception == null) return;
+
+        var correlationId = request.CorrelationId;
 
         try
         {
             var classification = ClassifyException(exception);
-
             var isRateLimited = classification.Severity != ExceptionSeverity.Critical && ShouldRateLimit(classification, exception);
 
-            var recordId = Guid.NewGuid().ToString("N");
-            var properties = new Dictionary<string, object>();
-
-            // Add correlation ID to Activity tags
-            if (!string.IsNullOrEmpty(correlationId) && Activity.Current != null)
-            {
-                Activity.Current.SetTag("error.correlation_id", correlationId);
-                Activity.Current.SetTag("error.type", exception.GetType().Name);
-                Activity.Current.SetTag("error.category", classification.Category);
-                Activity.Current.SetTag("error.severity", classification.Severity.ToString());
-            }
-
-            // Copy additional properties
-            if (additionalProperties != null)
-            {
-                foreach (var kvp in additionalProperties)
-                {
-                    properties[kvp.Key] = kvp.Value;
-                }
-            }
-
-            // Add standard properties
-            properties["ExceptionId"] = recordId;
-            properties["CorrelationId"] = correlationId;
-            properties["OperationType"] = operationType;
-            properties["Classification"] = FormatClassification(classification);
-
-            // Create exception record
-            var record = new ExceptionRecord
-            {
-                Id = recordId,
-                CorrelationId = correlationId,
-                ExceptionType = exception.GetType().Name,
-                Message = SanitizeMessage(exception.Message),
-                Classification = classification,
-                OperationType = operationType,
-                RequestPath = GetValueFromProperties(additionalProperties, "RequestPath"),
-                OccurredAt = DateTime.UtcNow,
-                Properties = properties,
-                StackTrace = _options.CaptureStackTraces ? SanitizeStackTrace(exception.StackTrace) : null
-            };
-
-            // Update statistics
-            Interlocked.Increment(ref _totalExceptions);
-
-            if (classification.Severity == ExceptionSeverity.Critical)
-            {
-                Interlocked.Increment(ref _criticalExceptions);
-            }
-
-            _severityCounts.AddOrUpdate(classification.Severity, 1, (_, count) => count + 1);
-            _categoryCounts.AddOrUpdate(classification.Category, 1, (_, count) => count + 1);
-
-            var exceptionType = exception.GetType().Name;
-            _exceptionTypeCounts.AddOrUpdate(
-                exceptionType,
-                new ExceptionTypeCounter { Count = 1, LastOccurred = DateTime.UtcNow },
-                (_, existing) => new ExceptionTypeCounter
-                {
-                    Count = existing.Count + 1,
-                    LastOccurred = DateTime.UtcNow
-                });
+            TagCurrentActivity(exception, correlationId, classification);
+            UpdateExceptionStatistics(exception, classification);
 
             // Rate limiting omits repeats from the recent list and log while counts still include them.
             if (!isRateLimited)
             {
-                _recentExceptions.Enqueue(record);
-                while (_recentExceptions.Count > _options.MaxRecentExceptions)
+                var record = BuildExceptionRecord(exception, request, classification);
+                EnqueueRecentException(record);
+                if (request.LogPolicy == ExceptionLogPolicy.Emit)
                 {
-                    _recentExceptions.TryDequeue(out _);
+                    LogException(exception, record, classification);
                 }
-
-                LogException(exception, record, classification);
             }
         }
         // Intentional broad catch: exception telemetry is itself a side channel invoked while
@@ -251,6 +209,79 @@ public sealed partial class EnhancedExceptionTelemetry : IDisposable
         {
             // Don't let telemetry recording break the application
             TelemetryLog.ExceptionRecordingFailed(_logger, ex);
+        }
+    }
+
+    private static void TagCurrentActivity(Exception exception, string correlationId, ExceptionClassification classification)
+    {
+        if (string.IsNullOrEmpty(correlationId) || Activity.Current is null)
+        {
+            return;
+        }
+
+        Activity.Current.SetTag("error.correlation_id", correlationId);
+        Activity.Current.SetTag("error.type", exception.GetType().Name);
+        Activity.Current.SetTag("error.category", classification.Category);
+        Activity.Current.SetTag("error.severity", classification.Severity.ToString());
+    }
+
+    private ExceptionRecord BuildExceptionRecord(Exception exception, RecordRequest request, ExceptionClassification classification)
+    {
+        var recordId = Guid.NewGuid().ToString("N");
+        var properties = new Dictionary<string, object>();
+        if (request.AdditionalProperties != null)
+        {
+            foreach (var kvp in request.AdditionalProperties)
+            {
+                properties[kvp.Key] = kvp.Value;
+            }
+        }
+
+        properties["ExceptionId"] = recordId;
+        properties["CorrelationId"] = request.CorrelationId;
+        properties["OperationType"] = request.OperationType;
+        properties["Classification"] = FormatClassification(classification);
+
+        return new ExceptionRecord
+        {
+            Id = recordId,
+            CorrelationId = request.CorrelationId,
+            ExceptionType = exception.GetType().Name,
+            Message = SanitizeMessage(exception.Message),
+            Classification = classification,
+            OperationType = request.OperationType,
+            RequestPath = GetValueFromProperties(request.AdditionalProperties, "RequestPath"),
+            OccurredAt = DateTime.UtcNow,
+            Properties = properties,
+            StackTrace = _options.CaptureStackTraces ? SanitizeStackTrace(exception.StackTrace) : null
+        };
+    }
+
+    private void UpdateExceptionStatistics(Exception exception, ExceptionClassification classification)
+    {
+        Interlocked.Increment(ref _totalExceptions);
+        if (classification.Severity == ExceptionSeverity.Critical)
+        {
+            Interlocked.Increment(ref _criticalExceptions);
+        }
+
+        _severityCounts.AddOrUpdate(classification.Severity, 1, (_, count) => count + 1);
+        _categoryCounts.AddOrUpdate(classification.Category, 1, (_, count) => count + 1);
+
+        var exceptionType = exception.GetType().Name;
+        var now = DateTime.UtcNow;
+        _exceptionTypeCounts.AddOrUpdate(
+            exceptionType,
+            new ExceptionTypeCounter { Count = 1, LastOccurred = now },
+            (_, existing) => new ExceptionTypeCounter { Count = existing.Count + 1, LastOccurred = now });
+    }
+
+    private void EnqueueRecentException(ExceptionRecord record)
+    {
+        _recentExceptions.Enqueue(record);
+        while (_recentExceptions.Count > _options.MaxRecentExceptions)
+        {
+            _recentExceptions.TryDequeue(out _);
         }
     }
 

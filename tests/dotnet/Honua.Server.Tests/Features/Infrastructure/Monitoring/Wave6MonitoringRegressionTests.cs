@@ -162,7 +162,7 @@ public sealed class Wave6MonitoringRegressionTests(Wave6MonitoringHost host) : I
     public void ServerErrorLog_ClientCancelledOrDuplicate_RecordsAtMostOnce()
     {
         using var telemetry = CreateExceptionTelemetry();
-        var services = new ServiceCollection().AddSingleton(telemetry).BuildServiceProvider();
+        var services = new ServiceCollection().AddLogging().AddSingleton(telemetry).BuildServiceProvider();
 
         using var cts = new CancellationTokenSource();
         cts.Cancel();
@@ -182,7 +182,7 @@ public sealed class Wave6MonitoringRegressionTests(Wave6MonitoringHost host) : I
     public async Task GlobalExceptionMiddleware_RecordsUnhandledServerErrorOnce()
     {
         using var telemetry = CreateExceptionTelemetry();
-        var services = new ServiceCollection().AddSingleton(telemetry).BuildServiceProvider();
+        var services = new ServiceCollection().AddLogging().AddSingleton(telemetry).BuildServiceProvider();
         var env = Substitute.For<IHostEnvironment>();
         env.EnvironmentName.Returns(Environments.Production);
         var middleware = new GlobalExceptionMiddleware(
