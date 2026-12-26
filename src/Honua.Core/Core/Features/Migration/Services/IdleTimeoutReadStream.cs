@@ -24,8 +24,9 @@ internal sealed class IdleTimeoutReadStream : DelegatingStream
     public override bool CanSeek => false;
     public override bool CanWrite => false;
 
+    // All migration readers call ReadAsync; forward synchronous Read directly to avoid blocking waits.
     public override int Read(byte[] buffer, int offset, int count)
-        => ReadAsync(buffer.AsMemory(offset, count), CancellationToken.None).AsTask().GetAwaiter().GetResult();
+        => Inner.Read(buffer, offset, count);
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
