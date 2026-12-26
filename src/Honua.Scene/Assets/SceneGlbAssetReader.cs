@@ -945,14 +945,14 @@ internal sealed class SceneGlbAssetReader
                 _ => (object)noData.GetInt64()
             };
 
-    private static List<SceneCachedFeature> Features(Dictionary<string, object?>[] rows)
+    internal static List<SceneCachedFeature> Features(Dictionary<string, object?>[] rows)
     {
         var features = new List<SceneCachedFeature>(rows.Length);
         var identifiers = new HashSet<long>();
         for (var i = 0; i < rows.Length; i++)
         {
-            var key = rows[i].Keys.FirstOrDefault(name => string.Equals(name, "OBJECTID", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(name, "id", StringComparison.OrdinalIgnoreCase));
+            var key = rows[i].Keys.FirstOrDefault(name => string.Equals(name, "OBJECTID", StringComparison.OrdinalIgnoreCase))
+                ?? rows[i].Keys.FirstOrDefault(name => string.Equals(name, "id", StringComparison.OrdinalIgnoreCase));
             var raw = key is null ? (object)i : rows[i][key];
             var id = raw switch
             {
