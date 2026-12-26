@@ -570,8 +570,7 @@ internal sealed partial class FeatureDataAccess
         var checkedRow = ValidatePreconditionAgainstRow(objectId, current, precondition);
         if (precondition.ExpectedMaxGeneration is { } expectedMaxGeneration)
         {
-            var currentGeneration = await ReadRowChangeGenerationAsync(
-                layerId, objectId, row.Connection, row.Transaction!, cancellationToken).ConfigureAwait(false);
+            var currentGeneration = await ReadRowChangeGenerationAsync(row, cancellationToken).ConfigureAwait(false);
             if (currentGeneration > expectedMaxGeneration)
             {
                 throw new FeatureEditPreconditionFailedException(
@@ -582,22 +581,17 @@ internal sealed partial class FeatureDataAccess
         return checkedRow;
     }
 
-    private async Task<long> ReadRowChangeGenerationAsync(
-        int layerId,
-        long objectId,
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        CancellationToken cancellationToken)
+    private async Task<long> ReadRowChangeGenerationAsync(RowSecurityContext row, CancellationToken cancellationToken)
     {
         const string sql = """
             SELECT COALESCE(MAX(generation), 0)::bigint
             FROM honua.feature_changes
             WHERE layer_id = $1 AND objectid = $2 AND version_id IS NULL
             """;
-        await using var command = new NpgsqlCommand(sql, connection) { Transaction = transaction };
+        await using var command = new NpgsqlCommand(sql, row.Connection) { Transaction = row.Transaction };
         ApplyCommandTimeout(command, _queryTimeoutSeconds);
-        command.Parameters.AddWithValue(layerId);
-        command.Parameters.AddWithValue(objectId);
+        command.Parameters.AddWithValue(row.Target.LayerId);
+        command.Parameters.AddWithValue(row.Target.Row.ObjectId);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long generation
             ? generation
             : 0L;

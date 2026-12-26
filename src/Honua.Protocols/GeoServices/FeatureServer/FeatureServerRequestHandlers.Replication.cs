@@ -1129,18 +1129,10 @@ internal static partial class FeatureServerEndpoints
         // `manualReview` withholds the conflicting edit so the durable conflict record is the only
         // carrier of the client intent until an operator resolves it. Both modes require a provider that
         // can persist conflicts; without one the canonical sync service falls back to last-write-wins.
-        if (!TryParseConflictHandling(values, out var lastWriteWins, out var conflictHandlingError))
+        var (lastWriteWins, expectedServerGen, syncOptionsError) = ParseSyncConflictAndPrecondition(context, values);
+        if (syncOptionsError is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid conflictHandling parameter",
-                [conflictHandlingError!]);
-        }
-
-        if (!TryParseExpectedServerGen(values, out var expectedServerGen, out var expectedServerGenError))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid expectedServerGen parameter",
-                [expectedServerGenError!]);
+            return syncOptionsError;
         }
 
         var changeTracker = context.RequestServices.GetRequiredService<IChangeTracker>();
@@ -1203,7 +1195,14 @@ internal static partial class FeatureServerEndpoints
                 }
 
                 uploadStore = context.RequestServices.GetRequiredService<DistributedReplicaUploadIdempotencyStore>();
-                uploadFingerprint = ComputeReplicaUploadFingerprint(syncDirection, rollbackOnFailure, lastWriteWins, editsJson!, expectedServerGen);
+                uploadFingerprint = ComputeReplicaUploadFingerprint(new ReplicaUploadFingerprintInput
+                {
+                    SyncDirection = syncDirection,
+                    RollbackOnFailure = rollbackOnFailure,
+                    LastWriteWins = lastWriteWins,
+                    EditsJson = editsJson!,
+                    ExpectedServerGen = expectedServerGen,
+                });
                 keylessUpload = explicitUploadKey is null;
                 // The replica's stored service id, not the route value: service lookup is case-insensitive,
                 // so path casing must not fork the key.
@@ -1576,20 +1575,24 @@ internal static partial class FeatureServerEndpoints
     internal static long ClampDownloadWatermark(long currentLastSyncGeneration, long downloadThroughGeneration)
         => Math.Max(currentLastSyncGeneration, downloadThroughGeneration);
 
+    internal sealed class ReplicaUploadFingerprintInput
+    {
+        public required string SyncDirection { get; init; }
+        public required bool RollbackOnFailure { get; init; }
+        public required bool LastWriteWins { get; init; }
+        public required string EditsJson { get; init; }
+        public long? ExpectedServerGen { get; init; }
+    }
+
     // Hash the effective rollback semantics so omitted rollbackOnFailure (which defaults to true) matches explicit true and never collides with explicit false.
-    internal static string ComputeReplicaUploadFingerprint(
-        string syncDirection,
-        bool rollbackOnFailure,
-        bool lastWriteWins,
-        string editsJson,
-        long? expectedServerGen = null)
+    internal static string ComputeReplicaUploadFingerprint(ReplicaUploadFingerprintInput input)
     {
         var material = string.Concat(
-            syncDirection.Trim().ToLowerInvariant(), "\n",
-            rollbackOnFailure ? "rollback" : "best-effort", "\n",
-            lastWriteWins ? "lastWriteWins" : "manualReview", "\n",
-            expectedServerGen is { } gen ? $"expectedServerGen:{gen.ToString(CultureInfo.InvariantCulture)}\n" : string.Empty,
-            editsJson);
+            input.SyncDirection.Trim().ToLowerInvariant(), "\n",
+            input.RollbackOnFailure ? "rollback" : "best-effort", "\n",
+            input.LastWriteWins ? "lastWriteWins" : "manualReview", "\n",
+            input.ExpectedServerGen is { } gen ? $"expectedServerGen:{gen.ToString(CultureInfo.InvariantCulture)}\n" : string.Empty,
+            input.EditsJson);
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(material)));
     }
 
@@ -1615,28 +1618,41 @@ internal static partial class FeatureServerEndpoints
             ? store.ReleaseAsync(heldScope, reservationToken)
             : Task.CompletedTask;
 
-    private static bool TryParseExpectedServerGen(
-        IReadOnlyDictionary<string, StringValues> values,
-        out long? expectedServerGen,
-        out string? error)
+    private static (bool LastWriteWins, long? ExpectedServerGen, IResult? Error) ParseSyncConflictAndPrecondition(
+        HttpContext context,
+        IReadOnlyDictionary<string, StringValues> values)
     {
-        expectedServerGen = null;
-        error = null;
+        if (!TryParseConflictHandling(values, out var lastWriteWins, out var conflictHandlingError))
+        {
+            return (default, null, StandardErrorHelpers.CreateBadRequest(
+                context, "Invalid conflictHandling parameter", [conflictHandlingError!]));
+        }
 
+        var (expectedServerGen, expectedServerGenError) = ParseExpectedServerGen(values);
+        if (expectedServerGenError is not null)
+        {
+            return (default, null, StandardErrorHelpers.CreateBadRequest(
+                context, "Invalid expectedServerGen parameter", [expectedServerGenError]));
+        }
+
+        return (lastWriteWins, expectedServerGen, null);
+    }
+
+    private static (long? ExpectedServerGen, string? Error) ParseExpectedServerGen(
+        IReadOnlyDictionary<string, StringValues> values)
+    {
         var raw = GetValueString(values, "expectedServerGen");
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return true;
+            return (null, null);
         }
 
         if (!long.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) || parsed < 0)
         {
-            error = "expectedServerGen must be a non-negative integer.";
-            return false;
+            return (null, "expectedServerGen must be a non-negative integer.");
         }
 
-        expectedServerGen = parsed;
-        return true;
+        return (parsed, null);
     }
 
     // An unrecognized conflictHandling value is a bad request, not a silent last-write-wins, so a misspelled manual review is not committed.
