@@ -55,13 +55,19 @@ internal static class ObservabilityEndpoints
             .Produces<MigrationObservabilityResponse>();
     }
 
-    private static IResult HandleGetRecentErrors([FromServices] RecentErrorBuffer buffer)
+    private static async Task<IResult> HandleGetRecentErrors(
+        [FromServices] RecentErrorBuffer buffer,
+        HttpContext context)
     {
+        var store = context.RequestServices.GetService<Honua.Core.Features.Observability.Abstractions.IRecentServerObservabilityStore>();
+        var errors = await SharedRecentServerEventWriter
+            .ReadRecentErrorsAsync(buffer, store, context.RequestAborted)
+            .ConfigureAwait(false);
         var response = new RecentErrorsResponse
         {
             Capacity = buffer.Capacity,
             InstanceId = buffer.InstanceId,
-            Errors = buffer.Snapshot()
+            Errors = errors
         };
 
         return Results.Json(response, MetricsJsonContext.Default.RecentErrorsResponse);

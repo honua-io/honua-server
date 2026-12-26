@@ -60,9 +60,14 @@ internal static class ObservabilityEventEndpoints
         return Results.Json(response, ObservabilityJsonContext.Default.OperateEventPageResponse);
     }
 
-    private static IResult HandleListLogs([FromServices] RecentErrorBuffer buffer)
+    private static async Task<IResult> HandleListLogs(
+        [FromServices] RecentErrorBuffer buffer,
+        HttpContext context)
     {
-        var entries = buffer.Snapshot();
+        var store = context.RequestServices.GetService<IRecentServerObservabilityStore>();
+        var entries = await SharedRecentServerEventWriter
+            .ReadRecentErrorsAsync(buffer, store, context.RequestAborted)
+            .ConfigureAwait(false);
         var items = new OperateLogEntryResponse[entries.Count];
         for (var i = 0; i < entries.Count; i++)
         {
