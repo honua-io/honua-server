@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.HealthCheck.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Oracle.Features.FeatureStore;
 using Honua.Db.Oracle.Features.FeatureStore.Services;
+using Honua.Db.Oracle.Features.HealthCheck;
 using Honua.Db.Oracle.Queries.Filters;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,6 +45,9 @@ public static class ServiceCollectionExtensions
             sp.GetService<IFilterExpressionService>()));
 
         services.AddScoped<IFeatureDataProvider>(sp => sp.GetRequiredService<OracleFeatureStore>());
+        services.AddScoped<OracleDatabaseHealthChecker>();
+        // Use TryAdd so the primary provider's health checker wins when Oracle is registered alongside it.
+        services.TryAddScoped<IDatabaseHealthChecker>(sp => sp.GetRequiredService<OracleDatabaseHealthChecker>());
 
         // Capability provider for the feature-change transactional outbox. Oracle is
         // read-only in this slice and reports SupportsTransactionalOutbox = false so the
