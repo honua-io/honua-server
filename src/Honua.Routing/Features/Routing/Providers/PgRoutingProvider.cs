@@ -293,6 +293,8 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             activity?.SetTag("honua.routing.barriers", request.Barriers.Count);
             activity?.SetTag("honua.routing.blocked_edges", blockedEdgeCount);
             var edgesSql = BuildRouteEdgesSql(dataset, profile, blockedEdgeCount);
+            var restrictionsSql = await PgRoutingTurnRestrictions.TryBuildRestrictionsSqlAsync(session, dataset, cancellationToken)
+                .ConfigureAwait(false);
 
             // Snap each stop to its nearest graph vertex (input transformed from the
             // request SRID to the graph SRID 4326 before the KNN snap).
@@ -321,7 +323,14 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             var totalCost = 0.0;
             for (var i = 0; i < vertexIds.Length - 1; i++)
             {
-                var leg = await SolveDijkstraLegAsync(session, edgesSql, vertexIds[i], vertexIds[i + 1], cancellationToken)
+                var legQuery = new RouteLegQuery
+                {
+                    EdgesSql = edgesSql,
+                    RestrictionsSql = restrictionsSql,
+                    SourceVertex = vertexIds[i],
+                    TargetVertex = vertexIds[i + 1],
+                };
+                var leg = await SolveDijkstraLegAsync(session, legQuery, cancellationToken)
                     .ConfigureAwait(false);
                 if (leg is null)
                 {
@@ -632,7 +641,14 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     // Materialize the route geometry for the chosen pair via a single
                     // pgr_dijkstra leg, then merge into a LineString.
                     var leg = await SolveDijkstraLegAsync(
-                        session, edgesSql, incidentVertex.Value, facilityVertices[facilityId].VertexId!.Value, cancellationToken)
+                        session,
+                        new RouteLegQuery
+                        {
+                            EdgesSql = edgesSql,
+                            SourceVertex = incidentVertex.Value,
+                            TargetVertex = facilityVertices[facilityId].VertexId!.Value,
+                        },
+                        cancellationToken)
                         .ConfigureAwait(false);
 
                     var geometry = string.Empty;
@@ -1186,35 +1202,28 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             : null;
     }
 
+    private readonly record struct RouteLegQuery
+    {
+        public required string EdgesSql { get; init; }
+        public string? RestrictionsSql { get; init; }
+        public required long SourceVertex { get; init; }
+        public required long TargetVertex { get; init; }
+    }
+
     private static async Task<(IReadOnlyList<RouteStep> Steps, double Cost)?> SolveDijkstraLegAsync(
         IDatabaseSession session,
-        string edgesSql,
-        long sourceVertex,
-        long targetVertex,
+        RouteLegQuery query,
         CancellationToken cancellationToken)
     {
         // Same snapped vertex: there is no edge to traverse. pgRouting returns no
         // row for start = end, which callers must not treat as "no route".
-        if (sourceVertex == targetVertex)
+        if (query.SourceVertex == query.TargetVertex)
         {
             return ([], 0);
         }
 
-        // pgr_dijkstra over the ways edge table. The inner edges_sql is built by
-        // BuildRouteEdgesSql from a constant base plus, when barriers matched, a
-        // reference to the session temp table of blocked gids (never an inlined
-        // gid list or a user string). source/target are bound parameters.
-        // edge = -1 marks the synthetic final row pgr_dijkstra appends, which we
-        // skip. We capture the per-step node alongside the edge so geometry can be
-        // threaded in traversal order with correct orientation.
-        var sql = $"""
-            SELECT node, edge, cost
-            FROM pgr_dijkstra(
-                '{edgesSql}',
-                @source, @target, directed => true)
-            WHERE edge <> -1
-            ORDER BY seq;
-            """;
+        // Uses pgr_dijkstra, or pgr_trsp when the active promoted generation has turn restrictions.
+        var sql = PgRoutingTurnRestrictions.BuildLegSql(query.EdgesSql, query.RestrictionsSql);
 
         var steps = new List<RouteStep>();
         var cost = 0.0;
@@ -1230,8 +1239,8 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                            },
                            new Dictionary<string, object?>
                            {
-                               ["source"] = sourceVertex,
-                               ["target"] = targetVertex,
+                               ["source"] = query.SourceVertex,
+                               ["target"] = query.TargetVertex,
                            },
                            cancellationToken).ConfigureAwait(false))
         {
@@ -1244,6 +1253,11 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
 
             if (row.Cost is { } rowCost)
             {
+                if (!double.IsFinite(rowCost))
+                {
+                    return null;
+                }
+
                 cost += rowCost;
             }
         }

@@ -456,8 +456,7 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
             return false;
         }
 
-        if (!await TryTransitionGenerationAsync(
-                transaction, datasetId, generation, NetworkTopologyGenerationState.Failed, cancellationToken, failureCode)
+        if (!await TryFailGenerationToDirtyAsync(transaction, (datasetId, generation, failureCode), cancellationToken)
                 .ConfigureAwait(false))
         {
             return false;
@@ -502,15 +501,7 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
             return false;
         }
 
-        if (!await TryTransitionGenerationAsync(
-                transaction, datasetId, generation, NetworkTopologyGenerationState.Failed, cancellationToken, failureCode)
-                .ConfigureAwait(false))
-        {
-            return false;
-        }
-
-        if (!await TryTransitionGenerationAsync(
-                transaction, datasetId, generation, NetworkTopologyGenerationState.Dirty, cancellationToken, failureCode: null)
+        if (!await TryFailGenerationToDirtyAsync(transaction, (datasetId, generation, failureCode), cancellationToken)
                 .ConfigureAwait(false))
         {
             return false;
@@ -519,6 +510,19 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
         await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         return true;
     }
+
+    // Record the failure transition for audit/state history and return the generation to dirty
+    // (keeping failure_code on the attempt row) so operators can edit and rebuild again.
+    private static async Task<bool> TryFailGenerationToDirtyAsync(
+        IDatabaseSession transaction,
+        (string DatasetId, long Generation, string FailureCode) target,
+        CancellationToken cancellationToken)
+        => await TryTransitionGenerationAsync(
+                transaction, target.DatasetId, target.Generation, NetworkTopologyGenerationState.Failed, cancellationToken, target.FailureCode)
+                .ConfigureAwait(false)
+            && await TryTransitionGenerationAsync(
+                transaction, target.DatasetId, target.Generation, NetworkTopologyGenerationState.Dirty, cancellationToken, failureCode: null)
+                .ConfigureAwait(false);
 
     public async Task CleanupOrphanShadowArtifactsAsync(
         string datasetId,

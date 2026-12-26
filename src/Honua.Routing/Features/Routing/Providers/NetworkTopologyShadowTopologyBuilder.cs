@@ -80,18 +80,23 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         await ApplyStatementBudgetAsync(transaction, cancellationToken).ConfigureAwait(false);
 
         var draftParameters = new Dictionary<string, object?> { ["dataset_id"] = datasetId, ["generation"] = generation };
+        var (profiles, hasDeclaredProfiles) = await ReadTravelProfilesAsync(transaction, draftParameters, cancellationToken)
+            .ConfigureAwait(false);
         var build = new ShadowBuild(transaction, edgeTable, vertexTable)
         {
+            DatasetId = datasetId,
             BaseNetwork = await ReadBaseNetworkAsync(transaction, draftParameters, cancellationToken).ConfigureAwait(false)
                 ?? throw new NetworkTopologyGenerationNotFoundException(datasetId, generation),
             DraftParameters = draftParameters,
             HasGeographicCoordinates = await HasGeographicCoordinatesAsync(transaction, draftParameters, cancellationToken)
                 .ConfigureAwait(false),
+            TravelProfiles = profiles,
+            HasDeclaredProfiles = hasDeclaredProfiles,
         };
-        var draftEdgesSql = await BuildDraftEdgesSqlAsync(build, cancellationToken).ConfigureAwait(false);
+        var draftEdges = await BuildDraftEdgesSqlAsync(build, cancellationToken).ConfigureAwait(false);
 
-        await CreateVertexTableAsync(build, draftEdgesSql, cancellationToken).ConfigureAwait(false);
-        await CreateEdgeTableAsync(build, draftEdgesSql, cancellationToken).ConfigureAwait(false);
+        await CreateVertexTableAsync(build, draftEdges.Sql, cancellationToken).ConfigureAwait(false);
+        await CreateEdgeTableAsync(build, draftEdges, cancellationToken).ConfigureAwait(false);
         var result = await CountAsync(build, cancellationToken).ConfigureAwait(false);
 
         await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -145,25 +150,58 @@ public sealed class NetworkTopologyShadowTopologyBuilder
             draftParameters,
             cancellationToken);
 
-    private static async Task<string> BuildDraftEdgesSqlAsync(ShadowBuild build, CancellationToken cancellationToken)
+    private static async Task<(IReadOnlyList<RoutingTravelProfile> Profiles, bool HasDeclaredProfiles)> ReadTravelProfilesAsync(
+        IDatabaseSession transaction,
+        IReadOnlyDictionary<string, object?> draftParameters,
+        CancellationToken cancellationToken)
+    {
+        var registryExists = await transaction.QuerySingleOrDefaultAsync(
+                "SELECT to_regclass('honua.network_datasets') IS NOT NULL;",
+                static row => !row.IsNull(0) && row.GetFieldValue<bool>(0),
+                parameters: null,
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (!registryExists)
+        {
+            return ([RoutingTravelProfile.Driving], false);
+        }
+
+        var profilesJson = await transaction.QuerySingleOrDefaultAsync(
+                "SELECT travel_profiles::text FROM honua.network_datasets WHERE id = @dataset_id LIMIT 1;",
+                static row => row.GetFieldValue<string>(0),
+                draftParameters,
+                cancellationToken)
+            .ConfigureAwait(false);
+        return profilesJson is null
+            ? ([RoutingTravelProfile.Driving], false)
+            : (NetworkDatasetRegistry.ParseTravelProfiles(profilesJson), true);
+    }
+
+    private static async Task<(string Sql, string[] CostColumns)> BuildDraftEdgesSqlAsync(
+        ShadowBuild build,
+        CancellationToken cancellationToken)
     {
         var baseNetwork = build.BaseNetwork;
-        var costColumns = await NetworkDatasetRegistry.ReadNumericCostColumnsAsync(
-                build.Transaction, new CostColumnLookup(baseNetwork.EdgeTable, [RoutingTravelProfile.Driving]), cancellationToken)
+        var numericColumns = await NetworkDatasetRegistry.ReadNumericCostColumnsAsync(
+                build.Transaction, new CostColumnLookup(baseNetwork.EdgeTable, build.TravelProfiles), cancellationToken)
             .ConfigureAwait(false);
-        var cost = costColumns.Contains("cost") ? NetworkEdgeCost.ClosedWhenNull("e.cost") : UnspecifiedCost;
-        var reverseCost = costColumns.Contains("reverse_cost") ? NetworkEdgeCost.ClosedWhenNull("e.reverse_cost") : cost;
+        var costColumns = ResolveAndValidateCostColumns(build, numericColumns);
+        var editCostSelects = string.Join(
+            ",\n                   ",
+            costColumns.Select(column => BuildEditCostExpression(column, build.TravelProfiles)));
+        var baseCostSelects = string.Join(
+            ",\n                   ",
+            costColumns.Select(column => BuildBaseCostExpression(column, numericColumns, build.TravelProfiles)));
 
-        return $"""
+        var sql = $"""
             SELECT edge_id AS edge_ref, source_vertex_id AS source_ref, target_vertex_id AS target_ref,
-                   COALESCE((attributes ->> 'cost')::double precision, {UnspecifiedCost}) AS cost,
-                   {NetworkEdgeCost.ClosedWhenNull("(attributes ->> 'reverse_cost')::double precision")} AS reverse_cost,
+                   {editCostSelects},
                    geometry AS the_geom
             FROM honua.network_topology_edge_edits
             WHERE dataset_id = @dataset_id AND generation = @generation
             UNION ALL
             SELECT {baseNetwork.EdgeId}, {baseNetwork.SourceVertexId}, {baseNetwork.TargetVertexId},
-                   ({cost})::double precision, ({reverseCost})::double precision, e.the_geom
+                   {baseCostSelects}, e.the_geom
             FROM {baseNetwork.EdgesWithVertices}
             WHERE NOT EXISTS (
                       SELECT 1 FROM honua.network_topology_edge_edits staged
@@ -174,6 +212,62 @@ public sealed class NetworkTopologyShadowTopologyBuilder
                       WHERE deleted.dataset_id = @dataset_id AND deleted.generation = @generation
                         AND deleted.edge_id = {baseNetwork.EdgeId})
             """;
+        return (sql, costColumns);
+    }
+
+    private static string[] ResolveAndValidateCostColumns(
+        ShadowBuild build,
+        IReadOnlySet<string> numericColumns)
+    {
+        if (build.HasDeclaredProfiles)
+        {
+            foreach (var profile in build.TravelProfiles)
+            {
+                if (!numericColumns.Contains(profile.ForwardCostColumn))
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot rebuild network dataset '{build.DatasetId}': declared travel profile '{profile.Name}' references missing or non-numeric cost column '{profile.ForwardCostColumn}'.");
+                }
+
+                if (!numericColumns.Contains(profile.ReverseCostColumn))
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot rebuild network dataset '{build.DatasetId}': declared travel profile '{profile.Name}' references missing or non-numeric cost column '{profile.ReverseCostColumn}'.");
+                }
+            }
+        }
+
+        return build.TravelProfiles
+            .SelectMany(static profile => new[] { profile.ForwardCostColumn, profile.ReverseCostColumn })
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static string BuildEditCostExpression(string column, IReadOnlyList<RoutingTravelProfile> profiles)
+    {
+        var isReverseOnly = profiles.All(profile => !string.Equals(profile.ForwardCostColumn, column, StringComparison.Ordinal));
+        var value = $"(attributes ->> '{column}')::double precision";
+        return isReverseOnly
+            ? $"{NetworkEdgeCost.ClosedWhenNull(value)} AS \"{column}\""
+            : $"COALESCE({value}, {UnspecifiedCost}) AS \"{column}\"";
+    }
+
+    private static string BuildBaseCostExpression(
+        string column,
+        IReadOnlySet<string> numericColumns,
+        IReadOnlyList<RoutingTravelProfile> profiles)
+    {
+        if (numericColumns.Contains(column))
+        {
+            return $"({NetworkEdgeCost.ClosedWhenNull($"e.\"{column}\"")})::double precision AS \"{column}\"";
+        }
+
+        var fallbackForward = profiles.FirstOrDefault(profile =>
+            string.Equals(profile.ReverseCostColumn, column, StringComparison.Ordinal)
+            && numericColumns.Contains(profile.ForwardCostColumn))?.ForwardCostColumn;
+        return fallbackForward is not null
+            ? $"({NetworkEdgeCost.ClosedWhenNull($"e.\"{fallbackForward}\"")})::double precision AS \"{column}\""
+            : $"({UnspecifiedCost})::double precision AS \"{column}\"";
     }
 
     // A vertex that the base network already has keeps its position. Only vertices introduced by edits take theirs
@@ -217,20 +311,25 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         await CreateGeographyIndexAsync(build, vertexTable, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task CreateEdgeTableAsync(ShadowBuild build, string draftEdgesSql, CancellationToken cancellationToken)
+    private static async Task CreateEdgeTableAsync(
+        ShadowBuild build,
+        (string Sql, string[] CostColumns) draftEdges,
+        CancellationToken cancellationToken)
     {
         var (transaction, edgeTable) = (build.Transaction, build.EdgeTable);
+        var costColumnProjection = string.Join(
+            ",\n                       ",
+            draftEdges.CostColumns.Select(static column => $"draft_edges.\"{column}\""));
         await transaction.ExecuteAsync($"DROP TABLE IF EXISTS {edgeTable};", parameters: null, cancellationToken).ConfigureAwait(false);
         await transaction.ExecuteAsync(
                 $"""
                 CREATE TABLE {edgeTable} AS
-                WITH draft_edges AS ({draftEdgesSql})
+                WITH draft_edges AS ({draftEdges.Sql})
                 SELECT row_number() OVER (ORDER BY draft_edges.edge_ref) AS gid,
                        draft_edges.edge_ref,
                        sv.id AS source,
                        tv.id AS target,
-                       draft_edges.cost,
-                       draft_edges.reverse_cost,
+                       {costColumnProjection},
                        draft_edges.the_geom
                 FROM draft_edges
                 JOIN {build.VertexTable} sv ON sv.vertex_ref = draft_edges.source_ref
@@ -307,11 +406,17 @@ public sealed class NetworkTopologyShadowTopologyBuilder
 
     private sealed record ShadowBuild(IDatabaseSession Transaction, string EdgeTable, string VertexTable)
     {
+        public required string DatasetId { get; init; }
+
         public required NetworkTopologyBaseNetwork BaseNetwork { get; init; }
 
         public required IReadOnlyDictionary<string, object?> DraftParameters { get; init; }
 
         public required bool HasGeographicCoordinates { get; init; }
+
+        public required IReadOnlyList<RoutingTravelProfile> TravelProfiles { get; init; }
+
+        public required bool HasDeclaredProfiles { get; init; }
     }
 }
 

@@ -8,6 +8,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Providers;
+using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Admin.Routing;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -358,6 +359,19 @@ public class NetworkTopologyRebuildAdminEndpointsTests
         Assert.NotNull(attempt);
         Assert.Equal(Honua.Routing.Features.Routing.Domain.NetworkTopologyRebuildAttemptState.Failed, attempt!.State);
         Assert.Equal("routing.topology.rebuild_orphaned", attempt.FailureCode);
+        await AssertRecoveredDirtyAndEditableAsync(datasetId, generation);
+    }
+
+    private async Task AssertRecoveredDirtyAndEditableAsync(string datasetId, long generation)
+    {
+        var generationsResponse = await _client.GetAsync($"/api/v1/admin/network-datasets/{datasetId}/generations");
+        var generations = await generationsResponse.Content.ReadFromJsonAsync<NetworkTopologyGenerationDto[]>(_jsonOptions);
+        var reread = Assert.Single(generations!, g => g.Generation == generation);
+        Assert.Equal("dirty", reread.State);
+        Assert.Null(reread.FailureCode);
+
+        // The recovered generation must accept corrective edits without re-entering earlier work.
+        await MakeGenerationDirtyAsync(datasetId, generation, reread.RowVersion);
     }
 
     private sealed class NoOpJobExecutionContext(string operationId) : IJobExecutionContext
