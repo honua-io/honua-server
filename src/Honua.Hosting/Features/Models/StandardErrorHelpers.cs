@@ -286,6 +286,7 @@ internal static class StandardErrorHelpers
         {
             ["X-Correlation-ID"] = context.TraceIdentifier,
             ["Honua-Retryable"] = retryable.ToString().ToLowerInvariant(),
+            [BackpressureMetadata.ErrorCodeKey] = machineCode,
         };
 
         if (retryAfterSeconds.HasValue)
