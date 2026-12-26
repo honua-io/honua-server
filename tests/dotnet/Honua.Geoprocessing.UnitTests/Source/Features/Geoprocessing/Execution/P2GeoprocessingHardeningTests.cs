@@ -52,9 +52,14 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
     {
         var transforms = Substitute.For<ICoordinateTransformService>();
 #pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
-        transforms.TransformPointAsync(
-                Arg.Any<double>(), Arg.Any<double>(), 4326, 26904, Arg.Any<CancellationToken>())
-            .Returns(_ => ValueTask.FromResult<(double X, double Y)?>((617_000, 2_355_000)));
+        transforms.TransformPointsAsync(
+                Arg.Any<double[]>(), Arg.Any<double[]>(), 4326, 26904, Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                call.ArgAt<double[]>(0)[0] = 617_000;
+                call.ArgAt<double[]>(1)[0] = 2_355_000;
+                return ValueTask.FromResult(true);
+            });
 #pragma warning restore CA2012
         await using var services = new ServiceCollection()
             .AddSingleton(transforms)
