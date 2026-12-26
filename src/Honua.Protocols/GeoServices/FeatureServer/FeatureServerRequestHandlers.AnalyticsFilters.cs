@@ -126,11 +126,15 @@ internal static partial class FeatureServerEndpoints
     {
         foreach (var key in values.Keys)
         {
+            if (key.Equals("objectIds", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
             if (key.Equals("geometry", StringComparison.OrdinalIgnoreCase) ||
                 key.Equals("spatialRel", StringComparison.OrdinalIgnoreCase) ||
                 key.Equals("time", StringComparison.OrdinalIgnoreCase) ||
                 key.Equals("timeFilter", StringComparison.OrdinalIgnoreCase) ||
-                key.Equals("objectIds", StringComparison.OrdinalIgnoreCase) ||
                 key.Equals("distance", StringComparison.OrdinalIgnoreCase))
             {
                 var raw = values[key].ToString();
