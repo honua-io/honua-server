@@ -51,7 +51,7 @@ public sealed class OData401Wave3RegressionTests
     public void HasContinueOnErrorPreference_OtherValues_ReturnsFalse(string? prefer)
         => ODataUtilityService.HasContinueOnErrorPreference(prefer).Should().BeFalse();
 
-    [UnitFact]
+    [UnitTest]
     public void WriteDeltaRow_OData40_UsesDeletedEntityFormat()
     {
         using var rowDoc = JsonDocument.Parse("""{"ObjectId":7,"LayerId":1,"@removed":{"reason":"changed"}}""");
@@ -69,7 +69,7 @@ public sealed class OData401Wave3RegressionTests
         root.TryGetProperty("@removed", out _).Should().BeFalse();
     }
 
-    [UnitFact]
+    [UnitTest]
     public void ComputeDeltaChanges_StringObjectId_HandlesIeee754Payload()
     {
         using var prev = JsonDocument.Parse("""[{"ObjectId":"9007199254740993","LayerId":1,"name":"a"}]""");
@@ -79,7 +79,7 @@ public sealed class OData401Wave3RegressionTests
         changes[0].GetProperty("name").GetString().Should().Be("b");
     }
 
-    [UnitFact]
+    [UnitTest]
     public void ODataBatchRequestItem_DeserializesIfMember()
     {
         var item = JsonSerializer.Deserialize(
@@ -89,7 +89,7 @@ public sealed class OData401Wave3RegressionTests
         item!.If.Should().NotBeNull();
     }
 
-    [UnitFact]
+    [UnitTest]
     public void ODataApplyResultShaper_FilterRunsBeforeCountOrderAndPage()
     {
         var input = new ODataAggregationResult
@@ -116,7 +116,7 @@ public sealed class OData401Wave3RegressionTests
         ((Dictionary<string, object?>)shaped.Value[0])["name"].Should().Be("b");
     }
 
-    [UnitFact]
+    [UnitTest]
     public async Task ProcessAggregationAsync_WithBbox_AttachesSpatialFilter()
     {
         var reader = Substitute.For<IFeatureReader>();
@@ -139,7 +139,7 @@ public sealed class OData401Wave3RegressionTests
         captured!.Value.SpatialFilter.Should().NotBeNull();
     }
 
-    [UnitFact]
+    [UnitTest]
     public async Task ProcessAggregationAsync_MinMax_PreservesExactDigits()
     {
         var reader = Substitute.For<IFeatureReader>();
@@ -167,7 +167,7 @@ public sealed class OData401Wave3RegressionTests
         row["maxDec"].Should().Be("12345678901234567890.123456789");
     }
 
-    [UnitFact]
+    [UnitTest]
     public async Task ODataQueryParameterAdapter_SelectComputedColumn_KeepsOperandFields()
     {
         var adapter = new ODataQueryParameterAdapter(
@@ -192,7 +192,7 @@ public sealed class OData401Wave3RegressionTests
         act.Should().Throw<ArgumentException>();
     }
 
-    [UnitFact]
+    [UnitTest]
     public void ParseSearchExpression_Parentheses_PreservesGrouping()
     {
         var groups = ODataSearchService.ParseSearchExpression("(a OR b) AND c");
@@ -208,7 +208,7 @@ public sealed class OData401Wave3RegressionTests
         tooDeep.Should().Throw<ArgumentException>();
     }
 
-    [UnitFact]
+    [UnitTest]
     public void ODataComputeService_Round_UsesAwayFromZero()
     {
         ODataComputeService.TryParse("round(2.5) as pos, round(-2.5) as neg", out var exprs, out var err).Should().BeTrue(err);
@@ -218,7 +218,7 @@ public sealed class OData401Wave3RegressionTests
         row["neg"].Should().Be(-3.0);
     }
 
-    [UnitFact]
+    [UnitTest]
     public void ODataFilter_DivAndDivByAndNegatedOr()
     {
         var service = CreateQueryService();
@@ -233,7 +233,7 @@ public sealed class OData401Wave3RegressionTests
         service.ApplyBasicFilter(rows, "not (a eq 1 or a eq 2)").Select(r => r["a"]).Should().BeEquivalentTo(new object?[] { 5, null });
     }
 
-    [UnitFact]
+    [UnitTest]
     public void Ieee754Compatible_MediaTypeAndWriteParsing()
     {
         var context = new DefaultHttpContext();
