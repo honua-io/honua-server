@@ -383,12 +383,14 @@ internal static partial class ImportObjectStoreCoordinator
         {
             ImportObjectStoreProblems.NotFound => StatusCodes.Status404NotFound,
             ImportObjectStoreProblems.Changed => StatusCodes.Status409Conflict,
+            ImportObjectStoreProblems.Unavailable => StatusCodes.Status503ServiceUnavailable,
             _ => StatusCodes.Status403Forbidden,
         };
         var title = exception.Code switch
         {
             ImportObjectStoreProblems.NotFound => "Object store source was not found",
             ImportObjectStoreProblems.Changed => "Object store source changed",
+            ImportObjectStoreProblems.Unavailable => "Object store source is temporarily unavailable",
             _ => "Object store source forbidden",
         };
         return new ImportObjectStoreProblem

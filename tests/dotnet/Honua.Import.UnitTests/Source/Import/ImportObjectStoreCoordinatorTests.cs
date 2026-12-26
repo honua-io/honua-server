@@ -161,6 +161,18 @@ public sealed class ImportObjectStoreCoordinatorTests
     }
 
     [UnitTest]
+    public async Task UnavailableObject_IsServiceUnavailable()
+    {
+        var reader = new FakeReader { HeadError = ImportObjectStoreException.Unavailable("Object storage returned SlowDown. Try again later.") };
+        var admission = await Evaluate("parcels.geojson", HostFor(reader));
+
+        admission.Problem!.Code.Should().Be(ImportObjectStoreProblems.Unavailable);
+        admission.Problem.StatusCode.Should().Be(503);
+        admission.Outcome.Should().Be(ImportObjectStoreAudit.Failed);
+        reader.Opens.Should().Be(0);
+    }
+
+    [UnitTest]
     public async Task MissingReader_IsUnavailableBeforeACloudCall()
     {
         var admission = await Evaluate("parcels.geojson", HostFor(new FakeReader()) with { Reader = null });

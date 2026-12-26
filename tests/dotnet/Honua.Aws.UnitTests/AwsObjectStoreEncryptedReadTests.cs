@@ -118,4 +118,44 @@ public sealed class AwsObjectStoreEncryptedReadTests
 
         Assert.Equal(ImportObjectStoreProblems.NotFound, refused.Code);
     }
+
+    [UnitTest]
+    public async Task Reader_TransientFailures_ThrowUnavailableNotForbidden()
+    {
+        using var slowDownS3 = new FailingReadS3(new Amazon.S3.AmazonS3Exception("slow down") { StatusCode = HttpStatusCode.ServiceUnavailable, ErrorCode = "SlowDown" });
+        using var slowDownFactory = new AwsObjectStoreClientFactory(new AwsObjectStoreClientSeams { HostClient = slowDownS3 });
+        var location = new ImportObjectLocation { Connection = BuiltIn, Key = "layers/parcels.parquet" };
+
+        var headFailure = await Assert.ThrowsAsync<ImportObjectStoreException>(
+            () => new AwsImportObjectStoreReader(slowDownFactory).HeadAsync(location, CancellationToken.None));
+        var readFailure = await Assert.ThrowsAsync<ImportObjectStoreException>(
+            () => new AwsImportObjectStoreReader(slowDownFactory).OpenReadAsync(location, "\"etag\"", CancellationToken.None));
+
+        using var unreachableS3 = new FailingReadS3(new Amazon.Runtime.AmazonClientException("network down"));
+        using var unreachableFactory = new AwsObjectStoreClientFactory(new AwsObjectStoreClientSeams { HostClient = unreachableS3 });
+        var unreachableHead = await Assert.ThrowsAsync<ImportObjectStoreException>(
+            () => new AwsImportObjectStoreReader(unreachableFactory).HeadAsync(location, CancellationToken.None));
+        var unreachableRead = await Assert.ThrowsAsync<ImportObjectStoreException>(
+            () => new AwsImportObjectStoreReader(unreachableFactory).OpenReadAsync(location, "\"etag\"", CancellationToken.None));
+
+        Assert.Equal(ImportObjectStoreProblems.Unavailable, headFailure.Code);
+        Assert.Equal(ImportObjectStoreProblems.Unavailable, readFailure.Code);
+        Assert.Equal(ImportObjectStoreProblems.Unavailable, unreachableHead.Code);
+        Assert.Equal(ImportObjectStoreProblems.Unavailable, unreachableRead.Code);
+    }
+
+    private sealed class FailingReadS3(Exception error) : Amazon.S3.AmazonS3Client(
+        new Amazon.Runtime.BasicAWSCredentials("unit", "unit"),
+        new Amazon.S3.AmazonS3Config { RegionEndpoint = Amazon.RegionEndpoint.USEast1 })
+    {
+        public override Task<Amazon.S3.Model.GetObjectMetadataResponse> GetObjectMetadataAsync(
+            Amazon.S3.Model.GetObjectMetadataRequest request,
+            CancellationToken cancellationToken = default)
+            => Task.FromException<Amazon.S3.Model.GetObjectMetadataResponse>(error);
+
+        public override Task<Amazon.S3.Model.GetObjectResponse> GetObjectAsync(
+            Amazon.S3.Model.GetObjectRequest request,
+            CancellationToken cancellationToken = default)
+            => Task.FromException<Amazon.S3.Model.GetObjectResponse>(error);
+    }
 }

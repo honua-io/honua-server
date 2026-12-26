@@ -53,7 +53,11 @@ internal sealed partial class AwsImportObjectStoreReader(
                 Log.HostIdentityUnavailable(logger, location.Bucket);
             }
 
-            throw ImportObjectStoreException.Forbidden("The host identity cannot read the object.");
+            throw ImportObjectStoreException.Unavailable("Object storage could not be reached. Try again later.");
+        }
+        catch (Exception ex) when (ex is TimeoutException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            throw ImportObjectStoreException.Unavailable("Object storage timed out. Try again later.");
         }
     }
 
@@ -82,7 +86,11 @@ internal sealed partial class AwsImportObjectStoreReader(
         }
         catch (AmazonClientException)
         {
-            throw ImportObjectStoreException.Forbidden("Object storage could not be reached. Try again later.");
+            throw ImportObjectStoreException.Unavailable("Object storage could not be reached. Try again later.");
+        }
+        catch (Exception ex) when (ex is TimeoutException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            throw ImportObjectStoreException.Unavailable("Object storage timed out. Try again later.");
         }
     }
 
@@ -101,6 +109,12 @@ internal sealed partial class AwsImportObjectStoreReader(
         if (AwsObjectStoreErrors.IsNotFound(exception))
         {
             return ImportObjectStoreException.NotFound("The object was not found.");
+        }
+
+        if (AwsObjectStoreErrors.IsTransient(exception))
+        {
+            return ImportObjectStoreException.Unavailable(
+                $"Object storage returned {exception.ErrorCode ?? exception.StatusCode.ToString()}. Try again later.");
         }
 
         if (AwsObjectStoreErrors.IsRequesterPaysSignal(exception))
