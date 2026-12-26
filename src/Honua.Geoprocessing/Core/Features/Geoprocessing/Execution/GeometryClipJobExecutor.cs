@@ -98,7 +98,7 @@ internal sealed partial class GeometryClipJobExecutor : IProcessExecutor
 
         if (clipped == null || clipped.IsEmpty)
         {
-            return JobExecutionResult.Failed(
+            return JobExecutionResult.InvalidInput(
                 "Clip computation produced an empty geometry; verify that the target intersects the clip envelope.");
         }
 
