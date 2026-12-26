@@ -290,7 +290,7 @@ public class DefaultPerformanceMonitorTests
     [Fact]
     public void RecordHttpRequestMetric_DoesNotChangeServingSnapshot()
     {
-        IHttpRequestMetricsRecorder recorder = _monitor;
+        var recorder = Assert.IsAssignableFrom<IHttpRequestMetricsRecorder>(_monitor);
         recorder.RecordServingRequest(500, TimeSpan.FromMilliseconds(200));
         recorder.RecordHttpRequestMetric(new HttpRequestMetric
         {
@@ -312,7 +312,7 @@ public class DefaultPerformanceMonitorTests
     [Fact]
     public void RecordServingRequestOutcome_CountsErrorsWithoutSkewingDurations()
     {
-        IHttpRequestMetricsRecorder recorder = _monitor;
+        var recorder = Assert.IsAssignableFrom<IHttpRequestMetricsRecorder>(_monitor);
         recorder.RecordServingRequest(200, TimeSpan.FromMilliseconds(50));
         recorder.RecordServingRequestOutcome(500);
 
