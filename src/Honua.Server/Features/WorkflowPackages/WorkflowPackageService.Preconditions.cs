@@ -82,14 +82,15 @@ internal sealed partial class WorkflowPackageService
         return saved;
     }
 
-    private static IReadOnlyDictionary<string, string> PreserveIdempotencyHash(
+    private static Dictionary<string, string> PreserveIdempotencyHash(
         IReadOnlyDictionary<string, string> existing,
-        IReadOnlyDictionary<string, string> incoming)
-        => existing.TryGetValue(WorkflowPackageEndpoints.IdempotencyHashMetadataKey, out var originalHash)
-            && !incoming.ContainsKey(WorkflowPackageEndpoints.IdempotencyHashMetadataKey)
-                ? new Dictionary<string, string>(incoming, StringComparer.Ordinal)
-                {
-                    [WorkflowPackageEndpoints.IdempotencyHashMetadataKey] = originalHash
-                }
-                : incoming;
+        Dictionary<string, string> incoming)
+    {
+        if (existing.TryGetValue(WorkflowPackageEndpoints.IdempotencyHashMetadataKey, out var originalHash))
+        {
+            incoming[WorkflowPackageEndpoints.IdempotencyHashMetadataKey] = originalHash;
+        }
+
+        return incoming;
+    }
 }
