@@ -85,6 +85,25 @@ internal sealed class InMemoryIdempotencyReservationStore(TimeProvider? timeProv
         }
     }
 
+    public Task<bool> ExtendAsync(
+        IdempotencyReservation reservation,
+        TimeSpan reservationWindow,
+        CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(reservation.ScopeKey, out var current)
+                || current.Receipt is not null
+                || current.ReservationToken != reservation.ReservationToken)
+            {
+                return Task.FromResult(false);
+            }
+
+            _entries[reservation.ScopeKey] = current with { ExpiresAt = _timeProvider.GetUtcNow().Add(reservationWindow) };
+            return Task.FromResult(true);
+        }
+    }
+
     public Task ReleaseAsync(IdempotencyReservation reservation, CancellationToken cancellationToken)
     {
         lock (_gate)

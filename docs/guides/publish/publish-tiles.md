@@ -95,14 +95,14 @@ Archives never carry fields hidden on the layer (`hidden: true` in its field con
 
 Both operations accept an optional `tileCompression`: `none` (default) or `gzip`. Gzip tiles are typically about half the size of uncompressed MVT tiles and suit archives served by HTTP range requests, where transport compression does not apply. PMTiles clients read the compression from the archive header and decode gzip tiles natively. The job status reports the value written as `tileCompression`.
 
-The completed job status carries `publishedArtifact` with `accessUrl`, `bounds`, `minZoom`/`maxZoom`, and storage details. With a browser-accessible URL, use `pmtiles://{accessUrl}` for a MapLibre source. Re-publishing the same `(serviceId, layerId, tileMatrixSetId)` overwrites the artifact.
+The completed job status carries `publishedArtifact` with `accessUrl`, `bounds`, `minZoom`/`maxZoom`, and storage details. With a browser-accessible URL, use `pmtiles://{accessUrl}` for a MapLibre source. Re-publishing the same `(serviceId, layerId, tileMatrixSetId)` overwrites the artifact. `downloadUrl`, and `accessUrl` under `SignedUrl` or `PublicUrl`, open the file directly and are part of a full administrator's view of the job.
 
 The quickstart's local file storage can successfully archive and publish. An archive operation's `downloadUrl`, and `publishedArtifact.accessUrl` under the `SignedUrl` strategy, are `file:///...` paths on the server (inside the container when containerized). They are not browser download URLs. A reported URL expiry does not make a local file URL signed or remotely accessible. The default `RangeProxy` strategy serves published archives over HTTP from Honua itself.
 
 How clients reach the artifact is set by `FileStorage:PMTilesPublish:UrlStrategy`:
 
 - `RangeProxy` (default) — server-relative `/api/v1/tiles/pmtiles/{artifactId}`; range reads proxy through Honua, which applies each caller's read policy, and no storage credentials reach the browser.
-- `SignedUrl` — presigned/SAS URL for object storage. The job keeps only the artifact id; each authorized job-status read signs a fresh link valid for `SignedUrlLifetime` (default and S3 IAM presign maximum: 7 days) and reports its expiry in `accessUrlExpiresAt`. Read the status again for a new link. Local storage returns a server-local file URL instead.
+- `SignedUrl` — presigned/SAS URL for object storage. The job keeps only the artifact id; each job-status read by a full administrator signs a fresh link valid for `SignedUrlLifetime` (default and S3 IAM presign maximum: 7 days) and reports its expiry in `accessUrlExpiresAt`. Read the status again for a new link. Local storage returns a server-local file URL instead.
 - `PublicUrl` — `{PublicBucketBaseUrl}/{objectKey}` for publicly readable buckets; never expires.
 
 `SignedUrl` and `PublicUrl` hand out a URL that bypasses the server, so no read policy applies to it. Publish refuses both for a layer named by any row-level security or field-mask policy. Publish such a layer with `RangeProxy`.

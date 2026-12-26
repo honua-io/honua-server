@@ -21,4 +21,7 @@ internal sealed class ImportedDataConnection(IServiceProvider services) : IImpor
             .GetConnectionAsync(owner, cancellationToken).ConfigureAwait(false);
         return connection is { IsActive: true } ? connection.ConnectionId : null;
     }
+
+    public Task<string?> ResolveConnectionStringAsync(CancellationToken cancellationToken)
+        => ManagedImportConnection.ResolveCurrentConnectionStringAsync(services, cancellationToken);
 }

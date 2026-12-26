@@ -1167,7 +1167,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
 
                 var download = await anonymous.GetAsync(
                     $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/{TestFeatureId}/attachments/1");
-                await download.AssertGeoServicesErrorAsync(499);
+                await AssertDownloadErrorStatusAsync(download, HttpStatusCode.Unauthorized, 499);
                 (await download.Content.ReadAsByteArrayAsync()).Should().NotEqual(
                     seeded, "an unauthenticated caller must never receive the attachment bytes");
 

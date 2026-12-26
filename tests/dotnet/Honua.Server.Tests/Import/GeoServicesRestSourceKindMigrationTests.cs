@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.Server.Startup;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Npgsql;
@@ -15,7 +16,7 @@ namespace Honua.Server.Tests.Import;
 [Protocol(TestProtocols.Infrastructure)]
 public sealed class GeoServicesRestSourceKindMigrationTests
 {
-    private const string PostgisImage = "postgis/postgis:16-3.4";
+    private const string PostgisImage = PostgresFixture.DefaultImage;
     private const string LegacyKind = "arcgis-geoservices-rest";
     private const string CurrentKind = "geoservices-rest";
     private const string Migration = "144_RenameGeoServicesRestSourceKind.sql";

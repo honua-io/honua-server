@@ -40,7 +40,10 @@ internal static partial class FeatureStreamEndpoints
         FeatureStreamSession Session,
         StreamSubscriptionFilter? Filter,
         FeatureStreamCursor Requested,
-        long InitialLiveCursor);
+        long InitialLiveCursor)
+    {
+        public long? LiveStart { get; init; }
+    }
 
     // False when the client left while the opening frames were being written.
     private static async Task<bool> WriteSseHandshakeAsync(SseHandshake handshake, CancellationToken cancellationToken)
@@ -72,7 +75,7 @@ internal static partial class FeatureStreamEndpoints
                     cancellationToken).ConfigureAwait(false);
             }
 
-            await AnnounceSseSubscriptionAsync(handshake.Context, handshake.Session, handshake.Filter).ConfigureAwait(false);
+            await AnnounceSseSubscriptionAsync(handshake).ConfigureAwait(false);
             await handshake.Context.Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
             return true;
         }
@@ -162,7 +165,10 @@ internal static partial class FeatureStreamEndpoints
         context.Response.Headers["X-Accel-Buffering"] = "no";
 
         if (!await WriteSseHandshakeAsync(
-            new(context, session, subscriptionFilter, requested, initialLiveCursor),
+            new SseHandshake(context, session, subscriptionFilter, requested, initialLiveCursor)
+            {
+                LiveStart = LiveStartCursor(requested, mode, initialLiveCursor)
+            },
             context.RequestAborted).ConfigureAwait(false))
         {
             return;
@@ -618,26 +624,24 @@ internal static partial class FeatureStreamEndpoints
         }
     }
 
-    private static async Task AnnounceSseSubscriptionAsync(
-        HttpContext context,
-        FeatureStreamSession session,
-        StreamSubscriptionFilter? subscriptionFilter)
+    private static async Task AnnounceSseSubscriptionAsync(SseHandshake handshake)
     {
-        if (subscriptionFilter is not null)
+        if (handshake.Filter is not null)
         {
             await WriteSseEventAsync(
-                context.Response,
+                handshake.Context.Response,
                 "status",
                 new FeatureStreamStatusFrame
                 {
                     Status = "subscribed",
                     Message = "Initial subscription accepted.",
-                    SessionId = session.SessionId,
-                    SubscriptionId = FeatureStreamSessionManager.DefaultSubscriptionId
+                    SessionId = handshake.Session.SessionId,
+                    SubscriptionId = FeatureStreamSessionManager.DefaultSubscriptionId,
+                    Cursor = handshake.LiveStart
                 },
                 FeatureStreamJsonContext.Default.FeatureStreamStatusFrame,
                 null,
-                context.RequestAborted).ConfigureAwait(false);
+                handshake.Context.RequestAborted).ConfigureAwait(false);
         }
     }
 

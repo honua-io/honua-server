@@ -19,7 +19,7 @@ Honua implements the modern OGC API family — Features, Maps, Tiles, Coverages,
 
 | API | OpenAPI route |
 | --- | --- |
-| Features | `GET /openapi.json` (service-wide) and `GET /ogc/features/api` (OGC alias) |
+| Features | `GET /openapi.json` (service-wide) and `GET /ogc/features/api` (OGC alias; `f=html` lists the operations for people) |
 | Maps | `GET /ogc/maps/openapi.json` |
 | Tiles | `GET /ogc/tiles/openapi.json` |
 | Coverages | `GET /ogc/coverages/openapi.json` and `GET /ogc/coverages/api` |
@@ -39,6 +39,7 @@ Honua implements the modern OGC API family — Features, Maps, Tiles, Coverages,
 | GET | `/ogc/features/collections/{collectionId}/queryables` | Filterable properties as JSON Schema. |
 | GET | `/ogc/features/collections/{collectionId}/items` | Feature query. |
 | GET | `/ogc/features/collections/{collectionId}/items/{featureId}` | Single feature. Accepts `f`, `crs` and `token`; any other query parameter returns `400`. To project properties, query `/items?ids={featureId}&properties=...`. |
+| POST | `/ogc/features/query` | Feature query with the filter in a JSON body; see [Queries in a request body](#queries-in-a-request-body). |
 | POST | `/ogc/features/collections/{collectionId}/items` | Create feature (GeoJSON). |
 | POST | `/ogc/features/collections/{collectionId}/items/batch` | Batch create (Honua extension). |
 | PUT, PATCH, DELETE | `/ogc/features/collections/{collectionId}/items/{featureId}` | Replace, merge-patch, delete. |
@@ -76,7 +77,50 @@ unadvertised until they are certified. Full operator tables:
 
 > Open `https://server.example.com/ogc/features/collections/roads/items?filter=S_INTERSECTS(geometry,POINT(-122.4%2037.8))&limit=10` in a browser.
 
+### Features without a date
+
+`datetime` also selects features that have no date, as OGC API Features Part 1 requires.
+`numberMatched` counts them. A `filter` follows CQL2 instead: a feature without a value does not
+match a comparison with it. To leave such features out, use a temporal predicate in `filter`.
+
+### Paging and CSV links
+
+The `next` link of GeoJSON, GML and CSV pages follows the primary key when the request names no
+`sortby`, also when that key is not among the requested `properties`. A CSV body has no place for
+links, so CSV responses carry `next`, `prev`, `self` and `alternate` in `Link` headers.
+
+### Heights
+
+Collections with Z values also list `http://www.opengis.net/def/crs/OGC/0/CRS84h`, longitude and
+latitude in WGS 84 with ellipsoidal height, among their supported CRSs.
+
+### Queries in a request body
+
+`POST /ogc/features/query` reads one collection as `/items` does, with the filter in the body, so a
+filter can be longer than a URL allows. It returns the same formats under the same access rules.
+
+```json
+{
+  "collections": ["roads"],
+  "filter": { "op": "=", "args": [{ "property": "surface" }, "gravel"] },
+  "properties": ["name", "surface"],
+  "sortby": ["-name"],
+  "limit": 100
+}
+```
+
+`filter` is a CQL2 JSON object or a CQL2 text string; `filter-lang` and `filter-crs` are optional.
+`f`, `crs`, `bbox`, `datetime`, `offset` and queryable parameters stay in the URL. To get the next
+page, send the same body to the `next` link. Unknown members and more than one collection return
+`400`.
+
+The request follows the query extension in the draft of OGC API Features Part 10. The draft can
+still change, so `/ogc/features/conformance` lists the operation under a Honua identifier and not
+under an OGC one.
+
 ### Aggregate figures
+
+OGC API Features defines no aggregate operation. Honua adds one as an extension.
 
 `POST /ogc/features/collections/{collectionId}/aggregate` answers several dashboard figures in one
 request. The query string takes the same `filter`, `filter-lang`, `filter-crs`, `bbox`, `bbox-crs`,
@@ -132,7 +176,7 @@ Map rendering and map tileset metadata observe the end-to-end `Limits__Connectio
 | GET | `/ogc/tiles/collections`, `.../collections/{collectionId}` | Collection discovery. |
 | GET | `/ogc/tiles/collections/{collectionId}/tiles`, `.../tiles/{tileMatrixSetId}` | Per-collection tileset metadata. |
 | GET | `/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}` | Tile retrieval (vector or raster). |
-| GET | `/ogc/tiles/tiles`, `.../tiles/{tileMatrixSetId}`, `.../tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}` | Dataset-level tilesets and tiles. A PNG dataset tile combines at most 16 collections; choose them with `collections=a,b,…`. Without `collections`, the advertised tile template names the first 16. |
+| GET | `/ogc/tiles/tiles`, `.../tiles/{tileMatrixSetId}`, `.../tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}` | Dataset-level tilesets and tiles. A PNG dataset tile combines at most 16 collections; choose them with `collections=a,b,…`. Without `collections`, the advertised tile template names the first 16. Collections are drawn in the order the request names them, the last on top. |
 | GET | `/ogc/tiles/tileMatrixSets`, `.../tileMatrixSets/{tileMatrixSetId}` | Tile matrix set registry: the reserved built-ins (`WebMercatorQuad`, `WorldCRS84Quad`) plus any operator-defined custom gridsets. |
 
 Custom tile matrix sets, including opt-in grids from the built-in catalogue ([Tile matrix sets](../configuration/tile-matrix-sets.md)), are merged in from the `TileMatrixSets` configuration section (validated for unique IDs, no reserved-ID collision, monotonic scale denominators, positive tile dimensions, and a valid SRID). Custom gridsets are advertised through the registry and served by `GetTile` as both PNG (raster) and MVT (vector): the vector-tile provider derives the tile envelope and target SRID from the gridset geometry and reprojects the stored geometry into the gridset CRS with `ST_Transform`. The `crs`/`subset-crs` request parameters accept the gridset's own CRS for custom gridsets (tiles are delivered in the gridset CRS). Built-in gridset output (WebMercatorQuad / WorldCRS84Quad) is byte-identical to before. The per-dataset / per-collection tileset-metadata documents (`/ogc/tiles/.../tiles/{tileMatrixSetId}` and the tileset lists) advertise custom gridsets as `vector`: each custom gridset is emitted with its own CRS/URI and full-coverage per-level tile-matrix limits derived from the gridset geometry, threaded through the `ITileMatrixSetRegistry`; the two built-ins keep the byte-identical static-descriptor path. Tile requests accept a vertical/elevation subset (`subset=Z(...)` / `elevation(...)` / `height(...)`): the value is parsed, validated, and recorded, but does not change raster or vector output. Zarr-slice render binding is deferred. Non-vertical or unknown subset axes (e.g. `E(0:1)`) still return 400.

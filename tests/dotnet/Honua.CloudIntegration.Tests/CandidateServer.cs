@@ -42,7 +42,7 @@ internal sealed class CandidateServer : IAsyncDisposable
     // The key lifecycle steps send revoked and rotated-out secrets on purpose, far past the default ten failures.
     private const string DeniedRequestsAllowedBeforeLockout = "Authentication__FailedAttempts__Threshold=10000";
 
-    private const string PostgresImage = "postgis/postgis:18-3.6";
+    private const string PostgresImage = PostgresFixture.DefaultImage;
     internal const string DatabasePassword = "managed-key-4571";
 
     private readonly CandidateContainerNames _names;

@@ -14,7 +14,7 @@ internal static partial class FeatureServerEndpoints
         CancellationToken cancellationToken)
     {
         var ambient = new AmbientFeatureEditTransaction { Transaction = work.Transaction };
-        var committed = false;
+        var outcome = FeatureWriterTransactionCommitOutcome.Unknown;
         await using (work.Transaction.ConfigureAwait(false))
         {
             try
@@ -25,19 +25,24 @@ internal static partial class FeatureServerEndpoints
                     return stage.Result;
                 }
 
-                committed = await work.EditsHandler.CommitAmbientEditTransactionAsync(ambient, cancellationToken)
-                    .ConfigureAwait(false);
-                if (!committed)
+                ambient.Answer = stage.Answer;
+                outcome = await work.EditsHandler.CommitAmbientEditTransactionAsync(ambient, cancellationToken).ConfigureAwait(false);
+                if (outcome == FeatureWriterTransactionCommitOutcome.Committed)
                 {
-                    ambient.PreserveReservations = true;
-                    return work.CommitOutcomeUnknown();
+                    return stage.Result;
                 }
 
-                return stage.Result;
+                if (outcome == FeatureWriterTransactionCommitOutcome.SupersededByExistingReceipt && work.Superseded is { } superseded)
+                {
+                    return superseded();
+                }
+
+                ambient.PreserveReservations = true;
+                return work.CommitOutcomeUnknown();
             }
             finally
             {
-                if (!committed && !ambient.PreserveReservations)
+                if (outcome != FeatureWriterTransactionCommitOutcome.Committed && !ambient.PreserveReservations)
                 {
                     await work.EditsHandler.RollbackAmbientEditTransactionAsync(ambient).ConfigureAwait(false);
                 }
@@ -54,6 +59,9 @@ internal static partial class FeatureServerEndpoints
         public required Func<AmbientFeatureEditTransaction, CancellationToken, Task<SharedEditStage>> StageAsync { get; init; }
 
         public required Func<IResult> CommitOutcomeUnknown { get; init; }
+
+        // Another request committed an answer for the same key first, so nothing from this one was kept. Null for work without a key.
+        public Func<IResult>? Superseded { get; init; }
     }
 
     private sealed class SharedEditStage
@@ -62,7 +70,10 @@ internal static partial class FeatureServerEndpoints
 
         public bool Commit { get; private init; }
 
-        public static SharedEditStage CommitThenReturn(IResult result) => new() { Result = result, Commit = true };
+        public AmbientEditAnswer? Answer { get; private init; }
+
+        public static SharedEditStage CommitThenReturn(IResult result, AmbientEditAnswer? answer = null)
+            => new() { Result = result, Commit = true, Answer = answer };
 
         public static SharedEditStage ReturnWithoutCommit(IResult result) => new() { Result = result };
     }

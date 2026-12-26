@@ -78,14 +78,8 @@ internal sealed partial class SqlServerFeatureStore
             {
                 return result;
             }
-            return FeatureEditResult.FailureWithUnknownCommitOutcome(
-                MarkUnknown(result.CreateResults), MarkUnknown(result.UpdateResults), MarkUnknown(result.DeleteResults));
+            return result.WithUnknownCommitOutcome("SQL Server commit outcome is unknown.");
         }
-
-        private static ImmutableArray<EditOperationResult> MarkUnknown(ImmutableArray<EditOperationResult> results)
-            => [.. results.Select(r => r.IsSuccess
-                ? EditOperationResult.FailureWithUnknownCommitOutcome("SQL Server commit outcome is unknown.", objectId: r.ObjectId)
-                : r)];
     }
 
     private sealed class WriteTransaction(SqlServerFeatureStore store, SqlConnection connection, SqlTransaction transaction)

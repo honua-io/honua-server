@@ -74,9 +74,7 @@ internal static class ReplaceImportFieldDrift
                 ON column_info.table_schema = @schema
                AND column_info.table_name = @stagingTable
                AND column_info.column_name = field.field_name
-            WHERE layer.table_schema = @schema
-              AND layer.table_name = ANY(@tables)
-              AND COALESCE(layer.storage_options ->> 'managedStore', 'false') <> 'true'
+            WHERE {PublishedImportLayers.ReadsTheTable}
               AND field.field_type NOT IN ('Geometry', 'Geography')
             GROUP BY field.field_name
             HAVING count(DISTINCT lower(field.field_type)) = 1

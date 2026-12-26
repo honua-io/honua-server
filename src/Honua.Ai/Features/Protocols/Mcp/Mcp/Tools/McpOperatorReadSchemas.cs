@@ -97,7 +97,9 @@ internal static class McpOperatorReadSchemas
                   "jobId": { "type": "string" },
                   "status": { "type": "string" },
                   "phase": { "type": ["string", "null"] },
+                  "errorCode": { "type": ["string", "null"] },
                   "errorMessage": { "type": ["string", "null"] },
+                  "correlationId": { "type": ["string", "null"] },
                   "definitionId": { "type": ["string", "null"] },
                   "requestedBy": { "type": ["string", "null"] },
                   "reportId": { "type": "string" },
@@ -191,7 +193,11 @@ internal static class McpOperatorReadSchemas
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "status": { "type": "string" },
+            "status": {
+              "type": "string",
+              "enum": ["Planned", "AwaitingApproval", "Executing", "Submitted", "Reconciling", "Succeeded", "Failed", "Rejected", "RolledBack", "Cancelled", "Expired"],
+              "description": "Optional status filter. When omitted, only active proposals are listed. An ended status (Succeeded, Failed, Rejected, RolledBack, Cancelled, Expired) lists the most recently ended proposals."
+            },
             "kind": { "type": "string" },
             "requestedBy": { "type": "string" }
           }
@@ -205,6 +211,7 @@ internal static class McpOperatorReadSchemas
           "required": ["proposalCount", "proposals"],
           "properties": {
             "proposalCount": { "type": "integer" },
+            "truncated": { "type": "boolean", "description": "True when older ended proposals were left out." },
             "proposals": {
               "type": "array",
               "items": {
@@ -218,6 +225,7 @@ internal static class McpOperatorReadSchemas
                   "requestedByAgent": { "type": ["string", "null"] },
                   "findingId": { "type": ["string", "null"] },
                   "summary": { "type": "string" },
+                  "resolutionReason": { "type": ["string", "null"], "description": "Why the proposal ended the way it did." },
                   "riskLevel": { "type": "string" },
                   "createdAt": { "type": "string" },
                   "updatedAt": { "type": "string" }

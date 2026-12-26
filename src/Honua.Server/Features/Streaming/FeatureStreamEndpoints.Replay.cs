@@ -40,16 +40,24 @@ internal static partial class FeatureStreamEndpoints
                 .ConfigureAwait(false);
 
             // Authorize the fetched batch after its read so later commits cannot enter under an older policy.
-            if (subscriptionFilter is StreamSubscriptionFilter { SubscriberSecurity: { } security })
-            {
-                await security.RefreshForReplayAsync(cancellationToken).ConfigureAwait(false);
-            }
+            await RefreshReplayPolicyAsync(sessionManager, subscriptionFilter, cancellationToken).ConfigureAwait(false);
 
             FeatureStreamLog.ReplayStarted(logger, events.Count, cursor, sessionId);
 
             foreach (var evt in events)
             {
                 var envelope = FeatureStreamPublisher.ToEnvelope(evt) with { SubscriptionId = subscriptionId };
+                var isWanted = subscriptionFilter is null
+                    ? true
+                    : subscriptionFilter.Decide(envelope, evt.GeometryEnvelope, evt.PropertiesJson);
+                if (isWanted is null)
+                {
+                    // Stay before the change: the next read decides on it.
+                    sessionManager?.RequireStoreRead(sessionId, evt.Cursor);
+                    sessionManager?.RecordReplayEventsDelivered(WebSocketTransport, delivered);
+                    return cursor;
+                }
+
                 cursor = evt.Cursor;
 
                 // The live path already sent this cursor (it arrived ahead of the sweep, or
@@ -61,8 +69,7 @@ internal static partial class FeatureStreamEndpoints
                 }
 
                 // Apply subscription filter during replay — advance cursor past filtered events.
-                if (subscriptionFilter is not null
-                    && !subscriptionFilter.Matches(envelope, evt.GeometryEnvelope, evt.PropertiesJson))
+                if (isWanted is false)
                 {
                     continue;
                 }
@@ -111,6 +118,7 @@ internal static partial class FeatureStreamEndpoints
                     continue;
                 }
 
+                liveDelivered?.MarkDelivered(evt.Cursor);
                 delivered++;
             }
 
@@ -126,6 +134,23 @@ internal static partial class FeatureStreamEndpoints
 
         sessionManager?.RecordReplayEventsDelivered(WebSocketTransport, delivered);
         return cursor;
+    }
+
+    // A failed route refresh leaves the routes missing, and the filter then decides nothing.
+    private static async Task RefreshReplayPolicyAsync(
+        FeatureStreamSessionManager? sessionManager,
+        StreamSubscriptionFilter? filter,
+        CancellationToken cancellationToken)
+    {
+        if (filter is not null && sessionManager is not null)
+        {
+            await sessionManager.RefreshRoutabilityAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (filter?.SubscriberSecurity is { } security)
+        {
+            await security.RefreshForReplayAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private sealed record WebSocketReplayContext(
@@ -185,16 +210,24 @@ internal static partial class FeatureStreamEndpoints
                 .ConfigureAwait(false);
 
             // Authorize the fetched batch after its read so later commits cannot enter under an older policy.
-            if (subscriptionFilter is StreamSubscriptionFilter { SubscriberSecurity: { } security })
-            {
-                await security.RefreshForReplayAsync(cancellationToken).ConfigureAwait(false);
-            }
+            await RefreshReplayPolicyAsync(sessionManager, subscriptionFilter, cancellationToken).ConfigureAwait(false);
 
             FeatureStreamLog.ReplayStarted(logger, events.Count, cursor, sessionId);
 
             foreach (var evt in events)
             {
                 var envelope = FeatureStreamPublisher.ToEnvelope(evt) with { SubscriptionId = subscriptionId };
+                var isWanted = subscriptionFilter is null
+                    ? true
+                    : subscriptionFilter.Decide(envelope, evt.GeometryEnvelope, evt.PropertiesJson);
+                if (isWanted is null)
+                {
+                    // Stay before the change: the next read decides on it.
+                    sessionManager.RequireStoreRead(sessionId, evt.Cursor);
+                    sessionManager.RecordReplayEventsDelivered(SseTransport, delivered);
+                    return cursor;
+                }
+
                 cursor = evt.Cursor;
 
                 // The live path already sent this cursor (it arrived ahead of the sweep, or
@@ -206,8 +239,7 @@ internal static partial class FeatureStreamEndpoints
                 }
 
                 // Apply subscription filter during replay — advance cursor past filtered events.
-                if (subscriptionFilter is not null
-                    && !subscriptionFilter.Matches(envelope, evt.GeometryEnvelope, evt.PropertiesJson))
+                if (isWanted is false)
                 {
                     continue;
                 }

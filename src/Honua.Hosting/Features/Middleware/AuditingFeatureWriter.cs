@@ -97,6 +97,8 @@ internal sealed class AuditingFeatureWriter(
         }
     }
 
+    public bool SupportsDurableReceipts => _inner.SupportsDurableReceipts;
+
     public async Task<FeatureEditApplication> ApplyEditsAsync(
         int layerId,
         FeatureEditBatch editBatch,

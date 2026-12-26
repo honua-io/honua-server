@@ -102,27 +102,23 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
-    public void ResolveConnectionListingFeatureService_DisabledFeatureServiceOnly_ThrowsConflict()
+    public void ResolveConnectionListingFeatureService_DisabledFeatureServiceOnly_ResolvesService()
     {
+        var disabledService = new MetadataV2Service
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "svc-disabled", Name = "disabled-feature" },
+            ServiceType = MetadataV2ServiceType.EsriFeatureService,
+            Protocols = [ServiceProtocols.OgcFeatures],
+        };
         var graph = new MetadataV2Graph
         {
-            Services =
-            [
-                new MetadataV2Service
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "svc-disabled", Name = "disabled-feature" },
-                    ServiceType = MetadataV2ServiceType.EsriFeatureService,
-                    Protocols = [ServiceProtocols.OgcFeatures],
-                },
-            ],
+            Services = [disabledService],
         };
 
-        var action = () => PostgreSqlLayerPublishingService.ResolveConnectionListingFeatureService(
+        var resolved = PostgreSqlLayerPublishingService.ResolveConnectionListingFeatureService(
             graph, "disabled-feature");
 
-        var exception = action.Should().Throw<LayerPublishingException>().Which;
-        exception.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
-        exception.Message.Should().Contain("does not resolve to one unique");
+        resolved.Should().BeSameAs(disabledService);
     }
 
     [UnitTest]

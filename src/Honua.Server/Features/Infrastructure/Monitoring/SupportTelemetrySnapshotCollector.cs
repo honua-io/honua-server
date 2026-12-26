@@ -136,7 +136,7 @@ internal sealed class SupportTelemetrySnapshotCollector(
                 : http.TotalRequests > 0 ? (double)http.TotalServerErrors / http.TotalRequests : 0.0,
             HttpTotalRequests = http?.TotalRequests,
             HttpSlowRequests = http?.SlowRequestCount,
-            MemoryUsageMB = memory.AllocatedBytes / (1024.0 * 1024.0),
+            MemoryUsageMB = Environment.WorkingSet / (1024.0 * 1024.0),
             MemoryPressurePercent = memory.MemoryPressurePercentage,
             DbCacheHitRate = db?.CacheHitRate,
             DbCacheHits = db?.CacheHits,

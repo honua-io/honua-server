@@ -219,6 +219,10 @@ public sealed class ReplicaLayerReceiptTrackerTests
             return Task.FromResult(Interlocked.Increment(ref _completeIndex) > failCount);
         }
 
+        public Task<bool> ExtendAsync(
+            IdempotencyReservation reservation, TimeSpan reservationWindow, CancellationToken cancellationToken)
+            => Task.FromResult(true);
+
         public Task ReleaseAsync(IdempotencyReservation reservation, CancellationToken cancellationToken)
             => Task.CompletedTask;
     }

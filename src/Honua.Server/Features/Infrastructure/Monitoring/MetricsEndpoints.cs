@@ -87,7 +87,7 @@ public static class MetricsEndpoints
                         ? "initializing"
                         : "unhealthy",
                 Timestamp = DateTimeOffset.UtcNow,
-                MemoryUsageMB = memoryUsage.AllocatedBytes / (1024.0 * 1024.0),
+                MemoryUsageMB = Environment.WorkingSet / (1024.0 * 1024.0),
                 MemoryPressurePercent = memoryUsage.MemoryPressurePercentage,
                 GCCollections = memoryUsage.TotalGCCollections,
                 Migration = migration

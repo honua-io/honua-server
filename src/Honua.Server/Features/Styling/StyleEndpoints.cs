@@ -5,6 +5,7 @@ using System.Text.Json;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
@@ -54,7 +55,7 @@ internal static class StyleEndpoints
     }
 
     private static IResult HandleGetGlyphRange(HttpContext context, string fontstack, string range)
-        => BundledGlyphs.FindSubstituteGlyphPbf(fontstack, range) is { } glyphPbf
+        => BundledGlyphs.FindGlyphPbf(fontstack, range) is { } glyphPbf
             ? Results.Bytes(glyphPbf, BundledGlyphs.PbfContentType)
             : StandardErrorHelpers.CreateNotFound(context, $"Glyph range '{range}' is not available.");
 
@@ -95,14 +96,11 @@ internal static class StyleEndpoints
         }
 
         var visibleStyle = await VisibleStyleAsync(context, layerValidation.Resource, styleElement.Value);
-        var generation = await TileGeneration.AdvertiseAsync(
+        var urlContext = await BuildStyleUrlContextAsync(
             context,
             new TileGenerationTarget(layerValidation.Snapshot!, layerValidation.Publication!, storageLayerId.Value),
-            cancellationToken).ConfigureAwait(false);
-        var urlContext = StyleUrlContext.From(context) with
-        {
-            OwnedLayerGeneration = generation is null ? null : new LayerTileGeneration(storageLayerId.Value, generation),
-        };
+            cancellationToken)
+            .ConfigureAwait(false);
 
         if (themeProfile == ThemeProfile.Default)
         {
@@ -131,6 +129,35 @@ internal static class StyleEndpoints
 
         var resolvedThemedStyle = StyleEndpointUrlResolver.Resolve(themedElement.Value, urlContext);
         return Results.Json(resolvedThemedStyle, StyleJsonContext.Default.JsonElement, contentType: MediaTypes.Json);
+    }
+
+    private static async Task<StyleUrlContext> BuildStyleUrlContextAsync(
+        HttpContext context,
+        TileGenerationTarget target,
+        CancellationToken cancellationToken)
+    {
+        var baseContext = StyleUrlContext.From(context);
+        if (SharedLayerName.ForStorageNumber(target.Snapshot, target.StorageLayerId).Means(target.Publication))
+        {
+            var generation = await TileGeneration.AdvertiseAsync(
+                context,
+                target,
+                cancellationToken).ConfigureAwait(false);
+            return baseContext with
+            {
+                OwnedLayerGeneration = generation is null ? null : new LayerTileGeneration(target.StorageLayerId, generation),
+            };
+        }
+
+        // The storage number leads back to another layer (for example the primary one), so point
+        // the style at this publication's OGC API Tiles route instead.
+        var collectionId = Uri.EscapeDataString(target.Publication.Metadata.Id);
+        return baseContext with
+        {
+            OwnedLayerTile = new OwnedLayerTileTemplate(
+                target.StorageLayerId,
+                $"/ogc/tiles/collections/{collectionId}/tiles/WebMercatorQuad/{{z}}/{{y}}/{{x}}?f=mvt"),
+        };
     }
 
     // A saved presentation (the Console drawingInfo override) is what the layer's rendered outputs

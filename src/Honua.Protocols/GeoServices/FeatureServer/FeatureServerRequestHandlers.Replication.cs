@@ -1372,7 +1372,13 @@ internal static partial class FeatureServerEndpoints
                         Conflicts = conflicts,
                         ServerGeneration = report.ServerGeneration
                     };
-                    await RecordReplicaUploadAsync(uploadStore, uploadScope, uploadReservation, uploadRecord);
+                    if (!await RecordReplicaUploadAsync(uploadStore, uploadScope, uploadReservation, uploadRecord))
+                    {
+                        // The replica keeps its upload cursor, so a retry finds what each layer committed.
+                        await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
+                        return StandardErrorHelpers.CreateServiceUnavailable(
+                            context, "The upload was applied but could not be recorded. Send the same upload again to get its result.");
+                    }
 
                     // A keyless retry that arrives after the cursor update commits reads the advanced upload
                     // cursor, so the record is also written under the fingerprint key for that cursor.
@@ -1573,14 +1579,14 @@ internal static partial class FeatureServerEndpoints
         => string.Concat("fingerprint:", fingerprint, ":", uploadCursor.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     // The receipt write is refused when another request owns the key, so an expired reservation cannot overwrite a newer one.
-    private static Task RecordReplicaUploadAsync(
+    private static Task<bool> RecordReplicaUploadAsync(
         DistributedReplicaUploadIdempotencyStore? store,
         ReplicaUploadIdempotencyScope? scope,
         string? reservationToken,
         ReplicaUploadRecord record)
         => store is not null && scope is { } heldScope && reservationToken is not null
             ? store.RecordAsync(heldScope, reservationToken, record)
-            : Task.CompletedTask;
+            : Task.FromResult(true);
 
     // Release compares and deletes only this request's token, so it cannot discard a recorded upload or another request's reservation.
     private static Task ReleaseReplicaUploadReservationAsync(

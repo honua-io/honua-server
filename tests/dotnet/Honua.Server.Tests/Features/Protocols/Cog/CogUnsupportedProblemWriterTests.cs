@@ -7,11 +7,13 @@ using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Raster.CogParser;
+using Honua.Core.Features.Tiles;
 using Honua.Server.Features.Protocols.Cog;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Cog;
@@ -53,7 +55,7 @@ public sealed class CogUnsupportedProblemWriterTests
             },
         ]);
         var writer = new CogUnsupportedProblemWriter(new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(workloads)));
-        return WriteAsync(writer, CogSupportMatrix.RenderParametersOnWarpedTile);
+        return WriteAsync(writer, CogSupportMatrix.UnregisteredTileMatrixSet("Unknown", new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()))));
     }
 
     private static async Task<JsonDocument> WriteAsync(CogUnsupportedProblemWriter writer, CogSupportEvaluation evaluation)

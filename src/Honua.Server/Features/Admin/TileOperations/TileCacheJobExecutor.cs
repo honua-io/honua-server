@@ -243,7 +243,7 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
             .ConfigureAwait(false);
         var artifact = finalProgress.PublishedArtifact switch
         {
-            { UrlStrategy: PMTilesUrlStrategy.SignedUrl } published => published.ArtifactId,
+            { UrlStrategy: PMTilesUrlStrategy.SignedUrl or PMTilesUrlStrategy.PublicUrl } published => published.ArtifactId,
             { AccessUrl: { Length: > 0 } accessUrl } => accessUrl,
             _ => finalProgress.ArchiveFileId
         };

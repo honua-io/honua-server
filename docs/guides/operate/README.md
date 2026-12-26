@@ -69,7 +69,8 @@ The same counts are exported as the `honua.mcp.agent.usage.requests` and
 off unless `Mcp:AgentUsage:CaptureAgentIntent` is set for the install; see the
 [MCP agent usage settings](../../reference/configuration/environment-variables.md#mcp-agent-usage).
 
-The retained tail is replica-local and HTTP-5xx-only. It is not platform
+The retained tail is replica-local and counts only server errors (5xx),
+including those reported inside an HTTP 200 answer. It is not platform
 availability or an error budget, and it cannot satisfy a protected update's
 required telemetry. See the [inventory](metrics.md#platform-slo-and-local-diagnostics).
 

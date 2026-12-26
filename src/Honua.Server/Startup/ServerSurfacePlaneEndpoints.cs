@@ -9,6 +9,7 @@ using Honua.Import.RasterImport;
 using Honua.Import.TileCachePackage;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Extensions;
+using Honua.Infrastructure.Grpc;
 using Honua.Infrastructure.Hosting;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Monitoring;
@@ -320,11 +321,12 @@ internal static class ServerSurfacePlaneEndpoints
         if (options.SurfacePlane.IncludesAdmin)
         {
             app.MapGrpcService<Honua.Server.Features.Spec.HonuaSpecService>()
+                .WithBodyLimitRefusal()
                 .RequireAdminAuthorization()
                 .WithRouteAgentRule("/PlanSpec", "Changes nothing.");
         }
 
-        app.MapGrpcHealthChecksService();
+        app.MapGrpcHealthChecksService().WithMessageSizeLimit(HealthMessageBytes);
 
         if (app.Environment.IsDevelopment())
         {
@@ -337,6 +339,9 @@ internal static class ServerSurfacePlaneEndpoints
     }
 
 #if !HONUA_EXCLUDE_GRPC
+    // A health request holds one service name.
+    private const int HealthMessageBytes = 4096;
+
     private static readonly string[] _planRpcSuffixes =
         ["/ValidatePlan", "/DryRunPlan", "/ExecutePlan", "/ExecutePlanStream", "/SubmitJob"];
 
@@ -354,20 +359,20 @@ internal static class ServerSurfacePlaneEndpoints
     private static void MapPublicGrpcServices(WebApplication app, IReadOnlySet<string> enabledProtocols)
     {
         Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.DeclareRequestKinds(
-            app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>());
+            app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>().WithBodyLimitRefusal());
         Honua.Server.Features.Protocols.Grpc.AttachmentDownloadEndpoints.MapAttachmentDownloadEndpoints(app);
-        DeclarePlanRequests(app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>());
+        DeclarePlanRequests(app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>().WithBodyLimitRefusal());
         if (enabledProtocols.Contains("scene")
             && CapabilityFlagOptions.IsExperimentalEnabled(app.Configuration, "scene.catalog"))
         {
-            app.MapGrpcService<Honua.Scene.Grpc.HonuaSceneGrpcService>();
+            app.MapGrpcService<Honua.Scene.Grpc.HonuaSceneGrpcService>().WithBodyLimitRefusal();
         }
         if (enabledProtocols.Contains("scene")
             && CapabilityFlagOptions.IsExperimentalEnabled(app.Configuration, "serve.3d-tiles-scene"))
         {
-            app.MapGrpcService<Honua.Scene.Grpc.HonuaTileGrpcService>();
+            app.MapGrpcService<Honua.Scene.Grpc.HonuaTileGrpcService>().WithBodyLimitRefusal();
         }
-        app.MapGrpcService<Honua.Scene.Grpc.HonuaElevationGrpcService>();
+        app.MapGrpcService<Honua.Scene.Grpc.HonuaElevationGrpcService>().WithBodyLimitRefusal();
     }
 #endif
 }

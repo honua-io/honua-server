@@ -98,6 +98,8 @@ public sealed class PublishLayerRequest
     [StringLength(64)]
     public string? ServiceName { get; init; }
 
+    public bool RequireNewService { get; init; }
+
     [Range(0, int.MaxValue)]
     public int? ServiceLayerIndex { get; init; }
 

@@ -79,10 +79,13 @@ public sealed partial class FeatureServerReplicaSyncTests
 
     private sealed class ConcurrentUploadWriter(IFeatureWriter inner, ConcurrentUploadGate gate) : IFeatureWriter
     {
-        public Task<IFeatureWriterTransaction> BeginTransactionAsync(
+        public async Task<IFeatureWriterTransaction> BeginTransactionAsync(
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
             CancellationToken cancellationToken = default)
-            => inner.BeginTransactionAsync(isolationLevel, cancellationToken);
+        {
+            var transaction = await inner.BeginTransactionAsync(isolationLevel, cancellationToken);
+            return gate.ObjectId == 0 ? transaction : new ConcurrentUploadTransaction(transaction, inner, gate);
+        }
 
         public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
             => inner.CreateAsync(layerId, feature, cancellationToken);
@@ -93,27 +96,47 @@ public sealed partial class FeatureServerReplicaSyncTests
         public Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
             => inner.DeleteAsync(layerId, featureId, cancellationToken);
 
+        public Task<FeatureEditResult> ApplyEditsAsync(
+            int layerId,
+            FeatureEditBatch editBatch,
+            CancellationToken cancellationToken = default)
+            => inner.ApplyEditsAsync(layerId, editBatch, cancellationToken);
+    }
+
+    // Commits a foreign edit of the same feature right after the upload commits.
+    private sealed class ConcurrentUploadTransaction(
+        IFeatureWriterTransaction upload,
+        IFeatureWriter foreignWriter,
+        ConcurrentUploadGate gate) : IFeatureWriterTransaction
+    {
+        private int _layerId;
+        private Feature _uploaded;
+
         public async Task<FeatureEditResult> ApplyEditsAsync(
             int layerId,
             FeatureEditBatch editBatch,
             CancellationToken cancellationToken = default)
         {
-            var result = await inner.ApplyEditsAsync(layerId, editBatch, cancellationToken);
-            if (gate.ObjectId == 0 || editBatch.Updates.Length != 1 || editBatch.Updates[0].Id != gate.ObjectId)
-            {
-                return result;
-            }
-
-            gate.ObjectId = 0;
+            var result = await upload.ApplyEditsAsync(layerId, editBatch, cancellationToken);
+            _layerId = layerId;
+            _uploaded = editBatch.Updates.Single(update => update.Id == gate.ObjectId);
             gate.OwnEvidence = result.UpdateResults.Single().OperationEvidence;
-            var foreign = editBatch.Updates[0] with
-            {
-                Attributes = editBatch.Updates[0].Attributes.SetItem("name", "foreign-after-upload")
-            };
-            var foreignResult = await inner.ApplyEditsAsync(layerId,
-                FeatureEditBatch.Create(updates: [foreign]), cancellationToken);
-            gate.ForeignEvidence = foreignResult.UpdateResults.Single().OperationEvidence;
             return result;
         }
+
+        public async Task<FeatureWriterTransactionCommitOutcome> CommitAsync(CancellationToken cancellationToken = default)
+        {
+            var outcome = await upload.CommitAsync(cancellationToken);
+            gate.ObjectId = 0;
+            var foreign = _uploaded with { Attributes = _uploaded.Attributes.SetItem("name", "foreign-after-upload") };
+            var foreignResult = await foreignWriter.ApplyEditsAsync(
+                _layerId, FeatureEditBatch.Create(updates: [foreign]), cancellationToken);
+            gate.ForeignEvidence = foreignResult.UpdateResults.Single().OperationEvidence;
+            return outcome;
+        }
+
+        public Task RollbackAsync(CancellationToken cancellationToken = default) => upload.RollbackAsync(cancellationToken);
+
+        public ValueTask DisposeAsync() => upload.DisposeAsync();
     }
 }

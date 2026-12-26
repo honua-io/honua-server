@@ -173,7 +173,8 @@ failure without creating duplicate features. When the header is present, the fir
 request that commits at least one row records its full response keyed by the
 `(caller, serviceId, layerId, key)` tuple; any later request that repeats the same key
 within the dedupe window (24 hours) replays that original response — the same `objectId`s,
-with `success: true` — instead of re-applying the edit. This is the server-side contract the
+with `success: true` — instead of re-applying the edit. `append`, `calculate` and the
+service-level `applyEdits` honour the header in the same way. This is the server-side contract the
 Honua SDKs and field clients rely on for true at-most-once semantics.
 
 Contract details:
@@ -187,6 +188,19 @@ Contract details:
   key id) is refused with a 400 when it sends a key.
 - Only requests that committed rows are recorded; a fully-failed/no-op request is not
   recorded, so it can be retried fresh.
+- On managed layers the response is committed in the same transaction as the edit, so a retry
+  gets it for the whole window, also after a server restart, a lost commit acknowledgement or
+  on another server. A layer stored in an external database cannot do this: its key stays
+  reserved for the whole window until the response is recorded. If the outcome is not known,
+  for example because the server stopped in between, a retry keeps receiving `409`; query the
+  layer to see whether the edit was applied before you send it with a new key. An edit that
+  failed before its commit frees the key of that layer; a service-level request can keep its
+  own key reserved for a short time, and a retry receives `409` until then. If the key cannot
+  be reserved, the edit is refused with `503` and nothing is written.
+- A service-level `applyEdits` with `rollbackOnFailure=false` commits each layer separately.
+  A retry returns the recorded response, including the layers that failed. If the server
+  stopped before it recorded that response, a retry returns the result of each layer that
+  committed and applies the others.
 - The store is in the system database when one is configured (durable and atomic across
   replicas) and falls back to an in-process window otherwise. While an edit is executing, its key is
   *reserved*: a second request carrying the same key while the first is still in flight is
@@ -199,10 +213,9 @@ Contract details:
   `rollbackOnFailure` validation failure, a confirmed rollback, or a completed write that
   changed no rows. A sequential retry then re-attempts the edit instead of colliding with a
   finished request's leftover reservation. If a write was dispatched but failed without a
-  definitive outcome (for example, cancellation or a transport fault part-way through a
-  non-transactional batch), the reservation is retained until it expires and an immediate
-  same-key retry receives `409`; this safety bias prevents duplicating rows that may already
-  have committed.
+  definitive outcome (for example, cancellation or a transport fault), the reservation is
+  retained and an immediate same-key retry receives `409`. Once the reservation expires, a
+  retry returns the committed response, or applies the edit if nothing was committed.
 
 #### synchronizeReplica directions and restarts
 
@@ -373,7 +386,7 @@ raster layer identifier.
 | estimateExportTilesSize, exportTiles | Partial | Estimates and exports bounded WebMercatorQuad image tiles to configured cloud file storage (`local`, S3, Azure Blob). **Synchronous:** `storageFormat=zip` (default) writes a flat `{z}/{x}/{y}.ext` ZIP; `storageFormat=tpk` (or `tilePackage=true`) writes a tile-service exploded-cache **TPK** package (`v101/<cache>/_alllayers/...` + `conf.xml`/`conf.cdi`). **Asynchronous:** an explicit Compact Cache V2 negotiation (`storageFormatType=esriMapCacheStorageModeCompactV2`, or `storageFormat=tpkx`/`compact`/`compactv2`) submits a durable job returning the GeoServices REST `{ jobId, jobStatus }` envelope and produces a **TPKX 1.0** archive of Compact Cache V2 `.bundle` files. The durable path requires the tile-export job runtime (an execution job store). |
 | exportTiles job child resources (`jobs/{jobId}`, `.../cancel`, `.../results/out_service_url`) | Implemented | Durable asynchronous exportTiles lifecycle on both the numeric-layer and service-name routes. |
 | computeCacheInfo | Partial | Returns a spec-shaped `cacheInfo` extent for dynamic ImageServer layers and intentionally omits `tileInfo`/`cacheType` until a formal GeoServices REST-style raster tile cache is configured. The loose-object tile GET cache is operational storage, not advertised cache metadata. |
-| computeClassStatistics | Partial | Computes per-class statistical signatures over the `classDescriptions` training AOIs: per-class pixel count, per-band mean vector, per-band min/max/stddev, and the band-by-band **sample** covariance matrix (divided by n-1). Reads AOI pixels through the shared raster analytics path (the same clip+merge primitive `computeStatisticsHistograms` uses); a single raster or a layer mosaic (`rasterIds` + `mosaicRule`) and a `bandIds` subset are supported. Per-class analysis is memory-bounded by a configurable pixel budget (`GeoServices:ImageServer:ClassStatistics:MaxPixelsPerClass`) — an AOI whose bounding box exceeds it is rejected rather than truncated. `renderingRule` and `multidimensionalDefinition` are explicitly rejected (501): signatures are computed on source pixels. Tile-streaming an AOI larger than the budget is deferred follow-up. |
+| computeClassStatistics | Partial | Computes per-class statistical signatures over the `classDescriptions` training AOIs: per-class pixel count, per-band mean vector, per-band min/max/stddev, and the band-by-band **sample** covariance matrix (divided by n-1). Reads AOI pixels through the shared raster analytics path (the same clip+merge primitive `computeStatisticsHistograms` uses); a single raster or a layer mosaic (`rasterIds` + `mosaicRule`) and a `bandIds` subset are supported. Per-class analysis is memory-bounded by a configurable pixel budget (`GeoServices:ImageServer:ClassStatistics:MaxPixelsPerClass`) — an AOI whose bounding box exceeds it is rejected rather than truncated. Merging the areas of the classes has [fixed limits](../configuration/environment-variables.md#imageserver-training-areas); a request over them returns 400. `renderingRule` and `multidimensionalDefinition` are explicitly rejected (501): signatures are computed on source pixels. Tile-streaming an AOI larger than the budget is deferred follow-up. |
 | raster-function chain validation | Not implemented (no route) | **There is no `computeClass` route** — GeoServices REST has no such operation, and Honua's chain analyzer is an internal helper, deliberately not exposed (`ImageServerAnalyzeHandler`). Chain validation is reached *through* the operations that execute a chain: a `renderingRule` is validated and planned as part of `exportImage`/`identify`/`computeStatisticsHistograms` (`Identity`, `Stretch`, `Colormap`, `Clip`, `ExtractBand`, depth ≤ 8), where `exportImage` and `identify` execute the `Stretch`, `Colormap` (explicit stops, named `ColorrampName`, or an inline algorithmic/multipart `Colorramp` object), `Clip` (including `ClippingType=1` keep-inside and `ClippingType=2` keep-outside), and `ExtractBand` portions. Unknown functions return 400; recognized-but-unsupported chains return 501. |
 | calculateVolume | Partial | Computes cut/fill volumes and the 2D surface area of each area-of-interest polygon against the layer's associated DEM (`raster_sensor_metadata.dem_source`), integrating `Σ (elevation − basePlane) · pixelArea` over the DEM pixels inside the AOI through the same shared clip primitive `computeClassStatistics` uses. Only a **constant base plane** is supported; the AOI is bounded by a per-operation pixel budget (over-budget returns 400); a raster with no modeled DEM returns 501 rather than a fabricated volume. |
 | computeTiePoints | Partial | Returns the raster's **pre-registered control points / GCPs** from its sensor metadata, passed through verbatim and bounded to 10,000 points per response. Automatic feature detection / descriptor matching (how GeoServices REST *derives* tie points) needs a computer-vision dependency this repository bars, so it is out of scope by design: a raster with no modeled control points returns 501 rather than a fabricated result. |
@@ -447,6 +460,8 @@ Geometry Service request budgets:
   per-geometry vertex limit before it is sampled; a geometry over it returns a 400 error.
   `distance` samples both geometries under the same limit, and also returns a 400 error
   when their sampled vertex counts multiply to more than 10,000,000.
+  A planar `distance` has a [fixed limit](../configuration/environment-variables.md#fixed-request-limits)
+  on the comparisons it makes.
 - Every operation that returns geometries counts the result geometries it builds. One
   request may build twice the geometry text it sent, or an allowance if that is larger:
   `Limits:Edits:MaxPayloadSize` for a signed-in caller and a quarter of it for a caller

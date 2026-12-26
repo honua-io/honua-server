@@ -25,6 +25,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public bool GeometryOmitted { get; init; }
     }
 
+    private readonly record struct GeometryGuardChecks(Func<string, string> IsFinite)
+    {
+        public bool PointsOnly { get; init; }
+    }
+
     private readonly record struct GeometryGuardParts(string Column, string Condition, string Expression);
 
     private string OmissionLayerId =>
@@ -34,7 +39,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 ? _resource.Metadata.Name
                 : LayerName;
 
-    private GeometryGuardParts? TryBuildGeometryGuardParts(FeatureQuery query, Func<string, string> isFinite)
+    private GeometryGuardParts? TryBuildGeometryGuardParts(FeatureQuery query, GeometryGuardChecks checks)
     {
         if (_geometryColumn == null)
         {
@@ -46,16 +51,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var projectsGeographicStorage = GeographicSridClassifier.IsGeographicSrid(_storageSrid)
             && !GeographicSridClassifier.IsGeographicSrid(outputSrid)
             && !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid);
-        var condition = isFinite(column);
+        var condition = checks.IsFinite(column);
+        var projected = column;
         if (projectsGeographicStorage)
         {
-            condition += " AND " + FiniteGeometrySql.IsInsideGeographicRange(column);
+            condition += " AND " + FiniteGeometrySql.IsNearGeographicRange(column);
+            projected = checks.PointsOnly
+                ? DatumTransformSql.TurnPointIntoLongitudeRange(column)
+                : DatumTransformSql.TurnIntoLongitudeRange(column, _storageSrid);
         }
 
         // The Mercator clamp reads its input for each ordinate and shape. Guard the whole projection once.
         var geometryExpression = outputSrid == _storageSrid
             ? column
-            : DatumTransformSql.BuildTransformExpression(column, outputSrid, query.OutputDatumTransformation, _storageSrid);
+            : DatumTransformSql.BuildTransformExpression(projected, outputSrid, query.OutputDatumTransformation, _storageSrid);
         return new GeometryGuardParts(column, condition, geometryExpression);
     }
 

@@ -224,6 +224,137 @@ public class PrintingToolsRequestHandlerTests
         JobSecurityScope.Current.Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData("ApiKey")]
+    [InlineData("Bearer")]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task ProcessPrintJob_StoredResultFile_IsReadableBySubmitterAndHiddenFromOthers(string scheme)
+    {
+        var tempDirectory = Path.Join(Path.GetTempPath(), $"honua-print-owner-{Guid.NewGuid():N}");
+        try
+        {
+            using var tempFiles = CreateTempFileService(tempDirectory);
+            PrintProgress? completed = null;
+            await using var services = CreatePrintJobServices(tempFiles, p => completed = p);
+            var submitter = CreatePrintSubmitter(scheme, isPrimary: true);
+            var otherCaller = CreatePrintSubmitter(scheme, isPrimary: false);
+            var job = new PrintJob(
+                "print-owner-1",
+                CreateMinimalWebMap(),
+                "PNG32",
+                "MAP_ONLY",
+                96,
+                1,
+                JobSecurityContextCapture.Capture(submitter, new RbacOptions()))
+            {
+                TemporaryFileOwnerKey = TemporaryFilePrincipalKey.ResolveForStorage(submitter)
+            };
+
+            using var worker = new PrintingToolsBackgroundService(
+                Channel.CreateUnbounded<PrintJob>(),
+                services.GetRequiredService<IServiceScopeFactory>(),
+                new PrintJobCancellationTokens(),
+                NullLogger<PrintingToolsBackgroundService>.Instance);
+            var process = typeof(PrintingToolsBackgroundService).GetMethod("ProcessJobCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            await (Task)process.Invoke(worker, [job, CancellationToken.None])!;
+
+            completed.Should().NotBeNull();
+            var fileId = Path.GetFileName(completed!.DownloadUrl)!;
+            var submitterFile = await tempFiles.GetTemporaryFileAsync(fileId, submitter);
+            submitterFile.Should().NotBeNull("the submitter must be able to read the completed print job file");
+            submitterFile!.Value.contentType.Should().Be("image/png");
+            submitterFile.Value.data.Should().StartWith(new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+            (await tempFiles.GetTemporaryFileAsync(fileId, otherCaller)).Should().BeNull();
+            (await tempFiles.GetTemporaryFileAsync(fileId, principal: null)).Should().BeNull();
+        }
+        finally
+        {
+            if (Directory.Exists(tempDirectory))
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+    }
+
+    private static FileSystemTemporaryFileService CreateTempFileService(string storageDirectory)
+        => new(
+            Options.Create(new TemporaryFileOptions
+            {
+                StorageDirectory = storageDirectory,
+                DefaultExpiration = TimeSpan.FromMinutes(5),
+                BaseUrl = "/temp"
+            }),
+            NullLogger<FileSystemTemporaryFileService>.Instance);
+
+    private static ServiceProvider CreatePrintJobServices(
+        ITemporaryFileService tempFiles,
+        Action<PrintProgress> onCompleted)
+    {
+        var progress = Substitute.For<IUniversalProgressStore>();
+        progress.SetProgressAsync(Arg.Any<string>(), Arg.Any<IOperationProgress>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                if (call.Arg<IOperationProgress>() is PrintProgress { Status: OperationStatus.Completed } p)
+                {
+                    onCompleted(p);
+                }
+
+                return Task.CompletedTask;
+            });
+
+        var graph = Substitute.For<IMetadataV2GraphProvider>();
+        graph.GetCurrentAsync(Arg.Any<CancellationToken>())
+            .Returns(new MetadataV2GraphSnapshot(new MetadataV2Graph(), "print-test", DateTimeOffset.UnixEpoch));
+
+        return new ServiceCollection()
+            .AddSingleton(progress)
+            .AddSingleton(graph)
+            .AddSingleton(Substitute.For<IResourceValidator>())
+            .AddSingleton(Substitute.For<IFeatureReader>())
+            .AddSingleton(Substitute.For<ILayerStyleCatalog>())
+            .AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator())
+            .AddSingleton(tempFiles)
+            .BuildServiceProvider();
+    }
+
+    private static ClaimsPrincipal CreatePrintSubmitter(string scheme, bool isPrimary)
+    {
+        var principal = scheme == "ApiKey"
+            ? new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.Name, isPrimary ? "admin" : "other"),
+                new Claim(ClaimTypes.Role, "admin"),
+                new Claim("auth_type", isPrimary ? "admin" : "admin-api-key"),
+                new Claim("api_key_id", (isPrimary ? ApiKeyAuthenticationHandler.BootstrapAdminActorId : Guid.NewGuid()).ToString("D"))
+            ], AuthenticationExtensions.ApiKeyScheme))
+            : new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim("sub", isPrimary ? "user-1" : "user-2"),
+                new Claim("iss", "https://idp.example"),
+                new Claim("tid", "tenant-a")
+            ], "Bearer"));
+        CanonicalSecurityActor.StampRequestBinding(principal, scheme == "ApiKey" ? null : "tenant-a");
+        return principal;
+    }
+
+    private static WebMapDefinition CreateMinimalWebMap()
+        => new()
+        {
+            MapOptions = new WebMapExtent
+            {
+                Extent = new WebMapBbox
+                {
+                    Xmin = -122.5,
+                    Ymin = 37.5,
+                    Xmax = -122.0,
+                    Ymax = 38.0,
+                    SpatialReference = new WebMapSpatialReference { Wkid = 4326 }
+                }
+            },
+            OperationalLayers = [],
+            ExportOptions = new WebMapExportOptions { Dpi = 96, OutputSize = [64, 64] }
+        };
+
     [UnitTest]
     [Protocol(TestProtocols.PrintingTools)]
     public async Task JobStatus_DifferentSubmitter_ReturnsNotFound()

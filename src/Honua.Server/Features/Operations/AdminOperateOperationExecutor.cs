@@ -15,6 +15,11 @@ namespace Honua.Server.Features.Operations;
 internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOperationDryRunExecutor
 {
     public const string HttpClientName = "admin-operate-operation-loopback";
+    private const string CoordinatedReleaseRollbackOperationId = "admin.metadata.coordinated-releases.rollback";
+
+    private bool IsCoordinatedReleaseRollback =>
+        string.Equals(OperationId, CoordinatedReleaseRollbackOperationId, StringComparison.Ordinal);
+
     private readonly IAdminHttpOperationDefinition _definition;
     private readonly IOperationDescriptor _descriptor;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -328,12 +333,16 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
             {
                 var failureDetails = AddStatusCode(result.Details, (int)response.StatusCode);
                 AdminLoopbackRetryability.Apply(response, current, failureDetails);
+                var status = IsCoordinatedReleaseRollback
+                    && response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable
+                    ? OperationHandleStatus.Indeterminate
+                    : OperationHandleStatus.Failed;
                 return new OperationHandle
                 {
                     OperationInstanceId = operationInstanceId,
                     OperationId = OperationId,
                     CorrelationId = correlationId,
-                    Status = OperationHandleStatus.Failed,
+                    Status = status,
                     CreatedAt = now,
                     UpdatedAt = now,
                     Reason = AdminApiFailureReason.Describe(context, $"Admin API returned HTTP {(int)response.StatusCode} ({response.StatusCode})", payload),
@@ -353,8 +362,86 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
                 UpdatedAt = now,
                 Result = result,
             };
+            if (IsCoordinatedReleaseRollback)
+            {
+                return MapCoordinatedReleaseRollbackOutcome(completed, payload);
+            }
+
             return response.StatusCode == System.Net.HttpStatusCode.Accepted ? AsQueued(completed, payload) : completed;
         }
+    }
+
+    // The rollback REST route returns HTTP 200 with the release's current state, so HTTP 200 alone
+    // does not mean rollback finished; HTTP 503 means the outcome is unknown.
+    private OperationHandle MapCoordinatedReleaseRollbackOutcome(OperationHandle completed, string payload)
+    {
+        var (rawStatus, errorMessage) = ReadCoordinatedReleaseState(payload);
+        var (status, reason, summary) = rawStatus?.ToLowerInvariant() switch
+        {
+            "rolledback" => (
+                OperationHandleStatus.Completed,
+                (string?)null,
+                completed.Result!.Summary),
+            "rollbackrequested" or "reconciling" or "submitted" => (
+                OperationHandleStatus.Running,
+                (string?)null,
+                $"{_definition.Title} is in progress ({rawStatus})."),
+            "failed" => (
+                OperationHandleStatus.Failed,
+                errorMessage ?? $"Coordinated release rollback ended in status '{rawStatus}'.",
+                $"{_definition.Title} failed ({rawStatus})."),
+            "manualinterventionrequired" => (
+                OperationHandleStatus.Indeterminate,
+                errorMessage ?? $"Coordinated release requires manual intervention ({rawStatus}).",
+                $"{_definition.Title} outcome is indeterminate ({rawStatus})."),
+            _ => (
+                OperationHandleStatus.Indeterminate,
+                rawStatus is null
+                    ? $"{_definition.Title} returned HTTP 200 without a release status."
+                    : errorMessage ?? $"Coordinated release rollback returned unexpected status '{rawStatus}'.",
+                $"{_definition.Title} outcome is indeterminate."),
+        };
+        return completed with
+        {
+            Status = status,
+            Reason = reason,
+            Result = completed.Result! with { Summary = summary },
+        };
+    }
+
+    private static (string? Status, string? ErrorMessage) ReadCoordinatedReleaseState(string payload)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return (null, null);
+            }
+
+            return (
+                ReadNonEmptyString(document.RootElement, "status"),
+                ReadNonEmptyString(document.RootElement, "errorMessage"));
+        }
+        catch (JsonException)
+        {
+            return (null, null);
+        }
+    }
+
+    private static string? ReadNonEmptyString(JsonElement obj, string propertyName)
+    {
+        foreach (var property in obj.EnumerateObject())
+        {
+            if (string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind == JsonValueKind.String)
+            {
+                var value = property.Value.GetString();
+                return string.IsNullOrWhiteSpace(value) ? null : value;
+            }
+        }
+
+        return null;
     }
 
     // HTTP 202 means a background job was started, not that the work finished.

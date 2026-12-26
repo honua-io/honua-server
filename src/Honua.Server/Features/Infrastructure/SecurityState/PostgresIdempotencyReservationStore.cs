@@ -83,6 +83,25 @@ internal sealed class PostgresIdempotencyReservationStore(JobStoreDatabase datab
             StatementRepeat.NotAfterSend,
             cancellationToken);
 
+    public Task<bool> ExtendAsync(
+        IdempotencyReservation reservation,
+        TimeSpan reservationWindow,
+        CancellationToken cancellationToken)
+        => database.ExecuteAsync(
+            async (connection, _, token) =>
+            {
+                await using var command = new NpgsqlCommand(
+                    $"""
+                    UPDATE {_reservations} SET expires_at = now() + @lifetime
+                    WHERE scope_hash = @scope_hash AND reservation_token = @reservation_token AND receipt IS NULL
+                    """,
+                    connection);
+                AddReservationParameters(command, reservation, reservationWindow);
+                return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false) == 1;
+            },
+            StatementRepeat.SafeToRepeat,
+            cancellationToken);
+
     public Task ReleaseAsync(IdempotencyReservation reservation, CancellationToken cancellationToken)
         => database.ExecuteAsync(
             async (connection, token) =>

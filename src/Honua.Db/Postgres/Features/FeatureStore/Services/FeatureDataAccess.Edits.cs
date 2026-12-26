@@ -50,10 +50,21 @@ internal sealed class GeometryRequiredForCreateException : Exception
     }
 }
 
+internal sealed class GeometryRequiredForUpdateException : Exception
+{
+    public GeometryRequiredForUpdateException(Exception innerException)
+        : base(FeatureDataAccess.GeometryRequiredForUpdateMessage, innerException)
+    {
+    }
+}
+
 internal sealed partial class FeatureDataAccess
 {
     internal const string GeometryRequiredForCreateMessage =
         "Geometry is required for create operation on a spatial layer";
+
+    internal const string GeometryRequiredForUpdateMessage =
+        "Geometry is required for update operation on a spatial layer";
 
     internal static bool IsGeometryColumn(string? columnName)
     {
@@ -1375,7 +1386,8 @@ internal sealed partial class FeatureDataAccess
         ArgumentNullException.ThrowIfNull(transaction);
         ArgumentNullException.ThrowIfNull(writeReceipt);
 
-        if (receipt is { } claim)
+        var written = false;
+        if (receipt is { } claim && (!claim.OnlyWhenRowsCommitted || HasWrittenRows(result)))
         {
             if (result.WasRolledBack)
             {
@@ -1409,11 +1421,16 @@ internal sealed partial class FeatureDataAccess
                 await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
                 return new StagedEditCommit(ReceiptDurable: false, SupersededByExistingReceipt: true);
             }
+
+            written = true;
         }
 
         await CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
-        return new StagedEditCommit(receipt is not null, SupersededByExistingReceipt: false);
+        return new StagedEditCommit(written, SupersededByExistingReceipt: false);
     }
+
+    private static bool HasWrittenRows(FeatureEditResult result)
+        => result.CreatedCount + result.UpdatedCount + result.DeletedCount > 0;
 
     private async Task<FeatureEditResult> CommitStagedResultAsync(
         NpgsqlConnection connection,
@@ -1660,14 +1677,43 @@ internal sealed partial class FeatureDataAccess
         command.Parameters.Add(KeptAttributeNames(feature));
         AddOwnerGuardParameters(command, ownerGuard);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await ExecuteUpdateCommandAsync(
+                command,
+                new UpdateCommandTarget { LayerId = layerId, FeatureId = feature.Id },
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
 
-        if (!await reader.ReadAsync(cancellationToken))
+    private readonly struct UpdateCommandTarget
+    {
+        public required int LayerId { get; init; }
+        public required long FeatureId { get; init; }
+    }
+
+    private async Task<Feature> ExecuteUpdateCommandAsync(
+        NpgsqlCommand command,
+        UpdateCommandTarget target,
+        CancellationToken cancellationToken)
+    {
+        try
         {
-            throw new ResourceNotFoundException($"Feature with ID {feature.Id} not found in layer {layerId}");
-        }
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
 
-        return ReadFeature(reader, _writtenRow);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw new ResourceNotFoundException($"Feature with ID {target.FeatureId} not found in layer {target.LayerId}");
+            }
+
+            return ReadFeature(reader, _writtenRow);
+        }
+        catch (PostgresException ex) when (IsGeometryNotNullViolation(ex))
+        {
+            // A null-geometry update against a non-nullable geometry column surfaces as
+            // a clean validation error rather than a raw provider constraint violation.
+            // This maps only the database's own decision (the NOT NULL constraint
+            // actually fired), so nullable geometry columns can still clear geometry.
+            throw new GeometryRequiredForUpdateException(ex);
+        }
     }
 
     private async Task<DeleteOutcome> DeleteWithConnectionAsync(
@@ -2546,9 +2592,10 @@ internal sealed partial class FeatureDataAccess
             ResourceNotFoundException => "Feature not found.",
             FeatureEditPreconditionFailedException => "The feature was modified by another writer; the supplied precondition no longer matches.",
             ResourceConflictException => "The operation conflicted with existing data.",
-            // GeometryRequiredForCreateException carries a fixed, client-safe message
-            // (no provider internals) so it is surfaced verbatim.
+            // GeometryRequiredForCreateException and GeometryRequiredForUpdateException carry
+            // fixed, client-safe messages (no provider internals) so they are surfaced verbatim.
             GeometryRequiredForCreateException => GeometryRequiredForCreateMessage,
+            GeometryRequiredForUpdateException => GeometryRequiredForUpdateMessage,
             RowSecurityWriteCheckFailedException => RowSecurityWriteCheckFailedMessage,
             ValidationException => "Invalid feature data.",
             ArgumentException => "Invalid feature data.",
@@ -2600,6 +2647,7 @@ internal sealed partial class FeatureDataAccess
             || exception is FeatureEditPreconditionFailedException
             || exception is ResourceConflictException
             || exception is GeometryRequiredForCreateException
+            || exception is GeometryRequiredForUpdateException
             || exception is ValidationException
             || exception is ArgumentException;
 }

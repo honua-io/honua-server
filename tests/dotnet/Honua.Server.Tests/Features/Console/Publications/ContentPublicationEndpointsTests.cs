@@ -353,10 +353,10 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
         result!.CreatedPublicLinkToken.Should().Be("raw-secret-token");
         result.CreatedPublicLinkId.Should().NotBeNullOrEmpty();
         result.Route.Policy.Visibility.Should().Be(ContentPublicationVisibility.Public);
-        // The stored link carries only a hash, never the raw token.
+        // The answer names the link; neither the raw token nor its hash is part of it.
         var link = result.Route.Policy.PublicLink.Links.Should().ContainSingle().Subject;
-        link.TokenHash.Should().NotBeNullOrEmpty();
-        link.TokenHash.Should().NotContain("raw-secret-token");
+        link.LinkId.Should().Be(result.CreatedPublicLinkId);
+        link.TokenHash.Should().BeNull();
     }
 
     [IntegrationTest]

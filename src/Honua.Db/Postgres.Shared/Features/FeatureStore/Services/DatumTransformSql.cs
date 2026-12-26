@@ -106,7 +106,7 @@ internal static class DatumTransformSql
         {
             var wgs84 = SpatialReference.WGS84.Wkid.ToString(CultureInfo.InvariantCulture);
             var source = fromSrid.ToString(CultureInfo.InvariantCulture);
-            var sourceEdges = "ST_Segmentize(f.g, GREATEST(ST_XMax(f.g) - ST_XMin(f.g), ST_YMax(f.g) - ST_YMin(f.g), 1e-9) / 32)";
+            var sourceEdges = "ST_Segmentize(f.g, GREATEST(ST_XMax(f.g) - ST_XMin(f.g), ST_YMax(f.g) - ST_YMin(f.g), 1e-9) / 512)";
             clipped = $"ST_Transform(ST_Segmentize(ST_ClipByBox2D(ST_Transform({sourceEdges}, {wgs84}), a.box), {densify}), {source})";
         }
 
@@ -274,7 +274,7 @@ internal static class DatumTransformSql
         return "CASE ST_GeometryType(" + operand + ") "
             + "WHEN 'ST_Point' THEN " + point + " "
             + "WHEN 'ST_MultiPoint' THEN (SELECT ST_Multi(ST_Collect(" + dumpedPoint + ")) FROM ST_Dump(" + operand + ") AS pt) "
-            + "ELSE " + ClipToWebMercatorBand(operand, BuildWebMercatorClipEnvelope(sourceSridSql)) + " END";
+            + "ELSE " + ClipToLongitudeRange(operand, BuildWebMercatorClipEnvelope(sourceSridSql)) + " END";
     }
 
     // Longitude repeats every 360 degrees, so the part of a shape past the antimeridian is moved to
@@ -282,7 +282,7 @@ internal static class DatumTransformSql
     // itself and is only clipped, and so is one that passes 180 by rounding alone (about 1 cm).
     // Clipping drops Z from some parts only on some GEOS versions, and parts of mixed dimension
     // cannot be collected, so the moved parts are two-dimensional.
-    private static string ClipToWebMercatorBand(string operand, string envelope)
+    private static string ClipToLongitudeRange(string operand, string envelope)
     {
         var (xMin, xMax) = ("ST_XMin(" + operand + ")", "ST_XMax(" + operand + ")");
         var clipped = "ST_ClipByBox2D(" + operand + ", " + envelope + ")";
@@ -292,6 +292,26 @@ internal static class DatumTransformSql
             + "WHERE NOT ST_IsEmpty(turned.part)), " + clipped + ") "
             + "ELSE " + clipped + " END";
     }
+
+    // A projection has one place for each longitude, so a shape is moved, or cut at the antimeridian, before
+    // it is projected. A shape already in range passes unchanged with its Z and M.
+    public static string TurnIntoLongitudeRange(string operand, int sourceSrid)
+    {
+        var world = FormattableString.Invariant($"ST_MakeEnvelope(-180, -90, 180, 90, {sourceSrid})");
+        return UnlessInLongitudeRange(operand, "CASE ST_GeometryType(" + operand + ") "
+            + "WHEN 'ST_Point' THEN " + TurnPoint(operand) + " "
+            + "WHEN 'ST_MultiPoint' THEN (SELECT ST_Multi(ST_Collect(" + TurnPoint("pt.geom") + ")) FROM ST_Dump(" + operand + ") AS pt) "
+            + "ELSE " + ClipToLongitudeRange(operand, world) + " END");
+    }
+
+    public static string TurnPointIntoLongitudeRange(string point)
+        => UnlessInLongitudeRange(point, TurnPoint(point));
+
+    private static string UnlessInLongitudeRange(string operand, string turned)
+        => "CASE WHEN ST_XMin(" + operand + ") >= -180 AND ST_XMax(" + operand + ") <= 180 THEN " + operand + " ELSE " + turned + " END";
+
+    private static string TurnPoint(string point)
+        => "ST_Translate(" + point + ", -360 * round(ST_X(" + point + ") / 360), 0)";
 
     private static string ClampPointLatitude(string point, string sourceSrid, string latitude)
     {

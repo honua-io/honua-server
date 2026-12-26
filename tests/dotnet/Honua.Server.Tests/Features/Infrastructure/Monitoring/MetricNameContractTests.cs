@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Honua.ServiceDefaults;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -38,10 +39,13 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
         @"^""(?<value>(?:[^""\\]|\\.)*)""$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex HonuaSeriesReference = new(
-        @"honua_[a-z0-9_]+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        @"\b(?:honua|raster)_[a-z0-9_]+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex Grouping = new(
+        @"\bby\s*\((?<labels>[^)]*)\)", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex YamlExpression = new(
-        @"^\s*expr:\s*(?<expr>.*)$",
+        @"^(?<indent> *)expr:[ \t]*(?<expr>.*(?:\r?\n(?:\k<indent> +\S.*|[ \t]*(?=\r?\n)))*)",
         RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.Multiline);
 
     private readonly WebApplicationFactory<Program> _factory;
@@ -212,11 +216,30 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public void CommittedRasterExpressions_GroupOnlyByLabelsTheInstrumentsSet()
+    {
+        var labels = CommittedPromqlExpressions()
+            .Where(committed => committed.Expression.Contains("raster_", StringComparison.Ordinal))
+            .SelectMany(committed => Grouping.Matches(committed.Expression))
+            .SelectMany(grouping => grouping.Groups["labels"].Value.Split(',', StringSplitOptions.TrimEntries))
+            .Distinct()
+            .Except(["le", "instance"])
+            .ToList();
+
+        labels.Should().NotBeEmpty();
+        CommittedPromqlExpressions().Should().Contain(
+            committed => committed.Path == "alerts.yml" && committed.Expression.Contains("raster_execution_queue_age"),
+            "an expression that spans several lines is checked too");
+        labels.Where(label => !RasterExecutionTelemetry.IsAllowedMetricDimension(label)).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public void CommittedPromqlExpressions_OnlyReferenceSeriesTheServerExports()
     {
         // The consumer half of the guard. Renaming a series is only half a break; the other half is
         // a dashboard or alert rule left pointing at the old name, which Prometheus answers with an
-        // empty vector and no error. Every `honua_`-prefixed identifier used inside a committed
+        // empty vector and no error. Every `honua_` or `raster_` identifier used inside a committed
         // PromQL expression must therefore resolve to a series this repository exports, to a label
         // name, or to an explicitly recorded known gap. Only expressions are scanned: prose in a
         // panel description may name a metric freely.

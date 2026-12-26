@@ -17,7 +17,7 @@ namespace Honua.Server.Tests.Hosting;
 [Protocol(TestProtocols.Infrastructure)]
 public sealed class SchemaFloorRefusalExitTests
 {
-    private const string PostgisImage = "postgis/postgis:18-3.6";
+    private const string PostgisImage = PostgresFixture.DefaultImage;
     private const string TestRunIdEnv = "HONUA_TEST_RUN_ID";
 
     private static readonly string[] InheritedKeysToRemove =

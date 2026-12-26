@@ -812,6 +812,8 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         return await _dataAccess.ApplyEditsAsync(layerId, editBatch, cancellationToken);
     }
 
+    public bool SupportsDurableReceipts => true;
+
     public async Task<FeatureEditApplication> ApplyEditsAsync(
         int layerId,
         FeatureEditBatch editBatch,

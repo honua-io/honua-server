@@ -61,12 +61,20 @@ internal sealed class ReplicaUploadLayerReceipts
             : null;
 
     internal Task<bool> RecordAsync(int publicLayerId, string reservationToken, LayerOutcome outcome)
+        => _store.RecordAsync(_keys[publicLayerId].Scope, reservationToken, RecordFor(publicLayerId, outcome));
+
+    internal EditReceiptClaim ClaimReceipt(int publicLayerId, string reservationToken)
+        => _store.ClaimReceipt(_keys[publicLayerId].Scope, reservationToken, _keys[publicLayerId].Fingerprint);
+
+    internal ReadOnlyMemory<byte> Encode(int publicLayerId, LayerOutcome outcome)
+        => DistributedReplicaUploadIdempotencyStore.Encode(RecordFor(publicLayerId, outcome));
+
+    private ReplicaUploadRecord RecordFor(int publicLayerId, LayerOutcome outcome)
     {
-        var key = _keys[publicLayerId];
         var result = outcome.Result;
-        return _store.RecordAsync(key.Scope, reservationToken, new ReplicaUploadRecord
+        return new ReplicaUploadRecord
         {
-            Fingerprint = key.Fingerprint,
+            Fingerprint = _keys[publicLayerId].Fingerprint,
             Failed = result.Failed,
             FailureDetails = result.FailureDetails.IsDefaultOrEmpty ? null : [.. result.FailureDetails],
             AppliedAdds = result.AppliedAdds,
@@ -74,7 +82,7 @@ internal sealed class ReplicaUploadLayerReceipts
             AppliedDeletes = result.AppliedDeletes,
             AddResults = outcome.AddResults is { } addResults ? [addResults] : null,
             EditResults = outcome.EditResults is { } editResults ? [editResults] : null
-        });
+        };
     }
 
     internal Task ReleaseAsync(int publicLayerId, string reservationToken)

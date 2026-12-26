@@ -637,6 +637,19 @@ public sealed class ContentPublicationService : IContentPublicationService
         {
             ValidateEmbedPolicy(embed);
         }
+
+        ValidatePublicLinks(policy.PublicLink?.Links ?? []);
+    }
+
+    private static void ValidatePublicLinks(IReadOnlyList<ContentPublicLink> links)
+    {
+        if (links.Any(ContentPublicLinkVerifier.LacksItsTokenHash))
+        {
+            throw new ContentPublicationValidationException(
+                "A public link with a token needs its token hash. Create the link with createPublicLink instead.",
+                code: "publication.publicLink.tokenHash.required",
+                path: "/policy/publicLink/links");
+        }
     }
 
     private static void ValidateVisibility(ContentPublicationVisibility visibility)

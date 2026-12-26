@@ -13,7 +13,7 @@ providers, plus the known per-provider quirks operators should account for.
 
 Honua provisions and authenticates into a **single durable role store**: SCIM,
 SAML, and OIDC all land in the same identity/role model rather than parallel stores. SCIM
-provisioning is RFC 7643/7644-conformant and provider-agnostic; SAML attribute mapping is
+provisioning follows RFC 7643 and RFC 7644 and is provider-agnostic; SAML attribute mapping is
 the main per-provider variable and is exercised by the conformance matrix tests.
 
 ## SAML 2.0 SSO
@@ -130,26 +130,41 @@ sign-in method, the server does not start unless `Scim:OidcIssuer` names the SAM
 With both OIDC and SAML enabled, SCIM provisions the one issuer named here; users of the
 other sign-in method keep the roles their IdP asserts.
 
+In this table, **Supported** means that an automated test sends the request as that provider publishes it.
+**Standard** means that the endpoint follows RFC 7643 and RFC 7644 and is tested with standard requests, but not with
+that provider's published request.
+
 | Capability | Okta | Entra ID | Auth0 | PingFederate |
 |---|---|---|---|---|
-| User create / replace (PUT) | Supported | Supported | Supported | Supported |
-| User deactivate (`active:false`) / delete | Supported | Supported | Supported | Supported |
-| User PATCH (active / roles) | Supported | Supported | Supported | Supported |
-| Group create / replace / delete | Supported | Supported | Supported | Supported |
-| Group membership PATCH (add / remove) | Supported | Supported | Supported | Supported |
-| Filtering + pagination (`filter`, `startIndex`, `count`) | Supported | Supported | Supported | Supported |
-| Bearer-token authentication | Supported | Supported | Supported | Supported |
-| Discovery documents (`/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas`) | Supported | Supported | Supported | Supported |
+| User lookup before create (`filter=userName eq "..."`) | Supported | Supported | Standard | Standard |
+| User create / replace (PUT) | Standard | Standard | Standard | Standard |
+| User deactivate (PATCH `active`) | Supported | Supported | Standard | Standard |
+| User delete | Standard | Standard | Standard | Standard |
+| User PATCH of other attributes | Not supported | Not supported | Not supported | Not supported |
+| Group create / replace (PUT) / delete | Standard | Standard | Standard | Standard |
+| Group rename (PATCH `displayName`) | Not supported | Not supported | Not supported | Not supported |
+| Group member add (PATCH `members`) | Standard | Supported | Standard | Standard |
+| Group member remove (PATCH `members` with a list) | Standard | Supported | Standard | Standard |
+| Group member remove (PATCH `members[value eq "..."]`) | Not supported | Not supported | Not supported | Not supported |
+| Pagination (`startIndex`, `count`) | Standard | Standard | Standard | Standard |
+| Bearer-token authentication | Standard | Standard | Standard | Standard |
+| Discovery documents (`/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas`) | Standard | Standard | Standard | Standard |
+
+Attribute names in a SCIM request are read without regard to case, and so are the `op` values of a PATCH. A PATCH
+`path` can also name the attribute with its schema URN. `active` can be a boolean or the text `true` or `false`.
+Answers use the names of the standard, such as `Resources` in a list.
+
+A user PATCH applies `active` only. A PATCH with no `path` that holds `active` and other attributes applies `active` and
+ignores the others; any other PATCH that is not supported is answered with `400` and changes nothing. Use PUT to change
+other attributes of a user or the name of a group. `excludedAttributes` is ignored: a group always lists its members.
 
 ### Known quirks
 
-- **Okta** — provisions users then assigns groups via group-membership PATCH; expects
-  `application/scim+json` and RFC 7644 `Operations` PATCH semantics (both supported).
-- **Entra ID** — drives membership changes through group PATCH `add`/`remove` value arrays
-  and probes `/scim/v2/Users?filter=userName eq "..."` before create; both are supported.
-- **Auth0** — provisions users via its SCIM client; group-to-role mapping flows through the
-  group display name (each SCIM group maps to a Honua role).
-- **PingFederate** — uses standard RFC 7644 PUT/PATCH; no Honua-specific deviation observed.
+- **Okta** — provisions users, then assigns groups with a group membership PATCH. It deactivates a user with a PATCH
+  that has no `path` and an object as `value`.
+- **Entra ID** — looks a user up with `/scim/v2/Users?filter=userName eq "..."` before it creates the user. Its PATCH
+  requests write `Add`, `Replace` and `Remove` with a capital letter, and can send `active` as text.
+- **Auth0** — group-to-role mapping flows through the group display name (each SCIM group maps to a Honua role).
 
 ## Not yet supported
 

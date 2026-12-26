@@ -1111,13 +1111,14 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var exception = action.Should().Throw<LayerPublishingException>().Which;
         exception.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
-        exception.Message.Should().Contain("does not resolve to one unique Esri FeatureServer service");
+        exception.Message.Should().Contain("does not resolve to one unique GeoServices REST FeatureServer service");
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void IndexSourceGovernanceByStorageLayer_WithDisabledNameOnly_ReturnsConflict()
+    public void IndexSourceGovernanceByStorageLayer_WithDisabledNameOnly_ResolvesService()
     {
+        var disabledMetadata = new MetadataV2ObjectMetadata { Id = "resource-disabled", License = "CC-BY-4.0" };
         var graph = new MetadataV2Graph
         {
             Services =
@@ -1131,7 +1132,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             ],
             Resources =
             [
-                new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "resource-disabled" } },
+                new MetadataV2Object { Metadata = disabledMetadata },
             ],
             StorageBindings =
             [
@@ -1154,11 +1155,10 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             ],
         };
 
-        var action = () => PostgreSqlLayerPublishingService.IndexSourceGovernanceByStorageLayer(graph, "shared");
+        var result = PostgreSqlLayerPublishingService.IndexSourceGovernanceByStorageLayer(graph, "shared");
 
-        var exception = action.Should().Throw<LayerPublishingException>().Which;
-        exception.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
-        exception.Message.Should().Contain("does not resolve to one unique Esri FeatureServer service");
+        result.Should().ContainSingle().Which.Should().Be(
+            new KeyValuePair<int, MetadataV2ObjectMetadata>(7, disabledMetadata));
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
@@ -2059,7 +2059,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var exception = action.Should().Throw<LayerPublishingException>().Which;
         exception.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
-        exception.Message.Should().Contain("does not resolve to one unique Esri FeatureServer service");
+        exception.Message.Should().Contain("does not resolve to one unique GeoServices REST FeatureServer service");
     }
 
     private static MetadataV2Layer CreatePublication(

@@ -205,7 +205,11 @@ internal static class StacFilterHelpers
             return null;
         }
 
-        return ParseDatetimeWithField(datetime, timeField, endTimeField);
+        var holdsWholeDays = resource.SchemaFields.Any(field =>
+            field.Type == MetadataV2FieldType.Date && string.Equals(field.Name, timeField, StringComparison.OrdinalIgnoreCase));
+        return ParseDatetimeWithField(datetime, timeField, endTimeField) is { } filter
+            ? filter with { PropertyType = holdsWholeDays ? TemporalPropertyType.Date : TemporalPropertyType.DateTime }
+            : null;
     }
 
     internal static string? ResolveTemporalField(MetadataV2Object resource, out string? endTimeField)

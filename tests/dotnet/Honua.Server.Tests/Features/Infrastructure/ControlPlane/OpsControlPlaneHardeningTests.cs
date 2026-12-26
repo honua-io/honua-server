@@ -23,6 +23,8 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Infrastructure.Monitoring;
+using Honua.Server.Features.Operations;
+using Honua.Server.Tests.Features.OperationsToolset;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -276,10 +278,10 @@ public sealed class OpsControlPlaneHardeningTests
     }
 
     [UnitTest]
-    public void ProposalEndpoints_SanitizeExecutionPayload_RedactsSecretsAndPreservesOperationalFields()
+    public void ProposalContentView_RedactsSecretsAndPreservesOperationalFields()
     {
-        var sanitized = ProposalEndpoints.SanitizeExecutionPayload(
-            """{"targetId":"ecs-prod","desiredRevision":"repo@sha256:abcd","authToken":"secret-val","nested":{"dbPassword":"pw","count":3}}""");
+        var sanitized = ProposalContentView.Of(ReviewedProposal.With(
+            """{"targetId":"ecs-prod","desiredRevision":"repo@sha256:abcd","authToken":"secret-val","nested":{"dbPassword":"pw","count":3}}""")).ExecutionPayload;
 
         sanitized.Should().NotBeNull();
         using var doc = JsonDocument.Parse(sanitized!);
@@ -290,8 +292,8 @@ public sealed class OpsControlPlaneHardeningTests
     }
 
     [UnitTest]
-    public void ProposalEndpoints_SanitizeExecutionPayload_WithholdsUnparseablePayload()
-        => ProposalEndpoints.SanitizeExecutionPayload("password=secret-val&target=ecs-prod").Should().BeNull();
+    public void ProposalContentView_WithholdsUnparseablePayload()
+        => ProposalContentView.Of(ReviewedProposal.With("password=secret-val&target=ecs-prod")).ExecutionPayload.Should().BeNull();
 
     [UnitTest]
     public void AdminApiKeyPermission_OpsPropose_AuthorizesProposeAndReadWithoutGrantingAdminWrite()

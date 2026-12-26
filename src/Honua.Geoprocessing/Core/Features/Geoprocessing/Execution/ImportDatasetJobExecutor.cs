@@ -227,7 +227,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                 TargetSrid = request.TargetSrid,
                 LoadMode = ImportLoadMode.Replace,
                 PublishingServiceName = target.ServiceName,
-                CommitParticipant = admission.RequireReplacementAsync,
+                ReplacementAdmission = admission.RequireReplacementAsync,
                 SourceKind = request.SourceUrl is null ? "file" : "url",
                 SourceUrl = request.SourceUrl
             };
@@ -302,14 +302,14 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             // LayerPublishingException carries a client-safe, sanitized message
             // (no SQL/provider internals), so it is safe to surface to the caller.
             Log.FlattenFailed(_logger, job.OperationId, ex);
-            return JobExecutionResult.Failed($"{HandledProcessId} failed during flatten: {ex.Message}");
+            return JobExecutionResult.Failed($"{PublishFailedAfterImport}: {ex.Message}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Do not surface raw provider/SQL exception text to callers; the full
             // exception is captured in the structured log for diagnosis.
             Log.FlattenFailed(_logger, job.OperationId, ex);
-            return JobExecutionResult.Failed($"{HandledProcessId} failed during flatten: {ex.GetType().Name}.");
+            return JobExecutionResult.Failed($"{PublishFailedAfterImport}: {ex.GetType().Name}.");
         }
 
         await context.ReportProgressAsync(70, "Published typed layer", cancellationToken).ConfigureAwait(false);

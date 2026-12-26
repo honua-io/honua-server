@@ -397,6 +397,37 @@
       ]
     },
     {
+      "surfaceId": "raster-colormaps",
+      "displayName": "Raster colormap catalogue",
+      "surfaceKind": "http-route",
+      "protocol": "Cloud Optimized GeoTIFF",
+      "canonicalIdentifier": "/api/v1/raster/colormaps",
+      "parentSurfaceId": null,
+      "endpointPrefixes": [
+        "/api/v1/raster/colormaps"
+      ],
+      "endpointExactMatches": [],
+      "endpointContains": [],
+      "operationKeys": [],
+      "proofs": [
+        {
+          "proofClass": "route-coverage",
+          "proofMechanism": "EndpointRegistry coverage plus RasterColormapEndpointTests prove that an anonymous caller can list every colormap id and read 256 colours for each, and that an unknown id returns 404 ProblemDetails.",
+          "executionLane": "ci:test-all+architecture",
+          "evidenceLocations": [
+            "src/Honua.Server/EndpointRegistry.CatalogExtras.cs",
+            "src/Honua.Server/Features/Protocols/Rasters/RasterColormapEndpoints.cs",
+            "src/Honua.Core/Core/Features/Raster/Rendering/RasterColormapCatalog.cs",
+            "tests/dotnet/Honua.Core.Tests/Features/Raster/RasterColormapCatalogTests.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/Protocols/Rasters/RasterColormapEndpointTests.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "#6911"
+        }
+      ]
+    },
+    {
       "surfaceId": "datacube-tiles",
       "displayName": "Datacube (Zarr coverage) tile rendering",
       "surfaceKind": "http-route",
@@ -4302,7 +4333,7 @@
         },
         {
           "proofClass": "standards-conformance",
-          "proofMechanism": "RFC 9728 protected-resource metadata for the /mcp resource is asserted against the RFC: document shape and required members, the well-known URI construction rule (path inserted between host and resource path), derivation of authorization_servers from the OIDC authority configuration, the WWW-Authenticate resource_metadata challenge parameter, and absence of the endpoint when no authorization server is configured.",
+          "proofMechanism": "RFC 9728 protected-resource metadata for the /mcp resource is asserted against the RFC: document shape and required members, the well-known URI construction rule (path inserted between host and resource path), derivation of authorization_servers from the configured providers that Oidc:McpAuthorizationProviders names, the WWW-Authenticate resource_metadata challenge parameter, and absence of the endpoint when it names none.",
           "executionLane": "ci:test-all+architecture",
           "evidenceLocations": [
             "src/Honua.Ai/Features/Protocols/Mcp/Mcp/McpProtectedResourceMetadata.cs",

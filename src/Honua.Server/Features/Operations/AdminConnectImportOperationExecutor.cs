@@ -259,7 +259,7 @@ internal sealed class AdminConnectImportOperationExecutor(
                     };
                     if (progress.Status == ImportStatus.Failed)
                     {
-                        reason = string.IsNullOrWhiteSpace(progress.ErrorMessage) ? "Import failed." : progress.ErrorMessage;
+                        reason = ImportSourceValues.DescribeFailure(progress.ErrorCode);
                     }
                 }
             }

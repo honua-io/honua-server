@@ -13,6 +13,10 @@ namespace Honua.TestKit;
 
 public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
 {
+    public const string DefaultImage = "postgis/postgis:16-3.4";
+    public const string DefaultImageDigest = "sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5";
+    public const string DefaultPinnedImage = $"mirror.gcr.io/{DefaultImage}@{DefaultImageDigest}";
+
     // Fixtures share process-wide state by default; _sharedLock serializes lifecycle mutations.
     // The process-wide state outlives its last reference for IdleReleaseDelay so sequential
     // isolated WebAppFixture tests do not re-create the pool and re-run embedded migrations on
@@ -134,7 +138,7 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
                     if (ShouldStartContainer(externalConnectionString))
                     {
                         var containerBuilder = new PostgreSqlBuilder()
-                            .WithImage("postgis/postgis:18-3.6")
+                            .WithImage(DefaultImage)
                             .WithDatabase("honua_test")
                             .WithUsername("test")
                             .WithPassword(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)))

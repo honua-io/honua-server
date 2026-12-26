@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
@@ -1433,6 +1434,26 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         json.RootElement.GetProperty("features")[0]
             .GetProperty("attributes")
             .GetProperty("OBJECTID").GetInt64().Should().Be(100);
+    }
+
+    [IntegrationTheory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    [Endpoint("GET /rest/services/{id}/ImageServer/query")]
+    [Operation(Operations.Query)]
+    public async Task QueryCatalog_WhereComparesWithANumber_ReturnsTheRasterAboveIt(int number)
+    {
+        var where = Uri.EscapeDataString($"OBJECTID > {number}");
+
+        var response = await _defaultHost.Application.Client.GetAsync(
+            $"/rest/services/{TestLayerId}/ImageServer/query?f=json&where={where}");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        var answer = JsonElement.Parse(content);
+        answer.TryGetProperty("features", out var features).Should().BeTrue(content);
+        features.EnumerateArray().Select(feature => feature.GetProperty("attributes").GetProperty("OBJECTID").GetInt64())
+            .Should().Equal(100);
     }
 
     [IntegrationTest]
@@ -3821,6 +3842,29 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
         await response.AssertGeoServicesErrorAsync(400);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{id}/ImageServer/computeClassStatistics")]
+    [Operation(Operations.Metadata)]
+    public async Task ComputeClassStatistics_TrainingAreasCrossingOverTheLimit_ReturnsBadRequestNamingTheLimit()
+    {
+        const int Strips = 112;
+        var areas = Enumerable.Range(0, Strips).SelectMany(static i => new[]
+        {
+            $$"""{"xmin":-1,"ymin":{{2 * i}},"xmax":{{2 * Strips}},"ymax":{{(2 * i) + 1}}}""",
+            $$"""{"xmin":{{2 * i}},"ymin":-1,"xmax":{{(2 * i) + 1}},"ymax":{{2 * Strips}}}"""
+        });
+        using var content = new StringContent(
+            $$$"""{"f":"json","classDescriptions":{"classes":[{"geometries":[{{{string.Join(',', areas)}}}]}]}}""",
+            Encoding.UTF8,
+            "application/json");
+
+        var response = await _defaultHost.Application.Client.PostAsync(
+            $"/rest/services/{TestLayerId}/ImageServer/computeClassStatistics", content);
+
+        await response.AssertGeoServicesErrorAsync(400);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("more than 100000 vertices");
     }
 
     [IntegrationTest]

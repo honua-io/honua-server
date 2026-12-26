@@ -41,7 +41,8 @@ certified operations.
 | Health | gRPC health checks enabled (`grpc.health.v1.Health`). |
 | Reflection | Server reflection enabled in Development only; production clients should use the published protobuf descriptors. |
 | Compression | gzip response compression negotiated by default. |
-| Message size | 16 MiB send/receive default; `Grpc:MaxReceiveMessageSize` / `Grpc:MaxSendMessageSize` to override. |
+| Message size | 16 MiB send/receive default; `Grpc:MaxReceiveMessageSize` / `Grpc:MaxSendMessageSize` to override. A message sent without a credential is at most 1 MiB (`Limits:Query:MaxReadOnlyPayloadSize`), also after decompression. |
+| Message content | A request message that is malformed, or that sets a singular message field or a `oneof` more than once, is refused with `INVALID_ARGUMENT`. The [request limits](../configuration/environment-variables.md#fixed-request-limits) also bound the entries of a message. |
 | Streaming page size | `Grpc:StreamBatchSize` (default 1000 features per message). |
 
 ## Browser authentication
@@ -142,6 +143,11 @@ results with error code `1000`. When `idempotency_key` is supplied, the server
 commits a durable 24-hour receipt bound to the caller, service, and SHA-256
 request fingerprint; retrying the same key with a different request returns
 `INVALID_ARGUMENT`, and replayed responses re-apply current field visibility.
+
+An edit result with error code `1009` means that the server lost the commit
+acknowledgement: the row may have been saved. Do not treat it as rejected. Retry
+with the same `idempotency_key`, or read the feature before you send the edit
+again.
 
 ## Offline replica downloads
 

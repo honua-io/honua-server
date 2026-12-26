@@ -226,6 +226,16 @@ public readonly record struct FeatureEditResult
             WasRolledBack = false
         };
 
+    public FeatureEditResult WithUnknownCommitOutcome(string message)
+        => FailureWithUnknownCommitOutcome(
+            MarkUnknown(CreateResults, message), MarkUnknown(UpdateResults, message), MarkUnknown(DeleteResults, message));
+
+    private static ImmutableArray<EditOperationResult> MarkUnknown(ImmutableArray<EditOperationResult> results, string message)
+        => results.IsDefaultOrEmpty ? ImmutableArray<EditOperationResult>.Empty
+            : [.. results.Select(result => result.IsSuccess
+                ? EditOperationResult.FailureWithUnknownCommitOutcome(message, objectId: result.ObjectId)
+                : result)];
+
     private static ImmutableArray<EditOperationResult> DiscardOperationEvidence(ImmutableArray<EditOperationResult> results)
         => results.IsDefaultOrEmpty ? ImmutableArray<EditOperationResult>.Empty
             : results.Select(result => result with { OperationEvidence = default }).ToImmutableArray();
@@ -276,6 +286,9 @@ public readonly record struct EditOperationResult
 
     // A row-level security rejection means the operation was not applied.
     public const int NotPermittedErrorCode = 403;
+
+    // The row may have been saved. Every protocol that reports edit results per row uses this code for it.
+    public const int CommitOutcomeUnknownErrorCode = 1009;
 
     public long? ObjectId { get; init; }
 

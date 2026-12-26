@@ -49,9 +49,12 @@ internal static class FeatureServerServiceCollectionExtensions
         // At-most-once applyEdits store. Reservations and receipts live in the shared reservation
         // store, which is the system database on a host that has one.
         services.TryAddSingleton<IIdempotencyReservationStore, InMemoryIdempotencyReservationStore>();
+        services.TryAddSingleton(static serviceProvider => new IdempotencyPayloadStore(
+            serviceProvider.GetRequiredService<IIdempotencyReservationStore>(),
+            serviceProvider.GetService<Honua.Core.Features.FeatureStore.Abstractions.IFeatureEditIdempotencyReceipts>()));
         services.TryAddSingleton<IApplyEditsIdempotencyStore>(static serviceProvider =>
             new DistributedApplyEditsIdempotencyStore(
-                serviceProvider.GetRequiredService<IIdempotencyReservationStore>(),
+                serviceProvider.GetRequiredService<IdempotencyPayloadStore>(),
                 serviceProvider.GetRequiredService<ILogger<DistributedApplyEditsIdempotencyStore>>(),
                 DistributedApplyEditsIdempotencyStore.ReservationWindowFor(
                     serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Honua.Core.Configuration.LimitsOptions>>()
@@ -62,7 +65,7 @@ internal static class FeatureServerServiceCollectionExtensions
         // by its own retry.
         services.TryAddSingleton<DistributedReplicaUploadIdempotencyStore>(static serviceProvider =>
             new DistributedReplicaUploadIdempotencyStore(
-                serviceProvider.GetRequiredService<IIdempotencyReservationStore>(),
+                serviceProvider.GetRequiredService<IdempotencyPayloadStore>(),
                 serviceProvider.GetRequiredService<ILogger<DistributedReplicaUploadIdempotencyStore>>(),
                 DistributedReplicaUploadIdempotencyStore.ReservationWindowFor(
                     serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Honua.Core.Configuration.LimitsOptions>>()

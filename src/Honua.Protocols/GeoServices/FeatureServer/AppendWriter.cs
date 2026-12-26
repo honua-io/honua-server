@@ -25,6 +25,8 @@ internal sealed record AppendWriteRequest(string ServiceId, int LayerId, GeoServ
     public string? GdbVersion { get; init; }
 
     public AppendUpsert? Upsert { get; init; }
+
+    public EditReceiptClaim? Claim { get; init; }
 }
 
 internal sealed record AppendUpsert(MetadataV2Layer Publication, FeatureServerEndpoints.AppendUpsertTarget Target)
@@ -88,6 +90,7 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
         var edits = FeatureServerEndpoints.CreateAppendApplyEditsRequest(
             partition.Adds, partition.Updates, request.RollbackOnFailure, request.GdbVersion);
         edits.ExpectedAbsences = expectedAbsences;
+        Outcome.Receipt = EditReceipt.ForAppend(request.Claim, partition);
         var result = await context.RequestServices.GetRequiredService<FeatureServerEditsHandler>().HandleApplyEditsAsync(
             request.ServiceId,
             request.LayerId,

@@ -50,6 +50,7 @@ public sealed class OperationEnvelopeFactory(
             OperationInstanceId = operationInstanceId,
             OperationId = operationId,
             TenantId = context.TenantId,
+            SubmittedBy = context.PrincipalId,
             CorrelationId = string.IsNullOrWhiteSpace(context.CorrelationId)
                 ? $"corr-{Guid.NewGuid():N}"
                 : context.CorrelationId,

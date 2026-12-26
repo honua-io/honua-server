@@ -432,8 +432,7 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
                 {
                     configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
                     {
-                        // Default subscription occupies one slot; two more reaches the cap.
-                        ["FeatureStreaming:MaxSubscriptionsPerSession"] = "3"
+                        ["FeatureStreaming:MaxSubscriptionsPerSession"] = "2"
                     });
                 });
             });
@@ -451,7 +450,7 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
             // Drain the connect status frame.
             _ = await ReceiveWebSocketJsonAsync(ws, cts.Token);
 
-            // Two new ids fill the remaining slots.
+            // Two ids fill the slots.
             await SendWebSocketJsonAsync(ws, """{"type":"subscribe","subscriptionId":"sub-1","layerId":0}""", cts.Token);
             (await ReceiveWebSocketJsonAsync(ws, cts.Token)).GetProperty("status").GetString().Should().Be("subscribed");
             await SendWebSocketJsonAsync(ws, """{"type":"subscribe","subscriptionId":"sub-2","layerId":0}""", cts.Token);
@@ -593,10 +592,11 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
 
         using var ws = await wsClient.ConnectAsync(
-            new Uri("ws://localhost/api/v1/streaming/features?clientLabel=stale-after-unsub"),
+            new Uri("ws://localhost/api/v1/streaming/features?layers=0&clientLabel=stale-after-unsub"),
             cts.Token);
 
-        // Drain the connect status frame.
+        // Drain the connect status frame and the subscribed frame of the query-string subscription.
+        _ = await ReceiveWebSocketJsonAsync(ws, cts.Token);
         _ = await ReceiveWebSocketJsonAsync(ws, cts.Token);
 
         await SendWebSocketJsonAsync(ws, """{"type":"subscribe","subscriptionId":"sub-fence","layerId":0}""", cts.Token);
@@ -623,7 +623,7 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
             RequestId = "req-stale-fence"
         });
 
-        // The default subscription is still active and unfiltered, so the event
+        // The default subscription is still active, so the event
         // is delivered under the default subscriptionId. Receive frames until
         // we see the default delivery for our serviceId; assert no frame for
         // the unsubscribed sub-fence ever arrives.
@@ -707,9 +707,10 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
         using var ws = await wsClient.ConnectAsync(
-            new Uri("ws://localhost/api/v1/streaming/features?clientLabel=reserved-default-sub"),
+            new Uri("ws://localhost/api/v1/streaming/features?layers=0&clientLabel=reserved-default-sub"),
             cts.Token);
 
+        _ = await ReceiveWebSocketJsonAsync(ws, cts.Token);
         _ = await ReceiveWebSocketJsonAsync(ws, cts.Token);
 
         // Exact reserved id is rejected with the canonical invalid-subscription-id code.
@@ -758,9 +759,10 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
         using var ws = await wsClient.ConnectAsync(
-            new Uri("ws://localhost/api/v1/streaming/features?clientLabel=reserved-default-unsub"),
+            new Uri("ws://localhost/api/v1/streaming/features?layers=0&clientLabel=reserved-default-unsub"),
             cts.Token);
 
+        _ = await ReceiveWebSocketJsonAsync(ws, cts.Token);
         _ = await ReceiveWebSocketJsonAsync(ws, cts.Token);
 
         await SendWebSocketJsonAsync(
@@ -805,7 +807,7 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
         });
 
         using var ws = await wsClient.ConnectAsync(
-            new Uri($"ws://localhost/api/v1/streaming/features?clientLabel={clientLabel}&cursor={FeatureStreamCursor.Format(stored.Cursor - 1)}"),
+            new Uri($"ws://localhost/api/v1/streaming/features?layers=0&clientLabel={clientLabel}&cursor={FeatureStreamCursor.Format(stored.Cursor - 1)}"),
             cts.Token);
 
         // Drain handshake plus the exact replayed event to confirm replayCursor reached stored.Cursor.
@@ -817,8 +819,8 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
         sessionInfo.Transport.Should().Be("WebSocket");
 
         // Synthetic envelope: cursor 1 (<= replayCursor), unique eventId never
-        // recorded in the per-session dedup LRU. The default subscription has
-        // no filter so the broadcast will queue this frame.
+        // recorded in the per-session dedup LRU. The default subscription
+        // matches layer 0 so the broadcast will queue this frame.
         var staleEventId = $"fence-stale-{Guid.NewGuid():N}";
         var staleEnvelope = new FeatureStreamEnvelope
         {
@@ -892,8 +894,6 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
 
     // Durable cross-node polling snapshots active control subscriptions and replays
     // from each subscription watermark through generation and deduplication claims.
-    // In dev-bypass mode both default and control subscriptions are active. A single
-    // store-only event must reach both, once per event/subscription pair.
     [IntegrationTest]
     [Endpoint("GET /api/v1/streaming/features")]
     public async Task WebSocket_ControlSubscription_RecoversCrossNodeEventViaDurablePoll()
@@ -1790,6 +1790,8 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
                 fixture.GetService<FeatureStreamSessionManager>(),
                 "unfiltered-routability",
                 cts.Token);
+            await SendWebSocketJsonAsync(ws, """{"type":"subscribe","subscriptionId":"every-layer"}""", cts.Token);
+            (await ReceiveWebSocketJsonAsync(ws, cts.Token)).GetProperty("status").GetString().Should().Be("subscribed");
 
             await fixture.AppendChangeAsync(new FeatureChangeEventRequest
             {

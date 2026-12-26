@@ -97,7 +97,9 @@ internal static class OpsFindingEvidenceMap
             [OpsFindingsService.RuleCachePurgeFailed] = CacheObservabilitySources,
             [OpsFindingsService.RuleCacheVariantExplosion] = CacheObservabilitySources,
             [OpsFindingsService.RuleCacheSecurityViolation] = CacheObservabilitySources,
+            [OpsFindingsService.RuleCdnPurgeBudget] = CacheObservabilitySources,
             [OpsFindingsService.RuleLayerSourceDrift] = LayerSourceDriftSources,
+            [OpsSelfChecks.CollectionRule] = [.. OpsSelfChecks.SourceIdByRule.Values],
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     public static IEnumerable<string> SourcesOwnedByRules => SourcesByRule.Values.SelectMany(static sources => sources);

@@ -5,6 +5,7 @@ using System.Diagnostics;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
@@ -85,10 +86,11 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            await run.Progress.SetFinalProgressAsync(run.Terminal(GeoServerImportStatus.Failed, "Import failed.",
+            var message = FailureText.Unexpected("Import failed", ex);
+            await run.Progress.SetFinalProgressAsync(run.Terminal(GeoServerImportStatus.Failed, message,
                 "Import failed with exception"), CancellationToken.None).ConfigureAwait(false);
             Log.JobException(_logger, run.JobId, ex);
-            return Failed("Import failed.");
+            return Failed(message);
         }
     }
 

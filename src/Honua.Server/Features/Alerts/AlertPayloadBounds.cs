@@ -14,6 +14,10 @@ namespace Honua.Alerts;
 // Oversized geometry becomes a reference, and a payload that still does not fit is replaced with an explicit rejection and is still enqueued.
 internal static class AlertPayloadBounds
 {
+    private const string AttributesProperty = "attributes";
+
+    private const string GeometryProperty = "geometryWkbHex";
+
     internal const int SnsLimitBytes = 256 * 1024;
 
     internal const int SqsLimitBytes = 256 * 1024;
@@ -35,20 +39,11 @@ internal static class AlertPayloadBounds
             return alertEvent;
         }
 
-        JsonObject node;
-        try
-        {
-            node = JsonNode.Parse(payload) as JsonObject ?? new JsonObject();
-        }
-        catch (JsonException)
-        {
-            node = new JsonObject();
-        }
-
-        var geometryHex = node["geometryWkbHex"] is JsonValue geometryValue && geometryValue.TryGetValue<string>(out var hex)
+        var node = ParsePayload(payload);
+        var geometryHex = node[GeometryProperty] is JsonValue geometryValue && geometryValue.TryGetValue<string>(out var hex)
             ? hex
             : null;
-        node.Remove("geometryWkbHex");
+        node.Remove(GeometryProperty);
         node["geometryOmitted"] = true;
         node["geometryByteLength"] = geometryHex is null ? 0 : geometryHex.Length / 2;
         node["geometryRef"] = string.Create(
@@ -61,8 +56,8 @@ internal static class AlertPayloadBounds
             return alertEvent with { PayloadJson = payload };
         }
 
-        var attributeJson = node["attributes"]?.ToJsonString();
-        node.Remove("attributes");
+        var attributeJson = node[AttributesProperty]?.ToJsonString();
+        node.Remove(AttributesProperty);
         node["attributesOmitted"] = true;
         node["attributeByteLength"] = attributeJson is null ? 0 : Encoding.UTF8.GetByteCount(attributeJson);
         payload = node.ToJsonString();
@@ -84,6 +79,28 @@ internal static class AlertPayloadBounds
             ["trigger"] = alertEvent.TriggerType.ToString()
         };
         return alertEvent with { PayloadJson = rejected.ToJsonString() };
+    }
+
+    // The alert as status: which rule fired for which feature, without the feature's own fields and shape.
+    internal static AlertEventEnvelope WithoutFeatureSnapshot(AlertEventEnvelope alertEvent)
+    {
+        ArgumentNullException.ThrowIfNull(alertEvent);
+        var node = ParsePayload(alertEvent.PayloadJson ?? "{}");
+        node.Remove(AttributesProperty);
+        node.Remove(GeometryProperty);
+        return alertEvent with { PayloadJson = node.ToJsonString() };
+    }
+
+    private static JsonObject ParsePayload(string payload)
+    {
+        try
+        {
+            return JsonNode.Parse(payload) as JsonObject ?? new JsonObject();
+        }
+        catch (JsonException)
+        {
+            return new JsonObject();
+        }
     }
 
     internal static int LimitBytes(ImmutableArray<AlertChannelType> channels)

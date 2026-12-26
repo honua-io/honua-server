@@ -11,6 +11,12 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed partial class FeatureQueryBuilder
 {
+    // The tile carries the row's objectid as its own column, and a feature holds each key once. Removing a key
+    // copies the attributes even when the key is absent, so rows without it are passed on as they are.
+    private const string TileAttributes =
+        $"CASE WHEN {DatabaseSchema.AttributesColumn} ? '{DatabaseSchema.ObjectIdColumn}' " +
+        $"THEN {DatabaseSchema.AttributesColumn} - '{DatabaseSchema.ObjectIdColumn}'::text ELSE {DatabaseSchema.AttributesColumn} END";
+
     private readonly record struct MvtTileSqlSpec
     {
         internal required string TileEnvelope { get; init; }
@@ -22,6 +28,7 @@ internal sealed partial class FeatureQueryBuilder
         // The stored geometry column, when its GiST index can answer nearest-point probes.
         internal string? IndexedGeometry { get; init; }
         internal required string TileEnvelopeForFilter { get; init; }
+        internal bool WrapAntimeridian { get; init; }
         internal required string? AttributesSelect { get; init; }
         internal required TileBounds TileBounds { get; init; }
         internal required FeatureQuery? Query { get; init; }
@@ -211,8 +218,9 @@ internal sealed partial class FeatureQueryBuilder
             state.ParamIndex = paramIndex;
         }
 
-        state.Sql.Append(CultureInfo.InvariantCulture, $@"
-                    AND {spec.FilterGeometryOperand} && {filterEnvelopeSql}
-                    AND ST_Intersects({spec.FilterGeometryOperand}, {filterEnvelopeSql})");
+        var intersects = spec.WrapAntimeridian
+            ? MvtTileFilterSql.BuildWrappedTileIntersectsClause(spec.FilterGeometryOperand, filterEnvelopeSql)
+            : MvtTileFilterSql.BuildTileIntersectsClause(spec.FilterGeometryOperand, filterEnvelopeSql);
+        state.Sql.Append(CultureInfo.InvariantCulture, $"\n                    AND {intersects}");
     }
 }

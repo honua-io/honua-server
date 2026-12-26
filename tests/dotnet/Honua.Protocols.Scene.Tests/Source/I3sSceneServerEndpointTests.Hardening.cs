@@ -6,6 +6,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Scene.Assets;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 
@@ -63,7 +64,7 @@ public sealed partial class I3sSceneServerEndpointTests
         SceneDatasetRecord? registered = null;
         try
         {
-            registered = await RegisterTemporaryTilesetAsync(registration, tempDir, sceneId);
+            registered = await RegisterTemporaryTilesetAsync(registration, TemporaryScene(sceneId, tempDir));
 
             using var response = await _enterpriseFixture.Client.GetAsync($"/scenes/{sceneId}/SceneServer/layers/0");
             response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -78,13 +79,52 @@ public sealed partial class I3sSceneServerEndpointTests
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /scenes/{sceneId}/SceneServer/layers/{layerId:int}")]
+    [Endpoint("GET /scenes/{sceneId}/SceneServer/layers/{layerId:int}/nodepages/{pageId:int}")]
+    public async Task GetLayer_TilesetOverTheSizeLimits_KeepsStoredHeightsAndNamesTheNodePageLimit()
+    {
+        var tempDir = Path.Join(Path.GetTempPath(), "i3s-large-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var sceneId = "i3s-large-" + Guid.NewGuid().ToString("N")[..8];
+        var registration = _enterpriseFixture.GetService<ISceneRegistrationService>();
+        SceneDatasetRecord? registered = null;
+        try
+        {
+            var scene = TemporaryScene(sceneId, tempDir);
+            registered = await RegisterTemporaryTilesetAsync(
+                registration, scene with { Extent = scene.Extent! with { ZMin = 5, ZMax = 80 } });
+            using (var tileset = File.OpenWrite(Path.Join(tempDir, "tileset.json")))
+            {
+                tileset.SetLength(TilesetVerticalRange.MaxFileBytes + 1);
+            }
+
+            using var layer = JsonDocument.Parse(await _enterpriseFixture.Client.GetStringAsync($"/scenes/{sceneId}/SceneServer/layers/0"));
+            using var nodePage = await _enterpriseFixture.Client.GetAsync($"/scenes/{sceneId}/SceneServer/layers/0/nodepages/0");
+
+            var fullExtent = layer.RootElement.GetProperty("fullExtent");
+            fullExtent.GetProperty("zmin").GetDouble().Should().Be(5);
+            fullExtent.GetProperty("zmax").GetDouble().Should().Be(80);
+            nodePage.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await nodePage.Content.ReadAsStringAsync()).Should().Contain("at most 32 MiB");
+        }
+        finally
+        {
+            await CleanupTemporaryTilesetAsync(registration, registered, tempDir);
+        }
+    }
+
     private static async Task<SceneDatasetRecord> RegisterTemporaryTilesetAsync(
         ISceneRegistrationService registration,
-        string tempDir,
-        string sceneId)
+        SceneDatasetRecord scene)
     {
-        await File.WriteAllTextAsync(Path.Join(tempDir, "tileset.json"), InvertedVerticalTilesetJson);
-        return await registration.RegisterAsync(new SceneDatasetRecord
+        await File.WriteAllTextAsync(Path.Join(scene.AssetRoot, scene.TilesetFileName), InvertedVerticalTilesetJson);
+        return await registration.RegisterAsync(scene);
+    }
+
+    private static SceneDatasetRecord TemporaryScene(string sceneId, string tempDir)
+        => new()
         {
             DatasetId = Guid.NewGuid(),
             Id = sceneId,
@@ -98,8 +138,7 @@ public sealed partial class I3sSceneServerEndpointTests
             Status = SceneDatasetStatus.Active,
             CreatedAt = DateTimeOffset.UtcNow,
             CreatedBy = "test",
-        });
-    }
+        };
 
     private static async Task CleanupTemporaryTilesetAsync(
         ISceneRegistrationService registration,

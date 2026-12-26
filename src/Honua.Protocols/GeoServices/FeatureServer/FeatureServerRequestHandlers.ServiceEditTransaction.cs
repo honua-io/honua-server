@@ -78,6 +78,11 @@ internal static partial class FeatureServerEndpoints
                         ServiceEditsCommitUnknownDescription,
                         GeoServicesEditErrorCodes.CommitOutcomeUnknown));
                 },
+                Superseded = () =>
+                {
+                    state.CommittedResults = null;
+                    return StandardErrorHelpers.CreateConflict(request.Context, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
+                },
             },
             cancellationToken).ConfigureAwait(false);
 
@@ -151,8 +156,15 @@ internal static partial class FeatureServerEndpoints
                 BuildRolledBackServiceResults(request.Layers, staged.Results, failedLayerIndex))), false, null);
         }
 
-        return (SharedEditStage.CommitThenReturn(CreateServiceApplyEditsResult(staged.Results!)), true, staged.Results);
+        var answer = request.Claim is { } claim
+            ? new AmbientEditAnswer(claim, DistributedApplyEditsIdempotencyStore.EncodeServiceEdits(claim.RequestFingerprint, staged.Results!))
+            : null;
+        return (SharedEditStage.CommitThenReturn(CreateServiceApplyEditsResult(staged.Results!), answer), true, staged.Results);
     }
+
+    // Without a shared transaction each layer commits on its own, so each answers a retry of the request for itself.
+    private static ApplyEditsIdempotencyChoice LayerKeyOf(ApplyEditsIdempotencyScope? request)
+        => new(request?.IdempotencyKey, request?.RequestFingerprint) { WriteOutcome = new EditWriteOutcome() };
 
     // Caller keys cannot hold control characters, so this prefix keeps a service-level request's receipt out of reach of any standalone edit key.
     internal static string ServiceEditsIdempotencyKey(string callerKey)
@@ -260,6 +272,8 @@ internal static partial class FeatureServerEndpoints
         public required EditLimits EditLimits { get; init; }
 
         public required FeatureServerEditsHandler EditsHandler { get; init; }
+
+        public EditReceiptClaim? Claim { get; init; }
     }
 
     private sealed class ServiceEditTransactionOutcome

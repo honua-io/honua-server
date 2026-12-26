@@ -1,11 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 //
-// VectorTileServer tileMap (sparse tile-availability index). The service
-// descriptor advertises "tilemap" as its tileMap pointer; GSR clients call this route to
-// learn which tiles in a block exist before requesting them. This file fills the foundation
-// 501 stub WITHOUT editing the shared VectorTileServerEndpoints.cs; the route
-// registration stays here.
+// Tile availability for one block of tiles. Every tile inside the grid is drawn on request, so the published
+// tilemap quadtree, whose leaves are the tiles with nothing more detailed below them, has no truthful form here:
+// the service description names no tilemap.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -42,25 +40,7 @@ internal static partial class VectorTileServerEndpoints
             .Produces(400)
             .Produces(404)
             .Produces(422);
-
-        // The tileMap root resource. GSR clients sometimes GET the bare `tilemap` pointer
-        // advertised by the service descriptor before walking the {z}/{y}/{x}/{dim}/{dim}
-        // blocks; return the top-of-pyramid availability block so the resource resolves.
-        endpoints.MapGet("/rest/services/{serviceId}/VectorTileServer/tilemap",
-                static (HttpContext context, CancellationToken cancellationToken) => HandleGetTileMapRoot(context))
-            .WithDisplayName("Get Vector Tile Map Root")
-            .WithName("GetVectorTileMapRoot")
-            .WithSummary("Get the VectorTileServer root tile-availability map")
-            .WithDescription("Returns the Esri tile-availability index for the top of the tiling pyramid (level 0).")
-            .WithTags("VectorTileServer")
-            .AllowAnonymous()
-            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
-            .Produces(200, contentType: JsonContentType)
-            .Produces(404);
     }
-
-    private static Task<IResult> HandleGetTileMapRoot(HttpContext context)
-        => HandleTileMapAsync(context, z: 0, y: 0, x: 0, width: 1, height: 1);
 
     private static Task<IResult> HandleGetTileMap(HttpContext context)
     {

@@ -325,9 +325,7 @@ internal static class TenantDenialResponseWriter
         if (IsMcpRequest(context.Request.Path))
         {
             var oidc = context.RequestServices.GetService<IOptions<OidcAuthenticationOptions>>()?.Value;
-            if (oidc is { Enabled: true }
-                && OidcProviderCatalog.GetProviders(oidc).Any(static provider =>
-                    provider.IsValid && !string.IsNullOrWhiteSpace(provider.Authority)))
+            if (oidc is not null && OidcProviderCatalog.GetMcpAuthorizationServers(oidc).Count > 0)
             {
                 var metadata = $"{BaseUrlResolver.GetBaseUrl(context).TrimEnd('/')}/.well-known/oauth-protected-resource/mcp";
                 challenge = $"{bearerChallenge} resource_metadata=\"{metadata}\"";

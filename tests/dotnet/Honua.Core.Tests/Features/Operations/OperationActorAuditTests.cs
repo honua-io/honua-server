@@ -5,12 +5,14 @@ using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Services;
+using NSubstitute;
 
 namespace Honua.Core.Tests.OperationScopes;
 
 public sealed class OperationActorAuditTests
 {
     private const string OperationId = "service.publish";
+    private const string RefusalReason = "The request is not valid.";
     private const string McpApiKeyActor = "ApiKey:api-key:3f1c2b4a-8d7e-4c55-9a10-6b2e7d9c0f11";
 
     [Trait("Tier", "Fast")]
@@ -92,9 +94,101 @@ public sealed class OperationActorAuditTests
         Assert.Equal(AuditActorType.Anonymous, cancelled.ActorType);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("operator")]
+    [InlineData("agent")]
+    public async Task SubmitAsync_CallThatFailsBeforeActuation_AuditsTheFailureForItsCaller(string role)
+    {
+        var audit = new CapturingAuditLog();
+        using var catalog = new OperationCatalog([new StubDescriptorProvider()], TimeProvider.System);
+        var dispatcher = new OperationDispatcher(
+            catalog, [new RefusingExecutor()], new AllowAllPolicyDecisionPoint(), TimeProvider.System, auditLog: audit);
+
+        var result = await dispatcher.SubmitAsync(
+            new OperationRequest { OperationId = OperationId },
+            new OperationPolicyContext { PrincipalId = McpApiKeyActor, Roles = [role], AuthorizationOutcome = "authorized" });
+
+        Assert.Equal(OperationHandleStatus.Failed, result.Status);
+        var failed = Assert.Single(audit.Events, entry => entry.Action == "operation.failed");
+        Assert.Equal(McpApiKeyActor, failed.Actor);
+        Assert.Equal(AuditOutcome.Failure, failed.Outcome);
+        Assert.Equal(result.OperationInstanceId, failed.ResourceId);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("operator")]
+    [InlineData("agent")]
+    public async Task SubmitAsync_PolicyDenial_IsAuditedForEveryCaller(string role)
+    {
+        var audit = new CapturingAuditLog();
+        using var catalog = new OperationCatalog([new StubDescriptorProvider()], TimeProvider.System);
+        var dispatcher = new OperationDispatcher(
+            catalog, [new RefusingExecutor { IsValid = true }], DenyingPolicy(), TimeProvider.System, auditLog: audit);
+
+        var result = await dispatcher.SubmitAsync(
+            new OperationRequest { OperationId = OperationId },
+            new OperationPolicyContext { PrincipalId = McpApiKeyActor, Roles = [role], AuthorizationOutcome = "authorized" });
+
+        Assert.Equal(OperationHandleStatus.Denied, result.Status);
+        var denied = Assert.Single(audit.Events, entry => entry.Action == "operation.denied");
+        Assert.Equal(McpApiKeyActor, denied.Actor);
+        Assert.Equal(AuditOutcome.Denied, denied.Outcome);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SubmitAsync_FailureThatCannotBeAudited_StillTellsTheCallerWhy()
+    {
+        var audit = new CapturingAuditLog { UnavailableFor = "operation.failed" };
+        using var catalog = new OperationCatalog([new StubDescriptorProvider()], TimeProvider.System);
+        var dispatcher = new OperationDispatcher(
+            catalog, [new RefusingExecutor()], new AllowAllPolicyDecisionPoint(), TimeProvider.System, auditLog: audit);
+
+        var result = await dispatcher.SubmitAsync(
+            new OperationRequest { OperationId = OperationId },
+            new OperationPolicyContext { PrincipalId = McpApiKeyActor, AuthorizationOutcome = "authorized" });
+
+        Assert.Equal(OperationHandleStatus.Failed, result.Status);
+        Assert.Equal(RefusalReason, result.Reason);
+    }
+
+    private static IOperationPolicyDecisionPoint DenyingPolicy()
+    {
+        var policy = Substitute.For<IOperationPolicyDecisionPoint>();
+        policy.EvaluateAsync(null!, null!, null!, CancellationToken.None)
+            .ReturnsForAnyArgs(new PolicyDecision { Kind = PolicyDecisionKind.Deny, Reason = "not allowed" });
+        return policy;
+    }
+
+    private sealed class RefusingExecutor : IOperationExecutor
+    {
+        public bool IsValid { get; init; }
+
+        public string OperationId => OperationActorAuditTests.OperationId;
+
+        public Task<OperationValidation> ValidateAsync(OperationRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult(new OperationValidation
+            {
+                IsValid = IsValid,
+                Status = IsValid ? "valid" : "invalid",
+                Messages = IsValid ? [] : [RefusalReason],
+            });
+
+        public Task<OperationHandle> SubmitAsync(
+            OperationRequest request, OperationPolicyContext context, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("A refused call must not actuate.");
+
+        public Task<OperationStatus> GetStatusAsync(OperationHandle handle, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
     private sealed class CapturingAuditLog : IAuditLog
     {
         private readonly List<AuditEvent> _events = [];
+
+        public string? UnavailableFor { get; init; }
 
         public IReadOnlyList<AuditEvent> Events
         {
@@ -109,6 +203,11 @@ public sealed class OperationActorAuditTests
 
         public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
         {
+            if (auditEvent.Action == UnavailableFor)
+            {
+                throw new IOException("The audit store is unavailable.");
+            }
+
             lock (_events)
             {
                 _events.Add(auditEvent);

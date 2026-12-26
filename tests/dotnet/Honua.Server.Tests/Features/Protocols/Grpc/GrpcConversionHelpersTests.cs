@@ -308,6 +308,18 @@ public sealed class GrpcConversionHelpersTests
     }
 
     [UnitTest]
+    public void ToProtoApplyEditsResponse_UnknownCommitOutcome_IsToldApartFromARejectedEdit()
+    {
+        var result = FeatureEditResult.FailureWithUnknownCommitOutcome(
+            [EditOperationResult.FailureWithUnknownCommitOutcome("The commit outcome is unknown.")], [], [EditOperationResult.Failure("Rejected.")]);
+
+        var response = GrpcConversionHelpers.ToProtoApplyEditsResponse(result);
+
+        response.AddResults.Should().ContainSingle().Which.Error.Code.Should().Be(1009);
+        response.DeleteResults.Should().ContainSingle().Which.Error.Code.Should().NotBe(1009);
+    }
+
+    [UnitTest]
     [Operation(Operations.ApplyEdits)]
     public void ToProtoApplyEditsResponse_MapsOperationResultsAndRollbackError()
     {

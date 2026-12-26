@@ -281,14 +281,18 @@ public sealed class SecurityHardeningMiddlewareTests
         context.Request.Body.Position.Should().Be(0);
     }
 
-    [UnitTest]
-    public async Task LimitsAndClamp_OgcFeaturesCreateItem_AllowsAuthenticatedOverOneMibAndClampsAnonymous()
+    [UnitTheory]
+    [InlineData("/ogc/features/collections/roads/items", StatusCodes.Status413PayloadTooLarge)]
+    [InlineData("/geospatial.v1.FeatureService/ApplyEdits", StatusCodes.Status413PayloadTooLarge)]
+    [InlineData("/geospatial.v1.ProcessService/SubmitJob", StatusCodes.Status413PayloadTooLarge)]
+    [InlineData("/rest/services/roads/FeatureServer/0/applyEdits", StatusCodes.Status200OK)]
+    public async Task LimitsAndClamp_HandlerAuthorizedRoute_AllowsAuthenticatedOverOneMibAndClampsAnonymous(string path, int refusalStatus)
     {
         var limits = new LimitsOptions();
         var endpoint = new Endpoint(
             _ => Task.CompletedTask,
             new EndpointMetadataCollection(new AllowAnonymousAttribute(), HandlerAuthorizedEndpointMetadata.Instance),
-            "CreateItem");
+            "HandlerAuthorized");
 
         var limitsPassed = false;
         var limitsMiddleware = new LimitsEnforcementMiddleware(
@@ -296,7 +300,7 @@ public sealed class SecurityHardeningMiddlewareTests
             NullLogger<LimitsEnforcementMiddleware>.Instance,
             Options.Create(limits));
 
-        var tokenContext = CreatePostContext("/ogc/features/collections/roads/items", "application/geo+json", limits.Query.MaxReadOnlyPayloadSize + 4096);
+        var tokenContext = CreatePostContext(path, "application/geo+json", limits.Query.MaxReadOnlyPayloadSize + 4096);
         tokenContext.Request.QueryString = new QueryString("?token=valid-portal-token");
         tokenContext.SetEndpoint(endpoint);
         await limitsMiddleware.InvokeAsync(tokenContext);
@@ -315,11 +319,11 @@ public sealed class SecurityHardeningMiddlewareTests
         var anonClamp = new AnonymousImportPayloadClampMiddleware(
             _ => { clampPassedForAnon = true; return Task.CompletedTask; },
             Options.Create(limits));
-        var anonContext = CreatePostContext("/ogc/features/collections/roads/items", "application/geo+json", limits.Query.MaxReadOnlyPayloadSize + 4096);
+        var anonContext = CreatePostContext(path, "application/geo+json", limits.Query.MaxReadOnlyPayloadSize + 4096);
         anonContext.SetEndpoint(endpoint);
         await anonClamp.InvokeAsync(anonContext);
         clampPassedForAnon.Should().BeFalse();
-        anonContext.Response.StatusCode.Should().Be(StatusCodes.Status413PayloadTooLarge);
+        anonContext.Response.StatusCode.Should().Be(refusalStatus, "GeoServices reports its errors in a successful response");
     }
 
     [UnitTest]

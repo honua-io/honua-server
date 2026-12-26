@@ -9,6 +9,7 @@ using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
@@ -599,6 +600,24 @@ public sealed class AuditLogMiddlewareUnitTests
         return await Assert.ThrowsAnyAsync<Exception>(() => middleware.InvokeAsync(context));
     }
 
+    [UnitTest]
+    public async Task RefusalReportedInTheBody_IsRecordedAsAFailureWithItsOwnStatus()
+    {
+        var context = BuildContext("POST", "/sharing/rest/generateToken", authenticated: false);
+        var middleware = new AuditLogMiddleware(
+            next: static ctx => StandardErrorResponseFormatter.WriteErrorAsync(
+                ctx, new StandardErrorResponse(StatusCodes.Status412PreconditionFailed, "Precondition Failed", "Synthetic refusal")),
+            actionResolver: new DefaultAuditActionResolver());
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        var audit = _audit.Events.Should().ContainSingle().Subject;
+        audit.Outcome.Should().Be(AuditOutcome.Failure);
+        using var details = JsonDocument.Parse(audit.Details!);
+        details.RootElement.GetProperty("status").GetInt32().Should().Be(StatusCodes.Status412PreconditionFailed);
+    }
+
     private async Task InvokeAsync(HttpContext context, int finalStatus)
     {
         var middleware = new AuditLogMiddleware(
@@ -616,6 +635,7 @@ public sealed class AuditLogMiddlewareUnitTests
     {
         var services = new ServiceCollection();
         services.AddSingleton<IAuditLog>(_audit);
+        services.AddLogging();
 
         var context = new DefaultHttpContext
         {

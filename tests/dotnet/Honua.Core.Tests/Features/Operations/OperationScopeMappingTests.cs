@@ -157,4 +157,38 @@ public sealed class OperationScopeMappingTests
             ["arguments"] = $"{{\"loadMode\":\"{loadMode}\"}}",
         },
     };
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("alerts.redrive_dead_letters")]
+    [InlineData("alerts.pause_channel")]
+    [InlineData("db.tune_bounded_admission")]
+    [InlineData("compose.restart_service")]
+    public void OpsAction_KnownAction_IsHeldToThePublishScope(string action)
+    {
+        Assert.True(OperationScopeMapping.TryResolve(OpsActionRequest($$"""{"action":"{{action}}"}"""), out var operation));
+        Assert.Equal(OperatorOperation.Publish, operation);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("""{"action":"workload.set_config"}""")]
+    [InlineData("""{"action":"workload.restart_ecs"}""")]
+    [InlineData("""{"action":"something.else"}""")]
+    public void OpsAction_LabelledAsAKnownAction_IsStillJudgedByItsPayload(string? payload)
+        => Assert.False(OperationScopeMapping.TryResolve(OpsActionRequest(payload), out _));
+
+    private static OperationRequest OpsActionRequest(string? payload) => new()
+    {
+        OperationId = "control-plane.admin-config-change",
+        GatewayRequest = new Honua.Core.Features.ControlPlane.Abstractions.OperationGatewayRequest
+        {
+            Kind = Honua.Core.Features.Guardrails.Domain.OperationClass.AdminConfigChange,
+            ActionDiscriminator = "alerts.pause_channel",
+            ExecutionPayload = payload,
+        },
+    };
 }

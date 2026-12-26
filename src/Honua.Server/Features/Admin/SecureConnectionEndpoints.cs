@@ -786,6 +786,11 @@ internal static partial class SecureConnectionEndpoints
             // policy. Only evaluate when the host actually changes so existing connections
             // are not retroactively invalidated by a later policy tightening on unrelated edits.
             var usesSecretReference = !string.IsNullOrWhiteSpace(existing.SecretRef);
+            if (port == 0 && !(usesSecretReference && string.IsNullOrWhiteSpace(request.Password)))
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(
+                    "Port must be between 1 and 65535 for a connection without a secret reference."));
+            }
             if (!string.Equals(host, existing.Host, StringComparison.Ordinal) &&
                 governance.IsHostEvaluable())
             {

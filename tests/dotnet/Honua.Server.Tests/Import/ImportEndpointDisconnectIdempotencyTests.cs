@@ -266,6 +266,10 @@ public sealed class ImportEndpointDisconnectIdempotencyTests
         public Task<bool> CompleteAsync(IdempotencyReceiptWrite write, TimeSpan receiptRetention, CancellationToken cancellationToken)
             => Task.FromResult(true);
 
+        public Task<bool> ExtendAsync(
+            IdempotencyReservation reservation, TimeSpan reservationWindow, CancellationToken cancellationToken)
+            => Task.FromResult(true);
+
         public Task ReleaseAsync(IdempotencyReservation reservation, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

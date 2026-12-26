@@ -7,7 +7,7 @@ namespace Honua.Server.Features.Operations.Status;
 
 internal static class OperateSloEvaluator
 {
-    internal const string DiagnosticSource = "node-local-retained-tail(http-5xx-only)";
+    internal const string DiagnosticSource = "node-local-retained-tail(5xx-only)";
 
     public static OperateSloView Evaluate(OperateSloOptions options, ServingLatencySnapshot snapshot)
     {
@@ -87,7 +87,7 @@ internal static class OperateSloEvaluator
                 RetainedHttpSuccessRatio = requestCount == 0 ? null : 1.0 - ((double)errorCount / requestCount),
                 TotalRecordedSinceReset = totalRecorded,
                 OverwrittenSampleCount = overwritten,
-                IncludesInBandErrors = false,
+                IncludesInBandErrors = true,
                 ResetBehavior = "process-start-or-telemetry-reconfigure",
                 Source = DiagnosticSource,
                 Protocols = protocols,

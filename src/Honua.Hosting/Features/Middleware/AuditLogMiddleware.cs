@@ -57,7 +57,7 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
             throw;
         }
 
-        var status = context.Response.StatusCode;
+        var status = ServedOutcome.ResolveStatusCode(context);
 
         // Domain-specific authorization seams can emit a richer, stable denial event (resource,
         // operation, and code) before returning 403. Do not duplicate that decision with a

@@ -260,12 +260,21 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
             string downloadUrl;
             try
             {
-                downloadUrl = await temporaryFileService.StoreTemporaryFileAsync(
-                    outputBytes,
-                    contentType,
-                    PrintingToolsRequestHandlers.ResultTtl,
-                    principal: principal,
-                    cancellationToken: CancellationToken.None);
+                downloadUrl = job.TemporaryFileOwnerKey is { } ownerKey
+                    && temporaryFileService is ITemporaryFileOwnerKeyStore ownerKeyStore
+                    ? await ownerKeyStore.StoreTemporaryFileForOwnerAsync(
+                        new TemporaryFileOwnerWrite(
+                            outputBytes,
+                            contentType,
+                            ownerKey,
+                            PrintingToolsRequestHandlers.ResultTtl),
+                        CancellationToken.None)
+                    : await temporaryFileService.StoreTemporaryFileAsync(
+                        outputBytes,
+                        contentType,
+                        PrintingToolsRequestHandlers.ResultTtl,
+                        principal: principal,
+                        cancellationToken: CancellationToken.None);
             }
             catch (TemporaryStorageLimitExceededException)
             {

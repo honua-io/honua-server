@@ -547,7 +547,7 @@ internal static partial class GrpcConversionHelpers
         {
             proto.Error = new Proto.ErrorDetail
             {
-                Code = result.ErrorCode,
+                Code = result.IsCommitOutcomeUnknown ? EditOperationResult.CommitOutcomeUnknownErrorCode : result.ErrorCode,
                 Message = result.ErrorMessage ?? "Edit operation failed.",
                 Category = Proto.ErrorCategory.Execution
             };

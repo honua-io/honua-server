@@ -12,6 +12,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -278,6 +279,21 @@ public sealed partial class ImportTypedColumnTests
             });
             _physicalTable = result.PhysicalTableName ?? _physicalTable;
             return result;
+        }
+
+        public string ReadParcelsUnlessLocked()
+        {
+            using var connection = database.DataSource.OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SET lock_timeout = '2s'; SELECT string_agg(parcel::text, ',') FROM \"{target.Schema}\".\"{_physicalTable}\"";
+            try
+            {
+                return (string)command.ExecuteScalar()!;
+            }
+            catch (PostgresException locked) when (locked.SqlState == PostgresErrorCodes.LockNotAvailable)
+            {
+                return "locked";
+            }
         }
 
         public async Task<string?> ScalarAsync(string sqlFormat)

@@ -82,6 +82,7 @@ internal static class SecurityServiceCollectionExtensions
             provider.GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>())
         {
             TenantIsolationOptions = provider.GetService<Microsoft.Extensions.Options.IOptions<Honua.Core.Features.MultiTenancy.TenantIsolationOptions>>()?.Value,
+            ImportedDataConnection = provider.GetService<Honua.Core.Features.Admin.Abstractions.IImportedDataConnection>(),
         });
         services.AddScoped<ISecureConnectionResolver>(provider => provider.GetRequiredService<SecureConnectionResolver>());
         services.AddScoped<IResolvedConnectionStringValidator>(provider => provider.GetRequiredService<SecureConnectionResolver>());

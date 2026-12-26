@@ -162,7 +162,7 @@ internal static class NAServerMetadata
                 document["directionsLanguage"] = "en";
                 document["directionsSupportedLanguages"] = new JsonArray("en");
                 document["directionsStyleNames"] = new JsonArray("NA Desktop", "NA Navigation");
-                document["directionsLengthUnits"] = NAServerLengthUnit.DefaultDirections.EsriName;
+                document["directionsLengthUnits"] = NAServerLengthUnit.DefaultDirections.WireName;
                 document["directionsTimeAttribute"] = TimeAttributeName;
                 document["findBestSequence"] = false;
                 document["preserveFirstStop"] = true;
@@ -468,7 +468,7 @@ internal static class NAServerMetadata
 
         return new JsonArray(
             Attribute(TimeAttributeName, "Minutes", "esriNAUMinutes"),
-            Attribute(DistanceAttributeName, "Kilometers", NAServerLengthUnit.NetworkDistance.EsriName));
+            Attribute(DistanceAttributeName, "Kilometers", NAServerLengthUnit.NetworkDistance.WireName));
     }
 
     private static JsonArray BuildNetworkClasses(string layerName)
@@ -591,7 +591,7 @@ internal static class NAServerMetadata
                 "Only false is supported: stops are visited in input order; true is rejected.",
                 "esriGPParameterDirectionInput", "esriGPParameterTypeOptional", "false"),
             Parameter("Output_Routes", "GPFeatureRecordSetLayer", "Output Routes",
-                "One feature per solved route, carrying Total_Length and Total_TravelTime.",
+                "One feature per solved route, carrying Total_Length in kilometers and Total_TravelTime in minutes.",
                 "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null),
             Parameter("Solve_Succeeded", "GPBoolean", "Solve Succeeded",
                 "Whether the solve produced a route.",
@@ -670,7 +670,7 @@ internal static class NAServerMetadata
 
     internal static JsonArray BuildRouteFields()
         => new(new JsonObject { ["name"] = "Name", ["alias"] = "Name", ["type"] = "esriFieldTypeString" },
-            new JsonObject { ["name"] = "Total_Length", ["alias"] = "Total_Length", ["type"] = "esriFieldTypeDouble" },
+            new JsonObject { ["name"] = "Total_Length", ["alias"] = "Total_Length (Kilometers)", ["type"] = "esriFieldTypeDouble" },
             new JsonObject { ["name"] = "Total_TravelTime", ["alias"] = "Total_TravelTime", ["type"] = "esriFieldTypeDouble" });
 
     internal static JsonArray BuildServiceAreaFields()

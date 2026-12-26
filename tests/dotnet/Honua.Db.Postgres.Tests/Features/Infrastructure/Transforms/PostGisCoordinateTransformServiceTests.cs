@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Transforms;
@@ -331,6 +332,33 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
         extent.MaxY.Should().BeApproximately(projectedNorth, 1.0);
     }
 
+    [IntegrationTheory]
+    [InlineData(3413, 90)]
+    [InlineData(3031, -90)]
+    public async Task TransformExtentAsync_PolarBoxAroundThePole_ReachesItAndEveryLongitude(int polarSrid, double pole)
+    {
+        var result = await _service!.TransformExtentAsync(-1_000_000, -1_500_000, 2_000_000, 1_000_000, polarSrid, 4326);
+
+        result.Should().NotBeNull();
+        var extent = result!.Value;
+        extent.MinX.Should().Be(-180);
+        extent.MaxX.Should().Be(180);
+        (pole > 0 ? extent.MaxY : extent.MinY).Should().Be(pole);
+        Math.Abs(pole > 0 ? extent.MinY : extent.MaxY).Should().BeInRange(60, 80);
+    }
+
+    [IntegrationTheory]
+    [InlineData(3413, new double[] { 500_000, -2_500_000, 1_500_000, -1_500_000 })]
+    [InlineData(32633, new double[] { 400_000, 7_000_000, 600_000, 7_200_000 })]
+    public async Task TransformExtentAsync_BoxBesideThePole_KeepsItsOwnBounds(int srid, double[] box)
+    {
+        var result = await _service!.TransformExtentAsync(box[0], box[1], box[2], box[3], srid, 4326);
+
+        result.Should().NotBeNull();
+        result!.Value.MaxY.Should().BeLessThan(85);
+        (result.Value.MaxX - result.Value.MinX).Should().BeInRange(1, 60);
+    }
+
     [IntegrationTest]
     public async Task TransformExtentAsync_SameSrid_ReturnsIdentity()
     {
@@ -399,6 +427,65 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
         var point = result is { } r ? r : throw new InvalidOperationException("Expected a transform result.");
         double.IsFinite(point.X).Should().BeTrue();
         double.IsFinite(point.Y).Should().BeTrue();
+    }
+
+    [IntegrationTheory]
+    [InlineData(3571)]
+    [InlineData(6931)]
+    [InlineData(3408)]
+    public async Task TransformPointsAsync_OutsidePolarProjectionDomain_ReturnsFalse(int fromSrid)
+    {
+        double[] xs = [-15_000_000d];
+        double[] ys = [-15_000_000d];
+
+        var success = await _service!.TransformPointsAsync(xs, ys, fromSrid, 4326);
+
+        success.Should().BeFalse();
+    }
+
+    [IntegrationTheory]
+    [InlineData(3571)]
+    [InlineData(3572)]
+    [InlineData(6931)]
+    [InlineData(6932)]
+    [InlineData(3408)]
+    [InlineData(3409)]
+    public async Task TransformQueryExtentAsync_PolarBoxLargerThanGlobe_ReturnsFullWorld(int fromSrid)
+    {
+        var request = new QueryExtentRequest((-15_000_000d, -15_000_000d, 15_000_000d, 15_000_000d), fromSrid, 4326);
+
+        var result = await _service!.TransformQueryExtentAsync(request);
+
+        result.Should().Be(QueryExtentTransform.Within((-180d, -90d, 180d, 90d)));
+    }
+
+    private sealed class RingSegmentCase
+    {
+        public double MinX { get; init; }
+        public double MinY { get; init; }
+        public double MaxX { get; init; }
+        public double MaxY { get; init; }
+        public double MaxStepSize { get; init; }
+        public int Expected { get; init; }
+    }
+
+    [UnitTest]
+    public void ComputeRingSegmentsPerEdge_ScalesWithEdgeLength()
+    {
+        RingSegmentCase[] cases =
+        [
+            new() { MinX = 0, MinY = 0, MaxX = 50_000, MaxY = 50_000, MaxStepSize = 10_000, Expected = 64 },
+            new() { MinX = 0, MinY = 0, MaxX = 500_000, MaxY = 500_000, MaxStepSize = 10_000, Expected = 64 },
+            new() { MinX = 500_000, MinY = -8_000_000, MaxX = 8_000_000, MaxY = 8_000_000, MaxStepSize = 10_000, Expected = 1024 },
+            new() { MinX = -5, MinY = -5, MaxX = 5, MaxY = 5, MaxStepSize = 0.5, Expected = 64 },
+            new() { MinX = -180, MinY = -90, MaxX = 180, MaxY = 90, MaxStepSize = 0.5, Expected = 720 },
+        ];
+
+        foreach (var item in cases)
+        {
+            PostGisCoordinateTransformService.ComputeRingSegmentsPerEdge((item.MinX, item.MinY, item.MaxX, item.MaxY), item.MaxStepSize)
+                .Should().Be(item.Expected);
+        }
     }
 
     private async Task<(double MinX, double MinY, double MaxX, double MaxY)> GetDensifiedReferenceExtentAsync(

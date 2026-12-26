@@ -185,6 +185,37 @@ public sealed class InvalidTokenProtocolResponseTests
 
     [UnitTheory]
     [Operation(Operations.Security)]
+    [InlineData("/ogc/wms", "/ogc/services/catalog/wms", "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities")]
+    [InlineData("/ogc/wmts", "/ogc/services/catalog/wmts", "?SERVICE=WMTS&REQUEST=GetCapabilities")]
+    public async Task CatalogWmsAndWmts_ServiceUnavailable_MatchServiceRouteExceptionReport(
+        string catalogPath,
+        string servicePath,
+        string query)
+    {
+        var error = new StandardErrorResponse(
+            StatusCodes.Status503ServiceUnavailable,
+            "Service Unavailable",
+            "Server is temporarily unavailable.");
+        var options = new ErrorResponseFormatterOptions
+        {
+            AdditionalHeaders = new Dictionary<string, string> { ["Retry-After"] = "30" }
+        };
+
+        var catalogContext = CreateContext(catalogPath, query);
+        var serviceContext = CreateContext(servicePath, query);
+
+        await StandardErrorResponseFormatter.FormatError(catalogContext, error, options).ExecuteAsync(catalogContext);
+        await StandardErrorResponseFormatter.FormatError(serviceContext, error, options).ExecuteAsync(serviceContext);
+
+        catalogContext.Response.StatusCode.Should().Be(serviceContext.Response.StatusCode);
+        catalogContext.Response.ContentType.Should().Be(serviceContext.Response.ContentType);
+        catalogContext.Response.Headers.RetryAfter.ToString().Should().Be(serviceContext.Response.Headers.RetryAfter.ToString());
+        catalogContext.Response.Headers.CacheControl.ToString().Should().Be(serviceContext.Response.Headers.CacheControl.ToString());
+        ReadBody(catalogContext).Should().Be(ReadBody(serviceContext));
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Security)]
     [InlineData("/tiles/0/tile.json")]
     [InlineData("/tiles/0/0/0/0.mvt")]
     public async Task TileRoute_RefusedCredential_AnswersWithRealUnauthorizedStatus(string path)

@@ -28,6 +28,7 @@ Lookup material for Honua's public surfaces: protocols, the admin API, configura
 | [Geoprocessing operations](geoprocessing-operations.md) | Catalog of built-in processes by family with parameters. |
 | [GP process release descriptor and lock](gp-process-release.md) | `honua-gp.yaml`, the immutable release lock, its canonical digest, and `honua-gp-devkit release`. |
 | [GP harness events](gp-harness-events.v1.md) | The `honua.gp.events/v1` journal every custom-code, local, and devkit run writes: kinds, bounds, truncation, measured vs inferred timing. |
+| [Raster execution telemetry](raster-execution-telemetry.md) | Metrics, traces and the per-job summary of raster work: series, labels, failure classes and privacy rules. |
 | [Spec engine](spec-engine.md) | Plan/apply engine: endpoints, cache modes, diagnostics. |
 | [OpenAPI and the explorer](openapi-and-explorer.md) | Runtime OpenAPI endpoints, `/docs`, and the pinned spec bundles. |
 | [Versioning and support](versioning-and-support.md) | Admin API versioning, deprecation lifecycle, protocol and gRPC stability. |

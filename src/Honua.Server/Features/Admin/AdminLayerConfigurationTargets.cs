@@ -89,8 +89,12 @@ internal static class AdminLayerConfigurationTargets
                 continue;
             }
 
-            resources[i] = mutate(resources[i]);
-            mutated = true;
+            var updated = mutate(resources[i]);
+            if (!ReferenceEquals(updated, resources[i]))
+            {
+                resources[i] = updated;
+                mutated = true;
+            }
         }
 
         return mutated

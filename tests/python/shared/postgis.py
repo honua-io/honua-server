@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 import json
+import re
 
 import psycopg
 from testcontainers.postgres import PostgresContainer
@@ -29,6 +30,18 @@ from testcontainers.postgres import PostgresContainer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SERVER_PROJECT = PROJECT_ROOT / "src" / "Honua.Server"
+POSTGRES_FIXTURE_SOURCE = PROJECT_ROOT / "tests" / "dotnet" / "Honua.TestKit.Postgres" / "PostgresFixture.cs"
+
+
+def default_postgis_image(repo_root: Path = PROJECT_ROOT) -> str:
+    fixture = repo_root / "tests" / "dotnet" / "Honua.TestKit.Postgres" / "PostgresFixture.cs"
+    match = re.search(
+        r'public\s+const\s+string\s+DefaultImage\s*=\s*"([^"]+)"\s*;',
+        fixture.read_text(encoding="utf-8"),
+    )
+    if not match:
+        raise RuntimeError(f"Could not find DefaultImage in {fixture}")
+    return match.group(1)
 
 
 class PostGISFixture:
@@ -39,8 +52,8 @@ class PostGISFixture:
     Each test gets its own schema to prevent data conflicts.
     """
 
-    # PostGIS image matching the C# test suite
-    IMAGE = "postgis/postgis:18-3.6"
+    # PostGIS image read from PostgresFixture.DefaultImage (single source of truth)
+    IMAGE = default_postgis_image()
     DATABASE = "honua_test"
     MIGRATION_TIMEOUT_ENV = "HONUA_TEST_MIGRATION_TIMEOUT"
     DEFAULT_MIGRATION_TIMEOUT_SECONDS = 600

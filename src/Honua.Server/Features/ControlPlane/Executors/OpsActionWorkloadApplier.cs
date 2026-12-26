@@ -20,13 +20,8 @@ internal sealed partial class OpsActionAdminConfigChangeApplier
         CancellationToken cancellationToken)
     {
         RejectUnexpectedParameters(request);
-        var target = await RequireTargetAsync(services, request, cancellationToken).ConfigureAwait(false);
-        if (target.TargetKind != DeployTargetKind.AwsEcs)
-        {
-            throw new OpsActionException(WorkloadExecutorCodes.TargetKindMismatch);
-        }
-
-        var (cluster, serviceName, region) = RequireEcsAddress(target);
+        var (cluster, serviceName, region) = await ResolveEcsAddressAsync(services, request, cancellationToken)
+            .ConfigureAwait(false);
         var executor = RequireExecutor(services);
         await executor.RestartEcsAsync(cluster, serviceName, region, cancellationToken).ConfigureAwait(false);
         return new OpsActionOutcome("ecs-service", serviceName, $"Restarted ECS service '{serviceName}'.");
@@ -77,13 +72,8 @@ internal sealed partial class OpsActionAdminConfigChangeApplier
             throw new OpsActionException(WorkloadExecutorCodes.ConfigValueRejected);
         }
 
-        var target = await RequireTargetAsync(services, request, cancellationToken).ConfigureAwait(false);
-        if (target.TargetKind != DeployTargetKind.AwsEcs)
-        {
-            throw new OpsActionException(WorkloadExecutorCodes.TargetKindMismatch);
-        }
-
-        var (cluster, serviceName, region) = RequireEcsAddress(target);
+        var (cluster, serviceName, region) = await ResolveEcsAddressAsync(services, request, cancellationToken)
+            .ConfigureAwait(false);
         var executor = RequireExecutor(services);
         await executor.SetEcsDesiredCountAsync(cluster, serviceName, desiredCount, region, cancellationToken)
             .ConfigureAwait(false);
@@ -104,6 +94,54 @@ internal sealed partial class OpsActionAdminConfigChangeApplier
     private static IGovernedWorkloadExecutor RequireExecutor(IServiceProvider services)
         => services.GetService<IGovernedWorkloadExecutor>()
             ?? throw new OpsActionException(WorkloadExecutorCodes.Unconfigured);
+
+    private static async Task<(string Cluster, string ServiceName, string? Region)> ResolveEcsAddressAsync(
+        IServiceProvider services,
+        OpsActionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Target))
+        {
+            throw new OpsActionException(WorkloadExecutorCodes.TargetNotRegistered);
+        }
+
+        var registry = services.GetService<IDeployTargetRegistry>();
+        var target = registry is null
+            ? null
+            : await registry.GetAsync(request.Target, cancellationToken).ConfigureAwait(false);
+        if (target is not null)
+        {
+            if (target.TargetKind != DeployTargetKind.AwsEcs)
+            {
+                throw new OpsActionException(WorkloadExecutorCodes.TargetKindMismatch);
+            }
+
+            return RequireEcsAddress(target);
+        }
+
+#if !HONUA_EXCLUDE_AWS
+        var servingTask = services.GetService<IEcsServingTask>();
+        var address = servingTask is null
+            ? null
+            : await servingTask.GetAddressAsync(cancellationToken).ConfigureAwait(false);
+        if (address is { ServiceName: not null } && MatchesOwnService(request.Target, address))
+        {
+            return (address.ClusterArn, address.ServiceName, address.Region);
+        }
+#endif
+
+        throw new OpsActionException(WorkloadExecutorCodes.TargetNotRegistered);
+    }
+
+#if !HONUA_EXCLUDE_AWS
+    private static bool MatchesOwnService(string requested, EcsTaskAddress address)
+    {
+        var trimmed = requested.Trim();
+        return string.Equals(trimmed, "self", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, address.ServiceName, StringComparison.Ordinal)
+            || string.Equals(trimmed, address.ServiceArn, StringComparison.Ordinal);
+    }
+#endif
 
     private static async Task<DeployTargetDefinition> RequireTargetAsync(
         IServiceProvider services,

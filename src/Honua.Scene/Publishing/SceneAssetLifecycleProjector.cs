@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Scene;
 
@@ -122,6 +123,43 @@ internal static class SceneAssetLifecycleProjector
         return list.ToArray();
     }
 
+    internal static SceneAssetLifecycleSnapshot WithStoredSize(
+        SceneAssetLifecycleSnapshot snapshot,
+        SceneAssetSize? storedSize)
+        => snapshot.ByteSize > 0 || storedSize is not { Files: > 0 } size
+            ? snapshot
+            : snapshot with { ByteSize = size.Bytes, FileCount = size.Files };
+
+    internal static async Task<SceneAssetSize?> MeasureObjectStorageAsync(
+        ICloudFileStorage? storage,
+        string? assetStoragePrefix,
+        CancellationToken cancellationToken)
+    {
+        if (storage is null || string.IsNullOrWhiteSpace(assetStoragePrefix))
+        {
+            return null;
+        }
+
+        try
+        {
+            var files = await storage.ListFilesAsync(
+                    assetStoragePrefix, maxResults: 50_000, includeMetadata: false, cancellationToken)
+                .ConfigureAwait(false);
+            long totalBytes = 0;
+            foreach (var file in files)
+            {
+                totalBytes += file.SizeBytes;
+            }
+
+            return new SceneAssetSize(totalBytes, files.Count);
+        }
+        // Object-storage measurement is observational metadata for the lifecycle view; transient errors return null.
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
     private static (long Bytes, int Files) MeasurePublishedDirectory(string? assetRoot)
     {
         if (string.IsNullOrWhiteSpace(assetRoot) || !Directory.Exists(assetRoot))
@@ -157,6 +195,8 @@ internal static class SceneAssetLifecycleProjector
         }
     }
 }
+
+internal readonly record struct SceneAssetSize(long Bytes, int Files);
 
 internal static class SceneJobStatusNames
 {
