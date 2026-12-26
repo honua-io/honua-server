@@ -104,6 +104,46 @@ public sealed class PublishedServiceOrganizationTests
         PublishedServiceOrganization.NewServiceNameProblem(Graph(), "Kona Parcels", publicName: "Kona_Parcels").Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData("internal-parcels")]
+    [InlineData("INTERNAL-PARCELS")]
+    [InlineData("service")]
+    public void RequireNewService_ExistingServiceNameOrInternalId_ThrowsConflict(string serviceName)
+    {
+        var graph = Graph() with { Services = [Service()] };
+        var request = new LayerPublishRequest
+        {
+            Schema = "public",
+            Table = "parcels",
+            LayerName = "Parcels",
+            RequireNewService = true
+        };
+
+        var check = () => PublishedServiceOrganization.RequireNewService(graph, serviceName, request);
+
+        check.Should().Throw<LayerPublishingException>()
+            .Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
+    }
+
+    [UnitTest]
+    public void RequireNewService_NewServiceOrFlagOff_AllowsPublish()
+    {
+        var graph = Graph() with { Services = [Service()] };
+        var requireNew = new LayerPublishRequest
+        {
+            Schema = "public",
+            Table = "parcels",
+            LayerName = "Parcels",
+            RequireNewService = true
+        };
+
+        var checkNew = () => PublishedServiceOrganization.RequireNewService(graph, "brand-new", requireNew);
+        var checkDefault = () => PublishedServiceOrganization.RequireNewService(graph, "internal-parcels", Request());
+
+        checkNew.Should().NotThrow();
+        checkDefault.Should().NotThrow();
+    }
+
     private static MetadataV2Graph Graph() => new()
     {
         Folders = [new() { Metadata = new() { Id = "folder", Name = "Survey" } }]

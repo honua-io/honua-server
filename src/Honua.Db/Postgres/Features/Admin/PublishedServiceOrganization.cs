@@ -12,6 +12,19 @@ internal static class PublishedServiceOrganization
     private const string PublicNameRule =
         "use ASCII letters, digits, '_' and '-' (at most 64), and not a service type such as FeatureServer, or 'Utilities' outside a folder.";
 
+    public const string ServiceAlreadyExistsMessage = "A service with this name already exists.";
+
+    public static LayerPublishingException ServiceAlreadyExists()
+        => new(LayerPublishingErrorKind.Conflict, ServiceAlreadyExistsMessage);
+
+    public static void RequireNewService(MetadataV2Graph graph, string serviceName, LayerPublishRequest request)
+    {
+        if (request.RequireNewService && IsExistingService(graph, serviceName))
+        {
+            throw ServiceAlreadyExists();
+        }
+    }
+
     // Refuses a new service's public name before any rows are copied for it.
     public static void RequirePublicNameForNewService(MetadataV2Graph graph, string serviceName, LayerPublishRequest request)
     {
@@ -77,9 +90,7 @@ internal static class PublishedServiceOrganization
     }
 
     private static bool IsExistingService(MetadataV2Graph graph, string serviceName)
-        => graph.Services.Any(service =>
-            string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(service.Metadata.Id, serviceName, StringComparison.Ordinal));
+        => graph.Services.Any(service => LayerPublicationScope.NamesService(service, serviceName));
 
     private static void RequirePublicName(string leaf, string? folderId)
     {
