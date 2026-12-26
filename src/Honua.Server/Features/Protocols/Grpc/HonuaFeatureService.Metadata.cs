@@ -102,6 +102,14 @@ internal sealed partial class HonuaFeatureService
         return (service, snapshot);
     }
 
+    internal const string UnsupportedStatisticsNotice =
+        "Statistics (out_statistics, group_by) are not supported over gRPC; use GeoServices FeatureServer query.";
+
+    private static string DescribeServiceWithCapabilities(string? description)
+        => string.IsNullOrWhiteSpace(description)
+            ? UnsupportedStatisticsNotice
+            : $"{description.TrimEnd()} {UnsupportedStatisticsNotice}";
+
     private async Task<Proto.DescribeServiceResponse> CreateServiceMetadataAsync(MetadataV2Service service,
         IReadOnlyList<GrpcLayerContext> layers, ServerCallContext context)
     {
@@ -111,7 +119,7 @@ internal sealed partial class HonuaFeatureService
             {
                 ServiceId = service.EffectivePublicName,
                 Name = service.Metadata.Title ?? service.EffectivePublicName,
-                Description = service.Metadata.Description ?? string.Empty,
+                Description = DescribeServiceWithCapabilities(service.Metadata.Description),
                 MaxRecordCount = _maxRecordCount,
                 Capabilities = await ServiceMetadataCapabilitiesAsync(layers, context).ConfigureAwait(false)
             }
