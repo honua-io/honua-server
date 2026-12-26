@@ -58,7 +58,7 @@ internal static partial class ServiceSettingsEndpoints
     private static string? DescribeUnservableProtocols(IReadOnlyCollection<MetadataV2Service> services)
         => services.All(static service => service.Protocols.Count == 0)
             ? "This service publishes only rasters, and the requested protocols serve only features. Enable at least one of: "
-                + $"{string.Join(", ", ServiceProtocols.All.Except(ServiceProtocols.ServingOnlyFeatures, StringComparer.Ordinal))}."
+                + $"{string.Join(", ", ServiceProtocols.LayerServices.Except(ServiceProtocols.ServingOnlyFeatures, StringComparer.Ordinal))}."
             : null;
 
     private static string? DescribeProtocolClash(
