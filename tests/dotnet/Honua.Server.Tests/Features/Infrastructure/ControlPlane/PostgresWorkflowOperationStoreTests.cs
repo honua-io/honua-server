@@ -254,11 +254,11 @@ public sealed class PostgresWorkflowOperationStoreTests(DatabaseFixtureAdapter d
         var now = DateTimeOffset.UtcNow;
         var baseline = Deploy(targetId, now.AddDays(-20));
         var later = Deploy(targetId, now.AddDays(-10));
-        var unrelated = Deploy(NewTargetId(), now.AddDays(-10));
+        var unrelated = MetadataRelease("pkg-unrelated") with { Status = WorkflowOperationStatus.Succeeded, CreatedAt = now.AddDays(-10), UpdatedAt = now.AddDays(-10), CompletedAt = now.AddDays(-10) };
         var stillRunning = Deploy(NewTargetId(), now.AddDays(-10));
         await store.TryCreateAsync(Succeeded(baseline, now.AddDays(-20)), TimeSpan.FromDays(365));
         await store.TryCreateAsync(Succeeded(later, now.AddDays(-10)));
-        await store.TryCreateAsync(Succeeded(unrelated, now.AddDays(-10)));
+        await store.TryCreateAsync(unrelated);
         await store.TryCreateAsync(stillRunning);
         await harness.ExecuteAsync(
             $"UPDATE {harness.Table("workflow_operations")} SET expires_at = now() - interval '1 second' WHERE operation_id = ANY (@ids)",
@@ -269,6 +269,30 @@ public sealed class PostgresWorkflowOperationStoreTests(DatabaseFixtureAdapter d
         (await store.GetAsync(unrelated.OperationId)).Should().BeNull();
         (await store.GetAsync(stillRunning.OperationId)).Should().NotBeNull("an active operation never expires");
         (await store.HasLaterDeployOfTargetAsync(baseline)).Should().BeTrue("the older deploy of the target is still retained");
+    }
+
+    [IntegrationTest]
+    public async Task DeleteExpiredAsync_KeepsTwoNewestSucceededDeploysPerTargetPastExpiration()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateWorkflowOperationStore();
+        var targetId = NewTargetId();
+        var now = DateTimeOffset.UtcNow;
+        var oldest = Deploy(targetId, now.AddDays(-30));
+        var previous = Deploy(targetId, now.AddDays(-20));
+        var newest = Deploy(targetId, now.AddDays(-10));
+        await store.TryCreateAsync(Succeeded(oldest, now.AddDays(-30)));
+        await store.TryCreateAsync(Succeeded(previous, now.AddDays(-20)));
+        await store.TryCreateAsync(Succeeded(newest, now.AddDays(-10)));
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("workflow_operations")} SET expires_at = now() - interval '1 second' WHERE operation_id = ANY (@ids)",
+            new NpgsqlParameter("ids", new[] { oldest.OperationId, previous.OperationId, newest.OperationId }));
+
+        (await store.DeleteExpiredAsync(batchSize: 100, CancellationToken.None)).Should().Be(1);
+
+        (await store.GetAsync(oldest.OperationId)).Should().BeNull();
+        (await store.GetAsync(previous.OperationId)).Should().NotBeNull();
+        (await store.GetAsync(newest.OperationId)).Should().NotBeNull();
     }
 
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()

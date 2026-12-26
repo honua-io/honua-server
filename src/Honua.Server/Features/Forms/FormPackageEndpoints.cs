@@ -12,12 +12,17 @@ namespace Honua.Server.Features.Forms;
 
 internal static class FormPackageEndpoints
 {
+    private static bool HasFormPackageStore(IEndpointRouteBuilder endpoints)
+    {
+        var serviceInspector = endpoints.ServiceProvider.GetService<IServiceProviderIsService>();
+        return serviceInspector is null || serviceInspector.IsService(typeof(IFormPackageStore));
+    }
+
     public static IEndpointRouteBuilder MapFormPackageEndpoints(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
-        var serviceInspector = endpoints.ServiceProvider.GetService<IServiceProviderIsService>();
-        if (serviceInspector is not null && !serviceInspector.IsService(typeof(IFormPackageStore)))
+        if (!HasFormPackageStore(endpoints))
         {
             return endpoints;
         }
@@ -88,6 +93,18 @@ internal static class FormPackageEndpoints
             .WithSummary("Create a new Form Draft from a Released Version.")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
             .Produces<FormPackageVersion>();
+
+        return endpoints;
+    }
+
+    public static IEndpointRouteBuilder MapFormPackageRuntimeEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+
+        if (!HasFormPackageStore(endpoints))
+        {
+            return endpoints;
+        }
 
         var runtime = endpoints.MapGroup("/api/v{version:apiVersion}/forms")
             .WithApiVersionSet()
