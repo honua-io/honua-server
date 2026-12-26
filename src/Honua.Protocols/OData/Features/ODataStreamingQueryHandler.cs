@@ -345,19 +345,19 @@ internal sealed partial class ODataStreamingQueryHandler(
 
                 var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
                 var result = await _querySearchService.HandleSearchAsync(
-                    resolvedLayerId.Value,
-                    search,
-                    baseUrl,
-                    topValue,
-                    skipValue,
-                    countValue,
-                    filter,
-                    orderby,
-                    select,
-                    expand,
-                    context,
-                    effectiveToken,
-                    bboxFilter);
+                    new ODataSearchRequest(resolvedLayerId.Value, search, baseUrl)
+                    {
+                        Top = topValue,
+                        Skip = skipValue,
+                        Count = countValue,
+                        Filter = filter,
+                        OrderBy = orderby,
+                        Select = select,
+                        Expand = expand,
+                        Bbox = bboxFilter,
+                        Context = context
+                    },
+                    effectiveToken);
                 if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
                 {
                     result = new ODataSearchResult

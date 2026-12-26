@@ -131,6 +131,50 @@ internal sealed partial class ODataBatchHandler
         return null;
     }
 
+    private async Task<(bool Handled, ODataBatchResponseItem? Error)> TryHandleAtomicRequestPrefixAsync(
+        AtomicContentIdContext ctx,
+        ODataBatchRequestItem request,
+        CancellationToken cancellationToken)
+    {
+        if (request.If.HasValue && request.If.Value.ValueKind is not (System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined))
+        {
+            return (true, CreateErrorResponse(
+                request.Id, 400, "InvalidRequest", "Conditional 'if' members in batch requests are not supported."));
+        }
+
+        if (request.Url.TrimStart().StartsWith('$'))
+        {
+            return (true, await ApplyAtomicContentIdReferenceAsync(ctx, request, cancellationToken).ConfigureAwait(false));
+        }
+
+        return (false, null);
+    }
+
+    private static List<(string requestId, Feature feature, bool geometryChanged)>? FilterPendingCreates(
+        Dictionary<int, List<(string requestId, Feature feature, bool geometryChanged)>> createRequests,
+        AtomicContentIdState state,
+        (int LayerId, string BaseUrl, int PublicLayerId) target,
+        List<ODataBatchResponseItem> responses)
+    {
+        if (!createRequests.TryGetValue(target.LayerId, out var rawLayerCreates))
+        {
+            return null;
+        }
+
+        if (state.DeletedCreateIds.Count == 0)
+        {
+            return rawLayerCreates;
+        }
+
+        foreach (var (deletedId, _, _) in rawLayerCreates.Where(c => state.DeletedCreateIds.Contains(c.requestId)))
+        {
+            responses.Add(CreateSuccessResponse(deletedId, StatusCodes.Status201Created, null));
+            AppendAtomicFollowUpResponses(state, (deletedId, null, target.BaseUrl, target.PublicLayerId), responses);
+        }
+
+        return rawLayerCreates.Where(c => !state.DeletedCreateIds.Contains(c.requestId)).ToList();
+    }
+
     private static void AppendAtomicFollowUpResponses(
         AtomicContentIdState state,
         (string CreateRequestId, long? ObjectId, string BaseUrl, int PublicLayerId) outcome,

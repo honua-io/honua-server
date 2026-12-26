@@ -121,7 +121,13 @@ public sealed class OData401Wave3RegressionTests
         var handler = new ODataAggregationHandler(reader, Substitute.For<IStreamingFeatureStore>(), CreateQueryService());
         var bbox = BoundingBox.Create(-10, -10, 10, 10, 4326);
 
-        await handler.ProcessAggregationAsync(1, NumericResource(), "aggregate($count as n)", null, "https://example.test", 1, CancellationToken.None, bbox);
+        await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(1, NumericResource(), "aggregate($count as n)", "https://example.test")
+            {
+                PublicLayerId = 1,
+                Bbox = bbox
+            },
+            CancellationToken.None);
 
         captured.Should().NotBeNull();
         captured!.Value.SpatialFilter.Should().NotBeNull();
@@ -228,8 +234,8 @@ public sealed class OData401Wave3RegressionTests
 
         using var doc = JsonDocument.Parse("""{"big":"9007199254740993"}""");
         var attrs = new Dictionary<string, object?> { ["big"] = doc.RootElement.GetProperty("big") };
-        ODataExactNumbers.Read(attrs, NumericResource(), ieee754Compatible: false)["big"].Should().BeOfType<JsonElement>();
-        ODataExactNumbers.Read(attrs, NumericResource(), ieee754Compatible: true)["big"].Should().Be(9007199254740993L);
+        ODataExactNumbers.Read(attrs, NumericResource(), ODataNumberEncoding.Standard)["big"].Should().BeOfType<JsonElement>();
+        ODataExactNumbers.Read(attrs, NumericResource(), ODataNumberEncoding.Ieee754Compatible)["big"].Should().Be(9007199254740993L);
     }
 
     private static ODataQueryService CreateQueryService()

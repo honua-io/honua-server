@@ -17,6 +17,17 @@ using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
 
+internal sealed record ODataAggregationRequest(
+    int LayerId,
+    MetadataV2Object Resource,
+    string ApplyExpression,
+    string BaseUrl)
+{
+    public string? Filter { get; init; }
+    public int? PublicLayerId { get; init; }
+    public BoundingBox? Bbox { get; init; }
+}
+
 internal sealed partial class ODataAggregationHandler
 {
     private static readonly object _everyRow = new();
@@ -39,43 +50,42 @@ internal sealed partial class ODataAggregationHandler
     }
 
     [RequiresPublishedLayerScope]
-    public async Task<ODataAggregationResult> ProcessAggregationAsync(
+    public Task<ODataAggregationResult> ProcessAggregationAsync(
+        ODataAggregationRequest request,
+        CancellationToken cancellationToken)
+        => ExecuteAggregationAsync(request, cancellationToken);
+
+    [RequiresPublishedLayerScope]
+    public Task<ODataAggregationResult> ProcessAggregationAsync(
         int layerId,
         MetadataV2Object resource,
         string applyExpression,
         string? filter,
         string baseUrl,
         int? publicLayerId,
-        CancellationToken cancellationToken,
-        BoundingBox? bbox = null)
+        CancellationToken cancellationToken)
+        => ExecuteAggregationAsync(new ODataAggregationRequest(layerId, resource, applyExpression, baseUrl)
+        {
+            Filter = filter,
+            PublicLayerId = publicLayerId
+        }, cancellationToken);
+
+    [RequiresPublishedLayerScope]
+    private async Task<ODataAggregationResult> ExecuteAggregationAsync(
+        ODataAggregationRequest request,
+        CancellationToken cancellationToken)
     {
+        var layerId = request.LayerId;
+        var resource = request.Resource;
+        var applyExpression = request.ApplyExpression;
+        var filter = request.Filter;
+        var baseUrl = request.BaseUrl;
+        var publicLayerId = request.PublicLayerId;
+        var bbox = request.Bbox;
         ArgumentNullException.ThrowIfNull(resource);
 
-        // $apply is a transformation pipeline: segments separated by a top-level '/' are applied
-        // left to right (e.g. filter(...)/groupby(...)). Leading filter(...) transforms refine the
-        // underlying query before the terminal aggregate/groupby/compute runs. Parsing only a
-        // single transform would let the filter() regex greedily swallow the remaining segments
-        // and produce a broken filter — 400ing extent-scoped aggregation such as
-        // filter(geo.intersects(...))/groupby(...).
         var segments = SplitApplyTransforms(applyExpression);
-
-        // Build the query, starting from the $filter query option (composes with $apply).
-        // Read one sentinel row beyond the budget so truncation never produces a
-        // plausible but incorrect aggregate. Apply the same bound to every transform.
-        var query = new FeatureQuery { Limit = _maxInputRows + 1 };
-        query = ApplyODataFilter(query, filter, resource, publicLayerId);
-        if (bbox is { } box)
-        {
-            query = query with
-            {
-                SpatialFilter = SpatialFilterHelpers.CreateBboxSpatialFilter(
-                    box.MinX,
-                    box.MinY,
-                    box.MaxX,
-                    box.MaxY,
-                    box.SpatialReferenceId ?? resource.ReadSrid() ?? 4326)
-            };
-        }
+        var query = ApplyBboxFilter(ApplyODataFilter(new FeatureQuery { Limit = _maxInputRows + 1 }, filter, resource, publicLayerId), bbox, resource);
 
         var hiddenFields = resource.HiddenSchemaFieldNames();
 
@@ -133,6 +143,19 @@ internal sealed partial class ODataAggregationHandler
             Value = aggregatedValues
         };
     }
+
+    private static FeatureQuery ApplyBboxFilter(FeatureQuery query, BoundingBox? bbox, MetadataV2Object resource)
+        => bbox is { } box
+            ? query with
+            {
+                SpatialFilter = SpatialFilterHelpers.CreateBboxSpatialFilter(
+                    box.MinX,
+                    box.MinY,
+                    box.MaxX,
+                    box.MaxY,
+                    box.SpatialReferenceId ?? resource.ReadSrid() ?? 4326)
+            }
+            : query;
 
     // Grouping and countdistinct compare values by key, so equal exact decimals spelled with different
     // scales, such as 1.0 and 1.00, are given one spelling before they are aggregated.

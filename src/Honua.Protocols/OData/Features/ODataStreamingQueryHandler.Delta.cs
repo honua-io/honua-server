@@ -164,47 +164,49 @@ internal sealed partial class ODataStreamingQueryHandler
             }
         }
 
-        using var response = new MemoryStream();
-        await using (var writer = new Utf8JsonWriter(response))
-        {
-            writer.WriteStartObject();
-            var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
-            if (ODataUtilityService.ShouldIncludeContext(context.Request, query.Format))
-            {
-                writer.WriteString("@odata.context", $"{baseUrl}/odata/$metadata#Features" + (snapshot.IsDelta ? "/$delta" : ""));
-            }
-            var isV4 = ODataProtocolHeaders.GetResponseVersion(context) == ODataProtocolHeaders.V4CompatibleVersion;
-            var ieee754 = ODataProtocolHeaders.IsIeee754Compatible(context.Request, query.Format);
-            var page = SnapshotRows(snapshot);
-            if (query.Count == true)
-            {
-                if (ieee754)
-                {
-                    writer.WriteString("@odata.count", page.Length.ToString(CultureInfo.InvariantCulture));
-                }
-                else
-                {
-                    writer.WriteNumber("@odata.count", page.Length);
-                }
-            }
-            writer.WritePropertyName("value");
-            writer.WriteStartArray();
-            var end = Math.Min((long)offset + pageSize, page.Length);
-            for (var index = offset; index < end; index++)
-            {
-                WriteDeltaRow(writer, page[index], (baseUrl, query.LayerId, isV4, ieee754));
-            }
-            writer.WriteEndArray();
-            var hasMore = end < page.Length;
-            var token = $"v2.{snapshot.Id:N}.{(hasMore ? end : 0).ToString(CultureInfo.InvariantCulture)}.{(hasMore ? "p" : "t")}";
-            writer.WriteString(hasMore ? "@odata.nextLink" : "@odata.deltaLink", $"{baseUrl}{context.Request.Path}?$deltatoken={token}");
-            writer.WriteEndObject();
-            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
-        }
+        var bytes = await WriteDeltaResponseBytesAsync(
+            context, snapshot, (offset, pageSize, ODataUtilityService.GetBaseUrl(context.Request)), cancellationToken).ConfigureAwait(false);
         ODataCrsUtilities.SetFeatureResponseHeaders(context, resource.ReadSrid() ?? 4326);
         ODataUtilityService.ApplyTrackChangesPreference(context);
         HonuaTelemetry.SetSuccess(Activity.Current, (int)Math.Min(pageSize, SnapshotRows(snapshot).Length - offset));
-        return Results.Bytes(response.ToArray(), ODataUtilityService.GetODataContentType(context.Request, query.Format));
+        return Results.Bytes(bytes, ODataUtilityService.GetODataContentType(context.Request, query.Format));
+    }
+
+    private static async Task<byte[]> WriteDeltaResponseBytesAsync(
+        HttpContext context,
+        ODataQuerySnapshot snapshot,
+        (int Offset, int PageSize, string BaseUrl) pageSpec,
+        CancellationToken cancellationToken)
+    {
+        var isV4 = ODataProtocolHeaders.GetResponseVersion(context) == ODataProtocolHeaders.V4CompatibleVersion;
+        var ieee754 = ODataProtocolHeaders.IsIeee754Compatible(context.Request, snapshot.Query.Format);
+        using var response = new MemoryStream();
+        await using var writer = new Utf8JsonWriter(response);
+        writer.WriteStartObject();
+        if (ODataUtilityService.ShouldIncludeContext(context.Request, snapshot.Query.Format))
+        {
+            writer.WriteString("@odata.context", $"{pageSpec.BaseUrl}/odata/$metadata#Features" + (snapshot.IsDelta ? "/$delta" : ""));
+        }
+        var page = SnapshotRows(snapshot);
+        if (snapshot.Query.Count == true)
+        {
+            if (ieee754) { writer.WriteString("@odata.count", page.Length.ToString(CultureInfo.InvariantCulture)); }
+            else { writer.WriteNumber("@odata.count", page.Length); }
+        }
+        writer.WritePropertyName("value");
+        writer.WriteStartArray();
+        var end = Math.Min((long)pageSpec.Offset + pageSpec.PageSize, page.Length);
+        for (var index = pageSpec.Offset; index < end; index++)
+        {
+            WriteDeltaRow(writer, page[index], (pageSpec.BaseUrl, snapshot.Query.LayerId, isV4, ieee754));
+        }
+        writer.WriteEndArray();
+        var hasMore = end < page.Length;
+        var token = $"v2.{snapshot.Id:N}.{(hasMore ? end : 0).ToString(CultureInfo.InvariantCulture)}.{(hasMore ? "p" : "t")}";
+        writer.WriteString(hasMore ? "@odata.nextLink" : "@odata.deltaLink", $"{pageSpec.BaseUrl}{context.Request.Path}?$deltatoken={token}");
+        writer.WriteEndObject();
+        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        return response.ToArray();
     }
 
     private sealed class DeltaSnapshotFeatureInput

@@ -124,7 +124,8 @@ internal sealed partial class ODataStreamingQueryHandler
             if ((context.Select is null || context.Select.Contains(kvp.Key)) &&
                 (writtenProperties is null || writtenProperties.Add(kvp.Key)))
             {
-                WriteTypedAttribute(writer, context.PropertyTypes, kvp, context.Ieee754Compatible);
+                var encoding = context.Ieee754Compatible ? ODataNumberEncoding.Ieee754Compatible : ODataNumberEncoding.Standard;
+                WriteTypedAttribute(writer, context.PropertyTypes, kvp, encoding);
             }
         }
 
@@ -135,7 +136,7 @@ internal sealed partial class ODataStreamingQueryHandler
         Utf8JsonWriter writer,
         ODataDynamicPropertyTypes propertyTypes,
         KeyValuePair<string, object?> attribute,
-        bool ieee754Compatible)
+        ODataNumberEncoding encoding)
     {
         var typed = propertyTypes.Convert(attribute.Key, attribute.Value);
         if (typed.TypeName is not null)
@@ -143,7 +144,7 @@ internal sealed partial class ODataStreamingQueryHandler
             writer.WriteString(ODataDynamicPropertyTypes.AnnotationName(attribute.Key), typed.TypeName);
         }
 
-        WriteODataJsonValue(writer, attribute.Key, typed.Value, ieee754Compatible);
+        WriteODataJsonValue(writer, attribute.Key, typed.Value, encoding);
     }
 
     private static Dictionary<string, object?> CreateComputeSource(Feature feature, int layerId)
@@ -174,7 +175,8 @@ internal sealed partial class ODataStreamingQueryHandler
 
             if (computeSource.TryGetValue(expression.Alias, out var computedValue))
             {
-                WriteODataJsonValue(writer, expression.Alias, computedValue, context.Ieee754Compatible);
+                var encoding = context.Ieee754Compatible ? ODataNumberEncoding.Ieee754Compatible : ODataNumberEncoding.Standard;
+                WriteODataJsonValue(writer, expression.Alias, computedValue, encoding);
             }
             else
             {
@@ -183,8 +185,9 @@ internal sealed partial class ODataStreamingQueryHandler
         }
     }
 
-    private static void WriteODataJsonValue(Utf8JsonWriter writer, string propertyName, object? value, bool ieee754Compatible)
+    private static void WriteODataJsonValue(Utf8JsonWriter writer, string propertyName, object? value, ODataNumberEncoding encoding)
     {
+        var ieee754Compatible = encoding == ODataNumberEncoding.Ieee754Compatible;
         switch (value)
         {
             case null: writer.WriteNull(propertyName); break;
