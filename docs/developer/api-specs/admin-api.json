@@ -34943,6 +34943,9 @@
             "type": "integer",
             "format": "int64",
             "nullable": true
+          },
+          "syncEnabled": {
+            "type": "boolean"
           }
         }
       },
@@ -35008,6 +35011,10 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1,
+            "nullable": true
+          },
+          "syncEnabled": {
+            "type": "boolean",
             "nullable": true
           }
         }
