@@ -82,7 +82,7 @@ public sealed class GeocodeCountryCodesTests
     [Fact]
     public void AmazonLocation_BuildFilterCountries_RejectsUnknownAlpha2Code()
     {
-        Assert.Throws<Honua.Geocoding.Features.Geocoding.Abstractions.GeocodeRequestException>(
+        Assert.Throws<GeocodeRequestException>(
             () => Honua.Geocoding.Features.Geocoding.Providers.AmazonLocationGeocodeProvider.BuildFilterCountries("XX"));
     }
 }

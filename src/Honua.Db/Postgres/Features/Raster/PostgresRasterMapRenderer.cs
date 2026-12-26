@@ -177,7 +177,10 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                stats.Add(new RasterStatistics { Band = reader.GetInt32(0), MinValue = reader.IsDBNull(1) ? 0 : reader.GetDouble(1), MaxValue = reader.IsDBNull(2) ? 0 : reader.GetDouble(2) });
+                if (!reader.IsDBNull(1) && !reader.IsDBNull(2))
+                {
+                    stats.Add(new RasterStatistics { Band = reader.GetInt32(0), MinValue = reader.GetDouble(1), MaxValue = reader.GetDouble(2) });
+                }
             }
 
             if (stats.Count == 0)

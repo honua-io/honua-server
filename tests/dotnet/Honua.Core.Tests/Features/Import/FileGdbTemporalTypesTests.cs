@@ -13,12 +13,12 @@ public sealed class FileGdbTemporalTypesTests
     [UnitTest]
     public void ReadRows_TemporalFieldTypes14And15And16_PreserveValuesAndDoNotShiftTrailingColumns()
     {
-        var dir = Path.Combine(Path.GetTempPath(), $"honua-gdb-temporal-{Guid.NewGuid():N}");
+        var dir = Path.Join(Path.GetTempPath(), $"honua-gdb-temporal-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         try
         {
-            var tablePath = Path.Combine(dir, "a00000010.gdbtable");
-            var indexPath = Path.Combine(dir, "a00000010.gdbtablx");
+            var tablePath = Path.Join(dir, "a00000010.gdbtable");
+            var indexPath = Path.Join(dir, "a00000010.gdbtablx");
             var expected = new TemporalRowData
             {
                 Date = new DateOnly(2026, 3, 15),
