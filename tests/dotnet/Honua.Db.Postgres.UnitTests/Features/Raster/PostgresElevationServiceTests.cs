@@ -143,6 +143,10 @@ public sealed class PostgresElevationServiceTests
 
         var sql = service.BuildProfileSql(RasterMergeStrategy.Newest);
 
+        sql.Should().Contain("raster_srids AS MATERIALIZED");
+        sql.Should().Contain("SELECT DISTINCT rd.srid");
+        sql.Should().Contain("ON p.srid = rd.srid");
+        sql.Should().NotContain("LIMIT 1");
         sql.Should().Contain("sample_bounds AS MATERIALIZED");
         sql.Should().Contain("sample_extent.geom");
         sql.Should().Contain("b.extent &&");

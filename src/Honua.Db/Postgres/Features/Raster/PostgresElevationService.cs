@@ -153,26 +153,27 @@ internal sealed partial class PostgresElevationService : IElevationService
             requested AS (
                 SELECT unnest(@rasterIds) AS raster_id
             ),
-            source_srid AS MATERIALIZED (
-                SELECT rd.srid
+            raster_srids AS MATERIALIZED (
+                SELECT DISTINCT rd.srid
                 FROM {_rasterDataTable} rd
                 WHERE rd.layer_id = @layerId
                   AND rd.id IN (SELECT raster_id FROM requested)
-                LIMIT 1
             ),
             pts_in_srid AS MATERIALIZED (
-                SELECT CASE
-                           WHEN source_srid.srid = {Wgs84Srid} THEN ST_SetSRID(pts.geom_4326, {Wgs84Srid})
-                           ELSE ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), source_srid.srid)
+                SELECT raster_srids.srid,
+                       CASE
+                           WHEN raster_srids.srid = {Wgs84Srid} THEN ST_SetSRID(pts.geom_4326, {Wgs84Srid})
+                           ELSE ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), raster_srids.srid)
                        END AS geom
-                FROM pts CROSS JOIN source_srid
+                FROM pts CROSS JOIN raster_srids
             ),
             sample_bounds AS MATERIALIZED (
                 SELECT rd.id,
                        ST_Envelope(ST_Collect(p.geom)) AS geom
                 FROM {_rasterDataTable} rd
                 JOIN pts_in_srid p
-                  ON ST_Intersects(
+                  ON p.srid = rd.srid
+                 AND ST_Intersects(
                          rd.convex_hull,
                          ST_Expand(
                              p.geom,
