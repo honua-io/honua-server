@@ -381,6 +381,52 @@ public sealed class VisibilityAnalysisServiceTests
         farSamples.Should().OnlyContain(s => !s.Visible);
     }
 
+    [UnitTest]
+    public async Task ComputeViewshedAsync_ManyRays_BoundsConcurrencyAndPreservesAzimuthOrder()
+    {
+        var trackingService = new ConcurrencyTrackingElevationService(elevation: 50, delayMs: 5);
+        var service = new VisibilityAnalysisService(trackingService);
+
+        var result = await service.ComputeViewshedAsync(
+            LayerId,
+            new VisibilityPoint { Longitude = 0, Latitude = 0 },
+            new ViewshedOptions
+            {
+                RadiusMeters = 5000,
+                RayCount = 32,
+                SamplesPerRay = 4,
+                ObserverHeightOffsetMeters = 10
+            },
+            RasterMergeStrategy.Newest);
+
+        trackingService.TotalCalls.Should().Be(32);
+        trackingService.MaxObservedConcurrency.Should().BeLessThanOrEqualTo(VisibilityAnalysisService.MaxConcurrentRayQueries);
+        result.Samples.Should().HaveCount(32 * 4);
+        result.Samples.Select(s => s.AzimuthDegrees).Should().BeInAscendingOrder();
+    }
+
+    [UnitTest]
+    public async Task ComputeViewshedAsync_WhenRayZeroFails_AbortsBeforeFanOut()
+    {
+        var failingService = new FailingOnFirstRayElevationService();
+        var service = new VisibilityAnalysisService(failingService);
+
+        var act = async () => await service.ComputeViewshedAsync(
+            LayerId,
+            new VisibilityPoint { Longitude = 0, Latitude = 0 },
+            new ViewshedOptions
+            {
+                RadiusMeters = 5000,
+                RayCount = 32,
+                SamplesPerRay = 4
+            },
+            RasterMergeStrategy.Newest);
+
+        await act.Should().ThrowAsync<ElevationQueryException>()
+            .Where(ex => ex.FailureKind == ElevationFailureKind.SourceUnavailable);
+        failingService.TotalCalls.Should().Be(1);
+    }
+
     private static ElevationSample[] BuildSamples(double[] elevations, double totalDistance)
     {
         var samples = new ElevationSample[elevations.Length];
@@ -551,6 +597,83 @@ public sealed class VisibilityAnalysisServiceTests
             {
                 samples[i] = samples[i] with { Elevation = null, NoData = true };
             }
+        }
+    }
+
+    private sealed class ConcurrencyTrackingElevationService(double elevation, int delayMs) : IElevationService
+    {
+        private int _inFlight;
+        private int _maxObserved;
+        private int _totalCalls;
+        private readonly FlatTerrainElevationService _inner = new(elevation);
+
+        public int MaxObservedConcurrency => Volatile.Read(ref _maxObserved);
+        public int TotalCalls => Volatile.Read(ref _totalCalls);
+
+        public Task<ElevationPointResult> QueryPointAsync(
+            int layerId, double x, double y, int? srid, RasterMergeStrategy mergeStrategy, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public async Task<ElevationProfileResult> QueryProfileAsync(
+            int layerId,
+            byte[] lineWkb,
+            int lineSrid,
+            ProfileSamplingOptions options,
+            RasterMergeStrategy mergeStrategy,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _totalCalls);
+            var current = Interlocked.Increment(ref _inFlight);
+            UpdateMax(current);
+            try
+            {
+                await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+                return await _inner.QueryProfileAsync(layerId, lineWkb, lineSrid, options, mergeStrategy, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlight);
+            }
+        }
+
+        private void UpdateMax(int candidate)
+        {
+            while (true)
+            {
+                var snapshot = Volatile.Read(ref _maxObserved);
+                if (candidate <= snapshot)
+                {
+                    return;
+                }
+                if (Interlocked.CompareExchange(ref _maxObserved, candidate, snapshot) == snapshot)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    private sealed class FailingOnFirstRayElevationService : IElevationService
+    {
+        private int _totalCalls;
+
+        public int TotalCalls => Volatile.Read(ref _totalCalls);
+
+        public Task<ElevationPointResult> QueryPointAsync(
+            int layerId, double x, double y, int? srid, RasterMergeStrategy mergeStrategy, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<ElevationProfileResult> QueryProfileAsync(
+            int layerId,
+            byte[] lineWkb,
+            int lineSrid,
+            ProfileSamplingOptions options,
+            RasterMergeStrategy mergeStrategy,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _totalCalls);
+            throw new ElevationQueryException(ElevationFailureKind.SourceUnavailable, "Missing dataset");
         }
     }
 }

@@ -137,6 +137,13 @@ internal static partial class SceneAnalysisEndpoints
                 "'maxShadowLengthMeters' is required and must be a positive finite distance in meters.");
         }
 
+        if (maxShadowLength > SceneAnalysisService.MaxShadowLengthMeters)
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                $"'maxShadowLengthMeters' ({maxShadowLength}) exceeds the maximum allowed distance of {SceneAnalysisService.MaxShadowLengthMeters} meters.");
+        }
+
         if (request.SampleCount is { } sampleCount)
         {
             if (sampleCount < 2)
@@ -285,6 +292,18 @@ internal static partial class SceneAnalysisEndpoints
             return StandardErrorHelpers.CreateUnprocessableEntity(
                 context,
                 "Slice plane start and end must be distinct coordinates.");
+        }
+
+        var sliceLengthMeters = SceneAnalysisService.ComputeGeodesicDistanceMeters(
+            startLon,
+            startLat,
+            endLon,
+            endLat);
+        if (sliceLengthMeters > SceneAnalysisService.MaxSliceLengthMeters)
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                $"Slice plane length ({sliceLengthMeters:F1} m) exceeds the maximum allowed distance of {SceneAnalysisService.MaxSliceLengthMeters} meters.");
         }
 
         var validation = await ElevationAnalysisValidation.ValidateDatasetAsync(context, datasetId, cancellationToken);

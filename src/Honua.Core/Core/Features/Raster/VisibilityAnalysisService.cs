@@ -26,6 +26,8 @@ public sealed class VisibilityAnalysisService
 
     public const int MaxSamplesPerRay = 512;
 
+    public const int MaxConcurrentRayQueries = 8;
+
     public const double MeanEarthRadiusMeters = 6_371_008.8;
 
     public const double DefaultRefractionCoefficient = 0.13;
@@ -151,10 +153,51 @@ public sealed class VisibilityAnalysisService
         var rayCount = Math.Clamp(options.RayCount ?? DefaultRayCount, MinRayCount, MaxRayCount);
         var samplesPerRay = Math.Clamp(options.SamplesPerRay ?? DefaultSamplesPerRay, 2, MaxSamplesPerRay);
 
-        // Sample the observer ground elevation once via a degenerate-but-valid
-        // short profile starting at the observer. Reuse the first sample of the
-        // first ray instead of a separate point query so the merge strategy and
-        // no-data handling stay identical across the whole analysis.
+        var rayTargets = new (double Azimuth, double EndLon, double EndLat)[rayCount];
+        for (var ray = 0; ray < rayCount; ray++)
+        {
+            var azimuth = ray * 360.0 / rayCount;
+            var (endLon, endLat) = RasterAnalysisGeometry.DestinationPoint(
+                (observer.Longitude, observer.Latitude),
+                azimuth,
+                options.RadiusMeters);
+            rayTargets[ray] = (azimuth, endLon, endLat);
+        }
+
+        // Probe ray 0 first so dataset/CRS failures abort before fanning out, then
+        // sample remaining rays with bounded concurrency to keep DB pool pressure flat.
+        var profiles = new ElevationProfileResult[rayCount];
+        profiles[0] = await SampleLineAsync(
+            layerId,
+            observer.Longitude,
+            observer.Latitude,
+            rayTargets[0].EndLon,
+            rayTargets[0].EndLat,
+            samplesPerRay + 1,
+            mergeStrategy,
+            cancellationToken).ConfigureAwait(false);
+
+        if (rayCount > 1)
+        {
+            var parallelOptions = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = MaxConcurrentRayQueries,
+                CancellationToken = cancellationToken
+            };
+            await Parallel.ForEachAsync(Enumerable.Range(1, rayCount - 1), parallelOptions, async (ray, ct) =>
+            {
+                profiles[ray] = await SampleLineAsync(
+                    layerId,
+                    observer.Longitude,
+                    observer.Latitude,
+                    rayTargets[ray].EndLon,
+                    rayTargets[ray].EndLat,
+                    samplesPerRay + 1,
+                    mergeStrategy,
+                    ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        }
+
         double? observerGround = null;
         var observerHeight = 0.0;
         var observerNoData = true;
@@ -163,21 +206,8 @@ public sealed class VisibilityAnalysisService
 
         for (var ray = 0; ray < rayCount; ray++)
         {
-            var azimuth = ray * 360.0 / rayCount;
-            var (endLon, endLat) = RasterAnalysisGeometry.DestinationPoint(
-                (observer.Longitude, observer.Latitude),
-                azimuth,
-                options.RadiusMeters);
-
-            var profile = await SampleLineAsync(
-                layerId,
-                observer.Longitude,
-                observer.Latitude,
-                endLon,
-                endLat,
-                samplesPerRay + 1,
-                mergeStrategy,
-                cancellationToken).ConfigureAwait(false);
+            var (azimuth, endLon, endLat) = rayTargets[ray];
+            var profile = profiles[ray];
 
             var raySamples = profile.Samples;
             if (raySamples.Length == 0)

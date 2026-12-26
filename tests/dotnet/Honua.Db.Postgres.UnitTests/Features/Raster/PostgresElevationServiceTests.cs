@@ -78,6 +78,244 @@ public sealed class PostgresElevationServiceTests
         result.OutOfBounds.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public async Task QueryPointAsync_WhenBandValueIsNonFinite_TreatsAsNoData(double nonFiniteValue)
+    {
+        var sampleRaster = new RasterInfo
+        {
+            Id = 42,
+            LayerId = 1,
+            Name = "dem",
+            Width = 10,
+            Height = 10,
+            BandCount = 1,
+            Srid = 4326,
+            PixelType = "32BF"
+        };
+        var store = Substitute.For<IRasterStore>();
+        store.ListRastersAsync(1, Arg.Any<CancellationToken>()).Returns([sampleRaster]);
+        store.QueryRastersAsync(1, Arg.Any<RasterSelectionQuery>(), Arg.Any<CancellationToken>()).Returns([sampleRaster]);
+        store.IdentifyMosaicAsync(
+                1,
+                Arg.Any<long[]>(),
+                RasterMergeStrategy.Newest,
+                10.0,
+                20.0,
+                4326,
+                Arg.Any<RasterIdentifyRendering?>(),
+                Arg.Any<RasterMosaicOrdering>(),
+                Arg.Any<RasterMosaicAttributeSort?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new PixelValueResult
+            {
+                X = 10.0,
+                Y = 20.0,
+                Srid = 4326,
+                HasData = true,
+                BandValues = new Dictionary<int, object?> { [1] = nonFiniteValue }
+            });
+        var crsRegistry = Substitute.For<ICrsRegistry>();
+        crsRegistry.IsSridSupportedAsync(4326, Arg.Any<CancellationToken>()).Returns(true);
+        var service = new PostgresElevationService(
+            Substitute.For<IAdoNetDatabaseConnectionProvider>(),
+            crsRegistry,
+            store,
+            NullLogger<PostgresElevationService>.Instance);
+
+        var result = await service.QueryPointAsync(1, 10.0, 20.0, 4326, RasterMergeStrategy.Newest);
+
+        result.Elevation.Should().BeNull();
+        result.NoData.Should().BeTrue();
+        result.OutOfBounds.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void BuildProfileSql_WindowsBlocksToPerRasterSampleExtentInsteadOfUnboundedUnion()
+    {
+        var service = new PostgresElevationService(
+            Substitute.For<IAdoNetDatabaseConnectionProvider>(),
+            Substitute.For<ICrsRegistry>(),
+            Substitute.For<IRasterStore>(),
+            NullLogger<PostgresElevationService>.Instance);
+
+        var sql = service.BuildProfileSql(RasterMergeStrategy.Newest);
+
+        sql.Should().Contain("sample_bounds AS MATERIALIZED");
+        sql.Should().Contain("sample_extent.geom");
+        sql.Should().Contain("b.extent &&");
+        sql.Should().NotContain("WHERE b.raster_data_id = rd.id AND b.overview_factor = 1)");
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public async Task QueryProfileAsync_WhenPostgisReturnsNonFiniteElevation_TreatsSampleAsNoData(double nonFiniteValue)
+    {
+        var sampleRaster = new RasterInfo
+        {
+            Id = 42,
+            LayerId = 1,
+            Name = "dem",
+            Width = 10,
+            Height = 10,
+            BandCount = 1,
+            Srid = 4326,
+            PixelType = "32BF"
+        };
+        var store = Substitute.For<IRasterStore>();
+        store.ListRastersAsync(1, Arg.Any<CancellationToken>()).Returns([sampleRaster]);
+        store.QueryRastersAsync(1, Arg.Any<RasterSelectionQuery>(), Arg.Any<CancellationToken>()).Returns([sampleRaster]);
+        var crsRegistry = Substitute.For<ICrsRegistry>();
+        crsRegistry.IsSridSupportedAsync(4326, Arg.Any<CancellationToken>()).Returns(true);
+        var connectionProvider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+        connectionProvider.OpenConnectionAsync(Arg.Any<CancellationToken>())
+            .Returns(new StubDbConnection(
+            [
+                (0, 0.0, 100.0, nonFiniteValue),
+                (1, 100.0, 100.0, nonFiniteValue)
+            ]));
+        var service = new PostgresElevationService(
+            connectionProvider,
+            crsRegistry,
+            store,
+            NullLogger<PostgresElevationService>.Instance);
+
+        var result = await service.QueryProfileAsync(
+            layerId: 1,
+            lineWkb: new byte[41],
+            lineSrid: 4326,
+            options: new ProfileSamplingOptions { SampleCount = 2, DefaultSampleCount = 2, MaxSampleCount = 10 },
+            mergeStrategy: RasterMergeStrategy.Newest);
+
+        result.IsAllNoData.Should().BeTrue();
+        result.Samples.Should().OnlyContain(static s => s.NoData && s.Elevation == null);
+    }
+
+    private sealed class StubDbConnection(IReadOnlyList<(int Idx, double Dist, double Length, double Elev)> rows)
+        : System.Data.Common.DbConnection
+    {
+        [System.Diagnostics.CodeAnalysis.AllowNull]
+        public override string ConnectionString { get; set; } = string.Empty;
+        public override string Database { get; } = "stub";
+        public override string DataSource { get; } = "stub";
+        public override string ServerVersion => "1.0";
+        public override System.Data.ConnectionState State => System.Data.ConnectionState.Open;
+        public override void ChangeDatabase(string databaseName) => throw new NotSupportedException();
+        public override void Close() { }
+        public override void Open() { }
+        protected override System.Data.Common.DbTransaction BeginDbTransaction(System.Data.IsolationLevel isolationLevel)
+            => throw new NotSupportedException();
+        protected override System.Data.Common.DbCommand CreateDbCommand() => new StubDbCommand(rows);
+    }
+
+    private sealed class StubDbCommand(IReadOnlyList<(int Idx, double Dist, double Length, double Elev)> rows)
+        : System.Data.Common.DbCommand
+    {
+        private readonly StubParameterCollection _parameters = new();
+        [System.Diagnostics.CodeAnalysis.AllowNull]
+        public override string CommandText { get; set; } = string.Empty;
+        public override int CommandTimeout { get; set; }
+        public override System.Data.CommandType CommandType { get; set; }
+        public override bool DesignTimeVisible { get; set; }
+        public override System.Data.UpdateRowSource UpdatedRowSource { get; set; }
+        protected override System.Data.Common.DbConnection? DbConnection { get; set; }
+        protected override System.Data.Common.DbParameterCollection DbParameterCollection => _parameters;
+        protected override System.Data.Common.DbTransaction? DbTransaction { get; set; }
+        public override void Cancel() { }
+        public override int ExecuteNonQuery() => throw new NotSupportedException();
+        public override object? ExecuteScalar() => throw new NotSupportedException();
+        public override void Prepare() { }
+        protected override System.Data.Common.DbParameter CreateDbParameter() => new StubDbParameter();
+        protected override System.Data.Common.DbDataReader ExecuteDbDataReader(System.Data.CommandBehavior behavior)
+            => new StubDbDataReader(rows);
+    }
+
+    private sealed class StubDbParameter : System.Data.Common.DbParameter
+    {
+        public override System.Data.DbType DbType { get; set; }
+        public override System.Data.ParameterDirection Direction { get; set; }
+        public override bool IsNullable { get; set; }
+        [System.Diagnostics.CodeAnalysis.AllowNull]
+        public override string ParameterName { get; set; } = string.Empty;
+        public override int Size { get; set; }
+        [System.Diagnostics.CodeAnalysis.AllowNull]
+        public override string SourceColumn { get; set; } = string.Empty;
+        public override bool SourceColumnNullMapping { get; set; }
+        public override object? Value { get; set; }
+        public override void ResetDbType() { }
+    }
+
+    private sealed class StubParameterCollection : System.Data.Common.DbParameterCollection
+    {
+        private readonly List<object> _items = [];
+        public override int Count => _items.Count;
+        public override object SyncRoot => _items;
+        public override int Add(object value) { _items.Add(value); return _items.Count - 1; }
+        public override void AddRange(Array values) { foreach (var v in values) _items.Add(v!); }
+        public override void Clear() => _items.Clear();
+        public override bool Contains(object value) => _items.Contains(value);
+        public override bool Contains(string value) => false;
+        public override void CopyTo(Array array, int index) => throw new NotSupportedException();
+        public override System.Collections.IEnumerator GetEnumerator() => _items.GetEnumerator();
+        public override int IndexOf(object value) => _items.IndexOf(value);
+        public override int IndexOf(string parameterName) => -1;
+        public override void Insert(int index, object value) => _items.Insert(index, value);
+        public override void Remove(object value) => _items.Remove(value);
+        public override void RemoveAt(int index) => _items.RemoveAt(index);
+        public override void RemoveAt(string parameterName) => throw new NotSupportedException();
+        protected override System.Data.Common.DbParameter GetParameter(int index) => (System.Data.Common.DbParameter)_items[index];
+        protected override System.Data.Common.DbParameter GetParameter(string parameterName) => throw new NotSupportedException();
+        protected override void SetParameter(int index, System.Data.Common.DbParameter value) => _items[index] = value;
+        protected override void SetParameter(string parameterName, System.Data.Common.DbParameter value) => throw new NotSupportedException();
+    }
+
+    private sealed class StubDbDataReader(IReadOnlyList<(int Idx, double Dist, double Length, double Elev)> rows)
+        : System.Data.Common.DbDataReader
+    {
+        private int _index = -1;
+        public override object this[int ordinal] => throw new NotSupportedException();
+        public override object this[string name] => throw new NotSupportedException();
+        public override int Depth => 0;
+        public override int FieldCount => 4;
+        public override bool HasRows => rows.Count > 0;
+        public override bool IsClosed => false;
+        public override int RecordsAffected => 0;
+        public override bool Read() => ++_index < rows.Count;
+        public override bool NextResult() => false;
+        public override bool IsDBNull(int ordinal) => false;
+        public override double GetDouble(int ordinal) => ordinal switch
+        {
+            1 => rows[_index].Dist,
+            2 => rows[_index].Length,
+            3 => rows[_index].Elev,
+            _ => throw new NotSupportedException()
+        };
+        public override int GetInt32(int ordinal) => rows[_index].Idx;
+        public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
+        public override byte GetByte(int ordinal) => throw new NotSupportedException();
+        public override long GetBytes(int ordinal, long dataOffset, byte[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
+        public override char GetChar(int ordinal) => throw new NotSupportedException();
+        public override long GetChars(int ordinal, long dataOffset, char[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
+        public override string GetDataTypeName(int ordinal) => throw new NotSupportedException();
+        public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
+        public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
+        public override System.Collections.IEnumerator GetEnumerator() => throw new NotSupportedException();
+        public override Type GetFieldType(int ordinal) => ordinal == 0 ? typeof(int) : typeof(double);
+        public override float GetFloat(int ordinal) => throw new NotSupportedException();
+        public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
+        public override short GetInt16(int ordinal) => throw new NotSupportedException();
+        public override long GetInt64(int ordinal) => throw new NotSupportedException();
+        public override string GetName(int ordinal) => throw new NotSupportedException();
+        public override int GetOrdinal(string name) => throw new NotSupportedException();
+        public override string GetString(int ordinal) => throw new NotSupportedException();
+        public override object GetValue(int ordinal) => throw new NotSupportedException();
+        public override int GetValues(object[] values) => throw new NotSupportedException();
+    }
+
     [Fact]
     public void IsRasterAlignmentFailure_ExactPostgisInvariant_ReturnsTrue()
     {

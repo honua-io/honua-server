@@ -82,7 +82,7 @@ internal sealed partial class PostgresElevationService : IElevationService
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         double? elevation = null;
-        if (pixel.HasData && pixel.BandValues.TryGetValue(1, out var raw) && raw is double value)
+        if (pixel.HasData && pixel.BandValues.TryGetValue(1, out var raw) && raw is double value && double.IsFinite(value))
         {
             elevation = value;
         }
@@ -108,12 +108,108 @@ internal sealed partial class PostgresElevationService : IElevationService
         };
     }
 
-    // One raster reads only the blocks around its reprojected sample points (sample_extent). A
-    // mosaic assembles whole rasters: its union takes pixel type and alignment from every raster.
-    private string ProfilePixels(long[] rasterIds)
-        => rasterIds.Length == 1
-            ? _blocks.NativeWindow("rd", "(SELECT geom FROM sample_extent)")
-            : _blocks.All("rd");
+    internal string ProfilePixels()
+        => _blocks.NativeWindow("rd", "sample_extent.geom");
+
+    internal string BuildProfileSql(RasterMergeStrategy mergeStrategy)
+    {
+        var aggregateExpression = RasterMosaicSql.CreateMosaicAggregateExpression(mergeStrategy);
+        return $"""
+            WITH line_in AS (
+                SELECT ST_GeomFromWKB(@lineWkb, @lineSrid) AS geom_in
+            ),
+            line_4326 AS (
+                SELECT CASE
+                           WHEN @lineSrid = {Wgs84Srid} THEN geom_in
+                           ELSE ST_Transform(geom_in, {Wgs84Srid})
+                       END AS geom
+                FROM line_in
+            ),
+            line_g AS (
+                SELECT geom, geom::geography AS geog FROM line_4326
+            ),
+            params AS (
+                SELECT geom,
+                       geog,
+                       ST_Length(geog) AS len_m,
+                       {ResolvedSampleCountExpression} AS n_samples
+                FROM line_g
+            ),
+            fracs AS (
+                SELECT n,
+                       CASE WHEN params.n_samples > 1
+                            THEN n / (params.n_samples - 1)::float
+                            ELSE 0
+                       END AS frac
+                FROM params CROSS JOIN generate_series(0, params.n_samples - 1) AS gs(n)
+            ),
+            pts AS (
+                SELECT fracs.n AS idx,
+                       fracs.frac * params.len_m AS dist_m,
+                       params.len_m AS line_length_m,
+                       ST_LineInterpolatePoint(params.geog, fracs.frac, true)::geometry AS geom_4326
+                FROM fracs CROSS JOIN params
+            ),
+            requested AS (
+                SELECT unnest(@rasterIds) AS raster_id
+            ),
+            source_srid AS MATERIALIZED (
+                SELECT rd.srid
+                FROM {_rasterDataTable} rd
+                WHERE rd.layer_id = @layerId
+                  AND rd.id IN (SELECT raster_id FROM requested)
+                LIMIT 1
+            ),
+            pts_in_srid AS MATERIALIZED (
+                SELECT CASE
+                           WHEN source_srid.srid = {Wgs84Srid} THEN ST_SetSRID(pts.geom_4326, {Wgs84Srid})
+                           ELSE ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), source_srid.srid)
+                       END AS geom
+                FROM pts CROSS JOIN source_srid
+            ),
+            sample_bounds AS MATERIALIZED (
+                SELECT rd.id,
+                       ST_Envelope(ST_Collect(p.geom)) AS geom
+                FROM {_rasterDataTable} rd
+                JOIN pts_in_srid p
+                  ON ST_Intersects(
+                         rd.convex_hull,
+                         ST_Expand(
+                             p.geom,
+                             GREATEST(
+                                 abs(COALESCE(rd.scale_x, 0)) + abs(COALESCE(rd.skew_x, 0)),
+                                 abs(COALESCE(rd.scale_y, 0)) + abs(COALESCE(rd.skew_y, 0))) * 2))
+                WHERE rd.layer_id = @layerId
+                  AND rd.id IN (SELECT raster_id FROM requested)
+                GROUP BY rd.id
+            ),
+            source AS (
+                SELECT {ProfilePixels()} AS rast,
+                       rd.id,
+                       rd.created_at,
+                       COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition
+                FROM {_rasterDataTable} rd
+                JOIN sample_bounds sample_extent ON sample_extent.id = rd.id
+                WHERE rd.layer_id = @layerId
+                  AND rd.id IN (SELECT raster_id FROM requested)
+            ),
+            merged AS (
+                SELECT {aggregateExpression} AS rast
+                FROM source
+                WHERE rast IS NOT NULL
+            )
+            SELECT pts.idx,
+                   pts.dist_m,
+                   pts.line_length_m,
+                   ST_Value(
+                       merged.rast,
+                       1,
+                       ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), ST_SRID(merged.rast))
+                   ) AS elev
+            FROM pts CROSS JOIN merged
+            ORDER BY pts.idx
+            """;
+    }
 
     public async Task<ElevationProfileResult> QueryProfileAsync(
         int layerId,
@@ -233,78 +329,7 @@ internal sealed partial class PostgresElevationService : IElevationService
             };
         }
 
-        var aggregateExpression = RasterMosaicSql.CreateMosaicAggregateExpression(mergeStrategy);
-        command.CommandText = $"""
-            WITH line_in AS (
-                SELECT ST_GeomFromWKB(@lineWkb, @lineSrid) AS geom_in
-            ),
-            line_4326 AS (
-                SELECT CASE
-                           WHEN @lineSrid = {Wgs84Srid} THEN geom_in
-                           ELSE ST_Transform(geom_in, {Wgs84Srid})
-                       END AS geom
-                FROM line_in
-            ),
-            line_g AS (
-                SELECT geom, geom::geography AS geog FROM line_4326
-            ),
-            params AS (
-                SELECT geom,
-                       geog,
-                       ST_Length(geog) AS len_m,
-                       {ResolvedSampleCountExpression} AS n_samples
-                FROM line_g
-            ),
-            fracs AS (
-                SELECT n,
-                       CASE WHEN params.n_samples > 1
-                            THEN n / (params.n_samples - 1)::float
-                            ELSE 0
-                       END AS frac
-                FROM params CROSS JOIN generate_series(0, params.n_samples - 1) AS gs(n)
-            ),
-            pts AS (
-                SELECT fracs.n AS idx,
-                       fracs.frac * params.len_m AS dist_m,
-                       params.len_m AS line_length_m,
-                       ST_LineInterpolatePoint(params.geog, fracs.frac, true)::geometry AS geom_4326
-                FROM fracs CROSS JOIN params
-            ),
-            requested AS (
-                SELECT unnest(@rasterIds) AS raster_id
-            ),
-            sample_extent AS MATERIALIZED (
-                SELECT ST_Envelope(ST_Collect(ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), rd.srid))) AS geom
-                FROM {_rasterDataTable} rd
-                CROSS JOIN pts
-                WHERE rd.layer_id = @layerId
-                  AND rd.id IN (SELECT raster_id FROM requested)
-            ),
-            source AS (
-                SELECT {ProfilePixels(rasterIds)} AS rast,
-                       rd.id,
-                       rd.created_at,
-                       COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition
-                FROM {_rasterDataTable} rd
-                WHERE rd.layer_id = @layerId
-                  AND rd.id IN (SELECT raster_id FROM requested)
-            ),
-            merged AS (
-                SELECT {aggregateExpression} AS rast
-                FROM source
-                WHERE rast IS NOT NULL
-            )
-            SELECT pts.idx,
-                   pts.dist_m,
-                   pts.line_length_m,
-                   ST_Value(
-                       merged.rast,
-                       1,
-                       ST_Transform(ST_SetSRID(pts.geom_4326, {Wgs84Srid}), ST_SRID(merged.rast))
-                   ) AS elev
-            FROM pts CROSS JOIN merged
-            ORDER BY pts.idx
-            """;
+        command.CommandText = BuildProfileSql(mergeStrategy);
         AddProfileSqlParameters(command, lineWkb, lineSrid, options);
         command.AddParameter("@layerId", layerId);
         command.AddParameter("@rasterIds", rasterIds);
@@ -321,6 +346,11 @@ internal sealed partial class PostgresElevationService : IElevationService
                 }
 
                 double? elev = reader.IsDBNull(3) ? null : reader.GetDouble(3);
+                if (elev.HasValue && !double.IsFinite(elev.Value))
+                {
+                    elev = null;
+                }
+
                 if (elev.HasValue)
                 {
                     allNoData = false;

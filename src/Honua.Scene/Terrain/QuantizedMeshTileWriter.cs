@@ -21,11 +21,33 @@ public static class QuantizedMeshTileWriter
 
     private const int Index16VertexLimit = 65536;
 
+    public static byte[]? WriteIfHasData(QuantizedMeshTileInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ValidateInput(input);
+
+        return HasFiniteElevation(input.Elevations) ? WriteValidated(input) : null;
+    }
+
+    public static byte[]? WriteGzippedIfHasData(QuantizedMeshTileInput input)
+    {
+        var raw = WriteIfHasData(input);
+        return raw is null ? null : CompressGzip(raw);
+    }
+
     public static byte[] Write(QuantizedMeshTileInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
         ValidateInput(input);
 
+        return WriteValidated(input);
+    }
+
+    public static byte[] WriteGzipped(QuantizedMeshTileInput input)
+        => CompressGzip(Write(input));
+
+    private static byte[] WriteValidated(QuantizedMeshTileInput input)
+    {
         var mesh = BuildMesh(input);
         using var stream = new MemoryStream(EstimateByteLength(mesh));
         WriteHeader(stream, mesh.Header);
@@ -41,9 +63,8 @@ public static class QuantizedMeshTileWriter
         return stream.ToArray();
     }
 
-    public static byte[] WriteGzipped(QuantizedMeshTileInput input)
+    private static byte[] CompressGzip(byte[] raw)
     {
-        var raw = Write(input);
         using var compressed = new MemoryStream(raw.Length / 2);
         using (var gzip = new GZipStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
         {
@@ -51,6 +72,19 @@ public static class QuantizedMeshTileWriter
         }
 
         return compressed.ToArray();
+    }
+
+    private static bool HasFiniteElevation(double?[] elevations)
+    {
+        for (var i = 0; i < elevations.Length; i++)
+        {
+            if (elevations[i] is { } h && double.IsFinite(h))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void ValidateInput(QuantizedMeshTileInput input)
@@ -75,8 +109,9 @@ public static class QuantizedMeshTileWriter
     {
         var gridSize = input.GridSize;
         var vertexCount = gridSize * gridSize;
-        var (minHeight, maxHeight) = ResolveHeightRange(input.Elevations);
-        var (gridU, gridV, gridHeight, gridPositions) = BuildGridVertices(input, minHeight, maxHeight);
+        var (hasFinite, minHeight, maxHeight) = ResolveHeightRange(input.Elevations);
+        var filledElevations = hasFinite ? FillMissingElevations(input.Elevations, gridSize) : null;
+        var (gridU, gridV, gridHeight, gridPositions) = BuildGridVertices(input, filledElevations, minHeight, maxHeight);
         var rawIndices = BuildGridTriangles(gridSize);
         var (remappedIndices, oldToNew, newToOld) = RemapVerticesInVisitOrder(vertexCount, rawIndices);
 
@@ -106,7 +141,7 @@ public static class QuantizedMeshTileWriter
         return new BuiltMesh(header, u, v, height, remappedIndices, west, south, east, north, normals, vertexCount > Index16VertexLimit);
     }
 
-    private static (double MinHeight, double MaxHeight) ResolveHeightRange(double?[] elevations)
+    private static (bool HasFinite, double MinHeight, double MaxHeight) ResolveHeightRange(double?[] elevations)
     {
         var hasFinite = false;
         var minHeight = double.PositiveInfinity;
@@ -114,17 +149,98 @@ public static class QuantizedMeshTileWriter
 
         for (var i = 0; i < elevations.Length; i++)
         {
-            var value = elevations[i] is { } h && double.IsFinite(h) ? h : 0.0;
+            if (elevations[i] is not { } value || !double.IsFinite(value))
+            {
+                continue;
+            }
+
             hasFinite = true;
             minHeight = Math.Min(minHeight, value);
             maxHeight = Math.Max(maxHeight, value);
         }
 
-        return hasFinite ? (minHeight, maxHeight) : (0.0, 0.0);
+        return hasFinite ? (true, minHeight, maxHeight) : (false, 0.0, 0.0);
+    }
+
+    // Propagates nearest finite grid elevations into NoData cells so partial voids never
+    // introduce artificial cliffs down to 0 m sea level. Returns null when no cell is missing.
+    private static double[]? FillMissingElevations(double?[] elevations, int gridSize)
+    {
+        var missingCount = 0;
+        for (var i = 0; i < elevations.Length; i++)
+        {
+            if (elevations[i] is not { } h || !double.IsFinite(h))
+            {
+                missingCount++;
+            }
+        }
+
+        if (missingCount == 0)
+        {
+            return null;
+        }
+
+        var filled = new double[elevations.Length];
+        var visited = new bool[elevations.Length];
+        var queue = new Queue<int>(elevations.Length);
+
+        for (var i = 0; i < elevations.Length; i++)
+        {
+            if (elevations[i] is { } h && double.IsFinite(h))
+            {
+                filled[i] = h;
+                visited[i] = true;
+                queue.Enqueue(i);
+            }
+        }
+
+        var state = new FillState(filled, visited, queue);
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            var value = filled[current];
+            var row = current / gridSize;
+            var col = current % gridSize;
+
+            if (col - 1 >= 0)
+            {
+                state.TryVisit(current - 1, value);
+            }
+            if (col + 1 < gridSize)
+            {
+                state.TryVisit(current + 1, value);
+            }
+            if (row - 1 >= 0)
+            {
+                state.TryVisit(current - gridSize, value);
+            }
+            if (row + 1 < gridSize)
+            {
+                state.TryVisit(current + gridSize, value);
+            }
+        }
+
+        return filled;
+    }
+
+    private readonly record struct FillState(double[] Filled, bool[] Visited, Queue<int> Queue)
+    {
+        public void TryVisit(int neighborIndex, double value)
+        {
+            if (Visited[neighborIndex])
+            {
+                return;
+            }
+
+            Visited[neighborIndex] = true;
+            Filled[neighborIndex] = value;
+            Queue.Enqueue(neighborIndex);
+        }
     }
 
     private static (ushort[] U, ushort[] V, ushort[] Height, EcefPoint[] Positions) BuildGridVertices(
         QuantizedMeshTileInput input,
+        double[]? filledElevations,
         double minHeight,
         double maxHeight)
     {
@@ -148,7 +264,9 @@ public static class QuantizedMeshTileWriter
                 var idx = (row * gridSize) + col;
                 var fracU = col / steps;
                 var lon = input.Bounds.West + (fracU * (input.Bounds.East - input.Bounds.West));
-                var h = input.Elevations[idx] is { } sample && double.IsFinite(sample) ? sample : 0.0;
+                var h = filledElevations is not null
+                    ? filledElevations[idx]
+                    : (input.Elevations[idx] is { } sample && double.IsFinite(sample) ? sample : 0.0);
 
                 u[idx] = QuantizeNormalized(fracU);
                 v[idx] = quantizedV;
