@@ -133,6 +133,7 @@ public sealed class ODataFilterParser
 
         if (Match(ODataFilterTokenType.In))
         {
+            var inPos = Previous().Position;
             Consume(ODataFilterTokenType.LeftParen, "Expected '(' after 'in'");
             var values = new List<FilterExpression>();
             if (!Check(ODataFilterTokenType.RightParen))
@@ -142,7 +143,7 @@ public sealed class ODataFilterParser
                     values.Add(ParseAdditiveExpression());
                     // Cap the number of IN operands so a single malicious request
                     // cannot force the parser to allocate an arbitrarily large list.
-                    FilterParserGuard.EnsureInListSize(values.Count, "OData");
+                    EnsureWithinGuard(() => FilterParserGuard.EnsureInListSize(values.Count, "OData"), inPos);
                 } while (Match(ODataFilterTokenType.Comma));
             }
 

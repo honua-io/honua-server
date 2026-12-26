@@ -156,6 +156,8 @@ paging. Child grouping observes request cancellation.
 
 Not supported (rejected with 400): `has`, `any`, `all` operators; `cast`/`isof`; any `geo.*` function beyond `geo.distance`, `geo.intersects`, and `geo.length`; `$levels`.
 
+An `in` list in `$filter` accepts at most **2,000** values (shared across all `in` lists in a single filter expression). Exceeding that limit returns HTTP 400 with an error message reporting the maximum of 2,000 values.
+
 ## $apply aggregation
 
 In-process transformations read at most OData:MaxApplyInputRows input rows (default 10,000; configurable from 1 to 100,000). A query exceeding that budget returns HTTP 400 with an OData error; it never returns a truncated aggregate. Narrow the input with $filter or a leading filter() transformation.
