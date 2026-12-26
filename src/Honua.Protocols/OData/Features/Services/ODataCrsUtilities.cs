@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Services;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -83,6 +84,20 @@ internal static class ODataCrsUtilities
         };
 
         return (true, normalizedDefinition, null);
+    }
+
+    public static void SetFeatureResponseHeaders(HttpContext context, int? srid)
+    {
+        ODataUtilityService.SetODataHeaders(context);
+        SetContentCrsHeader(context, srid);
+    }
+
+    public static void SetContentCrsHeader(HttpContext context, int? srid)
+    {
+        if (srid is > 0)
+        {
+            context.Response.Headers["Content-Crs"] = GeoParquetFeatureWriter.FormatContentCrsHeader(srid.Value);
+        }
     }
 
     internal static string NormalizeCrsIdentifier(string crsName)
