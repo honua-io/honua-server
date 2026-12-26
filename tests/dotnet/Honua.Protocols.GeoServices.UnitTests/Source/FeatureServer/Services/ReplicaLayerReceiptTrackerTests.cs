@@ -200,7 +200,7 @@ public sealed class ReplicaLayerReceiptTrackerTests
 
         public int CompleteCalls => Volatile.Read(ref _completeIndex);
 
-        public IReadOnlyList<ReplicaUploadRecord> SavedRecords => _savedRecords;
+        public List<ReplicaUploadRecord> SavedRecords => _savedRecords;
 
         public Task<byte[]?> FindReceiptAsync(string scopeKey, CancellationToken cancellationToken)
             => Task.FromResult<byte[]?>(null);
@@ -211,7 +211,7 @@ public sealed class ReplicaLayerReceiptTrackerTests
 
         public Task<bool> CompleteAsync(IdempotencyReceiptWrite write, TimeSpan receiptRetention, CancellationToken cancellationToken)
         {
-            if (System.Text.Json.JsonSerializer.Deserialize(write.Payload, FeatureServerJsonContext.Default.ReplicaUploadRecord) is { } record)
+            if (System.Text.Json.JsonSerializer.Deserialize(write.Payload.Span, FeatureServerJsonContext.Default.ReplicaUploadRecord) is { } record)
             {
                 _savedRecords.Add(record);
             }
