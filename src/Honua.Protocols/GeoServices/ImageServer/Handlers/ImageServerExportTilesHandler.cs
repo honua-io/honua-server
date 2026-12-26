@@ -45,20 +45,32 @@ internal sealed class ImageServerExportTilesHandler
     private const string ExportTilesTpkContentType = "application/octet-stream";
     private const int ExportTilesTileSizeBytesEstimate = 32 * 1024;
 
-    private sealed record ExportTilesPlan(
-        int LayerId,
-        RasterMergeStrategy MergeStrategy,
-        ExportTileCoordinate[] Tiles,
-        long TotalTileCount,
-        double[] Bounds,
-        int MinZoom,
-        int MaxZoom,
-        bool ExceededTransferLimit,
-        RasterFormat RasterFormat,
-        string TileExtension,
-        DateTimeOffset? Timestamp,
-        DateTimeOffset? TimeStart,
-        bool TilePackage);
+    private sealed record ExportTilesPlan
+    {
+        public required int LayerId { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+        public required ExportTileCoordinate[] Tiles { get; init; }
+        public required long TotalTileCount { get; init; }
+        public required double[] Bounds { get; init; }
+        public required int MinZoom { get; init; }
+        public required int MaxZoom { get; init; }
+        public required bool ExceededTransferLimit { get; init; }
+        public required RasterFormat RasterFormat { get; init; }
+        public required string TileExtension { get; init; }
+        public required DateTimeOffset? Timestamp { get; init; }
+        public required DateTimeOffset? TimeStart { get; init; }
+        public required bool TilePackage { get; init; }
+        public required string StorageFormat { get; init; }
+        public required string ContentType { get; init; }
+    }
+
+    private readonly record struct ExportTilesPlanRequest
+    {
+        public required int LayerId { get; init; }
+        public required IReadOnlyDictionary<string, StringValues> Values { get; init; }
+        public string? PublicationId { get; init; }
+        public required ExportTilesFormatMode FormatMode { get; init; }
+    }
 
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly IRasterStore _rasterStore;
@@ -88,9 +100,7 @@ internal sealed class ImageServerExportTilesHandler
     {
         var (plan, error) = await TryBuildExportTilesPlanAsync(
                 context,
-                layerId,
-                values,
-                publicationId: null,
+                new ExportTilesPlanRequest { LayerId = layerId, Values = values, FormatMode = ExportTilesFormatMode.Estimate },
                 cancellationToken)
             .ConfigureAwait(false);
         if (error is not null)
@@ -111,8 +121,8 @@ internal sealed class ImageServerExportTilesHandler
             MinZoom = plan.MinZoom,
             MaxZoom = plan.MaxZoom,
             TilePackage = plan.TilePackage,
-            StorageFormat = plan.TilePackage ? ExportTilesTpkStorageFormat : ExportTilesStorageFormat,
-            ContentType = plan.TilePackage ? ExportTilesTpkContentType : ExportTilesContentType,
+            StorageFormat = plan.StorageFormat,
+            ContentType = plan.ContentType,
             ExceededTransferLimit = plan.ExceededTransferLimit,
         };
 
@@ -175,9 +185,7 @@ internal sealed class ImageServerExportTilesHandler
 
         var (plan, error) = await TryBuildExportTilesPlanAsync(
                 context,
-                layerId,
-                values,
-                publicationId,
+                new ExportTilesPlanRequest { LayerId = layerId, Values = values, PublicationId = publicationId, FormatMode = ExportTilesFormatMode.Export },
                 cancellationToken)
             .ConfigureAwait(false);
         if (error is not null)
@@ -426,11 +434,10 @@ internal sealed class ImageServerExportTilesHandler
 
     private async Task<(ExportTilesPlan? Plan, IResult? Error)> TryBuildExportTilesPlanAsync(
         HttpContext context,
-        int layerId,
-        IReadOnlyDictionary<string, StringValues> values,
-        string? publicationId,
+        ExportTilesPlanRequest request,
         CancellationToken cancellationToken)
     {
+        var (layerId, values, publicationId) = (request.LayerId, request.Values, request.PublicationId);
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resolved = publicationId is null
             ? ImageServerV2Lookups.FindByStorageLayerId(snapshot, layerId, context)
@@ -565,29 +572,38 @@ internal sealed class ImageServerExportTilesHandler
             return (null, StandardErrorHelpers.CreateBadRequest(context, "exportTiles selected no tiles."));
         }
 
-        if (!ExportTilesRequestParser.TryResolveExportTilesPackage(
-                ImageServerRequestValues.GetString(values, "tilePackage"),
-                ImageServerRequestValues.GetString(values, "storageFormat") ?? ImageServerRequestValues.GetString(values, "exportBy"),
-                out var tilePackage,
-                out var packageError))
+        if (ExportTilesRequestParser.ValidateExportBy(ImageServerRequestValues.GetString(values, "exportBy")) is { } exportByError)
         {
-            return (null, StandardErrorHelpers.CreateBadRequest(context, packageError!));
+            return (null, StandardErrorHelpers.CreateBadRequest(context, exportByError));
         }
 
-        return (new ExportTilesPlan(
-            storageLayerId,
-            mergeStrategy,
-            selectedTiles,
-            totalTileCount,
-            bounds,
-            minZoom,
-            maxZoom,
-            exceededTransferLimit,
-            rasterFormat,
-            tileExtension,
-            timestamp,
-            timeStart,
-            tilePackage), null);
+        var package = ExportTilesRequestParser.ResolveExportTilesPackage(
+            ImageServerRequestValues.GetString(values, "tilePackage"),
+            ImageServerRequestValues.GetString(values, "storageFormat"),
+            request.FormatMode);
+        if (package.Error is not null)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, package.Error));
+        }
+
+        return (new ExportTilesPlan
+        {
+            LayerId = storageLayerId,
+            MergeStrategy = mergeStrategy,
+            Tiles = selectedTiles,
+            TotalTileCount = totalTileCount,
+            Bounds = bounds,
+            MinZoom = minZoom,
+            MaxZoom = maxZoom,
+            ExceededTransferLimit = exceededTransferLimit,
+            RasterFormat = rasterFormat,
+            TileExtension = tileExtension,
+            Timestamp = timestamp,
+            TimeStart = timeStart,
+            TilePackage = package.TilePackage,
+            StorageFormat = package.StorageFormat,
+            ContentType = package.ContentType
+        }, null);
     }
 
 
@@ -704,7 +720,7 @@ internal sealed class ImageServerExportTilesHandler
             return true;
         }
 
-        var storageFormat = ImageServerRequestValues.GetString(values, "storageFormat") ?? ImageServerRequestValues.GetString(values, "exportBy");
+        var storageFormat = ImageServerRequestValues.GetString(values, "storageFormat");
         return storageFormat?.Trim().ToLowerInvariant() is "tpkx" or "compact" or "compactv2";
     }
 

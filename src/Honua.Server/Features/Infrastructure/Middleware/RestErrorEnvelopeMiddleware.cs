@@ -15,10 +15,12 @@ internal sealed class RestErrorEnvelopeMiddleware(RequestDelegate next)
         await _next(context).ConfigureAwait(false);
 
         // Only re-shape GeoServices REST surfaces; leave OGC/STAC/OData/admin and
-        // non-/rest routes to their own contracts.
-        if (!ProtocolRequestClassifier.IsGeoServices(context.Request.Path)
-            || ProtocolRequestClassifier.IsWmsAlias(context.Request.Path)
-            || ProtocolRequestClassifier.IsWmtsAlias(context.Request.Path))
+        // non-/rest routes to their own contracts. Use the routing path so folder-scoped
+        // WMS/WMTS/VectorTile aliases are classified identically to root-level services.
+        var routingPath = Honua.Infrastructure.Helpers.GeoServicesServiceRoutes.RoutingPath(context);
+        if (!ProtocolRequestClassifier.IsGeoServices(routingPath)
+            || ProtocolRequestClassifier.IsWmsAlias(routingPath)
+            || ProtocolRequestClassifier.IsWmtsAlias(routingPath))
         {
             return;
         }

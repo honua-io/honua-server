@@ -406,6 +406,70 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         AppendUnboundedTileSql(sql, spec, (geom, selectParams));
     }
 
+    private readonly record struct TileObjectIdProjection(
+        string? OuterExpression,
+        string? SourceColumn)
+    {
+        public bool IsIncluded => OuterExpression is not null;
+    }
+
+    private TileObjectIdProjection ResolveTileObjectId(SqlBuilder sql, FeatureQuery query)
+    {
+        if (IsTileObjectIdHidden(query))
+        {
+            return default;
+        }
+
+        if (_injectObjectId)
+        {
+            return new TileObjectIdProjection($"{_primaryKeyColumn}::bigint", null);
+        }
+
+        var objectIdField = FindExactObjectIdField();
+        if (objectIdField is null)
+        {
+            return new TileObjectIdProjection($"{_primaryKeyColumn}::bigint", null);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
+        {
+            var attrsCol = ValidateAndQuoteIdentifier(_mapping.AttributesColumn);
+            var keyParam = $"{sql.AddParameter(objectIdField.Name)}::text";
+            var expr = IsIntegerField(objectIdField)
+                ? $"({attrsCol} ->> {keyParam})::bigint"
+                : $"{attrsCol} ->> {keyParam}";
+            return new TileObjectIdProjection(expr, attrsCol);
+        }
+
+        var sourceCol = QuoteSourceColumn(objectIdField);
+        var outerExpr = IsIntegerField(objectIdField) ? $"{sourceCol}::bigint" : sourceCol;
+        return new TileObjectIdProjection(outerExpr, sourceCol);
+    }
+
+    private MetadataV2Field? FindExactObjectIdField()
+        => _resource.SchemaFields.FirstOrDefault(field =>
+            field.Name.Equals(FieldNames.ObjectId, StringComparison.Ordinal));
+
+    private bool IsTileObjectIdHidden(FeatureQuery query)
+    {
+        if (_resource.IsHiddenSchemaField(FieldNames.ObjectId))
+        {
+            return true;
+        }
+
+        if (query.EnforcedMaskedFields is { IsDefaultOrEmpty: false } masked &&
+            masked.Any(name => name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var exact = FindExactObjectIdField();
+        return exact is not null && exact.Hidden;
+    }
+
+    private static bool IsIntegerField(MetadataV2Field field)
+        => field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger;
+
     private void AppendPointGridTileSql(
         SqlBuilder sql,
         (TileBuildSpec Spec, TileGeometryExpressions Geom, TileSelectParameters Select) tile,
@@ -417,34 +481,27 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             return;
         }
 
+        var objectId = ResolveTileObjectId(sql, tile.Spec.EffectiveQuery);
+        var outerObjectId = objectId.IsIncluded ? "\n                    _mvt.objectid," : string.Empty;
+        var innerObjectId = objectId.IsIncluded ? $"\n                        {objectId.OuterExpression} AS objectid," : string.Empty;
+        var limitClause = tile.Select.EffectiveLimit > 0
+            ? $" ORDER BY {MvtTileBudget.ThinningOrder(_primaryKeyColumn)} LIMIT {sql.AddParameter(tile.Select.EffectiveLimit)}"
+            : string.Empty;
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
-                SELECT DISTINCT ON ({grid.CellX}, {grid.CellY})
-                    _mvt.objectid,
+                SELECT DISTINCT ON ({grid.CellX}, {grid.CellY}){outerObjectId}
                     ST_AsMVTGeom(_mvt._tile_geom, {tile.Geom.TileEnvelope}, {tile.Select.ExtentParam}, {tile.Select.BufferParam}) AS geom
                 FROM (
                     SELECT
-                        {_primaryKeyColumn}::bigint AS objectid,
+                        {_primaryKeyColumn}::bigint AS _honua_row_key,{innerObjectId}
                         {tile.Geom.GeometryForTile} AS _tile_geom
                     FROM (
-                        SELECT {_primaryKeyColumn}, {_geometryColumn}
+                        SELECT {BuildTileGeometrySourceProjection(objectId)}
                         FROM {BuildFeatureSource(tile.Spec.EffectiveQuery, sql)}
             """);
         AppendTileSpatialFilter(sql, tile.Spec, tile.Geom);
-        if (tile.Select.EffectiveLimit > 0)
-        {
-            sql.Append(CultureInfo.InvariantCulture,
-                $" ORDER BY {MvtTileBudget.ThinningOrder(_primaryKeyColumn)} LIMIT {sql.AddParameter(tile.Select.EffectiveLimit)}");
-        }
-
-        sql.Append(CultureInfo.InvariantCulture, $"""
-                    ) AS _honua_tile_src
-                ) AS _mvt
-                WHERE _mvt._tile_geom IS NOT NULL
-                ORDER BY {grid.CellX}, {grid.CellY}, hashint8(_mvt.objectid), _mvt.objectid
-            ) AS tile
-            """);
+        sql.Append(CultureInfo.InvariantCulture, $"{limitClause}\n                    ) AS _honua_tile_src\n                ) AS _mvt\n                WHERE _mvt._tile_geom IS NOT NULL\n                ORDER BY {grid.CellX}, {grid.CellY}, hashint8(_mvt._honua_row_key), _mvt._honua_row_key\n            ) AS tile");
     }
 
     // The filter runs on the stored geometry, so its GiST index answers one nearest-point probe per cell.
@@ -452,17 +509,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         SqlBuilder sql,
         (TileBuildSpec Spec, TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
+        var objectId = ResolveTileObjectId(sql, tile.Spec.EffectiveQuery);
+        var outerObjectId = objectId.IsIncluded ? "\n                    _pick.objectid," : string.Empty;
+        var innerObjectId = objectId.IsIncluded ? $"\n                        {objectId.OuterExpression} AS objectid," : string.Empty;
         var cells = MvtTileBudget.PointSampleCells(tile.Geom.EnvelopeForFilter, tile.Geom.Step.PointGridCells!.Value, tile.Select.EffectiveLimit);
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
-                SELECT DISTINCT ON (_pick.objectid)
-                    _pick.objectid,
+                SELECT DISTINCT ON (_pick._honua_row_key){outerObjectId}
                     ST_AsMVTGeom(_pick._tile_geom, {tile.Geom.TileEnvelope}, {tile.Select.ExtentParam}, {tile.Select.BufferParam}) AS geom
                 FROM {cells}
                 CROSS JOIN LATERAL (
                     SELECT
-                        {_primaryKeyColumn}::bigint AS objectid,
+                        {_primaryKeyColumn}::bigint AS _honua_row_key,{innerObjectId}
                         {tile.Geom.GeometryForTile} AS _tile_geom
                     FROM {BuildFeatureSource(tile.Spec.EffectiveQuery, sql)}
             """);
@@ -472,22 +531,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
                 ) AS _pick
                 WHERE _pick._tile_geom IS NOT NULL
-                ORDER BY _pick.objectid
+                ORDER BY _pick._honua_row_key
             ) AS tile
             """);
     }
 
     // A feature holds each key once: objectid is the published field of that exact name when the table has one
-    // apart from its key, and the key otherwise.
-    private string BuildTileAttributeColumns(SqlBuilder sql, FeatureQuery query, MvtTileBudgetStep step)
+    // apart from its key, and the key otherwise. When objectid is hidden or masked it is omitted.
+    private string? BuildTileAttributeColumns(SqlBuilder sql, (FeatureQuery Query, MvtTileBudgetStep Step, TileObjectIdProjection ObjectId) ctx)
     {
-        var keyColumn = $"{_primaryKeyColumn}::bigint AS objectid";
+        var (query, step, objectId) = ctx;
+        var keyColumn = objectId.IsIncluded ? $"{objectId.OuterExpression} AS objectid" : null;
         if (step.OmitAttributes || query.ExcludeAttributes)
         {
             return keyColumn;
         }
 
-        var selected = GetStatementAttributeFields(sql, query);
+        var selected = GetStatementAttributeFields(sql, query)
+            .Where(field => !_resource.IsHiddenSchemaField(field.Name))
+            .ToArray();
         var others = selected.Where(field => !field.Name.Equals(FieldNames.ObjectId, StringComparison.Ordinal)).ToArray();
         var publishesObjectId = !_injectObjectId && others.Length < selected.Length;
         var fields = publishesObjectId ? selected : others;
@@ -499,9 +561,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var attributes = BuildAttributesJsonbExpression(
             fields, useMapping: true, sql.AddParameter,
             query.Distinct || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn) ? _primaryKeyColumn : null);
-        return publishesObjectId
-            ? $"{attributes} AS attributes"
-            : $"{keyColumn},\n                        {attributes} AS attributes";
+        if (publishesObjectId || keyColumn is null)
+        {
+            return $"{attributes} AS attributes";
+        }
+
+        return $"{keyColumn},\n                        {attributes} AS attributes";
     }
 
     private void AppendBoundedTileSql(
@@ -509,19 +574,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         TileBuildSpec spec,
         (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
-        var attributeColumns = BuildTileAttributeColumns(sql, spec.EffectiveQuery, tile.Geom.Step);
+        var objectId = ResolveTileObjectId(sql, spec.EffectiveQuery);
+        var attributeColumns = BuildTileAttributeColumns(sql, (spec.EffectiveQuery, tile.Geom.Step, objectId));
+        var attributeSelect = attributeColumns is null ? string.Empty : $"{attributeColumns},\n                    ";
         var geomSql = MvtTileBudget.EncodeGeometry(
             tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
             new(tile.Geom.TileEnvelope, tile.Select.ExtentParam, tile.Select.BufferParam));
         var rawColumns = tile.Geom.Step.OmitAttributes
-            ? BuildTileGeometrySourceProjection()
+            ? BuildTileGeometrySourceProjection(objectId)
             : BuildTileFullSourceProjection(sql, spec.EffectiveQuery);
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
                 SELECT
-                    {attributeColumns},
-                    {geomSql} AS geom
+                    {attributeSelect}{geomSql} AS geom
                 FROM (
                     SELECT {rawColumns}
                     FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
@@ -537,7 +603,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         TileBuildSpec spec,
         (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
-        var attributeColumns = BuildTileAttributeColumns(sql, spec.EffectiveQuery, tile.Geom.Step);
+        var objectId = ResolveTileObjectId(sql, spec.EffectiveQuery);
+        var attributeColumns = BuildTileAttributeColumns(sql, (spec.EffectiveQuery, tile.Geom.Step, objectId));
+        var attributeSelect = attributeColumns is null ? string.Empty : $"{attributeColumns},\n                    ";
         var geomSql = MvtTileBudget.EncodeGeometry(
             tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
             new(tile.Geom.TileEnvelope, tile.Select.ExtentParam, tile.Select.BufferParam));
@@ -545,8 +613,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
                 SELECT
-                    {attributeColumns},
-                    {geomSql} AS geom
+                    {attributeSelect}{geomSql} AS geom
                 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
             """);
         AppendTileSpatialFilter(sql, spec, tile.Geom);
@@ -572,10 +639,21 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         sql.Append(CultureInfo.InvariantCulture, $" {BuildWhereJoiner(sql)} {predicate}");
     }
 
-    private string BuildTileGeometrySourceProjection()
-        => _geometryColumn is null || string.Equals(_geometryColumn, _primaryKeyColumn, StringComparison.Ordinal)
-            ? _primaryKeyColumn
-            : $"{_primaryKeyColumn}, {_geometryColumn}";
+    private string BuildTileGeometrySourceProjection(TileObjectIdProjection objectId)
+    {
+        var columns = new List<string> { _primaryKeyColumn };
+        if (_geometryColumn is not null && !string.Equals(_geometryColumn, _primaryKeyColumn, StringComparison.Ordinal))
+        {
+            columns.Add(_geometryColumn);
+        }
+
+        if (objectId.SourceColumn is { } objectIdSource && !columns.Contains(objectIdSource, StringComparer.Ordinal))
+        {
+            columns.Add(objectIdSource);
+        }
+
+        return string.Join(", ", columns);
+    }
 
     private string BuildTileFullSourceProjection(SqlBuilder sql, FeatureQuery query)
     {
@@ -596,7 +674,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
         if (!query.ExcludeAttributes)
         {
-            var fields = GetStatementAttributeFields(sql, query);
+            var fields = GetStatementAttributeFields(sql, query)
+                .Where(field => !_resource.IsHiddenSchemaField(field.Name))
+                .ToArray();
             if (string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
             {
                 foreach (var field in fields)
