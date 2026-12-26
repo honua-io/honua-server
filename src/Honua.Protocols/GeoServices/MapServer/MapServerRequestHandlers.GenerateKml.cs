@@ -35,6 +35,7 @@ namespace Honua.Protocols.GeoServices.MapServer;
 
 internal static partial class MapServerEndpoints
 {
+    internal const long MaxKmlOutputBytes = 64 * 1024 * 1024;
     private const string InvalidGenerateKmlRequestMessage = "Invalid generateKml request parameters.";
     private const string KmlContentType = "application/vnd.google-earth.kml+xml";
     private const string KmzContentType = "application/vnd.google-earth.kmz";
@@ -201,6 +202,7 @@ internal static partial class MapServerEndpoints
 
             var totalFeatureCount = 0;
             var totalPlacemarkCount = 0;
+            var maxTotalFeatures = Math.Max(maxFeaturesPerLayer, limits.Query.MaxRecordCount);
 
             using var stream = new MemoryStream();
             using (var writer = OutputXmlWriter.Open(stream, settings))
@@ -213,37 +215,30 @@ internal static partial class MapServerEndpoints
                 foreach (var renderLayer in renderLayers)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-
+                    var remainingFeatures = maxTotalFeatures - totalFeatureCount;
+                    if (remainingFeatures <= 0)
+                    {
+                        return CreateKmlFeatureLimitError(context, maxTotalFeatures);
+                    }
                     var resource = renderLayer.Resource;
                     var filterResult = await ResolveCallerLayerFilterAsync(
                         new CallerLayerFilterRequest
                         {
-                            Context = context,
-                            FilterExpressionService = filterExpressionService,
-                            Resource = resource,
-                            LayerDefs = layerDefs,
-                            LayerId = renderLayer.Id,
-                            PublicLayerId = renderLayer.PublicLayerId,
-                            DefinitionExpression = renderLayer.DefinitionExpression,
-                            TimeValue = timeValue,
-                            TimeRelationValue = timeRelationValue,
-                            LayerTimeOptions = layerTimeOptions
-                        },
-                        cancellationToken).ConfigureAwait(false);
+                            Context = context, FilterExpressionService = filterExpressionService, Resource = resource,
+                            LayerDefs = layerDefs, LayerId = renderLayer.Id, PublicLayerId = renderLayer.PublicLayerId,
+                            DefinitionExpression = renderLayer.DefinitionExpression, TimeValue = timeValue,
+                            TimeRelationValue = timeRelationValue, LayerTimeOptions = layerTimeOptions
+                        }, cancellationToken).ConfigureAwait(false);
                     if (filterResult.Error is { } layerFilterError)
                     {
                         return StandardErrorHelpers.CreateBadRequest(context, layerFilterError);
                     }
-
                     var callerResource = filterResult.CallerResource!;
-                    var sqlFilter = filterResult.SqlFilter;
-
+                    var layerFeatureCap = Math.Min(maxFeaturesPerLayer, remainingFeatures);
                     var featureQuery = new FeatureQuery
                     {
                         SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
-                        OutputSrid = 4326,
-                        Limit = maxFeaturesPerLayer + 1,
-                        SqlFilter = sqlFilter
+                        OutputSrid = 4326, Limit = layerFeatureCap + 1, SqlFilter = filterResult.SqlFilter
                     };
 
                     var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
@@ -259,7 +254,7 @@ internal static partial class MapServerEndpoints
                     if (featureReader is IKmlFeatureStore kmlFeatureStore)
                     {
                         var queryResult = await kmlFeatureStore.QueryKmlAsync(renderLayer.StorageLayerId, featureQuery, cancellationToken);
-                        if (queryResult.Items.Length > maxFeaturesPerLayer)
+                        if (queryResult.Items.Length > layerFeatureCap)
                         {
                             return CreateLayerTooLargeError(context, renderLayer.Name, maxFeaturesPerLayer);
                         }
@@ -277,7 +272,7 @@ internal static partial class MapServerEndpoints
                     else
                     {
                         var queryResult = await featureReader.QueryAsync(renderLayer.StorageLayerId, featureQuery, cancellationToken);
-                        if (queryResult.Items.Length > maxFeaturesPerLayer)
+                        if (queryResult.Items.Length > layerFeatureCap)
                         {
                             return CreateLayerTooLargeError(context, renderLayer.Name, maxFeaturesPerLayer);
                         }
@@ -299,6 +294,11 @@ internal static partial class MapServerEndpoints
                     }
 
                     writer.WriteEndElement();
+                    writer.Flush();
+                    if (stream.Length > MaxKmlOutputBytes)
+                    {
+                        return CreateKmlSizeLimitError(context);
+                    }
                 }
 
                 writer.WriteEndElement();
@@ -307,22 +307,18 @@ internal static partial class MapServerEndpoints
                 writer.Flush();
             }
 
-            var kmlBytes = stream.ToArray();
-            stopwatch.Stop();
+            if (stream.Length > MaxKmlOutputBytes)
+            {
+                return CreateKmlSizeLimitError(context);
+            }
 
+            stopwatch.Stop();
             MapServerLog.GenerateKmlCompleted(logger, serviceId, totalPlacemarkCount, stopwatch.Elapsed.TotalMilliseconds);
             HonuaTelemetry.SetSuccess(activity, totalPlacemarkCount);
             HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
             activity?.SetTag("honua.mapserver.feature_count", totalFeatureCount);
             activity?.SetTag("honua.mapserver.placemark_count", totalPlacemarkCount);
-
-            if (string.Equals(outputFormat, "kmz", StringComparison.OrdinalIgnoreCase))
-            {
-                var kmzBytes = CreateKmzArchive(kmlBytes);
-                return Results.Bytes(kmzBytes, KmzContentType);
-            }
-
-            return Results.Bytes(kmlBytes, KmlContentType);
+            return BuildKmlResponse(stream, outputFormat);
         }
         catch (ResourceAccessDeniedException)
         {
@@ -345,6 +341,26 @@ internal static partial class MapServerEndpoints
             MapServerLog.GenerateKmlFailed(logger, serviceId, ex.Message, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "MapServer generateKml failed.");
         }
+    }
+
+    private static IResult CreateKmlFeatureLimitError(HttpContext context, int maxTotalFeatures)
+        => StandardErrorHelpers.CreateBadRequest(
+            context,
+            $"KML export supports at most {maxTotalFeatures} features across all layers.");
+
+    private static IResult CreateKmlSizeLimitError(HttpContext context)
+        => StandardErrorHelpers.CreateBadRequest(
+            context,
+            $"KML export exceeds maximum size of {MaxKmlOutputBytes} bytes.");
+
+    private static IResult BuildKmlResponse(MemoryStream stream, string outputFormat)
+    {
+        var kmlBuffer = stream.TryGetBuffer(out var segment)
+            ? segment.AsMemory()
+            : stream.ToArray().AsMemory();
+        return string.Equals(outputFormat, "kmz", StringComparison.OrdinalIgnoreCase)
+            ? Results.Bytes(CreateKmzArchive(kmlBuffer.ToArray()), KmzContentType)
+            : Results.Bytes(kmlBuffer, KmlContentType);
     }
 
     private static GenerateKmlLayerDescriptor[] ResolveGenerateKmlPublishedLayers(

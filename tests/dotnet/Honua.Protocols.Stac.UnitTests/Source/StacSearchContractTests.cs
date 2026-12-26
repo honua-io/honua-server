@@ -133,6 +133,19 @@ public sealed class StacSearchContractTests
         projection!.SelectedProperties.Should().NotContain("cloud_cover");
     }
 
+    [Fact]
+    public void ValidateCollectionCount_OverMaxSearchCollections_ReturnsFalse()
+    {
+        var collections = Enumerable.Range(0, SearchEndpoints.MaxSearchCollections + 1)
+            .Select(static i => $"c{i}")
+            .ToImmutableArray();
+
+        var ok = SearchEndpoints.ValidateCollectionCount(collections, out var error);
+
+        ok.Should().BeFalse();
+        error.Should().Contain(SearchEndpoints.MaxSearchCollections.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     private static MetadataV2Object CreateCloudCoverResource()
         => new()
         {

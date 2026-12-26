@@ -614,4 +614,51 @@ public class UnsupportedSymbolizerTests
         Assert.Equal(StyleErrorCodes.RendererPayloadIncomplete, entry.Code);
         Assert.Equal("classBreaks", entry.SymbolizerType);
     }
+
+    [Fact]
+    public void Convert_ClassBreaksRenderer_OverMaxClasses_ReportsPayloadIncomplete()
+    {
+        var layer = new StyleLayerDescriptor(1, "polys", MetadataV2GeometryType.Polygon);
+        var infos = Enumerable.Range(0, GeoServicesToMapLibreConverter.MaxRendererClasses + 1)
+            .Select(static i => $"{{\"classMaxValue\":{i},\"symbol\":{{\"type\":\"esriSFS\",\"color\":[0,0,0,255]}}}}");
+        var json = "{\"renderer\":{\"type\":\"classBreaks\",\"field\":\"v\",\"classBreakInfos\":["
+            + string.Join(',', infos) + "]}}";
+
+        using var doc = JsonDocument.Parse(json);
+        var result = GeoServicesToMapLibreConverter.Convert(doc.RootElement, layer);
+
+        Assert.Contains(result.Unsupported, info => info.Code == StyleErrorCodes.RendererPayloadIncomplete);
+    }
+
+    [Fact]
+    public void Convert_UniqueValueRenderer_OverMaxClasses_ReportsPayloadIncomplete()
+    {
+        var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);
+        var infos = Enumerable.Range(0, GeoServicesToMapLibreConverter.MaxRendererClasses + 1)
+            .Select(static i => $"{{\"value\":{i},\"symbol\":{{\"type\":\"esriSMS\",\"color\":[0,0,0,255]}}}}");
+        var json = "{\"renderer\":{\"type\":\"uniqueValue\",\"field1\":\"k\",\"uniqueValueInfos\":["
+            + string.Join(',', infos) + "]}}";
+
+        using var doc = JsonDocument.Parse(json);
+        var result = GeoServicesToMapLibreConverter.Convert(doc.RootElement, layer);
+
+        Assert.Contains(result.Unsupported, info => info.Code == StyleErrorCodes.RendererPayloadIncomplete);
+    }
+
+    [Fact]
+    public void Convert_SimplePointRenderer_ClampsExcessiveSymbolSizeAndOutlineWidth()
+    {
+        var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);
+        const string json = """
+        {"renderer":{"type":"simple","symbol":{"type":"esriSMS","size":10000,"color":[0,0,0,255],"outline":{"color":[0,0,0,255],"width":5000}}}}
+        """;
+
+        using var doc = JsonDocument.Parse(json);
+        var result = GeoServicesToMapLibreConverter.Convert(doc.RootElement, layer);
+        using var style = JsonDocument.Parse(result.MapLibreStyleJson);
+        var paint = style.RootElement.GetProperty("layers")[0].GetProperty("paint");
+
+        Assert.True(paint.GetProperty("circle-radius").GetDouble() < 200d);
+        Assert.True(paint.GetProperty("circle-stroke-width").GetDouble() < 200d);
+    }
 }

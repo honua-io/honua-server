@@ -36,6 +36,7 @@ namespace Honua.Protocols.Stac;
 internal static partial class SearchEndpoints
 {
     private const int Wgs84Srid = 4326;
+    internal const int MaxSearchCollections = 100;
     private const int MaxItemIdCount = 512;
     private delegate bool TryParseDelegate<TValue>(string input, out TValue value);
 
@@ -247,6 +248,13 @@ internal static partial class SearchEndpoints
         {
             StacTelemetry.SetFailed(activity, "too_many_sort_terms");
             return StandardErrorHelpers.CreateBadRequest(context, RequestedSort.TooManyTermsMessage("sortby"));
+        }
+
+        if (request.Collections is { IsDefault: false, Length: > MaxSearchCollections })
+        {
+            StacTelemetry.SetFailed(activity, "too_many_collections");
+            return StandardErrorHelpers.CreateBadRequest(
+                context, $"collections supports at most {MaxSearchCollections} entries.");
         }
 
         var effectiveLimit = Math.Clamp(
@@ -1613,7 +1621,8 @@ internal static partial class SearchEndpoints
         if (!string.IsNullOrWhiteSpace(collections))
         {
             // STAC API spec: collections are string IDs — accept any non-empty token, not just integers.
-            if (!TryParseStringTokens(collections, out var collectionValues, out error))
+            if (!TryParseStringTokens(collections, out var collectionValues, out error)
+                || !ValidateCollectionCount(collectionValues, out error))
             {
                 return false;
             }
@@ -1698,6 +1707,18 @@ internal static partial class SearchEndpoints
             return false;
         }
 
+        return true;
+    }
+
+    internal static bool ValidateCollectionCount(ImmutableArray<string> collections, out string? error)
+    {
+        if (collections.Length > MaxSearchCollections)
+        {
+            error = $"collections supports at most {MaxSearchCollections} entries.";
+            return false;
+        }
+
+        error = null;
         return true;
     }
 

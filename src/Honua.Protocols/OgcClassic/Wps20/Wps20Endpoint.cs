@@ -225,8 +225,38 @@ internal static partial class Wps20Endpoint
             return Exception("MissingParameterValue", "An Identifier is required.", "identifier");
         }
 
+        var maxIdentifiers = Math.Max(
+            1,
+            catalog.ListProcesses().Count(ProcessExecutionEligibility.IsJobCallable) + (echo.Enabled ? 1 : 0));
+        var uniqueTokens = DeduplicateProcessIdentifiers(tokens, maxIdentifiers);
+        if (uniqueTokens is null)
+        {
+            return Exception(
+                "InvalidParameterValue",
+                $"DescribeProcess accepts at most {maxIdentifiers} unique process identifiers.",
+                "identifier");
+        }
+
         var descriptions = new StringBuilder();
-        if (tokens.Any(token => string.Equals(token, "ALL", StringComparison.OrdinalIgnoreCase)))
+        var error = AppendProcessDescriptions(catalog, echo, uniqueTokens, descriptions);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        return Xml($"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <wps:ProcessOfferings xmlns:wps="{WpsNamespace}" xmlns:ows="{OwsNamespace}">{descriptions}</wps:ProcessOfferings>
+            """);
+    }
+
+    private static IResult? AppendProcessDescriptions(
+        IProcessCatalog catalog,
+        Wps20ConformanceEcho echo,
+        List<string> uniqueTokens,
+        StringBuilder descriptions)
+    {
+        if (uniqueTokens.Contains("ALL", StringComparer.OrdinalIgnoreCase))
         {
             foreach (var process in catalog.ListProcesses()
                          .Where(ProcessExecutionEligibility.IsJobCallable)
@@ -238,31 +268,52 @@ internal static partial class Wps20Endpoint
             {
                 descriptions.Append(DescribeEchoProcess(echo.ProcessId));
             }
+            return null;
         }
-        else
+        foreach (var token in uniqueTokens)
         {
-            foreach (var token in tokens)
+            if (echo.IsEchoProcess(token))
             {
-                if (echo.IsEchoProcess(token))
-                {
-                    descriptions.Append(DescribeEchoProcess(token));
-                }
-                else if (catalog.GetProcess(token) is { } process
-                         && ProcessExecutionEligibility.IsJobCallable(process))
-                {
-                    descriptions.Append(DescribeCanonicalProcess(process));
-                }
-                else
-                {
-                    return Exception("NoSuchProcess", $"Process '{token}' does not exist.", "identifier", StatusCodes.Status404NotFound);
-                }
+                descriptions.Append(DescribeEchoProcess(token));
+            }
+            else if (catalog.GetProcess(token) is { } process
+                     && ProcessExecutionEligibility.IsJobCallable(process))
+            {
+                descriptions.Append(DescribeCanonicalProcess(process));
+            }
+            else
+            {
+                return Exception("NoSuchProcess", $"Process '{token}' does not exist.", "identifier", StatusCodes.Status404NotFound);
             }
         }
+        return null;
+    }
 
-        return Xml($"""
-            <?xml version="1.0" encoding="UTF-8"?>
-            <wps:ProcessOfferings xmlns:wps="{WpsNamespace}" xmlns:ows="{OwsNamespace}">{descriptions}</wps:ProcessOfferings>
-            """);
+    private static List<string>? DeduplicateProcessIdentifiers(string[] tokens, int maxIdentifiers)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var unique = new List<string>();
+        foreach (var token in tokens)
+        {
+            if (string.Equals(token, "ALL", StringComparison.OrdinalIgnoreCase))
+            {
+                return ["ALL"];
+            }
+
+            if (!seen.Add(token))
+            {
+                continue;
+            }
+
+            if (unique.Count >= maxIdentifiers)
+            {
+                return null;
+            }
+
+            unique.Add(token);
+        }
+
+        return unique;
     }
 
     private static string DescribeCanonicalProcess(ProcessDefinition process)
