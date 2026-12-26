@@ -24,6 +24,8 @@ internal sealed partial class ExecutionJobReconciler(
 {
     private readonly IJobStoreClock _storeClock = storeClock ?? NodeJobStoreClock.Instance;
 
+    internal IExecutionLogStore? LogStore { get; init; }
+
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(30);
     internal TimeSpan LeaseRenewInterval { get; init; } = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan LeaseCleanupTimeout = TimeSpan.FromSeconds(5);
@@ -140,25 +142,11 @@ internal sealed partial class ExecutionJobReconciler(
             licenseCancellation.ThrowIfCancellationRequested();
             if (!ReferenceEquals(updated, job))
             {
-                var persisted = await jobStore.TrySetAsync(updated, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
-                persistedSuccess = persisted && updated.Status == ExecutionJobStatus.Succeeded;
+                var (persisted, outcome) = await PersistReconciledUpdateAsync(job, updated, reconciliationCancellation.Token).ConfigureAwait(false);
+                reconcileOutcome = outcome;
+                persistedSuccess = persisted;
                 licenseCancellation.ThrowIfCancellationRequested();
-                if (!persisted)
-                {
-                    reconcileOutcome = "cas_conflict";
-                    Log.ExecutionJobCasConflict(logger, operationId);
-                    return;
-                }
-
-                reconcileOutcome = "changed";
-                ControlPlaneTelemetry.RecordExecutionTransition(job, updated);
-                await BridgeProgressAsync(job, updated, reconciliationCancellation.Token).ConfigureAwait(false);
-                if (updated.Status.IsTerminal())
-                {
-                    await NotifyTerminalAsync(updated).ConfigureAwait(false);
-                }
-
-                Log.ExecutionJobReconciled(logger, operationId, updated.Status.ToString(), updated.PercentComplete ?? double.NaN);
+                return;
             }
             else
             {
@@ -460,8 +448,8 @@ internal sealed partial class ExecutionJobReconciler(
             RasterExecutionJson = null,
             PercentComplete = null,
             CurrentPhase = $"Retrying (attempt {job.AttemptCount + 1}/{retryPolicy.MaxAttempts})",
-            ErrorMessage = null,
-            ErrorCode = null,
+            ErrorMessage = observation.Message,
+            ErrorCode = job.ErrorCode,
             ArtifactReferences = retainedArtifacts,
             NextRetryAt = now.Add(delay)
         };

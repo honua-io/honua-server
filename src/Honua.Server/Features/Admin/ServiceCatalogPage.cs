@@ -119,6 +119,7 @@ internal static class ServiceCatalogPage
             .ToArray();
         var layerCount = sameName
             .SelectMany(service => snapshot.Index.PublicationsByService[service.Metadata.Id])
+            .Where(publication => IsListedLayer(snapshot, publication))
             .Select(publication => publication.ResourceId)
             .Distinct(StringComparer.Ordinal)
             .Count();
@@ -135,6 +136,17 @@ internal static class ServiceCatalogPage
             LayerCount = layerCount,
             EnabledProtocols = enabled.Length == 0 ? scope.UnlistedProtocols : enabled,
         };
+    }
+
+    private static bool IsListedLayer(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication)
+    {
+        if (ServiceProtocols.IsPreferredPublicationType(ServiceProtocols.ImageServer, publication.PublicationType))
+        {
+            return false;
+        }
+
+        var resource = snapshot.ResolveResource(publication);
+        return resource?.Type != MetadataV2ObjectType.RasterDataset;
     }
 
     private static string? ResolveConnectionId(

@@ -104,6 +104,33 @@ public sealed class ServiceCatalogPageTests
     }
 
     [UnitTest]
+    public void LayerCount_ExcludesImageAndRasterPublications()
+    {
+        var imageLayerType = Enum.GetValues<MetadataV2LayerType>()
+            .Single(type => ServiceProtocols.IsPreferredPublicationType(ServiceProtocols.ImageServer, type));
+        var built = new TestMetadataV2GraphBuilder()
+            .AddResource("res-feature", "features")
+            .AddResource("res-image", "imagery")
+            .AddService("svc-mixed", "mixed", protocols: ["FeatureServer", "ImageServer"])
+            .AddPublication("pub-feature", "svc-mixed", "res-feature", publicationType: MetadataV2LayerType.OgcCollection)
+            .AddPublication("pub-image", "svc-mixed", "res-image", publicationType: imageLayerType)
+            .Build();
+        var graph = built with
+        {
+            Resources = built.Resources
+                .Select(resource => resource.Metadata.Id == "res-image"
+                    ? resource with { Type = MetadataV2ObjectType.RasterDataset }
+                    : resource)
+                .ToArray(),
+        };
+
+        var page = ServiceCatalogPage.Create(Snapshot(graph), new AdminListQuery(1, CatalogListLimits.DefaultPageSize, null));
+
+        page.LayerTotal.Should().Be(1);
+        page.Items.Should().ContainSingle().Which.LayerCount.Should().Be(1);
+    }
+
+    [UnitTest]
     public void UnlistedProtocols_WithoutRasterStorage_OmitRasterProtocolsButKeepExplicitOnes()
     {
         var graph = new TestMetadataV2GraphBuilder()

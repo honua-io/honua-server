@@ -18,6 +18,12 @@ public sealed class OpsFindingsOptions
     [Range(1, int.MaxValue)]
     public int GpQueueDepthThreshold { get; set; } = 200;
 
+    [Range(1, 1440)]
+    public double QueuedJobStartThresholdMinutes { get; set; } = 15;
+
+    [Range(1, 300)]
+    public double SourceReadTimeoutSeconds { get; set; } = 15;
+
     [Range(0.01, 1.0)]
     public double DbPoolUtilizationThreshold { get; set; } = 0.9;
 

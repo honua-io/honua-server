@@ -59,13 +59,14 @@ internal sealed partial class OpsFindingsService
 
     private static EvidenceSourceEnvelope BuildLayerSourceDriftPosture(LayerSourceDriftScanResult scan, DateTimeOffset now)
     {
+        var observedAt = scan.OldestObservedAt ?? now;
         if (scan.Truncated || scan.FailedLayerChecks > 0)
         {
             return EvidencePostureFactory.Partial(
                 LayerSourceDriftSourceId,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 LayerSourceDriftBackendId,
-                now,
+                observedAt,
                 SignalValidity,
                 scan.Truncated
                     ? EvidencePostureVocabulary.ReasonCodes.Truncated
@@ -76,7 +77,7 @@ internal sealed partial class OpsFindingsService
             LayerSourceDriftSourceId,
             EvidencePostureVocabulary.BackendKinds.DurableStore,
             LayerSourceDriftBackendId,
-            now,
+            observedAt,
             SignalValidity);
     }
 

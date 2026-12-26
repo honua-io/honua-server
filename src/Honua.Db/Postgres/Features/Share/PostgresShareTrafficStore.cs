@@ -147,9 +147,18 @@ internal sealed class PostgresShareTrafficStore : IShareTrafficStore
     {
         command.Parameters.AddWithValue("@period_start", periodStart);
         command.Parameters.AddWithValue("@period_end", periodEnd);
-        command.Parameters.AddWithValue("@service_name", (object?)query.ItemRef?.ServiceName ?? DBNull.Value);
-        command.Parameters.AddWithValue("@layer_id", query.ItemRef is { } itemRef ? (object)itemRef.LayerId : DBNull.Value);
-        command.Parameters.AddWithValue("@resource_id", (object?)query.ItemRef?.ResourceId ?? DBNull.Value);
+        command.Parameters.Add(new NpgsqlParameter("@service_name", NpgsqlDbType.Text)
+        {
+            Value = (object?)query.ItemRef?.ServiceName ?? DBNull.Value
+        });
+        command.Parameters.Add(new NpgsqlParameter("@layer_id", NpgsqlDbType.Integer)
+        {
+            Value = query.ItemRef is { } itemRef ? itemRef.LayerId : DBNull.Value
+        });
+        command.Parameters.Add(new NpgsqlParameter("@resource_id", NpgsqlDbType.Text)
+        {
+            Value = (object?)query.ItemRef?.ResourceId ?? DBNull.Value
+        });
     }
 
     private static ShareTrafficCounts ReadCounts(NpgsqlDataReader reader, int offset)

@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Geoprocessing;
 using Honua.Server.Startup;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Startup;
 
@@ -89,9 +91,11 @@ public sealed class DurableJobSubstrateRegistrationTests
         services.AddExecutionJobReconciliation();
         services.AddExecutionJobReconciliationLoops(new ConfigurationBuilder().Build());
 
-        services.Should().Contain(descriptor =>
-            descriptor.ServiceType == typeof(IExecutionJobReconciler)
-            && descriptor.ImplementationType == typeof(ExecutionJobReconciler));
+        services.AddSingleton(Substitute.For<IUniversalProgressStore>());
+        using var provider = BuildProvider(services);
+        provider.GetRequiredService<IExecutionJobReconciler>()
+            .Should().BeOfType<ExecutionJobReconciler>()
+            .Which.LogStore.Should().BeOfType<PostgresExecutionLogStore>();
         services.Should().Contain(descriptor => descriptor.ServiceType == typeof(ExecutionJobBackstopSweepService));
         HostedImplementations(services).Should().Contain(
         [
