@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -90,6 +91,26 @@ internal static class ImportTextEncodings
         => declared.IsSingleByte && declared.CodePage != Encoding.ASCII.CodePage || await DecodesStrictlyAsync(stream, declared, cancellationToken).ConfigureAwait(false)
             ? new ImportTextEncodingChoice(declared)
             : new ImportTextEncodingChoice(Windows1252) { FallbackEncodingName = Windows1252Name, MismatchedDeclaredName = declared.WebName };
+
+    // Returns the length of valid UTF-8 bytes at the start of a DBF character field, dropping a
+    // single incomplete multibyte sequence cut at the field boundary; null when any byte is invalid.
+    internal static int? ValidUtf8PrefixLength(ReadOnlySpan<byte> bytes)
+    {
+        var offset = 0;
+        while (offset < bytes.Length)
+        {
+            var status = Rune.DecodeFromUtf8(bytes[offset..], out _, out var consumed);
+            if (status == OperationStatus.Done)
+            {
+                offset += consumed;
+                continue;
+            }
+
+            return status == OperationStatus.NeedMoreData ? offset : null;
+        }
+
+        return bytes.Length;
+    }
 
     private static Task<bool> IsUtf8Async(Stream stream, CancellationToken cancellationToken)
         => DecodesStrictlyAsync(stream, Utf8, cancellationToken);
