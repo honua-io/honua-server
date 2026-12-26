@@ -20,10 +20,12 @@ internal sealed partial class GeoprocessingServiceSeeder(
     public async Task EnsureSeededAsync(CancellationToken cancellationToken = default)
     {
         MetadataV2Graph baseGraph;
+        string? expectedEtag = null;
         try
         {
             var snapshot = await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             baseGraph = snapshot.Graph;
+            expectedEtag = snapshot.Etag;
         }
         catch (InvalidOperationException)
         {
@@ -71,11 +73,25 @@ internal sealed partial class GeoprocessingServiceSeeder(
             Services = [.. baseGraph.Services, gpService]
         };
 
-        // Force-write (null expectedEtag). We only write on a graph with no GPServer
-        // service — in practice an empty/unactivated graph — so there is no persisted
-        // state to lose and no concurrent writer at startup to race.
-        await graphStore.SaveAsync(updatedGraph, expectedEtag: null, cancellationToken).ConfigureAwait(false);
-        Log.Seeded(logger, ServiceName);
+        await TrySaveSeededGraphAsync(updatedGraph, expectedEtag, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task TrySaveSeededGraphAsync(
+        MetadataV2Graph updatedGraph,
+        string? expectedEtag,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await graphStore.SaveAsync(updatedGraph, expectedEtag, cancellationToken).ConfigureAwait(false);
+            Log.Seeded(logger, ServiceName);
+        }
+        catch (MetadataV2GraphConcurrencyException)
+        {
+            // Another writer (such as SQL seeding or an admin publish) updated the
+            // graph between our read and write; never overwrite its snapshot.
+            Log.SeedSkippedConcurrentWrite(logger, ServiceName);
+        }
     }
 
     private static partial class Log
@@ -87,5 +103,9 @@ internal sealed partial class GeoprocessingServiceSeeder(
         [LoggerMessage(9731, LogLevel.Debug,
             "GPServer already reachable via service '{ServiceName}'; default GP service seed skipped")]
         public static partial void AlreadyPresent(ILogger logger, string serviceName);
+
+        [LoggerMessage(9733, LogLevel.Information,
+            "Default geoprocessing GPServer service '{ServiceName}' seed skipped after concurrent metadata update")]
+        public static partial void SeedSkippedConcurrentWrite(ILogger logger, string serviceName);
     }
 }

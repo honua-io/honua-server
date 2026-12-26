@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Server.Features.Geoprocessing;
 using Honua.TestKit.Attributes;
@@ -82,5 +83,75 @@ public sealed class GeoprocessingServiceSeederTests
         (await store.GetCurrentAsync()).Graph.Services
             .Count(s => s.Metadata.Name == GeoprocessingServiceSeeder.ServiceName)
             .Should().Be(1, "the second run must be a no-op since GPServer is now reachable");
+    }
+
+    [UnitTest]
+    public async Task EnsureSeededAsync_WhenMetadataIsLoadedConcurrentlyBySql_DoesNotOverwriteIt()
+    {
+        var initial = new TestMetadataV2GraphBuilder().WithRevision(1).Build();
+        var sqlLoaded = new TestMetadataV2GraphBuilder()
+            .WithRevision(1)
+            .AddService("svc-sql", "sdk_conformance", protocols: [MetadataV2ServiceProtocols.FeatureServer])
+            .AddResource("res-layer-1", "points")
+            .AddPublication("pub-1", "svc-sql", "res-layer-1", layerIndex: 1)
+            .Build();
+        var store = new ConcurrentWriteGraphStore(
+            new MetadataV2GraphSnapshot(initial, "\"empty\"", DateTimeOffset.UtcNow),
+            new MetadataV2GraphSnapshot(sqlLoaded, "\"sql-etag\"", DateTimeOffset.UtcNow));
+        var seeder = new GeoprocessingServiceSeeder(store, NullLogger<GeoprocessingServiceSeeder>.Instance);
+
+        await seeder.EnsureSeededAsync();
+
+        store.ObservedExpectedEtag.Should().Be("\"empty\"");
+        (await store.GetCurrentAsync()).Graph.Services.Select(s => s.Metadata.Name)
+            .Should().Equal("sdk_conformance");
+        (await store.GetCurrentAsync()).Graph.Publications.Select(p => p.Metadata.Id)
+            .Should().Equal("pub-1");
+    }
+
+    private sealed class ConcurrentWriteGraphStore(
+        MetadataV2GraphSnapshot initialSnapshot,
+        MetadataV2GraphSnapshot concurrentSnapshot) : IMetadataV2GraphStore
+    {
+        private MetadataV2GraphSnapshot _current = initialSnapshot;
+        private bool _injected;
+
+        public string? ObservedExpectedEtag { get; private set; }
+
+        public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
+        {
+            var result = _current;
+            if (!_injected)
+            {
+                _injected = true;
+                _current = concurrentSnapshot;
+            }
+
+            return ValueTask.FromResult(result);
+        }
+
+        public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<MetadataV2GraphSnapshot?>(_current.Revision == revision ? _current : null);
+
+        public Task<MetadataV2GraphSnapshot> SaveAsync(
+            MetadataV2Graph graph,
+            string? expectedEtag,
+            CancellationToken cancellationToken = default)
+        {
+            ObservedExpectedEtag = expectedEtag;
+            if (expectedEtag is not null && !string.Equals(expectedEtag, _current.Etag, StringComparison.Ordinal))
+            {
+                throw new MetadataV2GraphConcurrencyException("concurrent SQL write", expectedEtag, _current.Etag);
+            }
+
+            _current = new MetadataV2GraphSnapshot(graph, $"\"saved-{graph.Revision}\"", DateTimeOffset.UtcNow);
+            return Task.FromResult(_current);
+        }
+
+        public Task<MetadataV2GraphSnapshot> ActivateRevisionAsync(
+            long revision,
+            string? expectedCurrentEtag,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 }
