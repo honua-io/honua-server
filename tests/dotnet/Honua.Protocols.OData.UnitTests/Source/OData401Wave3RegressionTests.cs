@@ -147,7 +147,7 @@ public sealed class OData401Wave3RegressionTests
             Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("big", 9007199254740993L).Add("dec", "12345678901234567890.123456789")),
             Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("big", 9007199254740992L).Add("dec", "12345678901234567890.123456788")));
         reader.QueryStatisticsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(ImmutableArray<IReadOnlyDictionary<string, object?>>.Empty);
+            .Returns(default(ImmutableArray<IReadOnlyDictionary<string, object?>>));
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(QueryResult<Feature>.Create(2, items));
         var handler = new ODataAggregationHandler(reader, null, CreateQueryService());

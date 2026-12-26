@@ -249,8 +249,15 @@ internal sealed partial class ODataQueryService
 
         if (expression.Operator is BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Div or BinaryOperator.Modulo)
         {
-            var leftNumber = ToNumber(EvaluateExpression(expression.Left, payload));
-            var rightNumber = ToNumber(EvaluateExpression(expression.Right, payload));
+            var leftRaw = EvaluateExpression(expression.Left, payload);
+            var rightRaw = EvaluateExpression(expression.Right, payload);
+            if (leftRaw is null || rightRaw is null)
+            {
+                return null;
+            }
+
+            var leftNumber = ToNumber(leftRaw);
+            var rightNumber = ToNumber(rightRaw);
 
             return expression.Operator switch
             {
