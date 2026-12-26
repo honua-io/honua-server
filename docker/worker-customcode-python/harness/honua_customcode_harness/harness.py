@@ -292,6 +292,11 @@ def _run_steps(
     except JobCancelled as exc:
         log.warn(f"job cancelled: {exc}")
         return EXIT_CANCELLED
+    except SystemExit as exc:
+        message = f"Tool ended the process with exit code {exc.code}."
+        log.warn(message)
+        journal.failure("SystemExit", message, phase="execute")
+        return EXIT_TOOL_FAILED
     except Exception as exc:  # noqa: BLE001 - any tool error is a tool failure
         log.warn("tool raised an unhandled exception:")
         log.warn(traceback.format_exc())

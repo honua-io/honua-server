@@ -300,3 +300,22 @@ def test_e2e_refused_redemption_never_fetches_or_runs_source(tmp_path, monkeypat
 
     assert rc == EXIT_HARNESS_ERROR
     assert cloned == []
+
+
+def test_e2e_sys_exit_zero_fails_job_and_skips_upload(tmp_path) -> None:
+    FakeUploader.instances.clear()
+    tool = "import sys\n\ndef execute(context):\n    sys.exit(0)\n"
+
+    rc = run(
+        env=_env(tmp_path),
+        source_root=tmp_path / "src",
+        workdir=tmp_path / "out",
+        client_factory=lambda b, t: FakeClient(),
+        uploader_factory=FakeUploader,
+        clone_fn=_make_clone_fn(tool),
+        restore_fn=lambda root, manifest: None,
+        strip_env=False,
+    )
+
+    assert rc == EXIT_TOOL_FAILED
+    assert FakeUploader.instances == []
