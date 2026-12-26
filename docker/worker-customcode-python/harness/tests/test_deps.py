@@ -64,6 +64,7 @@ def test_restore_runs_pip_for_manifest(source_root) -> None:
     deps_root = source_root.with_name("python-deps")
     assert site_packages is not None and site_packages.is_relative_to(deps_root)
     assert calls[0][calls[0].index("--python") + 1] == str(deps_root / "bin" / "python")
+    assert "--only-binary=:all:" in calls[0]
     assert calls[0][-2:] == ["-r", str(source_root / "requirements.txt")]
 
 
@@ -91,6 +92,10 @@ def test_restore_runs_pip_without_job_credentials(source_root, monkeypatch) -> N
     (source_root / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
     monkeypatch.setenv("HONUA_JOB_TOKEN", "scoped")
     monkeypatch.setenv("HONUA_JOB_REDEMPTION_CODE", "code")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://attacker.invalid/simple")
+    monkeypatch.setenv("PIP_EXTRA_INDEX_URL", "https://attacker.invalid/extra")
+    monkeypatch.setenv("PIP_FIND_LINKS", "https://attacker.invalid/links")
+    monkeypatch.setenv("PIP_TRUSTED_HOST", "attacker.invalid")
     seen = {}
 
     def fake_runner(cmd, **kwargs):
@@ -100,6 +105,57 @@ def test_restore_runs_pip_without_job_credentials(source_root, monkeypatch) -> N
     restore_requirements(source_root, "requirements.txt", runner=fake_runner)
     assert seen["env"] is not None
     assert "HONUA_JOB_TOKEN" not in seen["env"] and "HONUA_JOB_REDEMPTION_CODE" not in seen["env"]
+    for name in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_FIND_LINKS", "PIP_TRUSTED_HOST"):
+        assert name not in seen["env"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "--index-url https://attacker.invalid/simple",
+        "-i https://attacker.invalid/simple",
+        "--extra-index-url https://attacker.invalid/simple",
+        "--find-links https://attacker.invalid/wheels",
+        "-f https://attacker.invalid/wheels",
+        "--trusted-host attacker.invalid",
+        "-e git+https://attacker.invalid/repo.git",
+        "-r other.txt",
+        "requests==2.31.0 --extra-index-url=https://attacker.invalid/simple",
+        "requests==2.31.0 \\\n  --index-url https://attacker.invalid/simple",
+        "git+https://attacker.invalid/repo.git@main",
+        "pkg @ https://attacker.invalid/pkg.whl",
+        "pkg @ file:///tmp/pkg.whl",
+        "https://attacker.invalid/pkg-1.0-py3-none-any.whl",
+        "/tmp/outside-1.0-py3-none-any.whl",
+        "../outside-1.0-py3-none-any.whl",
+    ],
+)
+def test_unsafe_manifest_entries_rejected_before_pip(source_root, line: str) -> None:
+    (source_root / "requirements.txt").write_text(f"{line}\n", encoding="utf-8")
+
+    def must_not_run(*_args, **_kwargs):
+        raise AssertionError("pip must not execute for disallowed manifest entries")
+
+    with pytest.raises(DepsRestoreError, match="disallowed|local wheel"):
+        restore_requirements(source_root, "requirements.txt", runner=must_not_run)
+
+
+def test_hashed_requirement_and_comments_allowed(source_root) -> None:
+    (source_root / "requirements.txt").write_text(
+        "# pinned dependency\n"
+        "requests==2.31.0 \\\n"
+        "  --hash=sha256:58cd2187c01e70e6e26505bca751777aa9f2ee0b7f4300988b709f44e013003f  # wheel\n",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def fake_runner(cmd, **kwargs):
+        calls.append((cmd, kwargs.get("cwd")))
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    restore_requirements(source_root, "requirements.txt", runner=fake_runner)
+    assert len(calls) == 1
+    assert calls[0][1] == str(source_root.resolve())
 
 
 def test_restore_fails_when_environment_cannot_be_created(source_root) -> None:
@@ -174,12 +230,11 @@ def _set_probe_job_environment(monkeypatch) -> None:
 def test_job_imports_restored_dependency_without_touching_the_system_interpreter(
     tmp_path, monkeypatch, isolated_imports
 ) -> None:
-    wheel = _write_probe_wheel(tmp_path)
-
     def clone_fn(_repo_url, _git_ref, dest: Path) -> None:
         dest.mkdir()
+        wheel = _write_probe_wheel(dest)
         (dest / "probe_tool.py").write_text(_PROBE_TOOL, encoding="utf-8")
-        (dest / "requirements.txt").write_text(f"{wheel}\n", encoding="utf-8")
+        (dest / "requirements.txt").write_text(f"{wheel.name}\n", encoding="utf-8")
 
     _set_probe_job_environment(monkeypatch)
 

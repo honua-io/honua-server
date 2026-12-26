@@ -30,9 +30,14 @@ internal static class CustomCodeArtifactEndpoints
     private const int MaximumCasAttempts = 8;
     private const int MaximumUploadAttempts = 3;
     private const int MaxConcurrentTempSpools = 4;
+    private const int MaxConcurrentUploadsPerJob = 2;
     private static readonly TimeSpan WeightsPresignedUrlLifetime = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan UploadSpoolAcquireTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan DownloadSpoolAcquireTimeout = TimeSpan.FromSeconds(5);
-    private static readonly SemaphoreSlim UploadSpoolSemaphore = new(MaxConcurrentTempSpools, MaxConcurrentTempSpools);
+    private static readonly UploadSpoolLimiter UploadSpools = new(
+        MaxConcurrentTempSpools,
+        MaxConcurrentUploadsPerJob,
+        UploadSpoolAcquireTimeout);
     private static readonly SemaphoreSlim DownloadSpoolSemaphore = new(MaxConcurrentTempSpools, MaxConcurrentTempSpools);
 
     public static void MapCustomCodeArtifactEndpoints(this IEndpointRouteBuilder endpoints)
@@ -221,6 +226,22 @@ internal static class CustomCodeArtifactEndpoints
             SizeBytes = length,
             Provider = storage.Provider,
         };
+        // Bound concurrent /tmp spooling (e.g. AWS Lambda 512 MiB /tmp cap) and prevent one job
+        // from starving other tenants' uploads. Reservations stay charged on failure once taken.
+        var acquisition = await UploadSpools.TryAcquireAsync(jobId, context.RequestAborted).ConfigureAwait(false);
+        if (acquisition.Status != UploadSpoolAcquireStatus.Acquired)
+        {
+            context.Response.Headers.RetryAfter = "5";
+            var status = acquisition.Status == UploadSpoolAcquireStatus.PerJobLimitReached
+                ? StatusCodes.Status429TooManyRequests
+                : StatusCodes.Status503ServiceUnavailable;
+            var message = acquisition.Status == UploadSpoolAcquireStatus.PerJobLimitReached
+                ? "Too many concurrent artifact uploads for this job; retry shortly."
+                : "Artifact upload capacity is currently saturated; retry shortly.";
+            return Problem(context, status, message);
+        }
+
+        using var spoolLease = acquisition.Lease!;
         ExecutionJobRecord? reservedJob = null;
         for (var retry = 0; retry < MaximumCasAttempts; retry++)
         {
@@ -293,64 +314,27 @@ internal static class CustomCodeArtifactEndpoints
             return Problem(context, 409, "Concurrent job changes prevented an artifact reservation; retry later.");
         }
 
-        // Bound concurrent /tmp spooling (e.g. AWS Lambda 512 MiB /tmp cap) and disk use before
-        // cloud upload. Reservations stay charged on any failure, so repeated interrupted requests
-        // cannot bypass the per-job byte and count caps.
-        UploadResult uploaded;
-        await UploadSpoolSemaphore.WaitAsync(context.RequestAborted).ConfigureAwait(false);
-        try
+        var spooled = await CustomCodeUploadSpool.SpoolAndUploadAsync(
+            new SpoolUploadRequest
+            {
+                JobId = jobId,
+                Name = name,
+                Attempt = attempt,
+                Length = length,
+                Credential = credential[0]!,
+                Artifact = artifact,
+                Jobs = jobs,
+                Storage = storage,
+            },
+            context,
+            LiveAttempt).ConfigureAwait(false);
+        if (spooled.Refusal is not null)
         {
-            await using var spool = PrivateTempFile.CreateScratch("honua-custom-code-upload-", null, 64 * 1024);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[64 * 1024];
-            long readTotal = 0;
-            while (true)
-            {
-                var read = await context.Request.Body.ReadAsync(buffer, context.RequestAborted).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                readTotal += read;
-                if (readTotal > length)
-                {
-                    return Problem(context, 413, "The body exceeds its reserved byte length.");
-                }
-
-                hash.AppendData(buffer, 0, read);
-                await spool.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted).ConfigureAwait(false);
-            }
-
-            if (readTotal != length)
-            {
-                return Problem(context, 400, "The body does not match its declared byte length.");
-            }
-
-            artifact = artifact with { Sha256 = Convert.ToHexStringLower(hash.GetHashAndReset()), State = "available" };
-            spool.Position = 0;
-            var beforeUpload = await jobs.GetAsync(jobId, context.RequestAborted).ConfigureAwait(false);
-            if (!LiveAttempt(beforeUpload, attempt, credential[0]!))
-            {
-                return Problem(context, 409, "The job attempt ended during upload.");
-            }
-
-            uploaded = await storage.UploadIfMatchAsync(new FileUploadRequest
-            {
-                Content = spool,
-                FileName = name,
-                ContentType = artifact.ContentType,
-                SizeBytes = length,
-                ObjectKeyOverride = artifact.ObjectKey,
-                TimeToLive = TimeSpan.FromDays(7),
-                EnableChunkedUpload = false,
-                Metadata = ImmutableDictionary<string, string>.Empty.Add("sha256", artifact.Sha256!),
-            }, expectedETag: null, context.RequestAborted).ConfigureAwait(false);
+            return spooled.Refusal;
         }
-        finally
-        {
-            UploadSpoolSemaphore.Release();
-        }
+
+        artifact = spooled.Artifact;
+        var uploaded = spooled.Uploaded!;
         if (!uploaded.Success)
         {
             // A previous write may have committed before its acknowledgement was lost.
