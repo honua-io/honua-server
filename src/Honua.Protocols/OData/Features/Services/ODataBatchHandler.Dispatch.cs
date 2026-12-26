@@ -271,6 +271,21 @@ internal sealed partial class ODataBatchHandler
         };
     }
 
+    // Only forward request-scoped OData/content headers to synthetic batch sub-requests so
+    // callers cannot spoof Host, Forwarded, X-Forwarded-*, Cookie, Authorization, or internal headers.
+    private static readonly HashSet<string> AllowedBatchSubRequestHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Accept",
+        "Accept-Language",
+        "Content-Type",
+        "If-Match",
+        "If-None-Match",
+        "OData-Isolation",
+        "OData-MaxVersion",
+        "OData-Version",
+        "Prefer",
+    };
+
     private static DefaultHttpContext CreateBatchRequestContext(
         HttpContext parent,
         ODataBatchRequestItem request,
@@ -315,7 +330,10 @@ internal sealed partial class ODataBatchHandler
         {
             foreach (var header in request.Headers)
             {
-                context.Request.Headers[header.Key] = header.Value;
+                if (AllowedBatchSubRequestHeaders.Contains(header.Key))
+                {
+                    context.Request.Headers[header.Key] = header.Value;
+                }
             }
         }
 
