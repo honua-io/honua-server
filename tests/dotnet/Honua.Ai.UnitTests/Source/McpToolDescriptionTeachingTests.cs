@@ -211,7 +211,7 @@ public sealed class McpToolDescriptionTeachingTests
         var agentContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity(
-                [new Claim(ClaimTypes.Name, "agent"), new Claim(ClaimTypes.Role, AgentPrincipal.RoleName)],
+                [new Claim(ClaimTypes.Name, "agent"), new Claim(ClaimTypes.Role, AgentPrincipal.AgentGrant)],
                 "ApiKey")),
         };
         var agentResult = await tool.InvokeAsync(agentContext, doc.RootElement.Clone(), CancellationToken.None);
