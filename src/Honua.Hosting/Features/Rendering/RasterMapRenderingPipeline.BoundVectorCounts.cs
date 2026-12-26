@@ -34,11 +34,8 @@ internal static partial class RasterMapRenderingPipeline
         BoundVectorRenderRequest request,
         CancellationToken cancellationToken)
     {
-        using var surface = SKSurface.Create(new SKImageInfo(request.ImageWidth, request.ImageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
-        if (surface is null)
-        {
-            throw new InvalidOperationException($"Skia failed to allocate a render surface at {request.ImageWidth}x{request.ImageHeight}.");
-        }
+        using var surface = CreateRenderSurface(request.ImageWidth, request.ImageHeight)
+            ?? throw new InvalidOperationException($"Skia failed to allocate a render surface at {request.ImageWidth}x{request.ImageHeight}.");
 
         var canvas = surface.Canvas;
         var effectiveTransparent = request.Transparent && string.Equals(request.Format, "png", StringComparison.OrdinalIgnoreCase);
