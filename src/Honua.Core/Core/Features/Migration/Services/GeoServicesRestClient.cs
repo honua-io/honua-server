@@ -912,7 +912,7 @@ internal sealed class GeoServicesAttachmentDownload : IAsyncDisposable, IDisposa
             : options.Content;
         ContentType = string.IsNullOrWhiteSpace(options.ContentType) ? "application/octet-stream" : options.ContentType;
         ContentLength = options.ContentLength;
-        _owner = options.Owner ?? throw new ArgumentNullException(nameof(options.Owner));
+        _owner = options.Owner ?? throw new ArgumentNullException(nameof(options), "Attachment owner is required.");
     }
 
     public Stream Content { get; }
