@@ -261,6 +261,8 @@ def _workflow_job_digest(job):
 class QuickWorkflowCheck:
     """Runs the commands of a quick pull-request workflow job locally, without changing the working tree."""
 
+    USE_VIEW_ENV = True
+
     def __init__(self, runner):
         self.runner = runner
         self.root = runner.definition.root
@@ -282,6 +284,7 @@ class QuickWorkflowCheck:
             path = self.workspace / f'{self.JOB}.{name}'
             path.touch()
             env_files[name] = str(path)
+        view_env = self.runner.view.environment if self.USE_VIEW_ENV else {}
         for step in steps[start:]:
             if 'run' not in step:
                 continue
@@ -290,12 +293,22 @@ class QuickWorkflowCheck:
             output_file.write_text('')
             step_env = (
                 self.runner.environment
-                | self.runner.view.environment
+                | view_env
                 | env_files
                 | {'RUNNER_TEMP': str(self.workspace)}
                 | step_env_resolver(step, outputs)
             )
-            arguments = ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step['run']]
+            script = step['run']
+            if self.USE_VIEW_ENV:
+                # Test fixtures initialize their own temp git repos; keep the private
+                # MergeView GIT_DIR/GIT_WORK_TREE out of those subprocesses.
+                script = re.sub(
+                    r'^(\s*)(python3\s+\S*test\.py\b.*)$',
+                    r'\1env -u GIT_DIR -u GIT_WORK_TREE \2',
+                    script,
+                    flags=re.MULTILINE,
+                )
+            arguments = ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script]
             if not self.runner.execute(self.NAME, Command(arguments, step_env, self.root)):
                 if post_failure_note and (not callable(post_failure_note) or post_failure_note(step)):
                     message = post_failure_note(step) if callable(post_failure_note) else post_failure_note
@@ -311,6 +324,7 @@ class SurfaceVocabulary(QuickWorkflowCheck):
     NAME = 'Surface vocabulary'
     WORKFLOW = '.github/workflows/repo-hygiene.yml'
     JOB = 'surface-vocabulary'
+    USE_VIEW_ENV = False
 
     def run(self):
         base_sha = self.runner.view.git('rev-parse', 'HEAD^1')

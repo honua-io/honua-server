@@ -170,15 +170,14 @@ public sealed partial class McpToolResultContractTests
         var root = OperationsSchemaRoot();
         var schemaPath = Path.Join(root, relativeSchemaPath.Replace('/', Path.DirectorySeparatorChar));
         using var doc = JsonDocument.Parse(File.ReadAllText(schemaPath));
-        return ClosedViolations(doc.RootElement, payload, "$", doc.RootElement, Path.GetDirectoryName(schemaPath)!);
+        var context = new SchemaValidationContext("$", doc.RootElement, Path.GetDirectoryName(schemaPath)!);
+        return ClosedViolations(doc.RootElement, payload, context);
     }
 
     private static IReadOnlyList<string> ClosedViolations(
         JsonElement schema,
         JsonElement payload,
-        string path,
-        JsonElement rootSchema,
-        string schemaDir)
+        SchemaValidationContext context)
     {
         if (schema.ValueKind != JsonValueKind.Object)
         {
@@ -187,44 +186,43 @@ public sealed partial class McpToolResultContractTests
 
         if (schema.TryGetProperty("$ref", out var refElement) && refElement.GetString() is { } reference)
         {
-            return ResolveAndValidate(reference, payload, path, rootSchema, schemaDir);
+            return ResolveAndValidate(reference, payload, context);
         }
 
         if (schema.TryGetProperty("type", out var typeElement) && !MatchesDeclaredType(typeElement, payload))
         {
-            return [$"{path} is {payload.ValueKind}, declared {typeElement}"];
+            return [$"{context.Path} is {payload.ValueKind}, declared {typeElement}"];
         }
 
         return
         [
-            .. MissingRequired(schema, payload, path),
-            .. ClosedMemberViolations(schema, payload, path, rootSchema, schemaDir),
-            .. ArrayItemViolations(schema, payload, path, rootSchema, schemaDir),
-            .. AlternativeViolations(schema, payload, path, rootSchema, schemaDir),
+            .. MissingRequired(schema, payload, context.Path),
+            .. ClosedMemberViolations(schema, payload, context),
+            .. ArrayItemViolations(schema, payload, context),
+            .. AlternativeViolations(schema, payload, context),
         ];
     }
 
     private static IReadOnlyList<string> ResolveAndValidate(
         string reference,
         JsonElement payload,
-        string path,
-        JsonElement rootSchema,
-        string schemaDir)
+        SchemaValidationContext context)
     {
         if (reference.StartsWith("#/$defs/", StringComparison.Ordinal))
         {
             var defName = reference["#/$defs/".Length..];
-            var target = rootSchema.GetProperty("$defs").GetProperty(defName);
-            return ClosedViolations(target, payload, path, rootSchema, schemaDir);
+            var target = context.RootSchema.GetProperty("$defs").GetProperty(defName);
+            return ClosedViolations(target, payload, context);
         }
 
         var parts = reference.Split('#', 2);
-        var targetPath = Path.GetFullPath(Path.Join(schemaDir, parts[0]));
+        var targetPath = Path.GetFullPath(Path.Join(context.SchemaDir, parts[0]));
         using var targetDoc = JsonDocument.Parse(File.ReadAllText(targetPath));
         var targetNode = parts.Length == 2 && parts[1].StartsWith("/$defs/", StringComparison.Ordinal)
             ? targetDoc.RootElement.GetProperty("$defs").GetProperty(parts[1]["/$defs/".Length..])
             : targetDoc.RootElement;
-        return ClosedViolations(targetNode, payload, path, targetDoc.RootElement, Path.GetDirectoryName(targetPath)!);
+        var next = new SchemaValidationContext(context.Path, targetDoc.RootElement, Path.GetDirectoryName(targetPath)!);
+        return ClosedViolations(targetNode, payload, next);
     }
 
     private static IEnumerable<string> MissingRequired(JsonElement schema, JsonElement payload, string path)
@@ -238,9 +236,7 @@ public sealed partial class McpToolResultContractTests
     private static IEnumerable<string> ClosedMemberViolations(
         JsonElement schema,
         JsonElement payload,
-        string path,
-        JsonElement rootSchema,
-        string schemaDir)
+        SchemaValidationContext context)
     {
         if (payload.ValueKind != JsonValueKind.Object)
         {
@@ -253,15 +249,16 @@ public sealed partial class McpToolResultContractTests
 
         return payload.EnumerateObject().SelectMany(member =>
         {
-            var memberPath = $"{path}.{member.Name}";
+            var memberPath = $"{context.Path}.{member.Name}";
+            var memberContext = context with { Path = memberPath };
             if (hasProperties && properties.TryGetProperty(member.Name, out var declared))
             {
-                return ClosedViolations(declared, member.Value, memberPath, rootSchema, schemaDir);
+                return ClosedViolations(declared, member.Value, memberContext);
             }
 
             if (hasAdditionalSchema)
             {
-                return ClosedViolations(additional, member.Value, memberPath, rootSchema, schemaDir);
+                return ClosedViolations(additional, member.Value, memberContext);
             }
 
             return hasProperties || (schema.TryGetProperty("additionalProperties", out var flag) && flag.ValueKind == JsonValueKind.False)
@@ -273,20 +270,16 @@ public sealed partial class McpToolResultContractTests
     private static IEnumerable<string> ArrayItemViolations(
         JsonElement schema,
         JsonElement payload,
-        string path,
-        JsonElement rootSchema,
-        string schemaDir)
+        SchemaValidationContext context)
         => payload.ValueKind == JsonValueKind.Array && schema.TryGetProperty("items", out var items)
             ? payload.EnumerateArray()
-                .SelectMany((item, index) => ClosedViolations(items, item, $"{path}[{index}]", rootSchema, schemaDir))
+                .SelectMany((item, index) => ClosedViolations(items, item, context with { Path = $"{context.Path}[{index}]" }))
             : [];
 
     private static IEnumerable<string> AlternativeViolations(
         JsonElement schema,
         JsonElement payload,
-        string path,
-        JsonElement rootSchema,
-        string schemaDir)
+        SchemaValidationContext context)
         => new[] { "oneOf", "anyOf" }.SelectMany(keyword =>
         {
             if (!schema.TryGetProperty(keyword, out var alternatives))
@@ -295,12 +288,12 @@ public sealed partial class McpToolResultContractTests
             }
 
             var outcomes = alternatives.EnumerateArray()
-                .Select(alternative => ClosedViolations(alternative, payload, path, rootSchema, schemaDir))
+                .Select(alternative => ClosedViolations(alternative, payload, context))
                 .ToArray();
             return outcomes.Count(outcome => outcome.Count == 0) switch
             {
                 0 => outcomes[0],
-                > 1 when keyword == "oneOf" => [$"{path} matches more than one alternative"],
+                > 1 when keyword == "oneOf" => [$"{context.Path} matches more than one alternative"],
                 _ => [],
             };
         });
@@ -322,6 +315,8 @@ public sealed partial class McpToolResultContractTests
             _ => throw new ArgumentOutOfRangeException(nameof(typeElement), type, "Unknown JSON Schema type."),
         });
     }
+
+    private sealed record SchemaValidationContext(string Path, JsonElement RootSchema, string SchemaDir);
 
     private sealed record OperationsSchemaCase(string Name, string RelativeSchemaPath, JsonTypeInfo TypeInfo);
 }

@@ -280,7 +280,12 @@ class QuickChecksTests(RepositoryFixture, unittest.TestCase):
         return StepRunner(Mock(root=self.root), MergeView(self.root, self.base, workspace), workspace)
 
     def test_surface_vocabulary_uses_workflow_commands_and_leaves_tree_clean(self):
-        self.write('scripts/ci/check-surface-vocabulary.test.py', 'print("ok")\n')
+        self.write('scripts/ci/check-surface-vocabulary.test.py',
+                   'import subprocess, tempfile\n'
+                   'd = tempfile.mkdtemp()\n'
+                   'subprocess.run(["git", "init", "-q", d], check=True)\n'
+                   'open(d + "/f.txt", "w").write("ok")\n'
+                   'subprocess.run(["git", "add", "f.txt"], cwd=d, check=True)\n')
         self.write('scripts/ci/check-surface-vocabulary.py',
                    'import os, sys\nprint("base=" + sys.argv[2])\nsys.exit(0 if os.environ.get("FAIL_VOCAB") != "1" else 1)\n')
         self.write('scripts/ci/check-competitor-terms.test.py', 'print("ok")\n')
@@ -306,7 +311,12 @@ class QuickChecksTests(RepositoryFixture, unittest.TestCase):
     def test_migration_numbers_fetches_trunk_into_private_view_only(self):
         origin = self.scratch / 'origin.git'
         subprocess.run(['git', 'init', '--bare', '-b', 'trunk', str(origin)], check=True, capture_output=True)
-        self.write('scripts/ci/check-migration-numbers.test.py', 'print("ok")\n')
+        self.write('scripts/ci/check-migration-numbers.test.py',
+                   'import subprocess, tempfile\n'
+                   'd = tempfile.mkdtemp()\n'
+                   'subprocess.run(["git", "init", "-q", d], check=True)\n'
+                   'open(d + "/f.txt", "w").write("ok")\n'
+                   'subprocess.run(["git", "add", "f.txt"], cwd=d, check=True)\n')
         self.write('scripts/ci/check-migration-numbers.py',
                    'import sys\nsys.exit(1 if "FAIL_MIGRATION" in open("flag").read() else 0)\n')
         self.write('flag', 'ok')
