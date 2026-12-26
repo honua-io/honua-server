@@ -156,23 +156,23 @@ public sealed class AgentToolCallOutcomeTests
         OperationHandle handle,
         OperationHandleStatus status,
         string? reason) => new()
-    {
-        OperationInstanceId = handle.OperationInstanceId,
-        OperationId = handle.OperationId,
-        CorrelationId = handle.CorrelationId,
-        Status = status,
-        JobId = handle.JobId,
-        Reason = reason,
-        CreatedAt = handle.CreatedAt,
-        UpdatedAt = handle.UpdatedAt,
-        ResourceIds = status == OperationHandleStatus.Completed
-            ? new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["serviceName"] = "parcels",
-                ["serviceLayerIndex"] = "0",
-            }
-            : new Dictionary<string, string>(StringComparer.Ordinal),
-    };
+        {
+            OperationInstanceId = handle.OperationInstanceId,
+            OperationId = handle.OperationId,
+            CorrelationId = handle.CorrelationId,
+            Status = status,
+            JobId = handle.JobId,
+            Reason = reason,
+            CreatedAt = handle.CreatedAt,
+            UpdatedAt = handle.UpdatedAt,
+            ResourceIds = status == OperationHandleStatus.Completed
+                ? new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["serviceName"] = "parcels",
+                    ["serviceLayerIndex"] = "0",
+                }
+                : new Dictionary<string, string>(StringComparer.Ordinal),
+        };
 
     private static McpToolsCallResult Result(string structured)
     {
