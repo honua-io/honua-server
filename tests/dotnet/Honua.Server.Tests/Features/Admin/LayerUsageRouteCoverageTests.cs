@@ -70,8 +70,8 @@ public sealed class LayerUsageRouteCoverageTests
     private static Dictionary<string, List<string>> DiscoverRouteFamilies(string repoRoot)
     {
         var families = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        AddFamilies(families, Path.Combine(repoRoot, "src", "Honua.Protocols"), prefix: null);
-        AddFamilies(families, Path.Combine(repoRoot, "src", "Honua.Server", "Features", "Protocols"), prefix: "Server");
+        AddFamilies(families, Path.Join(repoRoot, "src", "Honua.Protocols"), prefix: null);
+        AddFamilies(families, Path.Join(repoRoot, "src", "Honua.Server", "Features", "Protocols"), prefix: "Server");
         return families;
     }
 
@@ -126,7 +126,7 @@ public sealed class LayerUsageRouteCoverageTests
     private static string FindRepoRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Honua.sln")))
+        while (directory is not null && !File.Exists(Path.Join(directory.FullName, "Honua.sln")))
         {
             directory = directory.Parent;
         }
