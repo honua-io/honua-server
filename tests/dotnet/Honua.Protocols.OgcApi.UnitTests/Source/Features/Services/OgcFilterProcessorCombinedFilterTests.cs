@@ -41,7 +41,7 @@ public sealed class OgcFilterProcessorCombinedFilterTests
             Spatial = new MetadataV2ObjectSpatial
             {
                 GeometryType = MetadataV2GeometryType.Point,
-                SpatialReference = new MetadataV2SpatialReference { Wkid = 4326 }
+                SpatialReference = new MetadataV2SpatialReference { Srid = 4326 }
             }
         };
         var httpContext = new DefaultHttpContext();
