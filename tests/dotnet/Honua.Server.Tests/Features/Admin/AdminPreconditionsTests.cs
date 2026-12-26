@@ -7,6 +7,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Forms.Packages;
+using Honua.Core.Features.WorkflowPackages.Abstractions;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Forms;
@@ -165,7 +166,8 @@ public sealed class AdminPreconditionsTests
     {
         var op = paths.GetProperty(route.Path).GetProperty(route.Method);
         op.GetProperty("parameters").EnumerateArray()
-            .Should().Contain(p => p.TryGetProperty("name", out var n) && n.GetString() == expected.Header,
+            .Select(static p => p.TryGetProperty("name", out var n) ? n.GetString() : null)
+            .Should().Contain(expected.Header,
                 $"{route.Method.ToUpperInvariant()} {route.Path} must document {expected.Header}");
         op.GetProperty("responses").TryGetProperty(expected.Status, out _).Should().BeTrue(
             $"{route.Method.ToUpperInvariant()} {route.Path} must document HTTP {expected.Status}");
@@ -176,7 +178,7 @@ public sealed class AdminPreconditionsTests
             store,
             new FormPackageValidator(
                 Substitute.For<IFormTargetMetadataResolver>(),
-                Options.Create(new FormPackagePolicyOptions())),
+                Options.Create(new LimitsOptions())),
             Substitute.For<IAuditLog>(),
             NullLogger<FormPackageLifecycleService>.Instance);
 
