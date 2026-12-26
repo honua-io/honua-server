@@ -113,6 +113,12 @@ internal static class FederationLocalRefinement
         bool ascending) =>
         new FederationValueComparer(nullOrdering, ascending).Compare(left, right);
 
+    internal static int CompareTextByCodePoint(
+        object? left,
+        object? right,
+        OrderByClause clause)
+        => new FederationValueComparer(clause.NullOrdering, clause.Ascending, textByCodePoint: true).Compare(left, right);
+
     private static bool TryGetTimestamp(in Feature feature, string field, out DateTimeOffset value)
     {
         value = default;
@@ -137,7 +143,7 @@ internal static class FederationLocalRefinement
         }
     }
 
-    private sealed class FederationValueComparer(NullOrdering nullOrdering, bool ascending) : IComparer<object?>
+    private sealed class FederationValueComparer(NullOrdering nullOrdering, bool ascending, bool textByCodePoint = false) : IComparer<object?>
     {
         public int Compare(object? x, object? y)
         {
@@ -156,12 +162,12 @@ internal static class FederationLocalRefinement
                 return -NullSortValue();
             }
 
-            if (TryAsDouble(x, out var dx) && TryAsDouble(y, out var dy))
+            if (!textByCodePoint && TryAsDouble(x, out var dx) && TryAsDouble(y, out var dy))
             {
                 return dx.CompareTo(dy);
             }
 
-            if (TryAsDateTimeOffset(x, out var tx) && TryAsDateTimeOffset(y, out var ty))
+            if (!textByCodePoint && TryAsDateTimeOffset(x, out var tx) && TryAsDateTimeOffset(y, out var ty))
             {
                 return tx.CompareTo(ty);
             }

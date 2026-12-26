@@ -1047,7 +1047,8 @@ internal sealed class Cql2FilterProcessor(
             return idFieldName;
         }
 
-        if (string.Equals(propertyName, "datetime", StringComparison.OrdinalIgnoreCase) &&
+        if ((string.Equals(propertyName, "datetime", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(propertyName, "properties.datetime", StringComparison.OrdinalIgnoreCase)) &&
             !string.IsNullOrWhiteSpace(temporalFieldName))
         {
             return temporalFieldName;
@@ -1087,14 +1088,14 @@ internal sealed class Cql2FilterProcessor(
                 : null;
     }
 
-    // Text that is not a number cannot be the id of an item with a numeric key, so equality has a fixed answer.
-    private static Literal? FoldTextIdEquality(BinaryExpression binary)
+    // Text that is not an integer cannot be the id of an item with an integer key, so equality has a fixed answer.
+    private static BinaryExpression? FoldTextIdEquality(BinaryExpression binary)
     {
         var literal = IsIdReference(binary.Left) ? binary.Right as Literal
             : IsIdReference(binary.Right) ? binary.Left as Literal
             : null;
-        return IsNonNumericText(literal)
-            ? new Literal(binary.Operator == BinaryOperator.NotEqual, LiteralType.Boolean)
+        return IsNonIntegerText(literal)
+            ? ConstantPredicate(binary.Operator == BinaryOperator.NotEqual)
             : null;
     }
 
@@ -1106,20 +1107,26 @@ internal sealed class Cql2FilterProcessor(
         }
 
         var ids = list.Values
-            .Where(static value => !IsNonNumericText(value as Literal))
+            .Where(static value => !IsNonIntegerText(value as Literal))
             .Select(static value => value is Literal literal && TryCoerceLiteralToNumber(literal, out var number) ? number : value)
             .ToArray();
         if (ids.Length == 0)
         {
-            return new Literal(binary.Operator == BinaryOperator.NotIn, LiteralType.Boolean);
+            return ConstantPredicate(binary.Operator == BinaryOperator.NotIn);
         }
 
         return new BinaryExpression(new PropertyReference(idFieldName), binary.Operator, new ValueList(ids));
     }
 
-    private static bool IsNonNumericText(Literal? literal)
+    private static bool IsNonIntegerText(Literal? literal)
         => literal is { Value: string text } &&
-           !decimal.TryParse(text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out _);
+           !long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _);
+
+    private static BinaryExpression ConstantPredicate(bool value)
+        => new(
+            new Literal(1L, LiteralType.Number),
+            BinaryOperator.Equal,
+            new Literal(value ? 1L : 0L, LiteralType.Number));
 
     private static bool TryCoerceLiteralToNumber(Literal literal, out Literal numeric)
     {
@@ -1148,6 +1155,11 @@ internal sealed class Cql2FilterProcessor(
         string? collectionId,
         out FilterExpression folded)
     {
+        if (binary.Operator is BinaryOperator.In or BinaryOperator.NotIn)
+        {
+            return TryFoldCollectionMembership(binary, collectionId, out folded);
+        }
+
         folded = binary;
 
         // Only fold direct comparison operators that pair the `collection` queryable with a
@@ -1194,10 +1206,50 @@ internal sealed class Cql2FilterProcessor(
         };
 
         // Fold to a constant predicate the translator can emit (1=1 / 1=0).
-        folded = new BinaryExpression(
-            new Literal(1L, LiteralType.Number),
-            BinaryOperator.Equal,
-            new Literal(result ? 1L : 0L, LiteralType.Number));
+        folded = ConstantPredicate(result);
+        return true;
+    }
+
+    private static bool TryFoldCollectionMembership(
+        BinaryExpression binary,
+        string? collectionId,
+        out FilterExpression folded)
+    {
+        folded = binary;
+        if (!IsCollectionReference(binary.Left) || binary.Right is not ValueList list)
+        {
+            return false;
+        }
+
+        var hasNull = false;
+        var matched = false;
+        var target = collectionId ?? string.Empty;
+        foreach (var item in list.Values)
+        {
+            if (item is Literal { Type: LiteralType.Null })
+            {
+                hasNull = true;
+                continue;
+            }
+
+            if (item is not Literal { Value: { } value })
+            {
+                return false;
+            }
+
+            var candidate = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+            if (string.Equals(target, candidate, StringComparison.Ordinal))
+            {
+                matched = true;
+            }
+        }
+
+        if (!matched && hasNull)
+        {
+            return false;
+        }
+
+        folded = ConstantPredicate(binary.Operator == BinaryOperator.In ? matched : !matched);
         return true;
     }
 
