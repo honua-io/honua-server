@@ -10,7 +10,9 @@ leaves the dev stack without one. Untagged versions are never touched: they may 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
+import json
 import re
 import sys
 from collections.abc import Callable, Iterable
@@ -18,6 +20,9 @@ from collections.abc import Callable, Iterable
 import gh_api
 
 DEV_TAG = re.compile(r"dev-(?P<sha7>[0-9a-f]{7})(?P<arch>-(?:amd64|arm64))?\Z")
+HEX_SHA = re.compile(r"[0-9a-f]{7,40}\Z")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+CONFORMANCE_LOCK_PATH = "tests/sdk-conformance/server.lock.json"
 RETENTION = dt.timedelta(days=7)
 
 
@@ -40,13 +45,68 @@ def updated(version: dict) -> dt.datetime:
     return dt.datetime.fromisoformat(str(version["updated_at"]).replace("Z", "+00:00"))
 
 
-def prunable(versions: Iterable[dict], now: dt.datetime, retention: dt.timedelta = RETENTION) -> list[dict]:
+def _pinned_from_lock(document: object, ref: str) -> tuple[set[str], set[str]]:
+    if not isinstance(document, dict):
+        raise PruneError(f"{CONFORMANCE_LOCK_PATH} at {ref} is not a JSON object")
+    sha7s: set[str] = set()
+    digests: set[str] = set()
+    commit = document.get("serverSourceCommit")
+    if isinstance(commit, str) and HEX_SHA.fullmatch(commit.strip().lower()):
+        sha7s.add(commit.strip().lower()[:7])
+    image = document.get("serverImage")
+    if isinstance(image, str) and "@" in image:
+        digest = image.rsplit("@", 1)[1].strip().lower()
+        if DIGEST.fullmatch(digest):
+            digests.add(digest)
+    if not sha7s and not digests:
+        raise PruneError(f"{CONFORMANCE_LOCK_PATH} at {ref} names neither serverSourceCommit nor serverImage digest")
+    return sha7s, digests
+
+
+def read_pinned_images(
+    get_json: Callable[[str], object],
+    repo: str,
+    lock_path: str = CONFORMANCE_LOCK_PATH,
+) -> tuple[set[str], set[str]]:
+    """Read every serverSourceCommit sha7 and image digest named in the conformance lock history."""
+    commits = list(gh_api.Listing(get_json, PruneError).pages(f"repos/{repo}/commits?path={lock_path}"))
+    if not commits:
+        raise PruneError(f"cannot verify pinned conformance images: no commit history for {lock_path}")
+    sha7s: set[str] = set()
+    digests: set[str] = set()
+    for entry in commits:
+        commit_sha = entry.get("sha") if isinstance(entry, dict) else None
+        if not isinstance(commit_sha, str) or not HEX_SHA.fullmatch(commit_sha):
+            raise PruneError(f"invalid commit entry while reading {lock_path} history")
+        payload = get_json(f"repos/{repo}/contents/{lock_path}?ref={commit_sha}")
+        if not isinstance(payload, dict) or payload.get("encoding") != "base64" or not isinstance(payload.get("content"), str):
+            raise PruneError(f"unreadable {lock_path} at {commit_sha}")
+        try:
+            document = json.loads(base64.b64decode(payload["content"]).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise PruneError(f"invalid JSON in {lock_path} at {commit_sha}: {exc}") from exc
+        found_shas, found_digests = _pinned_from_lock(document, commit_sha)
+        sha7s.update(found_shas)
+        digests.update(found_digests)
+    return sha7s, digests
+
+
+def prunable(
+    versions: Iterable[dict],
+    now: dt.datetime,
+    retention: dt.timedelta = RETENTION,
+    pinned_sha7s: Iterable[str] = (),
+    pinned_digests: Iterable[str] = (),
+) -> list[dict]:
     dev = [version for version in versions if dev_sha7(version)]
     if not dev:
         return []
+    keep_digests = {digest.lower() for digest in pinned_digests}
+    keep_shas = {sha[:7].lower() for sha in pinned_sha7s}
+    keep_shas.update(dev_sha7(version) for version in dev if str(version.get("name", "")).lower() in keep_digests)
     indexes = [version for version in dev if any(not DEV_TAG.fullmatch(tag)["arch"] for tag in tags(version))]
-    newest = dev_sha7(max(indexes or dev, key=updated))
-    return [version for version in dev if dev_sha7(version) != newest and now - updated(version) > retention]
+    keep_shas.add(dev_sha7(max(indexes or dev, key=updated)))
+    return [version for version in dev if dev_sha7(version) not in keep_shas and now - updated(version) > retention]
 
 
 def main(argv: list[str] | None = None,
@@ -54,12 +114,17 @@ def main(argv: list[str] | None = None,
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--org", required=True)
     parser.add_argument("--package", required=True)
+    parser.add_argument("--repo", default=None)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
+    repo = args.repo or f"{args.org}/{args.package}"
+    get_json = lambda path: gh_api.get_json(path, PruneError)
+    pinned_sha7s, pinned_digests = read_pinned_images(get_json, repo)
     base = f"orgs/{args.org}/packages/container/{args.package}/versions"
-    versions = list(gh_api.Listing(lambda path: gh_api.get_json(path, PruneError), PruneError).pages(base))
-    expired = prunable(versions, dt.datetime.now(dt.timezone.utc))
+    versions = list(gh_api.Listing(get_json, PruneError).pages(base))
+    expired = prunable(versions, dt.datetime.now(dt.timezone.utc),
+                       pinned_sha7s=pinned_sha7s, pinned_digests=pinned_digests)
     remove = delete or (lambda path: gh_api.gh_api(["--method", "DELETE", path]))
     failures = []
     for version in expired:
