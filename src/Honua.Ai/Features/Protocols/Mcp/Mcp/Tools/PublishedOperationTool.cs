@@ -26,7 +26,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, IChecksOwnArgumentNames
+internal sealed partial class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, IChecksOwnArgumentNames
 {
     public const string NamePrefix = "honua_op_";
 
@@ -34,10 +34,10 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
 
     // Matches the full-catalog publication guard: a published tool accepts secret references,
     // never a plaintext password, token, or api key. secretReference and secretType stay.
-    private static readonly Regex SecretValueInputName = new(
+    [GeneratedRegex(
         "password|passphrase|secret|credential|token|api[-_]?key|private[-_]?key",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex SecretValueInputName();
 
     // Request routing fields and the preview flag are read from the arguments directly.
     private static readonly string[] RoutingArgumentNames = ["dryRun", "connectionId", "serviceName"];
@@ -702,7 +702,7 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
     }
 
     private static bool IsSecretValueInput(string name) =>
-        SecretValueInputName.IsMatch(name)
+        SecretValueInputName().IsMatch(name)
         && !name.EndsWith("Reference", StringComparison.Ordinal)
         && !name.EndsWith("Type", StringComparison.Ordinal);
 

@@ -27,17 +27,39 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
 
     // A version fetched before an invalidation finished may be stale, so it is not kept locally.
     private long _invalidationGeneration;
-    private static readonly Regex FeatureServerKeyPattern = new("^(?:response:)?query:featureserver:service:(?<service>[^:]+):layer:(?<layer>\\d+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex FeatureServerLayerPattern = new("^(?:response:)?query:featureserver:service:\\*:layer:(?<layer>\\d+):\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex FeatureServerServiceLayerPattern = new("^(?:response:)?query:featureserver:service:(?<service>[^:]+):layer:(?<layer>\\d+):\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex FeatureServerServicePattern = new("^(?:response:)?query:featureserver:service:(?<service>[^:]+):\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex FeatureServerPattern = new("^(?:response:)?query:featureserver:service:\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex ODataKeyPattern = new("^(?:response:)?query:odata:layer:(?<layer>\\d+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex ODataLayerPattern = new("^(?:response:)?query:odata:layer:(?<layer>\\d+):\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex ODataPattern = new("^(?:response:)?query:odata:layer:\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex OgcKeyPattern = new("^(?:response:)?query:ogc:collection:(?<collection>[^:]+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex OgcCollectionPattern = new("^(?:response:)?query:ogc:collection:(?<collection>[^:]+):\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex OgcPattern = new("^(?:response:)?query:ogc:collection:\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    [GeneratedRegex("^(?:response:)?query:featureserver:service:(?<service>[^:]+):layer:(?<layer>\\d+):", RegexOptions.CultureInvariant)]
+    private static partial Regex FeatureServerKeyPattern();
+
+    [GeneratedRegex("^(?:response:)?query:featureserver:service:\\*:layer:(?<layer>\\d+):\\*$", RegexOptions.CultureInvariant)]
+    private static partial Regex FeatureServerLayerPattern();
+
+    [GeneratedRegex("^(?:response:)?query:featureserver:service:(?<service>[^:]+):layer:(?<layer>\\d+):\\*$", RegexOptions.CultureInvariant)]
+    private static partial Regex FeatureServerServiceLayerPattern();
+
+    [GeneratedRegex("^(?:response:)?query:featureserver:service:(?<service>[^:]+):\\*$", RegexOptions.CultureInvariant)]
+    private static partial Regex FeatureServerServicePattern();
+
+    [GeneratedRegex("^(?:response:)?query:featureserver:service:\\*$", RegexOptions.CultureInvariant)]
+    private static partial Regex FeatureServerPattern();
+
+    [GeneratedRegex("^(?:response:)?query:odata:layer:(?<layer>\\d+):", RegexOptions.CultureInvariant)]
+    private static partial Regex ODataKeyPattern();
+
+    [GeneratedRegex("^(?:response:)?query:odata:layer:(?<layer>\\d+):\\*$", RegexOptions.CultureInvariant)]
+    private static partial Regex ODataLayerPattern();
+
+    [GeneratedRegex("^(?:response:)?query:odata:layer:\\*$", RegexOptions.CultureInvariant)]
+    private static partial Regex ODataPattern();
+
+    [GeneratedRegex("^(?:response:)?query:ogc:collection:(?<collection>[^:]+):", RegexOptions.CultureInvariant)]
+    private static partial Regex OgcKeyPattern();
+
+    [GeneratedRegex("^(?:response:)?query:ogc:collection:(?<collection>[^:]+):\\*$", RegexOptions.CultureInvariant)]
+    private static partial Regex OgcCollectionPattern();
+
+    [GeneratedRegex("^(?:response:)?query:ogc:collection:\\*$", RegexOptions.CultureInvariant)]
+    private static partial Regex OgcPattern();
 
     private readonly ICacheService _cacheService;
     private readonly int _maxEntryBytes;
@@ -259,14 +281,14 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
     {
         var namespaces = new List<string>(4);
 
-        var featureServerGlobalMatch = FeatureServerPattern.Match(key);
+        var featureServerGlobalMatch = FeatureServerPattern().Match(key);
         if (featureServerGlobalMatch.Success)
         {
             namespaces.Add("query:featureserver");
             return namespaces;
         }
 
-        var featureServerMatch = FeatureServerKeyPattern.Match(key);
+        var featureServerMatch = FeatureServerKeyPattern().Match(key);
         if (featureServerMatch.Success)
         {
             var service = featureServerMatch.Groups["service"].Value;
@@ -278,7 +300,7 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
             return namespaces;
         }
 
-        var odataMatch = ODataKeyPattern.Match(key);
+        var odataMatch = ODataKeyPattern().Match(key);
         if (odataMatch.Success)
         {
             namespaces.Add("query:odata");
@@ -286,7 +308,7 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
             return namespaces;
         }
 
-        var ogcMatch = OgcKeyPattern.Match(key);
+        var ogcMatch = OgcKeyPattern().Match(key);
         if (ogcMatch.Success)
         {
             namespaces.Add("query:ogc");
@@ -299,49 +321,49 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
 
     private static string[] GetNamespaceKeysForPattern(string pattern)
     {
-        var featureServerGlobalMatch = FeatureServerPattern.Match(pattern);
+        var featureServerGlobalMatch = FeatureServerPattern().Match(pattern);
         if (featureServerGlobalMatch.Success)
         {
             return ["query:featureserver"];
         }
 
-        var featureServerLayerMatch = FeatureServerLayerPattern.Match(pattern);
+        var featureServerLayerMatch = FeatureServerLayerPattern().Match(pattern);
         if (featureServerLayerMatch.Success)
         {
             return [$"query:featureserver:layer:{featureServerLayerMatch.Groups["layer"].Value}"];
         }
 
-        var featureServerServiceLayerMatch = FeatureServerServiceLayerPattern.Match(pattern);
+        var featureServerServiceLayerMatch = FeatureServerServiceLayerPattern().Match(pattern);
         if (featureServerServiceLayerMatch.Success)
         {
             return [$"query:featureserver:service:{featureServerServiceLayerMatch.Groups["service"].Value}:layer:{featureServerServiceLayerMatch.Groups["layer"].Value}"];
         }
 
-        var featureServerServiceMatch = FeatureServerServicePattern.Match(pattern);
+        var featureServerServiceMatch = FeatureServerServicePattern().Match(pattern);
         if (featureServerServiceMatch.Success)
         {
             return [$"query:featureserver:service:{featureServerServiceMatch.Groups["service"].Value}"];
         }
 
-        var odataLayerMatch = ODataLayerPattern.Match(pattern);
+        var odataLayerMatch = ODataLayerPattern().Match(pattern);
         if (odataLayerMatch.Success)
         {
             return [$"query:odata:layer:{odataLayerMatch.Groups["layer"].Value}"];
         }
 
-        var odataMatch = ODataPattern.Match(pattern);
+        var odataMatch = ODataPattern().Match(pattern);
         if (odataMatch.Success)
         {
             return ["query:odata"];
         }
 
-        var ogcCollectionMatch = OgcCollectionPattern.Match(pattern);
+        var ogcCollectionMatch = OgcCollectionPattern().Match(pattern);
         if (ogcCollectionMatch.Success)
         {
             return [$"query:ogc:collection:{ogcCollectionMatch.Groups["collection"].Value}"];
         }
 
-        var ogcMatch = OgcPattern.Match(pattern);
+        var ogcMatch = OgcPattern().Match(pattern);
         if (ogcMatch.Success)
         {
             return ["query:ogc"];

@@ -30,7 +30,10 @@ internal sealed partial class DeployWorkflowService
         "cloudwatch",
         "azuremonitor"
     };
-    private static readonly Regex UnsafeOperationIdCharacters = new("[^a-z0-9]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    [GeneratedRegex("[^a-z0-9]+", RegexOptions.IgnoreCase)]
+    private static partial Regex UnsafeOperationIdCharacters();
+
     private readonly IDeployTargetRegistry _targetRegistry;
     private readonly IWorkflowOperationStore? _workflowStore;
     private readonly Dictionary<(string Backend, DeployTargetKind TargetKind), IDeployBackend> _backends;
@@ -1397,7 +1400,7 @@ internal sealed partial class DeployWorkflowService
         }
 
         var normalizedKey = idempotencyKey.Trim();
-        var slug = UnsafeOperationIdCharacters
+        var slug = UnsafeOperationIdCharacters()
             .Replace(normalizedKey.ToLowerInvariant(), "-")
             .Trim('-');
 

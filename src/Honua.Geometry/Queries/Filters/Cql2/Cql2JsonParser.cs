@@ -11,7 +11,7 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Queries.Filters.Cql2;
 
-public sealed class Cql2JsonParser
+public sealed partial class Cql2JsonParser
 {
     // Per-parse recursion counter so that deeply nested CQL2-JSON documents
     // (`{"op":"not","args":[{"op":"not","args":[...]}]}` × thousands) cannot blow
@@ -21,21 +21,21 @@ public sealed class Cql2JsonParser
 
     private const int DefaultSrid = 4326;
     private const string Crs84Uri = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
-    private static readonly Regex EpsgCodePattern = new(
-        @"^EPSG:(?<code>[1-9]\d*)$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex EpsgUrnPattern = new(
-        @"^urn:ogc:def:crs:EPSG::(?<code>[1-9]\d*)$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex EpsgUriPattern = new(
-        @"^https?://www\.opengis\.net/def/crs/EPSG/0/(?<code>[1-9]\d*)$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex Crs84UriPattern = new(
-        @"^https?://www\.opengis\.net/def/crs/OGC/1\.3/CRS84$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex Crs84UrnPattern = new(
-        @"^urn:ogc:def:crs:OGC:(?:1\.3:|:)?CRS84$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    [GeneratedRegex(@"^EPSG:(?<code>[1-9]\d*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex EpsgCodePattern();
+
+    [GeneratedRegex(@"^urn:ogc:def:crs:EPSG::(?<code>[1-9]\d*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex EpsgUrnPattern();
+
+    [GeneratedRegex(@"^https?://www\.opengis\.net/def/crs/EPSG/0/(?<code>[1-9]\d*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex EpsgUriPattern();
+
+    [GeneratedRegex(@"^https?://www\.opengis\.net/def/crs/OGC/1\.3/CRS84$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex Crs84UriPattern();
+
+    [GeneratedRegex(@"^urn:ogc:def:crs:OGC:(?:1\.3:|:)?CRS84$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex Crs84UrnPattern();
 
     public FilterExpression Parse(string cql2Json)
     {
@@ -837,9 +837,9 @@ public sealed class Cql2JsonParser
         }
 
         return TryParsePositiveInt(trimmed, out srid) ||
-               TryParseRegexSrid(trimmed, EpsgCodePattern, out srid) ||
-               TryParseRegexSrid(trimmed, EpsgUrnPattern, out srid) ||
-               TryParseRegexSrid(trimmed, EpsgUriPattern, out srid);
+               TryParseRegexSrid(trimmed, EpsgCodePattern(), out srid) ||
+               TryParseRegexSrid(trimmed, EpsgUrnPattern(), out srid) ||
+               TryParseRegexSrid(trimmed, EpsgUriPattern(), out srid);
     }
 
     private static string TrimWrappers(string value)
@@ -860,8 +860,8 @@ public sealed class Cql2JsonParser
         return value.Equals("CRS84", StringComparison.OrdinalIgnoreCase) ||
                value.Equals("OGC:CRS84", StringComparison.OrdinalIgnoreCase) ||
                value.Equals(Crs84Uri, StringComparison.OrdinalIgnoreCase) ||
-               Crs84UriPattern.IsMatch(value) ||
-               Crs84UrnPattern.IsMatch(value);
+               Crs84UriPattern().IsMatch(value) ||
+               Crs84UrnPattern().IsMatch(value);
     }
 
     private static bool TryParseRegexSrid(string value, Regex regex, out int srid)

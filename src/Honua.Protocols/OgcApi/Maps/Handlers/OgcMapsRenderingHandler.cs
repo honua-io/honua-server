@@ -28,13 +28,15 @@ using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.Ogc.Api.Maps.Handlers;
 
-internal sealed class OgcMapsRenderingHandler
+internal sealed partial class OgcMapsRenderingHandler
 {
     private const string OgcApiMapsProtocol = "OGC-API-Maps";
     private const int DefaultImageDimension = OgcMapsImageSize.DefaultDimension;
     private const int MaxImageDimension = OgcMapsImageSize.MaxDimension;
     private const int DefaultBboxCrsSrid = 4326;
-    private static readonly Regex _backgroundColorPattern = new("^0x[0-9A-Fa-f]{6}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    [GeneratedRegex("^0x[0-9A-Fa-f]{6}$", RegexOptions.CultureInvariant)]
+    private static partial Regex BackgroundColorPattern();
 
     private static readonly Dictionary<string, RasterFormat> _acceptMediaTypeMap = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -1152,7 +1154,7 @@ internal sealed class OgcMapsRenderingHandler
                 return (null, "Quality must be between 1 and 100.");
             }
 
-            if (!string.IsNullOrEmpty(request.BackgroundColor) && !_backgroundColorPattern.IsMatch(request.BackgroundColor))
+            if (!string.IsNullOrEmpty(request.BackgroundColor) && !BackgroundColorPattern().IsMatch(request.BackgroundColor))
             {
                 return (null, $"Invalid background color: '{request.BackgroundColor}'. Expected 0xRRGGBB hex format.");
             }

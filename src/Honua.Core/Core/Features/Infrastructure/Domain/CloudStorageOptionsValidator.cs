@@ -7,15 +7,13 @@ using Honua.Core.Features.Infrastructure.ServiceRegistration;
 
 namespace Honua.Core.Features.Infrastructure.Domain;
 
-public sealed class CloudStorageOptionsValidator : ConfigurationValidator<CloudStorageOptions>
+public sealed partial class CloudStorageOptionsValidator : ConfigurationValidator<CloudStorageOptions>
 {
-    private static readonly Regex _s3BucketNamePattern = new(
-        @"^[a-z0-9][a-z0-9\-]*[a-z0-9]$|^[a-z0-9]$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9\-]*[a-z0-9]$|^[a-z0-9]$", RegexOptions.IgnoreCase)]
+    private static partial Regex S3BucketNamePattern();
 
-    private static readonly Regex _azureContainerNamePattern = new(
-        @"^[a-z0-9][a-z0-9\-]*[a-z0-9]$|^[a-z0-9]$",
-        RegexOptions.Compiled);
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9\-]*[a-z0-9]$|^[a-z0-9]$")]
+    private static partial Regex AzureContainerNamePattern();
 
     protected override void PerformFeatureSpecificValidation(CloudStorageOptions options, List<string> errors)
     {
@@ -89,7 +87,7 @@ public sealed class CloudStorageOptionsValidator : ConfigurationValidator<CloudS
         {
             ValidateStringLength(options.BucketName, 63, "AwsS3.BucketName", errors, 3);
 
-            if (!_s3BucketNamePattern.IsMatch(options.BucketName))
+            if (!S3BucketNamePattern().IsMatch(options.BucketName))
             {
                 errors.Add("AwsS3.BucketName must contain only lowercase letters, numbers, and hyphens, and cannot start or end with a hyphen");
             }
@@ -139,7 +137,7 @@ public sealed class CloudStorageOptionsValidator : ConfigurationValidator<CloudS
         {
             ValidateStringLength(options.ContainerName, 63, "AzureBlob.ContainerName", errors, 3);
 
-            if (!_azureContainerNamePattern.IsMatch(options.ContainerName))
+            if (!AzureContainerNamePattern().IsMatch(options.ContainerName))
             {
                 errors.Add("AzureBlob.ContainerName must contain only lowercase letters, numbers, and hyphens, and cannot start or end with a hyphen");
             }

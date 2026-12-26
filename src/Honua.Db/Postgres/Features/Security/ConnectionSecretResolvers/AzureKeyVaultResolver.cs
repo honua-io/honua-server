@@ -19,7 +19,7 @@ internal sealed class AzureKeyVaultResolverOptions
     public Func<int, CancellationToken, Task>? RetryDelay { get; init; }
 }
 
-internal sealed class AzureKeyVaultResolver : IConnectionSecretResolver, IDisposable
+internal sealed partial class AzureKeyVaultResolver : IConnectionSecretResolver, IDisposable
 {
     private const string ProviderType = "azure";
     private const string KeyVaultPrefix = "azure:keyvault:";
@@ -30,9 +30,16 @@ internal sealed class AzureKeyVaultResolver : IConnectionSecretResolver, IDispos
     private const string ManagedIdentityClientName = "AzureManagedIdentityMetadata";
     private const int MaxSecretAttempts = 3;
     private static readonly TimeSpan _cacheTtl = TimeSpan.FromMinutes(5);
-    private static readonly Regex _vaultNamePattern = new("^[A-Za-z0-9-]{3,24}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex _secretNamePattern = new("^[A-Za-z0-9-]{1,127}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex _secretVersionPattern = new("^[A-Za-z0-9]{1,64}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    [GeneratedRegex("^[A-Za-z0-9-]{3,24}$", RegexOptions.CultureInvariant)]
+    private static partial Regex VaultNamePattern();
+
+    [GeneratedRegex("^[A-Za-z0-9-]{1,127}$", RegexOptions.CultureInvariant)]
+    private static partial Regex SecretNamePattern();
+
+    [GeneratedRegex("^[A-Za-z0-9]{1,64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex SecretVersionPattern();
+
     private static readonly Action<ILogger, Exception?> _logManagedIdentityTokenFailed =
         LoggerMessage.Define(LogLevel.Debug, new EventId(6402, "AzureManagedIdentityTokenRequestFailed"), "Azure Managed Identity token request failed");
     private static readonly Action<ILogger, int, int, Exception?> _logKeyVaultRetry =
@@ -362,7 +369,7 @@ internal sealed class AzureKeyVaultResolver : IConnectionSecretResolver, IDispos
 
     internal static bool IsValidVaultName(string value)
     {
-        if (string.IsNullOrWhiteSpace(value) || !_vaultNamePattern.IsMatch(value))
+        if (string.IsNullOrWhiteSpace(value) || !VaultNamePattern().IsMatch(value))
         {
             return false;
         }
@@ -371,10 +378,10 @@ internal sealed class AzureKeyVaultResolver : IConnectionSecretResolver, IDispos
     }
 
     internal static bool IsValidSecretName(string value) =>
-        !string.IsNullOrWhiteSpace(value) && _secretNamePattern.IsMatch(value);
+        !string.IsNullOrWhiteSpace(value) && SecretNamePattern().IsMatch(value);
 
     internal static bool IsValidSecretVersion(string value) =>
-        !string.IsNullOrWhiteSpace(value) && _secretVersionPattern.IsMatch(value);
+        !string.IsNullOrWhiteSpace(value) && SecretVersionPattern().IsMatch(value);
 
     private static string ExtractSecretValue(string content)
     {
