@@ -9,14 +9,8 @@ using Honua.TestKit.Infrastructure;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Test helper for marking a published Metadata v2 layer's storage binding as source-backed.
-/// </summary>
 public static class SourceBackedLayerTestHelper
 {
-    /// <summary>
-    /// Marks every storage binding backing <paramref name="layerIndex"/> as source-backed in the fixture's test graph.
-    /// </summary>
     public static void MarkLayerSourceBacked(WebAppFixture fixture, int layerIndex)
     {
         ArgumentNullException.ThrowIfNull(fixture);
