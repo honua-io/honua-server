@@ -136,7 +136,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             // differences, false comparisons) are not masked out as nodata.
             var inheritedNoData = sourceNoData[0] is { } srcNd && srcNd is not 0d ? srcNd : (double?)null;
             var effectiveNoData = explicitNoData ?? inheritedNoData;
-            if (effectiveNoData is { } nodata && !double.IsFinite(nodata))
+            if (effectiveNoData is { } nodata && (!double.IsFinite(nodata) || (dataType is not null && !explicitNoData.HasValue && !GdalNoData.CanHold(dataType, nodata))))
             {
                 effectiveNoData = null;
             }
@@ -182,8 +182,8 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             {
                 if (sourceNoData[i] is { } inputNoData)
                 {
-                    definedCalc = GdalNoData.WrapNonFiniteSourceMask(
-                        definedCalc, new((char)('A' + i), inputNoData, noDataCalcLiteral!));
+                    definedCalc = GdalNoData.WrapSourceNoDataMask(
+                        definedCalc, new((char)('A' + i), inputNoData, noDataCalcLiteral!), dataType);
                 }
             }
 
