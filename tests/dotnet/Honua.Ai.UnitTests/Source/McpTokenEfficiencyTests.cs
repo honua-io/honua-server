@@ -169,7 +169,7 @@ public sealed partial class McpTaxonomyAlignmentTests
     [UnitTest]
     public void McpGuide_MatchesInlineContentAndSummaryOnlyBehavior()
     {
-        var guidePath = Path.Combine(FindRepoRoot(), "docs", "guides", "connect", "ai-agents-mcp.md");
+        var guidePath = Path.Join(FindRepoRoot(), "docs", "guides", "connect", "ai-agents-mcp.md");
         var guide = File.ReadAllText(guidePath);
 
         guide.Should().NotContain("Every successful tool result returns its data twice");
@@ -204,7 +204,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         var current = new DirectoryInfo(AppContext.BaseDirectory);
         while (current is not null)
         {
-            if (File.Exists(Path.Combine(current.FullName, "docs", "guides", "connect", "ai-agents-mcp.md")))
+            if (File.Exists(Path.Join(current.FullName, "docs", "guides", "connect", "ai-agents-mcp.md")))
             {
                 return current.FullName;
             }
