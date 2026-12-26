@@ -250,15 +250,15 @@ internal sealed class ProposeFindingTool(ILogger<ProposeFindingTool> logger) : G
     protected override Task<McpProposeOperationOutput> ProposeAsync(IMcpPlatformOpsReader reader, ClaimsPrincipal principal, McpProposeFindingArgument argument, CancellationToken cancellationToken) => reader.ProposeFindingAsync(principal, argument, cancellationToken);
 }
 
-internal sealed class ProposeDeployPlanTool(ILogger<ProposeDeployPlanTool> logger) : GovernedPlatformMutationTool<McpDeployMutationArgument>(logger)
+internal sealed class ProposeDeployPlanTool(ILogger<ProposeDeployPlanTool> logger) : GovernedPlatformMutationTool<McpDeployPlanArgument>(logger)
 {
     public const string ToolName = "honua_propose_deploy_plan";
     public override string Name => ToolName;
-    protected override string Title => "Propose deploy plan";
-    protected override string Description => "Seal a schema-closed deploy plan as a governed proposal.";
-    protected override JsonElement InputSchema => McpPlatformOpsSchemas.DeployMutationInputSchema;
-    protected override JsonTypeInfo<McpDeployMutationArgument> ArgumentTypeInfo => McpJsonContext.Default.McpDeployMutationArgument;
-    protected override Task<McpProposeOperationOutput> ProposeAsync(IMcpPlatformOpsReader reader, ClaimsPrincipal principal, McpDeployMutationArgument argument, CancellationToken cancellationToken) => reader.ProposeDeployPlanAsync(principal, argument, cancellationToken);
+    protected override string Title => "Preview deploy plan";
+    protected override string Description => "Read-only preview of a deploy plan for a target and desired revision. Does not create a proposal or mutate state; use honua_propose_deploy_operation or honua_propose_platform_release_convergence to file a governed proposal.";
+    protected override JsonElement InputSchema => McpPlatformOpsSchemas.DeployPlanInputSchema;
+    protected override JsonTypeInfo<McpDeployPlanArgument> ArgumentTypeInfo => McpJsonContext.Default.McpDeployPlanArgument;
+    protected override Task<McpProposeOperationOutput> ProposeAsync(IMcpPlatformOpsReader reader, ClaimsPrincipal principal, McpDeployPlanArgument argument, CancellationToken cancellationToken) => reader.ProposeDeployPlanAsync(principal, argument, cancellationToken);
 }
 
 internal sealed class ProposeDeployOperationTool(ILogger<ProposeDeployOperationTool> logger) : GovernedPlatformMutationTool<McpDeployMutationArgument>(logger)

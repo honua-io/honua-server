@@ -88,9 +88,11 @@ internal sealed class StartProcessTool : IMcpProposingTool
     {
         Name = ToolName,
         Title = "Start catalog process (async)",
-        Description = "Submit a single cataloged async process (such as a release-pinned GeoNeMo GPU pack) "
+        Description = "Propose running a single cataloged async process (such as a release-pinned GeoNeMo GPU pack) "
             + "with release-governed compute sizing and deterministic tile/GPU-minute estimation. "
-            + "Does not accept resourceHints. Poll honua://jobs/{jobId}, read honua://jobs/{jobId}/results, "
+            + "Does not accept resourceHints. An agent's call files a proposal and does not submit the job immediately; "
+            + "nothing runs until one person approves it. Read honua://proposals/{proposalId} until Succeeded: "
+            + "executionOperationId is the jobId. Then poll honua://jobs/{jobId}, read honua://jobs/{jobId}/results, "
             + "and promote verified outputs with honua_publish_result.",
         InputSchema = InputSchemaDoc,
         OutputSchema = McpToolOutputSchemas.StartProcessOutputSchema,

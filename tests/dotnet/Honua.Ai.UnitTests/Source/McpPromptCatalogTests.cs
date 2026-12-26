@@ -219,12 +219,18 @@ public sealed class McpPromptCatalogTests
     }
 
     [UnitTheory]
+    [InlineData("site_selection_analysis")]
+    [InlineData("hazard_assessment")]
     [InlineData("permit_review")]
     [InlineData("setup_and_publish")]
     public void Get_ChangingPrompts_SendTheAgentToConsoleApprovalsInsteadOfPromisingToFinishAlone(string prompt)
     {
         var text = McpPromptCatalog.Get(prompt, new Dictionary<string, string>
         {
+            ["objective"] = "a fire station",
+            ["studyArea"] = "downtown",
+            ["hazard"] = "flood",
+            ["exposureLayer"] = "parcels",
             ["parcel"] = "100",
             ["permitType"] = "ADU",
             ["source"] = "parcels.geojson",
