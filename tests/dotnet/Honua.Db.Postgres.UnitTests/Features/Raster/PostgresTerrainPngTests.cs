@@ -156,7 +156,11 @@ public sealed class PostgresTerrainPngTests
 
         var result = await service.GetGeographicElevationGridAsync(new TerrainGeographicGridRequest
         {
-            LayerId = 1, Z = 0, X = 0, Y = 0, GridSize = 2
+            LayerId = 1,
+            Z = 0,
+            X = 0,
+            Y = 0,
+            GridSize = 2
         });
 
         result.IsAllNoData.Should().BeTrue();

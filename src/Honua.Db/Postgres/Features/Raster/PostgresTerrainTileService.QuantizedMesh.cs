@@ -221,9 +221,9 @@ internal sealed partial class PostgresTerrainTileService
                 "projected",
                 ["gx", "gy"],
                 GeographicPointInRasterCrs)
-            {
-                HullEnvelopeExpression = "CASE WHEN r.srid IN (4326, 3857) THEN NULL ELSE ST_Envelope(ST_Transform(r.convex_hull, 4326)) END"
-            })}
+                {
+                    HullEnvelopeExpression = "CASE WHEN r.srid IN (4326, 3857) THEN NULL ELSE ST_Envelope(ST_Transform(r.convex_hull, 4326)) END"
+                })}
             SELECT p.gx,
                    p.gy,
                    CASE @mergeStrategy

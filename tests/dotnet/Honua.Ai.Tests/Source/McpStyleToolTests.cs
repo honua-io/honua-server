@@ -1111,7 +1111,7 @@ public sealed partial class McpStyleToolTests
         warnings.Should().Contain(w => w != null && w.Contains("wrong CRS", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static IMetadataV2GraphProvider BuildMixedRasterVectorGraph()
+    private static TestMetadataV2GraphProvider BuildMixedRasterVectorGraph()
         => new TestMetadataV2GraphBuilder()
             .AddResource(ResourceId, "Parcels Dataset", spatial: new MetadataV2ObjectSpatial
             {

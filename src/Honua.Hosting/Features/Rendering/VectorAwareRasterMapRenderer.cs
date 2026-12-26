@@ -84,10 +84,10 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             cancellationToken).ConfigureAwait(false);
         return vectorOverlay.Data.Length > 0
             ? DrawVectorsOverRaster(rasterResult, vectorOverlay.Data, request) with
-                {
-                    LayerFeatureCounts = vectorOverlay.LayerFeatureCounts,
-                    HasRasterCoverage = true
-                }
+            {
+                LayerFeatureCounts = vectorOverlay.LayerFeatureCounts,
+                HasRasterCoverage = true
+            }
             : ApplyBackgroundOptions(rasterResult, request) with { HasRasterCoverage = true };
     }
 
