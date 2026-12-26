@@ -86,7 +86,7 @@ class AffectedLaneTests(unittest.TestCase):
             completed = subprocess.run([sys.executable, str(ROOT / 'scripts/ci/affected-ci-lanes.py'),
                                         '--range', 'no-such-base..HEAD', '--pr-gate'],
                                        cwd=directory, capture_output=True, text=True, check=True)
-        self.assertEqual(completed.stdout.strip(), 'pr_gate_lanes={"postgres":true,"aot":true,"protocol_profiles":true}')
+        self.assertEqual(completed.stdout.strip(), 'pr_gate_lanes={"postgres":true,"aot":true,"protocol_profiles":true,"js_typecheck":true}')
 
     def test_pr_gate_lanes_gate_their_jobs_and_the_required_context(self):
         workflow = yaml.load((ROOT / '.github/workflows/pr-gate.yml').read_text(), Loader=yaml.BaseLoader)

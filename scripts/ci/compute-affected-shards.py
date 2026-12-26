@@ -195,6 +195,17 @@ _TIER_EMITTER_RE = re.compile(r'"Tier"\s*,\s*(?:Tiers\.([A-Za-z]+)|"([A-Za-z]+)"
 _ATTRIBUTE_DECL_RE = re.compile(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)Attribute\b")
 _ATTRIBUTE_USE_RE = re.compile(r"[\[,]\s*([A-Za-z_][A-Za-z0-9_]*)")
 _ATTRIBUTE_LINE_START_RE = re.compile(r"(?:\A|\n)[ \t]*\[")
+_DECLARED_TYPE_RE = re.compile(r"\b(?:class|record|struct|interface|enum)\s+([A-Z][A-Za-z0-9_]{3,})\b")
+_MAX_DECLARED_TYPES = 200
+_GENERIC_TYPE_NAMES = frozenset({
+    "Adapter", "Builder", "Catalog", "Client", "Command", "Config", "Configuration",
+    "Constants", "Context", "Controller", "Data", "Detail", "Details", "Endpoint",
+    "Endpoints", "Entry", "Error", "Event", "Extensions", "Factory", "Filter",
+    "Handler", "Helper", "Helpers", "Info", "Item", "Manager", "Mapper", "Metadata",
+    "Model", "Node", "Options", "Parser", "Program", "Provider", "Query", "Reader",
+    "Record", "Registry", "Request", "Response", "Result", "Service", "Settings",
+    "Startup", "State", "Status", "Store", "Summary", "Tests", "Validator", "Writer",
+})
 
 # The test assembly a shard runs when its record declares no `csproj`. Mirrors
 # the same default in scripts/ci/run-server-test-shard.sh and ci.yml.
@@ -511,6 +522,79 @@ def count_test_class_hits(
     return hits
 
 
+def declared_product_types(root: Path, changed_files: Sequence[str]) -> list[str]:
+    """Distinct C# type names declared in changed product files under src/."""
+    names: set[str] = set()
+    for rel in changed_files:
+        if not (rel.startswith("src/") and rel.endswith(".cs")):
+            continue
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in _DECLARED_TYPE_RE.finditer(text):
+            name = match.group(1)
+            if name not in _GENERIC_TYPE_NAMES:
+                names.add(name)
+                if len(names) > _MAX_DECLARED_TYPES:
+                    return []
+    return sorted(names)
+
+
+def count_type_reference_hits(
+    root: Path, config: dict[str, Any], changed_files: Sequence[str]
+) -> dict[str, int] | None:
+    """Runnable test classes per shard whose source names a type declared in a changed src/ file."""
+    type_names = declared_product_types(root, changed_files)
+    if not type_names:
+        return {}
+    pattern = re.compile(r"\b(?:" + "|".join(re.escape(name) for name in type_names) + r")\b")
+    try:
+        coverage, classes = load_shard_coverage(root)
+        file_hits: dict[str, bool] = {}
+
+        def file_matches(rel: str) -> bool:
+            cached = file_hits.get(rel)
+            if cached is not None:
+                return cached
+            try:
+                matched = bool(pattern.search((root / rel).read_text(encoding="utf-8", errors="replace")))
+            except OSError:
+                matched = False
+            file_hits[rel] = matched
+            return matched
+
+        matching: list[tuple[str, dict[str, Any]]] = [
+            (fqn, entry)
+            for fqn, entry in classes.items()
+            if any(file_matches(src) for src in entry["src"])
+        ]
+        if not matching:
+            return {}
+        runnable = {fqn: runnable_methods(root, fqn, entry) for fqn, entry in matching}
+        hits: dict[str, int] = {}
+        for shard in config["shards"]:
+            projects = shard_projects(shard)
+            count = 0
+            for fqn, entry in matching:
+                if entry["csproj"] not in projects:
+                    continue
+                if any(
+                    coverage.shard_claims(shard["filter"], f"{entry.get('fqn', fqn)}.{method}")
+                    for method in runnable[fqn]
+                ):
+                    count += 1
+            if count:
+                hits[shard["name"]] = count
+        return hits
+    except Exception as error:  # noqa: BLE001 - fail-open by design
+        print(f"::debug::type-reference ranking unavailable: {error}", file=sys.stderr)
+        return None
+
+
 def resolve_run_all_pins(root: Path, config: dict[str, Any]) -> list[str]:
     if not config.get(run_all_pins.RUN_ALL_PINS_KEY):
         return []
@@ -577,6 +661,7 @@ class SelectionInputs(NamedTuple):
     test_class_hits: dict[str, int] | None = None
     protocol_shards: tuple[str, ...] = ()
     run_all_pins: tuple[str, ...] = ()
+    type_reference_hits: dict[str, int] | None = None
 
 
 def project_scope(projects: list[str] | None) -> str:
@@ -633,6 +718,7 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
             "test_class_hits": (inputs.test_class_hits or {}).get(name, 0),
             "path_hits": count_path_hits(shard, changed_files),
             "priority_source_hits": count_priority_source_hits(name, changed_files, config),
+            "type_reference_hits": (inputs.type_reference_hits or {}).get(name, 0),
             "project_affected": project_affected(shard, inputs.affected_projects),
             "dispatch_rank": float(shard.get("dispatch_rank") or 0.0),
             "timeout_minutes": shard.get("timeout_minutes"),
@@ -642,7 +728,7 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
         })
     ranked.sort(key=lambda entry: (
         not entry["protocol_required"], -entry["test_class_hits"], -entry["path_hits"], -entry["priority_source_hits"],
-        not entry["project_affected"], -entry["dispatch_rank"], entry["name"],
+        -entry["type_reference_hits"], not entry["project_affected"], -entry["dispatch_rank"], entry["name"],
     ))
     return interleave_split_families(ranked), reason
 
@@ -740,7 +826,8 @@ def interleave_split_families(ranked: Sequence[dict[str, Any]]) -> list[dict[str
 
     def tie(entry: dict[str, Any]) -> tuple[Any, ...]:
         return (not entry.get("protocol_required", False), -entry["test_class_hits"], -entry["path_hits"],
-                -entry.get("priority_source_hits", 0), not entry["project_affected"])
+                -entry.get("priority_source_hits", 0), -entry.get("type_reference_hits", 0),
+                not entry["project_affected"])
 
     keyed = [(tie(entry), round_of(entry), position, entry) for position, entry in enumerate(ranked)]
     return [entry for *_, entry in sorted(keyed, key=lambda item: item[:3])]
@@ -996,7 +1083,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                              len(config["shards"]) if budget else args.cap,
                              count_test_class_hits(root, config, changed_files),
                              tuple(proofs.server_shards),
-                             tuple(resolve_run_all_pins(root, config)))
+                             tuple(resolve_run_all_pins(root, config)),
+                             count_type_reference_hits(root, config, changed_files))
     if full_shard_triggers(config, changed_files):
         return emit(select_full(config, changed_files, inputs), config, args)
     result = select(config, changed_files, inputs)

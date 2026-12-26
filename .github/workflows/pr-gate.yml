@@ -905,6 +905,7 @@ jobs:
       postgres_compat: ${{ contains(steps.pr-gate-lanes.outputs.pr_gate_lanes, '"postgres":true') }}
       aot_publish_smoke: ${{ contains(steps.pr-gate-lanes.outputs.pr_gate_lanes, '"aot":true') }}
       protocol_profiles: ${{ contains(steps.pr-gate-lanes.outputs.pr_gate_lanes, '"protocol_profiles":true') }}
+      js_typecheck: ${{ contains(steps.pr-gate-lanes.outputs.pr_gate_lanes, '"js_typecheck":true') }}
       # Protocol change proofs (.github/protocol-change-proofs.json). Empty
       # unless the diff touches a protocol, naming, catalog or serving path.
       protocol_python_tests: ${{ steps.protocol-proofs.outputs.python_tests }}
@@ -1879,6 +1880,33 @@ jobs:
       - name: Build selected protocol profiles
         run: python3 scripts/ci/build-selected-protocol-profiles.py --selection "${RUNNER_TEMP}/protocol-profiles.json"
 
+  js-typecheck:
+    name: PR Gate / JavaScript type check
+    if: >-
+      github.event_name == 'pull_request'
+      && !github.event.pull_request.draft
+      && needs.affected-shards-select.outputs.js_typecheck == 'true'
+    needs: [affected-shards-select]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *job-temp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: tests/js/package-lock.json
+      - name: Install JavaScript test dependencies
+        run: npm ci
+        working-directory: tests/js
+      - name: TypeScript type check (JavaScript tests)
+        run: npm run typecheck
+        working-directory: tests/js
+
   serving-smoke-verdict:
     # The serving smoke builds an image, which stays out of this workflow
     # (ServingImageBoundaryTests), so it runs in protocol-serving-smoke.yml.
@@ -1914,7 +1942,7 @@ jobs:
     # PR marked ready merge before its heavy jobs ran. Ready runs keep the name.
     name: ${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}
     if: always()
-    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility]
+    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1934,6 +1962,7 @@ jobs:
           POSTGRES_COMPAT_RESULT: ${{ needs.postgres-compat.result }}
           AOT_PUBLISH_SMOKE_RESULT: ${{ needs.aot-publish-smoke.result }}
           PROTOCOL_PROFILES_RESULT: ${{ needs.protocol-profiles.result }}
+          JS_TYPECHECK_RESULT: ${{ needs.js-typecheck.result }}
           PREVIOUS_IMAGE_RESULT: ${{ needs.previous-image-compatibility.result }}
         run: |
           # Draft admission deliberately skips heavy work. Failed or cancelled
@@ -1976,6 +2005,10 @@ jobs:
           fi
           if [[ "${PROTOCOL_PROFILES_RESULT}" != success && "${PROTOCOL_PROFILES_RESULT}" != skipped ]]; then
             echo "::error::PR Gate failed: protocol-profiles=${PROTOCOL_PROFILES_RESULT}"
+            exit 1
+          fi
+          if [[ "${JS_TYPECHECK_RESULT}" != success && "${JS_TYPECHECK_RESULT}" != skipped ]]; then
+            echo "::error::PR Gate failed: js-typecheck=${JS_TYPECHECK_RESULT}"
             exit 1
           fi
           # The job also succeeds when no migration changed, so a skip is never a pass.
