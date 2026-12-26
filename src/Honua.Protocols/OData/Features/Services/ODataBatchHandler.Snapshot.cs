@@ -26,10 +26,8 @@ internal sealed partial class ODataBatchHandler
             return (default, isFirst, CreateErrorResponse(read.Request.Id, 404, "ResourceNotFound",
                 $"Feature {read.ObjectId} not found in layer {read.Layer.PublicLayerId}."));
         }
-        var precondition = await ValidatePreconditionsAsync(read.Layer, existing.Value, read.Request.Headers, cancellationToken);
-        return precondition.IsValid
-            ? (existing.Value, isFirst, null)
-            : (default, isFirst, CreateErrorResponse(read.Request.Id, 412, "PreconditionFailed",
-                precondition.ErrorMessage ?? "Precondition failed."));
+        return DescribeFailedPrecondition(read.Request, read.Layer, existing.Value) is { } failedCondition
+            ? (default, isFirst, CreateErrorResponse(read.Request.Id, 412, "PreconditionFailed", failedCondition))
+            : (existing.Value, isFirst, null);
     }
 }

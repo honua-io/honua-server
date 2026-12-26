@@ -34,7 +34,7 @@ internal sealed partial class ODataBatchHandler
         var updateRequests = new Dictionary<int, List<(string requestId, long objectId, Feature feature, bool geometryChanged)>>();
         var deleteRequests = new Dictionary<int, List<(string requestId, long objectId, Feature existingFeature)>>();
         // PATCH snapshot and If-Match preconditions re-validated inside the deferred
-        // ApplyEditsAsync transaction: the parse-time ValidatePreconditionsAsync check
+        // ApplyEditsAsync transaction: the parse-time DescribeFailedPrecondition check
         // above runs against a read snapshot, so a concurrent commit between that check
         // and the batch write would otherwise be silently overwritten (TOCTOU).
         var preconditionsByLayer = new Dictionary<int, List<FeatureEditPrecondition>>();
@@ -273,6 +273,14 @@ internal sealed partial class ODataBatchHandler
                                 break;
                             }
 
+                            if (!isPatch && await DescribeMissingReplaceFieldsAsync(context, layer.Resource, request.Body)
+                                    .ConfigureAwait(false) is { } missingFields)
+                            {
+                                responses.Add(CreateErrorResponse(request.Id, 400, "InvalidRequest", missingFields));
+                                rollback = true;
+                                break;
+                            }
+
                             Feature? mergeExisting = isPatch ? existing : null;
 
                             Feature parsedFeature;
@@ -335,7 +343,7 @@ internal sealed partial class ODataBatchHandler
                             // later conditions were validated against their prepared results.
                             if (isFirstMutation)
                             {
-                                RegisterPrecondition(preconditionsByLayer, layerId.Value, objectId.Value, request.Headers, existing, requireSnapshot: isPatch);
+                                RegisterPrecondition(preconditionsByLayer, layerId.Value, objectId.Value, ConditionsOf(request), existing, requireSnapshot: isPatch);
                             }
                             writeLayerIds.Add(layer.PublicLayerId);
                             break;
@@ -381,8 +389,8 @@ internal sealed partial class ODataBatchHandler
                                 {
                                     Operation = ODataOperation.Delete,
                                     ObjectId = objectId.Value,
-                                    IfMatch = request.Headers?.GetValueOrDefault("If-Match"),
-                                    IfNoneMatch = request.Headers?.GetValueOrDefault("If-None-Match"),
+                                    IfMatch = GetHeaderValue(request.Headers, "If-Match"),
+                                    IfNoneMatch = GetHeaderValue(request.Headers, "If-None-Match"),
                                     Payload = new ParsedFeaturePayload()
                                 },
                                 rollbackOnFailure: true,
@@ -410,7 +418,7 @@ internal sealed partial class ODataBatchHandler
                             preparedFeatures[target] = null;
                             if (isFirstMutation)
                             {
-                                RegisterPrecondition(preconditionsByLayer, layerId.Value, deleteValidation.Batch.Value.Deletes[0], request.Headers, existing);
+                                RegisterPrecondition(preconditionsByLayer, layerId.Value, deleteValidation.Batch.Value.Deletes[0], ConditionsOf(request), existing);
                             }
                             writeLayerIds.Add(layer.PublicLayerId);
                             break;
@@ -720,21 +728,10 @@ internal sealed partial class ODataBatchHandler
                         }
                         else if (updateResult.IsPreconditionFailure)
                         {
-                            var requestHeaders = requests.First(request => request.Id == requestId).Headers;
-                            var ifMatch = GetHeaderValue(requestHeaders, "If-Match");
-                            var ifNoneMatch = GetHeaderValue(requestHeaders, "If-None-Match");
-                            var failedCondition = false;
-                            if (!string.IsNullOrWhiteSpace(ifMatch) || !string.IsNullOrWhiteSpace(ifNoneMatch))
-                            {
-                                var current = updateResult.PreconditionFailureFeature;
-                                failedCondition = !current.HasValue && !string.IsNullOrWhiteSpace(ifMatch);
-                                if (current.HasValue)
-                                {
-                                    _ = FeatureToBody(current.Value, layer, axisOrder, baseUrl, out var currentEtag);
-                                    failedCondition = (!string.IsNullOrWhiteSpace(ifMatch) && !_etagService.MatchesPrecondition(ifMatch, currentEtag)) ||
-                                        (!string.IsNullOrWhiteSpace(ifNoneMatch) && !_etagService.IsModified(ifNoneMatch, currentEtag));
-                                }
-                            }
+                            var updateRequest = requests.First(request => request.Id == requestId);
+                            var failedCondition = updateResult.PreconditionFailureFeature is { } current
+                                ? DescribeFailedPrecondition(updateRequest, layer, current) is not null
+                                : ConditionsOf(updateRequest).ExpectsVersion;
                             responses.Add(CreateErrorResponse(
                                 requestId,
                                 failedCondition ? StatusCodes.Status412PreconditionFailed : StatusCodes.Status409Conflict,

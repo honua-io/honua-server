@@ -22,7 +22,14 @@ internal sealed record ODataMutationTarget(
 internal sealed record ODataUpdateRequest(
     int LayerId, long ObjectId, ParsedFeaturePayload Payload, string BaseUrl,
     string? IfMatch, string? IfNoneMatch, int StorageLayerId, bool Replace,
-    MetadataV2Object? Resource, IFeatureReader Reader);
+    MetadataV2Object? Resource, IFeatureReader Reader)
+{
+    public string? BodyETag { get; init; }
+
+    public MetadataV2Object? CallerSchema { get; init; }
+
+    public ODataEditConditions Conditions => new(IfMatch, IfNoneMatch, BodyETag);
+}
 
 internal sealed record ODataDeleteRequest(
     int LayerId, long ObjectId, string? IfMatch, string? IfNoneMatch,
