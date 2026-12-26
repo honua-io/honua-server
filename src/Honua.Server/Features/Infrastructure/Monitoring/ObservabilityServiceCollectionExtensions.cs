@@ -55,9 +55,7 @@ internal static class ObservabilityServiceCollectionExtensions
                 ? new AdmissionGateDatabasePressureSignal(admissionGate)
                 : new ProductionMetricsDatabasePressureSignal(sp.GetRequiredService<ProductionMetricsCollector>());
         });
-        services.Configure<RecentErrorBufferOptions>(
-            configuration.GetSection(RecentErrorBufferOptions.SectionName));
-        services.AddSingleton<RecentErrorBuffer>();
+        AddRecentServerEvents(services, configuration);
 
         // Audit-A1 / ADR-0044: RecentErrorBuffer lives in the Server-side
         // Monitoring sub-area (not yet carved into Honua.Hosting). The
@@ -162,6 +160,27 @@ internal static class ObservabilityServiceCollectionExtensions
         services.AddSupportTelemetryPush(configuration);
 
         return services;
+    }
+
+    private static void AddRecentServerEvents(IServiceCollection services, IConfiguration configuration)
+    {
+        services.Configure<RecentErrorBufferOptions>(
+            configuration.GetSection(RecentErrorBufferOptions.SectionName));
+        services.AddSingleton<SharedRecentServerEventWriter>();
+        services.AddSingleton<Honua.Core.Features.Observability.Abstractions.ISlowQueryRecorder>(
+            sp => sp.GetRequiredService<SharedRecentServerEventWriter>());
+        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
+        {
+            services.AddHostedService(sp => sp.GetRequiredService<SharedRecentServerEventWriter>());
+        }
+        services.AddSingleton(sp =>
+        {
+            var buffer = new RecentErrorBuffer(sp.GetRequiredService<IOptions<RecentErrorBufferOptions>>())
+            {
+                OnRecorded = sp.GetRequiredService<SharedRecentServerEventWriter>().EnqueueError,
+            };
+            return buffer;
+        });
     }
 
     private static void AddOpsCacheObservabilitySignal(IServiceCollection services)

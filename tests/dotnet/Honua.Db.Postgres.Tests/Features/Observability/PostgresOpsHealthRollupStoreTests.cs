@@ -256,7 +256,7 @@ public sealed partial class PostgresOpsHealthRollupStoreTests(PostgresFixture fi
             """);
     }
 
-    private sealed class TestConnectionProvider(NpgsqlDataSource dataSource, string schema) : IAdoNetDatabaseConnectionProvider
+    internal sealed class TestConnectionProvider(NpgsqlDataSource dataSource, string schema) : IAdoNetDatabaseConnectionProvider
     {
         public string GetConnectionString() => dataSource.ConnectionString;
 

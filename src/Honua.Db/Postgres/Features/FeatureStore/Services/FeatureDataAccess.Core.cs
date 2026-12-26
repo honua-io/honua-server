@@ -8,6 +8,8 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Monitoring;
+using Honua.Core.Features.Observability.Abstractions;
+using Honua.Core.Features.Observability.Domain;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
@@ -33,6 +35,8 @@ internal sealed record FeatureDataAccessDependencies(
     IFeatureAttachmentCleanup? AttachmentCleanup = null)
 {
     public string? FeatureSchemaName { get; init; }
+
+    public ISlowQueryRecorder? SlowQueryRecorder { get; init; }
 }
 
 internal sealed partial class FeatureDataAccess : IFeatureDataAccess
@@ -44,6 +48,7 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
     private readonly PreparedStatementCache? _statementCache;
     private readonly CachedPlanHealContext _planHealContext;
     private readonly IPerformanceMonitor? _performanceMonitor;
+    private readonly ISlowQueryRecorder? _slowQueryRecorder;
     private readonly ILogger<FeatureDataAccess> _logger;
     private readonly Honua.Db.Postgres.Features.Infrastructure.Events.Outbox.IFeatureChangeOutboxWriter? _outboxRepository;
     private readonly IFeatureAttachmentCleanup? _attachmentCleanup;
@@ -65,6 +70,7 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
         _dictionaryPool = dependencies.DictionaryPool ?? throw new ArgumentNullException(nameof(dependencies), "DictionaryPool is required.");
         _statementCache = dependencies.StatementCache;
         _performanceMonitor = dependencies.PerformanceMonitor;
+        _slowQueryRecorder = dependencies.SlowQueryRecorder;
         _logger = dependencies.Logger ?? throw new ArgumentNullException(nameof(dependencies), "Logger is required.");
         _planHealContext = new CachedPlanHealContext(_statementCache, _logger);
         _outboxRepository = dependencies.OutboxRepository;
@@ -119,8 +125,21 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
             return;
         }
 
-        var protocol = Activity.Current?.GetTagItem("honua.protocol")?.ToString();
+        var activity = Activity.Current;
+        var protocol = activity?.GetTagItem("honua.protocol")?.ToString();
         Log.SlowQuery(_logger, queryType, layerId, elapsedMs, rowCount, protocol);
+        _slowQueryRecorder?.Record(new SlowDatabaseQueryRecord
+        {
+            RecordedAt = DateTimeOffset.UtcNow,
+            EventId = Guid.NewGuid(),
+            InstanceId = $"{Environment.MachineName}-{Environment.ProcessId}",
+            QueryType = queryType,
+            DurationMs = elapsedMs,
+            RowCount = rowCount,
+            Protocol = protocol,
+            Service = activity?.GetTagItem("honua.service.id")?.ToString(),
+            LayerIds = [layerId.ToString(CultureInfo.InvariantCulture)],
+        });
     }
 
     private void RecordPerformanceQuery(string queryType, int layerId, long elapsedMs, int recordCount)
