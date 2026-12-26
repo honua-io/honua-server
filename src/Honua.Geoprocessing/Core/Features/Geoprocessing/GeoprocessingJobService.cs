@@ -2665,7 +2665,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
     {
         if (ExecutionJobSubmissionHelper.IsSubmissionRollback(existing))
         {
-            throw new InvalidOperationException(
+            throw new GeoprocessingIdempotencyConflictException(
+                existing.OperationId,
                 $"Job '{existing.OperationId}' submission previously failed before queueing. Retry with a new idempotency key.");
         }
     }

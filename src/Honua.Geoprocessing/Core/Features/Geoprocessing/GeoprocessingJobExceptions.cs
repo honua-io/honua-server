@@ -171,8 +171,8 @@ internal sealed class GeoprocessingStoreUnavailableException : Exception
 
 internal sealed class GeoprocessingIdempotencyConflictException : Exception
 {
-    public GeoprocessingIdempotencyConflictException(string? conflictingJobId = null)
-        : base("Idempotency key is already associated with a different request.")
+    public GeoprocessingIdempotencyConflictException(string? conflictingJobId = null, string? message = null)
+        : base(message ?? "Idempotency key is already associated with a different request.")
     {
         ConflictingJobId = conflictingJobId;
     }
