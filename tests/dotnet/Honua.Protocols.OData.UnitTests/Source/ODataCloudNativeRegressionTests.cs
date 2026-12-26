@@ -179,19 +179,7 @@ public sealed class ODataCloudNativeRegressionTests
                 new Dictionary<string, object?> { ["agg_0"] = 25000.0, ["agg_1"] = 12500L }));
         var stream = Substitute.For<IStreamingFeatureStore>();
         var handler = new ODataAggregationHandler(reader, stream, null!, maxInputRows: 10000);
-        var resource = new MetadataV2Object
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "res", Name = "test" },
-            Type = MetadataV2ObjectType.FeatureDataset,
-            SchemaFields =
-            [
-                new MetadataV2Field
-                {
-                    Name = "amount",
-                    Type = MetadataV2FieldType.Double
-                }
-            ]
-        };
+        var resource = AmountResource();
 
         var result = await handler.ProcessAggregationAsync(
             41,
@@ -215,6 +203,13 @@ public sealed class ODataCloudNativeRegressionTests
         row["n"].Should().Be(12500L);
         stream.DidNotReceiveWithAnyArgs().StreamFeaturesAsync(default, default!, default);
     }
+
+    private static MetadataV2Object AmountResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res", Name = "test" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        SchemaFields = [new MetadataV2Field { Name = "amount", Type = MetadataV2FieldType.Double }]
+    };
 
     private static MetadataV2Object Resource() => new()
     {

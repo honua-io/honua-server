@@ -52,35 +52,35 @@ public sealed class PostgresSqlFilterTranslatorGeodesicIntersectsTests
             ],
         };
 
-    private byte[] CreateCircleWkb(double centerLon, double centerLat, double radiusDeg, int segments)
+    private byte[] CreateCircleWkb((double Lon, double Lat) center, double radiusDeg, int segments)
     {
         var coords = new Coordinate[segments + 1];
         for (var i = 0; i < segments; i++)
         {
             var angle = 2.0 * Math.PI * i / segments;
             coords[i] = new Coordinate(
-                centerLon + (radiusDeg * Math.Cos(angle)),
-                centerLat + (radiusDeg * Math.Sin(angle)));
+                center.Lon + (radiusDeg * Math.Cos(angle)),
+                center.Lat + (radiusDeg * Math.Sin(angle)));
         }
 
         coords[segments] = coords[0].Copy();
         return _wkbWriter.Write(_factory.CreatePolygon(coords));
     }
 
-    private byte[] CreateRectangleWkb(double minX, double minY, double maxX, double maxY)
+    private byte[] CreateRectangleWkb((double X, double Y) min, (double X, double Y) max)
         => _wkbWriter.Write(_factory.CreatePolygon(
         [
-            new Coordinate(minX, minY),
-            new Coordinate(maxX, minY),
-            new Coordinate(maxX, maxY),
-            new Coordinate(minX, maxY),
-            new Coordinate(minX, minY)
+            new Coordinate(min.X, min.Y),
+            new Coordinate(max.X, min.Y),
+            new Coordinate(max.X, max.Y),
+            new Coordinate(min.X, max.Y),
+            new Coordinate(min.X, min.Y)
         ]));
 
     [Fact]
     public void Translate_GeodesicIntersects_DensePolygon_UsesBufferBracketedInitPlanPrefilter()
     {
-        var wkb = CreateCircleWkb(-120, 32, 0.8, 1200);
+        var wkb = CreateCircleWkb((-120, 32), 0.8, 1200);
         var spatial = new SpatialPredicate(
             SpatialOperator.Intersects,
             new PropertyReference("geom"),
@@ -103,7 +103,7 @@ public sealed class PostgresSqlFilterTranslatorGeodesicIntersectsTests
     [Fact]
     public void Translate_GeodesicIntersects_ReversedPolygonOperands_UsesBufferBracketedPrefilter()
     {
-        var wkb = CreateRectangleWkb(-122, 37, -121, 38);
+        var wkb = CreateRectangleWkb((-122, 37), (-121, 38));
         var spatial = new SpatialPredicate(
             SpatialOperator.Intersects,
             new GeometryLiteral(wkb, 4326, "POLYGON(...)"),
@@ -156,19 +156,19 @@ public sealed class PostgresSqlFilterTranslatorGeodesicIntersectsTests
     public void TryComputeGeodesicBufferMarginDegrees_WideEdge_ExceedsExactGeodesicDeviation()
     {
         // PostGIS ST_HausdorffDistance for (-124 33 -> -116 33) vs ST_Segmentize(::geography, 1000) is ~0.063861 deg.
-        var wkb = CreateRectangleWkb(-124, 31, -116, 33);
+        var wkb = CreateRectangleWkb((-124, 31), (-116, 33));
 
-        var ok = PostgresSqlFilterTranslator.TryComputeGeodesicBufferMarginDegrees(wkb, out var margin);
+        var margin = PostgresSqlFilterTranslator.ComputeGeodesicBufferMarginDegrees(wkb);
 
-        ok.Should().BeTrue();
-        margin.Should().BeGreaterThan(0.063861);
-        margin.Should().BeLessThan(1.0);
+        margin.Should().NotBeNull();
+        margin!.Value.Should().BeGreaterThan(0.063861);
+        margin.Value.Should().BeLessThan(1.0);
     }
 
     [Fact]
     public void Translate_GeodesicIntersects_AntimeridianPolygon_FallsBackToGeographyCasts()
     {
-        var wkb = CreateRectangleWkb(170, -10, -170, 10);
+        var wkb = CreateRectangleWkb((170, -10), (-170, 10));
         var spatial = new SpatialPredicate(
             SpatialOperator.Intersects,
             new PropertyReference("geom"),
@@ -204,7 +204,7 @@ public sealed class PostgresSqlFilterTranslatorGeodesicIntersectsTests
     [Fact]
     public void Translate_GeodesicIntersects_MultiPointLayer_UsesBufferBracketedPrefilter()
     {
-        var wkb = CreateCircleWkb(-120, 32, 0.8, 1200);
+        var wkb = CreateCircleWkb((-120, 32), 0.8, 1200);
         var spatial = new SpatialPredicate(
             SpatialOperator.Intersects,
             new PropertyReference("geom"),
@@ -230,7 +230,7 @@ public sealed class PostgresSqlFilterTranslatorGeodesicIntersectsTests
     {
         // Stored lines/polygons can curve along great circles or cross the antimeridian
         // even when their planar bbox misses the filter polygon's expanded envelope.
-        var wkb = CreateCircleWkb(-120, 32, 0.8, 1200);
+        var wkb = CreateCircleWkb((-120, 32), 0.8, 1200);
         var spatial = new SpatialPredicate(
             SpatialOperator.Intersects,
             new PropertyReference("geom"),

@@ -94,7 +94,7 @@ internal sealed partial class ODataAggregationHandler
 
         var decimalInputs = DecimalInputFields(terminal, resource);
         object[] aggregatedValues;
-        if (await TryExecuteStatisticsAsync(new(layerId, query, terminal, resource), cancellationToken).ConfigureAwait(false) is { } pushedDown)
+        if (await TryExecuteStatisticsAsync(BuildStatisticsRequest((layerId, query), (terminal, resource)), cancellationToken).ConfigureAwait(false) is { } pushedDown)
         {
             aggregatedValues = pushedDown;
         }

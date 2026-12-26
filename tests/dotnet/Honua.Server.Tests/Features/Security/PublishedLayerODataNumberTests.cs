@@ -88,6 +88,13 @@ public sealed class PublishedLayerODataNumberTests(PublishedLayerScopeMatrixFixt
         using var refDoc = JsonDocument.Parse(await PublishedLayerScopeMatrixFixture.ReadBodyAsync(await client.GetAsync($"{rowPath}/$ref")));
         refDoc.RootElement.GetProperty("@odata.id").GetString().Should().Contain(rowPath);
 
+        var batchItem = await PostBatchPatchAsync(client, $"Features(LayerId={layerId},ObjectId={objectId})", row.Clone());
+        batchItem.GetProperty("status").GetInt32().Should().Be(200);
+        batchItem.GetProperty("body").GetProperty("LayerId").GetInt32().Should().Be(expectedLayerId);
+    }
+
+    private static async Task<JsonElement> PostBatchPatchAsync(HttpClient client, string url, JsonElement body)
+    {
         var batchPayload = JsonSerializer.Serialize(new
         {
             requests = new[]
@@ -96,9 +103,9 @@ public sealed class PublishedLayerODataNumberTests(PublishedLayerScopeMatrixFixt
                 {
                     id = "1",
                     method = "PATCH",
-                    url = $"Features(LayerId={layerId},ObjectId={objectId})",
+                    url,
                     headers = new Dictionary<string, string> { ["content-type"] = "application/json" },
-                    body = row.Clone()
+                    body
                 }
             }
         });
@@ -107,9 +114,7 @@ public sealed class PublishedLayerODataNumberTests(PublishedLayerScopeMatrixFixt
         var batchBody = await batchResponse.Content.ReadAsStringAsync();
         batchResponse.StatusCode.Should().Be(HttpStatusCode.OK, batchBody);
         using var batchDoc = JsonDocument.Parse(batchBody);
-        var item = batchDoc.RootElement.GetProperty("responses")[0];
-        item.GetProperty("status").GetInt32().Should().Be(200, batchBody);
-        item.GetProperty("body").GetProperty("LayerId").GetInt32().Should().Be(expectedLayerId);
+        return batchDoc.RootElement.GetProperty("responses")[0].Clone();
     }
 
     private static int[] LayerNumbers(string body)

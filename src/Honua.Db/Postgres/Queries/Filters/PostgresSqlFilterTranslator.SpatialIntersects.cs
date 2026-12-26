@@ -30,30 +30,35 @@ internal partial class PostgresSqlFilterTranslator
 
     private static readonly double[] ArcSampleFractions = [0.1, 0.25, 0.5, 0.75, 0.9];
 
-    private bool TryTranslateBracketedGeodesicIntersects(
+    private string? TryTranslateBracketedGeodesicIntersects(
         SpatialPredicate spatial,
-        FilterTranslationContext context,
-        out string sql)
+        FilterTranslationContext context)
     {
-        sql = string.Empty;
         // Restrict the planar-buffer bracket strictly to point/multipoint layers.
         // Stored lines and polygons can curve along great circles or cross the antimeridian
         // even when their planar bounding box misses the expanded filter polygon.
         if (context.Wkid != SpatialReference.WGS84.Wkid ||
             context.GeometryType is not (GeometryType.Point or GeometryType.MultiPoint))
         {
-            return false;
+            return null;
         }
 
-        var operands = ExtractIntersectsOperands(spatial);
-        if (operands is not var (property, literal) ||
+        if (ExtractIntersectsOperands(spatial) is not var (property, literal) ||
             literal.Srid != SpatialReference.WGS84.Wkid ||
-            !TryComputeGeodesicBufferMarginDegrees(literal.Wkb, out var marginDegrees))
+            ComputeGeodesicBufferMarginDegrees(literal.Wkb) is not { } marginDegrees)
         {
-            return false;
+            return null;
         }
 
         var columnGeom = TranslateGeometryExpression(property, context);
+        return BuildBracketedGeodesicIntersectsSql(columnGeom, literal, marginDegrees);
+    }
+
+    private string BuildBracketedGeodesicIntersectsSql(
+        string columnGeom,
+        GeometryLiteral literal,
+        double marginDegrees)
+    {
         var wkbParam = AddParameter(literal.Wkb);
         var sridParam = AddParameter(literal.Srid);
         var marginParam = AddParameter(marginDegrees);
@@ -69,12 +74,11 @@ internal partial class PostgresSqlFilterTranslator
         var outerPolygon = $"(SELECT ST_Buffer({filterGeom}, {marginParam}, {bufferOptions}))";
         var geographyFilter = $"(SELECT {filterGeom}::geography)";
 
-        sql =
+        return
             $"({columnGeom} && {outerEnvelope} AND (" +
             $"ST_Covers({innerPolygon}, {columnGeom}) OR (" +
             $"ST_Intersects({outerPolygon}, {columnGeom}) AND " +
             $"ST_Intersects(({columnGeom})::geography, {geographyFilter}))))";
-        return true;
     }
 
     private string TranslateGeodesicIntersectsFallback(SpatialPredicate spatial, FilterTranslationContext context)
@@ -108,106 +112,109 @@ internal partial class PostgresSqlFilterTranslator
             _ => null
         };
 
-    internal static bool TryComputeGeodesicBufferMarginDegrees(byte[] wkb, out double marginDegrees)
+    internal static double? ComputeGeodesicBufferMarginDegrees(byte[] wkb)
     {
-        marginDegrees = 0;
-        if (wkb.Length == 0)
+        if (wkb.Length == 0 || ParseBracketPolygon(wkb) is not { } geometry)
         {
-            return false;
+            return null;
         }
 
-        NtsGeometry geometry;
-        try
+        if (ComputeGeometryBulge(geometry) is not { } maxBulge)
         {
-            geometry = FilterParserGeometryGuard.ParseWkbGeometry(wkb, "Spatial filter geometry");
-            if (geometry is not (Polygon or MultiPolygon) || geometry.IsEmpty || !geometry.IsValid)
-            {
-                return false;
-            }
-        }
-        catch (Exception ex) when (ex is ParseException or ArgumentException or TopologyException)
-        {
-            return false;
-        }
-
-        double maxBulge = 0;
-        if (!TryAccumulateGeometryBulge(geometry, ref maxBulge))
-        {
-            return false;
+            return null;
         }
 
         var margin = maxBulge * RoundJoinMarginFactor;
         if (!double.IsFinite(margin) || margin <= 0 || margin > MaxBracketMarginDegrees)
         {
-            return false;
+            return null;
         }
 
-        var envelope = geometry.EnvelopeInternal;
-        if (envelope.MinX - margin <= -180.0 ||
-            envelope.MaxX + margin >= 180.0 ||
-            envelope.MinY - margin <= -90.0 ||
-            envelope.MaxY + margin >= 90.0)
-        {
-            return false;
-        }
-
-        marginDegrees = margin;
-        return true;
+        return IsEnvelopeClearOfBounds(geometry.EnvelopeInternal, margin) ? margin : null;
     }
 
-    private static bool TryAccumulateGeometryBulge(NtsGeometry geometry, ref double maxBulge)
+    private static NtsGeometry? ParseBracketPolygon(byte[] wkb)
     {
-        switch (geometry)
+        try
         {
-            case Polygon polygon:
-                return TryAccumulatePolygonBulge(polygon, ref maxBulge);
-            case MultiPolygon multiPolygon:
-                for (var i = 0; i < multiPolygon.NumGeometries; i++)
-                {
-                    if (multiPolygon.GetGeometryN(i) is not Polygon part || !TryAccumulatePolygonBulge(part, ref maxBulge))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            default:
-                return false;
+            var geometry = FilterParserGeometryGuard.ParseWkbGeometry(wkb, "Spatial filter geometry");
+            return geometry is (Polygon or MultiPolygon) && !geometry.IsEmpty && geometry.IsValid
+                ? geometry
+                : null;
+        }
+        catch (Exception ex) when (ex is ParseException or ArgumentException or TopologyException)
+        {
+            return null;
         }
     }
 
-    private static bool TryAccumulatePolygonBulge(Polygon polygon, ref double maxBulge)
+    private static bool IsEnvelopeClearOfBounds(Envelope envelope, double margin)
+        => envelope.MinX - margin > -180.0
+            && envelope.MaxX + margin < 180.0
+            && envelope.MinY - margin > -90.0
+            && envelope.MaxY + margin < 90.0;
+
+    private static double? ComputeGeometryBulge(NtsGeometry geometry)
     {
-        if (!TryAccumulateRingBulge(polygon.ExteriorRing.Coordinates, ref maxBulge))
+        if (geometry is Polygon polygon)
         {
-            return false;
+            return ComputePolygonBulge(polygon);
+        }
+
+        if (geometry is not MultiPolygon multiPolygon)
+        {
+            return null;
+        }
+
+        double maxBulge = 0;
+        for (var i = 0; i < multiPolygon.NumGeometries; i++)
+        {
+            if (multiPolygon.GetGeometryN(i) is not Polygon part || ComputePolygonBulge(part) is not { } partBulge)
+            {
+                return null;
+            }
+
+            maxBulge = Math.Max(maxBulge, partBulge);
+        }
+
+        return maxBulge;
+    }
+
+    private static double? ComputePolygonBulge(Polygon polygon)
+    {
+        if (ComputeRingBulge(polygon.ExteriorRing.Coordinates) is not { } maxBulge)
+        {
+            return null;
         }
 
         for (var i = 0; i < polygon.NumInteriorRings; i++)
         {
-            if (!TryAccumulateRingBulge(polygon.GetInteriorRingN(i).Coordinates, ref maxBulge))
+            if (ComputeRingBulge(polygon.GetInteriorRingN(i).Coordinates) is not { } ringBulge)
             {
-                return false;
+                return null;
             }
+
+            maxBulge = Math.Max(maxBulge, ringBulge);
         }
 
-        return true;
+        return maxBulge;
     }
 
-    private static bool TryAccumulateRingBulge(Coordinate[] coordinates, ref double maxBulge)
+    private static double? ComputeRingBulge(Coordinate[] coordinates)
     {
         if (coordinates.Length < 4)
         {
-            return false;
+            return null;
         }
 
+        double maxBulge = 0;
         for (var i = 0; i < coordinates.Length; i++)
         {
             var current = coordinates[i];
             if (!double.IsFinite(current.X) || !double.IsFinite(current.Y) ||
                 Math.Abs(current.X) > 180.0 || Math.Abs(current.Y) >= MaxPolarLatitudeForBracketDegrees)
             {
-                return false;
+                return null;
             }
 
             if (i == 0)
@@ -216,65 +223,61 @@ internal partial class PostgresSqlFilterTranslator
             }
 
             var previous = coordinates[i - 1];
-            if (Math.Abs(current.X - previous.X) >= MaxEdgeLongitudeSpanDegrees)
+            if (Math.Abs(current.X - previous.X) >= MaxEdgeLongitudeSpanDegrees ||
+                ComputeEdgeBulgeDegrees(previous, current) is not { } edgeBulge)
             {
-                return false;
+                return null;
             }
 
-            if (!TryComputeEdgeBulgeDegrees(previous, current, out var edgeBulge))
-            {
-                return false;
-            }
-
-            if (edgeBulge > maxBulge)
-            {
-                maxBulge = edgeBulge;
-            }
+            maxBulge = Math.Max(maxBulge, edgeBulge);
         }
 
-        return true;
+        return maxBulge;
     }
 
-    private static bool TryComputeEdgeBulgeDegrees(Coordinate start, Coordinate end, out double bulgeDegrees)
+    private static double? ComputeEdgeBulgeDegrees(Coordinate start, Coordinate end)
     {
-        bulgeDegrees = 0;
         var a = ToUnitVector(start.X, start.Y);
         var b = ToUnitVector(end.X, end.Y);
         var dot = Math.Clamp((a.X * b.X) + (a.Y * b.Y) + (a.Z * b.Z), -1.0, 1.0);
         var omega = Math.Acos(dot);
         if (omega < 1e-12)
         {
-            bulgeDegrees = MinimumBulgeSlackDegrees;
-            return true;
+            return MinimumBulgeSlackDegrees;
         }
 
         var sinOmega = Math.Sin(omega);
         if (Math.Abs(sinOmega) < 1e-12)
         {
-            return false;
+            return null;
         }
 
+        var maxDistance = SampleMaxArcDeviationDegrees(start, end, (a, b, omega, sinOmega));
+        var chordDegrees = Math.Sqrt(((end.X - start.X) * (end.X - start.X)) + ((end.Y - start.Y) * (end.Y - start.Y)));
+        var bulgeDegrees = (SampledBulgeSafetyFactor * maxDistance) + (EllipsoidalFlatteningAllowance * chordDegrees) + MinimumBulgeSlackDegrees;
+        return double.IsFinite(bulgeDegrees) ? bulgeDegrees : null;
+    }
+
+    private static double SampleMaxArcDeviationDegrees(
+        Coordinate start,
+        Coordinate end,
+        ((double X, double Y, double Z) A, (double X, double Y, double Z) B, double Omega, double SinOmega) arc)
+    {
         double maxDistance = 0;
         foreach (var t in ArcSampleFractions)
         {
-            var wa = Math.Sin((1.0 - t) * omega) / sinOmega;
-            var wb = Math.Sin(t * omega) / sinOmega;
-            var vx = (wa * a.X) + (wb * b.X);
-            var vy = (wa * a.Y) + (wb * b.Y);
-            var vz = (wa * a.Z) + (wb * b.Z);
+            var wa = Math.Sin((1.0 - t) * arc.Omega) / arc.SinOmega;
+            var wb = Math.Sin(t * arc.Omega) / arc.SinOmega;
+            var vx = (wa * arc.A.X) + (wb * arc.B.X);
+            var vy = (wa * arc.A.Y) + (wb * arc.B.Y);
+            var vz = (wa * arc.A.Z) + (wb * arc.B.Z);
 
             var lat = Math.Asin(Math.Clamp(vz, -1.0, 1.0)) * (180.0 / Math.PI);
             var lon = Math.Atan2(vy, vx) * (180.0 / Math.PI);
-            var distance = DistanceToSegmentDegrees((lon, lat), start, end);
-            if (distance > maxDistance)
-            {
-                maxDistance = distance;
-            }
+            maxDistance = Math.Max(maxDistance, DistanceToSegmentDegrees((lon, lat), start, end));
         }
 
-        var chordDegrees = Math.Sqrt(((end.X - start.X) * (end.X - start.X)) + ((end.Y - start.Y) * (end.Y - start.Y)));
-        bulgeDegrees = (SampledBulgeSafetyFactor * maxDistance) + (EllipsoidalFlatteningAllowance * chordDegrees) + MinimumBulgeSlackDegrees;
-        return double.IsFinite(bulgeDegrees);
+        return maxDistance;
     }
 
     private static double DistanceToSegmentDegrees((double X, double Y) point, Coordinate start, Coordinate end)

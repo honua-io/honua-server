@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -14,12 +13,23 @@ namespace Honua.Protocols.OData.Services;
 
 internal sealed partial class ODataAggregationHandler
 {
+    private static StatisticsPushdownRequest BuildStatisticsRequest(
+        (int LayerId, FeatureQuery Query) target,
+        (ParsedAggregation Terminal, MetadataV2Object Resource) spec)
+        => new()
+        {
+            LayerId = target.LayerId,
+            BaseQuery = target.Query,
+            Terminal = spec.Terminal,
+            Resource = spec.Resource
+        };
+
     [RequiresPublishedLayerScope]
     private async Task<object[]?> TryExecuteStatisticsAsync(
         StatisticsPushdownRequest request,
         CancellationToken cancellationToken)
     {
-        if (!TryBuildStatisticsQuery(request.BaseQuery, request.Terminal, request.Resource, out var plan))
+        if (BuildStatisticsQuery(request) is not { } plan)
         {
             return null;
         }
@@ -28,84 +38,67 @@ internal sealed partial class ODataAggregationHandler
         return rows.IsDefault ? null : MapStatisticsRows(rows, plan);
     }
 
-    private static bool TryBuildStatisticsQuery(
-        FeatureQuery baseQuery,
-        ParsedAggregation terminal,
-        MetadataV2Object resource,
-        [NotNullWhen(true)] out StatisticsQueryPlan? plan)
+    private static StatisticsQueryPlan? BuildStatisticsQuery(StatisticsPushdownRequest request)
     {
-        plan = null;
+        var terminal = request.Terminal;
         if (terminal.Type is not (AggregationType.Aggregate or AggregationType.GroupBy))
         {
-            return false;
+            return null;
         }
 
-        if (!TryBuildGroupByFields(terminal, resource, out var groupFields, out var groupMappings))
+        if (BuildGroupByFields(terminal, request.Resource) is not var (groupFields, groupMappings) ||
+            BuildStatistics(terminal, request.Resource) is not var (statistics, aggregateMappings))
         {
-            return false;
+            return null;
         }
 
-        if (!TryBuildStatistics(terminal, resource, out var statistics, out var aggregateMappings))
-        {
-            return false;
-        }
-
-        var query = baseQuery with
+        var query = request.BaseQuery with
         {
             Limit = null,
             Offset = null,
             OutStatistics = statistics,
             GroupByFields = groupFields.IsEmpty ? null : groupFields
         };
-        plan = new StatisticsQueryPlan(
-            query,
-            terminal.Type == AggregationType.Aggregate,
-            groupMappings,
-            aggregateMappings);
-        return true;
+        return new StatisticsQueryPlan
+        {
+            Query = query,
+            IsGlobalAggregate = terminal.Type == AggregationType.Aggregate,
+            GroupMappings = groupMappings,
+            AggregateMappings = aggregateMappings
+        };
     }
 
-    private static bool TryBuildGroupByFields(
+    private static (ImmutableArray<string> Fields, ImmutableArray<FieldMapping> Mappings)? BuildGroupByFields(
         ParsedAggregation terminal,
-        MetadataV2Object resource,
-        out ImmutableArray<string> groupFields,
-        out ImmutableArray<FieldMapping> groupMappings)
+        MetadataV2Object resource)
     {
         var fields = ImmutableArray.CreateBuilder<string>();
         var mappings = ImmutableArray.CreateBuilder<FieldMapping>();
         foreach (var groupField in terminal.GroupByFields ?? [])
         {
-            if (!TryResolveStatisticsField(groupField, resource, out var resolvedName, out _))
+            if (ResolveStatisticsField(groupField, resource) is not var (resolvedName, _))
             {
-                groupFields = default;
-                groupMappings = default;
-                return false;
+                return null;
             }
 
             fields.Add(resolvedName);
             mappings.Add(new FieldMapping(groupField, resolvedName));
         }
 
-        groupFields = fields.ToImmutable();
-        groupMappings = mappings.ToImmutable();
-        return true;
+        return (fields.ToImmutable(), mappings.ToImmutable());
     }
 
-    private static bool TryBuildStatistics(
+    private static (ImmutableArray<StatisticDefinition> Definitions, ImmutableArray<AggregateMapping> Mappings)? BuildStatistics(
         ParsedAggregation terminal,
-        MetadataV2Object resource,
-        out ImmutableArray<StatisticDefinition> statistics,
-        out ImmutableArray<AggregateMapping> aggregateMappings)
+        MetadataV2Object resource)
     {
         var defs = ImmutableArray.CreateBuilder<StatisticDefinition>();
         var mappings = ImmutableArray.CreateBuilder<AggregateMapping>();
         foreach (var aggregate in terminal.Aggregates ?? [])
         {
-            if (!TryBuildStatisticDefinition(aggregate, resource, defs.Count, out var definition))
+            if (BuildStatisticDefinition((aggregate, defs.Count), resource) is not { } definition)
             {
-                statistics = default;
-                aggregateMappings = default;
-                return false;
+                return null;
             }
 
             defs.Add(definition);
@@ -116,43 +109,30 @@ internal sealed partial class ODataAggregationHandler
         {
             if (terminal.Type == AggregationType.Aggregate)
             {
-                statistics = default;
-                aggregateMappings = default;
-                return false;
+                return null;
             }
 
-            defs.Add(new StatisticDefinition
-            {
-                StatisticType = StatisticType.Count,
-                OnStatisticField = FieldNames.ObjectId,
-                OutStatisticFieldName = "agg_0"
-            });
+            defs.Add(DefaultCountStatistic());
         }
 
-        statistics = defs.ToImmutable();
-        aggregateMappings = mappings.ToImmutable();
-        return true;
+        return (defs.ToImmutable(), mappings.ToImmutable());
     }
 
-    private static bool TryBuildStatisticDefinition(
-        AggregateExpression aggregate,
-        MetadataV2Object resource,
-        int index,
-        out StatisticDefinition definition)
+    private static StatisticDefinition DefaultCountStatistic() => new()
     {
-        definition = default;
-        var statisticType = aggregate.Function.ToLowerInvariant() switch
+        StatisticType = StatisticType.Count,
+        OnStatisticField = FieldNames.ObjectId,
+        OutStatisticFieldName = "agg_0"
+    };
+
+    private static StatisticDefinition? BuildStatisticDefinition(
+        (AggregateExpression Aggregate, int Index) item,
+        MetadataV2Object resource)
+    {
+        var (aggregate, index) = item;
+        if (ParseStatisticType(aggregate.Function) is not { } resolvedType)
         {
-            "sum" => StatisticType.Sum,
-            "avg" or "average" => StatisticType.Avg,
-            "min" => StatisticType.Min,
-            "max" => StatisticType.Max,
-            "count" => StatisticType.Count,
-            _ => (StatisticType?)null
-        };
-        if (statisticType is not { } resolvedType)
-        {
-            return false;
+            return null;
         }
 
         string fieldName;
@@ -161,45 +141,48 @@ internal sealed partial class ODataAggregationHandler
         {
             fieldName = FieldNames.ObjectId;
         }
-        else if (!TryResolveStatisticsField(aggregate.Field, resource, out fieldName, out fieldType))
+        else if (ResolveStatisticsField(aggregate.Field, resource) is var (resolvedName, resolvedFieldType))
         {
-            return false;
+            fieldName = resolvedName;
+            fieldType = resolvedFieldType;
+        }
+        else
+        {
+            return null;
         }
 
-        definition = new StatisticDefinition
+        return new StatisticDefinition
         {
             StatisticType = resolvedType,
             OnStatisticField = fieldName,
             OutStatisticFieldName = $"agg_{index.ToString(CultureInfo.InvariantCulture)}",
             FieldType = fieldType
         };
-        return true;
     }
 
-    private static bool TryResolveStatisticsField(
+    private static StatisticType? ParseStatisticType(string function)
+        => function.ToLowerInvariant() switch
+        {
+            "sum" => StatisticType.Sum,
+            "avg" or "average" => StatisticType.Avg,
+            "min" => StatisticType.Min,
+            "max" => StatisticType.Max,
+            "count" => StatisticType.Count,
+            _ => null
+        };
+
+    private static (string Name, MetadataV2FieldType? Type)? ResolveStatisticsField(
         string field,
-        MetadataV2Object resource,
-        out string resolvedName,
-        out MetadataV2FieldType? fieldType)
+        MetadataV2Object resource)
     {
         if (field.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
         {
-            resolvedName = FieldNames.ObjectId;
-            fieldType = MetadataV2FieldType.BigInteger;
-            return true;
+            return (FieldNames.ObjectId, MetadataV2FieldType.BigInteger);
         }
 
-        var schemaField = resource.FindVisibleSchemaField(field);
-        if (schemaField is not null)
-        {
-            resolvedName = schemaField.Name;
-            fieldType = schemaField.Type;
-            return true;
-        }
-
-        resolvedName = string.Empty;
-        fieldType = null;
-        return false;
+        return resource.FindVisibleSchemaField(field) is { } schemaField
+            ? (schemaField.Name, schemaField.Type)
+            : null;
     }
 
     private static object[] MapStatisticsRows(
@@ -208,20 +191,7 @@ internal sealed partial class ODataAggregationHandler
     {
         if (rows.IsEmpty)
         {
-            if (!plan.IsGlobalAggregate)
-            {
-                return [];
-            }
-
-            var emptyRow = new Dictionary<string, object?>(plan.AggregateMappings.Length);
-            foreach (var mapping in plan.AggregateMappings)
-            {
-                emptyRow[mapping.OutputName] = string.Equals(mapping.Function, "count", StringComparison.OrdinalIgnoreCase)
-                    ? 0L
-                    : null;
-            }
-
-            return [emptyRow];
+            return plan.IsGlobalAggregate ? [BuildEmptyAggregateRow(plan)] : [];
         }
 
         var results = new object[rows.Length];
@@ -245,6 +215,19 @@ internal sealed partial class ODataAggregationHandler
         return results;
     }
 
+    private static Dictionary<string, object?> BuildEmptyAggregateRow(StatisticsQueryPlan plan)
+    {
+        var emptyRow = new Dictionary<string, object?>(plan.AggregateMappings.Length);
+        foreach (var mapping in plan.AggregateMappings)
+        {
+            emptyRow[mapping.OutputName] = string.Equals(mapping.Function, "count", StringComparison.OrdinalIgnoreCase)
+                ? 0L
+                : null;
+        }
+
+        return emptyRow;
+    }
+
     private static object? GetStatisticValue(IReadOnlyDictionary<string, object?> row, string key)
     {
         if (row.TryGetValue(key, out var value))
@@ -263,19 +246,29 @@ internal sealed partial class ODataAggregationHandler
         return null;
     }
 
-    private readonly record struct StatisticsPushdownRequest(
-        int LayerId,
-        FeatureQuery BaseQuery,
-        ParsedAggregation Terminal,
-        MetadataV2Object Resource);
+    private readonly record struct StatisticsPushdownRequest
+    {
+        public required int LayerId { get; init; }
+
+        public required FeatureQuery BaseQuery { get; init; }
+
+        public required ParsedAggregation Terminal { get; init; }
+
+        public required MetadataV2Object Resource { get; init; }
+    }
 
     private readonly record struct FieldMapping(string OutputName, string ResultKey);
 
     private readonly record struct AggregateMapping(string OutputName, string ResultKey, string Function);
 
-    private sealed record StatisticsQueryPlan(
-        FeatureQuery Query,
-        bool IsGlobalAggregate,
-        ImmutableArray<FieldMapping> GroupMappings,
-        ImmutableArray<AggregateMapping> AggregateMappings);
+    private sealed class StatisticsQueryPlan
+    {
+        public required FeatureQuery Query { get; init; }
+
+        public required bool IsGlobalAggregate { get; init; }
+
+        public required ImmutableArray<FieldMapping> GroupMappings { get; init; }
+
+        public required ImmutableArray<AggregateMapping> AggregateMappings { get; init; }
+    }
 }
