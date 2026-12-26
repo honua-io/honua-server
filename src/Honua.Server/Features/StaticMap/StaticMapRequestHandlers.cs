@@ -21,6 +21,7 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
+using Honua.Protocols.GeoServices.MapServer;
 using Honua.ServiceDefaults;
 using SkiaSharp;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
@@ -296,6 +297,8 @@ internal static partial class StaticMapEndpoints
 
             // Query features and render
             var styleCatalog = context.RequestServices.GetRequiredService<ILayerStyleCatalog>();
+            var styleConverter = context.RequestServices.GetService<IGeoServicesStyleConverter>();
+            var styleSources = new RasterStyleSources(styleCatalog, styleConverter);
 
             var totalFeatureCount = 0;
             var spatialFilter = CreateBboxSpatialFilter(extent);
@@ -346,7 +349,7 @@ internal static partial class StaticMapEndpoints
                 }
             : transform;
 
-            foreach (var layer in renderLayers)
+            foreach (var layer in MapServerPaintOrder.BottomFirst(renderLayers))
             {
                 context.RequestAborted.ThrowIfCancellationRequested();
 
@@ -365,8 +368,10 @@ internal static partial class StaticMapEndpoints
                     SqlFilter = sqlFilter
                 };
 
-                var style = await styleCatalog.GetLayerStyleAsync(layer.StorageLayerId, context.RequestAborted);
-                var styleLayers = StyleTranslator.ParseStyleLayers(style?.MapLibreStyleJson);
+                var stylePlan = await RasterMapRenderingPipeline
+                    .GetRasterStylePlanAsync(styleSources, layer.Resource, layer.StorageLayerId, context.RequestAborted)
+                    .ConfigureAwait(false);
+                var styleLayers = stylePlan.StyleLayers;
 
                 var source = new LayerFeatureSource
                 {
