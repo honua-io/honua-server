@@ -265,9 +265,9 @@ public sealed class KmlFormatReaderTests
 
         features.Should().HaveCount(2);
         features[0].Geometry.Should().BeOfType<MultiLineString>().Which.NumGeometries.Should().Be(2);
-        var collection = features[1].Geometry.Should().BeOfType<GeometryCollection>().Subject;
-        collection.NumGeometries.Should().Be(3);
-        collection.Geometries.Should().AllBeOfType<LineString>();
+        var multiLine = features[1].Geometry.Should().BeOfType<MultiLineString>().Subject;
+        multiLine.NumGeometries.Should().Be(3);
+        multiLine.Geometries.Should().AllBeOfType<LineString>();
     }
 
     [Trait("Tier", "Fast")]
