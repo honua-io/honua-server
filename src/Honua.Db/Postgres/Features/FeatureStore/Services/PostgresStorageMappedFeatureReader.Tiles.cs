@@ -408,8 +408,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
     private readonly record struct TileObjectIdProjection(
         string? OuterExpression,
-        string? SourceColumn,
-        bool FromAttributesColumn)
+        string? SourceColumn)
     {
         public bool IsIncluded => OuterExpression is not null;
     }
@@ -423,13 +422,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
         if (_injectObjectId)
         {
-            return new TileObjectIdProjection($"{_primaryKeyColumn}::bigint", null, false);
+            return new TileObjectIdProjection($"{_primaryKeyColumn}::bigint", null);
         }
 
         var objectIdField = FindExactObjectIdField();
         if (objectIdField is null)
         {
-            return new TileObjectIdProjection($"{_primaryKeyColumn}::bigint", null, false);
+            return new TileObjectIdProjection($"{_primaryKeyColumn}::bigint", null);
         }
 
         if (!string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
@@ -439,12 +438,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             var expr = IsIntegerField(objectIdField)
                 ? $"({attrsCol} ->> {keyParam})::bigint"
                 : $"{attrsCol} ->> {keyParam}";
-            return new TileObjectIdProjection(expr, attrsCol, true);
+            return new TileObjectIdProjection(expr, attrsCol);
         }
 
         var sourceCol = QuoteSourceColumn(objectIdField);
         var outerExpr = IsIntegerField(objectIdField) ? $"{sourceCol}::bigint" : sourceCol;
-        return new TileObjectIdProjection(outerExpr, sourceCol, false);
+        return new TileObjectIdProjection(outerExpr, sourceCol);
     }
 
     private MetadataV2Field? FindExactObjectIdField()

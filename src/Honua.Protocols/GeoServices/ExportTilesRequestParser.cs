@@ -12,11 +12,13 @@ internal enum ExportTilesFormatMode
     Estimate
 }
 
-internal readonly record struct ExportTilesPackageResult(
-    bool TilePackage,
-    string StorageFormat,
-    string ContentType,
-    string? Error);
+internal readonly record struct ExportTilesPackageResult
+{
+    public required bool TilePackage { get; init; }
+    public required string StorageFormat { get; init; }
+    public required string ContentType { get; init; }
+    public string? Error { get; init; }
+}
 
 internal static class ExportTilesRequestParser
 {
@@ -55,17 +57,38 @@ internal static class ExportTilesRequestParser
             "tpk" or "esritpk" or "exploded" => TpkResult,
             "zip" or "" => tilePackage ? TpkResult : ZipResult,
             "tpkx" or "compact" or "compactv2" when mode == ExportTilesFormatMode.Estimate
-                => new(true, normalized, "application/octet-stream", null),
+                => new() { TilePackage = true, StorageFormat = normalized, ContentType = "application/octet-stream" },
             "tpkx" or "compact" or "compactv2"
-                => new(tilePackage, "zip", "application/zip",
-                    "storageFormat 'tpkx'/'compact' (Esri compact bundle cache) is not supported. Use storageFormat=tpk for an exploded tile package or storageFormat=zip for a flat archive."),
-            _ => new(tilePackage, "zip", "application/zip",
-                $"storageFormat '{storageFormatValue}' is not supported. Use tpk or zip.")
+                => new()
+                {
+                    TilePackage = tilePackage,
+                    StorageFormat = "zip",
+                    ContentType = "application/zip",
+                    Error = "storageFormat 'tpkx'/'compact' (Esri compact bundle cache) is not supported. Use storageFormat=tpk for an exploded tile package or storageFormat=zip for a flat archive."
+                },
+            _ => new()
+            {
+                TilePackage = tilePackage,
+                StorageFormat = "zip",
+                ContentType = "application/zip",
+                Error = $"storageFormat '{storageFormatValue}' is not supported. Use tpk or zip."
+            }
         };
     }
 
-    private static ExportTilesPackageResult TpkResult => new(true, "tpk", "application/octet-stream", null);
-    private static ExportTilesPackageResult ZipResult => new(false, "zip", "application/zip", null);
+    private static ExportTilesPackageResult TpkResult => new()
+    {
+        TilePackage = true,
+        StorageFormat = "tpk",
+        ContentType = "application/octet-stream"
+    };
+
+    private static ExportTilesPackageResult ZipResult => new()
+    {
+        TilePackage = false,
+        StorageFormat = "zip",
+        ContentType = "application/zip"
+    };
 
     internal static bool TryParseExportTileLevels(
         string? levelsValue,

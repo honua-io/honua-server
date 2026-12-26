@@ -116,7 +116,7 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
     [UnitTest]
     public void BuildTileSql_OmittedAttributesWithSeparateObjectId_EmitsPublishedObjectId()
     {
-        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase(new MvtTileBudgetStep(2, 0d, true), ObjectIdVisibility.Visible));
+        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = new MvtTileBudgetStep(2, 0d, true), Visibility = ObjectIdVisibility.Visible });
 
         sql.Should().Contain("\"objectid\"::bigint AS objectid");
         sql.Should().NotContain("\"gid\"::bigint AS objectid");
@@ -126,7 +126,7 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
     [UnitTest]
     public void BuildTileSql_ThinnedPointSampleWithSeparateObjectId_EmitsPublishedObjectId()
     {
-        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.DensePoint, ObjectIdVisibility.Visible, StorageSrid: 3857));
+        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.DensePoint, Visibility = ObjectIdVisibility.Visible, StorageSrid = 3857 });
 
         sql.Should().Contain("_pick.objectid");
         sql.Should().Contain("\"objectid\"::bigint AS objectid");
@@ -138,7 +138,7 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
     [UnitTest]
     public void BuildTileSql_ThinnedPointGridWithSeparateObjectId_EmitsPublishedObjectId()
     {
-        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.DensePoint, ObjectIdVisibility.Visible, StorageSrid: 3760, Zoom: 0));
+        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.DensePoint, Visibility = ObjectIdVisibility.Visible, StorageSrid = 3760, Zoom = 0 });
 
         sql.Should().Contain("_mvt.objectid");
         sql.Should().Contain("\"objectid\"::bigint AS objectid");
@@ -150,10 +150,10 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
     [UnitTest]
     public void BuildTileSql_HiddenOrMaskedObjectId_OmitsObjectIdFromEveryTileShape()
     {
-        var omittedHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase(new MvtTileBudgetStep(2, 0d, true), ObjectIdVisibility.Hidden));
-        var pointSampleMasked = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.DensePoint, ObjectIdVisibility.Visible, MaskedFields: ["objectid"]));
-        var pointGridHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.DensePoint, ObjectIdVisibility.Hidden, StorageSrid: 3760, Zoom: 0));
-        var fullHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase(MvtTileBudgetStep.Full, ObjectIdVisibility.Hidden));
+        var omittedHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = new MvtTileBudgetStep(2, 0d, true), Visibility = ObjectIdVisibility.Hidden });
+        var pointSampleMasked = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.DensePoint, Visibility = ObjectIdVisibility.Visible, MaskedFields = ["objectid"] });
+        var pointGridHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.DensePoint, Visibility = ObjectIdVisibility.Hidden, StorageSrid = 3760, Zoom = 0 });
+        var fullHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.Full, Visibility = ObjectIdVisibility.Hidden });
 
         omittedHidden.Should().NotContain("AS objectid");
         pointSampleMasked.Should().NotContain("AS objectid").And.NotContain("_pick.objectid");
@@ -167,12 +167,14 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
         Hidden
     }
 
-    private sealed record TileSqlCase(
-        MvtTileBudgetStep Step,
-        ObjectIdVisibility Visibility,
-        int StorageSrid = 3857,
-        string[]? MaskedFields = null,
-        int Zoom = 5);
+    private sealed record TileSqlCase
+    {
+        public required MvtTileBudgetStep Step { get; init; }
+        public required ObjectIdVisibility Visibility { get; init; }
+        public int StorageSrid { get; init; } = 3857;
+        public string[]? MaskedFields { get; init; }
+        public int Zoom { get; init; } = 5;
+    }
 
     private static string BuildTileSqlWithCustomObjectId(TileSqlCase tileCase)
     {

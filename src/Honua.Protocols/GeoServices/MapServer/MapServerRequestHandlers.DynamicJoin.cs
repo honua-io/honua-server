@@ -21,13 +21,15 @@ internal static partial class MapServerEndpoints
         IReadOnlyCollection<object?> LeftKeyValues,
         int MaxRows);
 
-    private readonly record struct DynamicJoinRightSource(
-        IFeatureReader Reader,
-        int StorageLayerId,
-        MetadataV2Object Resource,
-        IReadOnlySet<string> HiddenFields,
-        string KeyField,
-        IFilterExpressionService FilterService);
+    private readonly record struct DynamicJoinRightSource
+    {
+        public required IFeatureReader Reader { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required IReadOnlySet<string> HiddenFields { get; init; }
+        public required string KeyField { get; init; }
+        public required IFilterExpressionService FilterService { get; init; }
+    }
 
     private sealed class DynamicJoinLookup
     {

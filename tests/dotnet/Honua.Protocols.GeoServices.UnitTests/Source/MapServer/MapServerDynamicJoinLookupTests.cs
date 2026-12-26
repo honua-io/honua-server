@@ -89,14 +89,13 @@ public sealed class MapServerDynamicJoinLookupTests
         var rightSourceType = typeof(MapServerEndpoints).GetNestedType("DynamicJoinRightSource", BindingFlags.NonPublic)!;
         var requestType = typeof(MapServerEndpoints).GetNestedType("DynamicJoinLookupRequest", BindingFlags.NonPublic)!;
         var lookupType = typeof(MapServerEndpoints).GetNestedType("DynamicJoinLookup", BindingFlags.NonPublic)!;
-        var rightSource = Activator.CreateInstance(
-            rightSourceType,
-            reader,
-            99,
-            rightResource,
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-            "parcel_code",
-            filterService)!;
+        var rightSource = Activator.CreateInstance(rightSourceType)!;
+        rightSourceType.GetProperty("Reader")!.SetValue(rightSource, reader);
+        rightSourceType.GetProperty("StorageLayerId")!.SetValue(rightSource, 99);
+        rightSourceType.GetProperty("Resource")!.SetValue(rightSource, rightResource);
+        rightSourceType.GetProperty("HiddenFields")!.SetValue(rightSource, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        rightSourceType.GetProperty("KeyField")!.SetValue(rightSource, "parcel_code");
+        rightSourceType.GetProperty("FilterService")!.SetValue(rightSource, filterService);
         var request = Activator.CreateInstance(requestType, rightSource, new object?[] { "A-1", "B-2" }, 10)!;
         var task = (Task)lookupType.GetMethod("BuildAsync", BindingFlags.Public | BindingFlags.Static)!
             .Invoke(null, [request, CancellationToken.None])!;

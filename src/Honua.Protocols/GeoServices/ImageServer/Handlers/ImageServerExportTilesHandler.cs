@@ -45,28 +45,32 @@ internal sealed class ImageServerExportTilesHandler
     private const string ExportTilesTpkContentType = "application/octet-stream";
     private const int ExportTilesTileSizeBytesEstimate = 32 * 1024;
 
-    private sealed record ExportTilesPlan(
-        int LayerId,
-        RasterMergeStrategy MergeStrategy,
-        ExportTileCoordinate[] Tiles,
-        long TotalTileCount,
-        double[] Bounds,
-        int MinZoom,
-        int MaxZoom,
-        bool ExceededTransferLimit,
-        RasterFormat RasterFormat,
-        string TileExtension,
-        DateTimeOffset? Timestamp,
-        DateTimeOffset? TimeStart,
-        bool TilePackage,
-        string StorageFormat,
-        string ContentType);
+    private sealed record ExportTilesPlan
+    {
+        public required int LayerId { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+        public required ExportTileCoordinate[] Tiles { get; init; }
+        public required long TotalTileCount { get; init; }
+        public required double[] Bounds { get; init; }
+        public required int MinZoom { get; init; }
+        public required int MaxZoom { get; init; }
+        public required bool ExceededTransferLimit { get; init; }
+        public required RasterFormat RasterFormat { get; init; }
+        public required string TileExtension { get; init; }
+        public required DateTimeOffset? Timestamp { get; init; }
+        public required DateTimeOffset? TimeStart { get; init; }
+        public required bool TilePackage { get; init; }
+        public required string StorageFormat { get; init; }
+        public required string ContentType { get; init; }
+    }
 
-    private readonly record struct ExportTilesPlanRequest(
-        int LayerId,
-        IReadOnlyDictionary<string, StringValues> Values,
-        string? PublicationId,
-        ExportTilesFormatMode FormatMode);
+    private readonly record struct ExportTilesPlanRequest
+    {
+        public required int LayerId { get; init; }
+        public required IReadOnlyDictionary<string, StringValues> Values { get; init; }
+        public string? PublicationId { get; init; }
+        public required ExportTilesFormatMode FormatMode { get; init; }
+    }
 
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly IRasterStore _rasterStore;
@@ -96,7 +100,7 @@ internal sealed class ImageServerExportTilesHandler
     {
         var (plan, error) = await TryBuildExportTilesPlanAsync(
                 context,
-                new ExportTilesPlanRequest(layerId, values, null, ExportTilesFormatMode.Estimate),
+                new ExportTilesPlanRequest { LayerId = layerId, Values = values, FormatMode = ExportTilesFormatMode.Estimate },
                 cancellationToken)
             .ConfigureAwait(false);
         if (error is not null)
@@ -181,7 +185,7 @@ internal sealed class ImageServerExportTilesHandler
 
         var (plan, error) = await TryBuildExportTilesPlanAsync(
                 context,
-                new ExportTilesPlanRequest(layerId, values, publicationId, ExportTilesFormatMode.Export),
+                new ExportTilesPlanRequest { LayerId = layerId, Values = values, PublicationId = publicationId, FormatMode = ExportTilesFormatMode.Export },
                 cancellationToken)
             .ConfigureAwait(false);
         if (error is not null)
@@ -582,22 +586,24 @@ internal sealed class ImageServerExportTilesHandler
             return (null, StandardErrorHelpers.CreateBadRequest(context, package.Error));
         }
 
-        return (new ExportTilesPlan(
-            storageLayerId,
-            mergeStrategy,
-            selectedTiles,
-            totalTileCount,
-            bounds,
-            minZoom,
-            maxZoom,
-            exceededTransferLimit,
-            rasterFormat,
-            tileExtension,
-            timestamp,
-            timeStart,
-            package.TilePackage,
-            package.StorageFormat,
-            package.ContentType), null);
+        return (new ExportTilesPlan
+        {
+            LayerId = storageLayerId,
+            MergeStrategy = mergeStrategy,
+            Tiles = selectedTiles,
+            TotalTileCount = totalTileCount,
+            Bounds = bounds,
+            MinZoom = minZoom,
+            MaxZoom = maxZoom,
+            ExceededTransferLimit = exceededTransferLimit,
+            RasterFormat = rasterFormat,
+            TileExtension = tileExtension,
+            Timestamp = timestamp,
+            TimeStart = timeStart,
+            TilePackage = package.TilePackage,
+            StorageFormat = package.StorageFormat,
+            ContentType = package.ContentType
+        }, null);
     }
 
 

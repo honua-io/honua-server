@@ -39,20 +39,22 @@ internal static partial class MapServerEndpoints
     private const string ExportTilesTpkContentType = "application/octet-stream";
     private const int ExportTilesTileSizeBytesEstimate = 32 * 1024;
 
-    private sealed record ExportTilesPlan(
-        string ServiceId,
-        MetadataV2Service Service,
-        ExportRenderLayer[] Layers,
-        RenderLayerDescriptor[] RenderLayers,
-        ExportTileCoordinate[] Tiles,
-        long TotalTileCount,
-        double[] Bounds,
-        int MinZoom,
-        int MaxZoom,
-        bool ExceededTransferLimit,
-        bool TilePackage,
-        string StorageFormat,
-        string ContentType);
+    private sealed record ExportTilesPlan
+    {
+        public required string ServiceId { get; init; }
+        public required MetadataV2Service Service { get; init; }
+        public required ExportRenderLayer[] Layers { get; init; }
+        public required RenderLayerDescriptor[] RenderLayers { get; init; }
+        public required ExportTileCoordinate[] Tiles { get; init; }
+        public required long TotalTileCount { get; init; }
+        public required double[] Bounds { get; init; }
+        public required int MinZoom { get; init; }
+        public required int MaxZoom { get; init; }
+        public required bool ExceededTransferLimit { get; init; }
+        public required bool TilePackage { get; init; }
+        public required string StorageFormat { get; init; }
+        public required string ContentType { get; init; }
+    }
 
     private readonly record struct ExportTilesPlanRequest(
         (Dictionary<string, StringValues>? Values, string? Error)? PreReadValues,
@@ -447,20 +449,22 @@ internal static partial class MapServerEndpoints
             { Resource = layer.Layer.Resource, Source = layer.Layer.ToServiceLayer(service, snapshot) })
             .ToArray());
 
-        return (new ExportTilesPlan(
-            serviceId,
-            service,
-            renderLayers,
-            descriptors,
-            selectedTiles,
-            totalTileCount,
-            bounds,
-            minZoom,
-            maxZoom,
-            exceededTransferLimit,
-            tilePackage,
-            package.StorageFormat,
-            package.ContentType), null);
+        return (new ExportTilesPlan
+        {
+            ServiceId = serviceId,
+            Service = service,
+            Layers = renderLayers,
+            RenderLayers = descriptors,
+            Tiles = selectedTiles,
+            TotalTileCount = totalTileCount,
+            Bounds = bounds,
+            MinZoom = minZoom,
+            MaxZoom = maxZoom,
+            ExceededTransferLimit = exceededTransferLimit,
+            TilePackage = tilePackage,
+            StorageFormat = package.StorageFormat,
+            ContentType = package.ContentType
+        }, null);
     }
 
 
