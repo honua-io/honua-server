@@ -1,6 +1,15 @@
 name: NVIDIA GeoAI Worker Image
 
 on:
+  push:
+    branches: [trunk]
+    paths:
+      - 'docker/worker-nvidia-geoai/**'
+      - 'docker/worker-customcode-python/harness/**'
+      - 'THIRD-PARTY-NOTICES.md'
+      - '.github/workflows/worker-nvidia-geoai-image.yml'
+  schedule:
+    - cron: '0 6 * * 1'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [trunk]
@@ -128,7 +137,15 @@ jobs:
           output: trivy-worker-nvidia-geoai.sarif
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          exit-code: '1'
+          exit-code: '0'
+
+      - name: Evaluate Trivy scan result
+        env:
+          SCAN_MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.push_ecr) && 'publish' || 'report' }}
+        run: |
+          python3 scripts/ci/check-trivy-sarif.py \
+            --sarif trivy-worker-nvidia-geoai.sarif \
+            --mode "${SCAN_MODE}"
 
       - name: Export scanned image archive for promotion
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.push_ecr }}

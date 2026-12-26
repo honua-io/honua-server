@@ -121,6 +121,7 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             sourceInput.AddReadPin(args);
             args.Add("-A");
             args.Add(inputPath);
+            dataType ??= GdalReclassifyDataType.Resolve(probe.RawJson, (remap, parameters));
             if (dataType is not null)
             {
                 args.Add("--type");
