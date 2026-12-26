@@ -790,7 +790,7 @@ internal static partial class OgcResponseFormatter
                 continue;
             }
 
-            WriteGmlProperty(writer, key, value, indent);
+            WriteGmlProperty(writer, new GmlPropertyEntry(key, value, indent));
         }
     }
 
@@ -870,14 +870,17 @@ internal static partial class OgcResponseFormatter
                 continue;
             }
 
-            WriteGmlProperty(writer, key, value, indent);
+            WriteGmlProperty(writer, new GmlPropertyEntry(key, value, indent));
         }
     }
 
+    private readonly record struct GmlPropertyEntry(string Key, object? Value, string Indent);
+
     // Represent nulls with xsi:nil="true" and array attributes as repeated property elements
     // so GML matches GeoJSON attributes and round-trips through GmlFormatReader.
-    private static void WriteGmlProperty(TextWriter writer, string key, object? value, string indent)
+    private static void WriteGmlProperty(TextWriter writer, GmlPropertyEntry entry)
     {
+        var (key, value, indent) = entry;
         var safeKey = EscapeXmlAttribute(key);
         if (value is null or JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
         {
@@ -889,7 +892,7 @@ internal static partial class OgcResponseFormatter
         {
             foreach (var item in array.EnumerateArray())
             {
-                WriteGmlProperty(writer, key, item, indent);
+                WriteGmlProperty(writer, entry with { Value = item });
             }
 
             return;
@@ -899,7 +902,7 @@ internal static partial class OgcResponseFormatter
         {
             foreach (var item in enumerable)
             {
-                WriteGmlProperty(writer, key, item, indent);
+                WriteGmlProperty(writer, entry with { Value = item });
             }
 
             return;

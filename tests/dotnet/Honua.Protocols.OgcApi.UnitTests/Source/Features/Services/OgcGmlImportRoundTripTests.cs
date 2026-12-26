@@ -102,7 +102,23 @@ public sealed class OgcGmlImportRoundTripTests
                 .Add("json_null", nullElement)),
         ]);
 
-        var geoJson = OgcResponseFormatter.BuildGmlFeatureCollection(
+        var geoJson = BuildGeoJsonArraysAndNullsMarkup(tagsElement, nullElement);
+
+        AssertArraysAndNullsMarkup(gml);
+        AssertArraysAndNullsMarkup(geoJson);
+
+        var feature = (await ReadAsync(gml)).Should().ContainSingle().Subject;
+        feature.Attributes["name"].Should().Be("Honolulu Hale");
+        feature.Attributes["tags"].Should().BeEquivalentTo(RepeatedTags);
+        feature.Attributes["clr_tags"].Should().BeEquivalentTo(RepeatedTags);
+        feature.Attributes["notes"].Should().BeNull();
+        feature.Attributes["json_null"].Should().BeNull();
+    }
+
+    private static string BuildGeoJsonArraysAndNullsMarkup(
+        System.Text.Json.JsonElement tagsElement,
+        System.Text.Json.JsonElement nullElement)
+        => OgcResponseFormatter.BuildGmlFeatureCollection(
         [
             new Honua.Protocols.Ogc.Common.GeoJsonFeature
             {
@@ -118,23 +134,15 @@ public sealed class OgcGmlImportRoundTripTests
             },
         ]);
 
-        foreach (var xml in new[] { gml, geoJson })
-        {
-            xml.Should().Contain("""<app:property name="notes" xsi:nil="true" />""");
-            xml.Should().Contain("""<app:property name="json_null" xsi:nil="true" />""");
-            xml.Should().Contain("""<app:property name="tags">civic</app:property>""");
-            xml.Should().Contain("""<app:property name="tags">historic</app:property>""");
-            xml.Should().Contain("""<app:property name="clr_tags">civic</app:property>""");
-            xml.Should().Contain("""<app:property name="clr_tags">historic</app:property>""");
-            xml.Should().NotContain("""["civic","historic"]""");
-        }
-
-        var feature = (await ReadAsync(gml)).Should().ContainSingle().Subject;
-        feature.Attributes["name"].Should().Be("Honolulu Hale");
-        feature.Attributes["tags"].Should().BeEquivalentTo(RepeatedTags);
-        feature.Attributes["clr_tags"].Should().BeEquivalentTo(RepeatedTags);
-        feature.Attributes["notes"].Should().BeNull();
-        feature.Attributes["json_null"].Should().BeNull();
+    private static void AssertArraysAndNullsMarkup(string xml)
+    {
+        xml.Should().Contain("""<app:property name="notes" xsi:nil="true" />""");
+        xml.Should().Contain("""<app:property name="json_null" xsi:nil="true" />""");
+        xml.Should().Contain("""<app:property name="tags">civic</app:property>""");
+        xml.Should().Contain("""<app:property name="tags">historic</app:property>""");
+        xml.Should().Contain("""<app:property name="clr_tags">civic</app:property>""");
+        xml.Should().Contain("""<app:property name="clr_tags">historic</app:property>""");
+        xml.Should().NotContain("""["civic","historic"]""");
     }
 
     [UnitTest]
