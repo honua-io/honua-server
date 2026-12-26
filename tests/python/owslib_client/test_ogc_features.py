@@ -485,20 +485,29 @@ def test_qflt02_bbox_filter(features: Features, collection_id: str,
                             oaf_collector: CertificationEvidenceCollector, timer: Timer) -> None:
     payload = features.collection_items(collection_id, bbox=list(fx.SUBSET_BBOX),
                                         limit=fx.TOTAL_FEATURES)
-    assert payload["numberMatched"] == fx.SUBSET_BBOX_FEATURE_COUNT
+    null_geometry_count = fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY
+    # OGC API Features Core Requirement 24 C includes null-geometry rows in bbox matches.
+    expected = fx.SUBSET_BBOX_FEATURE_COUNT + null_geometry_count
+    assert payload["numberMatched"] == expected
     minx, miny, maxx, maxy = fx.SUBSET_BBOX
+    returned_nulls = 0
     for feature in payload["features"]:
+        if feature["geometry"] is None:
+            returned_nulls += 1
+            continue
         lon, lat = feature["geometry"]["coordinates"]
         assert minx <= lon <= maxx and miny <= lat <= maxy, (
             f"{feature['properties']['name']} at {(lon, lat)} is outside the requested bbox"
         )
+    assert returned_nulls == null_geometry_count
     oaf_collector.record(
         "CERT-QFLT-02", "pass",
         duration_ms=timer.ms,
         measured_count=payload["numberMatched"],
         notes=(
             f"bbox={list(fx.SUBSET_BBOX)} selected {payload['numberMatched']} features "
-            f"({_names(payload)}); every returned coordinate lies inside the window."
+            f"({_names(payload)}); every returned geometry lies inside the window and "
+            f"{returned_nulls} null-geometry row(s) are preserved per Requirement 24 C."
         ),
     )
 

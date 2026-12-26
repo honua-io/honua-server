@@ -29,6 +29,32 @@ public sealed class OgcFilterProcessorCombinedFilterTests
     };
 
     [UnitTest]
+    public async Task ProcessFiltersAsync_WithBbox_IncludesNullGeometryPerRequirement24C()
+    {
+        var processor = new OgcFilterProcessor(
+            new CapturingFilterService(),
+            new StubCrsRegistry(),
+            NullLogger<OgcFilterProcessor>.Instance);
+
+        var spatialResource = Resource with
+        {
+            Spatial = new MetadataV2ObjectSpatial
+            {
+                GeometryType = MetadataV2GeometryType.Point,
+                SpatialReference = new MetadataV2SpatialReference { Srid = 4326 }
+            }
+        };
+        var httpContext = new DefaultHttpContext();
+        var result = await processor.ProcessFiltersAsync(
+            new OgcFilterRequest { Request = httpContext.Request, Resource = spatialResource, Bbox = "-122.6,37.4,-122.0,37.9" },
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.SpatialFilter.Should().NotBeNull();
+        result.IncludeNullGeometry.Should().BeTrue();
+    }
+
+    [UnitTest]
     public async Task ProcessFiltersAsync_OrFilterWithQueryableParam_WrapsUserFilterInParens()
     {
         var capturingService = new CapturingFilterService();

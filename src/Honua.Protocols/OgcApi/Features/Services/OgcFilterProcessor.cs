@@ -251,7 +251,8 @@ internal sealed partial class OgcFilterProcessor
                 return FilterProcessingResult.Failure(temporalResult.ErrorMessage!);
             }
 
-            var includeNullGeometry = bboxResult.SpatialFilter == null;
+            // OGC API - Features Part 1 (17-069r4) Requirement 24 C: bbox SHALL also match features with no geometry.
+            var includeNullGeometry = true;
 
             return FilterProcessingResult.Success(
                 combinedFilter,

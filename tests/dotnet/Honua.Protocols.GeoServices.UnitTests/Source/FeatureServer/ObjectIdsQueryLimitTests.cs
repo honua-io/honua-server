@@ -38,4 +38,42 @@ public sealed class ObjectIdsQueryLimitTests
         parsed.Should().BeTrue(error);
         parameters.ObjectIds.Should().Equal(4L, 9L);
     }
+
+    [Fact]
+    public void TryParseQueryParameters_BlankSpatialReferenceAndRel_CountAsAbsent()
+    {
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["inSR"] = "",
+            ["outSR"] = "   ",
+            ["spatialRel"] = " ",
+        };
+
+        var parsed = FeatureServerEndpoints.TryParseQueryParameters(values, out var parameters, out var error);
+
+        parsed.Should().BeTrue(error);
+        parameters.InSr.Should().BeNull();
+        parameters.InSrSpecified.Should().BeFalse();
+        parameters.OutSr.Should().BeNull();
+        parameters.OutSrSpecified.Should().BeFalse();
+        parameters.SpatialRel.Should().BeNull();
+    }
+
+    [Fact]
+    public void TryParseQueryParameters_BlankInSrWithDefaultSr_FallsBackToDefaultSr()
+    {
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["inSR"] = " ",
+            ["defaultSR"] = "4326",
+        };
+
+        var parsed = FeatureServerEndpoints.TryParseQueryParameters(values, out var parameters, out var error);
+
+        parsed.Should().BeTrue(error);
+        parameters.InSr.Should().Be("4326");
+        parameters.InSrSpecified.Should().BeTrue();
+        parameters.OutSr.Should().Be("4326");
+        parameters.OutSrSpecified.Should().BeTrue();
+    }
 }

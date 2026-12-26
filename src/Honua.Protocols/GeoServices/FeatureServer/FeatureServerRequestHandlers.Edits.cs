@@ -863,6 +863,13 @@ internal static partial class FeatureServerEndpoints
                 ["Service-level applyEdits does not accept attachment or assetMaps edits; submit them through the layer attachment endpoints."]);
         }
 
+        if (layerEdits.Any(static entry => HasServiceAttachmentPayload(entry.Splits)))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "splits edits are not supported",
+                ["Service-level applyEdits does not accept splits edits."]);
+        }
+
         var unsupportedControlError = CreateUnsupportedEditControlError(context, sharedOptions);
         if (unsupportedControlError is not null)
         {

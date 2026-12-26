@@ -90,7 +90,13 @@ def test_feature_service_journey_matches_fixture(session, ogc_feature_endpoint, 
         measured["measured_delta"] = delta
     with journey(collector, "CERT-QFLT-02", url) as measured:
         subset = add_feature_layer(session, url, layer, bbox=list(canonical_fixture.SUBSET_BBOX))
-        assert subset.count == canonical_fixture.SUBSET_BBOX_FEATURE_COUNT
+        expected = (
+            canonical_fixture.SUBSET_BBOX_FEATURE_COUNT
+            + (canonical_fixture.TOTAL_FEATURES - canonical_fixture.FEATURES_WITH_GEOMETRY)
+            if protocol == "ogc-features"
+            else canonical_fixture.SUBSET_BBOX_FEATURE_COUNT
+        )
+        assert subset.count == expected
         measured["measured_count"] = subset.count
 
 
