@@ -344,7 +344,22 @@ internal static class ODataUtilityService
     public static string GetODataContentType(HttpRequest request, string? format)
     {
         var metadataLevel = ResolveMetadataLevel(request, format);
-        return $"{ODataMediaType};odata.metadata={metadataLevel}";
+        var ieee754 = ODataProtocolHeaders.IsIeee754Compatible(request, format)
+            ? ";IEEE754Compatible=true"
+            : string.Empty;
+        return $"{ODataMediaType};odata.metadata={metadataLevel}{ieee754}";
+    }
+
+    public static bool HasContinueOnErrorPreference(string? preferHeader)
+    {
+        if (string.IsNullOrWhiteSpace(preferHeader))
+        {
+            return false;
+        }
+
+        return preferHeader.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(static token => token.Equals("odata.continue-on-error", StringComparison.OrdinalIgnoreCase) ||
+                                 token.Equals("continue-on-error", StringComparison.OrdinalIgnoreCase));
     }
 
     public static bool HasTrackChangesPreference(string? preferHeader)

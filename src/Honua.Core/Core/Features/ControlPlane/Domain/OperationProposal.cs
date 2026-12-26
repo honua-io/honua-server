@@ -173,4 +173,6 @@ public sealed record OperationProposal
     public DateTimeOffset? ResolvedAt { get; init; }
 
     public DateTimeOffset? ApprovalExpiresAt { get; init; }
+
+    public Honua.Core.Features.Operations.Domain.PendingOperationAudit? PendingReconciliationAudit { get; init; }
 }

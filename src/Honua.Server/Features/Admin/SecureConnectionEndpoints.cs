@@ -866,30 +866,24 @@ internal static partial class SecureConnectionEndpoints
                 secretType = null;
             }
 
-            var updatedConnection = new DataConnection
-            {
-                ConnectionId = existing.ConnectionId,
-                Name = existing.Name,
-                Description = description,
-                Host = host,
-                Port = port,
-                DatabaseName = databaseName,
-                Username = username,
-                Provider = existing.Provider,
-                SslRequired = sslRequired,
-                SslMode = sslMode,
-                ConnectionStringEncrypted = encryptedConnection,
-                EncryptionKeyVersion = encryptionVersion,
-                IsEncrypted = encryptedConnection != null,
-                SecretRef = secretRef,
-                SecretType = secretType,
-                CreatedAt = existing.CreatedAt,
-                UpdatedAt = DateTime.UtcNow,
-                CreatedBy = existing.CreatedBy,
-                IsActive = isActive,
-                LastHealthCheck = existing.LastHealthCheck,
-                HealthStatus = existing.HealthStatus
-            };
+            var updatedConnection = BuildUpdatedConnection(
+                existing,
+                new ConnectionUpdateValues
+                {
+                    Description = description,
+                    Host = host,
+                    Port = port,
+                    DatabaseName = databaseName,
+                    Username = username,
+                    SslRequired = sslRequired,
+                    SslMode = sslMode,
+                    EncryptedConnection = encryptedConnection,
+                    EncryptionVersion = encryptionVersion,
+                    PasswordChanged = !string.IsNullOrWhiteSpace(request.Password),
+                    SecretRef = secretRef,
+                    SecretType = secretType,
+                    IsActive = isActive
+                });
 
             var saved = await registry.UpdateConnectionAsync(updatedConnection, context.RequestAborted);
 

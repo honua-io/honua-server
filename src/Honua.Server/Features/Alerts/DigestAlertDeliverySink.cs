@@ -48,9 +48,11 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
         _time = time ?? TimeProvider.System;
     }
 
+    private static readonly TimeSpan UnentitledChannelRetryDelay = TimeSpan.FromMinutes(5);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!_options.Enabled || string.IsNullOrWhiteSpace(_options.Dispatch.Digest.WebhookUrl))
+        if (!IsDigestEnabled() || string.IsNullOrWhiteSpace(_options.Dispatch.Digest.WebhookUrl))
         {
             LogDisabled(_logger);
             return;
@@ -76,9 +78,15 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
         }
     }
 
+    private bool IsDigestEnabled() => _options.Enabled || _options.Ops.Enabled;
+
+    private bool IsUndeliverableCustomerAlert(IAlertEditionPolicy? editionPolicy, AlertEventEnvelope alertEvent)
+        => alertEvent.Source != AlertEventSources.Ops
+            && (!_options.Enabled || (editionPolicy is not null && !editionPolicy.IsChannelAllowed(AlertChannelType.Digest)));
+
     internal async Task FlushAsync(CancellationToken cancellationToken)
     {
-        if (!_options.Enabled || string.IsNullOrWhiteSpace(_options.Dispatch.Digest.WebhookUrl))
+        if (!IsDigestEnabled() || string.IsNullOrWhiteSpace(_options.Dispatch.Digest.WebhookUrl))
         {
             return;
         }
@@ -87,7 +95,7 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
 
         await using var scope = _scopeFactory.CreateAsyncScope();
         var editionPolicy = scope.ServiceProvider.GetService<IAlertEditionPolicy>();
-        if (editionPolicy is not null && !editionPolicy.IsChannelAllowed(AlertChannelType.Digest))
+        if (!_options.Ops.Enabled && editionPolicy is not null && !editionPolicy.IsChannelAllowed(AlertChannelType.Digest))
         {
             return;
         }
@@ -114,6 +122,14 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
             {
                 await dispatchStore
                     .MarkFailedAsync(item.DispatchId, item.ClaimToken, now, now, deadLetter: true, "Alert event not found.", cancellationToken)
+                    .ConfigureAwait(false);
+                continue;
+            }
+
+            if (IsUndeliverableCustomerAlert(editionPolicy, alertEvent))
+            {
+                await dispatchStore
+                    .RescheduleAsync(item.DispatchId, item.ClaimToken, now.Add(UnentitledChannelRetryDelay), cancellationToken)
                     .ConfigureAwait(false);
                 continue;
             }

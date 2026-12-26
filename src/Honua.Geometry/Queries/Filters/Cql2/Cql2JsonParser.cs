@@ -634,7 +634,7 @@ public sealed class Cql2JsonParser
 
     private static GeometryLiteral ParseGeometryLiteral(JsonElement element)
     {
-        if (element.TryGetProperty("bbox", out _))
+        if (!LooksLikeGeometry(element) && element.TryGetProperty("bbox", out _))
         {
             return ParseBboxLiteral(element);
         }

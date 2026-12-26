@@ -153,9 +153,14 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
             // band NoData from post-open inspection. Non-finite --NoDataValue turns
             // every masked output pixel to NaN in gdal_calc.py (NaN * 0 == NaN), so
             // substitute a finite Float32 sentinel whenever any input declares nodata.
-            var effectiveNoData = explicitNoData
-                ?? (firstInputInfoJson is null ? null : GdalNoData.ParseBandNoData(firstInputInfoJson))
-                ?? double.NaN;
+            // Skip an inherited nodata value of 0 so valid zero index results are not masked out.
+            var inheritedNoData = firstInputInfoJson is null ? null : GdalNoData.ParseBandNoData(firstInputInfoJson);
+            if (inheritedNoData is 0d)
+            {
+                inheritedNoData = null;
+            }
+
+            var effectiveNoData = explicitNoData ?? inheritedNoData ?? double.NaN;
             if (!double.IsFinite(effectiveNoData) && anyInputHasNoData)
             {
                 effectiveNoData = DefaultFloat32NoData;

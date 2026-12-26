@@ -3,10 +3,12 @@
 
 using System.Collections.Immutable;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Infrastructure.Caching;
 using Honua.Protocols.Ogc.Api.Features.Services;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.Services;
 
@@ -203,5 +205,36 @@ public sealed class OgcFeatureEntityTagTests
         result.Status.Should().Be(ConsistentFeatureReadStatus.Unstable);
         result.Storage.HasValue.Should().BeFalse();
         result.Response.HasValue.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void Compute_LongDecimalJsonElement_PreservesAllDigits()
+    {
+        using var docA = System.Text.Json.JsonDocument.Parse("{\"v\":123456789012345678901234567890.1}");
+        using var docB = System.Text.Json.JsonDocument.Parse("{\"v\":123456789012345678901234567890.2}");
+        var featureA = MakeFeature(1, "dec") with { Attributes = ImmutableDictionary<string, object?>.Empty.Add("v", docA.RootElement.GetProperty("v").Clone()) };
+        var featureB = MakeFeature(1, "dec") with { Attributes = ImmutableDictionary<string, object?>.Empty.Add("v", docB.RootElement.GetProperty("v").Clone()) };
+
+        OgcFeatureEntityTag.Compute(featureA, ETagService)
+            .Should().NotBe(OgcFeatureEntityTag.Compute(featureB, ETagService));
+    }
+
+    [UnitTest]
+    public async Task ReadGeoJsonFeatureAsync_NonStringType_ReturnsBadRequestError()
+    {
+        using var services = new ServiceCollection()
+            .AddOptions<LimitsOptions>()
+            .Services
+            .BuildServiceProvider();
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
+        var bytes = System.Text.Encoding.UTF8.GetBytes("{\"type\":123,\"geometry\":null,\"properties\":{}}");
+        context.Request.Body = new MemoryStream(bytes);
+        context.Request.ContentLength = bytes.Length;
+
+        var (feature, errorResult, error) = await OgcFeaturePayloadReader.ReadGeoJsonFeatureAsync(context, CancellationToken.None);
+
+        feature.Should().BeNull();
+        errorResult.Should().BeNull();
+        error.Should().Be("GeoJSON 'type' must be 'Feature'.");
     }
 }

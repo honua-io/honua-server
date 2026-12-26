@@ -156,6 +156,33 @@ internal sealed class PostgresAlertDispatchStore : IAlertDispatchStore
         return rows;
     }
 
+    public async Task<int> RenewClaimsAsync(
+        IReadOnlyCollection<AlertDispatchClaim> claims,
+        CancellationToken cancellationToken = default)
+    {
+        if (claims.Count == 0)
+        {
+            return 0;
+        }
+
+        const string sql = """
+            UPDATE honua.alert_dispatch AS d
+            SET updated_at = now()
+            FROM unnest(@dispatch_ids, @claim_tokens) AS c(dispatch_id, claim_token)
+            WHERE d.dispatch_id = c.dispatch_id
+              AND d.claim_token = c.claim_token
+              AND d.status = 1
+            """;
+
+        var dispatchIds = claims.Select(static c => c.DispatchId).ToArray();
+        var claimTokens = claims.Select(static c => c.ClaimToken).ToArray();
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("dispatch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, dispatchIds);
+        command.Parameters.AddWithValue("claim_tokens", NpgsqlDbType.Array | NpgsqlDbType.Uuid, claimTokens);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<bool> MarkDeliveredAsync(
         long dispatchId,
         Guid claimToken,

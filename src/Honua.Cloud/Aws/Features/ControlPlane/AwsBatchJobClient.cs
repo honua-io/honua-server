@@ -71,6 +71,8 @@ internal sealed record AwsBatchJobState
 
     public string? StatusReason { get; init; }
 
+    public string? ContainerReason { get; init; }
+
     public int? ExitCode { get; init; }
 }
 
@@ -415,15 +417,22 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             cancellationToken).ConfigureAwait(false);
 
         var detail = response.Jobs?.FirstOrDefault();
-        if (detail == null)
-        {
-            return null;
-        }
+        return detail == null ? null : BuildJobState(detail);
+    }
 
+    private static AwsBatchJobState BuildJobState(JobDetail detail)
+    {
+        var latestAttempt = detail.Attempts?.LastOrDefault(attempt =>
+            attempt.Container?.ExitCode != null
+            || !string.IsNullOrWhiteSpace(attempt.Container?.Reason)
+            || !string.IsNullOrWhiteSpace(attempt.StatusReason));
         var latestExitCode = detail.Attempts?
             .Where(attempt => attempt.Container?.ExitCode != null)
             .Select(attempt => (int?)attempt.Container.ExitCode)
             .LastOrDefault();
+        var containerReason = !string.IsNullOrWhiteSpace(latestAttempt?.Container?.Reason)
+            ? latestAttempt.Container.Reason
+            : latestAttempt?.StatusReason;
 
         return new AwsBatchJobState
         {
@@ -431,6 +440,7 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             JobArn = detail.JobArn,
             Status = detail.Status?.Value,
             StatusReason = detail.StatusReason,
+            ContainerReason = containerReason,
             ExitCode = latestExitCode
         };
     }
@@ -480,6 +490,7 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
                         JobArn = summary.JobArn,
                         Status = summary.Status?.Value,
                         StatusReason = summary.StatusReason,
+                        ContainerReason = summary.Container?.Reason,
                         ExitCode = summary.Container?.ExitCode
                     });
                 }

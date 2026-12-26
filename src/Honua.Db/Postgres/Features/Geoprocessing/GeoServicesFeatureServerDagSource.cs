@@ -105,22 +105,23 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
     private static string BuildWhereClause(DagSourceRequest request)
     {
         var clauses = new List<string>(3);
+        var hasWatermark = !string.IsNullOrWhiteSpace(request.Since) && !string.IsNullOrWhiteSpace(request.WatermarkField);
         if (!string.IsNullOrWhiteSpace(request.Where))
         {
-            clauses.Add(request.Where);
+            clauses.Add(hasWatermark ? $"({request.Where})" : request.Where);
         }
 
         // Watermark (incremental extract): narrow to features changed at/after the
         // cursor. The persistence of the next watermark is owned by the
         // incremental-extract orchestration; the reader only applies it.
-        if (!string.IsNullOrWhiteSpace(request.Since) && !string.IsNullOrWhiteSpace(request.WatermarkField))
+        if (hasWatermark)
         {
             if (!WatermarkFieldPattern().IsMatch(request.WatermarkField!))
             {
                 throw new DagSourceSelectionException("'watermarkField' must name a single layer field.");
             }
 
-            clauses.Add($"{request.WatermarkField} >= TIMESTAMP '{EscapeSqlLiteral(request.Since)}'");
+            clauses.Add($"{request.WatermarkField} >= TIMESTAMP '{EscapeSqlLiteral(request.Since!)}'");
         }
 
         // Bbox is expressed as a geometry envelope filter via the where clause for the
