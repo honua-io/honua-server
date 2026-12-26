@@ -59,10 +59,13 @@ public sealed partial class TemporalHistoryService
             .ConfigureAwait(false);
         await RetainedTemporalHistory.EnsureCoversAsync(_changeTracker, from, cancellationToken).ConfigureAwait(false);
 
-        var grouped = CollapseByObjectId(rows);
-
-        var hasMore = grouped.Count > limit;
-        var pageGroups = hasMore ? grouped.Take(limit).ToList() : grouped;
+        var rawObjectIds = CollectDistinctObjectIds(rows);
+        var hasMore = rawObjectIds.Count > limit;
+        var pageObjectIds = hasMore ? rawObjectIds.Take(limit).ToList() : rawObjectIds;
+        var pageObjectIdSet = pageObjectIds.ToHashSet();
+        var pageGroups = CollapseByObjectId(rows)
+            .Where(group => pageObjectIdSet.Contains(group.ObjectId))
+            .ToList();
 
         // Added features show their current attributes, read in one batch for the page.
         var addedIds = pageGroups
@@ -88,8 +91,8 @@ public sealed partial class TemporalHistoryService
 
         var summary = Summarize(changes, totalChanged);
 
-        var nextCursor = hasMore && pageGroups.Count > 0
-            ? EncodeObjectIdCursor(pageGroups[^1].ObjectId)
+        var nextCursor = hasMore && pageObjectIds.Count > 0
+            ? EncodeObjectIdCursor(pageObjectIds[^1])
             : null;
 
         return new TemporalDiffResult(
@@ -481,6 +484,22 @@ public sealed partial class TemporalHistoryService
             throw new TemporalNotSupportedException(
                 $"Layer '{resolved.Publication.Metadata.Name}' has a filter, and temporal history cannot be read or rolled back through a filtered layer.");
         }
+    }
+
+    private static List<long> CollectDistinctObjectIds(IReadOnlyList<TemporalChangeRecord> rows)
+    {
+        var ids = new List<long>();
+        long? previous = null;
+        foreach (var row in rows)
+        {
+            if (previous != row.ObjectId)
+            {
+                ids.Add(row.ObjectId);
+                previous = row.ObjectId;
+            }
+        }
+
+        return ids;
     }
 
     private static List<ObjectChangeGroup> CollapseByObjectId(IReadOnlyList<TemporalChangeRecord> rows)
