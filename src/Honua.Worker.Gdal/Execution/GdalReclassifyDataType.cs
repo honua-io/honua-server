@@ -12,10 +12,10 @@ internal static class GdalReclassifyDataType
     private static readonly string[] Candidates =
     [
         "Byte",
-        "Int16",
         "UInt16",
-        "Int32",
+        "Int16",
         "UInt32",
+        "Int32",
         "Float32",
         "Float64",
     ];
