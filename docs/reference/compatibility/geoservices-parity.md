@@ -294,7 +294,8 @@ codes are the contract; once published, a code does not change meaning.
 The classification is deterministic: it is derived from the edit pipeline's typed outcome
 (e.g. a writer precondition failure → `3002`), never from the error message. Codes `1003` and
 `1011` align with the published feature service error table; `3001`–`3005` are Honua-specific
-codes for failures without an entry in that table.
+codes for failures without an entry in that table. See the
+[2026.1-rc.3 release note](../release-notes/2026.1-rc.3.md) for the old-to-new mapping.
 
 ## MapServer + WMS / WMTS
 
