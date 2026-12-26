@@ -185,18 +185,6 @@ public sealed partial class EnhancedExceptionTelemetry : IDisposable
         });
     }
 
-    public void RecordException(Exception exception, string correlationId, string operationType, IDictionary<string, object>? additionalProperties = null)
-    {
-        if (_disposed || exception == null) return;
-
-        RecordExceptionCore(exception, new RecordRequest
-        {
-            CorrelationId = correlationId,
-            OperationType = operationType,
-            AdditionalProperties = additionalProperties
-        });
-    }
-
     private void RecordExceptionCore(Exception exception, RecordRequest request)
     {
         if (_disposed || exception == null) return;

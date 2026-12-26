@@ -149,7 +149,11 @@ public sealed class Wave6MonitoringRegressionTests(Wave6MonitoringHost host) : I
 
         for (var i = 0; i < 5; i++)
         {
-            telemetry.RecordException(new InvalidOperationException("repeat"), $"corr-{i}", "GET /test");
+            telemetry.RecordException(new InvalidOperationException("repeat"), new ExceptionContext
+            {
+                CorrelationId = $"corr-{i}",
+                OperationType = "GET /test"
+            });
         }
 
         var stats = telemetry.GetStatistics();
