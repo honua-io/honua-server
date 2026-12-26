@@ -54,7 +54,7 @@ public sealed class GdalWave4FixesTests
             File.WriteAllText(stem + ".shx", "shx");
             File.WriteAllText(stem + ".dbf", "dbf");
             File.WriteAllText(stem + ".prj", "prj");
-            return new GdalCommandResult(0, string.Empty, string.Empty);
+            return new GdalCommandResult { ExitCode = 0 };
         });
         var scratch = GdalCli.NewScratch("honua-w4-shp");
         try
@@ -177,21 +177,21 @@ public sealed class GdalWave4FixesTests
         {
             if (tool == "gdalinfo")
             {
-                return new GdalCommandResult(0, infoJson, string.Empty);
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = infoJson };
             }
 
             if (tool == "python3")
             {
-                return new GdalCommandResult(0, "-3.4028234663852886e+38\n", string.Empty);
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = "-3.4028234663852886e+38\n" };
             }
 
-            var outIndex = args.IndexOf("--outfile");
+            var outIndex = args.ToList().IndexOf("--outfile");
             if (outIndex >= 0 && outIndex + 1 < args.Count)
             {
                 File.WriteAllText(args[outIndex + 1], "tif");
             }
 
-            return new GdalCommandResult(0, string.Empty, string.Empty);
+            return new GdalCommandResult { ExitCode = 0 };
         });
     }
 }
