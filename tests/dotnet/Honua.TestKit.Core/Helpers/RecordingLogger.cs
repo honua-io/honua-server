@@ -6,19 +6,19 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Structured log entry captured by <see cref="RecordingLogger"/>.
-/// </summary>
-public sealed record RecordedLogEntry(
-    LogLevel Level,
-    EventId EventId,
-    string Message,
-    Exception? Exception,
-    object? State);
+public sealed record RecordedLogEntry
+{
+    public required LogLevel Level { get; init; }
 
-/// <summary>
-/// Thread-safe <see cref="ILogger"/> test double that records structured log entries and formatted messages.
-/// </summary>
+    public required EventId EventId { get; init; }
+
+    public required string Message { get; init; }
+
+    public Exception? Exception { get; init; }
+
+    public object? State { get; init; }
+}
+
 public class RecordingLogger : ILogger
 {
     private static readonly IDisposable NoopScope = new EmptyScope();
@@ -51,7 +51,14 @@ public class RecordingLogger : ILogger
 
         ArgumentNullException.ThrowIfNull(formatter);
         var message = formatter(state, exception);
-        _entries.Enqueue(new RecordedLogEntry(logLevel, eventId, message, exception, state));
+        _entries.Enqueue(new RecordedLogEntry
+        {
+            Level = logLevel,
+            EventId = eventId,
+            Message = message,
+            Exception = exception,
+            State = state,
+        });
     }
 
     private sealed class EmptyScope : IDisposable
@@ -62,7 +69,4 @@ public class RecordingLogger : ILogger
     }
 }
 
-/// <summary>
-/// Typed <see cref="ILogger{TCategoryName}"/> variant of <see cref="RecordingLogger"/>.
-/// </summary>
 public sealed class RecordingLogger<T> : RecordingLogger, ILogger<T>;

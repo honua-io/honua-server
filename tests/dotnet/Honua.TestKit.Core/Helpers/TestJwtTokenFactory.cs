@@ -8,94 +8,67 @@ using System.Text.Json;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// AOT-safe RFC 7519 JWT builder for tests supporting HS256 and RS256 signing without extra identity packages.
-/// </summary>
+public sealed record TestJwtDescriptor
+{
+    public required string Issuer { get; init; }
+
+    public required string Audience { get; init; }
+
+    public IReadOnlyDictionary<string, object?>? Claims { get; init; }
+
+    public DateTimeOffset? NotBefore { get; init; }
+
+    public DateTimeOffset? Expires { get; init; }
+
+    public DateTimeOffset? IssuedAt { get; init; }
+
+    public string? KeyId { get; init; }
+
+    public TimeProvider? TimeProvider { get; init; }
+}
+
 public static class TestJwtTokenFactory
 {
-    public static string CreateHs256Token(
-        string signingKey,
-        string issuer,
-        string audience,
-        IReadOnlyDictionary<string, object?>? claims = null,
-        DateTimeOffset? notBefore = null,
-        DateTimeOffset? expires = null,
-        DateTimeOffset? issuedAt = null,
-        string? keyId = null,
-        TimeProvider? timeProvider = null)
+    public static string CreateHs256Token(string signingKey, TestJwtDescriptor descriptor)
     {
         ArgumentException.ThrowIfNullOrEmpty(signingKey);
-        return CreateHs256Token(
-            Encoding.UTF8.GetBytes(signingKey),
-            issuer,
-            audience,
-            claims,
-            notBefore,
-            expires,
-            issuedAt,
-            keyId,
-            timeProvider);
+        return CreateHs256Token(Encoding.UTF8.GetBytes(signingKey), descriptor);
     }
 
-    public static string CreateHs256Token(
-        ReadOnlySpan<byte> signingKey,
-        string issuer,
-        string audience,
-        IReadOnlyDictionary<string, object?>? claims = null,
-        DateTimeOffset? notBefore = null,
-        DateTimeOffset? expires = null,
-        DateTimeOffset? issuedAt = null,
-        string? keyId = null,
-        TimeProvider? timeProvider = null)
+    public static string CreateHs256Token(ReadOnlySpan<byte> signingKey, TestJwtDescriptor descriptor)
     {
+        ArgumentNullException.ThrowIfNull(descriptor);
         if (signingKey.IsEmpty)
         {
             throw new ArgumentException("Signing key must not be empty.", nameof(signingKey));
         }
 
-        var unsignedToken = BuildUnsignedToken("HS256", issuer, audience, claims, notBefore, expires, issuedAt, keyId, timeProvider);
+        var unsignedToken = BuildUnsignedToken("HS256", descriptor);
         var signature = HMACSHA256.HashData(signingKey, Encoding.ASCII.GetBytes(unsignedToken));
         return $"{unsignedToken}.{Base64UrlEncode(signature)}";
     }
 
-    public static string CreateRs256Token(
-        RSA rsaKey,
-        string issuer,
-        string audience,
-        IReadOnlyDictionary<string, object?>? claims = null,
-        DateTimeOffset? notBefore = null,
-        DateTimeOffset? expires = null,
-        DateTimeOffset? issuedAt = null,
-        string? keyId = null,
-        TimeProvider? timeProvider = null)
+    public static string CreateRs256Token(RSA rsaKey, TestJwtDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(rsaKey);
+        ArgumentNullException.ThrowIfNull(descriptor);
 
-        var unsignedToken = BuildUnsignedToken("RS256", issuer, audience, claims, notBefore, expires, issuedAt, keyId, timeProvider);
+        var unsignedToken = BuildUnsignedToken("RS256", descriptor);
         var signature = rsaKey.SignData(Encoding.ASCII.GetBytes(unsignedToken), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         return $"{unsignedToken}.{Base64UrlEncode(signature)}";
     }
 
-    private static string BuildUnsignedToken(
-        string algorithm,
-        string issuer,
-        string audience,
-        IReadOnlyDictionary<string, object?>? claims,
-        DateTimeOffset? notBefore,
-        DateTimeOffset? expires,
-        DateTimeOffset? issuedAt,
-        string? keyId,
-        TimeProvider? timeProvider)
+    private static string BuildUnsignedToken(string algorithm, TestJwtDescriptor descriptor)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(issuer);
-        ArgumentException.ThrowIfNullOrWhiteSpace(audience);
+        ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Issuer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Audience);
 
-        var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
-        var nbf = (notBefore ?? now.AddMinutes(-1)).ToUnixTimeSeconds();
-        var iat = (issuedAt ?? now).ToUnixTimeSeconds();
-        var exp = (expires ?? now.AddMinutes(5)).ToUnixTimeSeconds();
+        return $"{EncodeHeader(algorithm, descriptor.KeyId)}.{EncodePayload(descriptor)}";
+    }
 
-        var headerBytes = WriteJsonObject(writer =>
+    private static string EncodeHeader(string algorithm, string? keyId)
+    {
+        var bytes = WriteJsonObject(writer =>
         {
             writer.WriteString("alg", algorithm);
             writer.WriteString("typ", "JWT");
@@ -104,27 +77,35 @@ public static class TestJwtTokenFactory
                 writer.WriteString("kid", keyId);
             }
         });
+        return Base64UrlEncode(bytes);
+    }
 
-        var payloadBytes = WriteJsonObject(writer =>
+    private static string EncodePayload(TestJwtDescriptor descriptor)
+    {
+        var now = (descriptor.TimeProvider ?? TimeProvider.System).GetUtcNow();
+        var nbf = (descriptor.NotBefore ?? now.AddMinutes(-1)).ToUnixTimeSeconds();
+        var iat = (descriptor.IssuedAt ?? now).ToUnixTimeSeconds();
+        var exp = (descriptor.Expires ?? now.AddMinutes(5)).ToUnixTimeSeconds();
+
+        var bytes = WriteJsonObject(writer =>
         {
-            writer.WriteString("iss", issuer);
-            writer.WriteString("aud", audience);
+            writer.WriteString("iss", descriptor.Issuer);
+            writer.WriteString("aud", descriptor.Audience);
             writer.WriteNumber("iat", iat);
             writer.WriteNumber("nbf", nbf);
             writer.WriteNumber("exp", exp);
 
-            if (claims is null)
+            if (descriptor.Claims is null)
             {
                 return;
             }
 
-            foreach (var (key, value) in claims)
+            foreach (var (key, value) in descriptor.Claims)
             {
                 WriteClaimValue(writer, key, value);
             }
         });
-
-        return $"{Base64UrlEncode(headerBytes)}.{Base64UrlEncode(payloadBytes)}";
+        return Base64UrlEncode(bytes);
     }
 
     private static byte[] WriteJsonObject(Action<Utf8JsonWriter> writeProperties)

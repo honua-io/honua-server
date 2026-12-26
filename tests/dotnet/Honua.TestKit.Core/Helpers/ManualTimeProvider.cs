@@ -3,11 +3,6 @@
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Thread-safe deterministic <see cref="TimeProvider"/> for unit and component tests.
-/// Supports manual clock advancement, absolute timestamp updates, monotonic timestamps,
-/// and both one-shot and periodic timers.
-/// </summary>
 public sealed class ManualTimeProvider : TimeProvider
 {
     private readonly Lock _gate = new();

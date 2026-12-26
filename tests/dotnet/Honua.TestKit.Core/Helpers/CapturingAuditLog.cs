@@ -6,9 +6,6 @@ using Honua.Core.Features.AuditLog.Abstractions;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Thread-safe <see cref="IAuditLog"/> test double that captures recorded <see cref="AuditEvent"/> entries in order.
-/// </summary>
 public sealed class CapturingAuditLog : IAuditLog
 {
     private readonly ConcurrentQueue<AuditEvent> _events = new();

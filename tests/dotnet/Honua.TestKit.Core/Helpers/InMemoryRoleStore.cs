@@ -6,9 +6,6 @@ using Honua.Core.Features.Authorization.Domain;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Thread-safe in-memory <see cref="IRoleStore"/> supporting full CRUD and direct role-to-grant mappings for tests.
-/// </summary>
 public sealed class InMemoryRoleStore : IRoleStore
 {
     private readonly Lock _gate = new();
@@ -18,11 +15,9 @@ public sealed class InMemoryRoleStore : IRoleStore
 
     public InMemoryRoleStore(
         IEnumerable<RoleDefinition>? seedRoles = null,
-        TimeProvider? timeProvider = null,
-        bool preserveDeletedNameReservation = true)
+        TimeProvider? timeProvider = null)
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
-        PreserveDeletedNameReservation = preserveDeletedNameReservation;
 
         if (seedRoles is not null)
         {
@@ -34,7 +29,7 @@ public sealed class InMemoryRoleStore : IRoleStore
         }
     }
 
-    public bool PreserveDeletedNameReservation { get; }
+    public bool PreserveDeletedNameReservation { get; init; } = true;
 
     public Dictionary<string, IReadOnlyList<PermissionGrant>> GrantsByRole { get; } =
         new(StringComparer.OrdinalIgnoreCase);

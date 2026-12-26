@@ -5,9 +5,6 @@ using System.Text;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Scoped temporary directory under <see cref="System.IO.Path.GetTempPath()"/> that cleans itself up on disposal.
-/// </summary>
 public sealed class TempDirectory : IDisposable
 {
     private readonly string _tempRoot;

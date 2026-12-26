@@ -7,10 +7,6 @@ using System.Net.Http.Headers;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Thread-safe scripted <see cref="HttpMessageHandler"/> for unit and component tests.
-/// Supports queued responses, delegate-based responders, and captured request inspection.
-/// </summary>
 public sealed class StubHttpMessageHandler : HttpMessageHandler
 {
     private readonly ConcurrentQueue<Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>> _responders = new();

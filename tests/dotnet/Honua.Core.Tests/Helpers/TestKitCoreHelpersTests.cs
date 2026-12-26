@@ -212,26 +212,7 @@ public sealed class TestKitCoreHelpersTests
     {
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var store = new InMemoryWorkflowOperationStore(clock);
-        var op = new WorkflowOperationRecord
-        {
-            OperationId = "op-1",
-            Kind = WorkflowOperationKind.Deploy,
-            Status = WorkflowOperationStatus.Succeeded,
-            CreatedAt = clock.GetUtcNow(),
-            UpdatedAt = clock.GetUtcNow(),
-            CompletedAt = clock.GetUtcNow(),
-            Deploy = new DeployOperationSpec
-            {
-                TargetId = "target-1",
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-k8s",
-                Environment = "staging",
-                TargetName = "honua-server",
-                ArtifactReference = "ghcr.io/honua/server:v1",
-                CurrentRevision = "v0",
-                DesiredRevision = "v1",
-            },
-        };
+        var op = CreateSucceededDeployOperation(clock.GetUtcNow());
 
         (await store.TryCreateAsync(op, TimeSpan.FromMinutes(30))).Should().BeTrue();
         (await store.TryCreateAsync(op)).Should().BeFalse();
@@ -250,6 +231,27 @@ public sealed class TestKitCoreHelpersTests
         page.TotalCount.Should().Be(1);
         page.HasMore.Should().BeFalse();
     }
+
+    private static WorkflowOperationRecord CreateSucceededDeployOperation(DateTimeOffset now) => new()
+    {
+        OperationId = "op-1",
+        Kind = WorkflowOperationKind.Deploy,
+        Status = WorkflowOperationStatus.Succeeded,
+        CreatedAt = now,
+        UpdatedAt = now,
+        CompletedAt = now,
+        Deploy = new DeployOperationSpec
+        {
+            TargetId = "target-1",
+            TargetKind = DeployTargetKind.Kubernetes,
+            Backend = "honua-k8s",
+            Environment = "staging",
+            TargetName = "honua-server",
+            ArtifactReference = "ghcr.io/honua/server:v1",
+            CurrentRevision = "v0",
+            DesiredRevision = "v1",
+        },
+    };
 
     [UnitTest]
     public void TempDirectory_CreateWriteAndDispose_CleansUpDirectory()
@@ -270,13 +272,15 @@ public sealed class TestKitCoreHelpersTests
     {
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
         var hsKey = Encoding.UTF8.GetBytes("super-secret-test-signing-key-at-least-32-bytes");
-        var hsToken = TestJwtTokenFactory.CreateHs256Token(
-            hsKey,
-            issuer: "https://issuer.test",
-            audience: "Honua",
-            claims: new Dictionary<string, object?> { ["sub"] = "u-1", ["roles"] = new[] { "admin", "editor" } },
-            keyId: "k1",
-            timeProvider: clock);
+        var descriptor = new TestJwtDescriptor
+        {
+            Issuer = "https://issuer.test",
+            Audience = "Honua",
+            Claims = new Dictionary<string, object?> { ["sub"] = "u-1", ["roles"] = new[] { "admin", "editor" } },
+            KeyId = "k1",
+            TimeProvider = clock,
+        };
+        var hsToken = TestJwtTokenFactory.CreateHs256Token(hsKey, descriptor);
 
         var hsParts = hsToken.Split('.');
         hsParts.Should().HaveCount(3);
@@ -289,7 +293,7 @@ public sealed class TestKitCoreHelpersTests
         payloadDoc.RootElement.GetProperty("exp").GetInt64().Should().Be(clock.GetUtcNow().AddMinutes(5).ToUnixTimeSeconds());
 
         using var rsa = RSA.Create(2048);
-        var rsToken = TestJwtTokenFactory.CreateRs256Token(rsa, "https://issuer.test", "Honua", timeProvider: clock);
+        var rsToken = TestJwtTokenFactory.CreateRs256Token(rsa, descriptor);
         var rsParts = rsToken.Split('.');
         rsParts.Should().HaveCount(3);
         rsa.VerifyData(

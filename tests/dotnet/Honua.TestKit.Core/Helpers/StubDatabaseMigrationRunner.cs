@@ -7,9 +7,6 @@ using Honua.Core.Features.Infrastructure.Domain;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Configurable <see cref="IDatabaseMigrationRunner"/> stub with invocation recording for unit and component tests.
-/// </summary>
 public sealed class StubDatabaseMigrationRunner : IDatabaseMigrationRunner
 {
     private readonly Lock _gate = new();

@@ -5,9 +5,6 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Immutable <see cref="IOptionsMonitor{TOptions}"/> stub that always returns the supplied options instance.
-/// </summary>
 public sealed class StaticOptionsMonitor<T>(T currentValue) : IOptionsMonitor<T>
     where T : class
 {

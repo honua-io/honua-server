@@ -6,11 +6,6 @@ using Honua.Core.Features.ControlPlane.Domain;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// Thread-safe in-memory <see cref="IWorkflowOperationStore"/> for unit and component tests.
-/// Supports lease ownership checks with optional deterministic <see cref="TimeProvider"/> expiry,
-/// metadata package indexing, retention capture, paging, and succeeded-deploy lookup.
-/// </summary>
 public sealed class InMemoryWorkflowOperationStore(TimeProvider? timeProvider = null) : IWorkflowOperationStore
 {
     private readonly Lock _gate = new();
@@ -186,27 +181,35 @@ public sealed class InMemoryWorkflowOperationStore(TimeProvider? timeProvider = 
 
         lock (_gate)
         {
-            var filtered = _operations.Values
-                .Where(operation => (!query.Kind.HasValue || operation.Kind == query.Kind.Value)
-                    && (!query.Status.HasValue || operation.Status == query.Status.Value))
+            var matching = _operations.Values
+                .Where(operation => MatchesQuery(operation, query))
                 .OrderByDescending(operation => operation.CreatedAt)
                 .ThenByDescending(operation => operation.OperationId, StringComparer.Ordinal)
                 .ToArray();
 
-            var page = Math.Max(1, query.Page);
-            var pageSize = query.PageSize <= 0 ? 50 : query.PageSize;
-            var skip = (page - 1) * pageSize;
-            var items = filtered.Skip(skip).Take(pageSize).ToArray();
-
-            return Task.FromResult(new WorkflowOperationPage
-            {
-                Items = items,
-                Page = page,
-                PageSize = pageSize,
-                TotalCount = filtered.Length,
-                HasMore = skip + items.Length < filtered.Length,
-            });
+            return Task.FromResult(BuildPage(matching, query));
         }
+    }
+
+    private static bool MatchesQuery(WorkflowOperationRecord operation, WorkflowOperationQuery query)
+        => (!query.Kind.HasValue || operation.Kind == query.Kind.Value)
+            && (!query.Status.HasValue || operation.Status == query.Status.Value);
+
+    private static WorkflowOperationPage BuildPage(WorkflowOperationRecord[] items, WorkflowOperationQuery query)
+    {
+        var page = Math.Max(1, query.Page);
+        var pageSize = query.PageSize <= 0 ? 50 : query.PageSize;
+        var skip = (page - 1) * pageSize;
+        var slice = items.Skip(skip).Take(pageSize).ToArray();
+
+        return new WorkflowOperationPage
+        {
+            Items = slice,
+            Page = page,
+            PageSize = pageSize,
+            TotalCount = items.Length,
+            HasMore = skip + slice.Length < items.Length,
+        };
     }
 
     public Task<WorkflowOperationRecord?> GetMostRecentSucceededDeployByTargetAsync(
