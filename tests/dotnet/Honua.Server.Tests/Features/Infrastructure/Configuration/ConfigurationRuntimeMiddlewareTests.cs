@@ -91,7 +91,7 @@ public sealed class ConfigurationRuntimeMiddlewareTests
     {
         var logger = new RecordingLogger();
         var outage = new ConfigurationRuntimeMiddleware.DatabaseOutageState();
-        var transient = new NpgsqlException("connection refused");
+        var transient = new NpgsqlException("connection refused", new System.Net.Sockets.SocketException());
 
         await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
         var first = CreateJsonContext("/api/v1/admin/metadata", provider);
