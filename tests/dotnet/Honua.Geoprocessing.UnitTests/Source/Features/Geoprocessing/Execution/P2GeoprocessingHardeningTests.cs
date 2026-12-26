@@ -51,9 +51,11 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
     public async Task AlignToInputSridAsync_NonFastPathPair_UsesCoordinateTransformService()
     {
         var transforms = Substitute.For<ICoordinateTransformService>();
+#pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
         transforms.TransformPointAsync(
                 Arg.Any<double>(), Arg.Any<double>(), 4326, 26904, Arg.Any<CancellationToken>())
-            .Returns(ValueTask.FromResult<(double X, double Y)?>((617_000, 2_355_000)));
+            .Returns(_ => ValueTask.FromResult<(double X, double Y)?>((617_000, 2_355_000)));
+#pragma warning restore CA2012
         await using var services = new ServiceCollection()
             .AddSingleton(transforms)
             .BuildServiceProvider();
