@@ -105,7 +105,7 @@ internal static class BackpressureResponseWriter
         }
 
         writer.WriteStartArray();
-        var ids = request.Ids.Count == 0 && request.OmittedCount == 0
+        var ids = request.Ids.Count == 0 && request.Omission.Count == 0
             ? new JsonElement?[] { null }
             : request.Ids;
         foreach (var id in ids)
@@ -113,19 +113,19 @@ internal static class BackpressureResponseWriter
             WriteMcpError(writer, id, frame);
         }
 
-        if (request.OmittedCount > 0)
+        if (request.Omission.Count > 0)
         {
-            WriteMcpError(writer, id: null, BuildOmittedSummaryFrame(frame, request));
+            WriteMcpError(writer, id: null, BuildOmittedSummaryFrame(frame, request.Omission));
         }
 
         writer.WriteEndArray();
     }
 
-    private static McpErrorFrame BuildOmittedSummaryFrame(McpErrorFrame frame, McpRequestInspection request)
+    private static McpErrorFrame BuildOmittedSummaryFrame(McpErrorFrame frame, McpBatchOmission omission)
     {
-        var countText = request.OmittedCount.ToString(CultureInfo.InvariantCulture);
-        var noun = request.OmittedCount == 1 ? "item was" : "items were";
-        var qualifier = request.Truncated ? " or more" : string.Empty;
+        var countText = omission.Count.ToString(CultureInfo.InvariantCulture);
+        var noun = omission.Count == 1 ? "item was" : "items were";
+        var qualifier = omission.State == McpScanState.Truncated ? " or more" : string.Empty;
         var baseMessage = GetMcpErrorMessage(frame.Response);
         var summary = $"{countText}{qualifier} additional batch {noun} refused. {baseMessage}";
         return frame with { Response = frame.Response with { Detail = summary } };
@@ -222,23 +222,23 @@ internal static class BackpressureResponseWriter
                     collector.Add(ReadRequestId(document.RootElement));
                 }
 
-                return new McpRequestInspection(isBatch, collector.Ids, collector.OmittedCount, Truncated: false);
+                return new McpRequestInspection(isBatch, collector.Ids, new McpBatchOmission(collector.OmittedCount, McpScanState.Complete));
             }
             catch (JsonException)
             {
                 if (bytesRead != MaxMcpInspectionBytes)
                 {
-                    return new McpRequestInspection(isBatch, [], OmittedCount: 0, Truncated: false);
+                    return new McpRequestInspection(isBatch, [], default);
                 }
 
                 ReadRequestIdsFromPrefix(buffer.AsSpan(0, bytesRead), isBatch, collector);
-                return new McpRequestInspection(isBatch, collector.Ids, collector.OmittedCount, Truncated: true);
+                return new McpRequestInspection(isBatch, collector.Ids, new McpBatchOmission(collector.OmittedCount, McpScanState.Truncated));
             }
         }
         catch (JsonException)
         {
             // The backpressure contract still uses a valid JSON-RPC response with a null id.
-            return new McpRequestInspection(isBatch, [], OmittedCount: 0, Truncated: false);
+            return new McpRequestInspection(isBatch, [], default);
         }
         finally
         {
@@ -434,11 +434,18 @@ internal static class BackpressureResponseWriter
             || context.Request.Path.StartsWithSegments("/honua.v1", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.StartsWithSegments("/geospatial.v1", StringComparison.OrdinalIgnoreCase);
 
+    private enum McpScanState
+    {
+        Complete,
+        Truncated,
+    }
+
+    private readonly record struct McpBatchOmission(int Count, McpScanState State);
+
     private sealed record McpRequestInspection(
         bool IsBatch,
         IReadOnlyList<JsonElement?> Ids,
-        int OmittedCount,
-        bool Truncated);
+        McpBatchOmission Omission);
 
     private sealed class McpBatchIdCollector(int maxIds)
     {
