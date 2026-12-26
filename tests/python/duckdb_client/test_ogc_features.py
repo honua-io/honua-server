@@ -68,6 +68,11 @@ EPSG_3857_URI = "http://www.opengis.net/def/crs/EPSG/0/3857"
 # the assertions below rather than hard-coded; this is only the tolerance.
 PROJECTED_TOLERANCE_METERS = 0.01
 
+# OGC API Features Part 1 Req 24 C includes null-geometry rows in bbox matches.
+EXPECTED_BBOX_FEATURE_COUNT = fx.SUBSET_BBOX_FEATURE_COUNT + (
+    fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY
+)
+
 HTTP_TIMEOUT = 60.0
 
 #: Lane selector, so `pytest -m duckdb_client` picks exactly this suite the way
@@ -544,9 +549,8 @@ def test_qflt_02_bbox_filter(
     bbox = ",".join(str(value) for value in fx.SUBSET_BBOX)
     url = items_url(base_url, fx.COLLECTION_ID, bbox=bbox, limit=1000)
     count = one(duckdb_connection, f"SELECT count(*) FROM ST_Read('{vsicurl(url)}')")[0]
-    expected = fx.SUBSET_BBOX_FEATURE_COUNT + (fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY)
-    assert count == expected, (
-        f"bbox {bbox} returned {count} rows; expected {expected}"
+    assert count == EXPECTED_BBOX_FEATURE_COUNT, (
+        f"bbox {bbox} returned {count} rows; expected {EXPECTED_BBOX_FEATURE_COUNT}"
     )
     evidence.record(
         "CERT-QFLT-02", "pass",
@@ -1356,8 +1360,7 @@ def test_ext_crs_03_bbox_crs(
         f"bbox-crs=EPSG:3857 selected {mercator_ids} but the CRS84 bbox selected "
         f"{geographic_ids}"
     )
-    expected = fx.SUBSET_BBOX_FEATURE_COUNT + (fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY)
-    assert len(mercator_ids) == expected
+    assert len(mercator_ids) == EXPECTED_BBOX_FEATURE_COUNT
     evidence.record(
         "NB-DDB-CRS-03", "pass",
         duration_ms=watch.ms,
@@ -1404,8 +1407,7 @@ def test_ext_push_01_bbox_matches_client_intersects(
         f"pushdown mismatch: server bbox -> {server_ids}, client ST_Intersects "
         f"-> {client_ids}"
     )
-    expected = fx.SUBSET_BBOX_FEATURE_COUNT + (fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY)
-    assert len(server_ids) == expected
+    assert len(server_ids) == EXPECTED_BBOX_FEATURE_COUNT
     evidence.record(
         "NB-DDB-PUSH-01", "pass",
         duration_ms=watch.ms,
@@ -1694,21 +1696,20 @@ def test_ext_page_04_paging_edges(
         f"to {oversized_body['numberReturned']}"
     )
 
-    expected = fx.SUBSET_BBOX_FEATURE_COUNT + (fx.TOTAL_FEATURES - fx.FEATURES_WITH_GEOMETRY)
     filtered = http.get(
         items_url(
             base_url,
             fx.COLLECTION_ID,
             bbox=",".join(str(v) for v in fx.SUBSET_BBOX),
-            limit=expected - 1,
+            limit=EXPECTED_BBOX_FEATURE_COUNT - 1,
         )
     )
     filtered_body = filtered.json()
-    assert filtered_body["numberMatched"] == expected, (
+    assert filtered_body["numberMatched"] == EXPECTED_BBOX_FEATURE_COUNT, (
         "numberMatched must count the whole filtered set, not the page: "
         f"{filtered_body['numberMatched']}"
     )
-    assert filtered_body["numberReturned"] == expected - 1
+    assert filtered_body["numberReturned"] == EXPECTED_BBOX_FEATURE_COUNT - 1
 
     past_end = one(
         duckdb_connection,
@@ -1731,7 +1732,7 @@ def test_ext_page_04_paging_edges(
         notes=(
             f"limit=100000 -> numberMatched/numberReturned "
             f"{oversized_body['numberMatched']}/{oversized_body['numberReturned']}; "
-            f"bbox subset with limit={fx.SUBSET_BBOX_FEATURE_COUNT - 1} -> "
+            f"bbox subset with limit={EXPECTED_BBOX_FEATURE_COUNT - 1} -> "
             f"{filtered_body['numberMatched']}/{filtered_body['numberReturned']} "
             "(numberMatched counts the filtered set, not the page); offset=100000 "
             "-> 0 rows via DuckDB; limit=0 -> 400 application/problem+json. "
