@@ -126,7 +126,9 @@ public static class SceneQuadtreePartitioner
                 return BuildLeaf(features, memberIndices, cell);
             }
 
-            var tightError = Math.Min(geometricError, ComputeEnvelopeGeometricError(features, memberIndices, envelope));
+            var tightError = depth == 0
+                ? geometricError
+                : Math.Min(geometricError, ComputeEnvelopeGeometricError(features, memberIndices, envelope));
             return BuildNode(
                 features,
                 centroids,
