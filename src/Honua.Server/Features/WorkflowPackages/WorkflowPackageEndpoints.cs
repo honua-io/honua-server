@@ -171,9 +171,9 @@ internal static class WorkflowPackageEndpoints
     private static async Task<IResult> HandleSavePackage(
         HttpContext context,
         SaveWorkflowPackageRequest request,
-        WorkflowPackageService service,
-        CancellationToken cancellationToken)
+        WorkflowPackageService service)
     {
+        var cancellationToken = context.RequestAborted;
         SetNoStore(context);
         if (ValidateSaveRequest(request) is { } validationError)
         {

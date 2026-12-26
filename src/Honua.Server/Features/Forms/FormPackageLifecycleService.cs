@@ -205,12 +205,20 @@ internal sealed class FormPackageLifecycleService
             return Results.Json(validation, FormPackageJsonContext.Default.FormPackageValidationResult, statusCode: StatusCodes.Status400BadRequest);
         }
 
+        return await PublishValidatedDraftAsync(context, packageVersion, validation).ConfigureAwait(false);
+    }
+
+    private async Task<IResult> PublishValidatedDraftAsync(
+        HttpContext context,
+        FormPackageVersion packageVersion,
+        FormPackageValidationResult validation)
+    {
         var actor = ActorResolver.Resolve(context, ActorResolution.SubjectOrName);
         var published = await _store.PublishAsync(
             new FormPackagePublishRequest
             {
-                FormId = formId,
-                Version = version,
+                FormId = packageVersion.FormId,
+                Version = packageVersion.Version,
                 Validation = validation,
                 Actor = actor,
                 ExpectedETag = packageVersion.ETag,
@@ -221,9 +229,9 @@ internal sealed class FormPackageLifecycleService
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict, "Only unchanged draft form package versions can be published.");
         }
 
-        await RecordAuditAsync(context, "forms.package.publish", formId, AuditOutcome.Success, $"{{\"version\":{version}}}")
+        await RecordAuditAsync(context, "forms.package.publish", packageVersion.FormId, AuditOutcome.Success, $"{{\"version\":{packageVersion.Version}}}")
             .ConfigureAwait(false);
-        FormPackageLog.PackagePublished(_logger, formId, version);
+        FormPackageLog.PackagePublished(_logger, packageVersion.FormId, packageVersion.Version);
         return WriteVersion(context, published, noStore: true);
     }
 
