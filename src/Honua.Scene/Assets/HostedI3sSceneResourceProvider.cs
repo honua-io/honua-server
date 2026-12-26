@@ -200,7 +200,7 @@ internal sealed partial class HostedI3sSceneResourceProvider(
                 .Select(entries => new I3sNodePageDocument { Nodes = entries }).ToArray();
             var result = new I3sSceneResources(pages, resources, attributes, I3sPersistedResourceEncoder.BuildFields(attributes), materials, textures,
                 I3sPersistedResourceEncoder.Statistics(features, attributes),
-                new(all.Min(p => p.Longitude), all.Min(p => p.Latitude), all.Max(p => p.Longitude), all.Max(p => p.Latitude), all.Min(p => p.Height), all.Max(p => p.Height)),
+                ComputeGeographicExtent(all),
                 _assets.ToArray());
             if (result.ByteSize > I3sServingLimits.MaxSceneBytes) { throw SceneBytesExceeded(); }
             if (!result.Assets.All(asset => IsCurrent(scene, asset)))
@@ -241,6 +241,34 @@ internal sealed partial class HostedI3sSceneResourceProvider(
             }
         }
 
+        private static SceneExtent ComputeGeographicExtent(IReadOnlyList<(double Longitude, double Latitude, double Height)> points)
+        {
+            var rawMinLon = points.Min(p => p.Longitude);
+            var rawMaxLon = points.Max(p => p.Longitude);
+            var minLon = rawMinLon;
+            var maxLon = rawMaxLon;
+
+            // If the points span >180° around the globe, check whether wrapping across ±180° is narrower.
+            if (rawMaxLon - rawMinLon > 180d)
+            {
+                var minWrapped = points.Min(p => p.Longitude < 0d ? p.Longitude + 360d : p.Longitude);
+                var maxWrapped = points.Max(p => p.Longitude < 0d ? p.Longitude + 360d : p.Longitude);
+                if (maxWrapped - minWrapped < rawMaxLon - rawMinLon)
+                {
+                    minLon = minWrapped > 180d ? minWrapped - 360d : minWrapped;
+                    maxLon = maxWrapped > 180d ? maxWrapped - 360d : maxWrapped;
+                }
+            }
+
+            return new(
+                minLon,
+                points.Min(p => p.Latitude),
+                maxLon,
+                points.Max(p => p.Latitude),
+                points.Min(p => p.Height),
+                points.Max(p => p.Height));
+        }
+
         private static I3sNodeGeometry? BuildRootCompositeGeometry(
             SceneDecodedMesh[] meshes,
             SceneCachedFeature[] features,
@@ -278,13 +306,46 @@ internal sealed partial class HostedI3sSceneResourceProvider(
                 return null;
             }
 
+            // Preserve textures when all coarsest meshes share compatible bindings; the legacy
+            // nodes/0 and nodes/root geometry alias merges vertices/UVs while nodepages/0 stays structural.
+            var preservedTextures = MergeCompatibleTextures(meshes);
             var compositeMesh = new SceneDecodedMesh(
                 mergedTriangles,
                 features,
                 meshes[0].Material,
-                new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal));
+                preservedTextures);
             var encoded = I3sPersistedResourceEncoder.Encode(compositeMesh, rootObb, attributes, cancellationToken);
             return encoded.Geometry;
+        }
+
+        private static IReadOnlyDictionary<string, SceneTextureBinding> MergeCompatibleTextures(SceneDecodedMesh[] meshes)
+        {
+            if (meshes.Length == 1)
+            {
+                return meshes[0].Textures;
+            }
+
+            var merged = new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
+            foreach (var mesh in meshes)
+            {
+                foreach (var (key, binding) in mesh.Textures)
+                {
+                    if (merged.TryGetValue(key, out var existing))
+                    {
+                        if (!existing.Resource.Bytes.AsSpan().SequenceEqual(binding.Resource.Bytes)
+                            || existing.TexCoord != binding.TexCoord)
+                        {
+                            return new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
+                        }
+                    }
+                    else
+                    {
+                        merged[key] = binding;
+                    }
+                }
+            }
+
+            return merged;
         }
 
         private void Walk(JsonElement tile, double[] parentTransform, string directory, string? upAxis, int? parent, int depth, bool root = false, string inheritedRefine = "REPLACE")

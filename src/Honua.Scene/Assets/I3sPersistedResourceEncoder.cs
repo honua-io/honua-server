@@ -12,12 +12,18 @@ namespace Honua.Scene.Assets;
 
 internal static class I3sPersistedResourceEncoder
 {
+    internal const int HeaderBytes = 8;
+
+    internal const int VertexStrideBytes = 44;
+
+    internal const int FeatureRecordBytes = 16;
+
     public static I3sGeometryDefinition GeometryDefinition => new()
     {
         Topology = "triangle",
         GeometryBuffers = [new()
         {
-            Offset = 8,
+            Offset = HeaderBytes,
             Position = new() { Type = "Float32", Component = 3 },
             Normal = new() { Type = "Float32", Component = 3 },
             Uv0 = new() { Type = "Float32", Component = 2 },
@@ -52,13 +58,14 @@ internal static class I3sPersistedResourceEncoder
 
     public static IReadOnlyList<I3sAttributeStorageInfo> BuildAttributes(IReadOnlyList<SceneCachedFeature> features)
     {
-        var result = new List<I3sAttributeStorageInfo> { Descriptor("f_0", "OBJECTID", "Oid32") };
+        var objectIdType = ResolveObjectIdValueType(features);
+        var result = new List<I3sAttributeStorageInfo> { Descriptor("f_0", "OBJECTID", objectIdType) };
         var names = features.SelectMany(feature => feature.Attributes.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
         foreach (var name in names)
         {
             var values = features.Select(feature => feature.Attributes.GetValueOrDefault(name)).Where(value => value is not null).ToArray();
             var type = values.All(value => value is string) ? "String"
-                : values.All(value => value is bool) ? "UInt8"
+                : values.All(value => value is bool) ? (values.Length == features.Count ? "UInt8" : "Float64")
                 : values.All(value => value is long or int) ? (values.Length == features.Count ? "Int64" : NullableIntegerValueType(values))
                 : values.All(value => value is long or int or double or float) ? "Float64"
                 : throw new InvalidDataException("Incompatible scene attribute types.");
@@ -66,6 +73,25 @@ internal static class I3sPersistedResourceEncoder
         }
 
         return result;
+    }
+
+    private static string ResolveObjectIdValueType(IReadOnlyList<SceneCachedFeature> features)
+    {
+        var requires64Bit = false;
+        foreach (var feature in features)
+        {
+            if (feature.Id < 0)
+            {
+                throw new InvalidDataException($"Feature ID {feature.Id} must be non-negative for I3S OBJECTID encoding.");
+            }
+
+            if (feature.Id > int.MaxValue)
+            {
+                requires64Bit = true;
+            }
+        }
+
+        return requires64Bit ? "Oid64" : "Oid32";
     }
 
     // An I3S integer buffer cannot hold a null. A Float64 buffer holds one as NaN, so it is used when it
@@ -79,7 +105,7 @@ internal static class I3sPersistedResourceEncoder
         Alias = field.Name!,
         Type = field.AttributeValues!.ValueType switch
         {
-            "Oid32" => "esriFieldTypeOID",
+            "Oid32" or "Oid64" => "esriFieldTypeOID",
             "String" => "esriFieldTypeString",
             "UInt8" => "esriFieldTypeSmallInteger",
             "Int64" => "esriFieldTypeBigInteger",
@@ -88,7 +114,7 @@ internal static class I3sPersistedResourceEncoder
     }).ToArray();
 
     internal static long UncompressedGeometrySize(long vertexCount, int featureCount) =>
-        8 + vertexCount * 44 + featureCount * 16L;
+        HeaderBytes + vertexCount * VertexStrideBytes + featureCount * (long)FeatureRecordBytes;
 
     public static I3sNodeResources Encode(SceneDecodedMesh mesh, I3sOrientedBoundingBox bounds,
         IReadOnlyList<I3sAttributeStorageInfo> attributes, CancellationToken cancellationToken)
@@ -112,7 +138,7 @@ internal static class I3sPersistedResourceEncoder
             foreach (var point in new[] { triangle.A, triangle.B, triangle.C })
             {
                 var geographic = EcefCoordinateTransform.FromEcef(point.Position.X, point.Position.Y, point.Position.Z);
-                WriteFloat(bytes, positionOffset + vertex * 12, geographic.Longitude - bounds.Center[0]);
+                WriteFloat(bytes, positionOffset + vertex * 12, UnwrapLongitudeDelta(geographic.Longitude, bounds.Center[0]));
                 WriteFloat(bytes, positionOffset + vertex * 12 + 4, geographic.Latitude - bounds.Center[1]);
                 WriteFloat(bytes, positionOffset + vertex * 12 + 8, geographic.Height - bounds.Center[2]);
                 var normal = point.Normal ?? triangle.Normal;
@@ -131,7 +157,7 @@ internal static class I3sPersistedResourceEncoder
             }
         }
 
-        var featureOffset = 8 + vertices * 44;
+        var featureOffset = HeaderBytes + vertices * VertexStrideBytes;
         var faceOffset = featureOffset + features.Length * 8;
         var face = 0;
         for (var index = 0; index < groups.Length; index++)
@@ -163,9 +189,13 @@ internal static class I3sPersistedResourceEncoder
         {
             Center = [geographic.Longitude, geographic.Latitude, geographic.Height],
             HalfSize = [(max.X - min.X) / 2, (max.Y - min.Y) / 2, (max.Z - min.Z) / 2],
+            // ECEF-aligned axes match normalReferenceFrame = "earth-centered".
             Quaternion = [0, 0, 0, 1]
         };
     }
+
+    internal static double UnwrapLongitudeDelta(double longitude, double centerLongitude)
+        => Math.IEEERemainder(longitude - centerLongitude, 360d);
 
     public static I3sMaterialDefinition Material(SceneDecodedMesh mesh, List<I3sTextureSetDefinition> textureSets)
     {
@@ -216,11 +246,16 @@ internal static class I3sPersistedResourceEncoder
     public static IReadOnlyDictionary<string, I3sAttributeStatisticsDocument> Statistics(IReadOnlyList<SceneCachedFeature> features,
         IReadOnlyList<I3sAttributeStorageInfo> attributes) => attributes.ToDictionary(field => field.Key!, field =>
         {
-            var values = features.Select(feature => Value(feature, field.Name!)).Where(value => value is not null).ToArray();
+            var valueType = field.AttributeValues!.ValueType;
+            var isString = valueType == "String";
+            var values = features
+                .Select(feature => Value(feature, field.Name!))
+                .Where(value => value is not null && (isString || IsFiniteNumericOrBool(value)))
+                .ToArray();
             // The public statistics model uses double extrema. Omit them when
             // a stored integral value would be rounded; counts and Int64 buffers
             // remain exact instead of advertising a different numeric range.
-            var numeric = field.AttributeValues!.ValueType != "String" && values.All(IsExactlyRepresentable);
+            var numeric = !isString && values.All(IsExactlyRepresentable);
             return new I3sAttributeStatisticsDocument
             {
                 Stats = new()
@@ -232,6 +267,13 @@ internal static class I3sPersistedResourceEncoder
                 }
             };
         }, StringComparer.Ordinal);
+
+    private static bool IsFiniteNumericOrBool(object value) => value switch
+    {
+        double d => double.IsFinite(d),
+        float f => float.IsFinite(f),
+        _ => true,
+    };
 
     private static bool IsExactlyRepresentable(object? value)
     {
@@ -274,7 +316,7 @@ internal static class I3sPersistedResourceEncoder
             return result;
         }
 
-        var width = type is "Float64" or "Int64" ? 8 : type == "UInt8" ? 1 : 4;
+        var width = type is "Float64" or "Int64" or "Oid64" ? 8 : type == "UInt8" ? 1 : 4;
         var header = width == 8 ? 8 : 4;
         var buffer = new byte[checked(header + features.Length * width)];
         BinaryPrimitives.WriteUInt32LittleEndian(buffer, (uint)features.Length);
@@ -284,12 +326,27 @@ internal static class I3sPersistedResourceEncoder
             var value = values[index];
             switch (type)
             {
-                case "Oid32": BinaryPrimitives.WriteInt32LittleEndian(destination, checked((int)(long)value!)); break;
+                case "Oid32":
+                    var oid32 = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                    if (oid32 is < 0 or > int.MaxValue)
+                    {
+                        throw new InvalidDataException($"Feature ID {oid32} is outside the supported I3S Oid32 range [0, {int.MaxValue}].");
+                    }
+                    BinaryPrimitives.WriteInt32LittleEndian(destination, (int)oid32);
+                    break;
+                case "Oid64":
+                    var oid64 = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                    if (oid64 < 0)
+                    {
+                        throw new InvalidDataException($"Feature ID {oid64} must be non-negative for I3S Oid64 encoding.");
+                    }
+                    BinaryPrimitives.WriteUInt64LittleEndian(destination, (ulong)oid64);
+                    break;
                 case "Int64":
                     if (value is null) { throw new InvalidDataException("Nullable integer attributes require an explicit source null encoding."); }
                     BinaryPrimitives.WriteInt64LittleEndian(destination, Convert.ToInt64(value, CultureInfo.InvariantCulture)); break;
                 case "UInt8":
-                    if (value is null) { throw new InvalidDataException("Nullable Boolean attributes require an explicit source null encoding."); }
+                    if (value is null) { throw new InvalidDataException("Nullable Boolean attributes require a Float64 null encoding."); }
                     destination[0] = (bool)value ? (byte)1 : (byte)0; break;
                 case "Float64":
                     var number = value is null ? double.NaN : Convert.ToDouble(value, CultureInfo.InvariantCulture);

@@ -31,6 +31,8 @@ internal static class I3sSceneServiceBuilder
         layer.GeometryDefinitions = resources is not null ? [I3sPersistedResourceEncoder.GeometryDefinition] : [];
         layer.MaterialDefinitions = resources?.Materials ?? [];
         layer.TextureSetDefinitions = resources?.TextureSets ?? [];
+        // Persisted scenes encode 44 B/vertex (position, normal, uv0, uv1, color) in WGS-84
+        // relative coordinates with ECEF normals and identity OBB quaternions ("earth-centered").
         layer.Store!.NormalReferenceFrame = "earth-centered";
         layer.Store.IndexCrs = "http://www.opengis.net/def/crs/EPSG/0/4326";
         layer.Store.VertexCrs = layer.Store.IndexCrs;
@@ -83,6 +85,8 @@ internal static class I3sSceneServiceBuilder
         var layerType = I3sLayerTypeMap.ToLayerType(datasetType);
         var storeProfile = I3sLayerTypeMap.ToStoreProfile(datasetType);
 
+        // Transcoded scenes use I3sGeometryTranscoder's 36 B/vertex ECEF layout (position, normal,
+        // uv0, color) with earth-centered normals; persisted scenes override via BuildPersistedLayer.
         var store = new I3sStore
         {
             Id = scene.Id,

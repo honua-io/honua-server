@@ -12,15 +12,16 @@ namespace Honua.Protocols.Scene.GeoVolumes;
 internal static partial class GeoVolumesHandler
 {
     private static readonly HashSet<string> ListQueryParameters =
-        new(StringComparer.OrdinalIgnoreCase) { "f", "bbox", "limit", "offset" };
+        new(StringComparer.OrdinalIgnoreCase) { "f", "bbox", "bbox-crs", "limit", "offset" };
 
     private static readonly HashSet<string> CollectionQueryParameters =
-        new(StringComparer.OrdinalIgnoreCase) { "f", "bbox" };
+        new(StringComparer.OrdinalIgnoreCase) { "f" };
 
     internal readonly record struct ListRequest
     {
         [FromQuery(Name = "f")] public string? Format { get; init; }
         [FromQuery(Name = "bbox")] public string? Bbox { get; init; }
+        [FromQuery(Name = "bbox-crs")] public string? BboxCrs { get; init; }
         [FromQuery(Name = "limit")] public int? Limit { get; init; }
         [FromQuery(Name = "offset")] public int? Offset { get; init; }
     }
@@ -29,7 +30,6 @@ internal static partial class GeoVolumesHandler
     {
         [FromRoute(Name = "collectionId")] public string CollectionId { get; init; }
         [FromQuery(Name = "f")] public string? Format { get; init; }
-        [FromQuery(Name = "bbox")] public string? Bbox { get; init; }
     }
 
     private readonly record struct ListView(OgcPage Page, string OutputFormat);
@@ -52,7 +52,7 @@ internal static partial class GeoVolumesHandler
             return StandardErrorHelpers.CreateBadRequest(context, pageError);
         }
 
-        if (!OgcBboxFilter.TryParse(request.Bbox, out var bbox, out var bboxError))
+        if (!OgcBboxFilter.TryParse(request.Bbox, request.BboxCrs, out var bbox, out var bboxError))
         {
             return StandardErrorHelpers.CreateBadRequest(context, bboxError!);
         }
@@ -77,12 +77,6 @@ internal static partial class GeoVolumesHandler
                 context, request.Format, CollectionQueryParameters, out var outputFormat, out var formatError))
         {
             return formatError!;
-        }
-
-        // A container has no nested containers here, so a valid bbox has nothing to select.
-        if (!OgcBboxFilter.TryParse(request.Bbox, out _, out var bboxError))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, bboxError!);
         }
 
         return await RunAsync(context, loggerFactory, async () =>

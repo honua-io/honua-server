@@ -57,6 +57,44 @@ public sealed class OgcBboxFilterTests
     }
 
     [UnitTest]
+    public void IntersectsHorizontally_AntimeridianStoredExtent_MatchesNormalAndWrappingQueries()
+    {
+        OgcBboxFilter.TryParse("170,-10,178,10", out var eastOnly, out _).Should().BeTrue();
+        OgcBboxFilter.TryParse("-178,-10,-170,10", out var westOnly, out _).Should().BeTrue();
+        OgcBboxFilter.TryParse("-10,-10,10,10", out var primeMeridian, out _).Should().BeTrue();
+        OgcBboxFilter.TryParse("160,-10,-160,10", out var alsoWrapping, out _).Should().BeTrue();
+
+        eastOnly!.IntersectsHorizontally(175, -5, -175, 5).Should().BeTrue();
+        westOnly!.IntersectsHorizontally(175, -5, -175, 5).Should().BeTrue();
+        primeMeridian!.IntersectsHorizontally(175, -5, -175, 5).Should().BeFalse();
+        alsoWrapping!.IntersectsHorizontally(175, -5, -175, 5).Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/OGC/1.3/CRS84", true)]
+    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/OGC/0/CRS84h", true)]
+    [InlineData("10,20,0,30,40,100", "http://www.opengis.net/def/crs/OGC/0/CRS84h", true)]
+    [InlineData("10,20,0,30,40,100", "http://www.opengis.net/def/crs/OGC/1.3/CRS84", false)]
+    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/EPSG/0/3857", false)]
+    public void TryParse_WithBboxCrs_EnforcesSupportedCrsAndDimensionality(string bbox, string crs, bool expected)
+    {
+        var parsed = OgcBboxFilter.TryParse(bbox, crs, out var filter, out var error);
+
+        parsed.Should().Be(expected);
+        if (expected)
+        {
+            filter.Should().NotBeNull();
+            error.Should().BeNull();
+        }
+        else
+        {
+            filter.Should().BeNull();
+            error.Should().NotBeNullOrWhiteSpace();
+        }
+    }
+
+    [UnitTest]
     public void Intersects_TouchingEdges_AreInside()
     {
         var filter = new OgcBboxFilter { MinX = 0, MinY = 0, MaxX = 10, MaxY = 10, MinZ = 0, MaxZ = 100 };

@@ -101,6 +101,35 @@ public sealed class GeoVolumesHandlerTests
         projection.TryProject(new(scene, Scene: null)).Should().BeNull();
     }
 
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData(10, 55, 11, 50, 0, 10)]
+    [InlineData(10, 50, 11, 51, 90, 10)]
+    [InlineData(-181, 50, 11, 51, 0, 10)]
+    [InlineData(10, -91, 11, 51, 0, 10)]
+    [InlineData(double.NaN, 50, 11, 51, 0, 10)]
+    [InlineData(10, 50, 11, 51, 0, double.PositiveInfinity)]
+    public void TryProject_MalformedExtent_IsOmitted(
+        double xMin, double yMin, double xMax, double yMax, double zMin, double zMax)
+    {
+        var scene = BuildScene() with { Extent = new SceneExtent(xMin, yMin, xMax, yMax, zMin, zMax) };
+        var projection = new GeoVolumeCollectionProjection(BuildServices("serve.3d-tiles-scene"), BaseUrl);
+
+        projection.TryProject(new(scene, Scene: null)).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void TryProject_AntimeridianCrossingExtent_IsPreserved()
+    {
+        var scene = BuildScene() with { Extent = new SceneExtent(179, -10, -179, 10, 0, 50) };
+        var projection = new GeoVolumeCollectionProjection(BuildServices("serve.3d-tiles-scene"), BaseUrl);
+
+        var collection = projection.TryProject(new(scene, Scene: null));
+
+        collection.Should().NotBeNull();
+        collection!.Extent.Spatial!.BoundingBox[0].Should().Equal(179, -10, 0, -179, 10, 50);
+    }
+
     [UnitTest]
     public void TryProject_HostedScene_LinksToTheExistingTilesetRoute()
     {

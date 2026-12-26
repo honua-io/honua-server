@@ -51,6 +51,7 @@ internal static partial class I3sSceneServerEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .Produces(StatusCodes.Status500InternalServerError);
 
         endpoints.MapGet(
@@ -66,6 +67,7 @@ internal static partial class I3sSceneServerEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .Produces(StatusCodes.Status500InternalServerError);
 
         // I3S node-page traversal: a conformant SceneLayer client walks
@@ -122,6 +124,7 @@ internal static partial class I3sSceneServerEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .Produces(StatusCodes.Status500InternalServerError);
 
         endpoints.MapGet(
@@ -137,6 +140,7 @@ internal static partial class I3sSceneServerEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .Produces(StatusCodes.Status500InternalServerError);
 
         endpoints.MapGet(
@@ -561,6 +565,13 @@ internal static partial class I3sSceneServerEndpoints
         {
             var availability = await ResolveResourcesAsync(context, scene, cancellationToken).ConfigureAwait(false);
             var persistedType = await ResolveDatasetTypeAsync(context, scene, cancellationToken).ConfigureAwait(false);
+            if (persistedType == SceneDatasetType.HostedTiles && availability.Resources is null)
+            {
+                return StandardErrorHelpers.CreateUnprocessableEntity(
+                    context,
+                    availability.UnavailableNotice ?? "This scene is not available as I3S.");
+            }
+
             var persistedExtent = availability.Resources?.Extent
                 ?? await ResolveExtentAsync(context, scene, cancellationToken).ConfigureAwait(false);
             var persistedLayer = I3sSceneServiceBuilder.BuildPersistedLayer(scene, availability, persistedType, persistedExtent);
