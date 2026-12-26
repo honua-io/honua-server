@@ -152,9 +152,9 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
 
         var visible = await CaptureVisibleRowSnapshotAsync(identity.Value, row, cancellationToken)
             .ConfigureAwait(false);
-        if (visible is not null)
+        if (visible is { } snapshot)
         {
-            return visible;
+            return snapshot;
         }
 
         if (identity.Value.Publication?.PermanentFilter is null)
