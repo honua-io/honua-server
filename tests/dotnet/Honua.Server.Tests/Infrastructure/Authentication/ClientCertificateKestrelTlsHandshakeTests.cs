@@ -37,10 +37,10 @@ public sealed class ClientCertificateKestrelTlsHandshakeTests
     {
         using var ca = CreateCertificateAuthority(TrustedCaSubject);
         using var serverCert = CreateServerCertificate(ca);
-        using var clientCert = CreateClientCertificate(ca, "CN=kestrel-admin", AdminSanUri, expired: false);
+        using var clientCert = CreateValidClientCertificate(ca, "CN=kestrel-admin", AdminSanUri);
         var logger = new ObservationLogger();
 
-        await using var host = await StartServerAsync(ca, serverCert, logger, enforceTlsChainTrust: true);
+        await using var host = await StartTlsEnforcingServerAsync(ca, serverCert, logger);
         using var client = CreateTlsClient(serverCert, clientCert);
 
         using var response = await client.GetAsync($"{host.BaseUrl}/api/v1/admin/ping");
@@ -59,7 +59,7 @@ public sealed class ClientCertificateKestrelTlsHandshakeTests
         using var serverCert = CreateServerCertificate(ca);
         var logger = new ObservationLogger();
 
-        await using var host = await StartServerAsync(ca, serverCert, logger, enforceTlsChainTrust: true);
+        await using var host = await StartTlsEnforcingServerAsync(ca, serverCert, logger);
         using var client = CreateTlsClient(serverCert, clientCertificate: null);
 
         using var response = await client.GetAsync($"{host.BaseUrl}/api/v1/admin/ping");
@@ -75,10 +75,10 @@ public sealed class ClientCertificateKestrelTlsHandshakeTests
     {
         using var ca = CreateCertificateAuthority(TrustedCaSubject);
         using var serverCert = CreateServerCertificate(ca);
-        using var expiredClientCert = CreateClientCertificate(ca, "CN=kestrel-expired", AdminSanUri, expired: true);
+        using var expiredClientCert = CreateExpiredClientCertificate(ca, "CN=kestrel-expired", AdminSanUri);
         var logger = new ObservationLogger();
 
-        await using var host = await StartServerAsync(ca, serverCert, logger, enforceTlsChainTrust: true);
+        await using var host = await StartTlsEnforcingServerAsync(ca, serverCert, logger);
         using var client = CreateTlsClient(serverCert, expiredClientCert);
 
         var act = async () => await client.GetAsync($"{host.BaseUrl}/api/v1/admin/ping");
@@ -96,10 +96,10 @@ public sealed class ClientCertificateKestrelTlsHandshakeTests
         using var trustedCa = CreateCertificateAuthority(TrustedCaSubject);
         using var untrustedCa = CreateCertificateAuthority(UntrustedCaSubject);
         using var serverCert = CreateServerCertificate(trustedCa);
-        using var untrustedClientCert = CreateClientCertificate(untrustedCa, "CN=kestrel-untrusted", AdminSanUri, expired: false);
+        using var untrustedClientCert = CreateValidClientCertificate(untrustedCa, "CN=kestrel-untrusted", AdminSanUri);
         var logger = new ObservationLogger();
 
-        await using var host = await StartServerAsync(trustedCa, serverCert, logger, enforceTlsChainTrust: true);
+        await using var host = await StartTlsEnforcingServerAsync(trustedCa, serverCert, logger);
         using var client = CreateTlsClient(serverCert, untrustedClientCert);
 
         var act = async () => await client.GetAsync($"{host.BaseUrl}/api/v1/admin/ping");
@@ -121,10 +121,10 @@ public sealed class ClientCertificateKestrelTlsHandshakeTests
     {
         using var ca = CreateCertificateAuthority(TrustedCaSubject);
         using var serverCert = CreateServerCertificate(ca);
-        using var expiredClientCert = CreateClientCertificate(ca, "CN=kestrel-expired-app", AdminSanUri, expired: true);
+        using var expiredClientCert = CreateExpiredClientCertificate(ca, "CN=kestrel-expired-app", AdminSanUri);
         var logger = new ObservationLogger();
 
-        await using var host = await StartServerAsync(ca, serverCert, logger, enforceTlsChainTrust: false);
+        await using var host = await StartAppEnforcingServerAsync(ca, serverCert, logger);
         using var client = CreateTlsClient(serverCert, expiredClientCert);
 
         using var response = await client.GetAsync($"{host.BaseUrl}/api/v1/admin/ping");
@@ -140,10 +140,10 @@ public sealed class ClientCertificateKestrelTlsHandshakeTests
         using var trustedCa = CreateCertificateAuthority(TrustedCaSubject);
         using var untrustedCa = CreateCertificateAuthority(UntrustedCaSubject);
         using var serverCert = CreateServerCertificate(trustedCa);
-        using var untrustedClientCert = CreateClientCertificate(untrustedCa, "CN=kestrel-untrusted-app", AdminSanUri, expired: false);
+        using var untrustedClientCert = CreateValidClientCertificate(untrustedCa, "CN=kestrel-untrusted-app", AdminSanUri);
         var logger = new ObservationLogger();
 
-        await using var host = await StartServerAsync(trustedCa, serverCert, logger, enforceTlsChainTrust: false);
+        await using var host = await StartAppEnforcingServerAsync(trustedCa, serverCert, logger);
         using var client = CreateTlsClient(serverCert, untrustedClientCert);
 
         using var response = await client.GetAsync($"{host.BaseUrl}/api/v1/admin/ping");
@@ -153,68 +153,44 @@ public sealed class ClientCertificateKestrelTlsHandshakeTests
         doc.RootElement.GetProperty("code").GetString().Should().Be("client_certificate_untrusted_issuer");
     }
 
-    private static async Task<KestrelMtlsHost> StartServerAsync(
+    private static Task<KestrelMtlsHost> StartTlsEnforcingServerAsync(
         X509Certificate2 trustedCa,
         X509Certificate2 serverCert,
-        ILogger observationLogger,
-        bool enforceTlsChainTrust)
+        ILogger observationLogger)
     {
-        using var trustedCaPublic = X509CertificateLoader.LoadCertificate(trustedCa.RawData);
+        var caPublicBytes = trustedCa.RawData.ToArray();
+        return StartKestrelHostAsync(trustedCa, serverCert, https =>
+            https.ClientCertificateValidation = (cert, _, _) =>
+                ValidateWithObservedChain(cert, caPublicBytes, observationLogger));
+    }
+
+    private static Task<KestrelMtlsHost> StartAppEnforcingServerAsync(
+        X509Certificate2 trustedCa,
+        X509Certificate2 serverCert,
+        ILogger observationLogger)
+    {
+        return StartKestrelHostAsync(trustedCa, serverCert, https =>
+        {
+            https.ClientCertificateValidation = static (_, _, _) => true;
+            ClientCertificateTlsObservation.Configure(https, observationLogger);
+        });
+    }
+
+    private static async Task<KestrelMtlsHost> StartKestrelHostAsync(
+        X509Certificate2 trustedCa,
+        X509Certificate2 serverCert,
+        Action<HttpsConnectionAdapterOptions> configureValidation)
+    {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
-
-        var settings = new Dictionary<string, string?>
-        {
-            ["Capabilities:Experimental:Enabled"] = "false",
-            ["Capabilities:Experimental:security.mtls:Enabled"] = "true",
-            ["Authentication:ClientCertificates:Mode"] = "RequiredForAdmin",
-            ["Authentication:ClientCertificates:EnvironmentId"] = "prod",
-            ["Authentication:ClientCertificates:TrustProfiles:0:ProfileId"] = "kestrel-prod",
-            ["Authentication:ClientCertificates:TrustProfiles:0:EnvironmentId"] = "prod",
-            ["Authentication:ClientCertificates:TrustProfiles:0:Enabled"] = "true",
-            ["Authentication:ClientCertificates:TrustProfiles:0:AcceptedIssuerSubjects:0"] = trustedCa.Subject,
-            ["Authentication:ClientCertificates:TrustProfiles:0:CustomTrustAnchorCertificates:0"] = trustedCa.ExportCertificatePem(),
-            ["Authentication:ClientCertificates:TrustProfiles:0:RequireChainTrust"] = "true",
-            ["Authentication:ClientCertificates:TrustProfiles:0:RequireClientAuthenticationEku"] = "true",
-            ["Authentication:ClientCertificates:TrustProfiles:0:AllowedSanTypes:0"] = "SanUri",
-            ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MappingId"] = "kestrel-admin",
-            ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchType"] = "SanUri",
-            ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchValue"] = AdminSanUri,
-            ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:PrincipalId"] = AdminPrincipalId,
-            ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:DisplayName"] = "Kestrel Admin",
-            ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:Roles:0"] = "admin",
-        };
-        builder.Configuration.AddInMemoryCollection(settings);
-
-        var caPublicBytes = trustedCaPublic.RawData;
+        builder.Configuration.AddInMemoryCollection(BuildMtlsConfiguration(trustedCa));
         builder.WebHost.UseKestrel(kestrel =>
-        {
             kestrel.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(https =>
             {
                 https.ServerCertificate = serverCert;
                 https.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
-                https.ClientCertificateValidation = enforceTlsChainTrust
-                    ? (cert, _, _) =>
-                    {
-                        using var chain = new X509Chain();
-                        using var anchor = X509CertificateLoader.LoadCertificate(caPublicBytes);
-                        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-                        chain.ChainPolicy.CustomTrustStore.Add(anchor);
-                        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                        var valid = chain.Build(cert);
-                        var errors = valid ? SslPolicyErrors.None : SslPolicyErrors.RemoteCertificateChainErrors;
-                        var observedOptions = new HttpsConnectionAdapterOptions
-                        {
-                            ClientCertificateMode = ClientCertificateMode.AllowCertificate,
-                            ClientCertificateValidation = (_, _, policyErrors) => policyErrors == SslPolicyErrors.None,
-                        };
-                        ClientCertificateTlsObservation.Configure(observedOptions, observationLogger);
-                        return observedOptions.ClientCertificateValidation!(cert, chain, errors);
-                    }
-                    : (_, _, _) => true;
-            }));
-        });
-
+                configureValidation(https);
+            })));
         builder.Services.AddHonuaClientCertificateAuthentication(builder.Configuration);
 
         var app = builder.Build();
@@ -230,6 +206,49 @@ public sealed class ClientCertificateKestrelTlsHandshakeTests
             .Features.Get<IServerAddressesFeature>()!
             .Addresses.Single();
         return new KestrelMtlsHost(app, baseUrl);
+    }
+
+    private static Dictionary<string, string?> BuildMtlsConfiguration(X509Certificate2 trustedCa) => new()
+    {
+        ["Capabilities:Experimental:Enabled"] = "false",
+        ["Capabilities:Experimental:security.mtls:Enabled"] = "true",
+        ["Authentication:ClientCertificates:Mode"] = "RequiredForAdmin",
+        ["Authentication:ClientCertificates:EnvironmentId"] = "prod",
+        ["Authentication:ClientCertificates:TrustProfiles:0:ProfileId"] = "kestrel-prod",
+        ["Authentication:ClientCertificates:TrustProfiles:0:EnvironmentId"] = "prod",
+        ["Authentication:ClientCertificates:TrustProfiles:0:Enabled"] = "true",
+        ["Authentication:ClientCertificates:TrustProfiles:0:AcceptedIssuerSubjects:0"] = trustedCa.Subject,
+        ["Authentication:ClientCertificates:TrustProfiles:0:CustomTrustAnchorCertificates:0"] = trustedCa.ExportCertificatePem(),
+        ["Authentication:ClientCertificates:TrustProfiles:0:RequireChainTrust"] = "true",
+        ["Authentication:ClientCertificates:TrustProfiles:0:RequireClientAuthenticationEku"] = "true",
+        ["Authentication:ClientCertificates:TrustProfiles:0:AllowedSanTypes:0"] = "SanUri",
+        ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MappingId"] = "kestrel-admin",
+        ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchType"] = "SanUri",
+        ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchValue"] = AdminSanUri,
+        ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:PrincipalId"] = AdminPrincipalId,
+        ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:DisplayName"] = "Kestrel Admin",
+        ["Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:Roles:0"] = "admin",
+    };
+
+    private static bool ValidateWithObservedChain(
+        X509Certificate2 cert,
+        byte[] caPublicBytes,
+        ILogger observationLogger)
+    {
+        using var chain = new X509Chain();
+        using var anchor = X509CertificateLoader.LoadCertificate(caPublicBytes);
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(anchor);
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        var valid = chain.Build(cert);
+        var errors = valid ? SslPolicyErrors.None : SslPolicyErrors.RemoteCertificateChainErrors;
+        var observedOptions = new HttpsConnectionAdapterOptions
+        {
+            ClientCertificateMode = ClientCertificateMode.AllowCertificate,
+            ClientCertificateValidation = static (_, _, policyErrors) => policyErrors == SslPolicyErrors.None,
+        };
+        ClientCertificateTlsObservation.Configure(observedOptions, observationLogger);
+        return observedOptions.ClientCertificateValidation!(cert, chain, errors);
     }
 
     private static HttpClient CreateTlsClient(
@@ -301,28 +320,46 @@ public sealed class ClientCertificateKestrelTlsHandshakeTests
         return ReloadAsPkcs12(withKey);
     }
 
-    private static X509Certificate2 CreateClientCertificate(
+    private static X509Certificate2 CreateValidClientCertificate(
         X509Certificate2 ca,
         string subject,
-        string sanUri,
-        bool expired)
+        string sanUri)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return IssueClientCertificate(new ClientCertificateSpec(ca, subject, sanUri, now.AddDays(-2), now.AddDays(10)));
+    }
+
+    private static X509Certificate2 CreateExpiredClientCertificate(
+        X509Certificate2 ca,
+        string subject,
+        string sanUri)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return IssueClientCertificate(new ClientCertificateSpec(ca, subject, sanUri, now.AddDays(-10), now.AddDays(-1)));
+    }
+
+    private static X509Certificate2 IssueClientCertificate(ClientCertificateSpec spec)
     {
         using var key = RSA.Create(2048);
-        var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var request = new CertificateRequest(spec.Subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new Oid("1.3.6.1.5.5.7.3.2") },
             critical: false));
         var san = new SubjectAlternativeNameBuilder();
-        san.AddUri(new Uri(sanUri));
+        san.AddUri(new Uri(spec.SanUri));
         request.CertificateExtensions.Add(san.Build());
-        var now = DateTimeOffset.UtcNow;
-        var notBefore = expired ? now.AddDays(-10) : now.AddDays(-2);
-        var notAfter = expired ? now.AddDays(-1) : now.AddDays(10);
-        using var issued = request.Create(ca, notBefore, notAfter, Guid.NewGuid().ToByteArray());
+        using var issued = request.Create(spec.Ca, spec.NotBefore, spec.NotAfter, Guid.NewGuid().ToByteArray());
         using var withKey = issued.CopyWithPrivateKey(key);
         return ReloadAsPkcs12(withKey);
     }
+
+    private sealed record ClientCertificateSpec(
+        X509Certificate2 Ca,
+        string Subject,
+        string SanUri,
+        DateTimeOffset NotBefore,
+        DateTimeOffset NotAfter);
 
     private static X509Certificate2 ReloadAsPkcs12(X509Certificate2 certificate)
     {
