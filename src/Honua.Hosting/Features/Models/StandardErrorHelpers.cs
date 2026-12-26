@@ -229,6 +229,7 @@ internal static class StandardErrorHelpers
                 includeDebugInfo: includeDebugDetails);
         }
 
+        ServerErrorLog.RecordExceptionTelemetry(context, exception, errorResponse.StatusCode);
         return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);
     }
 

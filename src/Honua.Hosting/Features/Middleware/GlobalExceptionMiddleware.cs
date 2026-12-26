@@ -64,6 +64,7 @@ internal sealed class GlobalExceptionMiddleware(
 
         if (ex is CapabilityUnavailableException capabilityException)
         {
+            ServerErrorLog.RecordExceptionTelemetry(context, ex, StatusCodes.Status503ServiceUnavailable);
             LogUnhandledError(context, ex);
             await ProblemDetailsHelpers.CreateCapabilityUnavailableProblem(
                     context,
@@ -108,6 +109,7 @@ internal sealed class GlobalExceptionMiddleware(
     {
         if (statusCode >= StatusCodes.Status500InternalServerError)
         {
+            ServerErrorLog.RecordExceptionTelemetry(context, ex, statusCode);
             LogUnhandledError(context, ex);
             return;
         }

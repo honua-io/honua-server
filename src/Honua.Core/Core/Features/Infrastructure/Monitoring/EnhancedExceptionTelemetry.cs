@@ -167,11 +167,7 @@ public sealed partial class EnhancedExceptionTelemetry : IDisposable
         {
             var classification = ClassifyException(exception);
 
-            // Apply rate limiting for non-critical exceptions
-            if (classification.Severity != ExceptionSeverity.Critical && ShouldRateLimit(classification, exception))
-            {
-                return;
-            }
+            var isRateLimited = classification.Severity != ExceptionSeverity.Critical && ShouldRateLimit(classification, exception);
 
             var recordId = Guid.NewGuid().ToString("N");
             var properties = new Dictionary<string, object>();
@@ -236,17 +232,17 @@ public sealed partial class EnhancedExceptionTelemetry : IDisposable
                     LastOccurred = DateTime.UtcNow
                 });
 
-            // Add to recent exceptions queue
-            _recentExceptions.Enqueue(record);
-
-            // Maintain queue size
-            while (_recentExceptions.Count > _options.MaxRecentExceptions)
+            // Rate limiting omits repeats from the recent list and log while counts still include them.
+            if (!isRateLimited)
             {
-                _recentExceptions.TryDequeue(out _);
-            }
+                _recentExceptions.Enqueue(record);
+                while (_recentExceptions.Count > _options.MaxRecentExceptions)
+                {
+                    _recentExceptions.TryDequeue(out _);
+                }
 
-            // Log exception with enhanced context
-            LogException(exception, record, classification);
+                LogException(exception, record, classification);
+            }
         }
         // Intentional broad catch: exception telemetry is itself a side channel invoked while
         // handling another exception. A failure here must never mask or replace the original
