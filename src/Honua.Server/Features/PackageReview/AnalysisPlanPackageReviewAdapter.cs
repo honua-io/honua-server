@@ -58,6 +58,11 @@ internal sealed class AnalysisPlanPackageReviewAdapter : IPackageFamilyReviewAda
                 PackageReviewJsonContext.Default.AnalysisPlanPackagePayload);
             plan = ToDomainPlan(payload);
         }
+        catch (NotSupportedException)
+        {
+            findings.Add(InvalidPayloadFinding("Analysis plan payload JSON contains an unsupported or missing discriminator."));
+            return ValueTask.FromResult(new PackageFamilyReviewResult { Findings = findings });
+        }
         catch (JsonException)
         {
             findings.Add(InvalidPayloadFinding("Analysis plan payload JSON is malformed or has an unexpected shape."));
@@ -135,9 +140,9 @@ internal sealed class AnalysisPlanPackageReviewAdapter : IPackageFamilyReviewAda
                 previewPlan = ToPreviewPlan(plan);
                 estimate = new PackageEstimate
                 {
-                    DurationSeconds = dryRun.EstimatedDurationSeconds,
+                    DurationSeconds = dryRun.DurationEstimateAvailable ? dryRun.EstimatedDurationSeconds : null,
                     CostWeight = Math.Max(plan.Steps.Count, 1),
-                    Confidence = "medium"
+                    Confidence = dryRun.DurationEstimateAvailable ? "medium" : "low"
                 };
             }
             catch (GeoprocessingValidationException ex)

@@ -54,6 +54,28 @@ public sealed class PluginManifestTests
             .Should().Be(new Version(1, 2, 0));
     }
 
+    [Theory]
+    [InlineData("2", 2, 0, 0)]
+    [InlineData("1.2", 1, 2, 0)]
+    [InlineData("1.2.0+build.42", 1, 2, 0)]
+    [InlineData("1.2+build.7", 1, 2, 0)]
+    public void Manifest_ParsesShortAndBuildMetadataVersionsByNumericParts(
+        string raw,
+        int major,
+        int minor,
+        int build)
+    {
+        PluginManifest.FromAttribute(new PluginAttribute("p", raw)).Version
+            .Should().Be(new Version(major, minor, build));
+    }
+
+    [Fact]
+    public void Register_Succeeds_WhenShortOrBuildDependencyVersionMatchesMinimum()
+    {
+        using var provider = Build(p => p.Add<ShortVersionDependency>().Add<DependentPlugin>());
+        provider.GetRequiredService<PluginCatalog>().Plugins.Should().HaveCount(2);
+    }
+
     [Fact]
     public void Manifest_Throws_OnInvalidVersion()
     {
@@ -124,6 +146,13 @@ public sealed class PluginManifestTests
 
     [Plugin("base-dep", "2.1.0")]
     private sealed class GoodDependency : IFeatureValidator
+    {
+        public ValueTask<PluginValidationResult> ValidateAsync(Feature feature, PluginValidationContext context, CancellationToken cancellationToken)
+            => ValueTask.FromResult(PluginValidationResult.Success());
+    }
+
+    [Plugin("base-dep", "2+build.9")]
+    private sealed class ShortVersionDependency : IFeatureValidator
     {
         public ValueTask<PluginValidationResult> ValidateAsync(Feature feature, PluginValidationContext context, CancellationToken cancellationToken)
             => ValueTask.FromResult(PluginValidationResult.Success());
