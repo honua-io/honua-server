@@ -103,10 +103,12 @@ public sealed class AnalysisReportBuilderTests
                 summary: new ResultSummary { Title = "Incomplete analysis" },
                 errors: [new GeoprocessingError { Kind = GeoprocessingErrorKind.ExecutionFailed, Message = "worker crashed" }],
                 provenance: provenance)
-            : AnalysisResultPackage.CreateCancelled(
+            : AnalysisResultPackage.CreateCompleted(
                 resultPackageId: $"pkg-{processId}-{status}",
                 summary: new ResultSummary { Title = "Cancelled analysis" },
-                provenance: provenance);
+                artifacts: [],
+                workspaceRefs: [],
+                provenance: provenance) with { Status = GeoprocessingWorkflowStatus.Cancelled };
 
         var report = builder.Build($"job-{processId}-{status}", package);
 

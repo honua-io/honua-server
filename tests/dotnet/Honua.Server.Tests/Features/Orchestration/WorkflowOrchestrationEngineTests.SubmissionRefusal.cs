@@ -102,10 +102,16 @@ public sealed partial class WorkflowOrchestrationEngineTests
         DateTimeOffset now, string jobId) => new()
     {
         OperationId = jobId,
-        Kind = "geoprocessing",
         Status = Honua.Core.Features.ControlPlane.Domain.ExecutionJobStatus.Queued,
         CreatedAt = now,
-        UpdatedAt = now
+        UpdatedAt = now,
+        Spec = new Honua.Core.Features.ControlPlane.Domain.ExecutionJobSpec
+        {
+            Kind = Honua.Core.Features.ControlPlane.Domain.ExecutionJobKind.Geoprocessing,
+            TargetKind = Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.KubernetesJob,
+            Backend = "local",
+            WorkloadName = jobId
+        }
     };
 
     [UnitTest]
