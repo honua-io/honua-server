@@ -117,7 +117,7 @@ public sealed class TileOperationProviderRoutingTests
                 : p).ToArray();
         var provider = Substitute.For<IMetadataV2GraphProvider>();
         provider.GetCurrentAsync(Arg.Any<CancellationToken>())
-            .Returns(MetadataV2GraphSnapshot.Create(current.Graph with { Publications = disabled }));
+            .Returns(new MetadataV2GraphSnapshot(current.Graph with { Publications = disabled }, "etag", DateTimeOffset.UtcNow));
 
         var wholeService = await TileCacheTargetResolver.ResolveLayerIdsAsync(
             new TileOperationStartRequest { Operation = "seed", ServiceId = "svc" }, provider, CancellationToken.None);

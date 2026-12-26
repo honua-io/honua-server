@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics.CodeAnalysis;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
@@ -171,7 +172,9 @@ public sealed class PostgresTerrainPngTests
 
     private sealed class RecordingConnection(List<string> sql) : System.Data.Common.DbConnection
     {
-        public override string ConnectionString { get; set; } = string.Empty;
+        private string _connectionString = string.Empty;
+        [AllowNull]
+        public override string ConnectionString { get => _connectionString; set => _connectionString = value ?? string.Empty; }
         public override string Database => "test";
         public override string DataSource => "test";
         public override string ServerVersion => "16";
@@ -187,7 +190,9 @@ public sealed class PostgresTerrainPngTests
     private sealed class RecordingCommand(List<string> sql) : System.Data.Common.DbCommand
     {
         private readonly System.Data.Common.DbParameterCollection _parameters = new RecordingParameterCollection();
-        public override string CommandText { get; set; } = string.Empty;
+        private string _commandText = string.Empty;
+        [AllowNull]
+        public override string CommandText { get => _commandText; set => _commandText = value ?? string.Empty; }
         public override int CommandTimeout { get; set; }
         public override System.Data.CommandType CommandType { get; set; }
         public override bool DesignTimeVisible { get; set; }
@@ -212,9 +217,13 @@ public sealed class PostgresTerrainPngTests
         public override System.Data.DbType DbType { get; set; }
         public override System.Data.ParameterDirection Direction { get; set; }
         public override bool IsNullable { get; set; }
-        public override string ParameterName { get; set; } = string.Empty;
+        private string _parameterName = string.Empty;
+        private string _sourceColumn = string.Empty;
+        [AllowNull]
+        public override string ParameterName { get => _parameterName; set => _parameterName = value ?? string.Empty; }
         public override int Size { get; set; }
-        public override string SourceColumn { get; set; } = string.Empty;
+        [AllowNull]
+        public override string SourceColumn { get => _sourceColumn; set => _sourceColumn = value ?? string.Empty; }
         public override bool SourceColumnNullMapping { get; set; }
         public override object? Value { get; set; }
         public override void ResetDbType() { }
