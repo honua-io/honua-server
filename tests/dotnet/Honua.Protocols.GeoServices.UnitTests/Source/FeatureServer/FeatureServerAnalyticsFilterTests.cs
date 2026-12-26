@@ -203,7 +203,7 @@ public sealed class FeatureServerAnalyticsFilterTests
 
         error.Should().BeNull();
         query.SqlFilter.Should().NotBeNull();
-        query.SqlFilter!.Value.Sql.Should().Be("1 = 0");
+        query.SqlFilter!.Sql.Should().Be("1 = 0");
     }
 
     private static DefaultHttpContext AnalyticsContext(int? resolvedSrid)
