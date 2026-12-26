@@ -181,11 +181,13 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
             return McpConnectionDiscoveryProjection.Describe(_descriptor.OperationId, Name, _inputSchema);
 
         var readOnly = _descriptor.Policy.SideEffectClass == OperationSideEffectClass.ReadOnly;
+        var acceptsLoadMode = _descriptor.InputSchema.Any(static parameter =>
+            string.Equals(parameter.Name, "loadMode", StringComparison.OrdinalIgnoreCase));
         var destructive =
             _descriptor.ApprovalModel == OperationApprovalModel.OperatorGate
-            ||
-            _descriptor.Policy.SideEffectClass == OperationSideEffectClass.DestroysState
-            || _descriptor.Policy.BlastRadiusClass == OperationBlastRadiusClass.DeploymentScope;
+            || _descriptor.Policy.SideEffectClass == OperationSideEffectClass.DestroysState
+            || _descriptor.Policy.BlastRadiusClass == OperationBlastRadiusClass.DeploymentScope
+            || acceptsLoadMode;
 
         var title = _descriptor.Title;
         var annotations = readOnly
