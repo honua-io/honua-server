@@ -358,6 +358,10 @@ public sealed partial class ApplyEditsIdempotencyStoreTests
             return _inner.CompleteAsync(write, receiptRetention, cancellationToken);
         }
 
+        public Task<bool> ExtendAsync(
+            IdempotencyReservation reservation, TimeSpan reservationWindow, CancellationToken cancellationToken)
+            => _inner.ExtendAsync(reservation, reservationWindow, cancellationToken);
+
         public Task ReleaseAsync(IdempotencyReservation reservation, CancellationToken cancellationToken)
             => _inner.ReleaseAsync(reservation, cancellationToken);
     }

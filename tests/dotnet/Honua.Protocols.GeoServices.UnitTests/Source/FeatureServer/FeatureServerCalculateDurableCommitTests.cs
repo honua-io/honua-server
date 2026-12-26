@@ -43,7 +43,7 @@ public sealed class FeatureServerCalculateDurableCommitTests
 
         var committed = await handler.CommitAmbientEditTransactionAsync(ambient, CancellationToken.None);
 
-        committed.Should().BeTrue("the provider commit already succeeded");
+        committed.Should().Be(FeatureWriterTransactionCommitOutcome.Committed, "the provider commit already succeeded");
         ambient.PreserveReservations.Should().BeTrue();
         store.ReleasedTokens.Should().Equal("token-idle");
         (await store.TryReserveAsync(committedScope)).Should().BeNull(
@@ -68,7 +68,7 @@ public sealed class FeatureServerCalculateDurableCommitTests
 
         var committed = await handler.CommitAmbientEditTransactionAsync(ambient, CancellationToken.None);
 
-        committed.Should().BeTrue();
+        committed.Should().Be(FeatureWriterTransactionCommitOutcome.Committed);
         ambient.PreserveReservations.Should().BeTrue();
         store.ReleasedTokens.Should().BeEmpty();
         store.RecordedTokens.Should().Equal("token-hook");
@@ -87,7 +87,7 @@ public sealed class FeatureServerCalculateDurableCommitTests
 
         var committed = await handler.CommitAmbientEditTransactionAsync(ambient, CancellationToken.None);
 
-        committed.Should().BeFalse();
+        committed.Should().Be(FeatureWriterTransactionCommitOutcome.Unknown);
         ambient.PreserveReservations.Should().BeFalse();
         store.SetAttempts.Should().Be(0);
     }

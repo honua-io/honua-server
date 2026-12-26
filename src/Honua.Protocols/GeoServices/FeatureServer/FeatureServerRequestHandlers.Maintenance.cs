@@ -359,6 +359,9 @@ internal static partial class FeatureServerEndpoints
         {
             RollbackOnFailure = appendOptions.RollbackOnFailure,
             GdbVersion = gdbVersion,
+            Claim = heldReservation is { } claimScope && heldReservationToken is { } claimToken
+                ? idempotencyStore!.ClaimReceipt(claimScope, claimToken)
+                : null,
             Upsert = appendOptions.Upsert
                 ? new AppendUpsert(publication, new AppendUpsertTarget(callerResource!, upsertStorageLayerId!.Value, versionContext)
                 {
@@ -705,6 +708,10 @@ internal static partial class FeatureServerEndpoints
             heldReservationToken = reservationToken;
         }
 
+        var claim = heldReservation is { } claimScope && heldReservationToken is { } claimToken
+            ? idempotencyStore!.ClaimReceipt(claimScope, claimToken)
+            : null;
+
         // Each update carries the state token of the row its expressions were evaluated on, so a
         // row that another writer changed, or that stopped matching the where clause, fails the
         // write. The candidates are then re-read and re-evaluated, a bounded number of times.
@@ -760,7 +767,7 @@ internal static partial class FeatureServerEndpoints
                     editsHandler,
                     serviceId,
                     layerId,
-                    built.Updates!,
+                    built.Updates! with { Claim = claim },
                     gdbVersion,
                     editLimits,
                     batchSize,
@@ -920,13 +927,22 @@ internal static partial class FeatureServerEndpoints
 
                     state.CommitAttempted = true;
                     state.CommittedResponse = new CalculateResponse { Success = true, UpdatedFeatureCount = batchResult.UpdatedCount };
-                    return SharedEditStage.CommitThenReturn(CalculateSucceeded(batchResult.UpdatedCount));
+                    return SharedEditStage.CommitThenReturn(
+                        CalculateSucceeded(batchResult.UpdatedCount),
+                        updates.Claim is { } claim
+                            ? new AmbientEditAnswer(claim, DistributedApplyEditsIdempotencyStore.EncodeCalculate(claim.RequestFingerprint, state.CommittedResponse))
+                            : null);
                 },
                 CommitOutcomeUnknown = () =>
                 {
                     state.CommitUnknown = true;
                     state.CommittedResponse = null;
                     return CalculateUpdatedNothing();
+                },
+                Superseded = () =>
+                {
+                    state.CommittedResponse = null;
+                    return StandardErrorHelpers.CreateConflict(httpContext, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
                 },
             },
             cancellationToken).ConfigureAwait(false);
@@ -978,13 +994,14 @@ internal static partial class FeatureServerEndpoints
                 GdbVersion = gdbVersion,
                 Preconditions = batch.Preconditions is { } preconditions ? [.. preconditions] : default
             };
-            // Operation-level idempotency is already reserved and recorded by HandleCalculate, so suppress per-batch header reads.
+            // HandleCalculate holds the key for the whole operation. A shared transaction commits the answer itself.
+            var receipt = ambient is null ? EditReceipt.ForCalculate(updates.Claim) : null;
             var batchResult = await editsHandler.HandleApplyEditsAsync(
                 serviceId,
                 layerId,
                 applyRequest,
                 editLimits,
-                new ApplyEditsIdempotencyChoice(null),
+                new ApplyEditsIdempotencyChoice(null) { WriteOutcome = new EditWriteOutcome { Receipt = receipt } },
                 ambient,
                 cancellationToken).ConfigureAwait(false);
 

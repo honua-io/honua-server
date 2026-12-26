@@ -31,6 +31,9 @@ internal interface IApplyEditsIdempotencyStore
     // Release runs only for a known no-write, compares and deletes this token alone, and takes no cancellation token so a cancelled owner can still free its key; an ambiguous post-dispatch failure stays held because the rows may have committed.
     Task ReleaseAsync(ApplyEditsIdempotencyScope scope, string reservationToken);
 
+    // Null when this store has no receipt that can be committed together with an edit.
+    EditReceiptClaim? ClaimReceipt(ApplyEditsIdempotencyScope scope, string reservationToken) => null;
+
     Task<CalculateIdempotencyReceipt?> TryGetCalculateAsync(
         ApplyEditsIdempotencyScope scope,
         CancellationToken cancellationToken = default)
@@ -137,14 +140,28 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
         IIdempotencyReservationStore reservations,
         ILogger<DistributedApplyEditsIdempotencyStore> logger,
         TimeSpan? reservationWindow = null)
+        : this(new IdempotencyPayloadStore(reservations), logger, reservationWindow)
     {
-        _payloads = new IdempotencyPayloadStore(reservations);
+    }
+
+    public DistributedApplyEditsIdempotencyStore(
+        IdempotencyPayloadStore payloads,
+        ILogger<DistributedApplyEditsIdempotencyStore> logger,
+        TimeSpan? reservationWindow = null)
+    {
+        _payloads = payloads;
         _reservationWindow = reservationWindow is { } window && window > IdempotencyPayloadStore.ReservationWindow
             ? window
             : IdempotencyPayloadStore.ReservationWindow;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    public EditReceiptClaim ClaimReceipt(ApplyEditsIdempotencyScope scope, string reservationToken)
+        => new(_payloads, new IdempotencyReservation(BuildKey(scope), reservationToken))
+        {
+            RequestFingerprint = scope.RequestFingerprint,
+            OnStoreUnavailable = ex => LogUnavailable(scope, ex)
+        };
 
     public async Task<ApplyEditsReceipt?> TryGetAsync(
         ApplyEditsIdempotencyScope scope,
@@ -211,7 +228,7 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
         return _payloads.SetIfAbsentOrOwnedAsync(
             new IdempotencyReceiptWrite(
                 new IdempotencyReservation(BuildKey(scope), reservationToken),
-                EncodePayload(CalculateReceiptFormat, scope.RequestFingerprint, response, FeatureServerJsonContext.Default.CalculateResponse)),
+                EncodeCalculate(scope.RequestFingerprint, response)),
             ex => LogUnavailable(scope, ex),
             cancellationToken);
     }
@@ -243,7 +260,7 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
         return _payloads.SetIfAbsentOrOwnedAsync(
             new IdempotencyReceiptWrite(
                 new IdempotencyReservation(BuildKey(scope), reservationToken),
-                EncodePayload(ServiceApplyEditsReceiptFormat, scope.RequestFingerprint, response, FeatureServerJsonContext.Default.ServiceLayerEditResultArray)),
+                EncodeServiceEdits(scope.RequestFingerprint, response)),
             ex => LogUnavailable(scope, ex),
             cancellationToken);
     }
@@ -275,7 +292,7 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
         return _payloads.SetIfAbsentOrOwnedAsync(
             new IdempotencyReceiptWrite(
                 new IdempotencyReservation(BuildKey(scope), reservationToken),
-                EncodePayload(AppendReceiptFormat, scope.RequestFingerprint, response, FeatureServerJsonContext.Default.AppendResponse)),
+                EncodeAppend(scope.RequestFingerprint, response)),
             ex => LogUnavailable(scope, ex),
             cancellationToken);
     }
@@ -296,6 +313,15 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
 
     internal static byte[] Encode(string requestFingerprint, ApplyEditsResponse response)
         => EncodePayload(ReceiptFormat, requestFingerprint, response, FeatureServerJsonContext.Default.ApplyEditsResponse);
+
+    internal static byte[] EncodeCalculate(string requestFingerprint, CalculateResponse response)
+        => EncodePayload(CalculateReceiptFormat, requestFingerprint, response, FeatureServerJsonContext.Default.CalculateResponse);
+
+    internal static byte[] EncodeServiceEdits(string requestFingerprint, ServiceLayerEditResult[] response)
+        => EncodePayload(ServiceApplyEditsReceiptFormat, requestFingerprint, response, FeatureServerJsonContext.Default.ServiceLayerEditResultArray);
+
+    internal static byte[] EncodeAppend(string requestFingerprint, AppendResponse response)
+        => EncodePayload(AppendReceiptFormat, requestFingerprint, response, FeatureServerJsonContext.Default.AppendResponse);
 
     private static byte[] EncodePayload<T>(byte format, string requestFingerprint, T response, JsonTypeInfo<T> typeInfo)
         => [format, .. Convert.FromHexString(requestFingerprint), .. JsonSerializer.SerializeToUtf8Bytes(response, typeInfo)];
@@ -356,6 +382,12 @@ internal readonly record struct ApplyEditsIdempotencyChoice(string? Key, string?
 internal sealed class EditWriteOutcome
 {
     public bool MayHaveCommitted { get; set; }
+
+    // Set when the edits were refused because another request holds or has used the key.
+    public bool KeyConflict { get; set; }
+
+    // Supplied by a caller that holds its own key: its answer is committed together with these edits.
+    public EditReceipt? Receipt { get; set; }
 }
 
 internal static class ApplyEditsIdempotency
@@ -368,7 +400,7 @@ internal static class ApplyEditsIdempotency
         "The Idempotency-Key was already used for a different request. Send new edits with a new Idempotency-Key.";
 
     public const string ConcurrentRequestConflictMessage =
-        "A concurrent request with the same Idempotency-Key is already being processed. Retry after a brief delay.";
+        "An earlier request with the same Idempotency-Key is still being processed, or its outcome is not known. Retry after a brief delay; if the conflict stays, query the layer before you send the edits with a new key.";
 
     public static bool TryResolveKey(HttpContext httpContext, out string? key, out string? error)
     {

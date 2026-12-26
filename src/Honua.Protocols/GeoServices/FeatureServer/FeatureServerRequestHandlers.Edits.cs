@@ -331,6 +331,7 @@ internal static partial class FeatureServerEndpoints
         IApplyEditsIdempotencyStore? idempotencyStore = null;
         ApplyEditsIdempotencyScope? heldReservation = null;
         string? heldReservationToken = null;
+        EditReceipt? receipt = null;
         if (idempotencyKey is not null)
         {
             if (IdempotencyCaller.Resolve(context) is not { } caller)
@@ -368,6 +369,7 @@ internal static partial class FeatureServerEndpoints
 
             heldReservation = idempotencyScope;
             heldReservationToken = reservationToken;
+            receipt = EditReceipt.ForApplyEdits(idempotencyStore.ClaimReceipt(idempotencyScope, reservationToken));
         }
 
         var mayHaveCommitted = false;
@@ -431,7 +433,7 @@ internal static partial class FeatureServerEndpoints
                 layerId,
                 request,
                 editLimits,
-                new ApplyEditsIdempotencyChoice(null),
+                new ApplyEditsIdempotencyChoice(null) { WriteOutcome = new EditWriteOutcome { Receipt = receipt } },
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (idempotencyStore is not null && heldReservation is { } recordScope && heldReservationToken is { } recordToken)
@@ -883,6 +885,7 @@ internal static partial class FeatureServerEndpoints
 
         IApplyEditsIdempotencyStore? idempotencyStore = null;
         ApplyEditsIdempotencyScope? heldReservation = null;
+        EditReceiptClaim? claim = null;
         string? heldReservationToken = null;
         if (idempotencyKey is not null)
         {
@@ -917,6 +920,7 @@ internal static partial class FeatureServerEndpoints
                 return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
             }
 
+            claim = idempotencyStore.ClaimReceipt(serviceScope, reservationToken);
             heldReservation = serviceScope;
             heldReservationToken = reservationToken;
         }
@@ -936,7 +940,8 @@ internal static partial class FeatureServerEndpoints
                         Layers = orderedLayers,
                         SharedOptions = sharedOptions,
                         EditLimits = editLimits,
-                        EditsHandler = editsHandler
+                        EditsHandler = editsHandler,
+                        Claim = claim
                     },
                     cancellationToken).ConfigureAwait(false);
                 mayHaveCommitted = outcome.MayHaveCommitted;
@@ -959,13 +964,19 @@ internal static partial class FeatureServerEndpoints
             for (var i = 0; i < orderedLayers.Length; i++)
             {
                 var entry = orderedLayers[i];
+                var layerKey = LayerKeyOf(heldReservation);
                 var layerResult = await editsHandler.HandleApplyEditsAsync(
                     serviceId,
                     entry.Id,
                     CreateLayerApplyEditsRequest(entry, sharedOptions),
                     editLimits,
-                    new ApplyEditsIdempotencyChoice(null),
+                    layerKey,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (layerKey.WriteOutcome!.KeyConflict)
+                {
+                    mayHaveCommitted = false;
+                    return layerResult;
+                }
 
                 // Extract the ApplyEditsResponse from the IResult
                 if (layerResult is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult)

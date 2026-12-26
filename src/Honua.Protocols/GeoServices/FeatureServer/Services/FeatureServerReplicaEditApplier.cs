@@ -33,7 +33,6 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
     {
         var publicLayerId = batch.PublicLayerId;
         var edits = batch.Edits;
-        var withheldEditsFailure = batch.WithheldEditsFailure;
         if (ReceiptTracker is not null && !_trackingLayer)
         {
             return await ExecuteTrackedAsync(
@@ -70,7 +69,12 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
         using var evidenceScope = FeatureOperationEvidenceScope.Begin();
         LastApplyDispatched = true;
         var editResult = await _editsHandler.HandleApplyEditsAsync(
-            batch.ServiceId, publicLayerId, request, _editLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
+            batch.ServiceId,
+            publicLayerId,
+            request,
+            _editLimits,
+            new ApplyEditsIdempotencyChoice(null) { WriteOutcome = new EditWriteOutcome { Receipt = LayerReceipt(batch, partitioned) } },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (editResult is not JsonHttpResult<ApplyEditsResponse> { Value: { } response })
         {
@@ -84,11 +88,29 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             };
         }
 
-        if (response.AddResults is { Length: > 0 } addResults)
+        if (AddResultsOf(publicLayerId, response) is { } addResults)
         {
-            _addResults.Add(new ServiceLayerEditResult { Id = publicLayerId, AddResults = addResults });
+            _addResults.Add(addResults);
         }
 
+        return DescribeLayer(batch, partitioned, response);
+    }
+
+    private EditReceipt? LayerReceipt(ReplicaLayerEditBatch batch, PartitionedEdits partitioned)
+        => ReceiptTracker?.ReceiptFor(batch.PublicLayerId, response => new ReplicaUploadLayerReceipts.LayerOutcome(
+            DescribeLayer(batch, partitioned, response), AddResultsOf(batch.PublicLayerId, response)));
+
+    private static ServiceLayerEditResult? AddResultsOf(int publicLayerId, ApplyEditsResponse response)
+        => response.AddResults is { Length: > 0 } addResults
+            ? new ServiceLayerEditResult { Id = publicLayerId, AddResults = addResults }
+            : null;
+
+    private static ReplicaLayerApplyResult DescribeLayer(
+        ReplicaLayerEditBatch batch,
+        PartitionedEdits partitioned,
+        ApplyEditsResponse response)
+    {
+        var withheldEditsFailure = batch.WithheldEditsFailure;
         var appliedAdds = CountSuccessful(response.AddResults);
         var appliedUpdates = CountSuccessful(response.UpdateResults);
         var appliedDeletes = CountSuccessful(response.DeleteResults);
@@ -98,14 +120,14 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             || HasFailure(response.UpdateResults)
             || HasFailure(response.DeleteResults);
 
-        var evidence = ImmutableArray.CreateBuilder<ImmutableArray<FeatureOperationEvidence>>(edits.Length);
-        evidence.Count = edits.Length;
+        var evidence = ImmutableArray.CreateBuilder<ImmutableArray<FeatureOperationEvidence>>(batch.Edits.Length);
+        evidence.Count = batch.Edits.Length;
         AppendOperationEvidence(evidence, response.AddResults, partitioned.AddSlots);
         AppendOperationEvidence(evidence, response.UpdateResults, partitioned.UpdateSlots);
         AppendOperationEvidence(evidence, response.DeleteResults, partitioned.DeleteSlots);
 
         return new ReplicaLayerApplyResult(
-            publicLayerId,
+            batch.PublicLayerId,
             appliedAdds,
             appliedUpdates,
             appliedDeletes,

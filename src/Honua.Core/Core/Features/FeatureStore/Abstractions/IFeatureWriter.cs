@@ -10,6 +10,9 @@ namespace Honua.Core.Features.FeatureStore.Abstractions;
 
 public interface IFeatureWriter
 {
+    // True when the receipt overload of ApplyEditsAsync stores the receipt in the transaction of the edit.
+    bool SupportsDurableReceipts => false;
+
     Task<IFeatureWriterTransaction> BeginTransactionAsync(
         IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
         CancellationToken cancellationToken = default)

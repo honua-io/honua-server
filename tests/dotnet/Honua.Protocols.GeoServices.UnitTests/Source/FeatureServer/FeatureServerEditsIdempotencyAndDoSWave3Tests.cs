@@ -222,7 +222,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         resp1.DeleteResults!.Select(static r => r.ObjectId).Should().Equal(10L, 20L);
         var queriesAfterFirst = harness.QueryCallCount;
         queriesAfterFirst.Should().BeGreaterThan(0);
-        harness.Writer.ApplyCallCount.Should().Be(1);
+        harness.Writer.TransactionCommitCount.Should().Be(1);
 
         // Now Attempt 1 has deleted those rows, so the DB returns 0 rows.
         harness.SetQueryResults();
@@ -234,13 +234,13 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         resp2.DeleteResults.Should().HaveCount(2);
         resp2.DeleteResults!.Select(static r => r.ObjectId).Should().Equal(10L, 20L);
         harness.QueryCallCount.Should().Be(queriesAfterFirst, "replay must short-circuit before querying candidate rows");
-        harness.Writer.ApplyCallCount.Should().Be(1);
+        harness.Writer.TransactionCommitCount.Should().Be(1);
 
         // Attempt 3 (reused key with a DIFFERENT 0-match filter): must return 409 Conflict!
         var (status3, body3) = await harness.PostFilteredDeleteAsync("1=0", idempotencyKey: "del-k1");
         AssertGeoServicesConflict(status3, body3);
         harness.QueryCallCount.Should().Be(queriesAfterFirst);
-        harness.Writer.ApplyCallCount.Should().Be(1);
+        harness.Writer.TransactionCommitCount.Should().Be(1);
     }
 
     [UnitTest]
@@ -265,7 +265,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         var resp2 = JsonSerializer.Deserialize(body2, FeatureServerJsonContext.Default.ApplyEditsResponse)!;
         resp2.DeleteResults.Should().BeEmpty();
         harness.QueryCallCount.Should().Be(1);
-        harness.Writer.ApplyCallCount.Should().Be(0);
+        harness.Writer.TransactionCommitCount.Should().Be(0);
 
         // Reusing the key with a different filter must return 409 Conflict.
         var (status3, body3) = await harness.PostFilteredDeleteAsync("name='other'", idempotencyKey: "del-empty-k1");
@@ -293,7 +293,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         resp1.UpdatedFeatureCount.Should().Be(2);
         var queriesAfterFirst = harness.QueryCallCount;
         queriesAfterFirst.Should().BeGreaterThan(0);
-        harness.Writer.ApplyCallCount.Should().Be(1);
+        harness.Writer.TransactionCommitCount.Should().Be(1);
 
         // Case A: 0-match retry after Attempt 1 mutated all rows -> must replay updatedFeatureCount=2 without querying!
         harness.SetQueryResults();
@@ -302,7 +302,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         var resp2 = JsonSerializer.Deserialize(body2, FeatureServerJsonContext.Default.CalculateResponse)!;
         resp2.UpdatedFeatureCount.Should().Be(2);
         harness.QueryCallCount.Should().Be(queriesAfterFirst);
-        harness.Writer.ApplyCallCount.Should().Be(1);
+        harness.Writer.TransactionCommitCount.Should().Be(1);
 
         // Case B: Batch-count growth (5 new matching rows = 3 batches) -> must STILL replay updatedFeatureCount=2 without applying batch 2+!
         harness.SetQueryResults(
@@ -314,7 +314,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         var resp3 = JsonSerializer.Deserialize(body3, FeatureServerJsonContext.Default.CalculateResponse)!;
         resp3.UpdatedFeatureCount.Should().Be(2);
         harness.QueryCallCount.Should().Be(queriesAfterFirst);
-        harness.Writer.ApplyCallCount.Should().Be(1);
+        harness.Writer.TransactionCommitCount.Should().Be(1);
 
         // Case C: Reused key with a different 0-match filter -> must return 409 Conflict!
         harness.SetQueryResults();
@@ -343,7 +343,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         status1.Should().Be(StatusCodes.Status200OK, body1);
         var resp1 = JsonSerializer.Deserialize(body1, FeatureServerJsonContext.Default.ServiceLayerEditResultArray)!;
         resp1.Select(static l => l.Id).Should().Equal(0, 1);
-        harness.Writer.ApplyCallCount.Should().Be(2);
+        harness.Writer.TransactionCommitCount.Should().Be(2);
 
         // Attempt 2: exact retry replays recorded ServiceLayerEditResult[] with zero new writes.
         var (status2, body2) = await harness.PostServiceApplyEditsAsync(
@@ -353,7 +353,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         resp2.Select(static l => l.Id).Should().Equal(0, 1);
         resp2[0].AddResults![0].ObjectId.Should().Be(resp1[0].AddResults![0].ObjectId);
         resp2[1].AddResults![0].ObjectId.Should().Be(resp1[1].AddResults![0].ObjectId);
-        harness.Writer.ApplyCallCount.Should().Be(2);
+        harness.Writer.TransactionCommitCount.Should().Be(2);
 
         // Attempt 3: reusing key with disjoint layer [layer 0, layer 2] must return 409 Conflict and write NOTHING to layer 2!
         const string disjointBody = """
@@ -365,7 +365,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         var (status3, body3) = await harness.PostServiceApplyEditsAsync(
             disjointBody, queryString: "?rollbackOnFailure=false", idempotencyKey: "svc-k1");
         AssertGeoServicesConflict(status3, body3);
-        harness.Writer.ApplyCallCount.Should().Be(2, "reused key must never commit edits to a disjoint layer");
+        harness.Writer.TransactionCommitCount.Should().Be(2, "reused key must never commit edits to a disjoint layer");
 
         // Attempt 4: reusing key with modified layer 1 must return 409 Conflict (NOT 200 with swallowed error!).
         const string modifiedLayer1Body = """
@@ -377,7 +377,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         var (status4, body4) = await harness.PostServiceApplyEditsAsync(
             modifiedLayer1Body, queryString: "?rollbackOnFailure=false", idempotencyKey: "svc-k1");
         AssertGeoServicesConflict(status4, body4);
-        harness.Writer.ApplyCallCount.Should().Be(2);
+        harness.Writer.TransactionCommitCount.Should().Be(2);
     }
 
     [UnitTest]
@@ -411,7 +411,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         var (status3, body3) = await harness.PostServiceApplyEditsAsync(
             singleLayerBody, queryString: "?rollbackOnFailure=true", idempotencyKey: "svc-mode-k1");
         AssertGeoServicesConflict(status3, body3);
-        harness.Writer.ApplyCallCount.Should().Be(0);
+        harness.Writer.TransactionCommitCount.Should().Be(1);
     }
 
     [UnitTest]
@@ -423,7 +423,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         var (svcStatus, svcBody) = await harness.PostServiceApplyEditsAsync(
             serviceSingleLayer, queryString: "?rollbackOnFailure=false", idempotencyKey: "same-raw-key");
         svcStatus.Should().Be(StatusCodes.Status200OK, svcBody);
-        harness.Writer.ApplyCallCount.Should().Be(1);
+        harness.Writer.TransactionCommitCount.Should().Be(1);
 
         // Standalone layer 0 applyEdits with the exact same raw key must NOT collide with the service-level receipt.
         var standaloneResult = await harness.InvokeStandaloneLayerApplyEditsAsync(
@@ -437,7 +437,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
         standaloneResult.Status.Should().Be(StatusCodes.Status200OK, standaloneResult.Body);
         var layerResp = JsonSerializer.Deserialize(standaloneResult.Body, FeatureServerJsonContext.Default.ApplyEditsResponse)!;
         layerResp.Success.Should().BeTrue();
-        harness.Writer.ApplyCallCount.Should().Be(2);
+        harness.Writer.TransactionCommitCount.Should().Be(2);
     }
 
     // ─── Helpers ───────────────────────────────────────────────────────────────

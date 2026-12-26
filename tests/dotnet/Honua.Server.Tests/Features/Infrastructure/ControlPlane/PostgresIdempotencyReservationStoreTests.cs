@@ -35,6 +35,24 @@ public sealed class PostgresIdempotencyReservationStoreTests(DatabaseFixtureAdap
     }
 
     [IntegrationTest]
+    public async Task ExtendAsync_ByTheOwner_KeepsTheKeyFromEveryNodePastTheFirstWindow()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateIdempotencyReservationStore();
+        var scopeKey = NewScopeKey();
+        var shortWindow = TimeSpan.FromSeconds(2);
+        var reservation = (await store.TryReserveAsync(scopeKey, shortWindow, CancellationToken.None))!.Value;
+
+        (await store.ExtendAsync(reservation, _receiptRetention, CancellationToken.None)).Should().BeTrue();
+        await Task.Delay(shortWindow + TimeSpan.FromMilliseconds(200));
+
+        var otherNode = harness.CreateIdempotencyReservationStore();
+        (await otherNode.TryReserveAsync(scopeKey, _reservationWindow, CancellationToken.None)).Should().BeNull();
+        (await otherNode.ExtendAsync(reservation with { ReservationToken = "another-request" }, _receiptRetention, CancellationToken.None))
+            .Should().BeFalse();
+    }
+
+    [IntegrationTest]
     public async Task CompleteAsync_ByTheOwner_StoresTheReceiptForEveryNode()
     {
         await using var harness = await CreateHarnessAsync();

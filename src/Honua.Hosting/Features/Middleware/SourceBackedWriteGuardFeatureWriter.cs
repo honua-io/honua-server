@@ -52,6 +52,8 @@ public sealed class SourceBackedWriteGuardFeatureWriter(IFeatureWriter inner, IM
         return await inner.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
     }
 
+    public bool SupportsDurableReceipts => inner.SupportsDurableReceipts;
+
     public async Task<FeatureEditApplication> ApplyEditsAsync(
         int layerId,
         FeatureEditBatch editBatch,

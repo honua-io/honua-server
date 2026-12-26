@@ -405,6 +405,16 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
     // read the store through it, even after later changes are offered live.
     internal void MarkUnrelayed(long generation) => InterlockedMax(ref _storeReadRequiredThrough, generation);
 
+    // Called when a store read stopped at a change it could not decide on. Frames offered to the
+    // session meanwhile may have been discarded, so the read covers them too.
+    internal void RequireStoreRead(Guid sessionId, long cursor)
+    {
+        if (_sessions.TryGetValue(sessionId, out var entry))
+        {
+            entry.RequireStoreRead(Math.Max(cursor, Interlocked.Read(ref _broadcastStartedThrough)));
+        }
+    }
+
     private long _storeReadRequiredThrough;
 
     // Null when the session must read the store. Otherwise the cursor it may move to without one:
@@ -510,6 +520,7 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
     {
         var parsedProperties = parse.Properties;
         var propertiesParsed = parse.Parsed;
+        var routes = _routabilityGuard?.ValidRoutes;
         var matches = entry.GetMatchingSubscriptions(
             message.Envelope,
             message.GeometryEnvelope,
@@ -520,7 +531,8 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
         parse.Parsed = propertiesParsed;
         if (matches.Length == 0)
         {
-            if (entry.AnyRejectedByRoutability(message.Envelope))
+            if (entry.AnyRejectedByRoutability(message.Envelope)
+                || !ReferenceEquals(routes, _routabilityGuard?.ValidRoutes))
             {
                 entry.RequireStoreRead(message.Envelope.Cursor);
             }
@@ -704,6 +716,9 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
         return _sessions.TryGetValue(sessionId, out var entry)
             && entry.TryAdvanceSubscriptionPollCursor(subscriptionId, generation, cursor);
     }
+
+    public FeatureStreamDeliveredCursorWindow? GetDeliveredWindow(Guid sessionId, string subscriptionId, long generation)
+        => _sessions.TryGetValue(sessionId, out var entry) ? entry.GetDeliveredWindow(subscriptionId, generation) : null;
 
     public bool TryMarkSubscriptionLiveDelivered(Guid sessionId, string subscriptionId, long generation, long cursor)
     {
@@ -1204,18 +1219,21 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
             }
         }
 
-        public bool TryMarkSubscriptionLiveDelivered(string subscriptionId, long generation, long cursor)
+        public FeatureStreamDeliveredCursorWindow? GetDeliveredWindow(string subscriptionId, long generation)
         {
-            FeatureStreamDeliveredCursorWindow? window;
             lock (_subscriptionLock)
             {
-                if (!_subscriptions.TryGetValue(subscriptionId, out var current) ||
-                    current.Generation != generation)
-                {
-                    return false;
-                }
+                return _subscriptions.TryGetValue(subscriptionId, out var current) && current.Generation == generation
+                    ? current.DeliveredWindow
+                    : null;
+            }
+        }
 
-                window = current.DeliveredWindow;
+        public bool TryMarkSubscriptionLiveDelivered(string subscriptionId, long generation, long cursor)
+        {
+            if (GetDeliveredWindow(subscriptionId, generation) is not { } window)
+            {
+                return false;
             }
 
             window.MarkDelivered(cursor);
@@ -1223,21 +1241,7 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
         }
 
         public bool IsSubscriptionCursorHandled(string subscriptionId, long generation, long cursor)
-        {
-            FeatureStreamDeliveredCursorWindow? window;
-            lock (_subscriptionLock)
-            {
-                if (!_subscriptions.TryGetValue(subscriptionId, out var current) ||
-                    current.Generation != generation)
-                {
-                    return false;
-                }
-
-                window = current.DeliveredWindow;
-            }
-
-            return window.IsHandled(cursor);
-        }
+            => GetDeliveredWindow(subscriptionId, generation)?.IsHandled(cursor) ?? false;
 
         public SubscriptionMatch[] GetMatchingSubscriptions(
             FeatureStreamEnvelope envelope,

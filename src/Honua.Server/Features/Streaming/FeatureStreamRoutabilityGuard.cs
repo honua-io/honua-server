@@ -14,7 +14,10 @@ internal sealed class FeatureStreamRoutabilityGuard
 
     public long BeginRefresh() => Interlocked.Increment(ref _nextRefreshGeneration);
 
-    public bool HasValidState => Volatile.Read(ref _state).IsValid;
+    public bool HasValidState => ValidRoutes is not null;
+
+    // Identifies the routes in use, so that a caller can tell whether they changed during a check.
+    public object? ValidRoutes => Volatile.Read(ref _state) is { IsValid: true } state ? state : null;
 
     public ValueTask<MetadataV2GraphSnapshot> RefreshAsync(
         IMetadataV2GraphProvider provider,
@@ -37,8 +40,9 @@ internal sealed class FeatureStreamRoutabilityGuard
             Update(refreshGeneration, snapshot);
             return snapshot;
         }
-        catch
+        catch when (!cancellationToken.IsCancellationRequested)
         {
+            // A caller that stops waiting says nothing about the routes that other sessions use.
             Invalidate(refreshGeneration);
             throw;
         }
