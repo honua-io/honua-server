@@ -219,7 +219,7 @@ public sealed class GeoServicesTemporalQueryBuilderTests
         Honua.Core.Queries.Filters.BinaryOperator expectedStartBoundOp,
         Honua.Core.Queries.Filters.BinaryOperator expectedEndBoundOp)
     {
-        foreach (var resource in new[] { BuildTemporalResource(), BuildStartOnlyTemporalResource() })
+        foreach (var resource in new[] { BuildIntervalTemporalResource(), BuildTemporalResource() })
         {
             var expression = GeoServicesTemporalQueryBuilder.BuildTemporalExpression(
                 "0,86400000", timeRelation, resource);
@@ -233,18 +233,20 @@ public sealed class GeoServicesTemporalQueryBuilderTests
         }
     }
 
-    private static MetadataV2Object BuildStartOnlyTemporalResource()
+    private static MetadataV2Object BuildIntervalTemporalResource()
         => new()
         {
-            Metadata = new MetadataV2ObjectMetadata { Id = "res-start-only", Name = "start_only_layer" },
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-interval", Name = "interval_layer" },
+            Type = MetadataV2ObjectType.FeatureDataset,
             SchemaFields =
             [
                 new MetadataV2Field { Name = "start_time", Type = MetadataV2FieldType.DateTime },
+                new MetadataV2Field { Name = "end_time", Type = MetadataV2FieldType.DateTime },
             ],
-            Extensions = new Dictionary<string, System.Text.Json.JsonElement>
+            Temporal = new MetadataV2ObjectTemporal
             {
-                ["timeInfo"] = System.Text.Json.JsonElement.Parse(
-                    """{"startTimeField":"start_time"}"""),
+                StartTimeField = "start_time",
+                EndTimeField = "end_time",
             },
         };
 
