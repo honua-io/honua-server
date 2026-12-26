@@ -222,6 +222,39 @@ public partial class GeoServerImportEndpointTests : IAsyncLifetime
         (await response.Content.ReadAsStringAsync()).Should().Contain("passwordSecretReference");
     }
 
+    [IntegrationTheory]
+    [Endpoint("POST /api/v1/admin/import/geoserver/start")]
+    [InlineData("overwriteExisting")]
+    [InlineData("maxRetries")]
+    [InlineData("batchSize")]
+    [InlineData("unsupportedDataStoreBehavior")]
+    [InlineData("unsupportedLayerBehavior")]
+    [InlineData("continueOnResourceFailure")]
+    [InlineData("workspaceNameMappings")]
+    [InlineData("defaultWorkspaceName")]
+    public async Task Start_WithUnsupportedOption_ReturnsBadRequestExplainingActualBehavior(string option)
+    {
+        var client = await GetDefaultClientAsync();
+        object body = option switch
+        {
+            "overwriteExisting" => new { GeoServerRestUrl = "https://example.com/geoserver/rest", DryRun = true, OverwriteExisting = true },
+            "maxRetries" => new { GeoServerRestUrl = "https://example.com/geoserver/rest", DryRun = true, MaxRetries = 5 },
+            "batchSize" => new { GeoServerRestUrl = "https://example.com/geoserver/rest", DryRun = true, BatchSize = 25 },
+            "unsupportedDataStoreBehavior" => new { GeoServerRestUrl = "https://example.com/geoserver/rest", DryRun = true, ImportOptions = new { UnsupportedDataStoreBehavior = UnsupportedResourceBehavior.FailImport } },
+            "unsupportedLayerBehavior" => new { GeoServerRestUrl = "https://example.com/geoserver/rest", DryRun = true, ImportOptions = new { UnsupportedLayerBehavior = UnsupportedResourceBehavior.Skip } },
+            "continueOnResourceFailure" => new { GeoServerRestUrl = "https://example.com/geoserver/rest", DryRun = true, ImportOptions = new { ContinueOnResourceFailure = false } },
+            "workspaceNameMappings" => new { GeoServerRestUrl = "https://example.com/geoserver/rest", DryRun = true, ImportOptions = new { WorkspaceNameMappings = new Dictionary<string, string> { ["src"] = "dst" } } },
+            "defaultWorkspaceName" => new { GeoServerRestUrl = "https://example.com/geoserver/rest", DryRun = true, ImportOptions = new { DefaultWorkspaceName = "custom-ws" } },
+            _ => throw new ArgumentOutOfRangeException(nameof(option))
+        };
+
+        var response = await client.PostAsJsonAsync("/api/v1/admin/import/geoserver/start", body);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(option);
+        _importService.ImportRequests.Should().BeEmpty();
+    }
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/geoserver/start")]
     public async Task Start_WithSecretReferencePassword_DoesNotPersistPlaintextSecrets_AndWorkerReceivesResolvedValue()

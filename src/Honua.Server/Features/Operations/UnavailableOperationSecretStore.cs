@@ -17,6 +17,9 @@ internal sealed class UnavailableOperationSecretStore : IOperationSecretStore
     public OperationSecretReference Store(OperationSecretBinding binding, string name, string value, TimeSpan? ttl = null)
         => throw Unavailable();
 
+    public string? Read(OperationSecretReference reference, OperationSecretBinding binding)
+        => null;
+
     public string? Consume(OperationSecretReference reference, OperationSecretBinding binding)
         => null;
 }

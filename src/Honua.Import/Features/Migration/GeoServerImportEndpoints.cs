@@ -228,6 +228,12 @@ internal static partial class GeoServerImportEndpoints
             return;
         }
 
+        if (ValidateSupportedImportOptions(request) is { } unsupportedOptionError)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, unsupportedOptionError, StatusCodes.Status400BadRequest);
+            return;
+        }
+
         var queuedCredentialValidationError = ValidateQueuedCredentialRequest(context, request);
         if (queuedCredentialValidationError != null)
         {
@@ -333,6 +339,62 @@ internal static partial class GeoServerImportEndpoints
             Log.ImportStartFailed(GetLogger(context), request.GeoServerRestUrl, ex);
             await AdminResponseWriter.WriteErrorAsync(context, "Failed to queue import job", StatusCodes.Status500InternalServerError);
         }
+    }
+
+    private static string? ValidateSupportedImportOptions(GeoServerImportApiRequest request)
+    {
+        if (request.OverwriteExisting == true)
+        {
+            return "overwriteExisting=true is not supported for GeoServer imports; existing resources are kept and not replaced.";
+        }
+
+        if (request.MaxRetries is { } maxRetries && maxRetries != 3)
+        {
+            return "maxRetries is not supported for GeoServer imports; each request uses the client's fixed retry behavior instead.";
+        }
+
+        if (request.BatchSize is { } batchSize && batchSize != 10)
+        {
+            return "batchSize is not supported for GeoServer imports; resources are imported individually instead.";
+        }
+
+        return ValidateSupportedNestedOptions(request.ImportOptions);
+    }
+
+    private static string? ValidateSupportedNestedOptions(GeoServerImportApiOptions? options)
+    {
+        if (options is null)
+        {
+            return null;
+        }
+
+        if (options.UnsupportedDataStoreBehavior is { } dataStoreBehavior && dataStoreBehavior != UnsupportedResourceBehavior.LogWarning)
+        {
+            return "importOptions.unsupportedDataStoreBehavior is not supported for GeoServer imports; unsupported data stores are always recorded with warnings.";
+        }
+
+        if (options.UnsupportedLayerBehavior is { } layerBehavior && layerBehavior != UnsupportedResourceBehavior.LogWarning)
+        {
+            return "importOptions.unsupportedLayerBehavior is not supported for GeoServer imports; unsupported layers are always recorded with warnings.";
+        }
+
+        if (options.ContinueOnResourceFailure == false)
+        {
+            return "importOptions.continueOnResourceFailure=false is not supported for GeoServer imports; the importer continues past per-resource failures and records them on the job.";
+        }
+
+        if (options.WorkspaceNameMappings is { Count: > 0 })
+        {
+            return "importOptions.workspaceNameMappings is not supported for GeoServer imports; source workspace names are kept unchanged.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.DefaultWorkspaceName) &&
+            !string.Equals(options.DefaultWorkspaceName, "geoserver-import", StringComparison.Ordinal))
+        {
+            return "importOptions.defaultWorkspaceName is not supported for GeoServer imports; source workspace names are kept unchanged.";
+        }
+
+        return null;
     }
 
     private static string? ValidateQueuedCredentialRequest(HttpContext context, GeoServerImportApiRequest request)

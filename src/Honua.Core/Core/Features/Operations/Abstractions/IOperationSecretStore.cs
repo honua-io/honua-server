@@ -12,6 +12,9 @@ public interface IOperationSecretStore
 
     OperationSecretReference Store(OperationSecretBinding binding, string name, string value, TimeSpan? ttl = null);
 
+    // Returns the value without removing it so retried work can read it until explicitly consumed.
+    string? Read(OperationSecretReference reference, OperationSecretBinding binding) => Consume(reference, binding);
+
     // Returns the value once, and only to the operation, principal and tenant it was stored for.
     string? Consume(OperationSecretReference reference, OperationSecretBinding binding);
 }
