@@ -218,7 +218,8 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         var root = document.RootElement;
         if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var error))
         {
-            error.GetProperty("code").GetInt32().Should().BeOneOf(501, 503);
+            // Request validation already ran; the shared Community fixture returns 402 and hosts without h3-pg return 501/503.
+            error.GetProperty("code").GetInt32().Should().BeOneOf(402, 501, 503);
             return;
         }
 
