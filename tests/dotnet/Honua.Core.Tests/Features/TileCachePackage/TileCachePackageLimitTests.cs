@@ -64,8 +64,8 @@ public sealed class TileCachePackageLimitTests
     public void DecodeCompactV2Bundle_DoesNotDoubleChargeDecompressionBudget()
     {
         // Calling DecodeCompactV2Bundle directly after ReadBounded already deducted the full
-        // bundle length ensures non-overlapping tile ranges are not charged a second time
-        // (which previously rejected valid packages above ~1 GiB against the 2 GiB cap).
+        // bundle length ensures non-overlapping tile ranges are not charged a second time,
+        // keeping valid packages up to the 2 GiB cap accepted.
         var bundle = BundleOfOneByteTiles();
 
         var tiles = GeoServicesTileCachePackageReader

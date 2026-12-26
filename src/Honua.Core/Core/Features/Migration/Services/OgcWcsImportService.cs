@@ -42,10 +42,7 @@ public sealed partial class OgcWcsImportService
             throw new ArgumentException("ServiceUrl is required.", nameof(request));
         }
 
-        var requestedVersion = !string.IsNullOrWhiteSpace(request.Version)
-            ? request.Version
-            : OgcCoverageImportService.TryGetSupportedWcsVersion(request.Inventory.Source.Version);
-        var resolvedVersion = NormalizeVersion(requestedVersion);
+        var resolvedVersion = ResolveVersion(request);
         var negotiatedFormat = NormalizeOutputFormat(request.OutputFormat);
         var isAutomatedFormat = IsGeoTiffFormat(negotiatedFormat);
 
@@ -93,6 +90,11 @@ public sealed partial class OgcWcsImportService
             StyleDiagnostics = coverageResult.StyleDiagnostics
         };
     }
+
+    private static string ResolveVersion(OgcWcsImportRequest request)
+        => NormalizeVersion(!string.IsNullOrWhiteSpace(request.Version)
+            ? request.Version
+            : OgcCoverageImportService.TryGetSupportedWcsVersion(request.Inventory.Source.Version));
 
     private static string NormalizeVersion(string? version)
     {
