@@ -190,7 +190,11 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
         var query = new FeatureQuery { SpatialReferenceSrid = 3857, EnforcedMaskedFields = tileCase.MaskedFields is null ? null : [.. tileCase.MaskedFields] };
         var tileRequest = new MvtTileRequest
         {
-            LayerId = 1, X = 0, Y = 0, Z = tileCase.Zoom, Query = query,
+            LayerId = 1,
+            X = 0,
+            Y = 0,
+            Z = tileCase.Zoom,
+            Query = query,
             TileOptions = new TileOptions { SimplifyZoom = 10, TileBuffer = 64, TileExtent = 4096 },
             TileLimits = new TileLimits { MaxFeaturesPerTile = 100 }
         };
