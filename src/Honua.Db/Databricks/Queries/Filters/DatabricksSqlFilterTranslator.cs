@@ -47,7 +47,7 @@ internal sealed class DatabricksSqlFilterTranslator : SqlFilterExpressionVisitor
 
         if (binary.Operator == BinaryOperator.Div)
         {
-            return $"TRUNC(({left}) / ({right}))";
+            return $"TRUNCATE(({left}) / ({right}), 0)";
         }
 
         var op = binary.Operator switch
