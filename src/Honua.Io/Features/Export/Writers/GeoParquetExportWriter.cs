@@ -107,7 +107,7 @@ internal static class GeoParquetExportWriter
             {
                 Name = field.Name,
                 Type = MapToMetadataFieldType(field.Type),
-                Nullable = field.Nullable
+                Nullable = true
             })
             .ToList();
         string? primaryGeometryField = null;

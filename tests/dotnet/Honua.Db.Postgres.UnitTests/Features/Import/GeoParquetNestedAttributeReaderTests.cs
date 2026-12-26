@@ -236,6 +236,24 @@ public sealed class GeoParquetNestedAttributeReaderTests
     }
 
     [UnitTest]
+    public async Task ReadRowGroupAsync_NonFiniteFloatsAndDoubles_AreKeptAsText()
+    {
+        var f = new FloatArray.Builder()
+            .Append(float.NaN).Append(float.PositiveInfinity).Append(float.NegativeInfinity).Append(1.5f).Build();
+        var d = new DoubleArray.Builder()
+            .Append(double.NaN).Append(double.PositiveInfinity).Append(double.NegativeInfinity).Append(2.5).Build();
+        await using var stream = WriteArrowColumn(Struct(("f", f), ("d", d)));
+
+        var values = await ReadValuesAsync(stream);
+
+        values.Should().Equal(
+            "{\"f\":\"NaN\",\"d\":\"NaN\"}",
+            "{\"f\":\"Infinity\",\"d\":\"Infinity\"}",
+            "{\"f\":\"-Infinity\",\"d\":\"-Infinity\"}",
+            "{\"f\":1.5,\"d\":2.5}");
+    }
+
+    [UnitTest]
     public async Task ReadRowGroupAsync_ColumnDataOverMemoryLimit_Rejects()
     {
         var element = new DataField<int?>("element");

@@ -43,10 +43,16 @@ internal static class ShapefilePolygons
         }
     }
 
+    private enum RingWinding
+    {
+        Standard,
+        Inverted
+    }
+
     private static IFeature Rebuild(IFeature feature, IReadOnlyList<Coordinate[]> rings)
     {
         var read = feature.Geometry;
-        var (assembled, asWritten) = rings.Count > 0 ? Assemble(rings, read) : (read, false);
+        var (assembled, asWritten) = rings.Count > 0 ? Assemble(rings, read, RingWinding.Standard) : (read, false);
         if (assembled.IsEmpty)
         {
             return UnreadableSourceFeature.Unplaced("every ring of the shape has fewer than 4 points");
@@ -58,13 +64,36 @@ internal static class ShapefilePolygons
             return feature;
         }
 
+        if (rings.Count > 0 && TryRebuildInverted(feature, rings) is { } inverted)
+        {
+            return inverted;
+        }
+
+        return FixOrReject(feature, assembled);
+    }
+
+    private static IFeature? TryRebuildInverted(IFeature feature, IReadOnlyList<Coordinate[]> rings)
+    {
+        var (inverted, asWritten) = Assemble(rings, feature.Geometry, RingWinding.Inverted);
+        if (!asWritten || !inverted.IsValid || inverted.IsEmpty)
+        {
+            return null;
+        }
+
+        return ImportGeometryRepair.LimitReason(inverted) is { } tooComplex
+            ? new RejectedSourceRow(feature.Attributes, ImportRowCategories.GeometryTooLarge, tooComplex)
+            : new RepairedSourceGeometryFeature(inverted, feature.Attributes);
+    }
+
+    private static IFeature FixOrReject(IFeature feature, NtsGeometry assembled)
+    {
         if (ImportGeometryRepair.LimitReason(assembled) is { } tooComplex)
         {
             return new RejectedSourceRow(feature.Attributes, ImportRowCategories.GeometryTooLarge, tooComplex);
         }
 
         var repaired = GeometryFixer.Fix(assembled);
-        repaired.SRID = read.SRID;
+        repaired.SRID = feature.Geometry.SRID;
         if (repaired.IsEmpty)
         {
             feature.Geometry = assembled;
@@ -74,7 +103,10 @@ internal static class ShapefilePolygons
         return new RepairedSourceGeometryFeature(repaired, feature.Attributes);
     }
 
-    private static (NtsGeometry Geometry, bool AsWritten) Assemble(IReadOnlyList<Coordinate[]> rings, NtsGeometry read)
+    private static (NtsGeometry Geometry, bool AsWritten) Assemble(
+        IReadOnlyList<Coordinate[]> rings,
+        NtsGeometry read,
+        RingWinding winding)
     {
         var factory = read.Factory;
         var shells = new List<LinearRing>();
@@ -90,14 +122,10 @@ internal static class ShapefilePolygons
             }
 
             var ring = factory.CreateLinearRing(closed);
-            if (Orientation.IsCCW(ring.CoordinateSequence))
-            {
-                holes.Add(ring);
-            }
-            else
-            {
-                shells.Add(ring);
-            }
+            var isHole = winding == RingWinding.Standard
+                ? Orientation.IsCCW(ring.CoordinateSequence)
+                : !Orientation.IsCCW(ring.CoordinateSequence);
+            (isHole ? holes : shells).Add(ring);
         }
 
         var polygons = BuildPolygons(shells, holes);

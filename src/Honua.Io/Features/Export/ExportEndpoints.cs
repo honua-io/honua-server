@@ -7,6 +7,7 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -293,7 +294,12 @@ internal static partial class ExportEndpoints
         try
         {
             await using var features = await ExportFeatureStream.ReadFirstRowAsync(
-                ExportObjectIds.Fill(streamingStore.StreamFeaturesAsync(storageLayerId, query, cancellationToken), objectIdFieldName),
+                ExportObjectIds.Fill(
+                    streamingStore.StreamFeaturesAsync(
+                        storageLayerId,
+                        query with { StatementBudget = JobTimeoutPolicy.LongRunning.MaxDuration },
+                        cancellationToken),
+                    objectIdFieldName),
                 cancellationToken).ConfigureAwait(false);
 
             // CSV and GeoJSON are dispatched through the IFeatureOutputFormat contract: the built-in

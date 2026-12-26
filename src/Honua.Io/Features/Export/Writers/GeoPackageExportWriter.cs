@@ -175,8 +175,7 @@ internal static class GeoPackageExportWriter
         foreach (var field in fields)
         {
             var sqliteType = MapSqliteType(field.Type);
-            var nullable = field.Nullable ? "" : " NOT NULL";
-            columns.Add($"{SqlIdentifier.QuoteIdentifier(field.Name)} {sqliteType}{nullable}");
+            columns.Add($"{SqlIdentifier.QuoteIdentifier(field.Name)} {sqliteType}");
         }
 
         await using var cmd = connection.CreateCommand();
