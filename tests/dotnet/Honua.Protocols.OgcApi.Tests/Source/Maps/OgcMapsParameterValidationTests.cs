@@ -31,7 +31,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/collections/{TestLayerId}/map?f=png&bbox=-180,-90,180,90");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (256, 128));
         bitmap.Should().NotBeNull();
     }
 
@@ -73,7 +73,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/collections/{TestLayerId}/map?bbox=-180,-90,180,90");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (256, 128));
         bitmap.Should().NotBeNull();
     }
 
@@ -89,7 +89,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/collections/{TestLayerId}/map?width=512&height=512&bbox=-180,-90,180,90&f=png");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 512, 512);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (512, 512));
         bitmap.Should().NotBeNull();
     }
 
@@ -101,7 +101,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/collections/{TestLayerId}/map?width=1&height=1&bbox=-180,-90,180,90&f=png");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 1, 1);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (1, 1));
         bitmap.Should().NotBeNull();
     }
 
@@ -113,7 +113,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/collections/{TestLayerId}/map?width=4096&height=4096&bbox=-180,-90,180,90&f=png");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 4096, 4096);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (4096, 4096));
         bitmap.Should().NotBeNull();
     }
 
@@ -126,7 +126,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/collections/{TestLayerId}/map?bbox=-180,-90,180,90&f=png");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (256, 128));
         bitmap.Should().NotBeNull();
     }
 
@@ -155,7 +155,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
             $"/ogc/maps/collections/{TestLayerId}/map" +
             "?bbox=-20037508,-20037508,20037508,20037508&bbox-crs=EPSG:3857&f=png");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 256, 256);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (256, 256));
         bitmap.Should().NotBeNull();
     }
 
@@ -168,7 +168,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
             $"/ogc/maps/collections/{TestLayerId}/map" +
             "?bbox=-90,-180,90,180&bbox-crs=%5BEPSG:4326%5D&f=png");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (256, 128));
         bitmap.Should().NotBeNull();
     }
 
@@ -199,7 +199,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
             $"/ogc/maps/collections/{TestLayerId}/map" +
             "?bbox=-180,-90,180,90&f=png&bgcolor=0xFF0000&transparent=false");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (256, 128));
         var backgroundPixel = bitmap.GetPixel(0, 0);
         backgroundPixel.Red.Should().Be(255);
         backgroundPixel.Green.Should().Be(0);
@@ -220,7 +220,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
             $"/ogc/maps/collections/{TestLayerId}/map" +
             "?bbox=-180,-90,180,90&f=jpeg&quality=1");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/jpeg", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/jpeg", (256, 128));
         bitmap.Should().NotBeNull();
     }
 
@@ -233,7 +233,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
             $"/ogc/maps/collections/{TestLayerId}/map" +
             "?bbox=-180,-90,180,90&f=jpeg&quality=100");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/jpeg", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/jpeg", (256, 128));
         bitmap.Should().NotBeNull();
     }
 
@@ -287,7 +287,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/map?collections={TestLayerId}&bbox=-180,-90,180,90&f=png");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (256, 128));
         bitmap.Should().NotBeNull();
     }
 
@@ -299,7 +299,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/map?collections={TestLayerId},{TestLayerId}&bbox=-180,-90,180,90&f=png");
 
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (256, 128));
         bitmap.Should().NotBeNull();
     }
 
@@ -312,7 +312,7 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
             $"/ogc/maps/map?collections=%20{TestLayerId}%20,%20{TestLayerId}%20&bbox=-180,-90,180,90&f=png");
 
         // Whitespace should be trimmed during parsing.
-        using var bitmap = await AssertDecodedMapAsync(response, "image/png", 256, 128);
+        using var bitmap = await AssertDecodedMapAsync(response, "image/png", (256, 128));
         bitmap.Should().NotBeNull();
     }
 
@@ -328,14 +328,13 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
     private static async Task<SKBitmap> AssertDecodedMapAsync(
         HttpResponseMessage response,
         string expectedMediaType,
-        int expectedWidth,
-        int expectedHeight)
+        (int Width, int Height) expectedSize)
     {
         var bytes = await AssertEncodedMapAsync(response, expectedMediaType);
         var bitmap = SKBitmap.Decode(bytes);
         bitmap.Should().NotBeNull("response bytes must decode as a valid raster image");
-        bitmap.Width.Should().Be(expectedWidth);
-        bitmap.Height.Should().Be(expectedHeight);
+        bitmap.Width.Should().Be(expectedSize.Width);
+        bitmap.Height.Should().Be(expectedSize.Height);
         return bitmap;
     }
 
