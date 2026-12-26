@@ -85,8 +85,9 @@ internal sealed class CustomCodeSubmitCoordinator(
                 $"Declared scope entry '{target}' exceeds the submitter's permissions and cannot be granted to custom code.");
         }
 
-        var principalId = principal.Identity?.Name ?? string.Empty;
-        var ownerScope = new CustomCodeOwnerScope(principalId, tenantId, roles, grants, declaredScope);
+        var ownerScope = WithIdentity(
+            new CustomCodeOwnerScope(principal.Identity?.Name ?? string.Empty, tenantId, roles, grants, declaredScope),
+            principal);
 
         // Server-set the per-job output prefix; never honor a caller-supplied value
         // so user code cannot redirect its outputs outside its isolated prefix.
@@ -97,14 +98,7 @@ internal sealed class CustomCodeSubmitCoordinator(
         // effective grant can only narrow.
         var expiresAt = DateTimeOffset.UtcNow + ResolveJobTimeout(specParams, options) + options.TokenGrace;
         var issuance = await _tokenIssuer.IssueAsync(
-            new ScopedJobTokenRequest(
-                PrincipalId: principalId,
-                TenantId: tenantId,
-                Roles: roles,
-                Grants: grants,
-                JobId: jobId,
-                ResourceScope: declaredScope,
-                ExpiresAt: expiresAt),
+            CreateTokenRequest(ownerScope, jobId, expiresAt),
             cancellationToken).ConfigureAwait(false);
 
         // Inject the token + base URL via the env.* pass-through.
@@ -174,6 +168,28 @@ internal sealed class CustomCodeSubmitCoordinator(
 
         return options.JobTimeout;
     }
+
+    private static CustomCodeOwnerScope WithIdentity(CustomCodeOwnerScope ownerScope, ClaimsPrincipal principal)
+        => ownerScope with
+        {
+            SubjectId = CustomCodeOwnerScopeCapture.ResolveSubjectId(principal),
+            PrincipalName = CustomCodeOwnerScopeCapture.ResolvePrincipalName(principal),
+        };
+
+    private static ScopedJobTokenRequest CreateTokenRequest(
+        CustomCodeOwnerScope ownerScope, string jobId, DateTimeOffset expiresAt)
+        => new(
+            PrincipalId: ownerScope.PrincipalId,
+            TenantId: ownerScope.TenantId,
+            Roles: ownerScope.Roles,
+            Grants: ownerScope.Grants,
+            JobId: jobId,
+            ResourceScope: ownerScope.DeclaredScope,
+            ExpiresAt: expiresAt)
+        {
+            SubjectId = ownerScope.SubjectId,
+            PrincipalName = ownerScope.PrincipalName,
+        };
 
     private static List<string> SnapshotGrants(ClaimsPrincipal principal) =>
         principal.FindAll(PermissionClaimType)

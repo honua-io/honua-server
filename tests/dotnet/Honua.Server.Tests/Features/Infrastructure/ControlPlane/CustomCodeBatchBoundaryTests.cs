@@ -59,11 +59,18 @@ public sealed class CustomCodeBatchBoundaryTests
             .Returns(call => new ScopedJobTokenIssuance("capability-" + call.Arg<ScopedJobTokenRequest>().Attempt, DateTimeOffset.UtcNow.AddHours(1)));
         var backend = new AwsBatchComputeBackend(client, Options.Create(new AwsBatchExecutionOptions()),
             NullLogger<AwsBatchComputeBackend>.Instance, issuer);
-        var owner = new CustomCodeOwnerScope("owner", "tenant", [], [], []);
+        var owner = new CustomCodeOwnerScope("owner", "tenant", [], [], [])
+        {
+            SubjectId = "sub-owner-42",
+            PrincipalName = "Owner Name",
+        };
         var job = AwsBatchComputeBackendTests.CreateJob() with { Audit = new OperationAuditInfo { CustomCodeOwnerScope = owner } };
         var prepared = await backend.PrepareSubmissionAsync(job, CancellationToken.None);
         var startDeadline = DateTimeOffset.FromUnixTimeSeconds(long.Parse(prepared!["env.HONUA_JOB_START_DEADLINE"], System.Globalization.CultureInfo.InvariantCulture));
-        await issuer.Received(1).IssueAsync(Arg.Is<ScopedJobTokenRequest>(request => request.ExpiresAt > startDeadline.AddHours(1)), Arg.Any<CancellationToken>());
+        await issuer.Received(1).IssueAsync(Arg.Is<ScopedJobTokenRequest>(request =>
+            request.ExpiresAt > startDeadline.AddHours(1)
+            && request.SubjectId == "sub-owner-42"
+            && request.PrincipalName == "Owner Name"), Arg.Any<CancellationToken>());
         var firstParameters = job.Spec.Parameters.Concat(prepared!).ToDictionary(pair => pair.Key, pair => pair.Value);
         var first = await backend.StartAsync(job with { Spec = job.Spec with { Parameters = firstParameters } });
         Assert.Equal("1", first.ResolvedParameters!["env.HONUA_JOB_ATTEMPT"]);
@@ -82,7 +89,11 @@ public sealed class CustomCodeBatchBoundaryTests
             retryJob with { Spec = job.Spec with { Parameters = retryParameters } }, CancellationToken.None);
         await issuer.Received(1).RevokeAsync("capability-1", Arg.Any<CancellationToken>());
         await issuer.Received(1).IssueAsync(Arg.Is<ScopedJobTokenRequest>(request =>
-            request.Attempt == 2 && request.JobId == job.OperationId && request.TenantId == "tenant"), Arg.Any<CancellationToken>());
+            request.Attempt == 2
+            && request.JobId == job.OperationId
+            && request.TenantId == "tenant"
+            && request.SubjectId == "sub-owner-42"
+            && request.PrincipalName == "Owner Name"), Arg.Any<CancellationToken>());
     }
 
     [UnitTest]

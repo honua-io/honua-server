@@ -30,6 +30,10 @@ public sealed record ScopedJobTokenRequest(
     DateTimeOffset ExpiresAt)
 {
     public int Attempt { get; init; }
+
+    public string? SubjectId { get; init; }
+
+    public string? PrincipalName { get; init; }
 }
 
 public sealed record ScopedJobTokenIssuance(string Token, DateTimeOffset ExpiresAt);

@@ -55,6 +55,8 @@ internal sealed partial class ScopedJobTokenIssuer(
         var record = new ScopedJobTokenRecord
         {
             PrincipalId = request.PrincipalId,
+            SubjectId = string.IsNullOrWhiteSpace(request.SubjectId) ? null : request.SubjectId,
+            PrincipalName = string.IsNullOrWhiteSpace(request.PrincipalName) ? null : request.PrincipalName,
             // TenantId is taken from the pinned snapshot only; it is never
             // re-derived from a callback-supplied value (invariant #2).
             TenantId = request.TenantId,
@@ -137,10 +139,12 @@ internal sealed partial class ScopedJobTokenIssuer(
 
     private static ClaimsPrincipal ProjectPrincipal(ScopedJobTokenRecord record)
     {
+        var name = string.IsNullOrWhiteSpace(record.PrincipalName) ? record.PrincipalId : record.PrincipalName;
+        var subject = string.IsNullOrWhiteSpace(record.SubjectId) ? record.PrincipalId : record.SubjectId;
         var claims = new List<Claim>
         {
-            new(ClaimTypes.Name, record.PrincipalId),
-            new(ClaimTypes.NameIdentifier, record.PrincipalId),
+            new(ClaimTypes.Name, name),
+            new(ClaimTypes.NameIdentifier, subject),
             new("auth_type", AuthTypeClaimValue),
             new(JobIdClaimType, record.JobId),
         };
@@ -196,6 +200,10 @@ internal sealed partial class ScopedJobTokenIssuer(
 internal sealed class ScopedJobTokenRecord
 {
     public required string PrincipalId { get; init; }
+
+    public string? SubjectId { get; init; }
+
+    public string? PrincipalName { get; init; }
 
     public string? TenantId { get; init; }
 

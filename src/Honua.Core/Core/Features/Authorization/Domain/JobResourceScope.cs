@@ -20,4 +20,9 @@ public sealed record CustomCodeOwnerScope(
     string? TenantId,
     IReadOnlyList<string> Roles,
     IReadOnlyList<string> Grants,
-    IReadOnlyList<JobResourceScopeEntry> DeclaredScope);
+    IReadOnlyList<JobResourceScopeEntry> DeclaredScope)
+{
+    public string? SubjectId { get; init; }
+
+    public string? PrincipalName { get; init; }
+}
