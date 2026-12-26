@@ -114,6 +114,7 @@ internal sealed class ProposalStatusResource : IMcpResource
             Summary = proposal.Plan.Summary,
             RiskLevel = proposal.Plan.RiskLevel.ToString(),
             Diff = shown.Plan.Diff,
+            ExecutionPayload = isProposer ? shown.Plan.ExecutionPayload : null,
             DryRun = proposal.Plan.DryRun,
             BlockingReasons = proposal.Plan.BlockingReasons,
             Warnings = proposal.Plan.Warnings,
