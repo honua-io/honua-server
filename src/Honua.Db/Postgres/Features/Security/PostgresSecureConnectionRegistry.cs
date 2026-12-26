@@ -290,6 +290,8 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
                 secret_ref = @secret_ref,
                 secret_type = @secret_type,
                 is_active = @is_active,
+                last_health_check = @last_health_check,
+                health_status = @health_status,
                 updated_at = NOW()
             WHERE connection_id = @connection_id
             """;
@@ -301,6 +303,8 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
             command.CommandText = sql;
             AddConnectionParameters(command, connection);
+            command.Parameters.Add(new NpgsqlParameter("@last_health_check", connection.LastHealthCheck is { } checkedAt ? checkedAt : DBNull.Value));
+            command.Parameters.Add(new NpgsqlParameter("@health_status", ToLowerString(connection.HealthStatus)));
 
             var rowsAffected = await command.ExecuteNonQueryAsync(cancellationToken);
 
