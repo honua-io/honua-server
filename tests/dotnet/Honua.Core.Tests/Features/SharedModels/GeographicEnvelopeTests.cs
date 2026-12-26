@@ -95,4 +95,19 @@ public sealed class GeographicEnvelopeTests
         normalized.West.Should().Be(0d);
         normalized.East.Should().BeLessThan(0d);
     }
+
+    [UnitTheory]
+    [InlineData(-179.6d, 180.0d, -179.6d, 180.0d)]
+    [InlineData(-180.0d, 179.9d, -180.0d, 179.9d)]
+    [InlineData(180.4d, 540.0d, -179.6d, 180.0d)]
+    public void TryNormalize_EnvelopeNarrowerThanWorld_KeepsRequestedEastBound(
+        double minX, double maxX, double expectedWest, double expectedEast)
+    {
+        var ok = GeographicEnvelope.TryNormalize(minX, -10d, maxX, 10d, out var normalized, out _);
+
+        ok.Should().BeTrue();
+        normalized.CrossesAntimeridian.Should().BeFalse();
+        normalized.West.Should().Be(expectedWest);
+        normalized.East.Should().Be(expectedEast);
+    }
 }

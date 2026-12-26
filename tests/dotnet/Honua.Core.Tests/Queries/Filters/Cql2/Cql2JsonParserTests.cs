@@ -456,4 +456,22 @@ public class Cql2JsonParserTests
 
         act.Should().NotThrow();
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_GeoJsonGeometryWithBbox_FiltersByShapeNotBbox()
+    {
+        const string json = """
+            {"op":"s_intersects","args":[{"property":"geom"},
+              {"type":"Polygon","bbox":[0,0,10,10],
+               "coordinates":[[[0,0],[4,0],[4,4],[0,4],[0,0]]]}]}
+            """;
+
+        var expression = _parser.Parse(json);
+
+        var literal = expression.Should().BeOfType<SpatialExpression>().Subject.Geometry;
+        var parsed = new NetTopologySuite.IO.WKBReader().Read(literal.Wkb);
+        parsed.EnvelopeInternal.MaxX.Should().Be(4);
+        parsed.EnvelopeInternal.MaxY.Should().Be(4);
+    }
 }

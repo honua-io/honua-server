@@ -66,16 +66,27 @@ public static class GeographicEnvelope
             return true;
         }
 
+        normalized = WrapWithinWorld(minX, maxX, (minY, maxY));
+        return true;
+    }
+
+    private static Normalized WrapWithinWorld(double minX, double maxX, (double MinY, double MaxY) lat)
+    {
         var west = WrapLongitude(minX);
-        var east = west + width;
+        var width = maxX - minX;
+        var east = west == minX && maxX <= 180d ? maxX : west + width;
         if (east > 180d)
         {
-            normalized = new Normalized(west, minY, east - 360d, maxY, CrossesAntimeridian: true);
-            return true;
+            var wrappedEast = east - 360d;
+            if (wrappedEast <= -180d + 1e-12 && width < 360d && WrapLongitude(maxX) == -180d)
+            {
+                return new Normalized(west, lat.MinY, 180d, lat.MaxY, CrossesAntimeridian: false);
+            }
+
+            return new Normalized(west, lat.MinY, wrappedEast, lat.MaxY, CrossesAntimeridian: true);
         }
 
-        normalized = new Normalized(west, minY, east, maxY, CrossesAntimeridian: false);
-        return true;
+        return new Normalized(west, lat.MinY, east, lat.MaxY, CrossesAntimeridian: false);
     }
 
     public static double WrapLongitude(double longitude)

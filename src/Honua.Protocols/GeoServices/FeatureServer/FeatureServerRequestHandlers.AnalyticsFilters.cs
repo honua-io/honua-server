@@ -103,7 +103,7 @@ internal static partial class FeatureServerEndpoints
             query = temporalQuery;
         }
 
-        if (parameters.ObjectIds is { Length: > 0 })
+        if (parameters.ObjectIds is not null)
         {
             var (objectIdQuery, objectIdError) = ApplyAnalyticsObjectIds(context, resource, parameters.ObjectIds, query);
             if (objectIdError != null)
@@ -272,6 +272,11 @@ internal static partial class FeatureServerEndpoints
         long[] objectIds,
         FeatureQuery query)
     {
+        if (objectIds.Length == 0)
+        {
+            return AndAnalyticsSqlFilter(context, resource, query, new SqlFragment("1 = 0", []));
+        }
+
         var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource);
         if (objectIdField is null ||
             objectIdField.Name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
