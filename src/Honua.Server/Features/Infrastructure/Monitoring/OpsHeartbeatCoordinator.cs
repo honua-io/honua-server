@@ -50,7 +50,9 @@ internal sealed class OpsHeartbeatCoordinator(
         }
         else if (sampler is not null)
         {
-            await ReportNotReadyAsync(new(stackName, $"{leaseKey}:not-ready"), sampler, readiness, cancellationToken).ConfigureAwait(false);
+            await ReportNotReadyAsync(
+                new NotReadyReport { Target = new(stackName, $"{leaseKey}:not-ready"), Sampler = sampler, Readiness = readiness },
+                cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -106,35 +108,38 @@ internal sealed class OpsHeartbeatCoordinator(
         }).ConfigureAwait(false);
     }
 
-    private async Task ReportNotReadyAsync(
-        ReportTarget target,
-        OpsHeartbeatHealthMetricsSampler sampler,
-        ReadinessResult readiness,
-        CancellationToken cancellationToken)
+    private sealed class NotReadyReport
+    {
+        public required ReportTarget Target { get; init; }
+        public required OpsHeartbeatHealthMetricsSampler Sampler { get; init; }
+        public required ReadinessResult Readiness { get; init; }
+    }
+
+    private async Task ReportNotReadyAsync(NotReadyReport report, CancellationToken cancellationToken)
     {
         _notReadySince ??= Clock.GetUtcNow();
         using var limit = LimitedTo(NotReadyLeaseTimeout + ReportTimeout, cancellationToken);
-        switch (await ChooseNotReadyScopeAsync(target, cancellationToken).ConfigureAwait(false))
+        switch (await ChooseNotReadyScopeAsync(report.Target, cancellationToken).ConfigureAwait(false))
         {
             case NotReadyScope.Stack:
-                await ReleaseLeaseOnFailureAsync(target.LeaseKey, async () =>
-                    await PublishNotReadyAsync(target.StackName, sampler, limit.Token).ConfigureAwait(false)).ConfigureAwait(false);
+                await ReleaseLeaseOnFailureAsync(report.Target.LeaseKey, async () =>
+                    await PublishNotReadyAsync(report.Target.StackName, report.Sampler, limit.Token).ConfigureAwait(false)).ConfigureAwait(false);
                 break;
             case NotReadyScope.TaskWithoutDatabase when IsOwnReportDue():
-                await PublishNotReadyAsync(target.StackName, sampler, limit.Token).ConfigureAwait(false);
+                await PublishNotReadyAsync(report.Target.StackName, report.Sampler, limit.Token).ConfigureAwait(false);
                 break;
             case NotReadyScope.TaskOnly when IsOwnReportDue():
                 var notReadyDuration = Clock.GetUtcNow() - _notReadySince.Value;
                 var sustained = notReadyDuration >= SustainedNotReadyThreshold;
                 if (sustained)
                 {
-                    sampler.LogSustainedNotReady(notReadyDuration, readiness);
+                    report.Sampler.LogSustainedNotReady(notReadyDuration, report.Readiness);
                 }
 
                 var metrics = sustained
-                    ? sampler.SampleThisTaskOnly() with { TaskNotReady = true }
-                    : sampler.SampleThisTaskOnly();
-                await publisher.PublishAsync(target.StackName, metrics, limit.Token).ConfigureAwait(false);
+                    ? report.Sampler.SampleThisTaskOnly() with { TaskNotReady = true }
+                    : report.Sampler.SampleThisTaskOnly();
+                await publisher.PublishAsync(report.Target.StackName, metrics, limit.Token).ConfigureAwait(false);
                 _notReadyReportedAt = Clock.GetUtcNow();
                 break;
         }
