@@ -29,7 +29,7 @@ internal static partial class FeatureServerEndpoints
         ArgumentNullException.ThrowIfNull(snapshot);
 
         var classes = new Dictionary<int, ServiceRelationshipInfo>();
-        var identities = new Dictionary<int, (ServiceRelationshipClassIdentity Class, bool DestinationSide)>();
+        var identities = new Dictionary<int, (RelationshipClassIdentity Class, bool DestinationSide)>();
         var reciprocals = new HashSet<int>();
         var clashes = new List<RelationshipIdClash>();
         foreach (var declaration in RelationshipDeclarations(VisibleResources(publications, snapshot)))
@@ -107,9 +107,15 @@ internal static partial class FeatureServerEndpoints
             Origin = origin,
             Destination = destination,
             DestinationSide = destinationSide,
-            Class = new ServiceRelationshipClassIdentity(
-                origin.Resource.Metadata.Id, destination.Resource.Metadata.Id, originPrimaryKey, originForeignKey,
-                MapEsriCardinality(relationship.Cardinality), relationship.Composite)
+            Class = new RelationshipClassIdentity
+            {
+                OriginResourceId = origin.Resource.Metadata.Id,
+                DestinationResourceId = destination.Resource.Metadata.Id,
+                OriginPrimaryKey = originPrimaryKey,
+                OriginForeignKey = originForeignKey,
+                Cardinality = MapEsriCardinality(relationship.Cardinality),
+                Composite = relationship.Composite
+            }
         };
     }
 
@@ -145,14 +151,10 @@ internal static partial class FeatureServerEndpoints
 
         public required string RelationshipId { get; init; }
 
-        public required ServiceRelationshipClassIdentity Class { get; init; }
+        public required RelationshipClassIdentity Class { get; init; }
 
-        public required ServiceRelationshipClassIdentity EstablishedClass { get; init; }
+        public required RelationshipClassIdentity EstablishedClass { get; init; }
     }
-
-    internal sealed record ServiceRelationshipClassIdentity(
-        string OriginResourceId, string DestinationResourceId, string OriginPrimaryKey,
-        string OriginForeignKey, string Cardinality, bool Composite);
 
     private readonly record struct VisibleResource(int LayerId, MetadataV2Object Resource);
 
@@ -166,6 +168,6 @@ internal static partial class FeatureServerEndpoints
 
         public required bool DestinationSide { get; init; }
 
-        public required ServiceRelationshipClassIdentity Class { get; init; }
+        public required RelationshipClassIdentity Class { get; init; }
     }
 }
