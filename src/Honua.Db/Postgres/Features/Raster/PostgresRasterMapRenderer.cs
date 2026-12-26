@@ -155,6 +155,15 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
             Srid = srid
         };
 
+    private string ReadDisplayStretchBoundsSql() => $"""
+        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value)
+        FROM {_rasterStatisticsTable} rs
+        INNER JOIN {_tables.RasterData} rd ON rd.id = rs.raster_data_id
+        WHERE rd.layer_id = ANY(@layerIds)
+        GROUP BY rs.band_number
+        ORDER BY rs.band_number
+        """;
+
     private async Task<IReadOnlyList<StretchBounds>?> ReadDisplayStretchBoundsAsync(
         DbConnection connection,
         int[] layerIds,
@@ -163,14 +172,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         try
         {
             await using var command = connection.CreateCommand();
-            command.CommandText = $"""
-                SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value)
-                FROM {_rasterStatisticsTable} rs
-                INNER JOIN {_tables.RasterData} rd ON rd.id = rs.raster_data_id
-                WHERE rd.layer_id = ANY(@layerIds)
-                GROUP BY rs.band_number
-                ORDER BY rs.band_number
-                """;
+            command.CommandText = ReadDisplayStretchBoundsSql();
             AddParameter(command, "@layerIds", layerIds);
 
             var stats = new List<RasterStatistics>();
