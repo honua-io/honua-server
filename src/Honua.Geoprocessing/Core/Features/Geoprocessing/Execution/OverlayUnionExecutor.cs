@@ -31,7 +31,7 @@ internal sealed class OverlayUnionExecutor(
         var opts = _options.CurrentValue;
         var overlayLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "overlay", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        await OverlayExecutorSupport.AlignToInputSridAsync(overlayLayer, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
+        await OverlayExecutorSupport.AlignToInputSridAsync(overlayLayer, (source, _measurementFrame), cancellationToken).ConfigureAwait(false);
 
         var overlayNames = OverlayExecutorSupport.PrefixedOverlayNames(overlayLayer, source, OverlayPrefix);
         var inputUnion = OverlayExecutorSupport.UnionGeometry(source);

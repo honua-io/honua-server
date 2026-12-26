@@ -27,7 +27,7 @@ internal sealed class OverlayClipExecutor(
         var opts = _options.CurrentValue;
         var clipLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "clip", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        await OverlayExecutorSupport.AlignToInputSridAsync(clipLayer, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
+        await OverlayExecutorSupport.AlignToInputSridAsync(clipLayer, (source, _measurementFrame), cancellationToken).ConfigureAwait(false);
         var clipGeometry = OverlayExecutorSupport.UnionGeometry(clipLayer);
 
         var output = new List<IFeature>(source.Count);

@@ -30,7 +30,7 @@ internal sealed class OverlayIntersectExecutor(
         var opts = _options.CurrentValue;
         var overlayLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "overlay", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        await OverlayExecutorSupport.AlignToInputSridAsync(overlayLayer, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
+        await OverlayExecutorSupport.AlignToInputSridAsync(overlayLayer, (source, _measurementFrame), cancellationToken).ConfigureAwait(false);
         var overlayNames = OverlayExecutorSupport.CollisionPrefixedOverlayNames(overlayLayer, source, OverlayPrefix);
         var index = BuildIndex(overlayLayer, cancellationToken);
 

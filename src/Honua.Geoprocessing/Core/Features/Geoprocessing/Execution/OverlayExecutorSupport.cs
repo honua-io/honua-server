@@ -44,11 +44,10 @@ internal static class OverlayExecutorSupport
     // WGS 84) is moved into the input's SRID before any geometry is compared or combined.
     public static async Task AlignToInputSridAsync(
         FeatureCollection layer,
-        FeatureCollection input,
-        CrsMeasurementFrame? measurementFrame = null,
+        (FeatureCollection Input, CrsMeasurementFrame? MeasurementFrame) target,
         CancellationToken cancellationToken = default)
     {
-        var inputSrid = ResolveInputSrid(input);
+        var inputSrid = ResolveInputSrid(target.Input);
         if (inputSrid == 0)
         {
             return;
@@ -68,7 +67,7 @@ internal static class OverlayExecutorSupport
                 continue;
             }
 
-            feature.Geometry = await (measurementFrame ?? new CrsMeasurementFrame())
+            feature.Geometry = await (target.MeasurementFrame ?? new CrsMeasurementFrame())
                 .ReprojectAsync(geometry, inputSrid, cancellationToken)
                 .ConfigureAwait(false)
                 ?? throw new TransformInputException(

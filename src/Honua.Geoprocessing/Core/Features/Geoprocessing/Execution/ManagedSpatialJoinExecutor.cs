@@ -35,7 +35,7 @@ internal sealed class ManagedSpatialJoinExecutor(
         var opts = _options.CurrentValue;
         var joinFeatures = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "join", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
-        await OverlayExecutorSupport.AlignToInputSridAsync(joinFeatures, source, _measurementFrame, cancellationToken).ConfigureAwait(false);
+        await OverlayExecutorSupport.AlignToInputSridAsync(joinFeatures, (source, _measurementFrame), cancellationToken).ConfigureAwait(false);
 
         LayerComputationBudget.EnsureTopologyWork(
             LayerComputationBudget.CountVertices(source) + LayerComputationBudget.CountVertices(joinFeatures),

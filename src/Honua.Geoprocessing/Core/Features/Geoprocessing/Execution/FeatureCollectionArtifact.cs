@@ -243,7 +243,7 @@ internal static class FeatureCollectionArtifact
             return new JsonFrame(topLevelSrid);
         }
 
-        if (TryReadDeclaredCrsSrid(root, out var crsSrid))
+        if (ReadDeclaredCrsSrid(root) is { } crsSrid)
         {
             return new JsonFrame(crsSrid);
         }
@@ -252,12 +252,11 @@ internal static class FeatureCollectionArtifact
         return new JsonFrame(Wgs84Srid);
     }
 
-    private static bool TryReadDeclaredCrsSrid(System.Text.Json.JsonElement root, out int srid)
+    private static int? ReadDeclaredCrsSrid(System.Text.Json.JsonElement root)
     {
-        srid = 0;
         if (!root.TryGetProperty("crs", out var crs) || crs.ValueKind == System.Text.Json.JsonValueKind.Null)
         {
-            return false;
+            return null;
         }
 
         string? name = crs.ValueKind switch
@@ -271,7 +270,7 @@ internal static class FeatureCollectionArtifact
             _ => null
         };
 
-        return CrsIdentifier.TryParseEpsgCode(name, out srid) && srid > 0;
+        return CrsIdentifier.TryParseEpsgCode(name, out var srid) && srid > 0 ? srid : null;
     }
 
     private static bool TryReadPositiveSrid(System.Text.Json.JsonElement obj, string propertyName, out int srid)

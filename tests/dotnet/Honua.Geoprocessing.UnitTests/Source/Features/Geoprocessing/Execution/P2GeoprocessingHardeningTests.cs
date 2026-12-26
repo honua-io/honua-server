@@ -41,7 +41,7 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
         };
         var overlay = new FeatureCollection { Feature(PointIn(4326, 0, 0)) };
 
-        var act = () => OverlayExecutorSupport.AlignToInputSridAsync(overlay, input);
+        var act = () => OverlayExecutorSupport.AlignToInputSridAsync(overlay, (input, null));
 
         (await act.Should().ThrowAsync<TransformInputException>())
             .Which.PublicMessage.Should().Contain("3857").And.Contain("4326");
@@ -50,7 +50,10 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
     [UnitTest]
     public async Task AlignToInputSridAsync_NonFastPathPair_UsesCoordinateTransformService()
     {
-        ICoordinateTransformService transforms = new FixedCoordinateTransformService();
+        var transforms = Substitute.For<ICoordinateTransformService>();
+        transforms.TransformPointAsync(
+                Arg.Any<double>(), Arg.Any<double>(), 4326, 26904, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult<(double X, double Y)?>((617_000, 2_355_000)));
         await using var services = new ServiceCollection()
             .AddSingleton(transforms)
             .BuildServiceProvider();
@@ -58,7 +61,7 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
         var input = new FeatureCollection { Feature(PointIn(26904, 617_000, 2_355_000)) };
         var overlay = new FeatureCollection { Feature(PointIn(4326, -157.85, 21.30)) };
 
-        await OverlayExecutorSupport.AlignToInputSridAsync(overlay, input, frame);
+        await OverlayExecutorSupport.AlignToInputSridAsync(overlay, (input, frame));
 
         var aligned = overlay[0].Geometry;
         aligned.SRID.Should().Be(26904);
@@ -212,21 +215,5 @@ public sealed class P2GeoprocessingHardeningTests : ManagedExecutorTestBase
                 Parameters = parameters,
             },
         };
-    }
-
-    private sealed class FixedCoordinateTransformService : ICoordinateTransformService
-    {
-        public ValueTask<(double MinX, double MinY, double MaxX, double MaxY)?> TransformExtentAsync(
-            double minX, double minY, double maxX, double maxY,
-            int fromSrid, int toSrid,
-            CancellationToken cancellationToken = default)
-            => ValueTask.FromResult<(double MinX, double MinY, double MaxX, double MaxY)?>(null);
-
-        public ValueTask<(double X, double Y)?> TransformPointAsync(
-            double x, double y,
-            int fromSrid, int toSrid,
-            CancellationToken cancellationToken = default)
-            => ValueTask.FromResult<(double X, double Y)?>(
-                fromSrid == 4326 && toSrid == 26904 ? (617_000, 2_355_000) : null);
     }
 }
