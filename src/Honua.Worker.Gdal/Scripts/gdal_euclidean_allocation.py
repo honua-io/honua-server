@@ -47,6 +47,8 @@ def build_source_mask(
     (mirroring ``gdal_proximity``'s ``-values`` behavior).
     """
     mask = arr != 0
+    if np.issubdtype(arr.dtype, np.floating):
+        mask &= np.isfinite(arr)
     if nodata is not None and not (isinstance(nodata, float) and np.isnan(nodata)):
         mask &= arr != nodata
     if values:
