@@ -74,11 +74,12 @@ public static class GeographicEnvelope
     {
         var west = WrapLongitude(minX);
         var width = maxX - minX;
-        var east = west == minX && maxX <= 180d ? maxX : west + width;
+        var east = minX is >= -180d and < 180d && maxX <= 180d ? maxX : west + width;
         if (east > 180d)
         {
             var wrappedEast = east - 360d;
-            if (wrappedEast <= -180d + 1e-12 && width < 360d && WrapLongitude(maxX) == -180d)
+            if (wrappedEast <= -180d + 1e-12 && width < 360d
+                && BitConverter.DoubleToInt64Bits(WrapLongitude(maxX)) == BitConverter.DoubleToInt64Bits(-180d))
             {
                 return new Normalized(west, lat.MinY, 180d, lat.MaxY, CrossesAntimeridian: false);
             }
