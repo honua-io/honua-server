@@ -89,58 +89,76 @@ async function mountTerrainDemSource(page: Page, tileUrlTemplate: string): Promi
   );
 }
 
+async function verifyTileJson(request: import('@playwright/test').APIRequestContext): Promise<void> {
+  const response = await request.get(`${BASE_URL}/terrain/${POINT_LAYER_ID}/tile.json`);
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type'] ?? '').toContain('application/json');
+
+  const metadata = (await response.json()) as TerrainTileJson;
+  expect(metadata.tilejson.startsWith('3.')).toBe(true);
+  expect(metadata.format).toBe('terrain-rgb');
+  expect(metadata.encoding.type).toBe('mapbox-terrain-rgb');
+  expect(metadata.encoding.tileSize).toBe(256);
+  expect(metadata.tiles.length).toBeGreaterThan(0);
+}
+
+async function verifyPngElevation(
+  page: Page,
+  request: import('@playwright/test').APIRequestContext,
+): Promise<void> {
+  const { x, y } = tileCoordForLngLat(POINT_CENTER[0], POINT_CENTER[1], ELEVATION_ZOOM);
+  const response = await request.get(`${BASE_URL}/terrain/${POINT_LAYER_ID}/${ELEVATION_ZOOM}/${x}/${y}.png`);
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type'] ?? '').toContain('image/png');
+
+  const body = await response.body();
+  expect([...body.subarray(0, 8)]).toEqual(PNG_MAGIC);
+
+  const pixel = await readCenterPixel(page, body);
+  expect(pixel.a).toBe(255);
+  expect(Math.abs(decodeTerrainRgbMeters(pixel) - SEED_ELEVATION_METERS)).toBeLessThanOrEqual(0.2);
+}
+
+async function verifyRasterDemMount(
+  page: Page,
+  request: import('@playwright/test').APIRequestContext,
+): Promise<void> {
+  const tileRequests: { status: number; contentType: string }[] = [];
+  await page.route(
+    (url) => url.pathname.startsWith(`/terrain/${POINT_LAYER_ID}/`) && url.pathname.endsWith('.png'),
+    async (route) => {
+      const response = await route.fetch();
+      tileRequests.push({
+        status: response.status(),
+        contentType: response.headers()['content-type'] ?? '',
+      });
+      await route.fulfill({ response });
+    },
+  );
+
+  await createMap(page, {
+    styleUrl: await getStyleUrl(request, POINT_LAYER_ID),
+    center: POINT_CENTER,
+    zoom: ELEVATION_ZOOM,
+  });
+
+  const loaded = await mountTerrainDemSource(page, `${BASE_URL}/terrain/${POINT_LAYER_ID}/{z}/{x}/{y}.png`);
+  expect(loaded).toBe(true);
+
+  const okPngTiles = tileRequests.filter((r) => r.status === 200 && r.contentType.includes('image/png'));
+  expect(okPngTiles.length).toBeGreaterThan(0);
+}
+
 test.describe('Terrain-RGB Source', () => {
   test('[CERT-DISC-01] Terrain-RGB TileJSON declares terrain-rgb encoding', async ({ request }) => {
-    const response = await request.get(`${BASE_URL}/terrain/${POINT_LAYER_ID}/tile.json`);
-    expect(response.status()).toBe(200);
-    expect(response.headers()['content-type'] ?? '').toContain('application/json');
-
-    const metadata = (await response.json()) as TerrainTileJson;
-    expect(metadata.tilejson.startsWith('3.')).toBe(true);
-    expect(metadata.format).toBe('terrain-rgb');
-    expect(metadata.encoding.type).toBe('mapbox-terrain-rgb');
-    expect(metadata.encoding.tileSize).toBe(256);
-    expect(metadata.tiles.length).toBeGreaterThan(0);
+    await verifyTileJson(request);
   });
 
   test('[CERT-CONN-01] Terrain-RGB tile returns PNG encoding the seeded elevation', async ({ page, request }) => {
-    const { x, y } = tileCoordForLngLat(POINT_CENTER[0], POINT_CENTER[1], ELEVATION_ZOOM);
-    const response = await request.get(`${BASE_URL}/terrain/${POINT_LAYER_ID}/${ELEVATION_ZOOM}/${x}/${y}.png`);
-    expect(response.status()).toBe(200);
-    expect(response.headers()['content-type'] ?? '').toContain('image/png');
-
-    const body = await response.body();
-    expect([...body.subarray(0, 8)]).toEqual(PNG_MAGIC);
-
-    const pixel = await readCenterPixel(page, body);
-    expect(pixel.a).toBe(255);
-    expect(Math.abs(decodeTerrainRgbMeters(pixel) - SEED_ELEVATION_METERS)).toBeLessThanOrEqual(0.2);
+    await verifyPngElevation(page, request);
   });
 
   test('[CERT-RNDR-01] MapLibre loads Terrain-RGB as a raster-dem source', async ({ page, request }) => {
-    const tileRequests: { status: number; contentType: string }[] = [];
-    await page.route(
-      (url) => url.pathname.startsWith(`/terrain/${POINT_LAYER_ID}/`) && url.pathname.endsWith('.png'),
-      async (route) => {
-        const response = await route.fetch();
-        tileRequests.push({
-          status: response.status(),
-          contentType: response.headers()['content-type'] ?? '',
-        });
-        await route.fulfill({ response });
-      },
-    );
-
-    await createMap(page, {
-      styleUrl: await getStyleUrl(request, POINT_LAYER_ID),
-      center: POINT_CENTER,
-      zoom: ELEVATION_ZOOM,
-    });
-
-    const loaded = await mountTerrainDemSource(page, `${BASE_URL}/terrain/${POINT_LAYER_ID}/{z}/{x}/{y}.png`);
-    expect(loaded).toBe(true);
-
-    const okPngTiles = tileRequests.filter((r) => r.status === 200 && r.contentType.includes('image/png'));
-    expect(okPngTiles.length).toBeGreaterThan(0);
+    await verifyRasterDemMount(page, request);
   });
 });
