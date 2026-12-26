@@ -173,4 +173,21 @@ public class BoundingBoxAntimeridianTests
         invertedProjected.IsAntimeridianCrossing.Should().BeFalse();
         invertedProjected.IsValid.Should().BeFalse();
     }
+
+    [UnitTest]
+    public void Union_FullGlobeWithSelfOrSubset_PreservesFullLongitudeSpan()
+    {
+        var world = BoundingBox.Create(-180, -90, 180, 90, 4326);
+        var subset = BoundingBox.Create(0, 0, 10, 10, 4326);
+
+        var unionSelf = world.Union(world);
+        var unionSubset = world.Union(subset);
+
+        unionSelf.MinX.Should().BeApproximately(-180.0, 1e-9);
+        unionSelf.MaxX.Should().BeApproximately(180.0, 1e-9);
+        unionSelf.Width.Should().BeApproximately(360.0, 1e-9);
+        unionSubset.MinX.Should().BeApproximately(-180.0, 1e-9);
+        unionSubset.MaxX.Should().BeApproximately(180.0, 1e-9);
+        unionSubset.Width.Should().BeApproximately(360.0, 1e-9);
+    }
 }

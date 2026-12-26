@@ -368,4 +368,33 @@ public sealed class FeatureQueryBuilderBinsValidationTests
 
         await act.Should().NotThrowAsync("matching connectionStringDefaultSchema must skip executing set_config");
     }
+
+    [UnitTest]
+    public void DateBinBoundarySql_FixedInterval_PreservesSubSecondUsesLongAndRejectsNonPositive()
+    {
+        var subSecond = DateBinBoundarySql.Build(
+            new DateBinDefinition { BinField = "ts", FixedInterval = TimeSpan.FromMilliseconds(500) },
+            "ts",
+            _ => "@origin");
+        var fractional = DateBinBoundarySql.Build(
+            new DateBinDefinition { BinField = "ts", FixedInterval = TimeSpan.FromSeconds(1.5) },
+            "ts",
+            _ => "@origin");
+        var largeSeconds = DateBinBoundarySql.Build(
+            new DateBinDefinition { BinField = "ts", FixedInterval = TimeSpan.FromSeconds((long)int.MaxValue + 10L) },
+            "ts",
+            _ => "@origin");
+
+        subSecond.Should().Contain("'0.5 seconds'::interval");
+        fractional.Should().Contain("'1.5 seconds'::interval");
+        largeSeconds.Should().Contain("'2147483657 seconds'::interval");
+        Assert.Throws<ArgumentOutOfRangeException>(() => DateBinBoundarySql.Build(
+            new DateBinDefinition { BinField = "ts", FixedInterval = TimeSpan.Zero },
+            "ts",
+            _ => "@origin"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DateBinBoundarySql.Build(
+            new DateBinDefinition { BinField = "ts", FixedInterval = TimeSpan.FromSeconds(-1) },
+            "ts",
+            _ => "@origin"));
+    }
 }
