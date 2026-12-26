@@ -98,9 +98,25 @@ public sealed class OgcFeaturesCoreContractTests : IAsyncLifetime
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_AtMaximumOffset_SignalsTheOffsetCap()
+        => await AssertOffsetCapAsync("json");
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_CsvAtMaximumOffset_SignalsTheOffsetCap()
+    {
+        await AssertOffsetCapAsync("csv");
+
+        using var firstPage = await _fixture.Client.GetAsync(
+            $"/ogc/features/collections/{TestLayerId}/items?f=csv&limit=1&sortby=name");
+        firstPage.StatusCode.Should().Be(HttpStatusCode.OK);
+        firstPage.Headers.Contains(OgcFeaturesQueryHandler.OffsetCapHeader).Should().BeFalse();
+    }
+
+    private async Task AssertOffsetCapAsync(string format)
     {
         var response = await _fixture.Client.GetAsync(
-            $"/ogc/features/collections/{TestLayerId}/items?limit=1&offset=1&sortby=name");
+            $"/ogc/features/collections/{TestLayerId}/items?f={format}&limit=1&offset=1&sortby=name");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.TryGetValues(OgcFeaturesQueryHandler.OffsetCapHeader, out var values).Should().BeTrue();

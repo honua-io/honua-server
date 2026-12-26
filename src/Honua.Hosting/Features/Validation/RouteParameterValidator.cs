@@ -106,40 +106,13 @@ internal sealed class RouteParameterValidator : IRouteParameterValidator
             return ValidationResult<string>.Failure("Feature ID is required");
         }
 
-        // Feature ID validation - supports both integer and string identifiers
-        if (featureId.Length > 100)
-        {
-            return ValidationResult<string>.Failure("Feature ID is too long (maximum 100 characters)");
-        }
-
-        var decodedFeatureId = featureId;
-
-        // Treat malformed escape sequences as literal content so downstream ID parsing
-        // can return protocol-consistent not-found responses instead of surfacing errors.
-        if (!UriEscapeValidation.ContainsMalformedEscapeSequence(featureId))
-        {
-            try
-            {
-                // URL decode the feature ID
-                decodedFeatureId = Uri.UnescapeDataString(featureId);
-            }
-            catch (ArgumentException)
-            {
-                decodedFeatureId = featureId;
-            }
-            catch (UriFormatException)
-            {
-                decodedFeatureId = featureId;
-            }
-        }
-
-        // Check for dangerous characters in the decoded value
-        if (ContainsDangerousCharacters(decodedFeatureId))
+        if (featureId.Any(char.IsControl))
         {
             return ValidationResult<string>.Failure("Feature ID contains invalid characters");
         }
 
-        return ValidationResult<string>.Success(decodedFeatureId);
+        // Routing decodes every escape sequence in a path segment except the slash.
+        return ValidationResult<string>.Success(featureId.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase));
     }
 
     public ValidationResult<int> ValidateRelationshipId(HttpContext context)
