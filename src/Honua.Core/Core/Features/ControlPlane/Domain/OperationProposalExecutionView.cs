@@ -22,12 +22,8 @@ public sealed record OperationProposalExecutionView
             ResolutionReason = proposal.ResolutionReason,
             UpdatedAt = proposal.UpdatedAt
         };
-        if (execution is null || !ReportsExecution(proposal.Status, execution.Status) || string.IsNullOrWhiteSpace(proposal.ExecutionOperationId) ||
-            !string.Equals(execution.OperationInstanceId, proposal.Audit.OperationInstanceId, StringComparison.Ordinal) ||
-            !string.Equals(execution.ProposalId, proposal.ProposalId, StringComparison.Ordinal) ||
-            !string.Equals(execution.OperationId, proposal.OperationId, StringComparison.Ordinal) ||
-            !string.Equals(execution.TenantId, proposal.TenantId, StringComparison.Ordinal) ||
-            !string.Equals(execution.JobId, proposal.ExecutionOperationId, StringComparison.Ordinal)) return view;
+        if (execution is null || !ReportsExecution(proposal.Status, execution.Status) ||
+            !MatchesProposal(proposal, execution) || !MatchesJob(proposal, execution)) return view;
 
         return execution.Status is OperationHandleStatus.Completed or OperationHandleStatus.Failed or
             OperationHandleStatus.Cancelled or OperationHandleStatus.Indeterminate
@@ -38,6 +34,23 @@ public sealed record OperationProposalExecutionView
                 UpdatedAt = execution.UpdatedAt > proposal.UpdatedAt ? execution.UpdatedAt : proposal.UpdatedAt
             }
             : view;
+    }
+
+    private static bool MatchesProposal(OperationProposal proposal, OperationHandle execution)
+        => string.Equals(execution.OperationInstanceId, proposal.Audit.OperationInstanceId, StringComparison.Ordinal)
+            && string.Equals(execution.ProposalId, proposal.ProposalId, StringComparison.Ordinal)
+            && string.Equals(execution.OperationId, proposal.OperationId, StringComparison.Ordinal)
+            && string.Equals(execution.TenantId, proposal.TenantId, StringComparison.Ordinal);
+
+    private static bool MatchesJob(OperationProposal proposal, OperationHandle execution)
+    {
+        var unknownWithoutJob = proposal.Status == OperationProposalStatus.Failed
+            && execution.Status == OperationHandleStatus.Indeterminate
+            && string.IsNullOrWhiteSpace(proposal.ExecutionOperationId)
+            && string.IsNullOrWhiteSpace(execution.JobId);
+        return unknownWithoutJob
+            || (!string.IsNullOrWhiteSpace(proposal.ExecutionOperationId)
+                && string.Equals(execution.JobId, proposal.ExecutionOperationId, StringComparison.Ordinal));
     }
 
     // A proposal cannot record an unknown outcome, so a Failed one still reports its Indeterminate execution.

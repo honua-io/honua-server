@@ -199,6 +199,54 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
         (mcp.RootElement.TryGetProperty("resolutionReason", out var mcpReason) ? mcpReason.GetString() : null).Should().Be(reason);
     }
 
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/admin/proposals/{id}")]
+    [InlineData(true, "Indeterminate", "timed out after commit")]
+    [InlineData(false, "Failed", "recorded failure")]
+    public async Task GetProposal_FailedWithIndeterminateExecutionWithoutJob_ChecksOwnership(
+        bool sameProposal, string expectedStatus, string expectedReason)
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("api_key_id", Guid.NewGuid().ToString())], "ApiKey"));
+        var actor = CanonicalSecurityActor.Resolve(principal)!.ActorId;
+        var proposal = await SeedProposalAsync(requestedBy: actor);
+        Assert.True(await _proposalStore.TrySetAsync(proposal with
+        {
+            Status = OperationProposalStatus.Failed,
+            ResolutionReason = "recorded failure",
+            ExecutionOperationId = null,
+        }));
+        var instances = _fixture.Services.GetRequiredService<IOperationInstanceStore>();
+        var instance = (await instances.GetAsync(proposal.Audit.OperationInstanceId!))!;
+        Assert.True(await instances.TrySetAsync(instance with
+        {
+            Status = OperationHandleStatus.Indeterminate,
+            Reason = "timed out after commit",
+            JobId = null,
+            ProposalId = sameProposal ? proposal.ProposalId : "other-proposal",
+            UpdatedAt = DateTimeOffset.UtcNow,
+        }, instance.Version));
+
+        var response = await _client.GetAsync($"/api/v1/admin/proposals/{proposal.ProposalId}");
+        response.EnsureSuccessStatusCode();
+        using var rest = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        rest.RootElement.GetProperty("status").GetString().Should().Be(expectedStatus);
+        rest.RootElement.GetProperty("resolutionReason").GetString().Should().Be(expectedReason);
+
+        var tenant = new RequestTenantContext();
+        tenant.Set("public", TenantContextSource.Default);
+        await using var services = new ServiceCollection().AddSingleton<IOperationProposalStore>(_proposalStore)
+            .AddSingleton(instances).AddSingleton<ITenantContext>(tenant)
+            .AddSingleton(Microsoft.Extensions.Options.Options.Create(new TenantContextOptions()))
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext { User = principal, RequestServices = services };
+        var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
+        var read = await resource.ReadAsync(context, $"honua://proposals/{proposal.ProposalId}", CancellationToken.None);
+        using var mcp = JsonDocument.Parse(read.Contents[0].Text!);
+        mcp.RootElement.GetProperty("status").GetString().Should().Be(expectedStatus);
+        mcp.RootElement.GetProperty("resolutionReason").GetString().Should().Be(expectedReason);
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/proposals/{id}")]
     public async Task GetProposal_WhenFound_ReturnsPlanDetail()

@@ -136,6 +136,42 @@ public sealed class McpMrtrApprovalTests
     }
 
     [UnitTheory]
+    [InlineData(true, "Indeterminate", "timed out after commit", false)]
+    [InlineData(false, "Failed", "recorded failure", true)]
+    public async Task TryResume_FailedWithIndeterminateExecutionWithoutJob_ChecksOwnership(
+        bool sameProposal, string expectedStatus, string expectedReason, bool expectedIsError)
+    {
+        var proposal = Proposal(OperationProposalStatus.Failed) with
+        {
+            Audit = new() { OperationInstanceId = "opinst-1" },
+            ResolutionReason = "recorded failure",
+            ExecutionOperationId = null,
+        };
+        _store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
+        var operations = Substitute.For<IOperationInstanceStore>();
+        var operation = Pending() with
+        {
+            Status = OperationHandleStatus.Indeterminate,
+            JobId = null,
+            ProposalId = sameProposal ? ProposalId : "other-proposal",
+            UpdatedAt = DateTimeOffset.UnixEpoch.AddMinutes(1),
+            Reason = "timed out after commit",
+        };
+        operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(operation);
+        await using var services = Services(Substitute.For<IGroundingService>(), _store, "https://console.example");
+        var context = Attach(services, UrlCapable, "accept");
+        await using var stores = new ServiceCollection().AddSingleton(_store).AddSingleton(operations).BuildServiceProvider();
+        context.RequestServices = stores;
+
+        var result = await ApprovalContinuation.TryResumeAsync(context, new(OperationId, "reader"), CancellationToken.None);
+
+        var output = result!.StructuredContent!.Value;
+        output.GetProperty("status").GetString().Should().Be(expectedStatus);
+        output.GetProperty("message").GetString().Should().Be(expectedReason);
+        result.IsError.Should().Be(expectedIsError);
+    }
+
+    [UnitTheory]
     [InlineData("someone-else", OperationId)]
     [InlineData("reader", "access-policy.set")]
     public async Task TryResume_ForeignProposal_IsRefused(string actor, string operationId)
