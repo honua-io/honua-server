@@ -293,7 +293,7 @@ public sealed class OracleRealDatabaseIntegrationTests : IClassFixture<OracleRea
     {
         var mapping = OracleRealDatabaseFixture.BuildParcelsMapping();
         var dataAccess = _fixture.CreateDataAccess();
-        var boxWkb = CreateBoxPolygonWkb(-121.985, 37.015, -121.955, 37.045);
+        var boxWkb = CreateBoxPolygonWkb(new BoxBounds(-121.985, 37.015, -121.955, 37.045));
 
         var query = OracleFeatureQueryBuilder.BuildSelectQuery(
             mapping,
@@ -305,15 +305,17 @@ public sealed class OracleRealDatabaseIntegrationTests : IClassFixture<OracleRea
         return await dataAccess.ExecuteSelectAsync(mapping, query, ["NAME"], dataConnection: null, CancellationToken.None);
     }
 
-    private static byte[] CreateBoxPolygonWkb(double minX, double minY, double maxX, double maxY)
+    private readonly record struct BoxBounds(double MinX, double MinY, double MaxX, double MaxY);
+
+    private static byte[] CreateBoxPolygonWkb(BoxBounds box)
     {
         var coords = new[]
         {
-            new Coordinate(minX, minY),
-            new Coordinate(maxX, minY),
-            new Coordinate(maxX, maxY),
-            new Coordinate(minX, maxY),
-            new Coordinate(minX, minY)
+            new Coordinate(box.MinX, box.MinY),
+            new Coordinate(box.MaxX, box.MinY),
+            new Coordinate(box.MaxX, box.MaxY),
+            new Coordinate(box.MinX, box.MaxY),
+            new Coordinate(box.MinX, box.MinY)
         };
         var polygon = GeometryFactory.Default.CreatePolygon(coords);
         return new WKBWriter().Write(polygon);
@@ -414,6 +416,12 @@ public sealed class OracleRealDatabaseFixture : IAsyncLifetime
                 """)).ConfigureAwait(false);
         }
 
+        await CreateParcelsSpatialIndexAsync(connection).ConfigureAwait(false);
+        await ExecuteAsync(connection, "COMMIT").ConfigureAwait(false);
+    }
+
+    private static async Task CreateParcelsSpatialIndexAsync(OracleConnection connection)
+    {
         await ExecuteAsync(connection, $"""
             INSERT INTO USER_SDO_GEOM_METADATA (TABLE_NAME, COLUMN_NAME, DIMINFO, SRID)
             VALUES (
@@ -430,8 +438,6 @@ public sealed class OracleRealDatabaseFixture : IAsyncLifetime
         await ExecuteAsync(connection,
             $"CREATE INDEX IDX_HONUA_SMOKE_PARCELS_SHAPE ON {ParcelsTableName}(shape) INDEXTYPE IS MDSYS.SPATIAL_INDEX")
             .ConfigureAwait(false);
-
-        await ExecuteAsync(connection, "COMMIT").ConfigureAwait(false);
     }
 
     private static async Task SeedGuardTablesAsync(OracleConnection connection)

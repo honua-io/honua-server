@@ -52,7 +52,7 @@ public sealed class MariaDbFeatureStoreIntegrationTests : IClassFixture<MariaDbF
     public async Task SpatialFilter_Intersects_MatchesEnvelopeSubset()
     {
         var filter = SpatialFilter.Create(
-            CreateBoxPolygonWkb(-121.985, 37.015, -121.955, 37.045),
+            CreateBoxPolygonWkb(new BoxBounds(-121.985, 37.015, -121.955, 37.045)),
             SpatialRelationship.Intersects,
             srid: 4326);
 
@@ -128,7 +128,9 @@ public sealed class MariaDbFeatureStoreIntegrationTests : IClassFixture<MariaDbF
         return (reader.ReadDouble(), reader.ReadDouble());
     }
 
-    private static byte[] CreateBoxPolygonWkb(double minX, double minY, double maxX, double maxY)
+    private readonly record struct BoxBounds(double MinX, double MinY, double MaxX, double MaxY);
+
+    private static byte[] CreateBoxPolygonWkb(BoxBounds box)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
@@ -136,7 +138,14 @@ public sealed class MariaDbFeatureStoreIntegrationTests : IClassFixture<MariaDbF
         writer.Write(3u);
         writer.Write(1u);
         writer.Write(5u);
-        foreach (var (x, y) in new[] { (minX, minY), (maxX, minY), (maxX, maxY), (minX, maxY), (minX, minY) })
+        foreach (var (x, y) in new[]
+                 {
+                     (box.MinX, box.MinY),
+                     (box.MaxX, box.MinY),
+                     (box.MaxX, box.MaxY),
+                     (box.MinX, box.MaxY),
+                     (box.MinX, box.MinY)
+                 })
         {
             writer.Write(x);
             writer.Write(y);
@@ -167,7 +176,15 @@ public sealed class MariaDbFeatureStoreFixture : IAsyncLifetime
             return;
         }
 
-        _container = new ContainerBuilder("mariadb:10.6")
+        _container = await StartContainerAsync().ConfigureAwait(false);
+        _dataSource = CreateDataSource(_container);
+        await SeedParcelsAsync(_dataSource).ConfigureAwait(false);
+        Store = CreateStore(_dataSource);
+    }
+
+    private static async Task<IContainer> StartContainerAsync()
+    {
+        var container = new ContainerBuilder("mariadb:10.6")
             .WithPortBinding(MariaDbPort, assignRandomHostPort: true)
             .WithEnvironment("MARIADB_DATABASE", DatabaseName)
             .WithEnvironment("MARIADB_USER", Username)
@@ -177,21 +194,27 @@ public sealed class MariaDbFeatureStoreFixture : IAsyncLifetime
                 Wait.ForUnixContainer()
                     .UntilCommandIsCompleted("sh", "-c", $"mysqladmin ping -h 127.0.0.1 -u{Username} -p{Password} --silent"))
             .Build();
-        await _container.StartAsync().ConfigureAwait(false);
+        await container.StartAsync().ConfigureAwait(false);
+        return container;
+    }
 
+    private static MySqlDataSource CreateDataSource(IContainer container)
+    {
         var connectionString = new MySqlConnectionStringBuilder
         {
-            Server = _container.Hostname,
-            Port = _container.GetMappedPublicPort(MariaDbPort),
+            Server = container.Hostname,
+            Port = container.GetMappedPublicPort(MariaDbPort),
             Database = DatabaseName,
             UserID = Username,
             Password = Password,
             SslMode = MySqlSslMode.None
         }.ConnectionString;
 
-        _dataSource = new MySqlDataSourceBuilder(connectionString).Build();
-        await SeedParcelsAsync(_dataSource).ConfigureAwait(false);
+        return new MySqlDataSourceBuilder(connectionString).Build();
+    }
 
+    private static MySqlFeatureStore CreateStore(MySqlDataSource dataSource)
+    {
         var mapping = new MySqlLayerMapping
         {
             LayerId = LayerId,
@@ -204,14 +227,14 @@ public sealed class MariaDbFeatureStoreFixture : IAsyncLifetime
         };
         var registry = new MySqlLayerMappingRegistry([mapping]);
         var queryBuilder = new MySqlFeatureQueryBuilder(registry, MySqlEngineFlavor.MariaDb);
-        var connectionProvider = new MySqlConnectionProvider(_dataSource);
+        var connectionProvider = new MySqlConnectionProvider(dataSource);
         var dataAccess = new MySqlFeatureDataAccess(
             connectionProvider,
             registry,
             performanceMonitor: null,
             NullLogger<MySqlFeatureDataAccess>.Instance,
             MySqlEngineFlavor.MariaDb);
-        Store = new MySqlFeatureStore(queryBuilder, dataAccess, new LayerReadSecurityResolver(null, null, null, null));
+        return new MySqlFeatureStore(queryBuilder, dataAccess, new LayerReadSecurityResolver(null, null, null, null));
     }
 
     public async Task DisposeAsync()
