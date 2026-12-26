@@ -1,7 +1,7 @@
 ---
 type: capability
 title: "3D Tiles Scene Serving"
-description: "Serve published 3D Tiles scene layers through the SceneServer surface. Scene ingest (CityGML/point cloud) is Enterprise-gated separately."
+description: "Serve published 3D Tiles scene layers at /scenes/{sceneId}/tileset.json and its asset routes (plus archive and model import). Scene ingest (CityGML/point cloud) is Enterprise-gated separately."
 resource: "honua://capability/serve.3d-tiles-scene"
 tags: [capability, serve, community]
 ---
@@ -9,7 +9,7 @@ tags: [capability, serve, community]
 
 # 3D Tiles Scene Serving
 
-Serve published 3D Tiles scene layers through the SceneServer surface. Scene ingest (CityGML/point cloud) is Enterprise-gated separately.
+Serve published 3D Tiles scene layers at /scenes/{sceneId}/tileset.json and its asset routes (plus archive and model import). Scene ingest (CityGML/point cloud) is Enterprise-gated separately.
 
 | | |
 | --- | --- |
