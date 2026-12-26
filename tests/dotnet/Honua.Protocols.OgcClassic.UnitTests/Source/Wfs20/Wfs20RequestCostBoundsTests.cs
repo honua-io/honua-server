@@ -74,10 +74,9 @@ public sealed class Wfs20RequestCostBoundsTests
         var template = string.Concat(Enumerable.Repeat("${a}", 200));
         var values = new Dictionary<string, string>(StringComparer.Ordinal) { ["a"] = new string('x', 10_000) };
 
-        var ok = Wfs20Handler.TryReplacePlaceholdersSinglePass(template, values, out var result);
+        var result = Wfs20Handler.TryReplacePlaceholdersSinglePass(template, values);
 
-        ok.Should().BeFalse();
-        result.Should().BeEmpty();
+        result.Should().BeNull();
     }
 
     [UnitTest]
@@ -86,9 +85,8 @@ public sealed class Wfs20RequestCostBoundsTests
         var template = string.Concat(Enumerable.Repeat("${", 50_000)) + "}";
         var values = new Dictionary<string, string>(StringComparer.Ordinal) { ["a"] = "1" };
 
-        var ok = Wfs20Handler.TryReplacePlaceholdersSinglePass(template, values, out var result);
+        var result = Wfs20Handler.TryReplacePlaceholdersSinglePass(template, values);
 
-        ok.Should().BeTrue();
         result.Should().Be(template);
     }
 }

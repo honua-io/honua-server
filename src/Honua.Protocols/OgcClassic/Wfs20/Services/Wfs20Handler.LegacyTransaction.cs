@@ -89,7 +89,7 @@ internal sealed partial class Wfs20Handler
 
             if (element.Name.LocalName == "coordinates")
             {
-                ValidateLegacyCoordinatesElement(element, ref remainingTuples);
+                remainingTuples = ValidateLegacyCoordinatesElement(element, remainingTuples);
             }
             else if (element.Name.LocalName == "pos")
             {
@@ -98,7 +98,7 @@ internal sealed partial class Wfs20Handler
         }
     }
 
-    private static void ValidateLegacyCoordinatesElement(XElement element, ref int remainingTuples)
+    private static int ValidateLegacyCoordinatesElement(XElement element, int remainingTuples)
     {
         if (element.HasElements)
         {
@@ -117,12 +117,13 @@ internal sealed partial class Wfs20Handler
             throw new NotSupportedException("Legacy WFS transaction geometries exceed the maximum allowed coordinate count.");
         }
 
-        remainingTuples -= tuples.Length;
         var separator = element.Attribute("cs")?.Value ?? ",";
         if (tuples.Any(tuple => tuple.Split(separator, StringSplitOptions.TrimEntries).Length != 2))
         {
             throw new NotSupportedException("Legacy WFS transaction geometries currently require two dimensions.");
         }
+
+        return remainingTuples - tuples.Length;
     }
 
     private static void ValidateLegacyPosElement(XElement element)

@@ -41,9 +41,6 @@ internal sealed partial class Wfs20Handler
     // Stored queries are keyed by (serviceScope, queryId) so that queries created on one service
     // (tenant) are never visible or operable from another.
     private const string GlobalStoredQueryScope = "__global__";
-    private const int MaxStoredQueryDefinitionBytes = 64 * 1024;
-    private const int MaxStoredQueryPlaceholders = 128;
-    private const int MaxExpandedStoredQueryFilterLength = 1_048_576;
 
     private static string ResolveStoredQueryScope(HttpContext context)
     {
@@ -612,7 +609,7 @@ internal sealed partial class Wfs20Handler
             return (definition.FilterXml, null);
         }
 
-        return TryReplacePlaceholdersSinglePass(definition.FilterXml, values, out var expanded)
+        return TryReplacePlaceholdersSinglePass(definition.FilterXml, values) is { } expanded
             ? (expanded, null)
             : (null, $"Expanded stored query filter exceeds the maximum length of {MaxExpandedStoredQueryFilterLength} characters.");
     }
@@ -639,136 +636,6 @@ internal sealed partial class Wfs20Handler
 
         return values;
     }
-
-    private static string? ValidateStoredQueryDefinitionBounds(
-        StoredQueryDefinition definition, string serializedDefinition)
-    {
-        if (Encoding.UTF8.GetByteCount(serializedDefinition) > MaxStoredQueryDefinitionBytes)
-        {
-            return $"Stored query definition exceeds the maximum size of {MaxStoredQueryDefinitionBytes} bytes.";
-        }
-
-        if (string.IsNullOrEmpty(definition.FilterXml))
-        {
-            return null;
-        }
-
-        return ValidateFilterPlaceholders(definition.FilterXml, definition.Parameters);
-    }
-
-    private static string? ValidateFilterPlaceholders(
-        string template, IReadOnlyList<StoredQueryParameter> parameters)
-    {
-        var declared = parameters.Select(static p => p.Name).ToHashSet(StringComparer.Ordinal);
-        var count = 0;
-        var position = 0;
-        while ((position = template.IndexOf("${", position, StringComparison.Ordinal)) >= 0)
-        {
-            var end = template.IndexOf('}', position + 2);
-            if (end < 0)
-            {
-                return "Stored query filter contains an unclosed '${' placeholder.";
-            }
-
-            var innerOpen = template.AsSpan(position + 2, end - (position + 2)).IndexOf("${", StringComparison.Ordinal);
-            if (innerOpen >= 0)
-            {
-                return "Stored query filter contains an unclosed '${' placeholder.";
-            }
-
-            var name = template.AsSpan(position + 2, end - (position + 2)).ToString();
-            if (!declared.Contains(name))
-            {
-                return $"Stored query filter references undeclared parameter '{name}'.";
-            }
-
-            if (++count > MaxStoredQueryPlaceholders)
-            {
-                return $"Stored query filter exceeds the maximum of {MaxStoredQueryPlaceholders} placeholders.";
-            }
-
-            position = end + 1;
-        }
-
-        return null;
-    }
-
-    internal static bool TryReplacePlaceholdersSinglePass(
-        string template, Dictionary<string, string> values, out string result)
-    {
-        var builder = new StringBuilder(Math.Min(template.Length, MaxExpandedStoredQueryFilterLength));
-        var position = 0;
-        while (position < template.Length)
-        {
-            var start = template.IndexOf("${", position, StringComparison.Ordinal);
-            if (start < 0)
-            {
-                if (!TryAppendBounded(builder, template.AsSpan(position), out result))
-                {
-                    return false;
-                }
-
-                result = builder.ToString();
-                return true;
-            }
-
-            if (!TryAppendBounded(builder, template.AsSpan(position, start - position), out result)
-                || !TryAppendPlaceholderAt(template, start, values, builder, out position))
-            {
-                result = string.Empty;
-                return false;
-            }
-        }
-
-        result = builder.ToString();
-        return true;
-    }
-
-    private static bool TryAppendPlaceholderAt(
-        string template,
-        int start,
-        Dictionary<string, string> values,
-        StringBuilder builder,
-        out int nextPosition)
-    {
-        var end = template.IndexOf('}', start + 2);
-        if (end < 0)
-        {
-            nextPosition = template.Length;
-            return TryAppendBounded(builder, template.AsSpan(start), out _);
-        }
-
-        var tokenSpan = template.AsSpan(start + 2, end - (start + 2));
-        var nestedOpen = tokenSpan.IndexOf("${", StringComparison.Ordinal);
-        if (nestedOpen >= 0)
-        {
-            nextPosition = start + 2 + nestedOpen;
-            return TryAppendBounded(builder, template.AsSpan(start, 2 + nestedOpen), out _);
-        }
-
-        if (values.TryGetValue(tokenSpan.ToString(), out var replacement))
-        {
-            nextPosition = end + 1;
-            return TryAppendBounded(builder, replacement, out _);
-        }
-
-        nextPosition = start + 2;
-        return TryAppendBounded(builder, template.AsSpan(start, 2), out _);
-    }
-
-    private static bool TryAppendBounded(StringBuilder builder, ReadOnlySpan<char> value, out string result)
-    {
-        if (builder.Length + value.Length > MaxExpandedStoredQueryFilterLength)
-        {
-            result = string.Empty;
-            return false;
-        }
-
-        builder.Append(value);
-        result = string.Empty;
-        return true;
-    }
-
 
     // Binds the feature type namespaces, so qualified feature type names written as content resolve.
     private static void WriteFeatureTypeNamespaces(XmlWriter writer, IEnumerable<WfsFeatureTypeDescriptor> descriptors)
