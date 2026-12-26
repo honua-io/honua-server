@@ -139,15 +139,41 @@ public sealed class ODataBboxShorthandTests : IAsyncLifetime
     [Endpoint("GET /odata/Layers({layerId})/Features")]
     public async Task Apply_ConfiguredInputBudget_RejectsOverflowAndAcceptsExactLimit(string path)
     {
-        var overflow = await _fixture.Client.GetAsync($"{path}?$apply=aggregate($count%20as%20n)");
+        // countdistinct executes in-process and enforces OData:MaxApplyInputRows.
+        var overflow = await _fixture.Client.GetAsync($"{path}?$apply=aggregate(state%20with%20countdistinct%20as%20n)");
         overflow.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await overflow.Content.ReadAsStringAsync()).Should().Contain("maximum input row count of 2");
 
         var exact = await _fixture.Client.GetAsync(
-            $"{path}?$apply=aggregate($count%20as%20n)&$filter=ObjectId%20lt%203");
+            $"{path}?$apply=aggregate(state%20with%20countdistinct%20as%20n)&$filter=ObjectId%20lt%203");
         exact.StatusCode.Should().Be(HttpStatusCode.OK, await exact.Content.ReadAsStringAsync());
         using var json = JsonDocument.Parse(await exact.Content.ReadAsStringAsync());
-        json.RootElement.GetProperty("value")[0].GetProperty("n").GetInt64().Should().Be(2);
+        json.RootElement.GetProperty("value")[0].GetProperty("n").GetInt64().Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [InlineData("/odata/Layers(0)/Features")]
+    [InlineData("/odata/Features(0)/$apply")]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /odata/Layers({layerId})/Features")]
+    public async Task Apply_DatabaseAggregation_IgnoresInputRowBudget(string path)
+    {
+        // With OData:MaxApplyInputRows=2 on a 15-row layer, SQL aggregates must not depend on the row limit.
+        var all = await _fixture.Client.GetAsync(
+            $"{path}?$apply=aggregate(population%20with%20sum%20as%20s,%20$count%20as%20n)");
+        var allBody = await all.Content.ReadAsStringAsync();
+        all.StatusCode.Should().Be(HttpStatusCode.OK, allBody);
+        using var allJson = JsonDocument.Parse(allBody);
+        allJson.RootElement.GetProperty("value")[0].GetProperty("s").GetDouble().Should().Be(13828136);
+        allJson.RootElement.GetProperty("value")[0].GetProperty("n").GetInt64().Should().Be(15);
+
+        var filtered = await _fixture.Client.GetAsync(
+            $"{path}?$apply=aggregate(population%20with%20sum%20as%20s,%20$count%20as%20n)&$filter=state%20eq%20%27California%27");
+        var filteredBody = await filtered.Content.ReadAsStringAsync();
+        filtered.StatusCode.Should().Be(HttpStatusCode.OK, filteredBody);
+        using var filteredJson = JsonDocument.Parse(filteredBody);
+        filteredJson.RootElement.GetProperty("value")[0].GetProperty("s").GetDouble().Should().Be(7825126);
+        filteredJson.RootElement.GetProperty("value")[0].GetProperty("n").GetInt64().Should().Be(5);
     }
 
     private static async Task<List<JsonElement>> ParseFeaturesAsync(HttpResponseMessage response)
