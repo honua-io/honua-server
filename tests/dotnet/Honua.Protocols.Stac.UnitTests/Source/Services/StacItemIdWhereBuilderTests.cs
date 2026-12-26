@@ -341,8 +341,8 @@ public sealed class StacItemIdWhereBuilderTests
         {
             SchemaFields = [new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String }]
         };
-        var left = new Feature { Id = 1, Attributes = ImmutableDictionary<string, object?>.Empty.Add("label", "10") };
-        var right = new Feature { Id = 2, Attributes = ImmutableDictionary<string, object?>.Empty.Add("label", "2") };
+        var left = new Feature { Id = 1, Geometry = null, Attributes = ImmutableDictionary<string, object?>.Empty.Add("label", "10") };
+        var right = new Feature { Id = 2, Geometry = null, Attributes = ImmutableDictionary<string, object?>.Empty.Add("label", "2") };
         var codePoint = ImmutableArray.Create(new OrderByClause("label", true, MetadataV2FieldType.String) { ByCodePoint = true });
 
         var comparison = FeatureOrdering.CompareResolved(left, resource, codePoint, right, resource, codePoint);

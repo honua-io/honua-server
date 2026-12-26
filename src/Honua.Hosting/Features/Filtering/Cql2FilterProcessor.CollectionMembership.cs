@@ -8,7 +8,7 @@ namespace Honua.Infrastructure.Filtering;
 
 internal sealed partial class Cql2FilterProcessor
 {
-    private static FilterExpression? TryFoldCollectionMembership(BinaryExpression binary, string? collectionId)
+    private static BinaryExpression? TryFoldCollectionMembership(BinaryExpression binary, string? collectionId)
     {
         if (binary.Operator is not (BinaryOperator.In or BinaryOperator.NotIn)
             || !IsCollectionReference(binary.Left)

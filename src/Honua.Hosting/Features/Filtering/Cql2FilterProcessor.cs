@@ -1104,7 +1104,7 @@ internal sealed partial class Cql2FilterProcessor(
             : null;
     }
 
-    private static FilterExpression? CoerceIdMembership(BinaryExpression binary, string idFieldName)
+    private static BinaryExpression? CoerceIdMembership(BinaryExpression binary, string idFieldName)
     {
         if (!IsIdReference(binary.Left) || binary.Right is not ValueList list)
         {
