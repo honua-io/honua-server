@@ -64,10 +64,10 @@ internal sealed class ExecutePlanTool : IMcpProposingTool
             + "and publish with honua_publish_result.",
         InputSchema = McpToolSchemas.ExecutePlanArgumentSchema,
         OutputSchema = McpToolOutputSchemas.ExecuteOutputSchema,
-        // Write tool: it submits server-side work. Idempotent because it honors
-        // the optional idempotencyKey (replays return the same job record);
-        // non-destructive because it creates a new job rather than destroying state.
-        Annotations = McpToolAnnotationSets.Write("Execute plan", destructive: false, idempotent: true)
+        // Write tool: it submits server-side work. Non-idempotent because without the
+        // optional idempotencyKey a repeat files a second proposal/job; non-destructive
+        // because it creates a new job rather than destroying state.
+        Annotations = McpToolAnnotationSets.Write("Execute plan", destructive: false, idempotent: false)
     };
 
     public async Task<McpToolsCallResult> InvokeAsync(

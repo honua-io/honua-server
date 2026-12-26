@@ -32088,12 +32088,9 @@
       "CreateConnectionRequest": {
         "type": "object",
         "required": [
-          "name",
-          "host",
-          "databaseName",
-          "username"
+          "name"
         ],
-        "description": "Provide either password or secretReference/secretType. Do not provide both.",
+        "description": "Provide either password or secretReference/secretType. Do not provide both. Host, databaseName, and username are required with password and optional with secretReference.",
         "properties": {
           "name": {
             "type": "string",
@@ -60488,6 +60485,12 @@
               "$ref": "#/components/schemas/DiscoveryLink"
             },
             "description": "Discovery links. Omit to preserve the stored value; send an empty array [] to clear."
+          },
+          "customFields": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true,
+            "description": "Custom metadata fields keyed by declared schema field name. Omit to preserve stored values."
           }
         }
       },
@@ -60712,6 +60715,14 @@
             "minimum": 0,
             "nullable": true
           },
+          "clearMinScale": {
+            "type": "boolean",
+            "description": "Clear the stored minimum scale threshold."
+          },
+          "clearMaxScale": {
+            "type": "boolean",
+            "description": "Clear the stored maximum scale threshold."
+          },
           "defaultVisibility": {
             "type": "boolean",
             "nullable": true
@@ -60731,6 +60742,9 @@
           "displayField": {
             "type": "string",
             "nullable": true
+          },
+          "timeInfo": {
+            "$ref": "#/components/schemas/UpdateTimeInfoRequest"
           }
         }
       },
