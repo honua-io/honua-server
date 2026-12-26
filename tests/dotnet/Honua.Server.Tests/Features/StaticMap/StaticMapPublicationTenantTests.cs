@@ -1,13 +1,17 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -109,6 +113,87 @@ public sealed class StaticMapPublicationTenantTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         await _reader.Received(1).QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Render)]
+    [Endpoint("GET /static/{serviceId}/bbox/{bbox}/{dimensions}.{format}")]
+    public async Task StaticMap_SavedDrawingInfo_OverridesCatalogStyle()
+    {
+        var fixture = new WebAppFixture();
+        fixture.ReplaceService(CreateSinglePointReader());
+        fixture.ReplaceService(CreateBlueStyleCatalog());
+        await fixture.InitializeAsync();
+        try
+        {
+            ApplySavedDrawingInfo(fixture, """
+                {"renderer":{"type":"simple","symbol":{"type":"esriSMS","style":"esriSMSCircle","color":[255,0,0,255],"size":24}}}
+                """);
+
+            using var response = await fixture.Client.GetAsync(
+                $"/static/{WebAppFixture.TestServiceId}/bbox/-122.5,37.7,-122.3,37.9/64x64.png?layers={WebAppFixture.TestLayerId}");
+
+            using var bitmap = await DecodeStaticMapPngAsync(response);
+            var center = bitmap.GetPixel(32, 32);
+            center.Red.Should().BeGreaterThan(200, "saved geoservices:drawingInfo draws red instead of catalog blue");
+            center.Blue.Should().BeLessThan(50, "catalog blue style must not override saved geoservices:drawingInfo");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static IFeatureReader CreateSinglePointReader()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(QueryResult<Feature>.Empty()));
+        var wkb = new NetTopologySuite.IO.WKBWriter().Write(
+            new NetTopologySuite.Geometries.Point(-122.4, 37.8) { SRID = 4326 });
+        reader.QueryAsync(WebAppFixture.TestLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(QueryResult<Feature>.Create(
+                1,
+                [new Feature { Id = 1, Geometry = wkb, Attributes = ImmutableDictionary<string, object?>.Empty }])));
+        return reader;
+    }
+
+    private static ILayerStyleCatalog CreateBlueStyleCatalog()
+    {
+        var styleCatalog = Substitute.For<ILayerStyleCatalog>();
+        styleCatalog.GetLayerStyleAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new LayerStyleDefinition
+            {
+                LayerId = WebAppFixture.TestLayerId,
+                MapLibreStyleJson = """{"version":8,"layers":[{"id":"blue-pts","type":"circle","paint":{"circle-radius":16,"circle-color":"#0000ff"}}]}""",
+                StyleVersion = 1,
+                StyleRevisedAt = DateTimeOffset.UtcNow
+            });
+        return styleCatalog;
+    }
+
+    private static void ApplySavedDrawingInfo(WebAppFixture fixture, string drawingInfoJson)
+    {
+        var snapshot = fixture.GetCurrentV2GraphSnapshot();
+        var drawingInfo = JsonElement.Parse(drawingInfoJson);
+        var serviceId = snapshot.Graph.Services.First(s =>
+            string.Equals(s.Metadata.Id, WebAppFixture.TestServiceId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(s.Metadata.Name, WebAppFixture.TestServiceId, StringComparison.OrdinalIgnoreCase)).Metadata.Id;
+        var targetResourceId = snapshot.PublicationsForService(serviceId)
+            .First(p => p.LayerIndex == WebAppFixture.TestLayerId).ResourceId;
+        var resources = snapshot.Graph.Resources
+            .Select(resource => resource.Metadata.Id == targetResourceId
+                ? resource with
+                {
+                    Extensions = new Dictionary<string, JsonElement>(resource.Extensions ?? new Dictionary<string, JsonElement>())
+                    {
+                        ["geoservices:drawingInfo"] = drawingInfo
+                    }
+                }
+                : resource)
+            .ToList();
+        var provider = (TestMetadataV2GraphProvider)fixture.GetService<IMetadataV2GraphProvider>();
+        provider.SetGraph(snapshot.Graph with { Revision = snapshot.Graph.Revision + 1, Resources = resources }, schema: fixture.CurrentSchema);
     }
 
     private static async Task<SKBitmap> DecodeStaticMapPngAsync(HttpResponseMessage response)
