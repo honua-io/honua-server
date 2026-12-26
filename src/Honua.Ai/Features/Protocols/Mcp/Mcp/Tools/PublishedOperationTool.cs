@@ -209,7 +209,7 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
                 + "'; policy decision point checked every invocation"
                 + " (allow / require-approval / dry-run-first / deny)."
                 + (RequiresProposalSubmission
-                    ? " Submits a proposal only; never mutates. Execution requires sealed-proposal approval by a separately authenticated authorized approver."
+                    ? " Submits a proposal only; never mutates. Execution requires one human approval in Console with an interactive sign-in (the requester may approve unless self-approval is disabled)."
                     : string.Empty)
                 + determinismNote,
             InputSchema = _inputSchema,
