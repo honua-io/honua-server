@@ -323,38 +323,7 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
         try
         {
-            await CreateRasterTableAsync(schemaName);
-            await fixture.ExecuteAsync("""
-                CREATE TABLE IF NOT EXISTS raster_statistics (
-                    raster_data_id BIGINT NOT NULL,
-                    band_number INTEGER NOT NULL,
-                    min_value DOUBLE PRECISION,
-                    max_value DOUBLE PRECISION,
-                    mean_value DOUBLE PRECISION,
-                    std_dev DOUBLE PRECISION,
-                    valid_pixel_count BIGINT,
-                    nodata_pixel_count BIGINT,
-                    computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
-                );
-                """, schemaName);
-            await using (var conn = await fixture.GetConnectionAsync(schemaName))
-            await using (var cmd = conn.CreateCommand())
-            {
-                cmd.CommandText = """
-                    WITH ins AS (
-                        SELECT insert_raster_data(@layerId, 'u16', ST_AddBand(
-                            ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326),
-                            '16BUI'::text, 1000, NULL)) AS id
-                    )
-                    INSERT INTO raster_statistics
-                        (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
-                    SELECT id, 1, 0, 2000, 1000, 0, 1, 0 FROM ins;
-                    """;
-                cmd.Parameters.AddWithValue("layerId", LayerId);
-                await cmd.ExecuteNonQueryAsync();
-            }
-
+            await SeedSixteenBitRasterWithStatsAsync(schemaName);
             var map = await CreateRenderer(schemaName).RenderCollectionMapAsync(LayerId, new MapRenderRequest
             {
                 BoundingBox = [0d, 0d, 1d, 1d],
@@ -377,6 +346,39 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    private async Task SeedSixteenBitRasterWithStatsAsync(string schemaName)
+    {
+        await CreateRasterTableAsync(schemaName);
+        await fixture.ExecuteAsync("""
+            CREATE TABLE IF NOT EXISTS raster_statistics (
+                raster_data_id BIGINT NOT NULL,
+                band_number INTEGER NOT NULL,
+                min_value DOUBLE PRECISION,
+                max_value DOUBLE PRECISION,
+                mean_value DOUBLE PRECISION,
+                std_dev DOUBLE PRECISION,
+                valid_pixel_count BIGINT,
+                nodata_pixel_count BIGINT,
+                computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
+            );
+            """, schemaName);
+        await using var conn = await fixture.GetConnectionAsync(schemaName);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            WITH ins AS (
+                SELECT insert_raster_data(@layerId, 'u16', ST_AddBand(
+                    ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326),
+                    '16BUI'::text, 1000, NULL)) AS id
+            )
+            INSERT INTO raster_statistics
+                (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
+            SELECT id, 1, 0, 2000, 1000, 0, 1, 0 FROM ins;
+            """;
+        cmd.Parameters.AddWithValue("layerId", LayerId);
+        await cmd.ExecuteNonQueryAsync();
     }
 
     private async Task<int> CountFourBandCollectionMapBandsAsync(params string[] rasterUpdates)

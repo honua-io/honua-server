@@ -52,9 +52,14 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
     internal static MapRenderSql BuildRenderSql(
         MapRenderTables tables,
         int[] layerIds,
-        MapRenderRequest request,
-        IReadOnlyList<StretchBounds>? stretchBounds = null)
-        => PostgresRasterMapSqlBuilder.BuildRenderSql(tables, layerIds, request, stretchBounds);
+        MapRenderRequest request)
+        => PostgresRasterMapSqlBuilder.BuildRenderSql(tables, layerIds, request);
+
+    internal static MapRenderSql BuildRenderSql(
+        MapRenderTables tables,
+        int[] layerIds,
+        (MapRenderRequest Request, IReadOnlyList<StretchBounds>? StretchBounds) render)
+        => PostgresRasterMapSqlBuilder.BuildRenderSql(tables, layerIds, render);
 
     private async Task<RasterResult> RenderMapAsync(int[] layerIds, MapRenderRequest request, CancellationToken cancellationToken)
     {
@@ -68,7 +73,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         var stretchBounds = request.Format is RasterFormat.PNG or RasterFormat.JPEG
             ? await ReadDisplayStretchBoundsAsync(connection, layerIds, cancellationToken).ConfigureAwait(false)
             : null;
-        var renderSql = PostgresRasterMapSqlBuilder.BuildRenderSql(_tables, layerIds, request, stretchBounds);
+        var renderSql = PostgresRasterMapSqlBuilder.BuildRenderSql(_tables, layerIds, (request, stretchBounds));
         await using var command = connection.CreateCommand();
         command.CommandText = renderSql.CommandText;
         foreach (var (name, value) in renderSql.Parameters)

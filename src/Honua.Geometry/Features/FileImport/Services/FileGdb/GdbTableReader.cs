@@ -465,20 +465,25 @@ internal sealed class GdbTableReader : IDisposable
                 return ConvertFileGdbDateTime(dtVal);
 
             case GdbFieldType.DateTimeOffset:
-                if (10 > rowData.Length - pos)
-                {
-                    pos = rowData.Length;
-                    return null;
-                }
-
-                var dtoDays = BitConverter.ToDouble(rowData[pos..]);
-                var offsetMinutes = BitConverter.ToInt16(rowData[(pos + 8)..]);
-                pos += 10;
-                return ConvertFileGdbDateTimeOffset(dtoDays, offsetMinutes);
+                return ReadDateTimeOffsetValue(rowData, ref pos);
 
             default:
                 return null;
         }
+    }
+
+    private static DateTimeOffset? ReadDateTimeOffsetValue(ReadOnlySpan<byte> rowData, ref int pos)
+    {
+        if (10 > rowData.Length - pos)
+        {
+            pos = rowData.Length;
+            return null;
+        }
+
+        var dtoDays = BitConverter.ToDouble(rowData[pos..]);
+        var offsetMinutes = BitConverter.ToInt16(rowData[(pos + 8)..]);
+        pos += 10;
+        return ConvertFileGdbDateTimeOffset(dtoDays, offsetMinutes);
     }
 
     internal static BoundedFieldRead<string> ReadUtf8StringValue(ReadOnlySpan<byte> data, int pos)

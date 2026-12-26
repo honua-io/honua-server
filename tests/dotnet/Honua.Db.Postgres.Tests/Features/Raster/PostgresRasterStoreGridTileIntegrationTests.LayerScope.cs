@@ -111,54 +111,10 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreGridTileIntegrationTests));
         try
         {
-            await CreateSchemaAsync(schemaName);
-            long raster1;
-            long raster2;
-            await using (var conn = await fixture.GetConnectionAsync(schemaName))
-            await using (var cmd = conn.CreateCommand())
-            {
-                cmd.CommandText = """
-                    WITH r1 AS (
-                        SELECT insert_raster_data(@layerId, 'tile-a', ST_AddBand(
-                            ST_MakeEmptyRaster(2, 2, 0, 1000000, 100000, -100000, 0, 0, 3857),
-                            '16BUI'::text, 1000, NULL)) AS id
-                    ),
-                    r2 AS (
-                        SELECT insert_raster_data(@layerId, 'tile-b', ST_AddBand(
-                            ST_MakeEmptyRaster(2, 2, 500000, 1000000, 100000, -100000, 0, 0, 3857),
-                            '16BUI'::text, 2000, NULL)) AS id
-                    )
-                    SELECT r1.id, r2.id FROM r1, r2;
-                    """;
-                cmd.Parameters.AddWithValue("layerId", LayerId);
-                await using var reader = await cmd.ExecuteReaderAsync();
-                (await reader.ReadAsync()).Should().BeTrue();
-                raster1 = reader.GetInt64(0);
-                raster2 = reader.GetInt64(1);
-            }
-
-            await fixture.ExecuteAsync(
-                $"""
-                INSERT INTO raster_statistics
-                    (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
-                VALUES
-                    ({raster1}, 1, 0, 1000, 1000, 0, 4, 0),
-                    ({raster2}, 1, 0, 2000, 2000, 0, 4, 0);
-                """,
-                schemaName);
-
+            var raster1 = await SeedTwoSixteenBitRastersWithStatsAsync(schemaName);
             var tile = await CreateStore(schemaName).GetMosaicImageTileAsync(
                 LayerId, [raster1], RasterMergeStrategy.Newest,
-                new RasterTileWindow
-                {
-                    MinX = 0,
-                    MinY = 800000,
-                    MaxX = 200000,
-                    MaxY = 1000000,
-                    Srid = 3857,
-                    TileWidth = 4,
-                    TileHeight = 4
-                },
+                new RasterTileWindow { MinX = 0, MinY = 800000, MaxX = 200000, MaxY = 1000000, Srid = 3857, TileWidth = 4, TileHeight = 4 },
                 RasterFormat.TIFF);
 
             tile.Should().NotBeNull();
@@ -170,6 +126,39 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    private async Task<long> SeedTwoSixteenBitRastersWithStatsAsync(string schemaName)
+    {
+        await CreateSchemaAsync(schemaName);
+        await using var conn = await fixture.GetConnectionAsync(schemaName);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            WITH r1 AS (
+                SELECT insert_raster_data(@layerId, 'tile-a', ST_AddBand(
+                    ST_MakeEmptyRaster(2, 2, 0, 1000000, 100000, -100000, 0, 0, 3857),
+                    '16BUI'::text, 1000, NULL)) AS id
+            ),
+            r2 AS (
+                SELECT insert_raster_data(@layerId, 'tile-b', ST_AddBand(
+                    ST_MakeEmptyRaster(2, 2, 500000, 1000000, 100000, -100000, 0, 0, 3857),
+                    '16BUI'::text, 2000, NULL)) AS id
+            )
+            SELECT r1.id, r2.id FROM r1, r2;
+            """;
+        cmd.Parameters.AddWithValue("layerId", LayerId);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        var (raster1, raster2) = (reader.GetInt64(0), reader.GetInt64(1));
+        await reader.CloseAsync();
+        await fixture.ExecuteAsync(
+            $"""
+            INSERT INTO raster_statistics
+                (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
+            VALUES ({raster1}, 1, 0, 1000, 1000, 0, 4, 0), ({raster2}, 1, 0, 2000, 2000, 0, 4, 0);
+            """,
+            schemaName);
+        return raster1;
     }
 
     private async Task SeedCurrentCachedTileAsync(string schemaName, long rasterId)

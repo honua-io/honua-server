@@ -25,9 +25,15 @@ internal static class PostgresRasterMapSqlBuilder
     internal static MapRenderSql BuildRenderSql(
         MapRenderTables tables,
         int[] layerIds,
-        MapRenderRequest request,
-        IReadOnlyList<StretchBounds>? stretchBounds = null)
+        MapRenderRequest request)
+        => BuildRenderSql(tables, layerIds, (request, null));
+
+    internal static MapRenderSql BuildRenderSql(
+        MapRenderTables tables,
+        int[] layerIds,
+        (MapRenderRequest Request, IReadOnlyList<StretchBounds>? StretchBounds) render)
     {
+        var (request, stretchBounds) = render;
         var formatName = request.Format.ToGdalDriverName();
         if (!_allowedOutputFormats.Contains(formatName))
         {
@@ -53,7 +59,7 @@ internal static class PostgresRasterMapSqlBuilder
                 ? BuildMultiLayerUnframedOutputCtes()
                 : BuildSingleLayerUnframedOutputCtes();
         var gdalOptionsExpr = AppendGdalOptionParameters(formatName, request, parameters);
-        var sql = FormatRenderSql(tables.RasterData, (timeAndWindowCtes, outputCtes), (formatName, gdalOptionsExpr), stretchBounds);
+        var sql = FormatRenderSql(tables.RasterData, (timeAndWindowCtes, outputCtes), (formatName, gdalOptionsExpr, stretchBounds));
 
         return new MapRenderSql(sql, parameters, effectiveOutputSrid);
     }
@@ -61,8 +67,7 @@ internal static class PostgresRasterMapSqlBuilder
     private static string FormatRenderSql(
         string rasterDataTable,
         (string TimeAndWindowCtes, string OutputCtes) ctes,
-        (string FormatName, string GdalOptionsExpr) encoding,
-        IReadOnlyList<StretchBounds>? stretchBounds)
+        (string FormatName, string GdalOptionsExpr, IReadOnlyList<StretchBounds>? StretchBounds) encoding)
         => $$"""
             WITH requested_layers AS (
                 SELECT layer_id, MIN(layer_order) AS layer_order
@@ -86,7 +91,7 @@ internal static class PostgresRasterMapSqlBuilder
             ),
             {{ctes.TimeAndWindowCtes}},
             {{ctes.OutputCtes}}
-            SELECT ST_AsGDALRaster({{FormatEncodedRasterExpression(encoding.FormatName, stretchBounds)}}, '{{encoding.FormatName}}', {{encoding.GdalOptionsExpr}}) AS data,
+            SELECT ST_AsGDALRaster({{FormatEncodedRasterExpression(encoding.FormatName, encoding.StretchBounds)}}, '{{encoding.FormatName}}', {{encoding.GdalOptionsExpr}}) AS data,
                    ST_SRID(rast) AS srid,
                    ST_XMin(ST_Envelope(rast)) AS xmin,
                    ST_YMin(ST_Envelope(rast)) AS ymin,
