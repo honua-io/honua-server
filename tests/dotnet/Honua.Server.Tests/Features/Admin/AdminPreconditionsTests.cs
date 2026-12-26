@@ -105,8 +105,11 @@ public sealed class AdminPreconditionsTests
 
         var okCtx = CreateHttpContext("POST");
         okCtx.Request.Headers["Idempotency-Key"] = "reopen-1";
-        (await service.ReopenAsync(okCtx, "inspection", 1)).Should().BeAssignableTo<IStatusCodeHttpResult>()
-            .Which.StatusCode.Should().Be(StatusCodes.Status200OK);
+        var okResult = await service.ReopenAsync(okCtx, "inspection", 1);
+        okResult.Should().BeAssignableTo<IValueHttpResult>().Which.Value.Should().Be(draft);
+        ((okResult as IStatusCodeHttpResult)?.StatusCode ?? okCtx.Response.StatusCode)
+            .Should().Be(StatusCodes.Status200OK);
+        okCtx.Response.Headers.ETag.ToString().Should().Be("\"etag-2\"");
 
         var conflictCtx = CreateHttpContext("POST");
         conflictCtx.Request.Headers["Idempotency-Key"] = "reopen-1";
