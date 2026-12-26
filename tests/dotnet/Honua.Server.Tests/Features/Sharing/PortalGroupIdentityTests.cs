@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
-using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
@@ -53,11 +52,8 @@ public sealed class PortalGroupIdentityTests
         adminStatus.Should().Be(StatusCodes.Status200OK);
         adminBody.Should().Contain("bob-sub");
 
-        var (spoofStatus, spoofJson) = await GetGroupAsync(store, group.Id, spoof);
-        spoofStatus.Should().Be(StatusCodes.Status200OK);
-        // GeoServices error envelope uses HTTP 200 with error.code = 404 when private group is hidden.
-        using var spoofDoc = JsonDocument.Parse(spoofJson);
-        spoofDoc.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(404);
+        var (spoofStatus, _) = await GetGroupAsync(store, group.Id, spoof);
+        spoofStatus.Should().Be(StatusCodes.Status404NotFound);
         (await GetUserGroupsAsync(store, spoof, "alice-sub")).Should().BeEmpty();
     }
 
