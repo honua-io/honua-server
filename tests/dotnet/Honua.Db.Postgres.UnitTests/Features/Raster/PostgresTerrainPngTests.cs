@@ -203,7 +203,7 @@ public sealed class PostgresTerrainPngTests
         protected override System.Data.Common.DbDataReader ExecuteDbDataReader(System.Data.CommandBehavior behavior)
         {
             sql.Add(CommandText);
-            return new EmptyReader();
+            return new System.Data.DataTable().CreateDataReader();
         }
     }
 
@@ -242,40 +242,5 @@ public sealed class PostgresTerrainPngTests
         protected override System.Data.Common.DbParameter GetParameter(string parameterName) => throw new IndexOutOfRangeException();
         protected override void SetParameter(int index, System.Data.Common.DbParameter value) => _items[index] = value;
         protected override void SetParameter(string parameterName, System.Data.Common.DbParameter value) { }
-    }
-
-    private sealed class EmptyReader : System.Data.Common.DbDataReader
-    {
-        public override int FieldCount => 0;
-        public override int Depth => 0;
-        public override bool HasRows => false;
-        public override bool IsClosed => false;
-        public override int RecordsAffected => 0;
-        public override object this[int ordinal] => throw new NotSupportedException();
-        public override object this[string name] => throw new NotSupportedException();
-        public override bool Read() => false;
-        public override bool NextResult() => false;
-        public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
-        public override byte GetByte(int ordinal) => throw new NotSupportedException();
-        public override long GetBytes(int ordinal, long dataOffset, byte[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
-        public override char GetChar(int ordinal) => throw new NotSupportedException();
-        public override long GetChars(int ordinal, long dataOffset, char[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
-        public override string GetDataTypeName(int ordinal) => string.Empty;
-        public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
-        public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
-        public override double GetDouble(int ordinal) => throw new NotSupportedException();
-        public override Type GetFieldType(int ordinal) => typeof(object);
-        public override float GetFloat(int ordinal) => throw new NotSupportedException();
-        public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
-        public override short GetInt16(int ordinal) => throw new NotSupportedException();
-        public override int GetInt32(int ordinal) => throw new NotSupportedException();
-        public override long GetInt64(int ordinal) => throw new NotSupportedException();
-        public override string GetName(int ordinal) => string.Empty;
-        public override int GetOrdinal(string name) => -1;
-        public override string GetString(int ordinal) => string.Empty;
-        public override object GetValue(int ordinal) => throw new NotSupportedException();
-        public override int GetValues(object[] values) => 0;
-        public override bool IsDBNull(int ordinal) => true;
-        public override System.Collections.IEnumerator GetEnumerator() => Array.Empty<object>().GetEnumerator();
     }
 }

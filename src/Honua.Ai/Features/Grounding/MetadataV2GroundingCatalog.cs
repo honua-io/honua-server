@@ -19,39 +19,48 @@ internal static class MetadataV2GroundingCatalog
             .OrderByDescending(static entry => entry.Publication.LayerIndex.HasValue)
             .DistinctBy(static entry => entry.Resource.Metadata.Id))
         {
-            var resource = entry.Resource;
-            if (!IsDatasetResource(resource.Type))
+            if (TryBuildLayer(snapshot, entry) is { } layer)
             {
-                continue;
+                layers.Add(layer);
             }
-
-            var layerId = snapshot.ResolveStorageLayerId(entry.Publication) ?? snapshot.ResolveStorageLayerId(resource);
-            if (layerId is null)
-            {
-                continue;
-            }
-
-            var name = string.IsNullOrWhiteSpace(resource.Metadata.Name)
-                ? resource.Metadata.Id
-                : resource.Metadata.Name;
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                continue;
-            }
-
-            var title = ResolveLayerTitle(entry, name);
-            layers.Add(new GroundingCatalogLayer(layerId.Value, name, resource.Metadata.Description)
-            {
-                Title = title,
-                ServiceId = entry.Service.Metadata.Id,
-                ServiceLayerIndex = entry.Publication.LayerIndex
-            });
         }
 
         return layers
             .OrderBy(layer => layer.LayerId)
             .ThenBy(layer => layer.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+    }
+
+    private static GroundingCatalogLayer? TryBuildLayer(
+        MetadataV2GraphSnapshot snapshot,
+        ReadableMetadataPublication entry)
+    {
+        var resource = entry.Resource;
+        if (!IsDatasetResource(resource.Type))
+        {
+            return null;
+        }
+
+        var layerId = snapshot.ResolveStorageLayerId(entry.Publication) ?? snapshot.ResolveStorageLayerId(resource);
+        if (layerId is null)
+        {
+            return null;
+        }
+
+        var name = string.IsNullOrWhiteSpace(resource.Metadata.Name)
+            ? resource.Metadata.Id
+            : resource.Metadata.Name;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        return new GroundingCatalogLayer(layerId.Value, name, resource.Metadata.Description)
+        {
+            Title = ResolveLayerTitle(entry, name),
+            ServiceId = entry.Service.Metadata.Id,
+            ServiceLayerIndex = entry.Publication.LayerIndex
+        };
     }
 
     private static string ResolveLayerTitle(ReadableMetadataPublication entry, string fallbackName)

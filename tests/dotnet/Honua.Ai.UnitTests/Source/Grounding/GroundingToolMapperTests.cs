@@ -529,11 +529,7 @@ public sealed class GroundingToolMapperTests
     {
         var result = new GroundingResult
         {
-            WorkflowFamily = new WorkflowFamilyClassification
-            {
-                Value = WorkflowFamily.Analyze,
-                Confidence = 0.9
-            },
+            WorkflowFamily = new WorkflowFamilyClassification { Value = WorkflowFamily.Analyze, Confidence = 0.9 },
             DraftIntent = new DraftIntent
             {
                 IntentId = "i",

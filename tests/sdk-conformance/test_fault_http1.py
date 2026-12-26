@@ -117,40 +117,38 @@ class RequestTests(ScriptedTestCase):
         self.arm(kind="respond", status=503, match={"path": "^/$"})
         self.assertEqual(self.send("GET", "/gis")[0], 503)
 
-    def test_a_connection_upgrade_is_relayed_both_ways(self):
-        seen_head: list[bytes] = []
+    def _start_upgrade_echo_server(self, seen_head: list[bytes]) -> threading.Thread:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         self.addCleanup(listener.close)
+        settings = self.proxy.RequestHandlerClass.context.settings
+        original_upstream = settings.upstream
+        host, port = listener.getsockname()
+        object.__setattr__(settings, "upstream", f"http://{host}:{port}")
+        self.addCleanup(object.__setattr__, settings, "upstream", original_upstream)
 
         def echo_upgrade() -> None:
             conn, _ = listener.accept()
             with conn:
                 buf = bytearray()
-                while b"\r\n\r\n" not in buf:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        return
+                while b"\r\n\r\n" not in buf and (chunk := conn.recv(4096)):
                     buf += chunk
                 head, _, rest = bytes(buf).partition(b"\r\n\r\n")
                 seen_head.append(head)
                 conn.sendall(
                     b"HTTP/1.1 101 Switching Protocols\r\n"
-                    b"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ok\r\n\r\n")
-                if rest:
-                    conn.sendall(rest)
+                    b"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ok\r\n\r\n" + rest)
                 while data := conn.recv(4096):
                     conn.sendall(data)
 
         server_thread = threading.Thread(target=echo_upgrade, daemon=True)
         server_thread.start()
-        original_upstream = self.proxy.RequestHandlerClass.context.settings.upstream
-        host, port = listener.getsockname()
-        settings = self.proxy.RequestHandlerClass.context.settings
-        object.__setattr__(settings, "upstream", f"http://{host}:{port}")
-        self.addCleanup(object.__setattr__, settings, "upstream", original_upstream)
+        return server_thread
 
+    def test_a_connection_upgrade_is_relayed_both_ways(self):
+        seen_head: list[bytes] = []
+        server_thread = self._start_upgrade_echo_server(seen_head)
         client = self.raw(
             "GET /gis/ws HTTP/1.1\r\nHost: test\r\nUpgrade: websocket\r\n"
             "Connection: Upgrade\r\nSec-WebSocket-Key: abc123\r\n\r\npipelined")

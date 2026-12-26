@@ -514,6 +514,21 @@ internal static partial class RasterMapRenderingPipeline
         public required MetadataV2Layer? Publication { get; init; }
     }
 
+    internal sealed class BoundVectorRenderRequest
+    {
+        public required IFeatureReader FeatureReader { get; init; }
+        public required ILayerStyleCatalog StyleCatalog { get; init; }
+        public required IReadOnlyList<BoundStyleVectorLayer> Layers { get; init; }
+        public required SkiaMapRenderer.RenderExtent RequestExtent { get; init; }
+        public required int RequestSrid { get; init; }
+        public required int ImageWidth { get; init; }
+        public required int ImageHeight { get; init; }
+        public required int MaxFeatures { get; init; }
+        public required string Format { get; init; }
+        public bool Transparent { get; init; }
+        public SKColor? BackgroundColor { get; init; }
+    }
+
     internal static async Task<byte[]> RenderBoundStyleVectorLayersAsync(
         IFeatureReader featureReader,
         ILayerStyleCatalog styleCatalog,
@@ -528,51 +543,44 @@ internal static partial class RasterMapRenderingPipeline
         SKColor? backgroundColor,
         CancellationToken cancellationToken)
         => (await RenderBoundStyleVectorLayersWithCountsAsync(
-            featureReader,
-            styleCatalog,
-            layers,
-            requestExtent,
-            requestSrid,
-            imageWidth,
-            imageHeight,
-            maxFeatures,
-            format,
-            transparent,
-            backgroundColor,
+            new BoundVectorRenderRequest
+            {
+                FeatureReader = featureReader,
+                StyleCatalog = styleCatalog,
+                Layers = layers,
+                RequestExtent = requestExtent,
+                RequestSrid = requestSrid,
+                ImageWidth = imageWidth,
+                ImageHeight = imageHeight,
+                MaxFeatures = maxFeatures,
+                Format = format,
+                Transparent = transparent,
+                BackgroundColor = backgroundColor
+            },
             cancellationToken).ConfigureAwait(false)).Data;
 
     internal static async Task<(byte[] Data, int[] LayerFeatureCounts)> RenderBoundStyleVectorLayersWithCountsAsync(
-        IFeatureReader featureReader,
-        ILayerStyleCatalog styleCatalog,
-        IReadOnlyList<BoundStyleVectorLayer> layers,
-        SkiaMapRenderer.RenderExtent requestExtent,
-        int requestSrid,
-        int imageWidth,
-        int imageHeight,
-        int maxFeatures,
-        string format,
-        bool transparent,
-        SKColor? backgroundColor,
+        BoundVectorRenderRequest request,
         CancellationToken cancellationToken)
     {
-        using var surface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var surface = SKSurface.Create(new SKImageInfo(request.ImageWidth, request.ImageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (surface is null)
         {
-            throw new InvalidOperationException($"Skia failed to allocate a render surface at {imageWidth}x{imageHeight}.");
+            throw new InvalidOperationException($"Skia failed to allocate a render surface at {request.ImageWidth}x{request.ImageHeight}.");
         }
 
         var canvas = surface.Canvas;
-        var effectiveTransparent = transparent && string.Equals(format, "png", StringComparison.OrdinalIgnoreCase);
-        canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor ?? SKColors.White);
+        var effectiveTransparent = request.Transparent && string.Equals(request.Format, "png", StringComparison.OrdinalIgnoreCase);
+        canvas.Clear(effectiveTransparent ? SKColors.Transparent : request.BackgroundColor ?? SKColors.White);
 
-        var transform = SkiaMapRenderer.BuildTransform(requestExtent, imageWidth, imageHeight);
-        var renderZoom = RenderZoom.FromExtent(requestExtent, imageWidth, imageHeight, requestSrid);
+        var transform = SkiaMapRenderer.BuildTransform(request.RequestExtent, request.ImageWidth, request.ImageHeight);
+        var renderZoom = RenderZoom.FromExtent(request.RequestExtent, request.ImageWidth, request.ImageHeight, request.RequestSrid);
         RecordRenderZoom(renderZoom);
 
-        var featureCounts = new int[layers.Count];
-        for (var i = 0; i < layers.Count; i++)
+        var featureCounts = new int[request.Layers.Count];
+        for (var i = 0; i < request.Layers.Count; i++)
         {
-            var layer = layers[i];
+            var layer = request.Layers[i];
             cancellationToken.ThrowIfCancellationRequested();
 
             if (layer.GeometryType == MetadataV2GeometryType.None)
@@ -582,37 +590,37 @@ internal static partial class RasterMapRenderingPipeline
 
             var stylePlan = layer.ExplicitMapLibreStyleJson is { } explicitJson
                 ? BuildRasterStylePlanFromJson(explicitJson)
-                : await GetRasterStylePlanAsync(styleCatalog, layer.LayerId, cancellationToken).ConfigureAwait(false);
+                : await GetRasterStylePlanAsync(request.StyleCatalog, layer.LayerId, cancellationToken).ConfigureAwait(false);
 
-            var spatialFilter = CreateBboxSpatialFilter(requestExtent, requestSrid);
+            var spatialFilter = CreateBboxSpatialFilter(request.RequestExtent, request.RequestSrid);
             var featureQuery = CreateRasterFeatureQuery(
                 stylePlan,
                 spatialFilter,
                 layer.StorageSrid,
-                requestSrid,
-                maxFeatures,
+                request.RequestSrid,
+                request.MaxFeatures,
                 temporalFilter: layer.TemporalFilter);
 
             featureCounts[i] = await DrawAllLayerFeaturesAsync(
                 new RasterLayerDraw
                 {
                     Canvas = canvas,
-                    Reader = layer.Reader ?? featureReader,
+                    Reader = layer.Reader ?? request.FeatureReader,
                     LayerId = layer.LayerId,
                     Publication = layer.Publication,
                     GeometryType = layer.GeometryType,
                     StylePlan = stylePlan,
                     Query = featureQuery,
-                    Extent = requestExtent,
-                    ImageWidth = imageWidth,
-                    ImageHeight = imageHeight,
+                    Extent = request.RequestExtent,
+                    ImageWidth = request.ImageWidth,
+                    ImageHeight = request.ImageHeight,
                     Transform = transform,
                     Zoom = renderZoom
                 },
                 cancellationToken).ConfigureAwait(false);
         }
 
-        return (SkiaMapRenderer.EncodeSurface(surface, format), featureCounts);
+        return (SkiaMapRenderer.EncodeSurface(surface, request.Format), featureCounts);
     }
 
     // A style with nothing the renderer can draw (labels only, say) falls back to the default

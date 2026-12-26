@@ -180,29 +180,7 @@ internal static class VectorTileStyleComposer
             root["sources"] = sources;
         }
 
-        // Drop external non-vector sources (and any style layers targeting them); keep inline GeoJSON.
-        var foreignSources = ForeignSources(root).Select(static entry => entry.Key).ToHashSet(StringComparer.Ordinal);
-        if (foreignSources.Count > 0)
-        {
-            foreach (var foreign in foreignSources)
-            {
-                sources.Remove(foreign);
-            }
-
-            if (root["layers"] is JsonArray layers)
-            {
-                for (var i = layers.Count - 1; i >= 0; i--)
-                {
-                    if (layers[i] is JsonObject layerObj
-                        && layerObj["source"] is JsonValue src
-                        && src.TryGetValue(out string? srcName)
-                        && foreignSources.Contains(srcName))
-                    {
-                        layers.RemoveAt(i);
-                    }
-                }
-            }
-        }
+        RemoveForeignSources(root, sources);
 
         // Rewrite any existing vector source in place so layer source-bindings stay valid.
         foreach (var source in sources.ToArray().Select(entry => entry.Value).OfType<JsonObject>().Where(IsVectorSource))
@@ -217,6 +195,37 @@ internal static class VectorTileStyleComposer
         }
 
         RewriteVectorSource(configured, options);
+    }
+
+    // Drop external non-vector sources and any style layers targeting them; keep inline GeoJSON.
+    private static void RemoveForeignSources(JsonObject root, JsonObject sources)
+    {
+        var foreignSources = ForeignSources(root).Select(static entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+        if (foreignSources.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var foreign in foreignSources)
+        {
+            sources.Remove(foreign);
+        }
+
+        if (root["layers"] is not JsonArray layers)
+        {
+            return;
+        }
+
+        for (var i = layers.Count - 1; i >= 0; i--)
+        {
+            if (layers[i] is JsonObject layerObj
+                && layerObj["source"] is JsonValue src
+                && src.TryGetValue(out string? srcName)
+                && foreignSources.Contains(srcName))
+            {
+                layers.RemoveAt(i);
+            }
+        }
     }
 
     private static void RewriteVectorSource(JsonObject source, VectorTileStyleOptions options)

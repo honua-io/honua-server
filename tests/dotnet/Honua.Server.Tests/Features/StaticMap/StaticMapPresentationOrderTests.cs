@@ -86,13 +86,15 @@ public sealed class StaticMapPresentationOrderTests : IAsyncLifetime
         var bottomResource = BuildPolygonResource("res-static-bottom", "bottom_layer", GreenDrawingInfo);
         var topBinding = BuildBinding("bind-static-top", topResource.Metadata.Id, TopStorageLayerId);
         var bottomBinding = BuildBinding("bind-static-bottom", bottomResource.Metadata.Id, BottomStorageLayerId);
+        var publicationType = snapshot.PublicationsForService(service.Metadata.Id).First().PublicationType;
         var topPub = BuildPublication(new PublicationSpec
         {
             Id = "pub-static-top",
             ServiceId = service.Metadata.Id,
             ResourceId = topResource.Metadata.Id,
             BindingId = topBinding.Metadata.Id,
-            LayerIndex = 0
+            LayerIndex = 0,
+            PublicationType = publicationType
         });
         var bottomPub = BuildPublication(new PublicationSpec
         {
@@ -100,7 +102,8 @@ public sealed class StaticMapPresentationOrderTests : IAsyncLifetime
             ServiceId = service.Metadata.Id,
             ResourceId = bottomResource.Metadata.Id,
             BindingId = bottomBinding.Metadata.Id,
-            LayerIndex = 1
+            LayerIndex = 1,
+            PublicationType = publicationType
         });
 
         var graph = snapshot.Graph with
@@ -161,6 +164,7 @@ public sealed class StaticMapPresentationOrderTests : IAsyncLifetime
         public required string ResourceId { get; init; }
         public required string BindingId { get; init; }
         public required int LayerIndex { get; init; }
+        public required MetadataV2LayerType PublicationType { get; init; }
     }
 
     private static MetadataV2Layer BuildPublication(PublicationSpec spec) => new()
@@ -170,7 +174,7 @@ public sealed class StaticMapPresentationOrderTests : IAsyncLifetime
         ResourceId = spec.ResourceId,
         StorageBindingId = spec.BindingId,
         LayerIndex = spec.LayerIndex,
-        PublicationType = MetadataV2LayerType.EsriFeatureLayer,
+        PublicationType = spec.PublicationType,
         Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active }
     };
 
