@@ -190,6 +190,29 @@ public sealed record OperationHandle
     public IReadOnlyList<string> EvidenceRefs { get; init; } = [];
 
     public string? RootProvisioningOperationId { get; init; }
+
+    public PendingOperationAudit? PendingReconciliationAudit { get; init; }
+}
+
+public sealed record PendingOperationAudit
+{
+    public required string Actor { get; init; }
+
+    public required string ResourceType { get; init; }
+
+    public required string ResourceId { get; init; }
+
+    public required string Action { get; init; }
+
+    public required AuditLog.Abstractions.AuditOutcome Outcome { get; init; }
+
+    public required string CorrelationId { get; init; }
+
+    public required string Details { get; init; }
+
+    public required DateTimeOffset OccurredAt { get; init; }
+
+    public required DateTimeOffset RetryUntil { get; init; }
 }
 
 public sealed record OperationResultSummary
