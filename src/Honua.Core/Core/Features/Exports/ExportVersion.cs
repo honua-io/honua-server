@@ -41,6 +41,9 @@ public sealed record ExportSourceLayer(string Service, string Layer)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Title { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PublicationId { get; init; }
 }
 
 public sealed record ExportCapture(string CaptureId, DateTimeOffset CapturedAt, string SourceRevision, long FeatureCount);
