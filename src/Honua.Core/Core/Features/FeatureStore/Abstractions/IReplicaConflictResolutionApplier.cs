@@ -30,4 +30,7 @@ public sealed record ReplicaConflictRow
 public readonly record struct ReplicaConflictRowSnapshot(
     bool Exists,
     string? StateToken,
-    string? StateJson);
+    string? StateJson)
+{
+    public bool HiddenByLayerFilter { get; init; }
+}
