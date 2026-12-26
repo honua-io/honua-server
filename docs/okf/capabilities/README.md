@@ -42,7 +42,7 @@ each page. Some entitlement keys are deliberately not published here at all.
 | [H3 Aggregation](analytics.h3.md) | Analytics | Pro | ga |
 | [Line of Sight](analytics.line-of-sight.md) | Analytics | Pro | ga |
 | [Analysis Reporting](analytics.reporting.md) | Analytics | Community | ga |
-| [Slice / Cross-Section Analysis](analytics.slice.md) | Analytics | Pro | ga |
+| [Slice/Volumetric Analysis](analytics.slice.md) | Analytics | Pro | ga |
 | [Spatial Join](analytics.spatial-join.md) | Analytics | Pro | ga |
 | [Sun/Shadow Analysis](analytics.sun-shadow.md) | Analytics | Pro | ga |
 | [Viewshed](analytics.viewshed.md) | Analytics | Pro | ga |

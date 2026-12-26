@@ -1,13 +1,13 @@
 ---
 type: capability
-title: "Slice / Cross-Section Analysis"
+title: "Slice/Volumetric Analysis"
 description: "Intersect a vertical slice plane with the elevation surface and return cross-section metadata."
 resource: "honua://capability/analytics.slice"
 tags: [capability, analytics, pro]
 ---
 <!-- GENERATED FILE - DO NOT EDIT. Regenerate with scripts/ci/generate-capability-concepts.py -->
 
-# Slice / Cross-Section Analysis
+# Slice/Volumetric Analysis
 
 Intersect a vertical slice plane with the elevation surface and return cross-section metadata.
 

@@ -380,7 +380,7 @@
     },
     {
       "key": "analytics.slice",
-      "displayName": "Slice / Cross-Section Analysis",
+      "displayName": "Slice/Volumetric Analysis",
       "category": "Analytics",
       "edition": "Pro",
       "status": null,
