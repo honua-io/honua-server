@@ -36,9 +36,17 @@ public sealed class OgcFilterProcessorCombinedFilterTests
             new StubCrsRegistry(),
             NullLogger<OgcFilterProcessor>.Instance);
 
+        var spatialResource = Resource with
+        {
+            Spatial = new MetadataV2ObjectSpatial
+            {
+                GeometryType = MetadataV2GeometryType.Point,
+                SpatialReference = new MetadataV2SpatialReference { Wkid = 4326 }
+            }
+        };
         var httpContext = new DefaultHttpContext();
         var result = await processor.ProcessFiltersAsync(
-            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource, Bbox = "-122.6,37.4,-122.0,37.9" },
+            new OgcFilterRequest { Request = httpContext.Request, Resource = spatialResource, Bbox = "-122.6,37.4,-122.0,37.9" },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
