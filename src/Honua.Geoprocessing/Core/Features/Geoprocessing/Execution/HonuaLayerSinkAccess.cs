@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Security.Claims;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
@@ -27,19 +28,23 @@ internal sealed record HonuaLayerSinkAccessRequest
 
 internal static class HonuaLayerSinkAccess
 {
-    internal static HonuaLayerSinkDestination ParseDestination(IReadOnlyDictionary<string, string> parameters)
+    internal static HonuaLayerSinkDestination ParseDestination(IReadOnlyDictionary<string, string> stepInputs)
     {
-        var inputs = new StepInputReader(parameters);
-        var schema = SinkFeatureEncoder.Identifier(inputs.GetOrDefault("schema", "public"));
-        var table = SinkFeatureEncoder.Identifier(inputs.Require("layer"));
-        if (inputs.TryGet("geometryColumn", out var requestedGeometryColumn))
+        var schema = SinkFeatureEncoder.Identifier(GetOrDefault(stepInputs, "schema", "public"));
+        var table = SinkFeatureEncoder.Identifier(Require(stepInputs, "layer"));
+        if (TryGet(stepInputs, "geometryColumn") is { } requestedGeometryColumn)
         {
-            _ = SinkFeatureEncoder.Identifier(requestedGeometryColumn!);
+            _ = SinkFeatureEncoder.Identifier(requestedGeometryColumn);
         }
 
-        _ = inputs.OptionalSrid("targetSrid");
-        var loadMode = ParseLoadMode(inputs.GetOrDefault("loadMode", "append"));
-        var keyFields = ParseKeyFields(inputs.GetOrDefault("keyFields", string.Empty));
+        if (TryGet(stepInputs, "targetSrid") is { } rawSrid
+            && (!int.TryParse(rawSrid, NumberStyles.Integer, CultureInfo.InvariantCulture, out var srid) || srid <= 0))
+        {
+            throw new TransformInputException("requires a positive integer 'targetSrid' option.");
+        }
+
+        var loadMode = ParseLoadMode(GetOrDefault(stepInputs, "loadMode", "append"));
+        var keyFields = ParseKeyFields(GetOrDefault(stepInputs, "keyFields", string.Empty));
         if (loadMode == HonuaLayerLoadMode.Upsert && keyFields.Count == 0)
         {
             throw new TransformInputException("loadMode 'upsert' requires a non-empty 'keyFields' list.");
@@ -47,6 +52,15 @@ internal static class HonuaLayerSinkAccess
 
         return new HonuaLayerSinkDestination(schema, table, loadMode);
     }
+
+    private static string? TryGet(IReadOnlyDictionary<string, string> inputs, string name)
+        => inputs.TryGetValue(name, out var raw) && !string.IsNullOrWhiteSpace(raw) ? raw : null;
+
+    private static string GetOrDefault(IReadOnlyDictionary<string, string> inputs, string name, string defaultValue)
+        => TryGet(inputs, name) ?? defaultValue;
+
+    private static string Require(IReadOnlyDictionary<string, string> inputs, string name)
+        => TryGet(inputs, name) ?? throw new TransformInputException($"missing required input '{name}'");
 
     internal static async Task<string?> FindDenialAsync(
         HonuaLayerSinkAccessRequest request,
