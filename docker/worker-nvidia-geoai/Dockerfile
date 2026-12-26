@@ -3,7 +3,7 @@
 # Honua NVIDIA GeoAI GP Worker (AWS Batch Managed EC2 GPU — RuntimeProfile: gpu-nvidia)
 #
 # Commercial Honua Server worker image (LicenseRef-FCL-1.0-ALv2) bundling:
-#   - Pinned NVIDIA PyTorch CUDA runtime (pass --build-arg NVIDIA_BASE_IMAGE=pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime@sha256:<digest>
+#   - Pinned NVIDIA PyTorch CUDA runtime (pass --build-arg NVIDIA_BASE_IMAGE=pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime@sha256:<digest>
 #     or NVIDIA_BASE_IMAGE_DIGEST=@sha256:<64-hex> for immutable release builds)
 #   - Honua's shared honua_customcode_harness ENTRYPOINT (single-use capability redemption,
 #     authenticated broker weights download with SHA-256 verification, env scrub, structured
@@ -16,7 +16,7 @@
 #   - AWS_EC2_METADATA_DISABLED=true (+ EC2 Launch Template hop_limit=1 & persistent iptables/ip6tables IMDS DROP)
 
 # Release CI overrides NVIDIA_BASE_IMAGE_DIGEST to an immutable @sha256:<64-hex> digest.
-ARG NVIDIA_BASE_IMAGE=pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+ARG NVIDIA_BASE_IMAGE=pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime
 ARG NVIDIA_BASE_IMAGE_DIGEST=
 FROM ${NVIDIA_BASE_IMAGE}${NVIDIA_BASE_IMAGE_DIGEST} AS runtime
 
@@ -45,7 +45,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # hadolint ignore=DL3008
 RUN apt-get update \
- && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
@@ -55,17 +54,27 @@ RUN apt-get update \
 # Geospatial stack + GeoNeMo Clay dependencies + Honua SDK (strictly pinned versions)
 # hadolint ignore=DL3013
 RUN python3 -m pip install --no-cache-dir \
-      "timm==1.0.22" \
+      "Brotli==1.2.1" \
+      "certifi==2026.10.18" \
+      "dnspython==2.9.2" \
       "einops==0.8.1" \
-      "rasterio==1.4.3" \
-      "geopandas==1.0.1" \
-      "shapely==2.0.7" \
-      "pyproj==3.7.1" \
-      "pyarrow==19.0.1" \
-      "pystac-client==0.8.6" \
-      "requests==2.32.3" \
-      "pandas==2.2.3" \
+      "fsspec==2026.6.0" \
+      "geopandas==1.1.2" \
       "honua-sdk==${HONUA_SDK_VERSION}" \
+      "jaraco.context==6.1.0" \
+      "pandas==2.2.3" \
+      "pillow==13.0.0" \
+      "pyarrow==23.0.1" \
+      "pyproj==3.7.1" \
+      "pystac-client==0.8.6" \
+      "rasterio==1.4.3" \
+      "requests==2.33.0" \
+      "setuptools==78.1.1" \
+      "shapely==2.0.7" \
+      "soupsieve==4.0" \
+      "timm==1.0.22" \
+      "urllib3==2.8.0" \
+      "wheel==0.46.2" \
  && git clone --no-checkout https://github.com/Clay-foundation/model.git /opt/clay-source \
  && git -C /opt/clay-source checkout "${CLAY_SOURCE_SHA}" \
  && python3 -m pip install --no-cache-dir --no-deps /opt/clay-source \
