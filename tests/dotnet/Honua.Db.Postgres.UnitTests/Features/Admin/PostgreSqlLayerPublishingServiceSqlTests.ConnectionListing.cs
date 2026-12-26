@@ -25,19 +25,11 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
-    public void ResolveConnectionListingFeatureService_EsriImageService_ReturnsNull()
+    public void ResolveConnectionListingFeatureService_ImageServerService_ReturnsNull()
     {
         var graph = new MetadataV2Graph
         {
-            Services =
-            [
-                new MetadataV2Service
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "svc-imagery", Name = "oahu_imagery" },
-                    ServiceType = MetadataV2ServiceType.EsriImageService,
-                    Protocols = [ServiceProtocols.ImageServer],
-                },
-            ],
+            Services = [CreateImageServerService("svc-imagery", "oahu_imagery")],
         };
 
         var resolved = PostgreSqlLayerPublishingService.ResolveConnectionListingFeatureService(graph, "oahu_imagery");
@@ -46,19 +38,11 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
-    public void HydrateSourceGovernance_EsriImageService_PreservesLayerSummary()
+    public void HydrateSourceGovernance_ImageServerService_PreservesLayerSummary()
     {
         var graph = new MetadataV2Graph
         {
-            Services =
-            [
-                new MetadataV2Service
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "svc-imagery", Name = "oahu_imagery" },
-                    ServiceType = MetadataV2ServiceType.EsriImageService,
-                    Protocols = [ServiceProtocols.ImageServer],
-                },
-            ],
+            Services = [CreateImageServerService("svc-imagery", "oahu_imagery")],
         };
         var layer = new PublishedLayerSummary
         {
