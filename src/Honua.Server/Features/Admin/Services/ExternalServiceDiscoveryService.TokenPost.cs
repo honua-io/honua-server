@@ -88,13 +88,23 @@ internal sealed partial class ExternalServiceDiscoveryService
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(attempt.CancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(attempt.TimeoutSeconds));
 
+        using var content = new FormUrlEncodedContent(spec.FormItems);
+        using var requestMessage = new HttpRequestMessage(HttpMethod.Post, spec.Uri) { Content = content };
+        HttpResponseMessage response;
         try
         {
-            using var content = new FormUrlEncodedContent(spec.FormItems);
-            using var requestMessage = new HttpRequestMessage(HttpMethod.Post, spec.Uri) { Content = content };
-            using var response = await client
+            response = await client
                 .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException
+            && !attempt.CancellationToken.IsCancellationRequested)
+        {
+            return FormPostOutcome<T>.RetryableFailure("Authentication token endpoint could not be reached.");
+        }
+
+        using (response)
+        {
             if (!response.IsSuccessStatusCode)
             {
                 var statusCode = (int)response.StatusCode;
@@ -109,11 +119,6 @@ internal sealed partial class ExternalServiceDiscoveryService
             var result = JsonSerializer.Deserialize(buffered, spec.JsonTypeInfo)
                 ?? throw new ExternalServiceDiscoveryRemoteException("Authentication token endpoint returned an empty response.");
             return FormPostOutcome<T>.Succeeded(result);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException
-            && !attempt.CancellationToken.IsCancellationRequested)
-        {
-            return FormPostOutcome<T>.RetryableFailure("Authentication token endpoint could not be reached.");
         }
     }
 }
