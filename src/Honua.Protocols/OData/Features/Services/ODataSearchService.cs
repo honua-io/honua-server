@@ -315,6 +315,7 @@ internal sealed partial class ODataSearchService
             shapeOptions);
     }
 
+    [RequiresPublishedLayerScope]
     private Task<ODataAggregationResult> RunApplyHandlerAsync(
         ODataApplyRequest request,
         (ResolvedODataLayer Layer, MetadataV2Object Resource, ParsedAggregation Aggregation) context,
