@@ -1053,7 +1053,8 @@ internal sealed class GeocodingHandler(
             return StandardErrorHelpers.CreateNotFound(context, notFoundMessage);
         }
 
-        if (errorMessage.Contains("no providers available", StringComparison.OrdinalIgnoreCase))
+        if (errorMessage.Contains("no providers available", StringComparison.OrdinalIgnoreCase) ||
+            errorMessage.Contains("no provider supports", StringComparison.OrdinalIgnoreCase))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "No configured geocoding provider supports this operation.");
