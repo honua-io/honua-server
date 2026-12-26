@@ -16,6 +16,9 @@ internal sealed class OpsHeartbeatCoordinator(
     // Short enough that an alarm period of one minute always holds a report from a task that speaks for itself.
     internal static readonly TimeSpan OwnReportInterval = TimeSpan.FromSeconds(30);
 
+    // Wait long enough that normal startup or rolling replacement does not emit TaskNotReady.
+    internal static readonly TimeSpan SustainedNotReadyThreshold = TimeSpan.FromMinutes(3);
+
     private const string ReadyMarkerOwner = "ready";
     private const int ReadyMarkerAttempts = 3;
     private static readonly TimeSpan ReportWindow = TimeSpan.FromSeconds(60);
@@ -28,6 +31,7 @@ internal sealed class OpsHeartbeatCoordinator(
 
     private readonly string _owner = Guid.NewGuid().ToString("N");
     private DateTimeOffset? _notReadyReportedAt;
+    private DateTimeOffset? _notReadySince;
 
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
@@ -37,42 +41,43 @@ internal sealed class OpsHeartbeatCoordinator(
 
     public async Task PublishAsync(string stackName, CancellationToken cancellationToken)
     {
-        var (isReady, sampler) = await InspectHostAsync(cancellationToken).ConfigureAwait(false);
+        var (readiness, sampler) = await InspectHostAsync(cancellationToken).ConfigureAwait(false);
         var leaseKey = $"ops-heartbeat:{stackName}";
-        if (isReady)
+        if (readiness is null || readiness.IsReady)
         {
+            _notReadySince = null;
             await ReportReadyAsync(new(stackName, leaseKey), sampler, cancellationToken).ConfigureAwait(false);
         }
         else if (sampler is not null)
         {
-            await ReportNotReadyAsync(new(stackName, $"{leaseKey}:not-ready"), sampler, cancellationToken).ConfigureAwait(false);
+            await ReportNotReadyAsync(new(stackName, $"{leaseKey}:not-ready"), sampler, readiness, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    private async Task<(bool IsReady, OpsHeartbeatHealthMetricsSampler? Sampler)> InspectHostAsync(
+    private async Task<(ReadinessResult? Readiness, OpsHeartbeatHealthMetricsSampler? Sampler)> InspectHostAsync(
         CancellationToken cancellationToken)
     {
         if (scopeFactory is null)
         {
-            return (true, null);
+            return (null, null);
         }
 
         await using var scope = scopeFactory.CreateAsyncScope();
         var sampler = scope.ServiceProvider.GetService<OpsHeartbeatHealthMetricsSampler>();
         var readiness = scope.ServiceProvider.GetService<IReadinessCheckService>();
-        return (readiness is null || await IsReadyAsync(readiness, cancellationToken).ConfigureAwait(false), sampler);
+        return (readiness is null ? null : await CheckReadinessAsync(readiness, cancellationToken).ConfigureAwait(false), sampler);
     }
 
-    private async Task<bool> IsReadyAsync(IReadinessCheckService readiness, CancellationToken cancellationToken)
+    private async Task<ReadinessResult> CheckReadinessAsync(IReadinessCheckService readiness, CancellationToken cancellationToken)
     {
         using var limit = LimitedTo(ReadinessTimeout, cancellationToken);
         try
         {
-            return (await readiness.CheckReadinessAsync(limit.Token).ConfigureAwait(false)).IsReady;
+            return await readiness.CheckReadinessAsync(limit.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsOwnFailure(ex, cancellationToken))
         {
-            return false;
+            return ReadinessResult.NotReady(ex.GetType().Name, "readiness_check_failed", ex);
         }
     }
 
@@ -104,8 +109,10 @@ internal sealed class OpsHeartbeatCoordinator(
     private async Task ReportNotReadyAsync(
         ReportTarget target,
         OpsHeartbeatHealthMetricsSampler sampler,
+        ReadinessResult readiness,
         CancellationToken cancellationToken)
     {
+        _notReadySince ??= Clock.GetUtcNow();
         using var limit = LimitedTo(NotReadyLeaseTimeout + ReportTimeout, cancellationToken);
         switch (await ChooseNotReadyScopeAsync(target, cancellationToken).ConfigureAwait(false))
         {
@@ -117,7 +124,17 @@ internal sealed class OpsHeartbeatCoordinator(
                 await PublishNotReadyAsync(target.StackName, sampler, limit.Token).ConfigureAwait(false);
                 break;
             case NotReadyScope.TaskOnly when IsOwnReportDue():
-                await publisher.PublishAsync(target.StackName, sampler.SampleThisTaskOnly(), limit.Token).ConfigureAwait(false);
+                var notReadyDuration = Clock.GetUtcNow() - _notReadySince.Value;
+                var sustained = notReadyDuration >= SustainedNotReadyThreshold;
+                if (sustained)
+                {
+                    sampler.LogSustainedNotReady(notReadyDuration, readiness);
+                }
+
+                var metrics = sustained
+                    ? sampler.SampleThisTaskOnly() with { TaskNotReady = true }
+                    : sampler.SampleThisTaskOnly();
+                await publisher.PublishAsync(target.StackName, metrics, limit.Token).ConfigureAwait(false);
                 _notReadyReportedAt = Clock.GetUtcNow();
                 break;
         }
