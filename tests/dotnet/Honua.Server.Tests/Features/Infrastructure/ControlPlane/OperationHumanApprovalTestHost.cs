@@ -66,9 +66,17 @@ internal sealed class OperationHumanApprovalTestHost : IDisposable
         services.AddAuthorization(options => options.AddPolicy(
             AuthenticationExtensions.AdminApprovePolicy, policy => policy.RequireRole("admin")));
         services.AddSingleton(sharedSessions ?? new InMemorySecurityTokenStore());
+        ConfigureReplayStore(services, options);
         services.AddSingleton<OperationHumanApprovalAuthority>();
         services.AddScoped<IAuditLog>(_ => AuditLog);
         _services = services.BuildServiceProvider();
+    }
+
+    private static void ConfigureReplayStore(ServiceCollection services, OperationHumanApprovalTestOptions options)
+    {
+        if (!options.RegisterReplayStore) return;
+        services.AddSingleton<ITokenReplayStore>(provider =>
+            options.ReplayStore ?? new InMemoryTokenReplayStore(provider.GetRequiredService<TimeProvider>()));
     }
 
     public ApprovalTestClock Clock { get; }
@@ -227,6 +235,8 @@ internal sealed record OperationHumanApprovalTestOptions
     public string Audience { get; init; } = "https://server.example.com";
     public IPrincipalMembershipSource? Memberships { get; init; }
     public bool? AllowSelfApproval { get; init; }
+    public bool RegisterReplayStore { get; init; } = true;
+    public ITokenReplayStore? ReplayStore { get; init; }
 }
 
 internal sealed class RecordingApprovalAuditLog : IAuditLog

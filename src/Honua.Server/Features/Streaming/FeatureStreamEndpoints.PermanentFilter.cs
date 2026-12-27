@@ -9,7 +9,7 @@ namespace Honua.Server.Features.Streaming;
 
 internal static partial class FeatureStreamEndpoints
 {
-    private static bool PermanentFilterAccepted(
+    private static FilterExpression[]? TryResolveAcceptedPermanentFilterBranches(
         LayerReadSecurityTarget[] targets,
         IFilterExpressionService filterExpressionService,
         List<FilterExpression> predicates)
@@ -20,18 +20,19 @@ internal static partial class FeatureStreamEndpoints
             {
                 if (!InMemoryFilterEvaluator.TryValidateStreamingExpression(predicates[index], out _))
                 {
-                    return false;
+                    return null;
                 }
 
                 predicates[index] = CanonicalizePermanentFilter(predicates[index], targets[0].Resource);
             }
 
-            AppendPermanentFilterPredicate(targets, filterExpressionService, predicates);
-            return true;
+            // Evaluate each layer's saved filter as an independent branch so many filtered layers
+            // do not blow the single-expression OR nesting limit.
+            return ResolvePermanentFilterBranches(targets, filterExpressionService);
         }
         catch (InvalidOperationException)
         {
-            return false;
+            return null;
         }
     }
 
@@ -42,33 +43,82 @@ internal static partial class FeatureStreamEndpoints
         List<FilterExpression> predicates)
     {
         ArgumentNullException.ThrowIfNull(predicates);
-        var resource = targets[0].Resource;
-        var expressions = targets
-            .Select(target => LayerReadSecurityResolver.RequirePermanentFilterExpression(target, filterExpressionService))
-            .ToArray();
-        if (expressions.Contains(null))
+        var branches = ResolvePermanentFilterBranches(targets, filterExpressionService);
+        if (branches.Length == 0)
         {
             return;
         }
 
-        var expression = expressions.OfType<FilterExpression>()
-            .Aggregate(static (left, right) => new BinaryExpression(left, BinaryOperator.Or, right));
+        var expression = BuildBalancedOr(branches);
 
         // The same depth guard as a subscriber filter. Past the limit the
         // evaluator fails closed, and a surrounding NOT would invert that.
         if (InMemoryFilterEvaluator.ExceedsMaxDepth(expression))
         {
             throw new InvalidOperationException(
-                $"Saved permanent filter for resource '{resource.Metadata.Id}' exceeds the streaming depth limit.");
+                $"Saved permanent filter for resource '{targets[0].Resource.Metadata.Id}' exceeds the streaming depth limit.");
         }
 
-        if (!InMemoryFilterEvaluator.TryValidateStreamingExpression(expression, out _))
+        predicates.Add(expression);
+    }
+
+    private static FilterExpression[] ResolvePermanentFilterBranches(
+        IReadOnlyList<LayerReadSecurityTarget> targets,
+        IFilterExpressionService filterExpressionService)
+    {
+        var resource = targets[0].Resource;
+        var expressions = targets
+            .Select(target => LayerReadSecurityResolver.RequirePermanentFilterExpression(target, filterExpressionService))
+            .ToArray();
+        if (expressions.Contains(null))
         {
-            throw new InvalidOperationException(
-                $"Saved permanent filter for resource '{resource.Metadata.Id}' cannot be evaluated.");
+            return [];
         }
 
-        predicates.Add(CanonicalizePermanentFilter(expression, resource));
+        var branches = new List<FilterExpression>(expressions.Length);
+        foreach (var expression in expressions.OfType<FilterExpression>())
+        {
+            // The same depth guard as a subscriber filter. Past the limit the
+            // evaluator fails closed, and a surrounding NOT would invert that.
+            if (InMemoryFilterEvaluator.ExceedsMaxDepth(expression))
+            {
+                throw new InvalidOperationException(
+                    $"Saved permanent filter for resource '{resource.Metadata.Id}' exceeds the streaming depth limit.");
+            }
+
+            if (!InMemoryFilterEvaluator.TryValidateStreamingExpression(expression, out _))
+            {
+                throw new InvalidOperationException(
+                    $"Saved permanent filter for resource '{resource.Metadata.Id}' cannot be evaluated.");
+            }
+
+            branches.Add(CanonicalizePermanentFilter(expression, resource));
+        }
+
+        return [.. branches.Distinct()];
+    }
+
+    private static FilterExpression BuildBalancedOr(IReadOnlyList<FilterExpression> expressions)
+    {
+        var level = expressions.ToArray();
+        while (level.Length > 1)
+        {
+            var next = new FilterExpression[(level.Length + 1) / 2];
+            var pairCount = level.Length / 2;
+            for (var index = 0; index < pairCount; index++)
+            {
+                next[index] = new BinaryExpression(level[index * 2], BinaryOperator.Or, level[(index * 2) + 1]);
+            }
+
+            if ((level.Length & 1) == 1)
+            {
+                next[^1] = level[^1];
+            }
+
+            level = next;
+        }
+
+        return level[0];
     }
 
     private static FilterExpression CanonicalizePermanentFilter(

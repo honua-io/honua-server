@@ -162,6 +162,79 @@ public sealed class AdminOperationCatalogDriftGateTests : IDisposable
         findings.Should().Contain(f => f.StartsWith("duplicate-classification:", StringComparison.Ordinal) && f.Contains("updateServiceProtocols", StringComparison.Ordinal));
     }
 
+    [UnitTest]
+    public void MigrationBacklogRatchet_MatchesPinnedBaseline()
+    {
+        var findings = AdminMigrationBacklogRatchet.Evaluate(
+            AdminMutationInventory.UnprojectedNonGet,
+            AdminMigrationBacklogRatchet.MaxAllowedMigrationBacklog,
+            AdminMigrationBacklogRatchet.FrozenMigrationBacklogIds);
+
+        findings.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void MigrationBacklogRatchet_FailsWhenNewOperationAdded()
+    {
+        var expanded = AdminMutationInventory.UnprojectedNonGet
+            .Append(new("newUntrackedBacklogOp", AdminMutationInventory.Classification.MigrationBacklog, "Pending."))
+            .ToArray();
+
+        var findings = AdminMigrationBacklogRatchet.Evaluate(
+            expanded,
+            AdminMigrationBacklogRatchet.MaxAllowedMigrationBacklog,
+            AdminMigrationBacklogRatchet.FrozenMigrationBacklogIds);
+
+        findings.Should().Contain(f => f.StartsWith("backlog-growth:", StringComparison.Ordinal));
+        findings.Should().Contain(f => f.StartsWith("backlog-unfrozen:", StringComparison.Ordinal) && f.Contains("newUntrackedBacklogOp", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public void MigrationBacklogRatchet_FailsWhenOperationSwappedAtSameCount()
+    {
+        var removedId = AdminMigrationBacklogRatchet.FrozenMigrationBacklogIds.First();
+        var swapped = AdminMutationInventory.UnprojectedNonGet
+            .Where(entry => entry.OpenApiOperationId != removedId)
+            .Append(new("replacementBacklogOp", AdminMutationInventory.Classification.MigrationBacklog, "Pending."))
+            .ToArray();
+
+        var findings = AdminMigrationBacklogRatchet.Evaluate(
+            swapped,
+            AdminMigrationBacklogRatchet.MaxAllowedMigrationBacklog,
+            AdminMigrationBacklogRatchet.FrozenMigrationBacklogIds);
+
+        findings.Should().Contain(f => f.StartsWith("backlog-unfrozen:", StringComparison.Ordinal) && f.Contains("replacementBacklogOp", StringComparison.Ordinal));
+        findings.Should().Contain(f => f.StartsWith("backlog-frozen-stale:", StringComparison.Ordinal) && f.Contains(removedId, StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public void MigrationBacklogRatchet_FailsWhenCeilingHasSlack()
+    {
+        var removedId = AdminMigrationBacklogRatchet.FrozenMigrationBacklogIds.First();
+        var shrunk = AdminMutationInventory.UnprojectedNonGet
+            .Where(entry => entry.OpenApiOperationId != removedId)
+            .ToArray();
+
+        var findings = AdminMigrationBacklogRatchet.Evaluate(
+            shrunk,
+            AdminMigrationBacklogRatchet.MaxAllowedMigrationBacklog,
+            AdminMigrationBacklogRatchet.FrozenMigrationBacklogIds);
+
+        findings.Should().Contain(f => f.StartsWith("backlog-ceiling-stale:", StringComparison.Ordinal));
+        findings.Should().Contain(f => f.StartsWith("backlog-frozen-stale:", StringComparison.Ordinal) && f.Contains(removedId, StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public void MigrationBacklogRatchet_FailsWhenCeilingDiffersFromFrozenSet()
+    {
+        var findings = AdminMigrationBacklogRatchet.Evaluate(
+            AdminMutationInventory.UnprojectedNonGet,
+            AdminMigrationBacklogRatchet.MaxAllowedMigrationBacklog + 1,
+            AdminMigrationBacklogRatchet.FrozenMigrationBacklogIds);
+
+        findings.Should().Contain(f => f.StartsWith("backlog-ceiling-drift:", StringComparison.Ordinal));
+    }
+
     private static List<AdminOperationCatalogDriftGate.CatalogSlice> ReplaceApiDefinition(
         string operationId,
         Func<AdminApiOperationCatalog.Definition, AdminApiOperationCatalog.Definition> mutate)

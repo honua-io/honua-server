@@ -2901,6 +2901,7 @@
         "allowAnonymousWrite",
         "allowedRoles",
         "allowedWriteRoles",
+        "expectedMetadataEtag",
         "serviceName"
       ],
       "outputFields": [

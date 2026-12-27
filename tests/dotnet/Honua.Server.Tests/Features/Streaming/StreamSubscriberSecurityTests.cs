@@ -161,6 +161,47 @@ public sealed class StreamSubscriberSecurityTests
     }
 
     [UnitTest]
+    public void Allows_OrPredicateAcrossDifferentFields_AllowsMatchingBranchWhenOtherFieldIsMissing()
+    {
+        var predicate = new BinaryExpression(
+            new BinaryExpression(new PropertyReference("status"), BinaryOperator.Equal, new Literal("open", LiteralType.Text)),
+            BinaryOperator.Or,
+            new UnaryExpression(UnaryOperator.IsNull, new PropertyReference("category")));
+        var policy = new StreamLayerReadPolicy([predicate], new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var security = new StreamSubscriberSecurity(
+            new HashSet<string>(["svc"], StringComparer.Ordinal),
+            new Dictionary<(string, int), StreamLayerReadPolicy> { [("svc", 0)] = policy },
+            new Dictionary<(string, int), StreamLayerReadPolicy>());
+
+        var matchingOpenOnly = CreateEnvelope("west") with
+        {
+            Attributes = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            {
+                ["status"] = JsonSerializer.SerializeToElement("open")
+            }
+        };
+        var nonMatchingClosedMissingCategory = CreateEnvelope("west") with
+        {
+            Attributes = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            {
+                ["status"] = JsonSerializer.SerializeToElement("closed")
+            }
+        };
+        var matchingExplicitNullCategory = CreateEnvelope("west") with
+        {
+            Attributes = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            {
+                ["status"] = JsonSerializer.SerializeToElement("closed"),
+                ["category"] = JsonSerializer.SerializeToElement<string?>(null)
+            }
+        };
+
+        security.Allows(matchingOpenOnly).Should().BeTrue();
+        security.Allows(nonMatchingClosedMissingCategory).Should().BeFalse("a missing field must not satisfy IS NULL");
+        security.Allows(matchingExplicitNullCategory).Should().BeTrue();
+    }
+
+    [UnitTest]
     public void Allows_UnknownPublication_FailsClosed()
     {
         var security = CreateSecurity();

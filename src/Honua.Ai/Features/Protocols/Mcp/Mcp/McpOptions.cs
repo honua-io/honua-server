@@ -39,7 +39,7 @@ internal sealed class McpOptions
 
     public McpSessionModeSetting SessionMode { get; set; } = McpSessionModeSetting.Auto;
 
-    // When no signing key is configured, the shared database connection string is the HKDF input.
+    // Shared high-entropy secret that keys stateless session ids and MRTR requestState tokens.
     public string? SessionSigningKey { get; set; }
 
     // Console origin for in-client approval (MRTR URL-mode elicitation). Unset keeps the

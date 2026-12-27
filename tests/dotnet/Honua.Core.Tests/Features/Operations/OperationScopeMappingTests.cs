@@ -36,6 +36,12 @@ public sealed class OperationScopeMappingTests
     [InlineData("admin.connections.tables.delete", OperatorOperation.Delete)]
     [InlineData("admin.connections.objects.list", OperatorOperation.Read)]
     [InlineData("admin.import.jobs.cancel", OperatorOperation.Delete)]
+    [InlineData("admin.zarr-stores.register", OperatorOperation.Create)]
+    [InlineData("admin.zarr-stores.unregister", OperatorOperation.Delete)]
+    [InlineData("admin.zarr-stores.refresh", OperatorOperation.Update)]
+    [InlineData("admin.cloud-rasters.register", OperatorOperation.Create)]
+    [InlineData("admin.cloud-rasters.unregister", OperatorOperation.Delete)]
+    [InlineData("admin.cloud-rasters.refresh", OperatorOperation.Update)]
     public void TryResolve_AdminApprovalReplay_UsesSemanticOperation(
         string operationId,
         OperatorOperation expected)

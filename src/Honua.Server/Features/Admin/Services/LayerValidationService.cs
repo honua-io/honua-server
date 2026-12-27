@@ -25,7 +25,7 @@ internal sealed record LayerValidationDependencies(
     IAdoNetDatabaseConnectionProvider ConnectionProvider,
     ISecureConnectionResolver? ConnectionResolver = null);
 
-internal sealed class LayerValidationService(
+internal sealed partial class LayerValidationService(
     LayerValidationDependencies storage,
     IFilterExpressionService filterExpressionService,
     IMetadataV2GraphProvider metadataV2GraphProvider)
@@ -66,6 +66,7 @@ internal sealed class LayerValidationService(
             Pass("catalog-layer", $"Layer {storageLayerId} exists in the metadata v2 graph.")
         };
         ValidatePermanentFilter(resource, checks);
+        ValidatePublishedLayerPermanentFilters(snapshot, resource, checks);
 
         if (!snapshot.Index.StorageBindingsByStorageLayerId.TryGetValue(storageLayerId, out var storageBinding))
         {
