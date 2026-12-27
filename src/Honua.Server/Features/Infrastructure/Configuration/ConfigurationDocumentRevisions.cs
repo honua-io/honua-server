@@ -231,26 +231,24 @@ internal sealed partial class PostgresConfigurationDocuments
             connection, new(document.Kind, document.Key, baseRevision), token).ConfigureAwait(false);
         var restoredPayload = Protector(document.Kind, document.Key, targetRevision).Protect(plaintext);
         var write = new RestoredDocumentWrite(document, targetRevision, restoredPayload);
-        return await CommitRestoredDocumentAsync(connection, new(write, recreate), token).ConfigureAwait(false);
+        await using var command = recreate
+            ? CreateRecreateRestoreCommand(connection, write)
+            : CreateUpdateRestoreCommand(connection, write);
+        return await CommitRestoredDocumentAsync(command, targetRevision, token).ConfigureAwait(false);
     }
 
-    private readonly record struct RestoreCommit(RestoredDocumentWrite Write, bool Recreate);
-
-    private async Task<bool> CommitRestoredDocumentAsync(
-        NpgsqlConnection connection,
-        RestoreCommit commit,
+    private static async Task<bool> CommitRestoredDocumentAsync(
+        NpgsqlCommand command,
+        long targetRevision,
         CancellationToken token)
     {
-        await using var command = commit.Recreate
-            ? CreateRecreateRestoreCommand(connection, commit.Write)
-            : CreateUpdateRestoreCommand(connection, commit.Write);
         var committed = await command.ExecuteScalarAsync(token).ConfigureAwait(false);
         if (committed is not long committedRevision)
         {
             return false;
         }
 
-        if (committedRevision != commit.Write.Revision)
+        if (committedRevision != targetRevision)
         {
             throw new InvalidOperationException("Restored configuration revision diverged from protected revision.");
         }
