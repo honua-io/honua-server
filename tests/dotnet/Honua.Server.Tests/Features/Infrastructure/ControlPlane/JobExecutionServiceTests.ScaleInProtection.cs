@@ -243,7 +243,7 @@ public sealed partial class JobExecutionServiceTests
 
         public DateTimeOffset Start { get; }
 
-        public RecordingLogger<EcsTaskScaleInProtection> Log { get; } = new();
+        public Honua.Tests.Shared.RecordingLogger<EcsTaskScaleInProtection> Log { get; } = new();
 
         public ProtectionAgent Agent { get; }
 

@@ -113,7 +113,8 @@ internal static class PublishedRouteEndpoints
                 resolved = await service.GetVersionAsync(route.PublicationId, route.ActiveVersionId, context.RequestAborted).ConfigureAwait(false);
             }
 
-            if (resolved is null)
+            var accessMode = linkAuthorized ? RouteAccessMode.PublicLink : RouteAccessMode.Direct;
+            if (resolved is null || !await IsHistoricalVersionExposedAsync(context, (route, resolved), accessMode).ConfigureAwait(false))
             {
                 return StandardErrorHelpers.CreateNotFound(context, "Published version not found.");
             }
@@ -147,6 +148,47 @@ internal static class PublishedRouteEndpoints
             ContentPublicationEndpointsLog.EndpointFailed(logger, "published.read", ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "An internal error occurred while reading the published artifact.");
         }
+    }
+
+    private enum RouteAccessMode
+    {
+        Direct,
+        PublicLink,
+    }
+
+    // A non-active version may be read through an opened route only if that version was itself
+    // published publicly or was active when the route was opened, or by its owner.
+    private static async Task<bool> IsHistoricalVersionExposedAsync(
+        HttpContext context,
+        (ContentPublicationRouteState Route, ContentPublicationVersion Version) target,
+        RouteAccessMode accessMode)
+    {
+        var (route, resolved) = target;
+        if (string.Equals(resolved.VersionId, route.ActiveVersionId, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (accessMode == RouteAccessMode.Direct && IsPublicationOwner(context, resolved))
+        {
+            return true;
+        }
+
+        if (resolved.Policy.Visibility == ContentPublicationVisibility.Public || resolved.Policy.Share.AllowAnonymous)
+        {
+            return true;
+        }
+
+        var store = context.RequestServices.GetService<IContentPublicationStore>();
+        if (store is null)
+        {
+            return false;
+        }
+
+        var events = await store.ListEventsAsync(route.PublicationId, 1_000, context.RequestAborted).ConfigureAwait(false);
+        return events.Any(e =>
+            string.Equals(e.VersionId, resolved.VersionId, StringComparison.Ordinal)
+            && string.Equals(e.Detail, "public", StringComparison.Ordinal));
     }
 
     private static IResult? RequireRouteAccess(

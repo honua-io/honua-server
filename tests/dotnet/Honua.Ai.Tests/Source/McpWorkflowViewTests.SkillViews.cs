@@ -36,6 +36,7 @@ public sealed partial class McpWorkflowViewTests
         "honua_admin_layer_fields_set",
         "honua_admin_layer_display_set",
         "honua_admin_layer_popup_info_set",
+        "honua_admin_layer_set_enabled",
     ];
 
     private static readonly string[] AccessViewToolNames =

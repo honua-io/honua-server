@@ -73,7 +73,15 @@ internal sealed partial class ODataAdvancedQueryHandler(
             }
             var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
 
-            var result = await _querySearchService.HandleApplyAsync(new(layerId, apply, filter, baseUrl, context), effectiveToken);
+            var result = await _querySearchService.HandleApplyAsync(
+                new(layerId, apply, null, baseUrl, context)
+                {
+                    ResultOptions = new ODataApplyResultOptions(null, new ODataResultPage(null, null), ODataResultCount.Omitted)
+                    {
+                        Filter = filter
+                    }
+                },
+                effectiveToken);
             if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
             {
                 result = new ODataAggregationResult

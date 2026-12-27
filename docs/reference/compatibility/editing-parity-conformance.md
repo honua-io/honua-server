@@ -49,14 +49,14 @@ never by parsing the message.
 | Code | Class | Trigger |
 |---:|---|---|
 | `1000` | Generic | Unclassified / fallback failure |
-| `1001` | Invalid object id | Missing/non-numeric object id or unresolvable object-id field |
-| `1002` | Not found | `update` target row absent (or RLS-hidden) |
-| `1003` | Delete conflict (delete-delete) | `delete` target already removed |
-| `1004` | Update conflict (update-update) | Optimistic-concurrency / version mismatch (writer precondition failure) |
-| `1005` | Locked | Feature locked by another editor/session (HTTP 423; reserved for lock-aware providers) |
-| `1006` | Validation failed | Invalid attributes/geometry, attribute-rule or contingent-value violation |
+| `1003` | Rolled back | Sibling operation failed under `rollbackOnFailure=true` |
 | `1007` | Not permitted | Owner-based edit-policy denial |
-| `1008` | Rolled back | Sibling operation failed under `rollbackOnFailure=true` |
+| `1011` | Object is missing | `update` or `delete` target row absent (or RLS-hidden) |
+| `3001` | Invalid object id | Missing/non-numeric object id or unresolvable object-id field |
+| `3002` | Update conflict (update-update) | Optimistic-concurrency / version mismatch (writer precondition failure) |
+| `3003` | Locked | Feature locked by another editor/session (HTTP 423; reserved for lock-aware providers) |
+| `3004` | Validation failed | Invalid attributes/geometry, attribute-rule or contingent-value violation |
+| `3005` | Commit outcome unknown | Commit acknowledgement lost; caller must treat the row as possibly written |
 
 - **Conformance test:** `tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/FeatureServerApplyEditsConflictCodeTests.cs`
   exercises the classification per conflict class.

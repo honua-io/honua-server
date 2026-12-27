@@ -258,6 +258,14 @@ internal sealed class McpGroundingCandidate
     [JsonPropertyName("displayName")]
     public string? DisplayName { get; set; }
 
+    [JsonPropertyName("serviceId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ServiceId { get; set; }
+
+    [JsonPropertyName("serviceLayerIndex")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ServiceLayerIndex { get; set; }
+
     [JsonPropertyName("score")]
     public double Score { get; set; }
 

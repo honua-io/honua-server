@@ -42,6 +42,36 @@ class AvailabilityTests(unittest.TestCase):
         self.assertIn("no runtime manifest ID", text)
         self.assertNotIn("Capabilities:Experimental:", text)
 
+    def test_always_on_preview_capabilities_do_not_instruct_experimental_opt_in(self):
+        for key in ("serve.wmts", "serve.ogc-api-coverages", "process.ogc-api-processes"):
+            with self.subTest(key=key):
+                text = "\n".join(MODULE.availability_note(key, "preview"))
+                self.assertIn("enabled by default", text)
+                self.assertIn(f"`{key}`", text)
+                self.assertNotIn(f"Capabilities:Experimental:{key}:Enabled", text)
+                self.assertNotIn(f"Capabilities__Experimental__{key}__Enabled", text)
+
+    def test_mixed_runtime_ids_only_emit_opt_in_for_gated_ids(self):
+        crosswalk = {"entries": [
+            {"capability": "example", "manifestId": "runtime.always-on"},
+            {"capability": "example", "manifestId": "runtime.gated"},
+        ]}
+        with (
+            patch.object(MODULE, "load", return_value=crosswalk),
+            patch.object(MODULE, "opt_in_exempt_manifest_ids", return_value=frozenset({"runtime.always-on"})),
+        ):
+            text = "\n".join(MODULE.availability_note("example", "preview"))
+        self.assertIn("`runtime.always-on`: enabled by default.", text)
+        self.assertNotIn("Capabilities:Experimental:runtime.always-on:Enabled", text)
+        self.assertIn("Capabilities:Experimental:runtime.gated:Enabled", text)
+
+    def test_registry_exempt_ids_parse_non_empty(self):
+        exempt = MODULE.opt_in_exempt_manifest_ids()
+        self.assertIn("serve.wmts", exempt)
+        self.assertIn("serve.ogc-api-coverages", exempt)
+        self.assertIn("process.ogc-api-processes", exempt)
+        self.assertNotIn("serve.ogc-api-edr", exempt)
+
 
 if __name__ == "__main__":
     unittest.main()

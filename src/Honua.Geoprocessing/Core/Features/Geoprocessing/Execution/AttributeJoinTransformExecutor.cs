@@ -142,12 +142,10 @@ internal sealed class AttributeJoinTransformExecutor(
 
             if (merged.Exists(outputName))
             {
-                merged[outputName] = value;
+                continue;
             }
-            else
-            {
-                merged.Add(outputName, value);
-            }
+
+            merged.Add(outputName, value);
         }
 
         return new Feature(left.Geometry, merged);

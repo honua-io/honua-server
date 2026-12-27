@@ -41,6 +41,27 @@ internal static class LicenseGate
     internal static bool IsEntitlementActive(IServiceProvider services, string entitlementKey)
         => CheckEntitlement(services, entitlementKey).IsActive;
 
+    internal static bool HasActiveEdition(IServiceProvider services, HonuaEdition requiredEdition)
+    {
+        var entitlementService = services.GetService<ILicenseEntitlementService>();
+        if (entitlementService is not null)
+        {
+            var snapshot = entitlementService.GetSnapshot();
+            return snapshot.Mode == LicenseMode.Disabled
+                || (snapshot.Edition >= requiredEdition && snapshot.ValidationState == LicenseValidationState.Valid);
+        }
+
+        var statusProvider = services.GetService<ILicenseStatusProvider>();
+        if (statusProvider is not null)
+        {
+            var status = statusProvider.GetCurrentStatus();
+            return status.Mode == LicenseMode.Disabled
+                || (status.Edition >= requiredEdition && status.IsValid);
+        }
+
+        return false;
+    }
+
     // The probe reads the live snapshot, including a lazy expiry, and does not build the upgrade message on the unentitled path.
     internal static bool HasLiveEntitlement(IServiceProvider services, string entitlementKey)
     {

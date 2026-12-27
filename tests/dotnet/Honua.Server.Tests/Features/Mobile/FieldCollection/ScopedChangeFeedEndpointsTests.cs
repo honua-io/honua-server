@@ -17,6 +17,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -231,6 +232,32 @@ public sealed class ScopedChangeFeedEndpointsTests(ScopedChangeFeedEndpointsTest
         evaluator.SecuredQuery!.Value.IncludeZ.Should().BeTrue();
         evaluator.SecuredQuery.Value.IncludeM.Should().BeTrue();
         evaluator.LayerSrid.Should().BeGreaterThan(0);
+    }
+
+    [IntegrationTheory]
+    [InlineData("admin:read")]
+    [InlineData("admin:approve")]
+    [Endpoint("GET /api/v1/fieldcollection/layers/{layerId}/change-feed")]
+    public async Task GetChangeFeed_ScopedAdminKey_ReturnsForbidden(string permission)
+    {
+        await using var strictHost = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+            });
+        await strictHost.InitializeAsync();
+        var store = strictHost.GetService<Honua.Infrastructure.Authentication.IAdminApiKeyStore>();
+        var issued = await store.CreateAsync("scoped-change-feed-test", [permission], DateTimeOffset.UtcNow.AddHours(1), "admin", CancellationToken.None);
+        using var scopedClient = strictHost.CreateClient();
+        scopedClient.DefaultRequestHeaders.Clear();
+        scopedClient.DefaultRequestHeaders.Add("X-API-Key", issued.Key);
+
+        using var response = await scopedClient.GetAsync($"/api/v1/fieldcollection/layers/{WebAppFixture.TestLayerId}/change-feed");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     private sealed class AlwaysDenyRlsSource : IRowLevelSecurityFilterSource

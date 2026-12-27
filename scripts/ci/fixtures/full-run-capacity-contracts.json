@@ -321,7 +321,9 @@
         "tests/dotnet/Shared/SceneUnitSupport/CityGmlSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
-        "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
+        "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
+        "src/Honua.Hosting/Features/Validation/LayerValidationHelpers.DataEditor.cs",
+        "src/Honua.Db/DuckDB/Features/FeatureStore/Services/DuckDBFeatureQueryBuilder.cs"
       ]
     },
     "children": [
@@ -473,7 +475,8 @@
         "tests/dotnet/Honua.Server.Tests/Features/Forms/",
         "tests/dotnet/Honua.Server.Tests/Features/PackageReview/",
         "tests/dotnet/Honua.Server.Tests/Features/Temporal/",
-        "tests/dotnet/Honua.Server.Tests/Features/WorkflowPackages/"
+        "tests/dotnet/Honua.Server.Tests/Features/WorkflowPackages/",
+        "src/Honua.Db/Postgres/Features/WorkflowPackages/PostgresWorkflowPackageStore.cs"
       ],
       "_comment": "Disjoint package, form and temporal classes sized by measured serial TRX intervals. Their source paths select this executing owner."
     },
@@ -536,7 +539,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/CityGmlSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
-        "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
+        "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
+        "src/Honua.Db/DuckDB/Features/FeatureStore/Services/DuckDBFeatureQueryBuilder.cs"
       ]
     },
     "children": [
@@ -739,7 +743,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/GeoServicesErrorAssertions.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerMultidimensionalSoapAssertions.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
-        "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
+        "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs",
+        "src/Honua.Hosting/Features/Caching/MvtTileCache.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
     },
@@ -1000,7 +1005,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataGeometryCrudTests.cs",
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataMultipartBatchTests.cs",
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/Services/",
-        "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
+        "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs",
+        "src/Honua.Hosting/Features/Validation/LayerValidationHelpers.DataEditor.cs"
       ]
     },
     "children": [

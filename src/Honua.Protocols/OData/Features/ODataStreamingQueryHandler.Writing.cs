@@ -40,6 +40,7 @@ internal sealed partial class ODataStreamingQueryHandler
         public ImmutableArray<ODataComputeExpression> ComputeExpressions { get; init; }
         public required IGeometryService GeometryService { get; init; }
         public required ODataDynamicPropertyTypes PropertyTypes { get; init; }
+        public bool Ieee754Compatible { get; init; }
     }
 
     private readonly record struct StreamedPageSummary
@@ -92,7 +93,14 @@ internal sealed partial class ODataStreamingQueryHandler
 
         if (request.Count == true && request.TotalCount.HasValue)
         {
-            writer.WriteNumber("@odata.count", request.TotalCount.Value);
+            if (request.Ieee754Compatible)
+            {
+                writer.WriteString("@odata.count", request.TotalCount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                writer.WriteNumber("@odata.count", request.TotalCount.Value);
+            }
         }
 
         writer.WriteStartArray("value");
@@ -183,6 +191,7 @@ internal sealed partial class ODataStreamingQueryHandler
             ComputeExpressions = request.ComputeExpressions,
             GeometryService = request.GeometryService,
             PropertyTypes = request.PropertyTypes,
+            Ieee754Compatible = request.Ieee754Compatible,
             CancellationToken = cancellationToken
         };
 
