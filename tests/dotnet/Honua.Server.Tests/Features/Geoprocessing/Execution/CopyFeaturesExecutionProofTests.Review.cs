@@ -81,8 +81,14 @@ public sealed partial class CopyFeaturesExecutionProofTests
             });
         var realMetadata = _fixture.GetService<IMetadataV2GraphStore>();
         var metadata = new FailingMetadataStore(realMetadata, stage);
-        var service = new PostgresFeatureLayerCopyService(_fixture.GetService<FeatureProviderQueryRouter>(),
-            _fixture.GetService<IAdoNetDatabaseConnectionProvider>(), metadata, publisher, _masks);
+        var service = new PostgresFeatureLayerCopyService(new FeatureLayerCopyServices
+        {
+            Router = _fixture.GetService<FeatureProviderQueryRouter>(),
+            Connections = _fixture.GetService<IAdoNetDatabaseConnectionProvider>(),
+            Metadata = metadata,
+            Publisher = publisher,
+            FieldMasks = _masks,
+        });
         var before = await _fixture.GetService<IMetadataV2GraphProvider>().GetCurrentAsync();
         var action = () => service.CopyAsync(_sourceId, "Failed copy", new FeatureQuery(), Guid.NewGuid().ToString("N"), 1_000_000, cancelled.Token);
         if (stage == "cancel-enablement")
