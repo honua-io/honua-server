@@ -10,6 +10,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Mcp.Provenance;
 using Honua.Core.Features.Reporting.Abstractions;
 
 namespace Honua.Ai.Protocols.Mcp;
@@ -317,14 +318,18 @@ internal static class McpServiceCollectionExtensions
             // metadata graph without the style catalog).
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, MapTools.GetStyleTool>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, StyleResource>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, LayerAgentNoteResource>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, MapTools.ApplyStylePresetTool>());
         }
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, JobStatusResource>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, JobResultsResource>());
+        services.TryAddSingleton<IMcpProvenanceReceiptStore, InMemoryMcpProvenanceReceiptStore>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, ProvenanceReceiptResource>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, ProposalStatusResource>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, WorkspaceResource>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, ProcessCatalogResource>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, OperationAgentNoteResource>());
 
         // honua://catalog/features (ADR-0054): the evidence-based feature
         // catalog. Registered in the default composition (unlike the promotion
