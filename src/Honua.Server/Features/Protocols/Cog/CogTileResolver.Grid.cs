@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
@@ -72,6 +73,10 @@ internal sealed record CogTileResolverDependencies
     public ITileMatrixSetRegistry? TileMatrixSets { get; init; }
 
     public ICogFootprintTransformer? Footprints { get; init; }
+
+    public ITenantContext? TenantContext { get; init; }
+
+    public ISchemaContext? SchemaContext { get; init; }
 }
 
 internal sealed partial class CogTileResolver

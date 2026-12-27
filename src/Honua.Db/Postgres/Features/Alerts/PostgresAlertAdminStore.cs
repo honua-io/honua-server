@@ -160,7 +160,7 @@ internal sealed class PostgresAlertAdminStore : IAlertAdminStore
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("service_id", NpgsqlDbType.Text, (object?)serviceId ?? DBNull.Value);
-        command.Parameters.AddWithValue("layer_id", NpgsqlDbType.Integer, (object?)layerId ?? DBNull.Value);
+        command.Parameters.AddWithValue("layer_id", NpgsqlDbType.Integer, layerId is { } resolvedLayerId ? resolvedLayerId : DBNull.Value);
 
         var rules = new List<AlertRuleDefinition>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -465,7 +465,7 @@ internal sealed class PostgresAlertAdminStore : IAlertAdminStore
         var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("service_id", NpgsqlDbType.Text, rule.ServiceId);
         command.Parameters.AddWithValue("layer_id", NpgsqlDbType.Integer, rule.LayerId);
-        command.Parameters.AddWithValue("zone_id", NpgsqlDbType.Bigint, (object?)rule.ZoneId ?? DBNull.Value);
+        command.Parameters.AddWithValue("zone_id", NpgsqlDbType.Bigint, rule.ZoneId is { } zoneId ? zoneId : DBNull.Value);
         command.Parameters.AddWithValue("rule_name", NpgsqlDbType.Text, rule.RuleName);
         command.Parameters.AddWithValue("trigger_type", NpgsqlDbType.Smallint, rule.TriggerType.ToDbValue());
         command.Parameters.AddWithValue("conditions", NpgsqlDbType.Text, rule.ConditionsJson);

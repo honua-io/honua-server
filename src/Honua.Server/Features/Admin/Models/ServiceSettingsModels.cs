@@ -255,6 +255,8 @@ internal sealed class ServiceSettingsCapsResponse
     public bool SupportsAttachments { get; init; }
 
     public long? MaxAttachmentSizeBytes { get; init; }
+
+    public bool SyncEnabled { get; init; }
 }
 
 internal sealed class UpdateServiceSettingsCapsRequest
@@ -280,4 +282,6 @@ internal sealed class UpdateServiceSettingsCapsRequest
     public bool? SupportsAttachments { get; init; }
 
     public long? MaxAttachmentSizeBytes { get; init; }
+
+    public bool? SyncEnabled { get; init; }
 }

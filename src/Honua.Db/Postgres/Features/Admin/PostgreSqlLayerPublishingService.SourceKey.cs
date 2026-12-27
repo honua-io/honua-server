@@ -78,14 +78,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return;
         }
 
+        var timeoutSeconds = LayerMaterializationBudget.CurrentSeconds
+            ?? new LayerPublishingOptions().GetValidatedMaterializationTimeoutSeconds();
         await using var command = new NpgsqlCommand(
-            RepeatedOrNullKeySql(candidate, RowsServedBy(layer, rows)), rows.Connection, rows.Transaction)
-        {
-            CommandTimeout = 0
-        };
+            RepeatedOrNullKeySql(candidate, RowsServedBy(layer, rows)), rows.Connection, rows.Transaction);
         try
         {
-            if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true)
+            if (await ExecuteBoundedSnapshotScalarAsync(command, timeoutSeconds, cancellationToken).ConfigureAwait(false) is true)
             {
                 throw InvalidPublication($"{RepeatedKeyReason(candidate)} Layer '{layer.Name}' reads its features by that column.");
             }

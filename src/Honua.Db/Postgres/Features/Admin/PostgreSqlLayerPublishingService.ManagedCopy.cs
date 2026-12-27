@@ -26,7 +26,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     // Every row of a multi-type copy is stored as that type, so strict readers of any export see one type. A repair
     // that left another family, such as a line collapsed to a point, keeps only the parts of the published family.
-    private static async Task NormalizeManagedRowsToMultiAsync(
+    private async Task NormalizeManagedRowsToMultiAsync(
         NpgsqlTransaction transaction, ManagedLayerRows rows, CancellationToken cancellationToken)
     {
         var (multiType, family) = rows.GeometryType switch
@@ -52,8 +52,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         command.Parameters.AddWithValue("layerId", rows.LayerId);
         command.Parameters.AddWithValue("family", family);
         command.Parameters.AddWithValue("multiType", multiType);
-        command.CommandTimeout = 0;
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await ExecuteSnapshotCommandAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record ManagedCopyTargetIdentity(string? Host, int Port, string Database, string Schema, long ObjectId);
@@ -114,7 +113,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     // Keep the source key as the source identity. The public primary id is the store's physical objectid, which every
     // reader projects, so the attribute document holds no copy.
-    private static async Task KeepManagedCopySourceIdentityAsync(
+    private async Task KeepManagedCopySourceIdentityAsync(
         NpgsqlTransaction transaction,
         (ManagedLayerRows Rows, string SourceKey) copy,
         CancellationToken cancellationToken)
@@ -127,11 +126,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 || jsonb_build_object(@sourceIdentity::text, attributes->@primaryKey::text)
             WHERE layer_id = @layerId;
             """;
-        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction) { CommandTimeout = 0 };
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
         command.Parameters.AddWithValue("@layerId", rows.LayerId);
         command.Parameters.AddWithValue("@sourceIdentity", ManagedSourceIdField);
         command.Parameters.AddWithValue("@primaryKey", copy.SourceKey);
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await ExecuteSnapshotCommandAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task PointLayerAtManagedCopyAsync(

@@ -79,6 +79,31 @@ public sealed class VersionManagementPostRowsVisibilityTests : IAsyncLifetime
         AppliedChangesOf(otherByAdmin).Should().Be(1, otherByAdmin);
     }
 
+    [IntegrationTheory]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/post")]
+    [InlineData("false")]
+    [InlineData("true")]
+    public async Task FullPost_BranchContainsRowOutsideCallerRlsScope_IsRefusedForCallerAndAllowedForAdmin(string async)
+    {
+        var ownRow = await AddRowAsync(Alice);
+        var otherRow = await AddRowAsync("bob");
+        var mixedPost = await CreateVersionWithEditsAsync(ownRow, otherRow) + "/post";
+        await ShowAliceOnlyHerRowsAsync();
+
+        var mixedByAlice = await PostFullAsync(_aliceToken, mixedPost, async);
+        var mixedByAdmin = await PostFullAsync(null, mixedPost, async);
+        var ownOnlyPost = await CreateVersionWithEditsAsync(ownRow) + "/post";
+        var ownByAlice = await PostFullAsync(_aliceToken, ownOnlyPost, async);
+
+        AppliedChangesOf(mixedByAlice).Should().Be(0, mixedByAlice);
+        mixedByAlice.Should().ContainAny("\"code\":403", "\"status\":\"failed\"");
+        AppliedChangesOf(mixedByAdmin).Should().Be(2, mixedByAdmin);
+        AppliedChangesOf(ownByAlice).Should().Be(1, ownByAlice);
+    }
+
+    private async Task<string> PostFullAsync(string? token, string post, string async)
+        => await PollIfAsyncAsync(token, await SendFormAsync(token, post, ("async", async)));
+
     private async Task<string> CreateVersionWithEditsAsync(params long[] rows)
     {
         var versionManagement = $"/rest/services/{_serviceMetadataId}/VersionManagementServer";
@@ -106,9 +131,11 @@ public sealed class VersionManagementPostRowsVisibilityTests : IAsyncLifetime
     }
 
     private async Task<string> PostRowAsync(string? token, string post, (long ObjectId, string Async) row)
+        => await PollIfAsyncAsync(token, await SendFormAsync(
+            token, post, ("rows", $"[{{\"layerId\":0,\"objectId\":{row.ObjectId}}}]"), ("async", row.Async)));
+
+    private async Task<string> PollIfAsyncAsync(string? token, string body)
     {
-        var body = await SendFormAsync(
-            token, post, ("rows", $"[{{\"layerId\":0,\"objectId\":{row.ObjectId}}}]"), ("async", row.Async));
         using var answer = JsonDocument.Parse(body);
         if (!answer.RootElement.TryGetProperty("statusUrl", out var status))
         {

@@ -17,12 +17,16 @@ internal sealed class PostgresRoleStore : IRoleStore
     private readonly string _permissionsTable;
     private readonly string _managedUserRolesTable;
 
-    public PostgresRoleStore(IAdoNetDatabaseConnectionProvider connectionProvider, string? schemaName = null)
+    public PostgresRoleStore(
+        IAdoNetDatabaseConnectionProvider connectionProvider,
+        string? schemaName = null,
+        string? residentSchemaName = null)
     {
         ArgumentNullException.ThrowIfNull(connectionProvider);
         _connectionProvider = connectionProvider;
-        _rolesTable = SchemaSearchPath.QualifyTable("rbac_roles", schemaName);
-        _permissionsTable = SchemaSearchPath.QualifyTable("rbac_role_permissions", schemaName);
+        var residentSchema = residentSchemaName ?? schemaName;
+        _rolesTable = SchemaSearchPath.QualifyTable("rbac_roles", residentSchema);
+        _permissionsTable = SchemaSearchPath.QualifyTable("rbac_role_permissions", residentSchema);
         _managedUserRolesTable = SchemaSearchPath.QualifyTable("managed_user_roles", schemaName);
     }
 

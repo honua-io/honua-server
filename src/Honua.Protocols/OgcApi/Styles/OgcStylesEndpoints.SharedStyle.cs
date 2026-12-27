@@ -3,7 +3,6 @@
 
 using System.Text;
 using System.Text.Json;
-using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.MultiTenancy;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Authentication;
@@ -39,8 +38,7 @@ public static partial class OgcStylesEndpoints
         HttpContext context,
         IOgcStyleProjection projection)
     {
-        var graph = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-        var accessError = await AuthorizeStyleAsync(context, styleId, graph, context.RequestAborted).ConfigureAwait(false);
+        var accessError = await AuthorizeStyleWriteAsync(context, styleId, context.RequestAborted).ConfigureAwait(false);
         if (accessError is not null)
         {
             return accessError;

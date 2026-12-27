@@ -85,7 +85,7 @@ internal sealed class PostgresAlertCheckpointStore : IAlertCheckpointStore
 
         command.Parameters.AddWithValue("worker_name", NpgsqlDbType.Text, checkpoint.WorkerName);
         command.Parameters.AddWithValue("last_generation", NpgsqlDbType.Bigint, checkpoint.LastGeneration);
-        command.Parameters.AddWithValue("last_dwell_sweep_at", NpgsqlDbType.TimestampTz, (object?)checkpoint.LastDwellSweepAt ?? DBNull.Value);
+        command.Parameters.AddWithValue("last_dwell_sweep_at", NpgsqlDbType.TimestampTz, checkpoint.LastDwellSweepAt is { } lastDwellSweepAt ? lastDwellSweepAt : DBNull.Value);
 
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }

@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -78,12 +79,55 @@ internal sealed class SourceBackedRelationshipStore(
             }
         }
 
-        ImmutableArray<string>? originMasks = fieldMasks is null ? null :
-            await fieldMasks.ResolveAsync(origin.Resource, cancellationToken).ConfigureAwait(false);
-        ImmutableArray<string>? destinationMasks = fieldMasks is null ? null :
-            await fieldMasks.ResolveAsync(destination.Resource, cancellationToken).ConfigureAwait(false);
+        RejectHiddenJoinKey(origin.Resource, query.OriginForeignKeyField);
+        RejectHiddenJoinKey(destination.Resource, query.DestinationForeignKeyField);
+        var (originMasks, _) = await ResolveMasksAsync(origin.Resource, cancellationToken).ConfigureAwait(false);
+        var (destinationMasks, destinationValidationMasks) = await ResolveMasksAsync(destination.Resource, cancellationToken).ConfigureAwait(false);
+        FeatureQuerySecurity.Validate(new FeatureQuery
+        {
+            Where = query.Where,
+            SqlFilter = query.SqlFilter,
+            OutFields = query.OutFields,
+            OrderBy = query.OrderBy,
+            EnforcedMaskedFields = destinationValidationMasks
+        });
         return await QueryReadersAsync(originReader.Reader, destinationReader.Reader, layerId, query, cancellationToken,
             originMasks, destinationMasks, destinationReader.IsPostgres).ConfigureAwait(false);
+    }
+
+    private async Task<(ImmutableArray<string>? LogicalMasks, ImmutableArray<string>? ValidationMasks)> ResolveMasksAsync(
+        MetadataV2Object resource,
+        CancellationToken cancellationToken)
+    {
+        var policyMasks = fieldMasks is null
+            ? ImmutableArray<string>.Empty
+            : await fieldMasks.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
+        var validationMasks = LayerReadSecurityResolver.UnionHiddenSchemaFields(resource, policyMasks);
+        var hidden = resource.HiddenSchemaFieldNames();
+        if (fieldMasks is null && validationMasks.IsDefaultOrEmpty)
+        {
+            return (null, null);
+        }
+
+        if (hidden.Count == 0)
+        {
+            return (policyMasks, validationMasks);
+        }
+
+        var logical = new HashSet<string>(policyMasks, StringComparer.OrdinalIgnoreCase);
+        logical.UnionWith(hidden);
+        return (logical.ToImmutableArray(), validationMasks);
+    }
+
+    private static void RejectHiddenJoinKey(MetadataV2Object resource, string? fieldName)
+    {
+        if (resource.IsHiddenSchemaField(fieldName))
+        {
+            throw new MaskedFieldReferenceException(UnknownFilterFieldException.ForProperty(fieldName!).Message)
+            {
+                Surface = "relationship key"
+            };
+        }
     }
 
     private static BoundResource? FindMapping(MetadataV2GraphSnapshot snapshot, int layerId)
@@ -138,12 +182,14 @@ internal sealed class SourceBackedRelationshipStore(
             return QueryResult<Feature>.Empty();
         }
 
-        // Validate caller predicates against the full mask set before allowing a join
-        // key through the internal projection. Only relationship matching gets access.
+        // Validate caller predicates, ordering, and projection against the full mask set before
+        // allowing a join key through the internal projection. Only relationship matching gets access.
         FeatureQuerySecurity.Validate(new FeatureQuery
         {
             Where = query.Where,
             SqlFilter = query.SqlFilter,
+            OutFields = query.OutFields,
+            OrderBy = query.OrderBy,
             EnforcedMaskedFields = destinationMasks
         });
 
@@ -210,6 +256,7 @@ internal sealed class SourceBackedRelationshipStore(
             Offset = query.Offset
         }, cancellationToken).ConfigureAwait(false);
         var matched = ImmutableArray.CreateBuilder<Feature>(children.Items.Length);
+        var joinFieldToRemove = removeJoinField ? query.DestinationForeignKeyField : null;
         foreach (var child in children.Items)
         {
             if (!TryKey(child, query.DestinationForeignKeyField, out var key, out _) || !idsByKey.TryGetValue(key, out var ids))
@@ -217,16 +264,32 @@ internal sealed class SourceBackedRelationshipStore(
                 continue;
             }
 
-            var attributes = child.Attributes;
-            if (removeJoinField)
-            {
-                attributes = attributes.RemoveRange(attributes.Keys.Where(name => name.Equals(query.DestinationForeignKeyField, StringComparison.OrdinalIgnoreCase)));
-            }
+            var attributes = StripWithheldAttributes(child.Attributes, joinFieldToRemove, destinationMasks);
 
             matched.Add(child with { Attributes = attributes.SetItem(RelatedQuery.OriginObjectIdsAttribute, ids.ToArray()) });
         }
 
         return RelatedQuery.ApplyProbeWindow(query.Limit, matched.ToImmutable(), children.HasMoreResults);
+    }
+
+    private static ImmutableDictionary<string, object?> StripWithheldAttributes(
+        ImmutableDictionary<string, object?> attributes,
+        string? joinFieldToRemove,
+        ImmutableArray<string>? maskedFields)
+    {
+        if (!string.IsNullOrEmpty(joinFieldToRemove))
+        {
+            attributes = attributes.RemoveRange(attributes.Keys.Where(name =>
+                name.Equals(joinFieldToRemove, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        if (maskedFields is { IsDefaultOrEmpty: false } masks)
+        {
+            var masked = masks.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            attributes = attributes.RemoveRange(attributes.Keys.Where(masked.Contains));
+        }
+
+        return attributes;
     }
 
     private static ImmutableArray<string>? InternalJoinMasks(ImmutableArray<string>? masks, string key)

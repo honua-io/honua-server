@@ -66,6 +66,34 @@ public sealed class VersionManagementPostJobCallerTests : IAsyncLifetime
         seen.LayerIndex.Should().Be(0);
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/post")]
+    public async Task FullPostJob_Started_RunsAsTheCallerThroughTheServiceLayers()
+    {
+        var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+        var service = snapshot.Index.ServicesByName[BranchVersioningPublicationFixture.ServiceName];
+        var layer0 = snapshot.Graph.Publications.Single(layer => layer.ServiceId == service.Metadata.Id && layer.LayerIndex == 0);
+        var layer0Resource = snapshot.Index.ResourcesById[layer0.ResourceId];
+        var seen = default((JobSecurityScopeState? Caller, int? LayerIndex));
+        _runner.StartPostAsync(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                seen = await Task.Run(() => (JobSecurityScope.Current, LayerDefinitionFilterScope.CurrentFor(layer0Resource)?.LayerIndex));
+                return new VersionJob(
+                    Guid.NewGuid(), call.ArgAt<string>(0), call.ArgAt<Guid>(1),
+                    VersionJobKind.Post, VersionJobStatus.Pending, VersionReconcilePolicy.None, DateTimeOffset.UtcNow);
+            });
+        using var created = JsonDocument.Parse(await PostAsync(
+            "create", ("versionName", $"admin.full-job-caller-{Guid.NewGuid():N}"), ("accessPermission", "private")));
+        var version = created.RootElement.GetProperty("versionInfo").GetProperty("versionGuid").GetString();
+
+        var accepted = await PostAsync($"versions/{version}/post", ("async", "true"));
+
+        accepted.Should().Contain("pending");
+        (seen.Caller?.Submitter).Should().NotBeNull("full post jobs apply the caller's row policies after the request has ended");
+        seen.LayerIndex.Should().Be(0);
+    }
+
     private async Task<string> PostAsync(string operation, params (string Key, string Value)[] fields)
     {
         using var content = new FormUrlEncodedContent(

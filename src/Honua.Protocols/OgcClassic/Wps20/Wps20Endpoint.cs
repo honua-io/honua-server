@@ -225,38 +225,25 @@ internal static partial class Wps20Endpoint
             return Exception("MissingParameterValue", "An Identifier is required.", "identifier");
         }
 
-        var descriptions = new StringBuilder();
-        if (tokens.Any(token => string.Equals(token, "ALL", StringComparison.OrdinalIgnoreCase)))
+        var maxIdentifiers = Math.Max(
+            1,
+            catalog.ListProcesses().Count(ProcessExecutionEligibility.IsJobCallable) + (echo.Enabled ? 1 : 0));
+        var uniqueTokens = DeduplicateProcessIdentifiers(tokens, maxIdentifiers);
+        if (uniqueTokens is null)
         {
-            foreach (var process in catalog.ListProcesses()
-                         .Where(ProcessExecutionEligibility.IsJobCallable)
-                         .OrderBy(process => process.ProcessId, StringComparer.Ordinal))
-            {
-                descriptions.Append(DescribeCanonicalProcess(process));
-            }
-            if (echo.Enabled)
-            {
-                descriptions.Append(DescribeEchoProcess(echo.ProcessId));
-            }
+            return Exception(
+                "InvalidParameterValue",
+                $"DescribeProcess accepts at most {maxIdentifiers} unique process identifiers.",
+                "identifier");
         }
-        else
+
+        var descriptions = new StringBuilder();
+        var error = AppendProcessDescriptions(
+            new ProcessDescriptionRequest { Catalog = catalog, Echo = echo, Identifiers = uniqueTokens },
+            descriptions);
+        if (error is not null)
         {
-            foreach (var token in tokens)
-            {
-                if (echo.IsEchoProcess(token))
-                {
-                    descriptions.Append(DescribeEchoProcess(token));
-                }
-                else if (catalog.GetProcess(token) is { } process
-                         && ProcessExecutionEligibility.IsJobCallable(process))
-                {
-                    descriptions.Append(DescribeCanonicalProcess(process));
-                }
-                else
-                {
-                    return Exception("NoSuchProcess", $"Process '{token}' does not exist.", "identifier", StatusCodes.Status404NotFound);
-                }
-            }
+            return error;
         }
 
         return Xml($"""

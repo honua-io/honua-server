@@ -46,10 +46,44 @@ public sealed class TileOperationRequestHardeningTests
     [InlineData("...")]
     public void BuildPublishObjectKey_DotOnlySegment_CannotClimbOutOfThePrefix(string segment)
     {
-        var key = TileOperationExecutionCore.BuildPublishObjectKey("provider", "tiles", segment, 3, segment);
+        var key = TileOperationExecutionCore.BuildPublishObjectKey(new TileOperationExecutionCore.TilePublishObjectKeySpec
+        {
+            ProviderKeyPrefix = "provider",
+            PublishKeyPrefix = "tiles",
+            TenantId = segment,
+            SchemaName = segment,
+            ServiceId = segment,
+            LayerId = 3,
+            TileMatrixSetId = segment
+        });
 
         key.Split('/').Should().NotContain(part => part.Trim('.').Length == 0);
     }
+
+    [UnitTest]
+    public void BuildPublishObjectKey_IsolatesTenantsSchemasAndCollidingServiceNames()
+    {
+        var tenantA = BuildPublishKey("tenant-a", "schema_a", "parcels");
+        var tenantB = BuildPublishKey("tenant-b", "schema_a", "parcels");
+        var otherSchema = BuildPublishKey("tenant-a", "schema_b", "parcels");
+        var slashService = BuildPublishKey("tenant-a", null, "team/alpha");
+        var underscoreService = BuildPublishKey("tenant-a", null, "team_alpha");
+
+        tenantA.Should().NotBe(tenantB);
+        tenantA.Should().NotBe(otherSchema);
+        slashService.Should().NotBe(underscoreService);
+    }
+
+    private static string BuildPublishKey(string? tenantId, string? schemaName, string serviceId) =>
+        TileOperationExecutionCore.BuildPublishObjectKey(new TileOperationExecutionCore.TilePublishObjectKeySpec
+        {
+            PublishKeyPrefix = "tiles",
+            TenantId = tenantId,
+            SchemaName = schemaName,
+            ServiceId = serviceId,
+            LayerId = 1,
+            TileMatrixSetId = "WebMercatorQuad"
+        });
 
     [UnitTest]
     public void ValidateStartRequest_UnknownOperation_ReturnsTheKnownOperationsList()
