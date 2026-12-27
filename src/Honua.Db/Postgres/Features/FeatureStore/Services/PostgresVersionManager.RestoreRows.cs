@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Data;
+using System.Diagnostics;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -16,17 +17,107 @@ internal sealed partial class PostgresVersionManager
 {
     private const int MaxRestoreRows = 1000;
 
-    public Task<VersionRestoreRowsResult> RestoreRowsAsync(
+    private readonly record struct RestoreBlockEvent
+    {
+        public Activity? Activity { get; init; }
+        public required Guid VersionId { get; init; }
+        public required string Reason { get; init; }
+        public required long Started { get; init; }
+    }
+
+    public async Task<VersionRestoreRowsResult> RestoreRowsAsync(
         VersionRestoreRowsRequest request,
         CancellationToken cancellationToken = default)
     {
+        var started = Stopwatch.GetTimestamp();
+        using var activity = PostgresVersionManagerTelemetry.StartActivity("Version.RestoreRows", request.VersionId, _lockScope);
+        activity?.SetTag("honua.version.requested_count", request.Rows?.Count ?? 0);
+
+        try
+        {
+            var (result, requestedCount) = await ExecuteRestoreRowsAsync(request, cancellationToken).ConfigureAwait(false);
+            RecordRestoreSucceeded(activity, new PostgresVersionManagerTelemetry.RowsRestoredEvent
+            {
+                VersionId = request.VersionId,
+                RequestedCount = requestedCount,
+                Result = result,
+            }, started);
+            return result;
+        }
+        catch (VersionLockedException)
+        {
+            RecordRestoreBlocked(new RestoreBlockEvent { Activity = activity, VersionId = request.VersionId, Reason = "locked", Started = started });
+            throw;
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            RecordRestoreBlocked(new RestoreBlockEvent { Activity = activity, VersionId = request.VersionId, Reason = "access_denied", Started = started });
+            throw;
+        }
+        catch (NotSupportedException)
+        {
+            RecordRestoreBlocked(new RestoreBlockEvent { Activity = activity, VersionId = request.VersionId, Reason = "unsupported_moment", Started = started });
+            throw;
+        }
+        catch (Exception ex)
+        {
+            RecordRestoreError(activity, ex, started);
+            throw;
+        }
+    }
+
+    [RequiresPublishedLayerScope]
+    private async Task<(VersionRestoreRowsResult Result, int RequestedCount)> ExecuteRestoreRowsAsync(
+        VersionRestoreRowsRequest request,
+        CancellationToken cancellationToken)
+    {
         AgentFeatureWriteGuard.EnsureAllowed();
         var targets = ValidateAndDedupeRestoreTargets(request);
-
-        return RunUnderVersionLockAsync(
+        var result = await RunUnderVersionLockAsync(
             request.VersionId,
             token => RestoreRowsUnderLockAsync(request, targets, token),
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+        return (result, targets.Length);
+    }
+
+    private void RecordRestoreSucceeded(Activity? activity, PostgresVersionManagerTelemetry.RowsRestoredEvent restored, long started)
+    {
+        activity?.SetTag("honua.version.restored_count", restored.Result.RestoredCount);
+        activity?.SetTag("honua.version.branch_generation", restored.Result.BranchGeneration);
+        activity?.SetTag("honua.version.outcome", "ok");
+        activity?.SetStatus(ActivityStatusCode.Ok);
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = "restore_rows",
+            Outcome = "ok",
+            Duration = Stopwatch.GetElapsedTime(started),
+        });
+        PostgresVersionManagerTelemetry.RecordRowsRestored(restored.Result.RestoredCount);
+        PostgresVersionManagerTelemetry.LogRowsRestored(_logger, restored);
+    }
+
+    private void RecordRestoreBlocked(RestoreBlockEvent block)
+    {
+        block.Activity?.SetTag("honua.version.outcome", block.Reason);
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = "restore_rows",
+            Outcome = block.Reason,
+            Duration = Stopwatch.GetElapsedTime(block.Started),
+        });
+        PostgresVersionManagerTelemetry.LogRestoreRowsBlocked(_logger, block.VersionId, block.Reason);
+    }
+
+    private static void RecordRestoreError(Activity? activity, Exception ex, long started)
+    {
+        activity?.SetTag("honua.version.outcome", "error");
+        activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = "restore_rows",
+            Outcome = "error",
+            Duration = Stopwatch.GetElapsedTime(started),
+        });
     }
 
     private static VersionRowTarget[] ValidateAndDedupeRestoreTargets(VersionRestoreRowsRequest request)
