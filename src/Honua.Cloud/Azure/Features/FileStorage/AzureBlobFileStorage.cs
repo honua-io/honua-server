@@ -20,20 +20,32 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
     private readonly AzureBlobOptions _options;
     private readonly BlobContainerClient _containerClient;
 
+    internal readonly record struct AzureBlobStorageDependencies(
+        IOptions<CloudStorageOptions> Options,
+        ILogger<AzureBlobFileStorage> Logger,
+        IUploadProgressStore ProgressStore);
+
     public AzureBlobFileStorage(
         IOptions<CloudStorageOptions> options,
         ILogger<AzureBlobFileStorage> logger,
         IUploadProgressStore progressStore)
-        : base(logger, progressStore)
+        : this(new AzureBlobStorageDependencies(options, logger, progressStore), containerClient: null)
     {
-        ArgumentNullException.ThrowIfNull(options);
+    }
 
-        var resolved = options.Value ?? throw new ArgumentNullException(nameof(options));
+    internal AzureBlobFileStorage(
+        AzureBlobStorageDependencies dependencies,
+        BlobContainerClient? containerClient)
+        : base(dependencies.Logger, dependencies.ProgressStore)
+    {
+        ArgumentNullException.ThrowIfNull(dependencies.Options);
+
+        var resolved = dependencies.Options.Value ?? throw new ArgumentNullException(nameof(dependencies));
         _signedUrlLifetime = resolved.SignedUrlLifetime;
         DeleteProtectedFolders = NormalizeFolders(resolved.DeleteProtectedFolders);
         _options = resolved.AzureBlob ?? throw new InvalidOperationException("Azure Blob options are not configured.");
 
-        if (string.IsNullOrWhiteSpace(_options.ConnectionString))
+        if (containerClient is null && string.IsNullOrWhiteSpace(_options.ConnectionString))
         {
             throw new InvalidOperationException("Azure Blob connection string is required.");
         }
@@ -43,7 +55,7 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
             throw new InvalidOperationException("Azure Blob container name is required.");
         }
 
-        _containerClient = new BlobContainerClient(_options.ConnectionString, _options.ContainerName);
+        _containerClient = containerClient ?? new BlobContainerClient(_options.ConnectionString, _options.ContainerName);
     }
 
     public override CloudStorageProvider Provider => CloudStorageProvider.AzureBlob;
@@ -294,7 +306,7 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
     public override async Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
-        if (RefusesDelete(fileId))
+        if (RefusesBlobDelete(fileId))
         {
             return false;
         }
@@ -316,7 +328,7 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
-        if (RefusesDelete(fileId))
+        if (RefusesBlobDelete(fileId))
         {
             return false;
         }
@@ -501,7 +513,7 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
     public override async Task<int> CleanupExpiredFilesAsync(CancellationToken cancellationToken = default)
     {
         var now = DateTimeOffset.UtcNow;
-        var prefix = CloudStoragePath.BuildPrefix(null, _options.BlobPrefix);
+        var prefix = CloudStoragePath.BuildPrefix(null, _options.BlobPrefix?.Trim().Trim('/'));
         var cleanedCount = 0;
 
         await foreach (var blobItem in _containerClient.GetBlobsAsync(
@@ -514,6 +526,11 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
             var expiresAt = CloudStorageMetadata.GetExpiresAt(blobItem.Metadata);
             if (expiresAt.HasValue && expiresAt.Value <= now)
             {
+                if (RefusesBlobDelete(blobItem.Name))
+                {
+                    continue;
+                }
+
                 var blobClient = _containerClient.GetBlobClient(blobItem.Name);
                 var deleted = await blobClient.DeleteIfExistsAsync(cancellationToken: cancellationToken);
                 if (deleted.Value)
@@ -559,7 +576,7 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
 
     protected override async Task<int> DeleteByPrefixAsync(string batchId, CancellationToken cancellationToken)
     {
-        var prefix = CloudStoragePath.BuildPrefix(batchId, _options.BlobPrefix);
+        var prefix = CloudStoragePath.BuildPrefix(batchId, _options.BlobPrefix?.Trim().Trim('/'));
         if (string.IsNullOrWhiteSpace(prefix))
         {
             return 0;
@@ -572,6 +589,12 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
                            prefix,
                            cancellationToken))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (RefusesBlobDelete(blobItem.Name))
+            {
+                continue;
+            }
+
             var blobClient = _containerClient.GetBlobClient(blobItem.Name);
             var deleted = await blobClient.DeleteIfExistsAsync(cancellationToken: cancellationToken);
             if (deleted.Value)
@@ -599,5 +622,23 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
             FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
             return false;
         }
+    }
+
+    private bool RefusesBlobDelete(string fileId)
+    {
+        if (RefusesDelete(fileId))
+        {
+            return true;
+        }
+
+        var prefix = ObjectKeyPrefix;
+        if (string.IsNullOrEmpty(prefix))
+        {
+            return false;
+        }
+
+        var trimmed = fileId.TrimStart('/');
+        return trimmed.StartsWith(prefix, StringComparison.Ordinal)
+            && RefusesDelete(trimmed[prefix.Length..]);
     }
 }
