@@ -58,9 +58,30 @@ public static partial class FeatureEditGate
         }
 
         var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, value) in stored.Attributes.Concat(attributes))
+        // Only an explicit replace (carrying its preserved field names) clears omitted stored attributes.
+        var preserveAll = row.Feature is not { PreserveOmittedMaskedAttributes: false, PreservedAttributeNames.IsDefaultOrEmpty: false };
+        var preserved = row.Feature is { PreservedAttributeNames.IsDefaultOrEmpty: false } feature
+            ? feature.PreservedAttributeNames.ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+        foreach (var (name, value) in stored.Attributes)
+        {
+            if (preserveAll || (preserved is not null && preserved.Contains(name)))
+            {
+                merged[name] = value;
+            }
+        }
+
+        foreach (var (name, value) in attributes)
         {
             merged[name] = value;
+        }
+
+        if (row.Feature is { ExplicitAttributeRemovals.IsDefaultOrEmpty: false } removed)
+        {
+            foreach (var name in removed.ExplicitAttributeRemovals)
+            {
+                merged.Remove(name);
+            }
         }
 
         return merged;

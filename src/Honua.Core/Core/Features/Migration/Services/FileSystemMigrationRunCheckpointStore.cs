@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Import.Domain;
@@ -43,13 +45,24 @@ public sealed class FileSystemMigrationRunCheckpointStore : IMigrationRunCheckpo
 
         var sanitized = MigrationRunCheckpointSanitizer.Sanitize(checkpoint);
         var path = PathFor(sanitized.RunId);
+        var segment = SafePathSegment(sanitized.RunId);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var json = JsonSerializer.Serialize(
                 sanitized,
                 MigrationRunCheckpointJsonContext.Default.MigrationRunCheckpoint);
-            await File.WriteAllTextAsync(path, json, cancellationToken).ConfigureAwait(false);
+            var tempPath = Path.Join(_rootDirectory, $".{segment}.{Guid.NewGuid():N}.tmp");
+            try
+            {
+                await File.WriteAllTextAsync(tempPath, json, cancellationToken).ConfigureAwait(false);
+                File.Move(tempPath, path, overwrite: true);
+            }
+            catch
+            {
+                TryDeleteFile(tempPath);
+                throw;
+            }
         }
         finally
         {
@@ -60,14 +73,21 @@ public sealed class FileSystemMigrationRunCheckpointStore : IMigrationRunCheckpo
     public async ValueTask<MigrationRunCheckpoint?> LoadAsync(string runId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runId);
-        var safeRunId = SafePathSegment(runId);
-        var path = PathFor(safeRunId);
-        if (!File.Exists(path)) return null;
-
+        var path = PathFor(runId);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var json = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+            if (!File.Exists(path)) return null;
+            string json;
+            try
+            {
+                json = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+
             var checkpoint = JsonSerializer.Deserialize(
                 json,
                 MigrationRunCheckpointJsonContext.Default.MigrationRunCheckpoint);
@@ -82,8 +102,7 @@ public sealed class FileSystemMigrationRunCheckpointStore : IMigrationRunCheckpo
     public async ValueTask<bool> DeleteAsync(string runId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runId);
-        var safeRunId = SafePathSegment(runId);
-        var path = PathFor(safeRunId);
+        var path = PathFor(runId);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -102,13 +121,11 @@ public sealed class FileSystemMigrationRunCheckpointStore : IMigrationRunCheckpo
     private string PathFor(string runId)
     {
         var segment = SafePathSegment(runId);
-        // Path.Combine is safe here: SafePathSegment already strips '/', '\', and '..' from
-        // `segment`, so it can never look like a rooted path that would discard _rootDirectory.
-        // The containment check below is defense-in-depth in case that guarantee is ever weakened.
         var candidate = Path.GetFullPath(Path.Join(_rootDirectory, $"{segment}.json"));
-        // Containment check: reject any path that escapes the root directory (symlinks,
-        // future encoding tricks, etc. are caught here even if SafePathSegment missed them).
-        var root = Path.GetFullPath(_rootDirectory) + Path.DirectorySeparatorChar;
+        var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_rootDirectory));
+        var root = Path.EndsInDirectorySeparator(fullRoot)
+            ? fullRoot
+            : fullRoot + Path.DirectorySeparatorChar;
         if (!candidate.StartsWith(root, StringComparison.Ordinal))
         {
             throw new InvalidOperationException("Path traversal detected: the resolved path escapes the checkpoint root directory.");
@@ -126,23 +143,28 @@ public sealed class FileSystemMigrationRunCheckpointStore : IMigrationRunCheckpo
                 nameof(runId));
         }
 
-        // Explicitly reject path-separator characters in addition to OS-reported invalid
-        // file-name characters. On Linux, Path.GetInvalidFileNameChars() only contains
-        // '\0', so '/' would pass through unchanged and Path.Combine would then discard
-        // the root because the second argument looks absolute.
-        Span<char> buffer = stackalloc char[runId.Length];
-        var invalid = Path.GetInvalidFileNameChars();
-        for (var i = 0; i < runId.Length; i++)
-        {
-            var character = runId[i];
-            buffer[i] = (Array.IndexOf(invalid, character) >= 0 || character == '/' || character == '\\')
-                ? '_'
-                : character;
-        }
+        // SHA-256 hex encoding is injective across path separators and special characters
+        // while staying well under OS file-name length limits.
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(runId)));
+    }
 
-        var sanitized = new string(buffer);
-        // Disallow path traversal segments.
-        return sanitized.Replace("..", "__", StringComparison.Ordinal);
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup for a failed temp-file write.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Best-effort cleanup for a failed temp-file write.
+        }
     }
 }
 
