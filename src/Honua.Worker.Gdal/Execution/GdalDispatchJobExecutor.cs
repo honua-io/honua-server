@@ -106,6 +106,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
         CancellationToken cancellationToken)
     {
         using var run = GdalRasterExecutionTelemetry.StartRun(target.Job);
+        using var scratchAttempt = GdalScratch.BeginAttempt(target.Job.OperationId, target.Job.AttemptCount);
         var recorder = target.Recorder;
         var hydratedWorkspace = default(string);
         var outcome = RasterFailureClassifier.Cancelled();

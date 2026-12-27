@@ -10,6 +10,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.Import.Reports;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.MultiTenancy;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.ObjectStorage;
 using Honua.Core.Features.Security;
@@ -57,6 +58,9 @@ internal sealed partial class FileImportJobExecutor(
         var instanceId = ResolveInstanceId(runner);
 
         var existing = await progressStore.GetProgressAsync<ImportProgress>(jobId, cancellationToken).ConfigureAwait(false);
+        var tenantId = ResolveTenantId(request, job, existing);
+        request = tenantId is null ? request : request with { TenantId = tenantId };
+
         if (existing is { Status: ImportStatus.Completed })
         {
             // An earlier attempt finished the import and stopped before its job was marked complete.
@@ -77,6 +81,7 @@ internal sealed partial class FileImportJobExecutor(
             ErrorMessage = null,
             ErrorCode = null,
             CurrentPhase = "Processing",
+            TenantId = tenantId,
             Runner = runner,
             InstanceId = instanceId,
         };
@@ -120,6 +125,7 @@ internal sealed partial class FileImportJobExecutor(
         string? stagedCloudFileId = null;
         var stagedCopyIsReproducible = false;
         var outcomeRecorded = false;
+        using var jobTenant = BackgroundJobTenant.Begin(processing.TenantId);
         await using var scope = scopeFactory.CreateAsyncScope();
         scope.ServiceProvider.GetService<RequestTenantContext>()?.Set(processing.TenantId, TenantContextSource.Header);
         try
@@ -636,6 +642,13 @@ internal sealed partial class FileImportJobExecutor(
         protected override void Dispose(bool disposing) => base.Dispose(disposing);
     }
 
+    private static string? ResolveTenantId(ImportRequest request, ExecutionJobRecord job, ImportProgress? existing)
+        => !string.IsNullOrWhiteSpace(request.TenantId)
+            ? request.TenantId
+            : !string.IsNullOrWhiteSpace(job.Audit.TenantId)
+                ? job.Audit.TenantId
+                : existing?.TenantId;
+
     private static ImportProgress CreateInitialProgress(string jobId, ImportRequest request, long fileSize)
         => ImportProgress.CreateInitial(
             jobId,
@@ -650,7 +663,10 @@ internal sealed partial class FileImportJobExecutor(
             operationInstanceId: request.OperationInstanceId,
             correlationId: request.CorrelationId,
             auditId: request.AuditId,
-            proposalId: request.ProposalId);
+            proposalId: request.ProposalId) with
+        {
+            TenantId = request.TenantId,
+        };
 
     private sealed class SerializedProgressWriter(IUniversalProgressStore store, ILogger logger, string jobId)
     {

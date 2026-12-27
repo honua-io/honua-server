@@ -17,6 +17,9 @@ internal sealed class ResolveEntityTool : IMcpTool
 {
     public const string ToolName = "honua_resolve_entity";
 
+    internal const int MaxQueryLength = 512;
+
+    private const int MaxQueryTokens = 32;
     private const string EntityTypeAny = "any";
     private const string EntityTypeService = "service";
     private const string EntityTypeLayer = "layer";
@@ -66,6 +69,12 @@ internal sealed class ResolveEntityTool : IMcpTool
             throw new GeoprocessingValidationException("'text' is required and must be a non-empty string.");
         }
 
+        if (text.Length > MaxQueryLength)
+        {
+            throw new GeoprocessingValidationException($"'text' must be at most {MaxQueryLength} characters.");
+        }
+
+        var query = new ResolveQuery(text, ExtractTokens(text), cancellationToken);
         var entityType = NormalizeEntityType(argument.EntityType);
         var limit = NormalizeLimit(argument.Limit);
 
@@ -78,10 +87,11 @@ internal sealed class ResolveEntityTool : IMcpTool
         var matches = new List<McpEntityMatch>();
         foreach (var group in publications.GroupBy(entry => entry.Service.Metadata.Id))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var service = group.First().Service;
             if (entityType is EntityTypeAny or EntityTypeService && readableServiceIds.Contains(service.Metadata.Id))
             {
-                var serviceScore = Score(text, service.Metadata.Name, service.Metadata.Title, service.Metadata.Id);
+                var serviceScore = Score(query, service.Metadata.Name, service.Metadata.Title, service.Metadata.Id);
                 if (serviceScore > 0)
                 {
                     matches.Add(new McpEntityMatch
@@ -100,7 +110,7 @@ internal sealed class ResolveEntityTool : IMcpTool
 
             if (entityType is EntityTypeAny or EntityTypeLayer)
             {
-                AddLayerMatches(group, text, matches);
+                AddLayerMatches(group, query, matches);
             }
         }
 
@@ -130,13 +140,16 @@ internal sealed class ResolveEntityTool : IMcpTool
         return McpToolHelpers.SuccessResult(output, DiscoveryJsonContext.Default.McpResolveEntityOutput);
     }
 
+    private sealed record ResolveQuery(string Text, string[] Tokens, CancellationToken CancellationToken);
+
     private static void AddLayerMatches(
         IEnumerable<ReadableMetadataPublication> publications,
-        string text,
+        ResolveQuery query,
         List<McpEntityMatch> matches)
     {
         foreach (var entry in publications)
         {
+            query.CancellationToken.ThrowIfCancellationRequested();
             var publication = entry.Publication;
             if (publication.LayerIndex is not { } layerIndex)
             {
@@ -151,7 +164,7 @@ internal sealed class ResolveEntityTool : IMcpTool
                     ? routableResource.Metadata.Title!
                     : routableResource.Metadata.Name);
 
-            var score = Score(text, layerName, routableResource.Metadata.Name, routableResource.Metadata.Description);
+            var score = Score(query, layerName, routableResource.Metadata.Name, routableResource.Metadata.Description);
             if (score <= 0)
             {
                 continue;
@@ -172,7 +185,7 @@ internal sealed class ResolveEntityTool : IMcpTool
         }
     }
 
-    private static double Score(string query, params string?[] candidates)
+    private static double Score(ResolveQuery query, params string?[] candidates)
     {
         var best = 0d;
         foreach (var candidate in candidates)
@@ -183,20 +196,20 @@ internal sealed class ResolveEntityTool : IMcpTool
             }
 
             var value = candidate.Trim();
-            if (string.Equals(value, query, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(value, query.Text, StringComparison.OrdinalIgnoreCase))
             {
                 return 1.0;
             }
 
-            if (value.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+            if (value.StartsWith(query.Text, StringComparison.OrdinalIgnoreCase))
             {
                 best = Math.Max(best, 0.85);
             }
-            else if (value.Contains(query, StringComparison.OrdinalIgnoreCase))
+            else if (value.Contains(query.Text, StringComparison.OrdinalIgnoreCase))
             {
                 best = Math.Max(best, 0.6);
             }
-            else if (TokenOverlap(query, value))
+            else if (TokenOverlap(query.Tokens, value))
             {
                 best = Math.Max(best, 0.4);
             }
@@ -205,9 +218,48 @@ internal sealed class ResolveEntityTool : IMcpTool
         return best;
     }
 
-    private static bool TokenOverlap(string query, string value)
-        => query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .Any(token => token.Length >= 3 && value.Contains(token, StringComparison.OrdinalIgnoreCase));
+    private static bool TokenOverlap(string[] queryTokens, string value)
+        => queryTokens.Any(token => value.Contains(token, StringComparison.OrdinalIgnoreCase));
+
+    private static string[] ExtractTokens(string query)
+    {
+        var tokens = new List<string>(Math.Min(MaxQueryTokens, 8));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var span = query.AsSpan();
+        while (!span.IsEmpty && tokens.Count < MaxQueryTokens)
+        {
+            var start = 0;
+            while (start < span.Length && char.IsWhiteSpace(span[start]))
+            {
+                start++;
+            }
+
+            if (start >= span.Length)
+            {
+                break;
+            }
+
+            span = span[start..];
+            var end = 0;
+            while (end < span.Length && !char.IsWhiteSpace(span[end]))
+            {
+                end++;
+            }
+
+            if (end >= 3)
+            {
+                var token = span[..end].ToString();
+                if (seen.Add(token))
+                {
+                    tokens.Add(token);
+                }
+            }
+
+            span = span[end..];
+        }
+
+        return tokens.Count == 0 ? [] : [.. tokens];
+    }
 
     private static string NormalizeEntityType(string? entityType)
     {

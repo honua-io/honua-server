@@ -248,22 +248,26 @@ public sealed class McpStatelessSessionTests
     }
 
     [UnitTest]
-    public void Resolver_OnLambdaWithoutAStore_IsStateless_KeyedFromTheSharedConnectionString()
+    public void Resolver_OnLambdaWithoutSigningKey_IgnoresConnectionStringAndStaysInMemory()
     {
         var selection = Resolve(env: Lambda);
 
-        selection.Mode.Should().Be(McpSessionMode.Stateless);
-        selection.Reason.Should().Be("AWS_LAMBDA_FUNCTION_NAME");
-        selection.SigningSecret.Should().Be(Secret);
+        selection.Mode.Should().Be(McpSessionMode.InMemory);
+        selection.Reason.Should().Be("AWS_LAMBDA_FUNCTION_NAME; no-signing-secret");
+        selection.SigningSecret.Should().BeNull();
+        selection.Degraded.Should().BeTrue();
     }
 
     [UnitTest]
-    public void Resolver_OnOtherMultiInstanceHosts_IsStateless()
+    public void Resolver_OnMultiInstanceHostsWithSigningKey_IsStateless()
     {
-        Resolve(env: new() { ["HONUA_CONTROL_PLANE_LAMBDA_HANDLER"] = "reconcile" }).Mode.Should().Be(McpSessionMode.Stateless);
-        Resolve(env: new() { ["K_SERVICE"] = "honua" }).Mode.Should().Be(McpSessionMode.Stateless);
-        Resolve(env: new() { ["FUNCTIONS_WORKER_RUNTIME"] = "dotnet-isolated" }).Mode.Should().Be(McpSessionMode.Stateless);
-        Resolve(settings: new() { ["Deployment:Mode"] = "MultiNode" }).Mode.Should().Be(McpSessionMode.Stateless);
+        var key = new Dictionary<string, string?> { ["Mcp:SessionSigningKey"] = "explicit-signing-key" };
+
+        Resolve(env: new() { ["AWS_LAMBDA_FUNCTION_NAME"] = "honua-api" }, settings: key).Mode.Should().Be(McpSessionMode.Stateless);
+        Resolve(env: new() { ["HONUA_CONTROL_PLANE_LAMBDA_HANDLER"] = "reconcile" }, settings: key).Mode.Should().Be(McpSessionMode.Stateless);
+        Resolve(env: new() { ["K_SERVICE"] = "honua" }, settings: key).Mode.Should().Be(McpSessionMode.Stateless);
+        Resolve(env: new() { ["FUNCTIONS_WORKER_RUNTIME"] = "dotnet-isolated" }, settings: key).Mode.Should().Be(McpSessionMode.Stateless);
+        Resolve(settings: new() { ["Deployment:Mode"] = "MultiNode", ["Mcp:SessionSigningKey"] = "explicit-signing-key" }).Mode.Should().Be(McpSessionMode.Stateless);
     }
 
     [UnitTest]
@@ -277,7 +281,8 @@ public sealed class McpStatelessSessionTests
     public void Resolver_HonoursAnExplicitSetting()
     {
         Resolve(env: Lambda, settings: new() { ["Mcp:SessionMode"] = "InMemory" }).Mode.Should().Be(McpSessionMode.InMemory);
-        Resolve(settings: new() { ["Mcp:SessionMode"] = "Stateless" }).Mode.Should().Be(McpSessionMode.Stateless);
+        Resolve(settings: new() { ["Mcp:SessionMode"] = "Stateless", ["Mcp:SessionSigningKey"] = "explicit" }).Mode.Should().Be(McpSessionMode.Stateless);
+        Resolve(settings: new() { ["Mcp:SessionMode"] = "Stateless" }).Mode.Should().Be(McpSessionMode.InMemory);
     }
 
     [UnitTest]
@@ -292,13 +297,13 @@ public sealed class McpStatelessSessionTests
     [UnitTest]
     public void Composition_SelectsTheSessionModeForTheHost()
     {
-        Compose(new() { ["Mcp:SessionMode"] = "Stateless" }).Mode.Should().Be(McpSessionMode.Stateless);
+        Compose(new() { ["Mcp:SessionMode"] = "Stateless", ["Mcp:SessionSigningKey"] = "explicit" }).Mode.Should().Be(McpSessionMode.Stateless);
         Compose(new() { ["Mcp:SessionMode"] = "InMemory" }).Mode.Should().Be(McpSessionMode.InMemory);
-        Compose(new() { ["Mcp:SessionMode"] = "Stateless" }, services => services.AddSingleton<IMcpSessionStore>(
+        Compose(new() { ["Mcp:SessionMode"] = "Stateless", ["Mcp:SessionSigningKey"] = "explicit" }, services => services.AddSingleton<IMcpSessionStore>(
                 new McpSessionSharedStoreTests.FakeSharedSessionStore(TimeProvider.System)))
             .Mode.Should().Be(McpSessionMode.Shared, "a shared session store always shares sessions");
-        Compose(new() { ["Mcp:SessionMode"] = "Stateless", ["ConnectionStrings:DefaultConnection"] = null })
-            .Mode.Should().Be(McpSessionMode.InMemory, "without a signing secret no stateless id can be minted");
+        Compose(new() { ["Mcp:SessionMode"] = "Stateless" })
+            .Mode.Should().Be(McpSessionMode.InMemory, "a connection string is never used as a signing secret");
     }
 
     [UnitTest]
