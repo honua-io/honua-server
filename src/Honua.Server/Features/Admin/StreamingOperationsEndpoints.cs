@@ -12,6 +12,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Capabilities;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Realtime;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
@@ -42,7 +43,9 @@ internal static class StreamingOperationsEndpoints
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }))
             .WithMetadata(WebSocketEndpointMetadata.Instance)
             .WithMetadata(LongLivedStreamEndpointMetadata.Instance)
-            .ProducesProblem(StatusCodes.Status400BadRequest);
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status429TooManyRequests)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
 
         group.MapDelete("/subscribers/{subscriberId:guid}", HandleDisconnectSubscriber)
             .WithDisplayName("Disconnect Streaming Subscriber")
@@ -86,26 +89,84 @@ internal static class StreamingOperationsEndpoints
         [FromServices] Honua.Alerts.RealtimeAlertNotificationBroadcaster broadcaster,
         HttpContext context)
     {
+        var (validationProblem, after) = ValidateAlertStreamRequest(context);
+        if (validationProblem is not null)
+        {
+            return validationProblem;
+        }
+
+        using var admission = TryAdmitAlertStream(broadcaster, context);
+        if (admission is null)
+        {
+            return Results.Empty;
+        }
+
+        await RunAdmittedAlertStreamAsync(broadcaster, context, after).ConfigureAwait(false);
+        return Results.Empty;
+    }
+
+    private static (IResult? Problem, long? After) ValidateAlertStreamRequest(HttpContext context)
+    {
         if (!context.WebSockets.IsWebSocketRequest)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
+            return (ProblemDetailsHelpers.CreateAdminProblem(
                 context,
                 StatusCodes.Status400BadRequest,
-                "WebSocket upgrade required.");
+                "WebSocket upgrade required."), null);
         }
 
         if (!TryParseAlertCursor(context.Request.Query["cursor"].ToString(), out var after))
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context,
-                StatusCodes.Status400BadRequest, "Expected cursor=alerts:<sequence>.");
+            return (ProblemDetailsHelpers.CreateAdminProblem(context,
+                StatusCodes.Status400BadRequest, "Expected cursor=alerts:<sequence>."), null);
         }
 
+        return (null, after);
+    }
+
+    private static IDisposable? TryAdmitAlertStream(
+        RealtimeAlertNotificationBroadcaster broadcaster,
+        HttpContext context)
+    {
+        IDisposable? admission = null;
+        try
+        {
+            admission = RealtimeNotificationSessionLimiter.TryOpen(context);
+            if (admission is null)
+            {
+                return null;
+            }
+
+            if (broadcaster.IsAtCapacity)
+            {
+                RealtimeNotificationSessionLimiter.WriteRejected(context.Response, RealtimeNotificationAdmissionLimit.Node);
+                return null;
+            }
+
+            var granted = admission;
+            admission = null;
+            return granted;
+        }
+        finally
+        {
+            admission?.Dispose();
+        }
+    }
+
+    private static async Task RunAdmittedAlertStreamAsync(
+        RealtimeAlertNotificationBroadcaster broadcaster,
+        HttpContext context,
+        long? after)
+    {
         using var webSocket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
         using var sendLock = new SemaphoreSlim(1, 1);
-        await using var subscription = await broadcaster.SubscribeAsync(
-            CreateAlertDeliveryHandler(webSocket, sendLock, SelectAlertProjection(context)),
-            new SubscriptionOptions(context.Request.Query["clientLabel"].ToString(), after),
-            context.RequestAborted).ConfigureAwait(false);
+        var subscriptionContext = new AlertStreamSubscriptionContext(broadcaster, webSocket, sendLock);
+        await using var subscription = await TrySubscribeAlertStreamAsync(subscriptionContext, context, after)
+            .ConfigureAwait(false);
+        if (subscription is null)
+        {
+            return;
+        }
 
         Task<WebSocketReceiveResult>? pendingReceive = null;
         try
@@ -130,12 +191,62 @@ internal static class StreamingOperationsEndpoints
                 },
                 context.RequestAborted).ConfigureAwait(false);
         }
-
-        return Results.Empty;
     }
 
     private static Func<AlertEventEnvelope, AlertEventEnvelope> SelectAlertProjection(HttpContext context)
         => AdminDataReadAuthority.CoversEveryLayer(context) ? static alert => alert : AlertPayloadBounds.WithoutFeatureSnapshot;
+
+    private readonly struct AlertStreamSubscriptionContext(
+        RealtimeAlertNotificationBroadcaster broadcaster,
+        WebSocket socket,
+        SemaphoreSlim sendLock)
+    {
+        public RealtimeAlertNotificationBroadcaster Broadcaster { get; } = broadcaster;
+        public WebSocket Socket { get; } = socket;
+        public SemaphoreSlim SendLock { get; } = sendLock;
+    }
+
+    private static async Task<RealtimeAlertNotificationBroadcaster.Subscription?> TrySubscribeAlertStreamAsync(
+        AlertStreamSubscriptionContext subscriptionContext,
+        HttpContext context,
+        long? after)
+    {
+        try
+        {
+            return await subscriptionContext.Broadcaster.SubscribeAsync(
+                CreateAlertDeliveryHandler(
+                    subscriptionContext.Socket,
+                    subscriptionContext.SendLock,
+                    SelectAlertProjection(context)),
+                new SubscriptionOptions(context.Request.Query["clientLabel"].ToString(), after),
+                context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (RealtimeAlertSubscriberLimitExceededException)
+        {
+            await CloseForCapacityAsync(subscriptionContext.Socket, context.RequestAborted).ConfigureAwait(false);
+            return null;
+        }
+    }
+
+    private static async Task CloseForCapacityAsync(WebSocket webSocket, CancellationToken requestAborted)
+    {
+        using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
+        shutdown.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            if (webSocket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            {
+                await webSocket.CloseOutputAsync(
+                    (WebSocketCloseStatus)1013,
+                    "Alert subscriber capacity reached.",
+                    shutdown.Token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is WebSocketException or ObjectDisposedException or OperationCanceledException or InvalidOperationException or IOException)
+        {
+            webSocket.Abort();
+        }
+    }
 
     private sealed class AlertStreamCloseContext
     {
