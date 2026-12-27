@@ -45,6 +45,7 @@ internal sealed record WmtsTileCacheKeyRequest
     public TemporalFilter? TemporalFilter { get; init; }
     public VerticalSelection? VerticalSelection { get; init; }
     public GridGeometry? CustomGridGeometry { get; init; }
+    public string SqlQueryParamsFingerprint { get; init; } = string.Empty;
     public bool BypassCache { get; init; }
 }
 
@@ -74,6 +75,7 @@ internal sealed record WmtsTileCachePlanInput
     public TemporalFilter? TemporalFilter { get; init; }
     public VerticalSelection? VerticalSelection { get; init; }
     public GridGeometry? CustomGridGeometry { get; init; }
+    public string SqlQueryParamsFingerprint { get; init; } = string.Empty;
     public bool BypassCache { get; init; }
 }
 
@@ -232,27 +234,7 @@ internal static class WmtsTileCache
         var style = NormalizeToken(request.Style);
         var format = NormalizeToken(request.Format);
         var matrixSet = NormalizeToken(request.TileMatrixSet);
-        var behaviorHash = CloudTileCache.Hash(string.Join(
-            '|',
-            LengthPrefix(request.SnapshotEtag),
-            LengthPrefix(request.ServiceMetadataId),
-            LengthPrefix(request.PublicationId),
-            LengthPrefix(request.ResourceId),
-            request.StorageLayerId.ToString(CultureInfo.InvariantCulture),
-            request.ServiceSrid.ToString(CultureInfo.InvariantCulture),
-            request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
-            LengthPrefix(style),
-            LengthPrefix(format),
-            LengthPrefix(matrixSet),
-            EncodeCustomGrid(request.CustomGridGeometry),
-            EncodeTemporal(request.TemporalFilter),
-            EncodeVertical(request.VerticalSelection),
-            request.RlsFingerprint,
-            request.FieldMaskFingerprint,
-            request.StyleFingerprint,
-            request.Generation.ToString(CultureInfo.InvariantCulture),
-            DrawingRevision.ToString(CultureInfo.InvariantCulture),
-            request.ScopeKey));
+        var behaviorHash = CloudTileCache.Hash(BuildObjectKeyIdentity(request, (style, format, matrixSet)));
 
         return CloudTileCache.BuildObjectKey(
             request.StorageOptions,
@@ -266,6 +248,38 @@ internal static class WmtsTileCache
             request.TileCol.ToString(CultureInfo.InvariantCulture),
             $"{request.TileRow.ToString(CultureInfo.InvariantCulture)}.png");
     }
+
+    private static string BuildObjectKeyIdentity(
+        WmtsTileCacheKeyRequest request,
+        (string Style, string Format, string MatrixSet) normalized)
+        => AppendSqlQueryParamsFingerprint(
+            string.Join(
+                '|',
+                LengthPrefix(request.SnapshotEtag),
+                LengthPrefix(request.ServiceMetadataId),
+                LengthPrefix(request.PublicationId),
+                LengthPrefix(request.ResourceId),
+                request.StorageLayerId.ToString(CultureInfo.InvariantCulture),
+                request.ServiceSrid.ToString(CultureInfo.InvariantCulture),
+                request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
+                LengthPrefix(normalized.Style),
+                LengthPrefix(normalized.Format),
+                LengthPrefix(normalized.MatrixSet),
+                EncodeCustomGrid(request.CustomGridGeometry),
+                EncodeTemporal(request.TemporalFilter),
+                EncodeVertical(request.VerticalSelection),
+                request.RlsFingerprint,
+                request.FieldMaskFingerprint,
+                request.StyleFingerprint,
+                request.Generation.ToString(CultureInfo.InvariantCulture),
+                DrawingRevision.ToString(CultureInfo.InvariantCulture),
+                request.ScopeKey),
+            request.SqlQueryParamsFingerprint);
+
+    private static string AppendSqlQueryParamsFingerprint(string rawIdentity, string fingerprint)
+        => string.IsNullOrEmpty(fingerprint)
+            ? rawIdentity
+            : $"{rawIdentity}|sqlparams:{LengthPrefix(fingerprint)}";
 
     private sealed record WmtsTileKeyContext
     {
@@ -307,7 +321,8 @@ internal static class WmtsTileCache
             ScopeKey = keyContext.ScopeKey,
             TemporalFilter = input.TemporalFilter,
             VerticalSelection = input.VerticalSelection,
-            CustomGridGeometry = input.CustomGridGeometry
+            CustomGridGeometry = input.CustomGridGeometry,
+            SqlQueryParamsFingerprint = input.SqlQueryParamsFingerprint
         };
 
     private static ImmutableDictionary<string, string> BuildMetadata(WmtsTileCacheKeyRequest request)

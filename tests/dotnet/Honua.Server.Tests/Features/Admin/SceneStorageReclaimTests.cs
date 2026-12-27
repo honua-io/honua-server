@@ -277,7 +277,7 @@ public sealed class SceneStorageReclaimTests : IAsyncLifetime
     }
 
     private SceneStorageReclaimer CreateReclaimer(TimeSpan? grace = null)
-        => new(Ledger, TimeProvider.System, NullLogger<SceneStorageReclaimer>.Instance, Storage) { Grace = grace ?? TimeSpan.Zero };
+        => new(Ledger, TimeProvider.System, NullLogger<SceneStorageReclaimer>.Instance) { Storage = Storage, Grace = grace ?? TimeSpan.Zero };
 
     private static string ScenePrefix(SceneJobReservation reservation, string sceneId)
         => $"scenes/{sceneId}/{reservation.DatasetId:N}";

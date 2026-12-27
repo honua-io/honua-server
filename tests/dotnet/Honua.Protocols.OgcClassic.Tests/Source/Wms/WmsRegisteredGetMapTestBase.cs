@@ -53,8 +53,7 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
             ["Limits:HeavyWork:MaxQueuedOperations"] = $"{QueuedOperations}",
             ["Limits:HeavyWork:AcquireTimeoutMs"] = "30000"
         });
-        Fixture.ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false")
-            .UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false"))
+        Fixture.ConfigureWebHost(ConfigureHost)
             .ConfigureServices(services =>
             {
                 services.AddAuthentication()
@@ -65,6 +64,7 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
                 services.Replace(ServiceDescriptor.Scoped<IClaimsTransformation, ManagedMembershipClaimsTransformation>());
                 services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(
                     provider => CreateDataSource(provider.GetRequiredService<IHttpContextAccessor>())));
+                ConfigureAdditionalServices(services);
             });
         await Fixture.InitializeAsync();
         (await Fixture.GetTestSecureConnectionIdAsync()).Should().NotBeNull();
@@ -95,6 +95,15 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
         }
 
         await Fixture.DisposeAsync();
+    }
+
+    private static void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        => builder.UseSetting("HONUA_DEV_AUTH", "false")
+            .UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false")
+            .UseSetting("Limits:Connections:AnonymousPressureAdmissionEnabled", "false");
+
+    protected virtual void ConfigureAdditionalServices(IServiceCollection services)
+    {
     }
 
     protected static async Task AssertServiceExceptionAsync(HttpResponseMessage response, string code)

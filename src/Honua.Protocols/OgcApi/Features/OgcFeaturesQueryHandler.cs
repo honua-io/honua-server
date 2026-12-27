@@ -136,11 +136,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 : OgcFeaturesQueryInput.FromRegisteredQuery(parameters, registeredQuery);
             var callerResource = input.CallerResource;
             var exposedFields = input.ExposedFields;
-            var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, callerResource, exposedFields);
-            if (validationError is not null)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
-            }
+            var (sqlQueryParameters, itemsParamError) = ValidateAndResolveItemsSqlQueryParameters(
+                context, new OgcItemsSqlQueryTarget { Resource = callerResource, ExposedFields = exposedFields, StorageBinding = snapshot.ResolveStorageBinding(publication) });
+            if (itemsParamError is not null)
+                return itemsParamError;
 
             if (!OgcCommonUtilities.TryGetOutputFormat(f, context, isFeatureContent: true, out var outputFormat, out var formatError))
             {
@@ -177,7 +176,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var unifiedQuery = OrderForCursor(
                 _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource), cursor, resource);
-            var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource);
+            var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource) with { SqlQueryParameters = sqlQueryParameters };
             var featureReader = registeredQuery is null
                 ? await ResolveReaderAsync(snapshot, service, resource, publication, layerId,
                     FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false)
@@ -634,8 +633,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
             // A JSON/GeoJSON hit is a pure function of the request. Serve it before the
             // feature read. Invalid format or CRS falls through, so a missing feature
             // still returns 404 before those parameter errors.
-            var parameterError = OgcCommonUtilities.ValidateQueryParameters(
-                request, OgcFeaturesUtilities.AllowedQueryParameters.Item);
+            var storageBinding = snapshot.ResolveStorageBinding(publication);
+            var parameterError = OgcFeaturesUtilities.ValidateItemQueryParameters(request, storageBinding);
+            var itemSqlParamsResolution = ResolveOgcItemSqlQueryParameters(request, storageBinding);
+            if (!itemSqlParamsResolution.IsValid)
+            {
+                return StandardErrorHelpers.CreateBadRequest(
+                    context, itemSqlParamsResolution.ErrorMessage ?? "Invalid SQL query parameters.");
+            }
             string? cacheKey = null;
             string? cacheBaseUrl = null;
             if (parameterError is null
@@ -674,6 +679,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             }
 
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
+            using var sqlQueryParamsScope = SqlQueryParameterScope.Push(itemSqlParamsResolution.Parameters);
             var featureReader = await ResolveReaderAsync(
                 snapshot,
                 service,
