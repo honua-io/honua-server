@@ -187,37 +187,98 @@ public sealed class PrintWebMapLayerTests
         warnings.Should().ContainSingle().Which.Description.Should().Contain("Zoning").And.Contain("drawingInfo");
     }
 
-    private async Task<PrintExecution?> ExecuteAsync(IReadOnlyList<PrintLayer> layers, string operationalLayerJson)
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_LayersOutsideMinOrMaxScale_AreOmittedWithoutUnplacedWarning()
     {
+        var layers = new[]
+        {
+            new PrintLayer(0, 94_700) { MinScale = 10_000 },
+            new PrintLayer(1, 94_701) { MinScale = 100_000, MaxScale = 10_000 },
+            new PrintLayer(2, 94_702) { MaxScale = 100_000 }
+        };
+
+        var execution = await ExecuteAsync(
+            layers, $$"""{"url":"{{ServiceUrl}}"}""", new PrintTestOptions(Scale: 50_000));
+
+        execution.Should().NotBeNull();
+        _queries.Select(query => query.StorageLayerId).Should().Equal(94_701);
+        execution!.Warnings.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_LayoutPrint_LegendMatchesScaleFilteredLayers()
+    {
+        var layers = new[]
+        {
+            new PrintLayer(0, 94_710) { MinScale = 10_000 },
+            new PrintLayer(1, 94_711) { MinScale = 100_000 }
+        };
+
+        var layoutOptions = new PrintTestOptions(
+            TemplateName: "Letter ANSI A Landscape",
+            Scale: 50_000,
+            ExtraJson: ", \"layoutOptions\": { \"showLegend\": true }");
+        var withScaleHidden = await ExecuteAsync(
+            layers, $$"""{"url":"{{ServiceUrl}}"}""", layoutOptions);
+        var queriesWithScaleHidden = _queries.Select(query => query.StorageLayerId).ToArray();
+        _queries.Clear();
+
+        var withLayerHidden = await ExecuteAsync(
+            [layers[1]], $$"""{"url":"{{ServiceUrl}}"}""", layoutOptions);
+
+        queriesWithScaleHidden.Should().Equal(94_711);
+        withScaleHidden!.Warnings.Should().BeEmpty();
+        withScaleHidden.OutputBytes.Should().Equal(withLayerHidden!.OutputBytes);
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_ExtentDerivedScale_HidesLayerWhenZoomedOutPastMinScale()
+    {
+        var layers = new[]
+        {
+            new PrintLayer(0, 94_720) { MinScale = 5_000_000 },
+            new PrintLayer(1, 94_721)
+        };
+
+        await ExecuteAsync(layers, $$"""{"url":"{{ServiceUrl}}"}""");
+
+        // Extent [0,0,10,10] in EPSG:4326 at 64px / 96 DPI is ~1:66,000,000, beyond MinScale 5,000,000.
+        _queries.Select(query => query.StorageLayerId).Should().Equal(94_721);
+    }
+
+    private sealed record PrintTestOptions(string TemplateName = "MAP_ONLY", double? Scale = null, string ExtraJson = "");
+
+    private async Task<PrintExecution?> ExecuteAsync(
+        IReadOnlyList<PrintLayer> layers,
+        string operationalLayerJson,
+        PrintTestOptions? options = null)
+    {
+        var resolved = options ?? new PrintTestOptions();
         var snapshot = Snapshot(layers);
-        var service = snapshot.Graph.Services[0];
         var validator = Substitute.For<IResourceValidator>();
         validator.ValidateServiceV2Async(ServiceId, Arg.Any<CancellationToken>())
-            .Returns(ResourceValidationResult.Success(service));
+            .Returns(ResourceValidationResult.Success(snapshot.Graph.Services[0]));
         var graph = Substitute.For<IMetadataV2GraphProvider>();
         graph.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
         var reader = RecordingReader();
         await using var services = AuthorizationServices(reader);
-
+        var scaleJson = resolved.Scale.HasValue
+            ? $", \"scale\": {resolved.Scale.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+            : string.Empty;
         var webMap = PrintingToolsRequestHandlers.ParseWebMapJson($$"""
             {
-              "mapOptions": { "extent": { "xmin": 0, "ymin": 0, "xmax": 10, "ymax": 10 } },
-              "exportOptions": { "outputSize": [64, 64] },
+              "mapOptions": { "extent": { "xmin": 0, "ymin": 0, "xmax": 10, "ymax": 10 }{{scaleJson}} },
+              "exportOptions": { "outputSize": [64, 64] }{{resolved.ExtraJson}},
               "operationalLayers": [{{operationalLayerJson}}]
             }
             """)!;
 
         return await PrintingToolsRequestHandlers.ExecuteAsync(
-            webMap,
-            "PNG32",
-            "MAP_ONLY",
-            96,
-            validator,
-            graph,
-            reader,
-            Substitute.For<ILayerStyleCatalog>(),
-            NullLogger.Instance,
-            CancellationToken.None,
+            webMap, "PNG32", resolved.TemplateName, 96, validator, graph, reader,
+            Substitute.For<ILayerStyleCatalog>(), NullLogger.Instance, CancellationToken.None,
             callerPrincipal: new ClaimsPrincipal(new ClaimsIdentity()),
             authorizationServices: services);
     }
@@ -304,6 +365,9 @@ public sealed class PrintWebMapLayerTests
         Metadata = new MetadataV2ObjectMetadata { Id = $"res-{layer.LayerIndex}", Name = $"layer_{layer.LayerIndex}" },
         AccessPolicy = new AccessPolicy { AllowAnonymous = true },
         Spatial = new MetadataV2ObjectSpatial { GeometryType = MetadataV2GeometryType.Polygon },
+        Display = layer.MinScale.HasValue || layer.MaxScale.HasValue
+            ? new MetadataV2ObjectDisplay { MinScale = layer.MinScale, MaxScale = layer.MaxScale }
+            : null,
         SchemaFields =
         [
             new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer },
@@ -321,5 +385,7 @@ public sealed class PrintWebMapLayerTests
     private sealed record PrintLayer(int LayerIndex, int StorageLayerId, string? DrawingInfo = null)
     {
         public bool InStac { get; init; }
+        public double? MinScale { get; init; }
+        public double? MaxScale { get; init; }
     }
 }
