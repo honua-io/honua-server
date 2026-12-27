@@ -43,10 +43,7 @@ internal sealed class McpMrtrRuntime
     public static McpMrtrRuntime Create(IServiceProvider services)
     {
         var options = services.GetRequiredService<IOptions<McpOptions>>().Value;
-        var configuration = services.GetService<IConfiguration>();
-        var secret = !string.IsNullOrWhiteSpace(options.SessionSigningKey)
-            ? options.SessionSigningKey
-            : configuration?[McpSessionModeResolver.DefaultConnectionKey];
+        var secret = options.SessionSigningKey;
         var codec = string.IsNullOrWhiteSpace(secret)
             ? null
             : new McpRequestStateCodec(secret, services.GetService<TimeProvider>());
