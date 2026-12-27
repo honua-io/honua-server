@@ -24,7 +24,16 @@ internal static class PreMigrationRestoreRegistration
         services.AddSingleton<PreMigrationRestoreExecutionService>();
         services.AddSingleton<PreMigrationRestoreCoordinator>();
         services.AddSingleton<DurableRestoreQueue>();
-        services.AddSingleton<DurableRestoreCompletionVerifier>();
+        services.AddSingleton(static provider => new DurableRestoreCompletionVerifier(
+            provider.GetRequiredService<IRestoredSchemaProbe>(),
+            provider.GetRequiredService<IRevisionSchemaCatalog>(),
+            provider.GetRequiredService<IServingCustomerProbe>(),
+            provider.GetRequiredService<IPreMigrationRestoreAudit>(),
+            provider.GetRequiredService<IConnectionSecretRetarget>(),
+            provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<RestoreCellOptions>>())
+        {
+            ControlPlaneMirror = CreateControlPlaneMirror(provider)
+        });
         services.AddSingleton<DurableRestoreWorker>();
         services.AddSingleton<IPreMigrationRestoreReconciler>(static provider => provider.GetRequiredService<DurableRestoreWorker>());
 #if !HONUA_EXCLUDE_AWS
@@ -37,5 +46,23 @@ internal static class PreMigrationRestoreRegistration
         services.AddSingleton<IRestoredConnectionOpener, UnconfiguredRestoredConnectionOpener>();
 #endif
         return services;
+    }
+
+    private static PostgresRestoredControlPlaneMirror? CreateControlPlaneMirror(IServiceProvider provider)
+    {
+        var database = provider.GetService<JobStoreDatabase>();
+        var operations = provider.GetService<WorkflowOperationRetention>();
+        var proposals = provider.GetService<Microsoft.Extensions.Options.IOptions<ControlPlaneRetentionOptions>>();
+        if (database is null || operations is null || proposals is null)
+        {
+            return null;
+        }
+
+        return new PostgresRestoredControlPlaneMirror(
+            new RestoredMirrorConnection(
+                provider.GetRequiredService<IRestoredConnectionOpener>(),
+                provider.GetRequiredService<IConnectionSecretRetarget>(),
+                provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<RestoreCellOptions>>()),
+            new RestoredMirrorTables(database, operations, proposals));
     }
 }
