@@ -198,6 +198,9 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
             };
         }
 
+        private static readonly MethodInfo ScalarResultMethod =
+            typeof(AttemptSessionProxy).GetMethod(nameof(ScalarResult), BindingFlags.NonPublic | BindingFlags.Static)!;
+
         private object? HandleSingle(MethodInfo method, object?[] args)
         {
             var typeArg = method.GetGenericArguments()[0];
@@ -209,16 +212,18 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
 
             if (sql.Contains("COUNT(*)", StringComparison.OrdinalIgnoreCase))
             {
-                return Task.FromResult((object?)0L);
+                return ScalarResultMethod.MakeGenericMethod(typeArg).Invoke(null, [0L]);
             }
 
             if (sql.Contains("COALESCE(MAX(attempt), 0) + 1", StringComparison.OrdinalIgnoreCase))
             {
-                return Task.FromResult((object?)AttemptNumber);
+                return ScalarResultMethod.MakeGenericMethod(typeArg).Invoke(null, [AttemptNumber]);
             }
 
             throw new NotSupportedException(sql);
         }
+
+        private static Task<T?> ScalarResult<T>(long value) => Task.FromResult<T?>((T?)(object)value);
 
         private object? HandleStream(MethodInfo method, object?[] args)
         {
@@ -228,7 +233,7 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
                 throw new NotSupportedException(sql);
             }
 
-            return MapStreamMethod.MakeGenericMethod(method.GetGenericArguments()[0]).Invoke(this, [sql, args[1]]);
+            return MapStreamMethod.MakeGenericMethod(method.GetGenericArguments()[0]).Invoke(this, [sql, args[1], args[3]]);
         }
 
         private Task<T?> MapSingle<T>(string sql, Func<IDatabaseRow, T> rowMapper)
