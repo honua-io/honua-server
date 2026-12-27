@@ -70,6 +70,7 @@ public sealed class EndpointAuthorizationGuardTests
     private static readonly string[] SensorThingsAuthorizationWrappers =
     {
         "ConfigureCoreWrite",
+        "ConfigureReadAuthorization",
         "ConfigureWriteAuthorization",
     };
 

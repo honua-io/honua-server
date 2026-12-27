@@ -11,6 +11,7 @@ internal static class SkiaFeatureDrawing
 {
     internal const float PointGeneralizationPixels = 0.8f;
     internal const int PointGeneralizationThreshold = 1024;
+    internal const float MaxDashSegments = 10_000f;
 
     internal static void RenderDefaultPoints(
         SKCanvas canvas,
@@ -117,16 +118,7 @@ internal static class SkiaFeatureDrawing
                             IsAntialias = true
                         };
 
-                        if (lineStyle.DashArray is { Length: > 0 })
-                        {
-                            using var dashEffect = SKPathEffect.CreateDash(NormalizeDashArray(lineStyle.DashArray), 0);
-                            linePaint.PathEffect = dashEffect;
-                        }
-
-                        if (result.Path != null)
-                        {
-                            canvas.DrawPath(result.Path, linePaint);
-                        }
+                        DrawLineFeature(canvas, new LineDrawRequest { Path = result.Path, Style = lineStyle, Paint = linePaint });
 
                         break;
                     }
@@ -228,4 +220,111 @@ internal static class SkiaFeatureDrawing
         Array.Copy(dashArray, 0, doubled, dashArray.Length, dashArray.Length);
         return doubled;
     }
+
+    private readonly record struct LineDrawRequest
+    {
+        public required SKPath? Path { get; init; }
+        public required ResolvedLineStyle Style { get; init; }
+        public required SKPaint Paint { get; init; }
+    }
+
+    private static void DrawLineFeature(SKCanvas canvas, LineDrawRequest request)
+    {
+        if (request.Path is null)
+        {
+            return;
+        }
+
+        if (request.Style.DashArray is not { Length: > 0 })
+        {
+            canvas.DrawPath(request.Path, request.Paint);
+            return;
+        }
+
+        var normalizedDash = NormalizeDashArray(request.Style.DashArray);
+        if (!ShouldApplyDash(request.Path, normalizedDash))
+        {
+            canvas.DrawPath(request.Path, request.Paint);
+            return;
+        }
+
+        using var dashEffect = SKPathEffect.CreateDash(normalizedDash, 0);
+        request.Paint.PathEffect = dashEffect;
+        canvas.DrawPath(request.Path, request.Paint);
+    }
+
+    internal static bool ShouldApplyDash(SKPath path, float[] dashArray)
+    {
+        var period = SumDashPeriod(dashArray);
+        if (period <= 0f || !float.IsFinite(period))
+        {
+            return false;
+        }
+
+        var maxLength = period * MaxDashSegments;
+        return !float.IsFinite(maxLength) || PathLengthWithinLimit(path, maxLength);
+    }
+
+    private static float SumDashPeriod(float[] dashArray)
+    {
+        var period = 0f;
+        foreach (var interval in dashArray)
+        {
+            if (!float.IsFinite(interval) || interval < 0f)
+            {
+                return 0f;
+            }
+
+            period += interval;
+        }
+
+        return period;
+    }
+
+    private static bool PathLengthWithinLimit(SKPath path, float maxLength)
+    {
+        var totalLength = 0f;
+        var current = default(SKPoint);
+        var contourStart = default(SKPoint);
+        Span<SKPoint> points = stackalloc SKPoint[4];
+        using var iterator = path.CreateRawIterator();
+        SKPathVerb verb;
+        while ((verb = iterator.Next(points)) != SKPathVerb.Done)
+        {
+            (var step, current, contourStart) = StepPathLength(verb, points, current, contourStart);
+            totalLength += step;
+            if (totalLength > maxLength || !float.IsFinite(totalLength))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static (float Length, SKPoint Current, SKPoint ContourStart) StepPathLength(
+        SKPathVerb verb,
+        ReadOnlySpan<SKPoint> points,
+        SKPoint current,
+        SKPoint contourStart)
+        => verb switch
+        {
+            SKPathVerb.Move => (0f, points[0], points[0]),
+            SKPathVerb.Line => (ManhattanDistance(current, points[1]), points[1], contourStart),
+            SKPathVerb.Quad or SKPathVerb.Conic => (
+                ManhattanDistance(current, points[1]) + ManhattanDistance(points[1], points[2]),
+                points[2],
+                contourStart),
+            SKPathVerb.Cubic => (
+                ManhattanDistance(current, points[1])
+                + ManhattanDistance(points[1], points[2])
+                + ManhattanDistance(points[2], points[3]),
+                points[3],
+                contourStart),
+            SKPathVerb.Close => (ManhattanDistance(current, contourStart), contourStart, contourStart),
+            _ => (0f, current, contourStart),
+        };
+
+    private static float ManhattanDistance(SKPoint start, SKPoint end)
+        => MathF.Abs(end.X - start.X) + MathF.Abs(end.Y - start.Y);
 }

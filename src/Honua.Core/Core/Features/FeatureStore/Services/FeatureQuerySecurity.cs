@@ -323,6 +323,8 @@ public static class FeatureQuerySecurity
     // as a field reference.
     private static void ThrowIfWhereReferencesMaskedField(HashSet<string> masked, string where, string surface)
     {
+        FilterParserGuard.EnsureFilterTextLength(where);
+
         FilterExpression? expression;
         try
         {

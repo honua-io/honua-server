@@ -38,6 +38,8 @@ public class ValidTtlAttribute : ValidationAttribute
         return $"{name} must be between {MinimumTtl.TotalSeconds} seconds and {MaximumTtl.TotalHours} hours.";
     }
 
+    private static readonly long MaxSafeTtlSeconds = TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond;
+
     private static bool TryGetTtl(object value, out TimeSpan ttl)
     {
         switch (value)
@@ -48,10 +50,10 @@ public class ValidTtlAttribute : ValidationAttribute
             case int seconds when seconds >= 0:
                 ttl = TimeSpan.FromSeconds(seconds);
                 return true;
-            case long seconds when seconds >= 0:
+            case long seconds when seconds >= 0 && seconds <= MaxSafeTtlSeconds:
                 ttl = TimeSpan.FromSeconds(seconds);
                 return true;
-            case double seconds when seconds >= 0:
+            case double seconds when double.IsFinite(seconds) && seconds >= 0 && seconds <= MaxSafeTtlSeconds:
                 ttl = TimeSpan.FromSeconds(seconds);
                 return true;
             case string timeSpanText when TimeSpan.TryParse(timeSpanText, out var parsed):

@@ -23,7 +23,7 @@ internal static partial class PostgresRasterRawDecoder
         public required ushort BandCount { get; init; }
         public required ushort Width { get; init; }
         public required ushort Height { get; init; }
-        public required int Pixels { get; init; }
+        public required long Pixels { get; init; }
     }
 
     private sealed class BandDecodeState
@@ -69,7 +69,7 @@ internal static partial class PostgresRasterRawDecoder
             BandCount = bandCount,
             Width = width,
             Height = height,
-            Pixels = checked((int)width * height)
+            Pixels = (long)width * height
         };
     }
 
@@ -97,13 +97,14 @@ internal static partial class PostgresRasterRawDecoder
         var type = flags & 0x0f;
         var bandIndex = InitializeOrValidateBandLayout(header, state, type);
 
-        var bandLength = checked(header.Pixels * state.SampleBytes);
+        var bandLength = checked((int)(header.Pixels * state.SampleBytes));
+        var pixels = checked((int)header.Pixels);
         Require(wkb, state.Offset, checked(state.SampleBytes + bandLength));
         var noDataSpan = wkb.Slice(state.Offset, state.SampleBytes);
         state.Offset += state.SampleBytes;
         var source = wkb.Slice(state.Offset, bandLength);
         var target = state.Data!.AsSpan(bandIndex * bandLength, bandLength);
-        var mask = new byte[(header.Pixels + 7) / 8];
+        var mask = new byte[(pixels + 7) / 8];
         state.Masks[bandIndex] = mask;
 
         if (header.ByteOrder == RasterByteOrder.LittleEndian || state.SampleBytes == 1)
@@ -121,7 +122,7 @@ internal static partial class PostgresRasterRawDecoder
             NoDataSpan = noDataSpan,
             SampleType = type,
             SourceByteOrder = header.ByteOrder,
-            Pixels = header.Pixels,
+            Pixels = pixels,
             Mask = mask
         });
 
@@ -136,7 +137,7 @@ internal static partial class PostgresRasterRawDecoder
             state.SampleType = type;
             state.SampleBytes = layout.SampleBytes;
             state.PixelType = layout.PixelType;
-            var total = checked((long)header.Pixels * state.SampleBytes * header.BandCount);
+            var total = checked(header.Pixels * state.SampleBytes * header.BandCount);
             if (total > MaxSampleBytes) throw new NotSupportedException("Raw raster exceeds the sample byte budget.");
             state.Data = new byte[(int)total];
             return 0;

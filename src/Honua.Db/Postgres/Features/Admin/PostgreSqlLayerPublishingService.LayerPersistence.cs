@@ -644,7 +644,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private int MaterializationTimeoutSeconds => LayerMaterializationBudget.CurrentSeconds ?? _materializationTimeoutSeconds;
 
-    internal async Task<object?> ExecuteSnapshotCommandAsync(NpgsqlCommand command, CancellationToken cancellationToken)
+    internal Task<object?> ExecuteSnapshotCommandAsync(NpgsqlCommand command, CancellationToken cancellationToken)
+        => ExecuteBoundedSnapshotScalarAsync(command, MaterializationTimeoutSeconds, cancellationToken);
+
+    internal static async Task<object?> ExecuteBoundedSnapshotScalarAsync(
+        NpgsqlCommand command, int timeoutSeconds, CancellationToken cancellationToken)
     {
         if (command.Transaction is null)
         {
@@ -654,9 +658,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // The wall-clock budget below is the bound. The driver's read timeout is only a backstop,
         // set past the budget so expiry surfaces as a cooperative cancellation (connection stays
         // usable for the rollback) rather than a driver timeout that may break the connection.
-        command.CommandTimeout = MaterializationTimeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
+        command.CommandTimeout = timeoutSeconds + SnapshotCommandTimeoutGraceSeconds;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(MaterializationTimeoutSeconds));
+        budget.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
 
         try
         {
@@ -675,7 +679,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"Layer snapshot materialization exceeded its {MaterializationTimeoutSeconds}-second budget "
+                $"Layer snapshot materialization exceeded its {timeoutSeconds}-second budget "
                 + $"({LayerPublishingOptions.SectionName}:MaterializationTimeoutSeconds). The publication transaction "
                 + "rolls back; the source table is retained.", exception);
         }

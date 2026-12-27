@@ -118,6 +118,20 @@ public sealed class Wcs20ScalingAndSubsetTests
         axes.Should().ContainSingle(axis => axis.Name == "elevation");
     }
 
+    [UnitTest]
+    public void CoverageOutputLimitErrors_DistinguishPerAxisAndTotalPixelBudget()
+    {
+        var query = Query("SCALESIZE", "x(5000),y(4000)");
+
+        var axisError = Wcs20Handler.CreateCoverageAxisTooLargeError(query);
+        var pixelError = Wcs20Handler.CreateCoveragePixelBudgetExceededError(query);
+
+        axisError.Locator.Should().Be(Wcs20Utilities.Parameters.ScaleSize);
+        axisError.Detail.Should().Contain("per-axis limit");
+        pixelError.Locator.Should().Be(Wcs20Utilities.Parameters.ScaleSize);
+        pixelError.Detail.Should().Contain("total limit").And.NotContain("per-axis");
+    }
+
     private static ZarrRegistration NewZarrRegistration(long id, string axisName)
         => new()
         {

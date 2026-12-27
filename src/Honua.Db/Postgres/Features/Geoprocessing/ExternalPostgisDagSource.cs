@@ -143,6 +143,7 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
         {
             return null;
         }
+        FilterParserGuard.EnsureFilterTextLength(request.Where);
         PostgresSqlSafety.ValidateReadOnlySingleStatement("SELECT 1 WHERE (" + request.Where + ")");
         return new GeoServicesSqlParser().Parse(request.Where, static text => text);
     }

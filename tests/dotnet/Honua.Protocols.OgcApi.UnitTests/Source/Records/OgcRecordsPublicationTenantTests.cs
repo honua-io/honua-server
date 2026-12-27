@@ -60,6 +60,140 @@ public sealed class OgcRecordsPublicationTenantTests
         item.Body.RootElement.GetRawText().Should().Contain("visible-service").And.NotContain("private-service");
     }
 
+    [UnitTest]
+    public async Task Records_SameServiceNameAcrossUnscopedAndTenant_ProducesDistinctIsolatedServiceRecords()
+    {
+        var graph = BuildSameNameTenantGraph();
+        using var services = CreateServicesForGraph(graph, "tenant-a");
+        using var response = await SearchAsync(services);
+        var serviceFeatures = response.RootElement.GetProperty("features").EnumerateArray()
+            .Where(feature => feature.GetProperty("properties").GetProperty("type").GetString() == "service")
+            .ToArray();
+
+        serviceFeatures.Select(feature => feature.GetProperty("id").GetString())
+            .Should().BeEquivalentTo(["service:shared", "service:tenant-a:shared"]);
+
+        var unscoped = serviceFeatures.Single(feature => feature.GetProperty("id").GetString() == "service:shared");
+        var tenantScoped = serviceFeatures.Single(feature => feature.GetProperty("id").GetString() == "service:tenant-a:shared");
+        ReadLayerIds(unscoped).Should().Equal("pub-unscoped");
+        ReadLayerIds(tenantScoped).Should().Equal("pub-tenant-a");
+
+        using var unscopedItem = await GetItemAsync(services, "service:shared");
+        using var tenantItem = await GetItemAsync(services, "service:tenant-a:shared");
+        unscopedItem.Status.Should().Be(StatusCodes.Status200OK);
+        tenantItem.Status.Should().Be(StatusCodes.Status200OK);
+        ReadLayerIds(tenantItem.Body.RootElement).Should().Equal("pub-tenant-a");
+    }
+
+    [UnitTest]
+    public async Task Records_SameServiceNameAcrossFolders_ProducesDistinctFolderQualifiedRecords()
+    {
+        var graph = BuildSameNameFolderGraph();
+        using var services = CreateServicesForGraph(graph, tenantId: null);
+        using var response = await SearchAsync(services);
+        var serviceFeatures = response.RootElement.GetProperty("features").EnumerateArray()
+            .Where(feature => feature.GetProperty("properties").GetProperty("type").GetString() == "service")
+            .ToArray();
+
+        serviceFeatures.Select(feature => feature.GetProperty("id").GetString())
+            .Should().BeEquivalentTo(["service:shared", "service:ops/shared"]);
+
+        var root = serviceFeatures.Single(feature => feature.GetProperty("id").GetString() == "service:shared");
+        var folder = serviceFeatures.Single(feature => feature.GetProperty("id").GetString() == "service:ops/shared");
+        ReadLayerIds(root).Should().Equal("pub-root");
+        ReadLayerIds(folder).Should().Equal("pub-folder");
+        folder.GetRawText().Should().Contain("/rest/services/ops/shared/FeatureServer");
+
+        using var folderItem = await GetItemAsync(services, "service:ops/shared");
+        folderItem.Status.Should().Be(StatusCodes.Status200OK);
+    }
+
+    [UnitTest]
+    public async Task Records_SameServiceNameInHiddenOtherTenant_KeepsUnqualifiedIdForVisibleTenant()
+    {
+        var graph = BuildTwoPrivateTenantsSameNameGraph();
+        using var services = CreateServicesForGraph(graph, "tenant-a");
+        using var response = await SearchAsync(services);
+        var serviceIds = response.RootElement.GetProperty("features").EnumerateArray()
+            .Where(feature => feature.GetProperty("properties").GetProperty("type").GetString() == "service")
+            .Select(feature => feature.GetProperty("id").GetString())
+            .ToArray();
+
+        serviceIds.Should().Equal("service:shared");
+    }
+
+    private static MetadataV2Graph BuildSameNameTenantGraph()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("res-unscoped", "unscoped-ds", accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddResource("res-tenant-a", "tenant-a-ds", accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddStorageBinding("bind-unscoped", "res-unscoped", "unscoped", storageLayerId: 1)
+            .AddStorageBinding("bind-tenant-a", "res-tenant-a", "tenant_a", storageLayerId: 2)
+            .AddService("svc-unscoped", "shared", protocols: ["FeatureServer"], accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddService("svc-tenant-a", "shared", protocols: ["FeatureServer"], accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddPublication("pub-unscoped", "svc-unscoped", "res-unscoped", layerIndex: 1, storageBindingId: "bind-unscoped")
+            .AddPublication("pub-tenant-a", "svc-tenant-a", "res-tenant-a", layerIndex: 2, storageBindingId: "bind-tenant-a")
+            .Build();
+        return graph with
+        {
+            Services = graph.Services.Select(service => service.Metadata.Id == "svc-tenant-a"
+                ? service with { Metadata = service.Metadata with { Tenant = "tenant-a" } }
+                : service).ToArray()
+        };
+    }
+
+    private static MetadataV2Graph BuildTwoPrivateTenantsSameNameGraph()
+    {
+        var graph = BuildSameNameTenantGraph();
+        return graph with
+        {
+            Services = graph.Services.Select(service => service.Metadata.Id == "svc-unscoped"
+                ? service with { Metadata = service.Metadata with { Tenant = "tenant-b" } }
+                : service).ToArray()
+        };
+    }
+
+    private static MetadataV2Graph BuildSameNameFolderGraph()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("res-root", "root-ds", accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddResource("res-folder", "folder-ds", accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddStorageBinding("bind-root", "res-root", "root", storageLayerId: 1)
+            .AddStorageBinding("bind-folder", "res-folder", "folder", storageLayerId: 2)
+            .AddService("svc-root", "shared", protocols: ["FeatureServer"], accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddService("svc-folder", "shared", protocols: ["FeatureServer"], accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddPublication("pub-root", "svc-root", "res-root", layerIndex: 1, storageBindingId: "bind-root")
+            .AddPublication("pub-folder", "svc-folder", "res-folder", layerIndex: 2, storageBindingId: "bind-folder")
+            .Build();
+        var opsFolder = new MetadataV2Folder
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "folder-ops", Name = "ops" }
+        };
+        return graph with
+        {
+            Folders = [opsFolder],
+            Services = graph.Services.Select(service => service.Metadata.Id == "svc-folder"
+                ? service with { FolderId = "folder-ops" }
+                : service).ToArray()
+        };
+    }
+
+    private static ServiceProvider CreateServicesForGraph(MetadataV2Graph graph, string? tenantId)
+    {
+        var tenant = Substitute.For<ITenantContext>();
+        tenant.TenantId.Returns(tenantId);
+        return new ServiceCollection().AddLogging().AddValidationServices()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton<ITenantContext>(tenant)
+            .AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph))
+            .BuildServiceProvider();
+    }
+
+    private static string?[] ReadLayerIds(JsonElement feature)
+        => feature.GetProperty("properties").GetProperty("layerIds").EnumerateArray()
+            .Select(element => element.GetString())
+            .ToArray();
+
     private static ServiceProvider CreateServices(string? tenantId, bool includeVisibleSecondary)
     {
         var builder = new TestMetadataV2GraphBuilder()

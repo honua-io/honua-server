@@ -241,6 +241,22 @@ public sealed class GeoServicesAttachmentObjectIdTests
         ids[1899].Should().Be(1);
     }
 
+    [UnitTest]
+    public void AttachmentQueryFilter_RepeatedAndExcessiveFacets_DeduplicatesAndCaps()
+    {
+        var types = Enumerable.Range(0, 1_000).Select(static i => i % 2 == 0 ? "png" : "PNG").ToImmutableArray();
+        var keywords = Enumerable.Range(0, 500).Select(static i => $"tag-{i}").ToImmutableArray();
+
+        var filter = new AttachmentQueryFilter
+        {
+            AttachmentTypes = types,
+            Keywords = keywords
+        };
+
+        filter.AttachmentTypes.Should().Equal("png");
+        filter.Keywords.Should().HaveCount(AttachmentQueryFilter.MaxFacetEntries);
+    }
+
     private static MetadataV2Object CustomObjectIdLayer()
         => new()
         {

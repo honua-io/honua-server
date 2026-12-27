@@ -427,6 +427,41 @@ public sealed class Wps20ExceptionMappingTests
         body.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
     }
 
+    [UnitTest]
+    public async Task DescribeProcess_RepeatedIdentifier_EmitsSingleOffering()
+    {
+        var repeated = string.Join(',', Enumerable.Repeat("honua:conformance:echo", 100));
+        var xml = $"""
+            <wps:DescribeProcess xmlns:wps="http://www.opengis.net/wps/2.0" xmlns:ows="http://www.opengis.net/ows/2.0"
+                                 service="WPS" version="2.0.0">
+              <ows:Identifier>{repeated}</ows:Identifier>
+            </wps:DescribeProcess>
+            """;
+
+        var context = await DispatchEchoPostXmlAsync(xml);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        var body = await ReadBodyAsync(context);
+        body.Split("<wps:ProcessOffering ").Length.Should().Be(2);
+    }
+
+    [UnitTest]
+    public async Task DescribeProcess_MoreUniqueIdentifiersThanCatalog_ReturnsBadRequest()
+    {
+        var ids = string.Join(',', Enumerable.Range(0, 200).Select(static i => $"missing.process.{i}"));
+        var xml = $"""
+            <wps:DescribeProcess xmlns:wps="http://www.opengis.net/wps/2.0" xmlns:ows="http://www.opengis.net/ows/2.0"
+                                 service="WPS" version="2.0.0">
+              <ows:Identifier>{ids}</ows:Identifier>
+            </wps:DescribeProcess>
+            """;
+
+        var context = await DispatchEchoPostXmlAsync(xml);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        (await ReadBodyAsync(context)).Should().Contain("unique process identifiers");
+    }
+
     private static async Task<DefaultHttpContext> DispatchEchoPostXmlAsync(string xml)
     {
         var bytes = Encoding.UTF8.GetBytes(xml);
