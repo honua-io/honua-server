@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Orchestration.Domain;
 using Honua.Geoprocessing;
 using Honua.Server.Features.Orchestration;
@@ -137,5 +138,40 @@ public sealed partial class WorkflowOrchestrationEngineTests
         var step = Assert.Single(failed.StepStates);
         Assert.Equal(WorkflowStepStatus.Failed, step.Status);
         Assert.Equal("cost_limit", step.ErrorCode);
+    }
+
+    [UnitTest]
+    public async Task ReconcileWorkflowRun_TerminalReplayWithTransientObservationFailure_ObservesWithoutResubmit()
+    {
+        var harness = new OrchestrationTestHarness();
+        var definition = BuildSingleStepDefinition(harness.Clock.GetUtcNow(), retryPolicy: null, WorkflowStepFailurePolicy.Fail);
+        await harness.Definitions.TryCreateAsync(definition);
+        var run = await harness.Engine.CreateRunAsync(definition, WorkflowTriggerKind.Manual, Operator);
+
+        var submitCalls = 0;
+        harness.JobService.OnSubmit = (_, _) =>
+        {
+            submitCalls++;
+            return CreateQueuedJob(harness.Clock.GetUtcNow(), "replayed-terminal-job") with
+            {
+                Status = ExecutionJobStatus.Succeeded
+            };
+        };
+        harness.JobService.NextGetJobFailure = new InvalidOperationException("transient store hiccup");
+
+        await harness.Engine.ReconcileWorkflowRunAsync(run.RunId);
+
+        var afterTransient = await harness.RunStore.GetAsync(run.RunId);
+        var stepAfterTransient = Assert.Single(afterTransient!.StepStates);
+        Assert.Equal(WorkflowStepStatus.Running, stepAfterTransient.Status);
+        Assert.Equal("replayed-terminal-job", stepAfterTransient.JobId);
+        Assert.Equal(1, submitCalls);
+
+        harness.JobService.Complete("replayed-terminal-job");
+        await harness.Engine.ReconcileWorkflowRunAsync(run.RunId);
+
+        var completed = await harness.RunStore.GetAsync(run.RunId);
+        Assert.Equal(WorkflowRunStatus.Succeeded, completed!.Status);
+        Assert.Equal(1, submitCalls);
     }
 }

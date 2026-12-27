@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -94,19 +95,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         public RasterPointWindow? Window { get; set; }
     }
 
+    internal static bool ReadRasterGeometryColumn(DbDataReader reader, byte[] buffer, RasterPointBatch batch)
+    {
+        var length = (int)reader.GetBytes(1, 0, buffer, 0, buffer.Length);
+        if (length == 0)
+        {
+            return true;
+        }
+
+        if (length < buffer.Length)
+        {
+            batch.AddGeometry(buffer.AsSpan(0, length));
+        }
+        else
+        {
+            batch.AddGeometry(reader.GetFieldValue<byte[]>(1));
+        }
+
+        return false;
+    }
+
     private bool ReadRasterPoint(NpgsqlDataReader reader, RasterPointReadState state)
     {
         ValidateRasterPointKey(reader);
         if (!reader.IsDBNull(1))
         {
-            var length = (int)reader.GetBytes(1, 0, state.Buffer, 0, state.Buffer.Length);
-            if (length == 0)
+            if (ReadRasterGeometryColumn(reader, state.Buffer, state.Batch))
             {
                 state.OmittedGeometryCount++;
-            }
-            else if (length < state.Buffer.Length)
-            {
-                state.Batch.AddGeometry(state.Buffer.AsSpan(0, length));
             }
         }
         else if (!reader.IsDBNull(2))
