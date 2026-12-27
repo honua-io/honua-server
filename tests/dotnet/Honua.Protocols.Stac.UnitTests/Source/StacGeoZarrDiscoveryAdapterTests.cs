@@ -15,6 +15,10 @@ namespace Honua.Server.Tests.Features.Protocols.Stac;
 [Operation(Operations.StacSearch)]
 public sealed class StacGeoZarrDiscoveryAdapterTests
 {
+    private static readonly double[] ExpectedProjBbox = [0.0, 0.0, 64000.0, 64000.0];
+    private static readonly string[] ExpectedProjCodes = ["EPSG:3857"];
+    private static readonly double[] ExpectedGsd = [1000.0, 2000.0, 4000.0];
+
     [UnitTest]
     public async Task Build_GeoZarrMultiscaleStore_EmitsProjectionExtensionAssetRolesAndResolutions()
     {
@@ -43,15 +47,15 @@ public sealed class StacGeoZarrDiscoveryAdapterTests
         projection.ItemProperties["proj:code"].Should().Be("EPSG:3857");
         projection.ItemProperties["proj:epsg"].Should().Be(3857);
         projection.ItemProperties["proj:transform"].Should().BeEquivalentTo(new[] { 1000.0, 0.0, 0.0, 0.0, -1000.0, 64000.0 });
-        projection.ItemProperties["proj:bbox"].Should().BeEquivalentTo(new[] { 0.0, 0.0, 64000.0, 64000.0 });
+        projection.ItemProperties["proj:bbox"].Should().BeEquivalentTo(ExpectedProjBbox);
         projection.ItemProperties["gsd"].Should().Be(1000.0);
 
         projection.Asset.Href.Should().Be("https://example.test/ogc/coverages/collections/77");
         projection.Asset.Type.Should().Be(StacGeoZarrDiscoveryAdapter.ZarrMediaType);
         projection.Asset.Roles!.Value.Should().Equal("data", "geozarr");
 
-        projection.CollectionSummaries["proj:code"].Should().BeEquivalentTo(new[] { "EPSG:3857" });
-        projection.CollectionSummaries["gsd"].Should().BeEquivalentTo(new[] { 1000.0, 2000.0, 4000.0 });
+        projection.CollectionSummaries["proj:code"].Should().BeEquivalentTo(ExpectedProjCodes);
+        projection.CollectionSummaries["gsd"].Should().BeEquivalentTo(ExpectedGsd);
         projection.TileMatrixSet.Should().NotBeNull();
         projection.TileMatrixSet!.TileMatrices.Should().HaveCount(3);
     }
