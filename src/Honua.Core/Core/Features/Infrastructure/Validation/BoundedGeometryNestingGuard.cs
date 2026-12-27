@@ -165,6 +165,12 @@ public static class BoundedGeometryNestingGuard
         {
             var typeWithoutFlags = rawType & ~EwkbFlagMask;
             var isoDimension = typeWithoutFlags / 1000;
+            var hasEwkbDimension = (rawType & (EwkbZFlag | EwkbMFlag)) != 0;
+            if (isoDimension > 0 && hasEwkbDimension)
+            {
+                return null;
+            }
+
             var baseType = typeWithoutFlags % 1000;
             return isoDimension <= 3
                 && baseType is >= 1 and <= 7

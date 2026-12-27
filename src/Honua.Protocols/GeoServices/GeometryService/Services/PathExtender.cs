@@ -5,6 +5,7 @@ using Honua.Core.Features.Shared.Models;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Utilities;
+using NetTopologySuite.Index.Strtree;
 
 namespace Honua.Protocols.GeoServices.GeometryService.Services;
 
@@ -20,8 +21,43 @@ internal enum PathEnds
 // Extends the first and last segment of a path in a straight line to the nearest point of another line.
 internal static class PathExtender
 {
+    internal const long MaxRaySegmentTests = 2_000_000;
+
+    internal sealed class TrimLineIndex(STRtree<LineSegment> tree, Envelope envelope)
+    {
+        private long _remainingTests = MaxRaySegmentTests;
+
+        public Envelope Envelope { get; } = envelope;
+
+        public IList<LineSegment> Query(Envelope rayEnvelope) => tree.Query(rayEnvelope);
+
+        public void ChargeTest()
+        {
+            if (--_remainingTests < 0)
+            {
+                throw new GeometryServiceLimitException(
+                    "Extending the geometries against this trim line exceeds the ray intersection limit. Send simpler or fewer geometries.");
+            }
+        }
+    }
+
+    public static TrimLineIndex Index(Geometry line)
+    {
+        var tree = new STRtree<LineSegment>();
+        foreach (var segment in Segments(line))
+        {
+            tree.Insert(new Envelope(segment.P0, segment.P1), segment);
+        }
+
+        tree.Build();
+        return new TrimLineIndex(tree, line.EnvelopeInternal);
+    }
+
     // Returns the same path when neither end reaches the line.
     public static Geometry Extend(Geometry path, Geometry line, PathEnds ends)
+        => Extend(path, Index(line), ends);
+
+    public static Geometry Extend(Geometry path, TrimLineIndex lineIndex, PathEnds ends)
     {
         var coordinates = CoordinateArrays.RemoveRepeatedPoints(path.Coordinates);
         if (coordinates.Length < 2)
@@ -29,14 +65,14 @@ internal static class PathExtender
             return path;
         }
 
-        var start = ends.HasFlag(PathEnds.From) ? Reach((coordinates[1], coordinates[0]), line) : [];
-        var end = ends.HasFlag(PathEnds.To) ? Reach((coordinates[^2], coordinates[^1]), line) : [];
+        var start = ends.HasFlag(PathEnds.From) ? Reach((coordinates[1], coordinates[0]), lineIndex) : [];
+        var end = ends.HasFlag(PathEnds.To) ? Reach((coordinates[^2], coordinates[^1]), lineIndex) : [];
         return start.Length + end.Length == 0
             ? path
             : path.Factory.CreateLineString([.. start, .. path.Coordinates, .. end]);
     }
 
-    private static Coordinate[] Reach((Coordinate Previous, Coordinate End) segment, Geometry line)
+    private static Coordinate[] Reach((Coordinate Previous, Coordinate End) segment, TrimLineIndex lineIndex)
     {
         if (Direction(segment.Previous, segment.End) is not { } direction)
         {
@@ -45,7 +81,7 @@ internal static class PathExtender
 
         var origin = segment.End;
         var combined = new Envelope(origin);
-        combined.ExpandToInclude(line.EnvelopeInternal);
+        combined.ExpandToInclude(lineIndex.Envelope);
         var reach = 2d * (combined.Width + combined.Height);
         var far = new Coordinate(origin.X + (direction.X * reach), origin.Y + (direction.Y * reach));
         if (!far.IsValid)
@@ -53,7 +89,7 @@ internal static class PathExtender
             return [];
         }
 
-        return Hits(new LineSegment(origin, far), line).MinBy(hit => hit.Distance(origin)) is { } nearest ? [nearest] : [];
+        return Hits(new LineSegment(origin, far), lineIndex).MinBy(hit => hit.Distance(origin)) is { } nearest ? [nearest] : [];
     }
 
     // Halves the ordinates first, so the difference of two extreme coordinates stays finite.
@@ -76,12 +112,13 @@ internal static class PathExtender
             .Select(static part => part.Coordinates)
             .SelectMany(static coordinates => coordinates.Zip(coordinates.Skip(1), static (from, to) => new LineSegment(from, to)));
 
-    private static List<Coordinate> Hits(LineSegment ray, Geometry line)
+    private static List<Coordinate> Hits(LineSegment ray, TrimLineIndex lineIndex)
     {
         var intersector = new RobustLineIntersector();
         var hits = new List<Coordinate>();
-        foreach (var segment in Segments(line))
+        foreach (var segment in lineIndex.Query(new Envelope(ray.P0, ray.P1)))
         {
+            lineIndex.ChargeTest();
             intersector.ComputeIntersection(ray.P0, ray.P1, segment.P0, segment.P1);
             for (var i = 0; i < intersector.IntersectionNum; i++)
             {
