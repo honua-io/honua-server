@@ -394,8 +394,11 @@ def _disable_process_dumping(log: Any) -> None:
     try:
         libc = ctypes.CDLL(None)
         prctl = getattr(libc, "prctl", None)
-        if prctl is not None and prctl(4, 0, 0, 0, 0) != 0:
-            log.warn("prctl(PR_SET_DUMPABLE, 0) returned non-zero.")
+        if prctl is not None:
+            prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+            prctl.restype = ctypes.c_int
+            if prctl(4, 0, 0, 0, 0) != 0:
+                log.warn("prctl(PR_SET_DUMPABLE, 0) returned non-zero.")
     except OSError as exc:
         log.warn(f"prctl(PR_SET_DUMPABLE, 0) failed: {exc}")
 

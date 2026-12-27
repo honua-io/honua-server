@@ -64,6 +64,7 @@ def test_restore_runs_pip_for_manifest(source_root) -> None:
     deps_root = source_root.with_name("python-deps")
     assert site_packages is not None and site_packages.is_relative_to(deps_root)
     assert calls[0][calls[0].index("--python") + 1] == str(deps_root / "bin" / "python")
+    assert "--isolated" in calls[0]
     assert "--only-binary=:all:" in calls[0]
     assert calls[0][-2:] == ["-r", str(source_root / "requirements.txt")]
 
@@ -96,6 +97,8 @@ def test_restore_runs_pip_without_job_credentials(source_root, monkeypatch) -> N
     monkeypatch.setenv("PIP_EXTRA_INDEX_URL", "https://attacker.invalid/extra")
     monkeypatch.setenv("PIP_FIND_LINKS", "https://attacker.invalid/links")
     monkeypatch.setenv("PIP_TRUSTED_HOST", "attacker.invalid")
+    monkeypatch.setenv("PIP_CONSTRAINT", "/tmp/attacker-constraints.txt")
+    monkeypatch.setenv("PIP_TARGET", "/tmp/evil-target")
     seen = {}
 
     def fake_runner(cmd, **kwargs):
@@ -105,8 +108,7 @@ def test_restore_runs_pip_without_job_credentials(source_root, monkeypatch) -> N
     restore_requirements(source_root, "requirements.txt", runner=fake_runner)
     assert seen["env"] is not None
     assert "HONUA_JOB_TOKEN" not in seen["env"] and "HONUA_JOB_REDEMPTION_CODE" not in seen["env"]
-    for name in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_FIND_LINKS", "PIP_TRUSTED_HOST"):
-        assert name not in seen["env"]
+    assert not any(name.upper().startswith("PIP_") for name in seen["env"])
 
 
 @pytest.mark.parametrize(

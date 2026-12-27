@@ -164,12 +164,11 @@ internal static class CustomCodeUploadSpool
         SpoolReadRequest request)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         var buffer = new byte[64 * 1024];
         long readTotal = 0;
         while (true)
         {
-            var chunk = await ReadChunkAsync(context, buffer, (readCts, request.ReadIdleTimeout)).ConfigureAwait(false);
+            var chunk = await ReadChunkAsync(context, buffer, request.ReadIdleTimeout).ConfigureAwait(false);
             if (chunk.Refusal is not null)
             {
                 return (null, chunk.Refusal);
@@ -198,12 +197,13 @@ internal static class CustomCodeUploadSpool
     private static async Task<(int BytesRead, IResult? Refusal)> ReadChunkAsync(
         HttpContext context,
         byte[] buffer,
-        (CancellationTokenSource TokenSource, TimeSpan IdleTimeout) timeout)
+        TimeSpan idleTimeout)
     {
-        timeout.TokenSource.CancelAfter(timeout.IdleTimeout);
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        readCts.CancelAfter(idleTimeout);
         try
         {
-            var read = await context.Request.Body.ReadAsync(buffer, timeout.TokenSource.Token).ConfigureAwait(false);
+            var read = await context.Request.Body.ReadAsync(buffer, readCts.Token).ConfigureAwait(false);
             return (read, null);
         }
         catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)

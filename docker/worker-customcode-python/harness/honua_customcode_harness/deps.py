@@ -23,20 +23,6 @@ from .sandbox import strip_credential_env
 
 
 DEPS_DIRECTORY_NAME = "python-deps"
-_PIP_OVERRIDE_ENV_VARS: frozenset[str] = frozenset(
-    {
-        "PIP_INDEX_URL",
-        "PIP_EXTRA_INDEX_URL",
-        "PIP_FIND_LINKS",
-        "PIP_TRUSTED_HOST",
-        "PIP_CONFIG_FILE",
-        "PIP_PROXY",
-        "PIP_CERT",
-        "PIP_CLIENT_CERT",
-        "PIP_PRE",
-        "PIP_NO_BINARY",
-    }
-)
 _BLOCKED_URL_OR_VCS = re.compile(
     r"(?:^|@|\s)(?:git|hg|svn|bzr)\+|(?:https?|ftp|ssh|file)://",
     re.IGNORECASE,
@@ -168,6 +154,7 @@ def _install_requirements(manifest: Path, deps_root: Path, runner) -> None:
         "--python",
         str(deps_root / "bin" / "python"),
         "install",
+        "--isolated",
         "--no-input",
         "--no-cache-dir",
         "--disable-pip-version-check",
@@ -175,11 +162,9 @@ def _install_requirements(manifest: Path, deps_root: Path, runner) -> None:
         "-r",
         str(manifest),
     ]
-    # Scrub job credentials and pip index/config overrides before running pip.
-    restore_env = dict(os.environ)
+    # Scrub job credentials and every PIP_* override before running pip.
+    restore_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PIP_")}
     strip_credential_env(restore_env)
-    for name in _PIP_OVERRIDE_ENV_VARS:
-        restore_env.pop(name, None)
     proc = runner(cmd, capture_output=True, text=True, check=False, env=restore_env, cwd=str(manifest.parent))
     if proc.returncode != 0:
         raise DepsRestoreError(
