@@ -300,6 +300,13 @@ internal static partial class SnowflakeFeatureQueryBuilder
 
     private static void GuardUnsupportedQueryFeatures(FeatureQuery query)
     {
+        if (query.EnforcedMaskedFields is { IsDefaultOrEmpty: false })
+        {
+            throw new NotSupportedException(
+                "Field masks (EnforcedMaskedFields) are not supported by the Snowflake provider. " +
+                "Configure field-mask policies only on Postgres layers, or remove the field masks targeting this layer.");
+        }
+
         if (query.TemporalFilter.HasValue)
         {
             throw new NotSupportedException(
