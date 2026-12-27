@@ -170,16 +170,19 @@ public sealed partial class FeatureLockEnforcingFeatureWriterTests
 
     private const int AliasedCollidingStorageLayerId = 3;
 
+    private const int AliasedPermitsLayerIndex = 9;
+
     [UnitTest]
     [Operation(Operations.Update)]
     public async Task ApplyEditsAsync_AliasedPublications_ResolvesTheLeaseNamespaceFromTheStorageBinding()
     {
         // `parcels` publishes its layer at service-local index 3 but is bound to storage
-        // layer 7; `permits` owns storage layer 3. A write to storage layer 3 therefore
-        // belongs to `permits`, and the lease claimed in that namespace must block it.
+        // layer 7; `permits` owns storage layer 3 at published layer index 9. A write to
+        // storage layer 3 therefore belongs to `permits` layer 9, and the lease claimed
+        // under that published key must block it.
         var (writer, locks, inner) = CreateAliasedWriter();
         await locks.ClaimAsync(
-            FeatureRef.Canonical(AliasedServiceName, AliasedCollidingStorageLayerId, 42),
+            FeatureRef.Canonical(AliasedServiceName, AliasedPermitsLayerIndex, 42),
             new LockHolder("alice", "Alice Editor"),
             TimeSpan.FromMinutes(5),
             FeatureLockAccessContext.AuthorizedWrite);
@@ -192,6 +195,84 @@ public sealed partial class FeatureLockEnforcingFeatureWriterTests
         result.UpdateResults.Should().ContainSingle()
             .Which.ErrorCode.Should().Be(FeatureLockEnforcingFeatureWriter.LockedErrorCode);
         inner.ApplyEditsCalls.Should().Be(0);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task ApplyEditsAsync_PublishedLayerIndexDiffersFromStorageLayerId_EnforcesLeaseAcrossWriteMethods()
+    {
+        var (writer, locks, inner) = CreateWriterForSnapshot(BuildSnapshotWithLayerIndex(layerIndex: 0));
+        await locks.ClaimAsync(
+            FeatureRef.Canonical(ServiceName, layerId: 0, objectId: 42),
+            new LockHolder("alice", "Alice Editor"),
+            TimeSpan.FromMinutes(5),
+            FeatureLockAccessContext.AuthorizedWrite);
+
+        var batchResult = await writer.ApplyEditsAsync(
+            StorageLayerId,
+            new FeatureEditBatch { Updates = [FeatureWithId(42)] });
+        batchResult.WasRolledBack.Should().BeTrue();
+        batchResult.UpdateResults.Should().ContainSingle()
+            .Which.ErrorCode.Should().Be(FeatureLockEnforcingFeatureWriter.LockedErrorCode);
+
+        var updateAct = () => writer.UpdateAsync(StorageLayerId, FeatureWithId(42));
+        await updateAct.Should().ThrowAsync<FeatureLockedException>();
+
+        var deleteAct = () => writer.DeleteAsync(StorageLayerId, 42);
+        await deleteAct.Should().ThrowAsync<FeatureLockedException>();
+        inner.ApplyEditsCalls.Should().Be(0);
+        inner.DeleteCalls.Should().Be(0);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task ApplyEditsAsync_SharedStorageLayerPublishedAtDistinctIndices_EnforcesLeaseOnMatchingPublication()
+    {
+        var snapshot = CreateSharedLayerPublicationSnapshot();
+
+        var (betaWriter, betaLocks, betaInner) = CreateWriterForSnapshot(snapshot);
+        await betaLocks.ClaimAsync(
+            FeatureRef.Canonical("beta", layerId: 2, objectId: 77),
+            new LockHolder("alice", "Alice Editor"),
+            TimeSpan.FromMinutes(5),
+            FeatureLockAccessContext.AuthorizedWrite);
+
+        var betaResult = await betaWriter.ApplyEditsAsync(5, new FeatureEditBatch { Updates = [FeatureWithId(77)] });
+        betaResult.WasRolledBack.Should().BeTrue();
+        betaInner.ApplyEditsCalls.Should().Be(0);
+
+        var (fallbackWriter, fallbackLocks, fallbackInner) = CreateWriterForSnapshot(snapshot);
+        await fallbackLocks.ClaimAsync(
+            FeatureRef.Canonical("svc-unnamed", layerId: 4, objectId: 88),
+            new LockHolder("alice", "Alice Editor"),
+            TimeSpan.FromMinutes(5),
+            FeatureLockAccessContext.AuthorizedWrite);
+
+        var fallbackResult = await fallbackWriter.ApplyEditsAsync(5, new FeatureEditBatch { Updates = [FeatureWithId(88)] });
+        fallbackResult.WasRolledBack.Should().BeTrue();
+        fallbackInner.ApplyEditsCalls.Should().Be(0);
+    }
+
+    private static MetadataV2GraphSnapshot CreateSharedLayerPublicationSnapshot()
+    {
+        var graph = new MetadataV2Graph
+        {
+            Services =
+            [
+                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-alpha", Name = "alpha" } },
+                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-beta", Name = "beta" } },
+                new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-unnamed", Name = " " } },
+            ],
+            Resources = [AliasedResource("res-shared", "shared", "binding-shared")],
+            StorageBindings = [AliasedBinding("binding-shared", "res-shared", storageLayerId: 5)],
+            Publications =
+            [
+                AliasedPublication("pub-alpha", "svc-alpha", "res-shared", "binding-shared", layerIndex: 0),
+                AliasedPublication("pub-beta", "svc-beta", "res-shared", "binding-shared", layerIndex: 2),
+                AliasedPublication("pub-unnamed", "svc-unnamed", "res-shared", "binding-shared", layerIndex: 4),
+            ],
+        };
+        return new MetadataV2GraphSnapshot(graph, "shared-etag", DateTimeOffset.UnixEpoch);
     }
 
     [UnitTest]
@@ -217,13 +298,36 @@ public sealed partial class FeatureLockEnforcingFeatureWriterTests
 
     private static (FeatureLockEnforcingFeatureWriter Writer, IFeatureLockService Locks, RecordingFeatureWriter Inner)
         CreateAliasedWriter()
+        => CreateWriterForSnapshot(BuildAliasedSnapshot());
+
+    private static (FeatureLockEnforcingFeatureWriter Writer, IFeatureLockService Locks, RecordingFeatureWriter Inner)
+        CreateWriterForSnapshot(MetadataV2GraphSnapshot snapshot)
     {
         var inner = new RecordingFeatureWriter();
         var locks = new InMemoryFeatureLockService();
         var guard = new FeatureEditGuard(locks);
-        var metadata = new CountingGraphProvider(BuildAliasedSnapshot());
+        var metadata = new CountingGraphProvider(snapshot);
         var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
         return (new FeatureLockEnforcingFeatureWriter(inner, locks, guard, metadata, accessor), locks, inner);
+    }
+
+    private static MetadataV2GraphSnapshot BuildSnapshotWithLayerIndex(int layerIndex)
+    {
+        var graph = new MetadataV2Graph
+        {
+            Services =
+            [
+                new MetadataV2Service
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "svc-parcels", Name = ServiceName }
+                }
+            ],
+            Resources = [AliasedResource("res-parcels", "parcels", "binding-parcels")],
+            StorageBindings = [AliasedBinding("binding-parcels", "res-parcels", storageLayerId: StorageLayerId)],
+            Publications = [AliasedPublication("pub-parcels", "svc-parcels", "res-parcels", "binding-parcels", layerIndex)]
+        };
+
+        return new MetadataV2GraphSnapshot(graph, "layer-index-etag", DateTimeOffset.UnixEpoch);
     }
 
     private static MetadataV2GraphSnapshot BuildAliasedSnapshot()

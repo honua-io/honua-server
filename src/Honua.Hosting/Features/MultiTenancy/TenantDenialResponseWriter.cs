@@ -14,6 +14,7 @@ namespace Honua.Infrastructure.MultiTenancy;
 internal enum TenantDenialKind
 {
     AuthenticationRequired,
+    InvalidTenantHeader,
     PermissionDenied,
     TenantSuspended,
     TenantDeleted,
@@ -23,6 +24,10 @@ internal static class TenantDenialResponseWriter
 {
     private const string CorrelationHeaderName = "X-Correlation-ID";
     private const int JsonRpcServerError = -32000;
+    private const int JsonRpcInvalidParamsError = -32602;
+    internal const int MaxAnonymousMcpBatchErrors = 5;
+    internal const int MaxAuthenticatedMcpBatchErrors = 50;
+    internal const int MaxMcpInspectionBytes = 16 * 1024;
 
     internal static Task WriteAsync(HttpContext context, TenantDenialKind denial)
     {
@@ -45,13 +50,11 @@ internal static class TenantDenialResponseWriter
             return Task.CompletedTask;
         }
 
-        var statusCode = denial == TenantDenialKind.AuthenticationRequired
-            ? StatusCodes.Status401Unauthorized
-            : StatusCodes.Status403Forbidden;
+        var statusCode = GetHttpStatusCode(denial);
         var machineCode = GetMachineCode(denial);
         var errorResponse = new StandardErrorResponse(
             statusCode,
-            denial == TenantDenialKind.AuthenticationRequired ? "Authentication Required" : "Forbidden",
+            GetHttpTitle(denial),
             GetMessage(denial),
             [$"CorrelationId: {context.TraceIdentifier}"]);
         var options = new ErrorResponseFormatterOptions
@@ -62,9 +65,7 @@ internal static class TenantDenialResponseWriter
             WcsExceptionCode = GetXmlCode(denial),
             WmtsExceptionCode = GetXmlCode(denial),
             WmsExceptionCode = GetXmlCode(denial),
-            GeoServicesBodyCode = denial == TenantDenialKind.AuthenticationRequired
-                ? GeoServicesErrorCodes.TokenRequired
-                : StatusCodes.Status403Forbidden,
+            GeoServicesBodyCode = GetGeoServicesBodyCode(denial),
         };
 
         return StandardErrorResponseFormatter.WriteErrorAsync(context, errorResponse, options);
@@ -87,23 +88,48 @@ internal static class TenantDenialResponseWriter
             return false;
         }
 
-        request.EnableBuffering();
+        return await WithBoundedMcpPrefixAsync(
+            request,
+            static (payload, bytesRead) => IsTenantBoundMcpPayload(payload, bytesRead),
+            request.HttpContext.RequestAborted).ConfigureAwait(false);
+    }
+
+    private static bool IsTenantBoundMcpPayload(ReadOnlyMemory<byte> payload, int bytesRead)
+    {
+        if (bytesRead == 0)
+        {
+            return false;
+        }
+
         try
         {
-            using var document = await JsonDocument.ParseAsync(
-                    request.Body,
-                    cancellationToken: request.HttpContext.RequestAborted)
-                .ConfigureAwait(false);
-            if (document.RootElement.ValueKind == JsonValueKind.Array)
-            {
-                return document.RootElement.EnumerateArray().Any(IsTenantBoundMcpElement);
-            }
-
-            return IsTenantBoundMcpElement(document.RootElement);
+            using var document = JsonDocument.Parse(payload);
+            return document.RootElement.ValueKind == JsonValueKind.Array
+                ? document.RootElement.EnumerateArray().Any(IsTenantBoundMcpElement)
+                : IsTenantBoundMcpElement(document.RootElement);
         }
         catch (JsonException)
         {
-            return false;
+            // Fail closed when a tenantless MCP payload exceeds the bounded inspection cap.
+            return bytesRead == MaxMcpInspectionBytes;
+        }
+    }
+
+    private static async Task<TResult> WithBoundedMcpPrefixAsync<TResult>(
+        HttpRequest request,
+        Func<ReadOnlyMemory<byte>, int, TResult> inspect,
+        CancellationToken cancellationToken)
+    {
+        request.EnableBuffering();
+        var buffer = ArrayPool<byte>.Shared.Rent(MaxMcpInspectionBytes);
+        try
+        {
+            var bytesRead = await request.Body.ReadAtLeastAsync(
+                buffer.AsMemory(0, MaxMcpInspectionBytes),
+                minimumBytes: MaxMcpInspectionBytes,
+                throwOnEndOfStream: false,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            return inspect(buffer.AsMemory(0, bytesRead), bytesRead);
         }
         finally
         {
@@ -111,46 +137,19 @@ internal static class TenantDenialResponseWriter
             {
                 request.Body.Position = 0;
             }
+
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
     private static async Task WriteMcpAsync(HttpContext context, TenantDenialKind denial)
     {
-        var request = await ReadMcpRequestIdentityAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
-        if (request.IsBatch)
-        {
-            await WriteMcpBatchAsync(context, denial, request.BatchItems!).ConfigureAwait(false);
-            return;
-        }
-
-        if (request.IsNotification)
-        {
-            context.Response.StatusCode = StatusCodes.Status202Accepted;
-            return;
-        }
-
-        var output = BuildMcpError(request.Id, context, denial);
-        context.Response.StatusCode = StatusCodes.Status200OK;
-        context.Response.ContentType = "application/json";
-        await context.Response.Body.WriteAsync(output, context.RequestAborted).ConfigureAwait(false);
-    }
-
-    private static async Task WriteMcpBatchAsync(
-        HttpContext context,
-        TenantDenialKind denial,
-        IReadOnlyList<McpBatchItem> items)
-    {
-        if (items.Count == 0)
-        {
-            var emptyBatchError = BuildMcpError(null, context, denial);
-            context.Response.StatusCode = StatusCodes.Status200OK;
-            context.Response.ContentType = "application/json";
-            await context.Response.Body.WriteAsync(emptyBatchError, context.RequestAborted).ConfigureAwait(false);
-            return;
-        }
-
-        var responseItems = items.Where(static item => !item.IsNotification).ToArray();
-        if (responseItems.Length == 0)
+        var maxBatchErrors = context.User?.Identity?.IsAuthenticated == true
+            ? MaxAuthenticatedMcpBatchErrors
+            : MaxAnonymousMcpBatchErrors;
+        var request = await InspectMcpRequestAsync(context.Request, maxBatchErrors, context.RequestAborted)
+            .ConfigureAwait(false);
+        if (request.Shape == McpRequestShape.Notification)
         {
             context.Response.StatusCode = StatusCodes.Status202Accepted;
             return;
@@ -159,14 +158,7 @@ internal static class TenantDenialResponseWriter
         var output = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(output))
         {
-            writer.WriteStartArray();
-            foreach (var item in responseItems)
-            {
-                using var itemDocument = JsonDocument.Parse(BuildMcpError(item.Id, context, denial));
-                itemDocument.RootElement.WriteTo(writer);
-            }
-
-            writer.WriteEndArray();
+            WriteMcpPayload(writer, request, new McpDenial(context, denial));
         }
 
         context.Response.StatusCode = StatusCodes.Status200OK;
@@ -174,88 +166,346 @@ internal static class TenantDenialResponseWriter
         await context.Response.Body.WriteAsync(output.WrittenMemory, context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static byte[] BuildMcpError(JsonElement? id, HttpContext context, TenantDenialKind denial)
+    private static void WriteMcpPayload(Utf8JsonWriter writer, McpRequestInspection request, McpDenial denial)
     {
-        var output = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(output))
+        if (request.Shape != McpRequestShape.Batch)
         {
-            writer.WriteStartObject();
-            writer.WriteString("jsonrpc", "2.0");
-            writer.WritePropertyName("id");
-            if (id.HasValue)
-            {
-                id.Value.WriteTo(writer);
-            }
-            else
-            {
-                writer.WriteNullValue();
-            }
-
-            writer.WriteStartObject("error");
-            writer.WriteNumber("code", JsonRpcServerError);
-            writer.WriteString("message", GetMessage(denial));
-            writer.WriteStartObject("data");
-            writer.WriteString("code", GetMachineCode(denial));
-            writer.WriteString("correlationId", context.TraceIdentifier);
-            if (denial == TenantDenialKind.AuthenticationRequired)
-            {
-                writer.WriteBoolean("requiresReauthentication", true);
-            }
-
-            writer.WriteEndObject();
-            writer.WriteEndObject();
-            writer.WriteEndObject();
+            WriteMcpError(writer, denial, new McpErrorEntry(request.Ids.Count == 0 ? null : request.Ids[0]));
+            return;
         }
 
-        return output.WrittenMemory.ToArray();
+        writer.WriteStartArray();
+        var ids = request.Ids.Count == 0 && request.Omission.Count == 0
+            ? new JsonElement?[] { null }
+            : request.Ids;
+        foreach (var id in ids)
+        {
+            WriteMcpError(writer, denial, new McpErrorEntry(id));
+        }
+
+        if (request.Omission.Count > 0)
+        {
+            var summary = BuildOmittedSummaryMessage(denial.Kind, request.Omission);
+            WriteMcpError(writer, denial, new McpErrorEntry(null, summary));
+        }
+
+        writer.WriteEndArray();
     }
 
-    private static async Task<McpRequestIdentity> ReadMcpRequestIdentityAsync(
+    private static string BuildOmittedSummaryMessage(TenantDenialKind denial, McpBatchOmission omission)
+    {
+        var countText = omission.Count.ToString(CultureInfo.InvariantCulture);
+        var noun = omission.Count == 1 ? "item was" : "items were";
+        var qualifier = omission.State == McpScanState.Truncated ? " or more" : string.Empty;
+        return $"{countText}{qualifier} additional batch {noun} refused. {GetMessage(denial)}";
+    }
+
+    private static void WriteMcpError(Utf8JsonWriter writer, McpDenial mcpDenial, McpErrorEntry entry)
+    {
+        var id = entry.Id;
+        var denial = mcpDenial.Kind;
+        writer.WriteStartObject();
+        writer.WriteString("jsonrpc", "2.0");
+        writer.WritePropertyName("id");
+        if (id.HasValue)
+        {
+            id.Value.WriteTo(writer);
+        }
+        else
+        {
+            writer.WriteNullValue();
+        }
+
+        writer.WriteStartObject("error");
+        writer.WriteNumber("code", GetJsonRpcErrorCode(denial));
+        writer.WriteString("message", entry.MessageOverride ?? GetMessage(denial));
+        writer.WriteStartObject("data");
+        writer.WriteString("code", GetMachineCode(denial));
+        writer.WriteString("correlationId", mcpDenial.Context.TraceIdentifier);
+        if (denial == TenantDenialKind.AuthenticationRequired)
+        {
+            writer.WriteBoolean("requiresReauthentication", true);
+        }
+
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+    }
+
+    private static Task<McpRequestInspection> InspectMcpRequestAsync(
         HttpRequest request,
+        int maxBatchErrors,
         CancellationToken cancellationToken)
     {
         if (request.ContentLength == 0)
         {
-            return default;
+            return Task.FromResult(McpRequestInspection.Empty);
         }
 
+        return WithBoundedMcpPrefixAsync(
+            request,
+            (payload, bytesRead) => InspectBoundedMcpPayload(payload, bytesRead, maxBatchErrors),
+            cancellationToken);
+    }
+
+    private static McpRequestInspection InspectBoundedMcpPayload(
+        ReadOnlyMemory<byte> payload,
+        int bytesRead,
+        int maxBatchErrors)
+    {
+        if (bytesRead == 0)
+        {
+            return McpRequestInspection.Empty;
+        }
+
+        if (ParseCompleteMcpPayloadOrNull(payload, maxBatchErrors) is { } inspection)
+        {
+            return inspection;
+        }
+
+        return bytesRead == MaxMcpInspectionBytes
+            ? ParseTruncatedPayload(payload.Span, maxBatchErrors)
+            : McpRequestInspection.Empty;
+    }
+
+    private static McpRequestInspection? ParseCompleteMcpPayloadOrNull(ReadOnlyMemory<byte> payload, int maxBatchErrors)
+    {
         try
         {
-            using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
+            using var document = JsonDocument.Parse(payload);
             if (document.RootElement.ValueKind == JsonValueKind.Array)
             {
-                var items = document.RootElement.EnumerateArray()
-                    .Select(ParseMcpBatchItem)
-                    .ToArray();
-                return new McpRequestIdentity(null, false, true, items);
+                return ParseCompleteBatch(document.RootElement, maxBatchErrors);
             }
 
             return document.RootElement.ValueKind == JsonValueKind.Object
-                ? ParseMcpRequestIdentity(document.RootElement)
-                : default;
+                ? ParseSingleObject(document.RootElement)
+                : McpRequestInspection.Empty;
         }
         catch (JsonException)
         {
-            return default;
+            return null;
         }
+    }
+
+    private static McpRequestInspection ParseTruncatedPayload(ReadOnlySpan<byte> payload, int maxBatchErrors)
+        => IsJsonArray(payload)
+            ? ParseTruncatedBatchPrefix(payload, maxBatchErrors)
+            : ParseTruncatedObjectPrefix(payload);
+
+    private static McpRequestInspection ParseCompleteBatch(JsonElement array, int maxBatchErrors)
+    {
+        var collector = new McpBatchCollector(maxBatchErrors);
+        foreach (var element in array.EnumerateArray())
+        {
+            collector.Record(ParseMcpBatchItem(element));
+        }
+
+        return collector.Build(McpScanState.Complete);
+    }
+
+    private static McpRequestInspection ParseSingleObject(JsonElement element)
+    {
+        var item = ParseMcpBatchItem(element);
+        if (item.IsNotification)
+        {
+            return McpRequestInspection.Notification;
+        }
+
+        return new McpRequestInspection(McpRequestShape.SingleObject, [item.Id], default);
+    }
+
+    private static McpRequestInspection ParseTruncatedObjectPrefix(ReadOnlySpan<byte> payload)
+    {
+        var scanner = new TruncatedMcpReader(payload);
+        try
+        {
+            return scanner.Read()
+                ? scanner.ParseSingleObject()
+                : McpRequestInspection.Empty;
+        }
+        catch (JsonException)
+        {
+            // Keep the single-object error shape when a non-array prefix is malformed.
+            return McpRequestInspection.Empty;
+        }
+    }
+
+    private static McpRequestInspection ParseTruncatedBatchPrefix(ReadOnlySpan<byte> payload, int maxBatchErrors)
+    {
+        var collector = new McpBatchCollector(maxBatchErrors);
+        var scanner = new TruncatedMcpReader(payload);
+        try
+        {
+            if (!scanner.Read() || scanner.TokenType != JsonTokenType.StartArray)
+            {
+                return McpRequestInspection.Empty;
+            }
+
+            scanner.ScanBatchItems(collector);
+        }
+        catch (JsonException)
+        {
+            // Keep items already observed before the truncation boundary.
+        }
+
+        return collector.Build(McpScanState.Truncated);
+    }
+
+    private ref struct TruncatedMcpReader(ReadOnlySpan<byte> payload)
+    {
+        private Utf8JsonReader _reader = new(payload, isFinalBlock: false, state: default);
+        private PrefixItemState _item;
+
+        public readonly JsonTokenType TokenType => _reader.TokenType;
+
+        public bool Read() => _reader.Read();
+
+        public McpRequestInspection ParseSingleObject()
+        {
+            if (_reader.TokenType != JsonTokenType.StartObject)
+            {
+                return McpRequestInspection.Empty;
+            }
+
+            JsonElement? id = null;
+            while (_reader.Read())
+            {
+                if (_reader.TokenType != JsonTokenType.PropertyName
+                    || _reader.CurrentDepth != 1
+                    || !_reader.ValueTextEquals("id"u8))
+                {
+                    continue;
+                }
+
+                var value = TryReadJsonValue();
+                if (!value.HasValue)
+                {
+                    break;
+                }
+
+                id = IsValidMcpRequestId(value.Value) ? value.Value : null;
+            }
+
+            return new McpRequestInspection(McpRequestShape.SingleObject, [id], default);
+        }
+
+        public void ScanBatchItems(McpBatchCollector collector)
+        {
+            _item = default;
+            while (_reader.Read())
+            {
+                if (!_item.Active && _reader.CurrentDepth == 1)
+                {
+                    BeginPrefixItem(collector);
+                    continue;
+                }
+
+                if (_item.Active && _reader.CurrentDepth == 2 && _reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    if (!ReadPrefixItemProperty())
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (_item.Active
+                    && _reader.CurrentDepth == 1
+                    && _reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray)
+                {
+                    collector.Record(new McpBatchItem(_item.Id, _item.IsNotification));
+                    _item = default;
+                }
+            }
+
+            if (_item.Active && (!_item.IsNotification || !collector.HasCapacity))
+            {
+                collector.RecordRequest(_item.HasId ? _item.Id : null);
+            }
+        }
+
+        private void BeginPrefixItem(McpBatchCollector collector)
+        {
+            if (_reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+            {
+                _item = new PrefixItemState { Active = true, IsObject = _reader.TokenType == JsonTokenType.StartObject };
+            }
+            else if (_reader.TokenType is not JsonTokenType.EndArray)
+            {
+                collector.RecordRequest(null);
+            }
+        }
+
+        private bool ReadPrefixItemProperty()
+        {
+            if (!_item.IsObject)
+            {
+                return true;
+            }
+
+            if (_reader.ValueTextEquals("id"u8))
+            {
+                var value = TryReadJsonValue();
+                if (!value.HasValue)
+                {
+                    return false;
+                }
+
+                _item.HasId = true;
+                _item.Id = IsValidMcpRequestId(value.Value) ? value.Value : null;
+                return true;
+            }
+
+            if (_reader.ValueTextEquals("method"u8))
+            {
+                if (!_reader.Read())
+                {
+                    return false;
+                }
+
+                if (_reader.TokenType == JsonTokenType.String)
+                {
+                    _item.IsNotificationMethod = _reader.GetString()?.StartsWith("notifications/", StringComparison.Ordinal) == true;
+                }
+            }
+
+            return true;
+        }
+
+        private JsonElement? TryReadJsonValue()
+        {
+            if (!_reader.Read())
+            {
+                return null;
+            }
+
+            try
+            {
+                using var document = JsonDocument.ParseValue(ref _reader);
+                return document.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+    }
+
+    private static bool IsJsonArray(ReadOnlySpan<byte> payload)
+    {
+        var index = 0;
+        while (index < payload.Length && char.IsWhiteSpace((char)payload[index]))
+        {
+            index++;
+        }
+
+        return index < payload.Length && payload[index] == (byte)'[';
     }
 
     private static bool IsMcpJsonRpcRequest(HttpRequest request)
         => HttpMethods.IsPost(request.Method) && IsMcpRequest(request.Path);
-
-    private static McpRequestIdentity ParseMcpRequestIdentity(JsonElement element)
-    {
-        var hasId = element.TryGetProperty("id", out var id);
-        var method = element.TryGetProperty("method", out var methodElement)
-            && methodElement.ValueKind == JsonValueKind.String
-            ? methodElement.GetString()
-            : null;
-        var isNotification = !hasId
-            && method?.StartsWith("notifications/", StringComparison.Ordinal) == true;
-        JsonElement? normalizedId = hasId && IsValidMcpRequestId(id) ? id.Clone() : null;
-        return new McpRequestIdentity(normalizedId, isNotification, false, null);
-    }
 
     private static McpBatchItem ParseMcpBatchItem(JsonElement element)
     {
@@ -264,8 +514,15 @@ internal static class TenantDenialResponseWriter
             return new McpBatchItem(null, false);
         }
 
-        var identity = ParseMcpRequestIdentity(element);
-        return new McpBatchItem(identity.Id, identity.IsNotification);
+        var hasId = element.TryGetProperty("id", out var id);
+        var method = element.TryGetProperty("method", out var methodElement)
+            && methodElement.ValueKind == JsonValueKind.String
+            ? methodElement.GetString()
+            : null;
+        var isNotification = !hasId
+            && method?.StartsWith("notifications/", StringComparison.Ordinal) == true;
+        JsonElement? normalizedId = hasId && IsValidMcpRequestId(id) ? id.Clone() : null;
+        return new McpBatchItem(normalizedId, isNotification);
     }
 
     private static bool IsTenantBoundMcpElement(JsonElement element)
@@ -294,7 +551,12 @@ internal static class TenantDenialResponseWriter
 
     private static void WriteGrpc(HttpContext context, TenantDenialKind denial)
     {
-        var status = denial == TenantDenialKind.AuthenticationRequired ? 16 : 7;
+        var status = denial switch
+        {
+            TenantDenialKind.AuthenticationRequired => 16,
+            TenantDenialKind.InvalidTenantHeader => 3,
+            _ => 7,
+        };
         context.Response.StatusCode = StatusCodes.Status200OK;
         context.Response.ContentType = "application/grpc";
         context.Response.Headers["grpc-status"] = status.ToString(CultureInfo.InvariantCulture);
@@ -310,13 +572,98 @@ internal static class TenantDenialResponseWriter
     private static bool IsGrpcRequest(HttpRequest request)
         => request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) == true;
 
-    private readonly record struct McpRequestIdentity(
-        JsonElement? Id,
-        bool IsNotification,
-        bool IsBatch,
-        IReadOnlyList<McpBatchItem>? BatchItems);
+    private enum McpScanState
+    {
+        Complete,
+        Truncated,
+    }
+
+    private readonly record struct McpBatchOmission(int Count, McpScanState State);
 
     private readonly record struct McpBatchItem(JsonElement? Id, bool IsNotification);
+
+    private readonly record struct McpDenial(HttpContext Context, TenantDenialKind Kind);
+
+    private readonly record struct McpErrorEntry(JsonElement? Id, string? MessageOverride = null);
+
+    private struct PrefixItemState
+    {
+        public bool Active;
+        public bool IsObject;
+        public bool HasId;
+        public JsonElement? Id;
+        public bool IsNotificationMethod;
+
+        public readonly bool IsNotification => IsObject && !HasId && IsNotificationMethod;
+    }
+
+    private enum McpRequestShape
+    {
+        SingleObject,
+        Notification,
+        EmptyBatch,
+        Batch,
+    }
+
+    private sealed record McpRequestInspection(
+        McpRequestShape Shape,
+        IReadOnlyList<JsonElement?> Ids,
+        McpBatchOmission Omission)
+    {
+        public static McpRequestInspection Empty { get; } = new(McpRequestShape.SingleObject, [], default);
+
+        public static McpRequestInspection Notification { get; } = new(McpRequestShape.Notification, [], default);
+    }
+
+    private sealed class McpBatchCollector(int maxIds)
+    {
+        private readonly List<JsonElement?> _ids = [];
+
+        public int TotalItems { get; private set; }
+
+        public int OmittedCount { get; private set; }
+
+        public bool HasCapacity => _ids.Count < maxIds;
+
+        public void Record(McpBatchItem item)
+        {
+            if (item.IsNotification)
+            {
+                TotalItems++;
+                return;
+            }
+
+            RecordRequest(item.Id);
+        }
+
+        public void RecordRequest(JsonElement? id)
+        {
+            TotalItems++;
+            if (HasCapacity)
+            {
+                _ids.Add(id);
+            }
+            else
+            {
+                OmittedCount++;
+            }
+        }
+
+        public McpRequestInspection Build(McpScanState state)
+        {
+            var shape = McpRequestShape.Batch;
+            if (state == McpScanState.Complete && TotalItems == 0)
+            {
+                shape = McpRequestShape.EmptyBatch;
+            }
+            else if (state == McpScanState.Complete && TotalItems > 0 && _ids.Count == 0 && OmittedCount == 0)
+            {
+                shape = McpRequestShape.Notification;
+            }
+
+            return new McpRequestInspection(shape, _ids, new McpBatchOmission(OmittedCount, state));
+        }
+    }
 
     private static void AddAuthenticationChallenge(HttpContext context)
     {
@@ -324,7 +671,7 @@ internal static class TenantDenialResponseWriter
         var challenge = bearerChallenge;
         if (IsMcpRequest(context.Request.Path))
         {
-            var oidc = context.RequestServices.GetService<IOptions<OidcAuthenticationOptions>>()?.Value;
+            var oidc = context.RequestServices?.GetService<IOptions<OidcAuthenticationOptions>>()?.Value;
             if (oidc is not null && OidcProviderCatalog.GetMcpAuthorizationServers(oidc).Count > 0)
             {
                 var metadata = $"{BaseUrlResolver.GetBaseUrl(context).TrimEnd('/')}/.well-known/oauth-protected-resource/mcp";
@@ -335,9 +682,37 @@ internal static class TenantDenialResponseWriter
         AuthenticationChallenge.AppendUniqueChallenge(context, challenge);
     }
 
+    private static int GetHttpStatusCode(TenantDenialKind denial) => denial switch
+    {
+        TenantDenialKind.AuthenticationRequired => StatusCodes.Status401Unauthorized,
+        TenantDenialKind.InvalidTenantHeader => StatusCodes.Status400BadRequest,
+        _ => StatusCodes.Status403Forbidden,
+    };
+
+    private static string GetHttpTitle(TenantDenialKind denial) => denial switch
+    {
+        TenantDenialKind.AuthenticationRequired => "Authentication Required",
+        TenantDenialKind.InvalidTenantHeader => "Bad Request",
+        _ => "Forbidden",
+    };
+
+    private static int GetGeoServicesBodyCode(TenantDenialKind denial) => denial switch
+    {
+        TenantDenialKind.AuthenticationRequired => GeoServicesErrorCodes.TokenRequired,
+        TenantDenialKind.InvalidTenantHeader => StatusCodes.Status400BadRequest,
+        _ => StatusCodes.Status403Forbidden,
+    };
+
+    private static int GetJsonRpcErrorCode(TenantDenialKind denial) => denial switch
+    {
+        TenantDenialKind.InvalidTenantHeader => JsonRpcInvalidParamsError,
+        _ => JsonRpcServerError,
+    };
+
     private static string GetMachineCode(TenantDenialKind denial) => denial switch
     {
         TenantDenialKind.AuthenticationRequired => "authentication_required",
+        TenantDenialKind.InvalidTenantHeader => "invalid_tenant_header",
         TenantDenialKind.PermissionDenied => "permission_denied",
         TenantDenialKind.TenantSuspended => "tenant_suspended",
         TenantDenialKind.TenantDeleted => "tenant_deleted",
@@ -347,6 +722,7 @@ internal static class TenantDenialResponseWriter
     private static string GetXmlCode(TenantDenialKind denial) => denial switch
     {
         TenantDenialKind.AuthenticationRequired => "AuthenticationRequired",
+        TenantDenialKind.InvalidTenantHeader => "InvalidParameterValue",
         TenantDenialKind.PermissionDenied => "AccessDenied",
         TenantDenialKind.TenantSuspended => "TenantSuspended",
         TenantDenialKind.TenantDeleted => "TenantDeleted",
@@ -356,6 +732,7 @@ internal static class TenantDenialResponseWriter
     private static string GetMessage(TenantDenialKind denial) => denial switch
     {
         TenantDenialKind.AuthenticationRequired => "Authentication with a tenant claim is required.",
+        TenantDenialKind.InvalidTenantHeader => "The X-Honua-Tenant header is invalid.",
         TenantDenialKind.PermissionDenied => "The caller is not authorized to select this tenant.",
         TenantDenialKind.TenantSuspended => "Tenant access is currently suspended.",
         TenantDenialKind.TenantDeleted => "Tenant access is unavailable.",
