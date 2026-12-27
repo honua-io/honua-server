@@ -130,23 +130,42 @@ internal static class ProtocolEditGate
         var maskedSet = maskedFields.ToHashSet(StringComparer.OrdinalIgnoreCase);
         return batch with
         {
+            Creates = batch.Creates.IsDefaultOrEmpty
+                ? batch.Creates
+                : [.. batch.Creates.Select(feature => StripMaskedAttributes(feature, maskedSet))],
             Updates = batch.Updates.IsDefaultOrEmpty
                 ? batch.Updates
                 : [.. batch.Updates.Select(feature => MergeMaskedAttributes(feature, maskedFields, maskedSet))],
             Operations = batch.Operations.IsDefaultOrEmpty
                 ? batch.Operations
                 : [.. batch.Operations.Select(operation =>
-                    operation.Kind == FeatureEditOperationKind.Update && operation.Feature is { } feature
-                        ? operation with { Feature = MergeMaskedAttributes(feature, maskedFields, maskedSet) }
-                        : operation)],
+                    operation.Feature is not { } feature
+                        ? operation
+                        : operation.Kind switch
+                        {
+                            FeatureEditOperationKind.Create => operation with { Feature = StripMaskedAttributes(feature, maskedSet) },
+                            FeatureEditOperationKind.Update => operation with { Feature = MergeMaskedAttributes(feature, maskedFields, maskedSet) },
+                            _ => operation
+                        })],
         };
     }
+
+    private static Feature StripMaskedAttributes(Feature feature, HashSet<string> maskedSet)
+        => feature.Attributes.IsEmpty
+            ? feature
+            : feature with
+            {
+                Attributes = feature.Attributes.RemoveRange(feature.Attributes.Keys.Where(maskedSet.Contains)),
+            };
 
     private static Feature MergeMaskedAttributes(
         Feature feature,
         ImmutableArray<string> maskedFields,
         HashSet<string> maskedSet)
     {
+        var attributes = feature.Attributes.IsEmpty
+            ? feature.Attributes
+            : feature.Attributes.RemoveRange(feature.Attributes.Keys.Where(maskedSet.Contains));
         var preserved = feature.PreservedAttributeNames.IsDefaultOrEmpty
             ? maskedFields.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray()
             : feature.PreservedAttributeNames
@@ -158,6 +177,7 @@ internal static class ProtocolEditGate
             : [.. feature.ExplicitAttributeRemovals.Where(name => !maskedSet.Contains(name))];
         return feature with
         {
+            Attributes = attributes,
             PreservedAttributeNames = preserved,
             ExplicitAttributeRemovals = removals,
         };

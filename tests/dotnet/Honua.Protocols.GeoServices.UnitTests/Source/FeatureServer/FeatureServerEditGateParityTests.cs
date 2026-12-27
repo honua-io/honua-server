@@ -402,6 +402,167 @@ public sealed class FeatureServerEditGateParityTests
         await reader.DidNotReceiveWithAnyArgs().GetAsync(default, default, default);
     }
 
+    [UnitTest]
+    public async Task ProcessEditOperations_PartialUpdateWithMaskedField_RejectsConstraintViolationAgainstStoredValue()
+    {
+        var context = await RunMaskedColorSizeUpdateAsync(GovernedResource(attributeRules: [RedRequiresSmallRule()]), "L");
+
+        context.HasValidationErrors.Should().BeTrue();
+        context.UpdateFeatures.Should().BeEmpty();
+        context.UpdateResults![0]!.Error!.Code.Should().Be(GeoServicesEditErrorCodes.ValidationFailed);
+        context.UpdateResults[0]!.Error!.Description.Should().Contain("Red items must stay small.");
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_PartialUpdateWithMaskedField_AllowsCompliantConstraintAgainstStoredValue()
+    {
+        var context = await RunMaskedColorSizeUpdateAsync(GovernedResource(attributeRules: [RedRequiresSmallRule()]), "S");
+
+        context.HasValidationErrors.Should().BeFalse();
+        context.UpdateFeatures.Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_PartialUpdateWithMaskedField_EvaluatesCalculationRuleUsingStoredValue()
+    {
+        var resource = GovernedResource(attributeRules:
+        [
+            new MetadataV2AttributeRule
+            {
+                Name = "tag-from-color",
+                Type = MetadataV2AttributeRuleType.Calculation,
+                FieldName = "name",
+                ScriptExpression = "$feature.color",
+                TriggeringEvents = ["update"],
+                IsEnabled = true
+            }
+        ]);
+        var context = await RunMaskedColorSizeUpdateAsync(resource, "M");
+
+        context.HasValidationErrors.Should().BeFalse();
+        var updated = context.UpdateFeatures.Should().ContainSingle().Subject;
+        updated.Attributes["name"].Should().Be("red");
+        updated.Attributes.Should().NotContainKey("color");
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_PartialUpdateWithMaskedField_RejectsContingentValueViolationAgainstStoredValue()
+    {
+        var context = await RunMaskedColorSizeUpdateAsync(GovernedResource(contingentGroups: [RedSmallOnlyContingentGroup()]), "L");
+
+        context.HasValidationErrors.Should().BeTrue();
+        context.UpdateFeatures.Should().BeEmpty();
+        context.UpdateResults![0]!.Error!.Code.Should().Be(GeoServicesEditErrorCodes.ValidationFailed);
+        context.UpdateResults[0]!.Error!.Description.Should().Contain("colorSize");
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_PartialUpdateWithMaskedField_AllowsCompliantContingentValueAgainstStoredValue()
+    {
+        var context = await RunMaskedColorSizeUpdateAsync(GovernedResource(contingentGroups: [RedSmallOnlyContingentGroup()]), "S");
+
+        context.HasValidationErrors.Should().BeFalse();
+        context.UpdateFeatures.Should().ContainSingle();
+    }
+
+    private static MetadataV2AttributeRule RedRequiresSmallRule()
+        => new()
+        {
+            Name = "red-requires-small",
+            Type = MetadataV2AttributeRuleType.Constraint,
+            ScriptExpression = "$feature.color != 'red' || $feature.size == 'S'",
+            ErrorMessage = "Red items must stay small.",
+            TriggeringEvents = ["update"],
+            IsEnabled = true
+        };
+
+    private static Task<FeatureServerEditsHandler.EditOperationContext> RunMaskedColorSizeUpdateAsync(
+        MetadataV2Object resource, string updatedSize)
+    {
+        var full = ImmutableDictionary<string, object?>.Empty
+            .Add("objectid", 11L)
+            .Add("name", "shirt")
+            .Add("color", "red")
+            .Add("size", "S");
+        var stored = Feature.Create(11, null, full.Remove("color")) with { EditValidationAttributes = full };
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+        return handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Updates = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, ["size"] = updatedSize } }]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_PartialUpdateWithMaskedSubtypeAndCalculatedField_RedactsDomainViolation()
+    {
+        var resource = CreatePartialUpdateSubtypeResource() with
+        {
+            AttributeRules =
+            [
+                new MetadataV2AttributeRule
+                {
+                    Name = "calc-size-invalid",
+                    Type = MetadataV2AttributeRuleType.Calculation,
+                    FieldName = "size",
+                    ScriptExpression = "'M'",
+                    TriggeringEvents = ["update"],
+                    IsEnabled = true
+                }
+            ]
+        };
+        var full = ImmutableDictionary<string, object?>.Empty
+            .Add("objectid", 11L)
+            .Add("name", "before")
+            .Add("color", "blue")
+            .Add("size", "L");
+        var stored = Feature.Create(11, null, full.Remove("color")) with { EditValidationAttributes = full };
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Updates = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, ["name"] = "after" } }]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().BeTrue();
+        context.UpdateFeatures.Should().BeEmpty();
+        context.UpdateResults![0]!.Error!.Description.Should().Be(FeatureEditGate.UnreadableDomainMessage);
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_BatchUpdatesAndDeletesSameFeatureWithAttributeRules_RejectsBoth()
+    {
+        var resource = GovernedResource(attributeRules: [ProtectLockedRule()]);
+        var stored = Feature.Create(
+            11,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("name", "open"));
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Updates = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, ["name"] = "locked" } }],
+                Deletes = [11L]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().BeTrue();
+        context.UpdateFeatures.Should().BeEmpty();
+        context.UpdateWriteFeatures.Should().BeEmpty();
+        context.DeleteIds.Should().BeEmpty();
+        context.UpdateResults![0]!.Error!.Code.Should().Be(GeoServicesEditErrorCodes.ValidationFailed);
+        context.UpdateResults[0]!.Error!.Description.Should().Contain("update and delete the same feature");
+        context.DeleteResults![0]!.Error!.Code.Should().Be(GeoServicesEditErrorCodes.ValidationFailed);
+        context.DeleteResults[0]!.Error!.Description.Should().Contain("update and delete the same feature");
+    }
+
     private static MetadataV2AttributeRule ProtectLockedRule()
         => new()
         {
