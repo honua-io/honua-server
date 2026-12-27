@@ -271,7 +271,7 @@ internal sealed class MetadataDocumentByteCache
     private static void AppendClaimSet(StringBuilder sb, string label, ClaimSetSelector selector)
     {
         var values = selector.Principal.Claims
-            .Where(claim => MatchesClaimType(claim.Type, selector.ClaimTypes) && !string.IsNullOrWhiteSpace(claim.Value))
+            .Where(claim => selector.ClaimTypes.Contains(claim.Type, StringComparer.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(claim.Value))
             .Select(static claim => claim.Value)
             .Distinct(selector.Comparer)
             .OrderBy(static value => value, selector.Comparer)
@@ -295,19 +295,6 @@ internal sealed class MetadataDocumentByteCache
             var value = values[i];
             sb.Append(CultureInfo.InvariantCulture, $"{value.Length}:{value}");
         }
-    }
-
-    private static bool MatchesClaimType(string claimType, string[] candidates)
-    {
-        foreach (var candidate in candidates)
-        {
-            if (string.Equals(claimType, candidate, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private readonly record struct ClaimSetSelector(ClaimsPrincipal Principal, string[] ClaimTypes, StringComparer Comparer);
