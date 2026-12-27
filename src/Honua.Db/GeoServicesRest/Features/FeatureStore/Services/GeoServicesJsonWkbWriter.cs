@@ -26,6 +26,7 @@ internal static class GeoServicesJsonWkbWriter
     // into a clear, fail-fast error. In practice the response-size cap enforced by
     // GeoServicesRestFeatureClient (LengthLimitedStream, MaxResponseContentBytes) keeps
     // real payloads far below this bound.
+    internal const long MaxHoleToShellCandidates = 200_000;
     private const long MaxWkbBufferBytes = 256L * 1024 * 1024;
 
     public static byte[]? Write(JsonElement? geometry, MetadataV2GeometryType declaredGeometryType)
@@ -212,15 +213,66 @@ internal static class GeoServicesJsonWkbWriter
     // Reads all rings from the GSR rings[] array into flat coordinate arrays.
     // Returns a parallel array of (coords, ringBuffer) tuples together with
     // a pre-computed signed area for each ring.
+    private readonly record struct AxisBounds(double Min, double Max);
+
+    private readonly record struct RingBounds(AxisBounds X, AxisBounds Y)
+    {
+        public static RingBounds From(ReadOnlySpan<(double X, double Y)> coords)
+        {
+            if (coords.Length == 0)
+            {
+                return default;
+            }
+
+            var (minX, maxX) = (coords[0].X, coords[0].X);
+            var (minY, maxY) = (coords[0].Y, coords[0].Y);
+            for (var i = 1; i < coords.Length; i++)
+            {
+                minX = Math.Min(minX, coords[i].X);
+                maxX = Math.Max(maxX, coords[i].X);
+                minY = Math.Min(minY, coords[i].Y);
+                maxY = Math.Max(maxY, coords[i].Y);
+            }
+
+            return new RingBounds(new AxisBounds(minX, maxX), new AxisBounds(minY, maxY));
+        }
+
+        public bool Contains(RingBounds inner)
+        {
+            var scale = Math.Max(
+                Math.Max(Math.Abs(X.Min), Math.Abs(X.Max)),
+                Math.Max(Math.Abs(Y.Min), Math.Abs(Y.Max)));
+            var eps = 1e-12 * scale;
+            return inner.X.Min >= X.Min - eps && inner.X.Max <= X.Max + eps
+                && inner.Y.Min >= Y.Min - eps && inner.Y.Max <= Y.Max + eps;
+        }
+    }
+
+    private sealed class CandidateBudget(long remaining)
+    {
+        private long _remaining = remaining;
+
+        public void Consume()
+        {
+            if (--_remaining < 0)
+            {
+                throw new InvalidOperationException(
+                    $"Polygon hole-to-shell assignment exceeded the limit of {MaxHoleToShellCandidates} candidate checks.");
+            }
+        }
+    }
+
     private readonly struct RingData
     {
         public readonly (double X, double Y)[] Coords; // always set via constructor; default() is never used
         public readonly byte[] WkbBuffer; // [pointCount:uint32][x0:f64][y0:f64]...
+        public readonly RingBounds Bounds;
 
         public RingData((double X, double Y)[] coords, byte[] wkbBuffer)
         {
             Coords = coords;
             WkbBuffer = wkbBuffer;
+            Bounds = RingBounds.From(coords);
         }
     }
 
@@ -444,48 +496,9 @@ internal static class GeoServicesJsonWkbWriter
             }
         }
 
-        var (shells, holes) = PartitionShellsAndHoles(cwRings, ccwRings, degenerateRings);
-
-        // Assign each hole to the smallest-area non-degenerate shell that contains it
-        // so nested island-with-hole MultiPolygons attach inner holes to the innermost shell.
-        var holeAssignments = new Dictionary<int, List<byte[]>>();
-        foreach (var (_, holeRing) in holes)
-        {
-            var assigned = -1;
-            var smallestArea = double.PositiveInfinity;
-            foreach (var (shellIdx, shellRing, absArea) in shells)
-            {
-                if (absArea > 0.0 && absArea < smallestArea && IsRingInShell(holeRing.Coords, shellRing.Coords))
-                {
-                    assigned = shellIdx;
-                    smallestArea = absArea;
-                }
-            }
-
-            if (assigned < 0)
-            {
-                // Fall back to the first non-degenerate shell when no containment match is found.
-                foreach (var (shellIdx, _, absArea) in shells)
-                {
-                    if (absArea > 0.0)
-                    {
-                        assigned = shellIdx;
-                        break;
-                    }
-                }
-            }
-
-            if (assigned >= 0)
-            {
-                if (!holeAssignments.TryGetValue(assigned, out var list))
-                {
-                    list = new List<byte[]>();
-                    holeAssignments[assigned] = list;
-                }
-
-                list.Add(holeRing.WkbBuffer);
-            }
-        }
+        var budget = new CandidateBudget(MaxHoleToShellCandidates);
+        var (shells, holes) = PartitionShellsAndHoles(cwRings, ccwRings, degenerateRings, budget);
+        var holeAssignments = AssignHolesToShells(shells, holes, budget);
 
         // Build one WKB Polygon per shell.
         var polygonBuffers = new List<byte[]>(shells.Count);
@@ -528,11 +541,72 @@ internal static class GeoServicesJsonWkbWriter
         return multiBuffer;
     }
 
+    private static Dictionary<int, List<byte[]>> AssignHolesToShells(
+        List<(int Index, RingData Ring, double AbsArea)> shells,
+        List<(int Index, RingData Ring)> holes,
+        CandidateBudget budget)
+    {
+        var assignments = new Dictionary<int, List<byte[]>>();
+        if (holes.Count == 0)
+        {
+            return assignments;
+        }
+
+        var sortedShells = shells.Where(static s => s.AbsArea > 0.0).OrderBy(static s => s.AbsArea).ToList();
+        var fallbackShellIdx = shells.FirstOrDefault(static s => s.AbsArea > 0.0, (-1, default, 0.0)).Index;
+        foreach (var (_, holeRing) in holes)
+        {
+            var assigned = FindContainingShell(holeRing, sortedShells, budget);
+            if (assigned < 0)
+            {
+                assigned = fallbackShellIdx;
+            }
+
+            if (assigned < 0)
+            {
+                continue;
+            }
+
+            if (!assignments.TryGetValue(assigned, out var list))
+            {
+                list = [];
+                assignments[assigned] = list;
+            }
+
+            list.Add(holeRing.WkbBuffer);
+        }
+
+        return assignments;
+    }
+
+    private static int FindContainingShell(
+        RingData holeRing,
+        List<(int Index, RingData Ring, double AbsArea)> sortedShells,
+        CandidateBudget budget)
+    {
+        foreach (var (shellIdx, shellRing, _) in sortedShells)
+        {
+            if (!shellRing.Bounds.Contains(holeRing.Bounds))
+            {
+                continue;
+            }
+
+            budget.Consume();
+            if (IsRingInShell(holeRing.Coords, shellRing.Coords))
+            {
+                return shellIdx;
+            }
+        }
+
+        return -1;
+    }
+
     private static (List<(int Index, RingData Ring, double AbsArea)> Shells, List<(int Index, RingData Ring)> Holes)
         PartitionShellsAndHoles(
             List<(int Index, RingData Ring, double AbsArea)> cwRings,
             List<(int Index, RingData Ring, double AbsArea)> ccwRings,
-            List<(int Index, RingData Ring, double AbsArea)> degenerateRings)
+            List<(int Index, RingData Ring, double AbsArea)> degenerateRings,
+            CandidateBudget budget)
     {
         if (cwRings.Count == 0 && ccwRings.Count == 0)
         {
@@ -560,8 +634,7 @@ internal static class GeoServicesJsonWkbWriter
         // (CCW-outer, CW-hole) winding rather than the standard GSR convention.
         var maxCwArea = cwRings.Max(r => r.AbsArea);
         var maxCcwArea = ccwRings.Max(r => r.AbsArea);
-        var invertWinding = maxCcwArea > maxCwArea
-            && cwRings.Any(cw => ccwRings.Any(ccw => ccw.AbsArea > cw.AbsArea && IsRingInShell(cw.Ring.Coords, ccw.Ring.Coords)));
+        var invertWinding = maxCcwArea > maxCwArea && HasInvertedWinding(cwRings, ccwRings, budget);
 
         var shells = invertWinding
             ? new List<(int, RingData, double)>(ccwRings)
@@ -573,6 +646,31 @@ internal static class GeoServicesJsonWkbWriter
         // Preserve degenerate rings as trailing standalone shells; hole assignment ignores them.
         shells.AddRange(degenerateRings);
         return (shells, holes);
+    }
+
+    private static bool HasInvertedWinding(
+        List<(int Index, RingData Ring, double AbsArea)> cwRings,
+        List<(int Index, RingData Ring, double AbsArea)> ccwRings,
+        CandidateBudget budget)
+    {
+        foreach (var cw in cwRings)
+        {
+            foreach (var ccw in ccwRings)
+            {
+                if (ccw.AbsArea <= cw.AbsArea || !ccw.Ring.Bounds.Contains(cw.Ring.Bounds))
+                {
+                    continue;
+                }
+
+                budget.Consume();
+                if (IsRingInShell(cw.Ring.Coords, ccw.Ring.Coords))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     // Reads an x or y ordinate from a top-level point property.

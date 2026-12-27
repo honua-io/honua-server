@@ -35,6 +35,7 @@ internal sealed record MvtTileCacheKeyParts
     public string RlsFingerprint { get; init; } = "none";
     public string FieldMaskFingerprint { get; init; } = string.Empty;
     public string RenderOptionsFingerprint { get; init; } = MvtTileCache.DefaultRenderOptionsFingerprint;
+    public string SqlQueryParamsFingerprint { get; init; } = string.Empty;
 }
 
 internal sealed record MvtTileCachePlanRequest
@@ -133,7 +134,8 @@ internal static class MvtTileCache
         var hasVariant = normalizedStyle.Length > 0
             || !string.Equals(parts.RlsFingerprint, "none", StringComparison.Ordinal)
             || !string.IsNullOrEmpty(parts.FieldMaskFingerprint)
-            || !string.Equals(renderOptions, DefaultRenderOptionsFingerprint, StringComparison.Ordinal);
+            || !string.Equals(renderOptions, DefaultRenderOptionsFingerprint, StringComparison.Ordinal)
+            || !string.IsNullOrEmpty(parts.SqlQueryParamsFingerprint);
 
         var baseIdentity = string.Join(
             '|',
@@ -146,15 +148,21 @@ internal static class MvtTileCache
             DrawingRevision.ToString(CultureInfo.InvariantCulture),
             parts.ScopeKey);
 
-        return hasVariant
-            ? string.Join(
-                '|',
-                baseIdentity,
-                $"style:{normalizedStyle.Length}:{normalizedStyle}",
-                $"rls:{parts.RlsFingerprint}",
-                $"mask:{parts.FieldMaskFingerprint}",
-                $"render:{renderOptions}")
-            : baseIdentity;
+        if (!hasVariant)
+        {
+            return baseIdentity;
+        }
+
+        var variantIdentity = string.Join(
+            '|',
+            baseIdentity,
+            $"style:{normalizedStyle.Length}:{normalizedStyle}",
+            $"rls:{parts.RlsFingerprint}",
+            $"mask:{parts.FieldMaskFingerprint}",
+            $"render:{renderOptions}");
+        return string.IsNullOrEmpty(parts.SqlQueryParamsFingerprint)
+            ? variantIdentity
+            : $"{variantIdentity}|sqlparams:{parts.SqlQueryParamsFingerprint.Length}:{parts.SqlQueryParamsFingerprint}";
     }
 
     [RequiresPublishedLayerScope]
@@ -300,7 +308,8 @@ internal static class MvtTileCache
             Style = NormalizeStyle(request.Style),
             RlsFingerprint = input.RlsFingerprint,
             FieldMaskFingerprint = input.FieldMaskFingerprint,
-            RenderOptionsFingerprint = BuildRenderOptionsFingerprint(request.TileOptions)
+            RenderOptionsFingerprint = BuildRenderOptionsFingerprint(request.TileOptions),
+            SqlQueryParamsFingerprint = request.Query?.SqlQueryParameters?.ComputeFingerprint() ?? string.Empty
         };
     }
 

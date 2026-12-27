@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace Honua.Protocols.Scene.ComponentTests;
@@ -121,9 +122,9 @@ public sealed class SceneComponentTests
     // The supported production disabled licensing mode, without test entitlements.
     private static void AddProductionLicensingAndAuthentication(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddSingleton<DisabledLicenseService>();
-        services.AddSingleton<ILicenseEntitlementService>(sp => sp.GetRequiredService<DisabledLicenseService>());
-        services.AddSingleton<ILicenseStatusProvider>(sp => sp.GetRequiredService<DisabledLicenseService>());
+        services.TryAddSingleton<DisabledLicenseService>();
+        services.TryAddSingleton<ILicenseEntitlementService>(sp => sp.GetRequiredService<DisabledLicenseService>());
+        services.TryAddSingleton<ILicenseStatusProvider>(sp => sp.GetRequiredService<DisabledLicenseService>());
         services.AddApiKeyAuthentication(configuration);
         services.Configure<ApiKeyAuthenticationOptions>(options =>
         {

@@ -188,4 +188,97 @@ public sealed class FeatureServerCalculateExpressionTests
         parsed.Should().BeTrue(error);
         value.Should().Be(5m);
     }
+
+    [UnitTest]
+    public void CalcExpression_ExceedingMaxExpressionLength_IsRejected()
+    {
+        var expression = string.Join(" || ", Enumerable.Repeat("'AAAAAAAAAA'", 5_000));
+
+        var validated = FeatureServerEndpoints.TryInspectCalcExpression(
+            expression, out _, out var validationError);
+        var evaluated = FeatureServerEndpoints.TryEvaluateCalcExpression(
+            expression, new Dictionary<string, object?>(), out var value, out var evalError);
+
+        validated.Should().BeFalse();
+        validationError.Should().Contain("maximum length");
+        evaluated.Should().BeFalse();
+        value.Should().BeNull();
+        evalError.Should().Contain("maximum length");
+    }
+
+    [UnitTest]
+    public void CalcExpression_ConcatExceedingMaxFunctionArguments_IsRejected()
+    {
+        var expression = "CONCAT(" + string.Join(", ", Enumerable.Repeat("'a'", 257)) + ")";
+
+        var validated = FeatureServerEndpoints.TryInspectCalcExpression(
+            expression, out _, out var validationError);
+        var evaluated = FeatureServerEndpoints.TryEvaluateCalcExpression(
+            expression, new Dictionary<string, object?>(), out var value, out var evalError);
+
+        validated.Should().BeFalse();
+        validationError.Should().Contain("maximum of 256 arguments");
+        evaluated.Should().BeFalse();
+        value.Should().BeNull();
+        evalError.Should().Contain("maximum of 256 arguments");
+    }
+
+    [UnitTest]
+    public void CalcExpression_ConcatAndPipeExceedingMaxOutputLength_AreRejectedWithoutValidationAllocation()
+    {
+        var attributes = new Dictionary<string, object?> { ["chunk"] = new string('x', 10_000) };
+        var pipeExpression = string.Join(" || ", Enumerable.Repeat("chunk", 7));
+        var concatExpression = "CONCAT(" + string.Join(", ", Enumerable.Repeat("chunk", 7)) + ")";
+
+        FeatureServerEndpoints.TryInspectCalcExpression(pipeExpression, out var pipeSources, out var pipeValError)
+            .Should().BeTrue(pipeValError);
+        pipeSources.Should().Equal("chunk");
+
+        FeatureServerEndpoints.TryInspectCalcExpression(concatExpression, out var concatSources, out var concatValError)
+            .Should().BeTrue(concatValError);
+        concatSources.Should().Equal("chunk");
+
+        FeatureServerEndpoints.TryEvaluateCalcExpression(pipeExpression, attributes, out var pipeValue, out var pipeError)
+            .Should().BeFalse();
+        pipeValue.Should().BeNull();
+        pipeError.Should().Contain("maximum length");
+
+        FeatureServerEndpoints.TryEvaluateCalcExpression(concatExpression, attributes, out var concatValue, out var concatError)
+            .Should().BeFalse();
+        concatValue.Should().BeNull();
+        concatError.Should().Contain("maximum length");
+    }
+
+    [UnitTest]
+    public void CalcExpression_OversizedSingleOperandWithPipe_IsRejected()
+    {
+        var attributes = new Dictionary<string, object?> { ["chunk"] = new string('x', 70_000) };
+
+        FeatureServerEndpoints.TryEvaluateCalcExpression("chunk || ''", attributes, out var value, out var error)
+            .Should().BeFalse();
+        value.Should().BeNull();
+        error.Should().Contain("maximum length");
+    }
+
+    [UnitTest]
+    public void CalcExpression_ValidPipeAndConcat_PreserveOutputAndValidationBehavior()
+    {
+        var pipeExpression = string.Join(" || ", Enumerable.Repeat("'x'", 100));
+        var attributes = new Dictionary<string, object?> { ["a"] = "hi", ["b"] = null, ["c"] = "!" };
+
+        FeatureServerEndpoints.TryEvaluateCalcExpression(pipeExpression, attributes, out var pipeValue, out var pipeError)
+            .Should().BeTrue(pipeError);
+        pipeValue.Should().Be(new string('x', 100));
+
+        FeatureServerEndpoints.TryEvaluateCalcExpression("a || b || c", attributes, out var mixedPipe, out var mixedError)
+            .Should().BeTrue(mixedError);
+        mixedPipe.Should().Be("hi!");
+
+        FeatureServerEndpoints.TryEvaluateCalcExpression("CONCAT(a, b, c)", attributes, out var concatValue, out var concatError)
+            .Should().BeTrue(concatError);
+        concatValue.Should().Be("hi!");
+
+        FeatureServerEndpoints.TryInspectCalcExpression("UPPER('a' || 'b')", out _, out var upperError)
+            .Should().BeTrue(upperError);
+    }
 }

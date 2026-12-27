@@ -264,6 +264,25 @@ public class ImageServerLegendHandlerTests
         }
     }
 
+    [UnitTest]
+    public async Task GetLegendAsync_ColormapExceedingMaxEntries_ReturnsBadRequest()
+    {
+        SetupSuccessfulLegend(min: 0, max: 255);
+        var entries = Enumerable.Range(0, ImageServerLegendHandler.MaxColormapLegendEntries + 1)
+            .Select(static i => $"[{i},0,0,0]");
+        var renderingRule = "{\"rasterFunction\":\"Colormap\",\"rasterFunctionArguments\":{\"Colormap\":["
+            + string.Join(',', entries) + "]}}";
+
+        var result = await _handler.GetLegendAsync(CreateImageServerContext(), 1, CancellationToken.None, renderingRule);
+
+        var context = CreateImageServerContext();
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        body.Should().Contain("400");
+        body.Should().Contain(ImageServerLegendHandler.MaxColormapLegendEntries.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     private async Task<LegendLayer> ReadLegendLayerAsync()
     {
         var result = await _handler.GetLegendAsync(CreateImageServerContext(), 1, CancellationToken.None);

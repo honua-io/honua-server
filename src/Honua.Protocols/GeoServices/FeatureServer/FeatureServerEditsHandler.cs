@@ -650,6 +650,7 @@ internal sealed partial class FeatureServerEditsHandler(
             FeatureEditBatch.Create(deletes: [row.Id]))
         {
             EffectiveAttributes = editRow => FeatureEditGate.EffectiveAttributes(editRow, storedRows),
+            HidesStoredValues = row.EditValidationAttributes is not null || resource.HiddenSchemaFieldNames().Count > 0,
             UnsupportedExpressions = new UnsupportedExpressionLogger(_logger)
         };
         var rejections = FeatureEditGate.ApplyAttributeRules(check).Rejections;
@@ -690,6 +691,10 @@ internal sealed partial class FeatureServerEditsHandler(
             target.VersionContext,
             cancellationToken);
         await ProcessDeleteOperationsAsync(request, target, context, cancellationToken);
+        if (resource.AttributeRules.Count > 0)
+        {
+            RejectConflictingRuleTargets(context);
+        }
 
         return context;
     }
@@ -2053,10 +2058,17 @@ internal sealed partial class FeatureServerEditsHandler(
             }
         }
 
-        // A masked subtype field still decides the domains, judged after the owner check.
-        var carriedOver = existingFeature is { } stored && !feature.ReplaceAttributes
-            ? FeatureEditGate.ValidationSnapshot(stored).Attributes
+        // Masked stored fields still govern attribute rules, contingent values and subtype domains.
+        var carriedOver = existingFeature is { } stored
+            ? !feature.ReplaceAttributes
+                ? FeatureEditGate.ValidationSnapshot(stored).Attributes
+                : CarryMaskedStoredAttributes(attributes, stored)
             : attributes.ToImmutable();
+        var hidesStoredValues = existingFeature is { EditValidationAttributes: not null }
+            || resource.HiddenSchemaFieldNames().Count > 0;
+        Func<FeatureEditRow, IReadOnlyDictionary<string, object?>>? effectiveAttributes = existingFeature is not null
+            ? CreateEffectiveAttributesResolver(objectId, carriedOver)
+            : null;
         var attributesResult = existingFeature is null
             ? _mutationValidator.ValidateAttributes(
                 resource,
@@ -2098,6 +2110,8 @@ internal sealed partial class FeatureServerEditsHandler(
             new FeatureEditHookScope(resource.Metadata.Name ?? "geoservices", 0),
             ruleBatch)
         {
+            EffectiveAttributes = effectiveAttributes,
+            HidesStoredValues = hidesStoredValues,
             UnsupportedExpressions = new UnsupportedExpressionLogger(_logger)
         });
         if (rulePreparation.Rejections.Count > 0)
@@ -2168,7 +2182,7 @@ internal sealed partial class FeatureServerEditsHandler(
             : FeatureEditGate.ValidateGeometryDimensions(resource, rowBatch);
         var rowRejections = dimensionRejections
             .Concat(FeatureEditGate.ValidateVertexDimensions(rowBatch))
-            .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
+            .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch, effectiveAttributes))
             .Concat(ValidateStoredSubtypeDomains(resource, rowBatch, carriedOver))
             .ToList();
         if (rowRejections.Count > 0)

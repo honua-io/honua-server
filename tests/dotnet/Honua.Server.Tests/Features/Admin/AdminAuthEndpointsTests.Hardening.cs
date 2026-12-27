@@ -385,4 +385,60 @@ public sealed partial class AdminAuthEndpointsTests
 
         return null;
     }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/auth/bearer")]
+    public async Task IssueOperatorBearer_WithExplicitCredentialAlongsideRevokedSessionCookie_ReturnsUnauthorized()
+    {
+        var host = await _baseHost.GetOperatorBearerHostAsync();
+        var liveSessionId = await CreateAuthenticatedSessionAsync(host.Fixture);
+        var liveBearer = await MintBearerFromSessionAsync(host, liveSessionId);
+
+        const string revokedSub = "revoked-scheme-confusion-admin";
+        var revokedSessionId = await CreateAndRevokeSessionAsync(host.Fixture.Services, revokedSub);
+
+        using var confusedClient = host.CreateBrowser(client =>
+        {
+            client.DefaultRequestHeaders.Add("Cookie", $"{AdminAuthSessionStore.AuthSessionCookieName}={revokedSessionId}");
+            client.DefaultRequestHeaders.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", liveBearer);
+        });
+        confusedClient.BaseAddress = new Uri("https://localhost");
+        await BrowserCsrf.SetHeaderAsync(confusedClient);
+
+        var response = await confusedClient.PostAsync("/api/v1/admin/auth/bearer", content: null);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    private static async Task<string> MintBearerFromSessionAsync(SharedHostEntry host, string sessionId)
+    {
+        using var client = host.CreateBrowser(c =>
+            c.DefaultRequestHeaders.Add("Cookie", $"{AdminAuthSessionStore.AuthSessionCookieName}={sessionId}"));
+        client.BaseAddress = new Uri("https://localhost");
+        await BrowserCsrf.SetHeaderAsync(client);
+        var response = await client.PostAsync("/api/v1/admin/auth/bearer", content: null);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var payload = await response.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminOperatorBearerResponse);
+        return payload!.AccessToken;
+    }
+
+    private static async Task<string> CreateAndRevokeSessionAsync(IServiceProvider services, string subject)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var sessions = scope.ServiceProvider.GetRequiredService<AdminAuthSessionStore>();
+        var oauthStore = scope.ServiceProvider.GetRequiredService<PortalOAuthStore>();
+        var sessionId = await sessions.CreateAuthenticatedSessionAsync(
+            "oidc",
+            "access-token",
+            "id-token",
+            [
+                new AdminAuthSessionClaim { Type = "iss", Value = "https://issuer.example.com" },
+                new AdminAuthSessionClaim { Type = System.Security.Claims.ClaimTypes.NameIdentifier, Value = subject },
+                new AdminAuthSessionClaim { Type = System.Security.Claims.ClaimTypes.Role, Value = "admin" }
+            ],
+            DateTimeOffset.UtcNow.AddMinutes(10),
+            CancellationToken.None);
+        await oauthStore.RevokePrincipalAsync(subject, CancellationToken.None);
+        return sessionId;
+    }
 }

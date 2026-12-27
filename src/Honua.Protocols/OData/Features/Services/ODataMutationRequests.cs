@@ -22,6 +22,12 @@ internal sealed record ODataMutationTarget(
     public Feature? StoredFeature { get; init; }
 }
 
+internal enum ODataReadbackMode
+{
+    Full,
+    AcknowledgementOnly
+}
+
 internal sealed record ODataUpdateRequest(
     int LayerId, long ObjectId, ParsedFeaturePayload Payload, string BaseUrl,
     string? IfMatch, string? IfNoneMatch, int StorageLayerId, bool Replace,
@@ -32,6 +38,8 @@ internal sealed record ODataUpdateRequest(
     public MetadataV2Object? CallerSchema { get; init; }
 
     public bool Ieee754Compatible { get; init; }
+
+    public ODataReadbackMode ReadbackMode { get; init; } = ODataReadbackMode.Full;
 
     public ODataEditConditions Conditions => new(IfMatch, IfNoneMatch, BodyETag);
 }

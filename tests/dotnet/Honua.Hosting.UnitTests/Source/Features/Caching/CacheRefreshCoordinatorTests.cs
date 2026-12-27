@@ -8,6 +8,7 @@ using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Infrastructure.Caching;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -154,7 +155,8 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
                 RefreshTimeoutSeconds = 5
             }),
             performanceMonitor,
-            NullLogger<CacheRefreshCoordinator>.Instance);
+            NullLogger<CacheRefreshCoordinator>.Instance,
+            _timeProvider);
 
         coordinator.TryEnqueueRefresh("layer:1", _ =>
         {
@@ -197,7 +199,8 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
                 RefreshTimeoutSeconds = 5
             }),
             performanceMonitor,
-            NullLogger<CacheRefreshCoordinator>.Instance);
+            NullLogger<CacheRefreshCoordinator>.Instance,
+            _timeProvider);
 
         coordinator.TryEnqueueRefresh("layer:1", async _ =>
         {
@@ -244,7 +247,8 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
                 RefreshTimeoutSeconds = 5
             }),
             performanceMonitor,
-            NullLogger<CacheRefreshCoordinator>.Instance);
+            NullLogger<CacheRefreshCoordinator>.Instance,
+            _timeProvider);
 
         coordinator.TryEnqueueRefresh("layer:1", _ =>
         {
@@ -269,43 +273,44 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
 
     [UnitTest]
     [Operation(Operations.Cache)]
-    [FlakyTest("CI-load timing dependence on async failure-bookkeeping settle (commit 398aab8a stabilised; same flake family as TracksSkippedMetrics — watch for regressions). Tracked in #812.")]
     public async Task ProcessRefresh_WithTimeout_TracksFailureMetrics()
     {
-        var refreshStarted = new TaskCompletionSource<bool>();
+        var refreshStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var performanceMonitor = Substitute.For<IPerformanceMonitor>();
         var operationScope = Substitute.For<IOperationScope>();
         operationScope.WithTag(Arg.Any<string>(), Arg.Any<string>()).Returns(operationScope);
         performanceMonitor.StartOperation(Arg.Any<string>()).Returns(operationScope);
 
-        var coordinator = new CacheRefreshCoordinator(
+        using var coordinator = new CacheRefreshCoordinator(
             Options.Create(new CacheOptions
             {
                 BackgroundRefreshEnabled = true,
                 MaxConcurrentRefreshes = 2,
-                RefreshTimeoutSeconds = 1 // Short timeout for test
+                RefreshTimeoutSeconds = 1
             }),
             performanceMonitor,
-            NullLogger<CacheRefreshCoordinator>.Instance);
+            NullLogger<CacheRefreshCoordinator>.Instance,
+            _timeProvider);
 
         coordinator.TryEnqueueRefresh("layer:1", async ct =>
         {
-            refreshStarted.SetResult(true);
-            await Task.Delay(TimeSpan.FromSeconds(10), ct); // Will timeout
+            refreshStarted.TrySetResult(true);
+            var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var _ = ct.Register(static state => ((TaskCompletionSource)state!).TrySetCanceled(), cancelled);
+            await cancelled.Task;
         });
 
         // Start the background service
         _ = coordinator.StartAsync(_cts.Token);
 
-        // Wait for refresh to start
-        await refreshStarted.Task;
+        // Wait for refresh to start, then deterministically trigger the refresh timeout via the fake clock.
+        await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _timeProvider.Advance(TimeSpan.FromSeconds(1));
 
         // Poll for the failure bookkeeping to settle instead of a fixed wait.
-        await WaitUntilAsync(() => coordinator.FailureCount > 0, "timeout failure metric to be recorded", TimeSpan.FromSeconds(10));
+        await WaitUntilAsync(() => coordinator.FailureCount > 0, "timeout failure metric to be recorded", TimeSpan.FromSeconds(5));
 
         coordinator.FailureCount.Should().Be(1);
-
-        coordinator.Dispose();
     }
 
     [UnitTest]
@@ -427,24 +432,15 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
 
     private static async Task WaitUntilAsync(Func<bool> condition, string description, TimeSpan? timeout = null)
     {
-        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(5));
+        var deadline = Environment.TickCount64 + (long)(timeout ?? TimeSpan.FromSeconds(5)).TotalMilliseconds;
         while (!condition())
         {
-            if (DateTime.UtcNow >= deadline)
+            if (Environment.TickCount64 >= deadline)
             {
                 throw new TimeoutException($"Timed out waiting for {description}.");
             }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(10));
+            await Task.Yield();
         }
-    }
-
-    private sealed class ManualTimeProvider : TimeProvider
-    {
-        private long _utcTicks = DateTimeOffset.UnixEpoch.UtcTicks;
-
-        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _utcTicks), TimeSpan.Zero);
-
-        public void Advance(TimeSpan duration) => Interlocked.Add(ref _utcTicks, duration.Ticks);
     }
 }

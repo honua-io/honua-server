@@ -49,6 +49,40 @@ public sealed class ElevationAnalysisLogSanitizationTests
         parseWarnings[0].Should().Contain("bad__[ERR] FORGED_ID");
     }
 
+    [UnitTest]
+    public async Task SunShadow_WhenMaxShadowLengthExceedsCap_ReturnsBadRequest()
+    {
+        using var logCapture = new NetworkTopologyEditAdminEndpointsTests.CapturingLoggerProvider();
+        await using var app = await CreateTestAppAsync(logCapture);
+
+        using var client = app.GetTestClient();
+        using var content = new StringContent(
+            """{"observerLon":0,"observerLat":0,"timestamp":"2026-03-20T12:00:00Z","maxShadowLengthMeters":100001}""",
+            Encoding.UTF8,
+            "application/json");
+        var response = await client.PostAsync("/elevation/0/sun-shadow", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+    }
+
+    [UnitTest]
+    public async Task Slice_WhenPlaneLengthExceedsCap_ReturnsBadRequest()
+    {
+        using var logCapture = new NetworkTopologyEditAdminEndpointsTests.CapturingLoggerProvider();
+        await using var app = await CreateTestAppAsync(logCapture);
+
+        using var client = app.GetTestClient();
+        using var content = new StringContent(
+            """{"startLon":0,"startLat":0,"endLon":2.0,"endLat":0}""",
+            Encoding.UTF8,
+            "application/json");
+        var response = await client.PostAsync("/elevation/0/slice", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+    }
+
     private static async Task<WebApplication> CreateTestAppAsync(ILoggerProvider logCapture)
     {
         var builder = WebApplication.CreateBuilder();

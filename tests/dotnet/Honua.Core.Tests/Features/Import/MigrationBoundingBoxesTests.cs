@@ -79,4 +79,32 @@ public sealed class MigrationBoundingBoxesTests
             CultureInfo.CurrentCulture = previousCulture;
         }
     }
+
+    [Fact]
+    public void Normalize_GeographicAntimeridianExtent_PreservesCrossingBounds()
+    {
+        double[] antimeridian = [170, 10, -170, -10];
+
+        var normalized = MigrationBoundingBoxes.Normalize(antimeridian, srid: 4326);
+
+        normalized.Should().Equal(170, -10, -170, 10);
+        MigrationBoundingBoxes.Format(normalized!).Should().Be("[170,-10,-170,10]");
+    }
+
+    [Fact]
+    public void Overlap_GeographicAntimeridianExtent_DoesNotFlipHemisphere()
+    {
+        double[] antimeridian = [170, -10, -170, 10];
+
+        MigrationBoundingBoxes.Overlap(antimeridian, [0, -10, 10, 10], srid: 4326).Should().BeFalse();
+        MigrationBoundingBoxes.Overlap(antimeridian, [-175, -5, -165, 5], srid: 4326).Should().BeTrue();
+        MigrationBoundingBoxes.Overlap(antimeridian, [175, -5, 180, 5], srid: 4326).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Normalize_ProjectedReversedExtent_StillOrdersCorners()
+    {
+        MigrationBoundingBoxes.Normalize([170, -10, -170, 10], srid: 3857)
+            .Should().Equal(-170, -10, 170, 10);
+    }
 }

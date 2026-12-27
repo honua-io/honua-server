@@ -411,12 +411,7 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
                 return null;
             }
 
-            if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3))
-            {
-                return null;
-            }
-
-            return (reader.GetDouble(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetDouble(3));
+            return ReadFiniteExtent(reader);
         }
         catch (OperationCanceledException)
         {
@@ -553,6 +548,24 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
             Log.PostGisTransformFailed(_logger, fromSrid, toSrid, ex);
             return false;
         }
+    }
+
+    private static (double MinX, double MinY, double MaxX, double MaxY)? ReadFiniteExtent(
+        System.Data.Common.DbDataReader reader)
+    {
+        if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3))
+        {
+            return null;
+        }
+
+        var minX = reader.GetDouble(0);
+        var minY = reader.GetDouble(1);
+        var maxX = reader.GetDouble(2);
+        var maxY = reader.GetDouble(3);
+        return double.IsFinite(minX) && double.IsFinite(minY) &&
+               double.IsFinite(maxX) && double.IsFinite(maxY)
+            ? (minX, minY, maxX, maxY)
+            : null;
     }
 
     private static (double X, double Y)? ReadFinitePoint(System.Data.Common.DbDataReader reader)

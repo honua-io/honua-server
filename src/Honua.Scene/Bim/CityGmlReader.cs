@@ -248,23 +248,23 @@ public static class CityGmlReader
         var ownedElements = DescendantsUntilNestedBuilding(element).ToList();
         var boundarySurfaces = ownedElements.Where(e => IsBoundarySurfaceType(e.Name.LocalName)).ToList();
         var selectedLod = SelectHighestLod(boundarySurfaces, element);
-        var context = new SurfaceReadContext { BuildingRoot = element, TargetLod = selectedLod, Sink = surfaces };
+        var context = new CityGmlSurfaceReadContext { BuildingRoot = element, TargetLod = selectedLod, Sink = surfaces };
         foreach (var surfaceElement in boundarySurfaces
                      .Where(s => selectedLod is not { } target || GetElementLod(s, element) is not { } lod || lod == target))
         {
-            ReadBoundarySurface(surfaceElement, context);
+            CityGmlSurfaceReader.ReadBoundarySurface(surfaceElement, context);
         }
 
         // Preserve Window/Door openings separately and fall back to highest-LOD solids when needed.
         var openingContext = context with { TargetLod = null };
         foreach (var openingElement in ownedElements.Where(e => IsOpeningType(e.Name.LocalName)))
         {
-            ReadBoundarySurface(openingElement, openingContext);
+            CityGmlSurfaceReader.ReadBoundarySurface(openingElement, openingContext);
         }
 
         if (surfaces.Count == 0)
         {
-            ReadHighestLodSolids(ownedElements, buildingId, openingContext);
+            CityGmlSurfaceReader.ReadHighestLodSolids(ownedElements, buildingId, openingContext);
         }
 
         return surfaces;
@@ -286,14 +286,7 @@ public static class CityGmlReader
         }
     }
 
-    private readonly record struct SurfaceReadContext
-    {
-        public required XElement BuildingRoot { get; init; }
-        public int? TargetLod { get; init; }
-        public required List<CityGmlBoundarySurface> Sink { get; init; }
-    }
-
-    private static Dictionary<string, string> ReadSurfaceAttributes(XElement element)
+    internal static Dictionary<string, string> ReadSurfaceAttributes(XElement element)
     {
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var child in element.Elements()
@@ -306,83 +299,7 @@ public static class CityGmlReader
         return attributes;
     }
 
-    private static void ReadBoundarySurface(XElement element, SurfaceReadContext context)
-    {
-        var surfaceType = element.Name.LocalName;
-        var discipline = MapDiscipline(surfaceType);
-        var baseId = GmlId(element) ?? $"{surfaceType}-{context.Sink.Count}";
-        var attributes = ReadSurfaceAttributes(element);
-        var isOpening = IsOpeningType(surfaceType);
-        var candidateRings = element.Descendants()
-            .Where(e => e.Name.LocalName == "LinearRing")
-            .Where(e => !IsInteriorRing(e))
-            .Where(e => isOpening || !IsInsideOpening(e, element))
-            .ToList();
-        var effectiveLod = context.TargetLod ?? SelectHighestLod(candidateRings, context.BuildingRoot);
-        var ringIndex = 0;
-        foreach (var ringElement in candidateRings)
-        {
-            if (effectiveLod is { } lod && GetElementLod(ringElement, context.BuildingRoot) is { } ringLod && ringLod != lod)
-            {
-                continue;
-            }
-
-            if (ReadLinearRing(ringElement) is { Count: >= 3 } ring)
-            {
-                context.Sink.Add(new CityGmlBoundarySurface
-                {
-                    Id = ringIndex == 0 ? baseId : $"{baseId}-{ringIndex}",
-                    SurfaceType = surfaceType,
-                    Discipline = discipline,
-                    Attributes = attributes,
-                    Ring = ring
-                });
-                ringIndex++;
-            }
-        }
-    }
-
-    private static void ReadHighestLodSolids(List<XElement> ownedElements, string buildingId, SurfaceReadContext context)
-    {
-        var solidWrappers = ownedElements
-            .Where(e => ParseLodFromElementName(e.Name.LocalName) is not null
-                && e.Name.LocalName.EndsWith("Solid", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        if (solidWrappers.Count == 0)
-        {
-            return;
-        }
-
-        var highestLod = solidWrappers.Select(e => ParseLodFromElementName(e.Name.LocalName)).Max();
-        var ringIndex = 0;
-        foreach (var wrapper in solidWrappers.Where(w => ParseLodFromElementName(w.Name.LocalName) == highestLod))
-        {
-            ringIndex = AppendSolidRings(wrapper, buildingId, (ringIndex, context.Sink));
-        }
-    }
-
-    private static int AppendSolidRings(XElement wrapper, string buildingId, (int Index, List<CityGmlBoundarySurface> Sink) state)
-    {
-        var ringIndex = state.Index;
-        foreach (var ringElement in wrapper.Descendants().Where(e => e.Name.LocalName == "LinearRing" && !IsInteriorRing(e)))
-        {
-            if (ReadLinearRing(ringElement) is { Count: >= 3 } ring)
-            {
-                state.Sink.Add(new CityGmlBoundarySurface
-                {
-                    Id = ringIndex == 0 ? $"{buildingId}-solid" : $"{buildingId}-solid-{ringIndex}",
-                    SurfaceType = "SolidSurface",
-                    Discipline = "Architectural",
-                    Ring = ring
-                });
-                ringIndex++;
-            }
-        }
-
-        return ringIndex;
-    }
-
-    private static int? SelectHighestLod(IEnumerable<XElement> elements, XElement stopAt)
+    internal static int? SelectHighestLod(IEnumerable<XElement> elements, XElement stopAt)
     {
         int? maxLod = null;
         foreach (var element in elements)
@@ -397,7 +314,7 @@ public static class CityGmlReader
         return maxLod;
     }
 
-    private static int? GetElementLod(XElement element, XElement stopAt)
+    internal static int? GetElementLod(XElement element, XElement stopAt)
     {
         for (var current = element; current is not null && current != stopAt; current = current.Parent)
         {
@@ -410,7 +327,7 @@ public static class CityGmlReader
         return null;
     }
 
-    private static int? ParseLodFromElementName(string localName)
+    internal static int? ParseLodFromElementName(string localName)
     {
         if (localName.Length >= 4
             && localName.StartsWith("lod", StringComparison.OrdinalIgnoreCase)
@@ -422,7 +339,7 @@ public static class CityGmlReader
         return null;
     }
 
-    private static bool IsInsideOpening(XElement ring, XElement stopAt)
+    internal static bool IsInsideOpening(XElement ring, XElement stopAt)
     {
         for (var parent = ring.Parent; parent is not null && parent != stopAt; parent = parent.Parent)
         {
@@ -435,9 +352,9 @@ public static class CityGmlReader
         return false;
     }
 
-    private static bool IsOpeningType(string localName) => localName is "Window" or "Door";
+    internal static bool IsOpeningType(string localName) => localName is "Window" or "Door";
 
-    private static bool IsInteriorRing(XElement ring)
+    internal static bool IsInteriorRing(XElement ring)
     {
         // A LinearRing nested under a gml:interior is a hole; skip it.
         for (var parent = ring.Parent; parent is not null; parent = parent.Parent)
@@ -454,7 +371,7 @@ public static class CityGmlReader
         return false;
     }
 
-    private static List<CityGmlVertex> ReadLinearRing(XElement ring)
+    internal static List<CityGmlVertex> ReadLinearRing(XElement ring)
     {
         var vertices = new List<CityGmlVertex>();
         foreach (var child in ring.Elements())
@@ -564,7 +481,7 @@ public static class CityGmlReader
         }
     }
 
-    private static string MapDiscipline(string surfaceType) => surfaceType switch
+    internal static string MapDiscipline(string surfaceType) => surfaceType switch
     {
         "GroundSurface" => "Structural",
         "FloorSurface" => "Structural",
@@ -588,7 +505,7 @@ public static class CityGmlReader
         _ => false
     };
 
-    private static string? GmlId(XElement element)
+    internal static string? GmlId(XElement element)
         => element.Attributes().FirstOrDefault(a => a.Name.LocalName == "id")?.Value;
 
     private static bool IsLatitudeFirst(string? srsName)

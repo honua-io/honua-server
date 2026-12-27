@@ -8,9 +8,22 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal readonly record struct AttachmentQueryFilter
 {
-    public ImmutableArray<string> AttachmentTypes { get; init; }
+    internal const int MaxFacetEntries = 100;
 
-    public ImmutableArray<string> Keywords { get; init; }
+    private readonly ImmutableArray<string> _attachmentTypes;
+    private readonly ImmutableArray<string> _keywords;
+
+    public ImmutableArray<string> AttachmentTypes
+    {
+        get => _attachmentTypes;
+        init => _attachmentTypes = NormalizeFacet(value);
+    }
+
+    public ImmutableArray<string> Keywords
+    {
+        get => _keywords;
+        init => _keywords = NormalizeFacet(value);
+    }
 
     public long? MinSize { get; init; }
 
@@ -85,5 +98,29 @@ internal readonly record struct AttachmentQueryFilter
         var attachmentKeywords = attachment.Keywords.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return Keywords.Any(requested =>
             attachmentKeywords.Any(present => string.Equals(present, requested, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static ImmutableArray<string> NormalizeFacet(ImmutableArray<string> values)
+    {
+        if (values.IsDefaultOrEmpty)
+        {
+            return [];
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var normalized = ImmutableArray.CreateBuilder<string>();
+        foreach (var value in values)
+        {
+            if (seen.Add(value))
+            {
+                normalized.Add(value);
+                if (normalized.Count >= MaxFacetEntries)
+                {
+                    break;
+                }
+            }
+        }
+
+        return normalized.ToImmutable();
     }
 }

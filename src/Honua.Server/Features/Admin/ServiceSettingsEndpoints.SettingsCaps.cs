@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -9,6 +10,7 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Admin;
 
@@ -70,7 +72,8 @@ internal static partial class ServiceSettingsEndpoints
         var logger = context.RequestServices.GetRequiredService<ILogger<ServiceSettingsEndpointsLog>>();
         try
         {
-            var requestError = ValidateSettingsCapsRequest(request);
+            var limits = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value ?? new LimitsOptions();
+            var requestError = ValidateSettingsCapsRequest(request, limits);
             if (requestError is not null)
             {
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(requestError));
@@ -184,23 +187,31 @@ internal static partial class ServiceSettingsEndpoints
             BuildSettingsCapsResponse(serviceName, updatedSettings)));
     }
 
-    private static string? ValidateSettingsCapsRequest(UpdateServiceSettingsCapsRequest request)
+    private static string? ValidateSettingsCapsRequest(UpdateServiceSettingsCapsRequest request, LimitsOptions limits)
     {
-        ReadOnlySpan<(string Label, long? Value)> checks =
+        var maxQueryTimeoutMs = limits.Query.QueryTimeout > TimeSpan.Zero
+            ? (long)limits.Query.QueryTimeout.TotalMilliseconds
+            : (long?)null;
+        ReadOnlySpan<(string Label, long? Value, long? Ceiling)> checks =
         [
-            ("maxRecordCount", request.MaxRecordCount),
-            ("defaultRecordCount", request.DefaultRecordCount),
-            ("maxFeaturesPerLayer", request.MaxFeaturesPerLayer),
-            ("queryTimeoutMs", request.QueryTimeoutMs),
-            ("maxEditsPerTransaction", request.MaxEditsPerTransaction),
-            ("maxPayloadBytes", request.MaxPayloadBytes),
-            ("maxAttachmentSizeBytes", request.MaxAttachmentSizeBytes),
+            ("maxRecordCount", request.MaxRecordCount, limits.Query.MaxRecordCount),
+            ("defaultRecordCount", request.DefaultRecordCount, limits.Query.MaxRecordCount),
+            ("maxFeaturesPerLayer", request.MaxFeaturesPerLayer, limits.MaxFeatures),
+            ("queryTimeoutMs", request.QueryTimeoutMs, maxQueryTimeoutMs),
+            ("maxEditsPerTransaction", request.MaxEditsPerTransaction, limits.Edits.MaxEditsPerTransaction),
+            ("maxPayloadBytes", request.MaxPayloadBytes, limits.Edits.MaxPayloadSize),
+            ("maxAttachmentSizeBytes", request.MaxAttachmentSizeBytes, limits.Attachments.MaxAttachmentSize),
         ];
-        foreach (var (label, value) in checks)
+        foreach (var (label, value, ceiling) in checks)
         {
             if (value is <= 0)
             {
                 return $"{label} must be greater than zero.";
+            }
+
+            if (value.HasValue && ceiling is > 0 && value.Value > ceiling.Value)
+            {
+                return $"{label} must not exceed server limit ({ceiling.Value}).";
             }
         }
 

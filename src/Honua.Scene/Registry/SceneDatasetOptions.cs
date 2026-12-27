@@ -31,6 +31,8 @@ public sealed class SceneDatasetEntry
 
     public string? ContentKind { get; set; }
 
+    public string? EditionGate { get; set; }
+
     public SceneAccessPolicyOptions? AccessPolicy { get; set; }
 }
 

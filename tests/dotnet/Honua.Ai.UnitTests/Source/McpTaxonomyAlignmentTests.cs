@@ -167,7 +167,12 @@ public sealed partial class McpTaxonomyAlignmentTests
         services.AddSingleton(Substitute.For<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>());
         services.AddSingleton(Substitute.For<Honua.Core.Features.FeatureStore.Abstractions.IFeatureReader>());
         services.AddSingleton(Substitute.For<Honua.Core.Features.Raster.Abstractions.IRasterMapRenderer>());
-        services.AddMcpDataAccessSurface(new ConfigurationBuilder().Build());
+        services.AddMcpDataAccessSurface(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Capabilities:Experimental:scene.catalog:Enabled"] = "true"
+            })
+            .Build());
 
         var registeredTypes = services
             .Where(d => d.ServiceType == typeof(IMcpTool))

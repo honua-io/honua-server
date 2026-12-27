@@ -11,6 +11,9 @@ namespace Honua.Server.Features.Styling;
 
 internal static class GeoServicesToMapLibreConverter
 {
+    internal const int MaxRendererClasses = 256;
+    internal const double MaxSymbolSizePoints = 256d;
+    internal const double MaxLineWidthPoints = 128d;
     private const double OffsetEqualityEpsilon = 0.01d;
 
     public static StyleConversionResult Convert(JsonElement drawingInfo, StyleLayerDescriptor layer)
@@ -237,6 +240,12 @@ internal static class GeoServicesToMapLibreConverter
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
 
+        if (infos.GetArrayLength() > MaxRendererClasses)
+        {
+            RecordPayloadIncomplete(unsupported, "uniqueValue", $"exceeds maximum of {MaxRendererClasses} classes");
+            return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
+        }
+
         if (layer.GeometryType is GeometryType.Point or GeometryType.MultiPoint
             && TryBuildPictureMarkerUniqueValueStyle(layer, fieldName, infos, renderer, unsupported, out var pictureStyle))
         {
@@ -359,6 +368,12 @@ internal static class GeoServicesToMapLibreConverter
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
 
+        if (infos.GetArrayLength() > MaxRendererClasses)
+        {
+            RecordPayloadIncomplete(unsupported, "classBreaks", $"exceeds maximum of {MaxRendererClasses} classes");
+            return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
+        }
+
         if (layer.GeometryType is GeometryType.Point or GeometryType.MultiPoint
             && TryBuildPictureMarkerClassBreakStyle(layer, fieldName, infos, renderer, unsupported, out var pictureStyle))
         {
@@ -457,8 +472,8 @@ internal static class GeoServicesToMapLibreConverter
         => new()
         {
             Color = color.ToRgbaString(),
-            SizePx = TryGetNumber(symbol, "size") is { } sizePt ? StyleUnitConversions.PointsToPixels(sizePt) : null,
-            LineWidthPx = TryGetNumber(symbol, "width") is { } widthPt ? StyleUnitConversions.PointsToPixels(widthPt) : null,
+            SizePx = TryGetNumber(symbol, "size") is { } sizePt ? StyleUnitConversions.PointsToPixels(ClampSymbolSize(sizePt)) : null,
+            LineWidthPx = TryGetNumber(symbol, "width") is { } widthPt ? StyleUnitConversions.PointsToPixels(ClampLineWidth(widthPt)) : null,
             Outline = TryResolveSymbolOutline(layer, symbol)
         };
 
@@ -473,10 +488,16 @@ internal static class GeoServicesToMapLibreConverter
             return null;
         }
 
-        var widthPt = TryGetNumber(outline, "width") ?? StyleDefaults.DefaultOutlineWidthPoints;
+        var widthPt = ClampLineWidth(TryGetNumber(outline, "width") ?? StyleDefaults.DefaultOutlineWidthPoints);
         var dashArray = TryGetLineDashArray(outline, out var dash) ? dash : null;
         return new ResolvedSymbolOutline(color.ToRgbaString(), StyleUnitConversions.PointsToPixels(widthPt), dashArray);
     }
+
+    private static double ClampSymbolSize(double value)
+        => double.IsFinite(value) ? Math.Clamp(value, 0d, MaxSymbolSizePoints) : StyleDefaults.DefaultPointSizePoints;
+
+    private static double ClampLineWidth(double value)
+        => double.IsFinite(value) ? Math.Clamp(value, 0d, MaxLineWidthPoints) : StyleDefaults.DefaultLineWidthPoints;
 
     private readonly record struct ClassBreak
     {
@@ -492,7 +513,7 @@ internal static class GeoServicesToMapLibreConverter
     private static Dictionary<string, object?> BuildPointLayer(StyleLayerDescriptor layer, string sourceId, JsonElement symbol)
     {
         _ = TryGetSymbolColor(symbol, out var color);
-        var sizePt = TryGetNumber(symbol, "size") ?? StyleDefaults.DefaultPointSizePoints;
+        var sizePt = ClampSymbolSize(TryGetNumber(symbol, "size") ?? StyleDefaults.DefaultPointSizePoints);
         var paint = new Dictionary<string, object?>
         {
             ["circle-color"] = color.ToRgbaString(),
@@ -519,7 +540,7 @@ internal static class GeoServicesToMapLibreConverter
     private static Dictionary<string, object?> BuildLineLayer(StyleLayerDescriptor layer, string sourceId, JsonElement symbol)
     {
         _ = TryGetSymbolColor(symbol, out var color);
-        var widthPt = TryGetNumber(symbol, "width") ?? StyleDefaults.DefaultLineWidthPoints;
+        var widthPt = ClampLineWidth(TryGetNumber(symbol, "width") ?? StyleDefaults.DefaultLineWidthPoints);
         var paint = new Dictionary<string, object?>
         {
             ["line-color"] = color.ToRgbaString(),
@@ -971,7 +992,7 @@ internal static class GeoServicesToMapLibreConverter
             return null;
         }
 
-        var widthPt = TryGetNumber(outline, "width") ?? StyleDefaults.DefaultOutlineWidthPoints;
+        var widthPt = ClampLineWidth(TryGetNumber(outline, "width") ?? StyleDefaults.DefaultOutlineWidthPoints);
         var paint = new Dictionary<string, object?>
         {
             ["line-color"] = color.ToRgbaString(),

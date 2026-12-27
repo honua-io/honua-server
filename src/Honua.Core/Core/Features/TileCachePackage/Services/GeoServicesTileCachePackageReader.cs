@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Xml;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.TileCachePackage.Abstractions;
 using Honua.Core.Features.TileCachePackage.Domain;
 
@@ -39,14 +40,29 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
 
     private const int MaxInitialBufferCapacity = 64 * 1024;
 
-    private sealed class DecompressionBudget
+    private readonly long _maxDecompressedBytes;
+
+    public GeoServicesTileCachePackageReader() : this(MaxDecompressedBytes)
     {
-        public long Remaining;
-        public DecompressionBudget(long remaining) => Remaining = remaining;
+    }
+
+    internal GeoServicesTileCachePackageReader(long maxDecompressedBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxDecompressedBytes, 1);
+        _maxDecompressedBytes = maxDecompressedBytes;
+    }
+
+    private sealed class DecompressionBudget(long remaining, long archiveLength = long.MaxValue)
+    {
+        public long Remaining = remaining;
+        public long ArchiveLength { get; } = archiveLength;
     }
 
     private static InvalidDataException DecompressedLimitExceeded()
         => new($"Tile-cache package exceeds the {MaxDecompressedBytes}-byte decompressed limit.");
+
+    private static long ResolveArchiveLength(Stream package)
+        => package.CanSeek ? package.Length : long.MaxValue;
 
     public bool CanRead(string fileName)
     {
@@ -70,7 +86,7 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
         ZipDirectoryLimits.Ensure(package, MaxArchiveEntries);
         using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
         ValidateArchiveEntryCount(archive, MaxArchiveEntries);
-        var descriptor = ReadDescriptorCore(archive, new DecompressionBudget(MaxDecompressedBytes), cancellationToken);
+        var descriptor = ReadDescriptorCore(archive, new DecompressionBudget(_maxDecompressedBytes, ResolveArchiveLength(package)), cancellationToken);
         return Task.FromResult(descriptor);
     }
 
@@ -87,9 +103,9 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
         ZipDirectoryLimits.Ensure(package, MaxArchiveEntries);
         using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
         ValidateArchiveEntryCount(archive, MaxArchiveEntries);
-        var budget = new DecompressionBudget(MaxDecompressedBytes);
+        var budget = new DecompressionBudget(_maxDecompressedBytes, ResolveArchiveLength(package));
         var bundles = new BundleSelection(archive, descriptor, (minZoom, maxZoom));
-        EnsureTileCount(CountTiles(bundles, new DecompressionBudget(MaxDecompressedBytes), cancellationToken));
+        EnsureTileCount(CountTiles(bundles, budget, cancellationToken));
 
         IEnumerable<TileCachePackageTile> tiles = descriptor.StorageFormat switch
         {
@@ -219,13 +235,16 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
         var bytes = ReadBounded(confEntry, MaxDescriptorBytes, budget);
         using (var stream = new MemoryStream(bytes, writable: false))
         {
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings
+            using var innerReader = XmlReader.Create(stream, new XmlReaderSettings
             {
                 IgnoreComments = true,
                 IgnoreWhitespace = true,
                 DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null
+                XmlResolver = null,
+                MaxCharactersInDocument = MaxDescriptorBytes,
+                MaxCharactersFromEntities = 1024
             });
+            using var reader = new BoundedDepthXmlReader(innerReader, XmlReaderLimits.Default);
 
             while (reader.Read())
             {
@@ -616,14 +635,28 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
     {
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(budget);
-        return ReadBounded(entry.Open, entry.Length, entry.FullName, maxEntryBytes, budget);
+        var spec = new BoundedEntrySpec
+        {
+            Name = entry.FullName,
+            DeclaredLength = entry.Length,
+            CompressedLength = entry.CompressedLength,
+            MaxEntryBytes = maxEntryBytes,
+        };
+        return ReadBounded(entry.Open, spec, budget);
     }
 
     internal static byte[] ReadBounded(Stream stream, long declaredLength, int maxEntryBytes, ref long remainingBudget)
     {
         ArgumentNullException.ThrowIfNull(stream);
         var budget = new DecompressionBudget(remainingBudget);
-        var bytes = ReadBounded(() => stream, declaredLength, "entry", maxEntryBytes, budget);
+        var spec = new BoundedEntrySpec
+        {
+            Name = "entry",
+            DeclaredLength = declaredLength,
+            CompressedLength = -1,
+            MaxEntryBytes = maxEntryBytes,
+        };
+        var bytes = ReadBounded(() => stream, spec, budget);
         remainingBudget = budget.Remaining;
         return bytes;
     }
@@ -641,33 +674,33 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
     // A declared length of zero is still copied under the cap, so a length-less deflate stream cannot expand without bound.
     private static byte[] ReadBounded(
         Func<Stream> open,
-        long declaredLength,
-        string entryName,
-        int maxEntryBytes,
+        BoundedEntrySpec spec,
         DecompressionBudget budget)
     {
-        if (declaredLength < 0)
+        if (spec.DeclaredLength < 0)
         {
-            throw new InvalidDataException($"Tile-cache entry '{entryName}' has an invalid size.");
+            throw new InvalidDataException($"Tile-cache entry '{spec.Name}' has an invalid size.");
         }
 
-        if (declaredLength > maxEntryBytes)
+        if (spec.DeclaredLength > spec.MaxEntryBytes)
         {
             throw new InvalidDataException(
-                $"Tile-cache entry '{entryName}' is {declaredLength} bytes, which exceeds the {maxEntryBytes}-byte limit.");
+                $"Tile-cache entry '{spec.Name}' is {spec.DeclaredLength} bytes, which exceeds the {spec.MaxEntryBytes}-byte limit.");
         }
 
-        if (declaredLength > budget.Remaining)
+        if (spec.DeclaredLength > budget.Remaining)
         {
             throw DecompressedLimitExceeded();
         }
 
-        var hardCap = declaredLength > 0
-            ? (int)Math.Min(declaredLength, Math.Min(maxEntryBytes, budget.Remaining))
-            : (int)Math.Min(maxEntryBytes, budget.Remaining);
+        EnsureCompressionRatio(spec, spec.DeclaredLength, budget.ArchiveLength);
 
-        var initialCapacity = declaredLength > 0
-            ? (int)Math.Min(declaredLength, Math.Min(hardCap, MaxInitialBufferCapacity))
+        var hardCap = spec.DeclaredLength > 0
+            ? (int)Math.Min(spec.DeclaredLength, Math.Min(spec.MaxEntryBytes, budget.Remaining))
+            : (int)Math.Min(spec.MaxEntryBytes, budget.Remaining);
+
+        var initialCapacity = spec.DeclaredLength > 0
+            ? (int)Math.Min(spec.DeclaredLength, Math.Min(hardCap, MaxInitialBufferCapacity))
             : 0;
 
         using var stream = open();
@@ -683,9 +716,10 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
                 if (total > hardCap || total > budget.Remaining)
                 {
                     throw new InvalidDataException(
-                        $"Tile-cache entry '{entryName}' exceeds the {maxEntryBytes}-byte limit.");
+                        $"Tile-cache entry '{spec.Name}' exceeds the {spec.MaxEntryBytes}-byte limit.");
                 }
 
+                EnsureCompressionRatio(spec, total, budget.ArchiveLength);
                 buffer.Write(rented, 0, read);
             }
         }

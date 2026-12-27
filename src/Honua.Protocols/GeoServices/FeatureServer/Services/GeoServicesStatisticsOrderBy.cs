@@ -31,6 +31,7 @@ internal static class GeoServicesStatisticsOrderBy
             return false;
         }
 
+        var declaredNames = BuildDeclaredNameLookup(statistics, groupByFields);
         var clauses = new List<OrderByClause>();
         foreach (var term in orderByFields.Split(',', StringSplitOptions.RemoveEmptyEntries)
                      .Select(static raw => raw.Trim())
@@ -57,8 +58,7 @@ internal static class GeoServicesStatisticsOrderBy
                 }
             }
 
-            var resolved = ResolveDeclaredName(parts[0], statistics, groupByFields);
-            if (resolved == null)
+            if (!declaredNames.TryGetValue(parts[0], out var resolved))
             {
                 error = $"Unknown orderByFields value: {parts[0]}. When outStatistics is present, "
                     + "orderByFields may only reference an outStatisticFieldName alias or a "
@@ -73,20 +73,17 @@ internal static class GeoServicesStatisticsOrderBy
         return true;
     }
 
-    // Statistic aliases are resolved before group-by fields, matching the aggregate select list where the alias shadows the source column.
-    private static string? ResolveDeclaredName(
-        string field,
+    // Statistic aliases are inserted before group-by fields, matching the aggregate select list where the alias shadows the source column.
+    private static Dictionary<string, string> BuildDeclaredNameLookup(
         ImmutableArray<StatisticDefinition> statistics,
         ImmutableArray<string>? groupByFields)
     {
+        var lookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (!statistics.IsDefaultOrEmpty)
         {
             foreach (var statistic in statistics)
             {
-                if (statistic.OutStatisticFieldName.Equals(field, StringComparison.OrdinalIgnoreCase))
-                {
-                    return statistic.OutStatisticFieldName;
-                }
+                lookup.TryAdd(statistic.OutStatisticFieldName, statistic.OutStatisticFieldName);
             }
         }
 
@@ -94,13 +91,10 @@ internal static class GeoServicesStatisticsOrderBy
         {
             foreach (var groupByField in declaredGroupBy)
             {
-                if (groupByField.Equals(field, StringComparison.OrdinalIgnoreCase))
-                {
-                    return groupByField;
-                }
+                lookup.TryAdd(groupByField, groupByField);
             }
         }
 
-        return null;
+        return lookup;
     }
 }

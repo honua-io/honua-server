@@ -13,6 +13,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Operations;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -188,6 +189,7 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
         tenant.Set("public", TenantContextSource.Default);
         using var services = new ServiceCollection().AddSingleton<IOperationProposalStore>(_proposalStore)
             .AddSingleton(instances).AddSingleton<ITenantContext>(tenant)
+            .AddSingleton<IProposalReviewView, ProposalContentReviewView>()
             .AddSingleton(Microsoft.Extensions.Options.Options.Create(new TenantContextOptions()))
             .BuildServiceProvider();
         var context = new DefaultHttpContext { User = principal, RequestServices = services };
@@ -253,6 +255,7 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
         var instances = _fixture.Services.GetRequiredService<IOperationInstanceStore>();
         await using var services = new ServiceCollection().AddSingleton<IOperationProposalStore>(_proposalStore)
             .AddSingleton(instances).AddSingleton<ITenantContext>(tenant)
+            .AddSingleton<IProposalReviewView, ProposalContentReviewView>()
             .AddSingleton(Microsoft.Extensions.Options.Options.Create(new TenantContextOptions()))
             .BuildServiceProvider();
         var read = await new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance)
