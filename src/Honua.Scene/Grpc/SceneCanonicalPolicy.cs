@@ -183,7 +183,7 @@ internal static class SceneCanonicalPolicy
 
         if (ParseRequiredEdition(normalized) is { } requiredEdition)
         {
-            return HasActiveEdition(services, requiredEdition);
+            return LicenseGate.HasActiveEdition(services, requiredEdition);
         }
 
         return LicenseGate.CheckEntitlement(services, normalized).IsActive;
@@ -195,25 +195,4 @@ internal static class SceneCanonicalPolicy
         "enterprise" => HonuaEdition.Enterprise,
         _ => null,
     };
-
-    private static bool HasActiveEdition(IServiceProvider services, HonuaEdition requiredEdition)
-    {
-        var entitlementService = services.GetService<ILicenseEntitlementService>();
-        if (entitlementService is not null)
-        {
-            var snapshot = entitlementService.GetSnapshot();
-            return snapshot.Mode == LicenseMode.Disabled
-                || (snapshot.Edition >= requiredEdition && snapshot.ValidationState == LicenseValidationState.Valid);
-        }
-
-        var statusProvider = services.GetService<ILicenseStatusProvider>();
-        if (statusProvider is not null)
-        {
-            var status = statusProvider.GetCurrentStatus();
-            return status.Mode == LicenseMode.Disabled
-                || (status.Edition >= requiredEdition && status.IsValid);
-        }
-
-        return false;
-    }
 }

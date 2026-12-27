@@ -15,9 +15,11 @@ public static class QuantizedMeshEllipsoid
 
     private const double EccentricitySquared = (2.0 * Flattening) - (Flattening * Flattening);
 
-    // The header requires three coordinates. NaN keeps an unbounded tile visible in Cesium's
-    // horizon comparisons while its bounding sphere still participates in visibility tests.
-    private static readonly EcefPoint UnboundedHorizonPoint = new(double.NaN, double.NaN, double.NaN);
+    // Matches 1 / 1e-6 so clamping when denom <= 1e-6 stays continuous and finite:
+    // Cesium's ellipsoidal occluder keeps front-hemisphere tiles visible without emitting NaN.
+    private const double MaxHorizonOcclusionMagnitude = 1e6;
+
+    private static readonly EcefPoint FallbackHorizonPoint = new(0.0, 0.0, MaxHorizonOcclusionMagnitude);
 
     private const double DegreesToRadians = Math.PI / 180.0;
 
@@ -74,7 +76,7 @@ public static class QuantizedMeshEllipsoid
         var directionLength = Length(direction);
         if (directionLength <= 1e-12)
         {
-            return UnboundedHorizonPoint;
+            return FallbackHorizonPoint;
         }
 
         var unitDirection = new EcefPoint(
@@ -88,14 +90,14 @@ public static class QuantizedMeshEllipsoid
             var magnitude = ComputePointOcclusionMagnitude(ScaleToUnitEllipsoid(positions[i]), unitDirection);
             if (!double.IsFinite(magnitude))
             {
-                return UnboundedHorizonPoint;
+                magnitude = MaxHorizonOcclusionMagnitude;
             }
 
-            maxMagnitude = Math.Max(maxMagnitude, magnitude);
+            maxMagnitude = Math.Max(maxMagnitude, Math.Min(magnitude, MaxHorizonOcclusionMagnitude));
         }
 
         return maxMagnitude <= 0.0
-            ? UnboundedHorizonPoint
+            ? FallbackHorizonPoint
             : new EcefPoint(unitDirection.X * maxMagnitude, unitDirection.Y * maxMagnitude, unitDirection.Z * maxMagnitude);
     }
 
@@ -152,7 +154,7 @@ public static class QuantizedMeshEllipsoid
         var magnitude = Length(scaled);
         if (magnitude <= 1e-12)
         {
-            return double.PositiveInfinity;
+            return MaxHorizonOcclusionMagnitude;
         }
 
         var unitPosition = new EcefPoint(scaled.X / magnitude, scaled.Y / magnitude, scaled.Z / magnitude);
@@ -162,7 +164,7 @@ public static class QuantizedMeshEllipsoid
         var sinBeta = Math.Sqrt(Math.Max(0.0, 1.0 - (cosBeta * cosBeta)));
 
         var denom = (cosAlpha * cosBeta) - (sinAlpha * sinBeta);
-        return denom <= 1e-6 ? double.PositiveInfinity : 1.0 / denom;
+        return denom <= 1e-6 ? MaxHorizonOcclusionMagnitude : Math.Min(1.0 / denom, MaxHorizonOcclusionMagnitude);
     }
 
     private static void AccumulateTriangleNormal(

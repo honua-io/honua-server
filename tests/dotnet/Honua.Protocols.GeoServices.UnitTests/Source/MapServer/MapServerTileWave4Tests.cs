@@ -160,6 +160,14 @@ public sealed class MapServerTileWave4Tests
             .Distinct(StringComparer.Ordinal)
             .Should()
             .HaveCount(4);
+
+        var areaA = await FingerprintAsync(layer, new SqlFragment("ST_Intersects(geometry, ST_GeomFromWKB(@p0, @p1))", [new byte[] { 1 }, 4326]));
+        var areaB = await FingerprintAsync(layer, new SqlFragment("ST_Intersects(geometry, ST_GeomFromWKB(@p0, @p1))", [new byte[] { 2 }, 4326]));
+        var areaHex = await FingerprintAsync(layer, new SqlFragment("ST_Intersects(geometry, ST_GeomFromWKB(@p0, @p1))", ["01", 4326]));
+        new[] { areaA, areaB, areaHex }
+            .Distinct(StringComparer.Ordinal)
+            .Should()
+            .HaveCount(3, "WKB byte[] parameters must be encoded by value and type-tagged");
     }
 
     private static async Task<string> FingerprintAsync(

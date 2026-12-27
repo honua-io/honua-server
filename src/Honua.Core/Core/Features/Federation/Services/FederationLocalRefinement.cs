@@ -113,6 +113,18 @@ internal static class FederationLocalRefinement
         bool ascending) =>
         new FederationValueComparer(nullOrdering, ascending).Compare(left, right);
 
+    internal static int CompareTextByCodePoint(
+        object? left,
+        object? right,
+        OrderByClause clause)
+    {
+        var comparer = new FederationValueComparer(clause.NullOrdering, clause.Ascending);
+        return comparer.CompareNulls(left, right)
+               ?? string.CompareOrdinal(
+                   Convert.ToString(left, CultureInfo.InvariantCulture),
+                   Convert.ToString(right, CultureInfo.InvariantCulture));
+    }
+
     private static bool TryGetTimestamp(in Feature feature, string field, out DateTimeOffset value)
     {
         value = default;
@@ -141,27 +153,17 @@ internal static class FederationLocalRefinement
     {
         public int Compare(object? x, object? y)
         {
-            if (x is null && y is null)
+            if (CompareNulls(x, y) is { } nullResult)
             {
-                return 0;
+                return nullResult;
             }
 
-            if (x is null)
-            {
-                return NullSortValue();
-            }
-
-            if (y is null)
-            {
-                return -NullSortValue();
-            }
-
-            if (TryAsDouble(x, out var dx) && TryAsDouble(y, out var dy))
+            if (TryAsDouble(x!, out var dx) && TryAsDouble(y!, out var dy))
             {
                 return dx.CompareTo(dy);
             }
 
-            if (TryAsDateTimeOffset(x, out var tx) && TryAsDateTimeOffset(y, out var ty))
+            if (TryAsDateTimeOffset(x!, out var tx) && TryAsDateTimeOffset(y!, out var ty))
             {
                 return tx.CompareTo(ty);
             }
@@ -170,6 +172,15 @@ internal static class FederationLocalRefinement
                 Convert.ToString(x, CultureInfo.InvariantCulture),
                 Convert.ToString(y, CultureInfo.InvariantCulture));
         }
+
+        internal int? CompareNulls(object? x, object? y)
+            => (x, y) switch
+            {
+                (null, null) => 0,
+                (null, _) => NullSortValue(),
+                (_, null) => -NullSortValue(),
+                _ => null,
+            };
 
         // A descending sort inverts this comparer's result, so the value we
         // return for a null operand must pre-compensate for that flip to land nulls in the

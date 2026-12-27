@@ -267,10 +267,13 @@ internal static partial class OgcRecordsEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, pageError);
         }
 
-        if (!OgcBboxFilter.TryParse(bbox, out var bboxFilter, out var bboxError))
+        var bboxResult = OgcBboxFilter.Parse(bbox);
+        if (bboxResult.Error is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, bboxError!);
+            return StandardErrorHelpers.CreateBadRequest(context, bboxResult.Error);
         }
+
+        var bboxFilter = bboxResult.Filter;
 
         if (!TryParseDatetime(datetime, out var datetimeFilter, out var datetimeError))
         {

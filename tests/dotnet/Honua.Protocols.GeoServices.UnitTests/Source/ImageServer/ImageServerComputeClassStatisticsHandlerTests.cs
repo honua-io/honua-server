@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Services;
@@ -13,6 +15,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
@@ -38,6 +41,71 @@ public sealed class ImageServerComputeClassStatisticsHandlerTests
             new RasterClassStatisticsAnalyzer(_rasterStore),
             Options.Create(new ImageServerClassStatisticsOptions()),
             NullLogger<ImageServerComputeClassStatisticsHandler>.Instance);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputeAsync_InvalidMosaicRule_ReturnsBadRequest()
+    {
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["classDescriptions"] = TwoClassDescriptions,
+            ["mosaicRule"] = """{"mosaicMethod":"esriMosaicLockRaster"}""",
+        };
+
+        var licensing = Substitute.For<ILicenseEntitlementService>();
+        licensing.CheckEntitlement("raster.temporal-mosaic").Returns(new LicenseEntitlementDecision(
+            "raster.temporal-mosaic", true, default, default, RequiredEdition: null, UpgradeMessage: string.Empty));
+        var context = ImageServerTestFixtures.CreateContext(
+            "/rest/services/1/ImageServer/computeClassStatistics",
+            services => services.AddSingleton(licensing));
+        var result = await _handler.ComputeAsync(context, 1, values, CancellationToken.None);
+        var errorContext = CreateImageServerContext();
+        await result.ExecuteAsync(errorContext);
+        errorContext.Response.Body.Position = 0;
+        using var json = await System.Text.Json.JsonDocument.ParseAsync(errorContext.Response.Body);
+        json.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputeAsync_LockRasterMosaicRule_RestrictsRastersAndDropsTimeFilter()
+    {
+        var first = CreateTestRasterInfo() with { Id = 10 };
+        var second = CreateTestRasterInfo() with { Id = 20 };
+        RasterSelectionQuery capturedQuery = default;
+        long[]? capturedIds = null;
+        _rasterStore.QueryRastersAsync(
+                1,
+                Arg.Do<RasterSelectionQuery>(q => capturedQuery = q),
+                Arg.Any<CancellationToken>())
+            .Returns([first, second]);
+        _rasterStore.ReadClippedBandVectorsAsync(
+                1,
+                Arg.Do<long[]>(ids => capturedIds = ids),
+                Arg.Any<RasterMergeStrategy>(),
+                Arg.Any<byte[]>(), Arg.Any<int?>(), Arg.Any<int[]?>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new RasterBandVectorSet { Bands = [1], Pixels = [[1.0], [3.0]] });
+
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["classDescriptions"] = TwoClassDescriptions,
+            ["time"] = "1700000000000",
+            ["mosaicRule"] = """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[20]}""",
+        };
+
+        var licensing = Substitute.For<ILicenseEntitlementService>();
+        licensing.CheckEntitlement("raster.temporal-mosaic").Returns(new LicenseEntitlementDecision(
+            "raster.temporal-mosaic", true, default, default, RequiredEdition: null, UpgradeMessage: string.Empty));
+        var context = ImageServerTestFixtures.CreateContext(
+            "/rest/services/1/ImageServer/computeClassStatistics",
+            services => services.AddSingleton(licensing));
+        var result = await _handler.ComputeAsync(context, 1, values, CancellationToken.None);
+
+        result.Should().BeOfType<JsonHttpResult<ComputeClassStatisticsResponse>>();
+        capturedQuery.Timestamp.Should().BeNull();
+        capturedQuery.TimeStart.Should().BeNull();
+        capturedIds.Should().Equal(20);
     }
 
     [UnitTest]
@@ -74,7 +142,13 @@ public sealed class ImageServerComputeClassStatisticsHandlerTests
             ["bandIds"] = "0,1",
         };
 
-        var result = await _handler.ComputeAsync(CreateImageServerContext(), 1, values, CancellationToken.None);
+        var licensing = Substitute.For<ILicenseEntitlementService>();
+        licensing.CheckEntitlement("raster.temporal-mosaic").Returns(new LicenseEntitlementDecision(
+            "raster.temporal-mosaic", true, default, default, RequiredEdition: null, UpgradeMessage: string.Empty));
+        var context = ImageServerTestFixtures.CreateContext(
+            "/rest/services/1/ImageServer/computeClassStatistics",
+            services => services.AddSingleton(licensing));
+        var result = await _handler.ComputeAsync(context, 1, values, CancellationToken.None);
 
         var json = result.Should().BeOfType<JsonHttpResult<ComputeClassStatisticsResponse>>().Which;
         var classes = json.Value!.ClassStatistics;

@@ -19,41 +19,82 @@ public sealed class OgcBboxFilterTests
     [InlineData("-190,-10,10,10")]
     [InlineData("-10,-95,10,10")]
     [InlineData("-10,20,10,10")]
-    public void TryParse_InvalidBox_ReturnsError(string value)
+    public void Parse_InvalidBox_ReturnsError(string value)
     {
-        OgcBboxFilter.TryParse(value, out var filter, out var error).Should().BeFalse();
+        var result = OgcBboxFilter.Parse(value);
 
-        filter.Should().BeNull();
-        error.Should().NotBeNullOrWhiteSpace();
+        result.Filter.Should().BeNull();
+        result.Error.Should().NotBeNullOrWhiteSpace();
     }
 
     [Trait("Tier", "Fast")]
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    public void TryParse_NoBox_ReturnsNoFilter(string? value)
+    public void Parse_NoBox_ReturnsNoFilter(string? value)
     {
-        OgcBboxFilter.TryParse(value, out var filter, out _).Should().BeTrue();
+        var result = OgcBboxFilter.Parse(value);
 
-        filter.Should().BeNull();
+        result.Error.Should().BeNull();
+        result.Filter.Should().BeNull();
     }
 
     [UnitTest]
-    public void TryParse_SixNumbers_KeepsHeights()
+    public void Parse_SixNumbers_KeepsHeights()
     {
-        OgcBboxFilter.TryParse("-10,-9,5,10,9,20", out var filter, out _).Should().BeTrue();
+        var result = OgcBboxFilter.Parse("-10,-9,5,10,9,20");
 
-        filter.Should().Be(new OgcBboxFilter { MinX = -10, MinY = -9, MaxX = 10, MaxY = 9, MinZ = 5, MaxZ = 20 });
+        result.Error.Should().BeNull();
+        result.Filter.Should().Be(new OgcBboxFilter { MinX = -10, MinY = -9, MaxX = 10, MaxY = 9, MinZ = 5, MaxZ = 20 });
     }
 
     [UnitTest]
     public void IntersectsHorizontally_AntimeridianBox_MatchesBothSidesOnly()
     {
-        OgcBboxFilter.TryParse("170,-10,-170,10", out var filter, out _).Should().BeTrue();
+        var filter = OgcBboxFilter.Parse("170,-10,-170,10").Filter!;
 
-        filter!.IntersectsHorizontally(175, 0, 176, 1).Should().BeTrue();
+        filter.IntersectsHorizontally(175, 0, 176, 1).Should().BeTrue();
         filter.IntersectsHorizontally(-176, 0, -175, 1).Should().BeTrue();
         filter.IntersectsHorizontally(0, 0, 1, 1).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void IntersectsHorizontally_AntimeridianStoredExtent_MatchesNormalAndWrappingQueries()
+    {
+        var eastOnly = OgcBboxFilter.Parse("170,-10,178,10").Filter!;
+        var westOnly = OgcBboxFilter.Parse("-178,-10,-170,10").Filter!;
+        var primeMeridian = OgcBboxFilter.Parse("-10,-10,10,10").Filter!;
+        var alsoWrapping = OgcBboxFilter.Parse("160,-10,-160,10").Filter!;
+
+        eastOnly.IntersectsHorizontally(175, -5, -175, 5).Should().BeTrue();
+        westOnly.IntersectsHorizontally(175, -5, -175, 5).Should().BeTrue();
+        primeMeridian.IntersectsHorizontally(175, -5, -175, 5).Should().BeFalse();
+        alsoWrapping.IntersectsHorizontally(175, -5, -175, 5).Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
+    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/OGC/0/CRS84h")]
+    [InlineData("10,20,0,30,40,100", "http://www.opengis.net/def/crs/OGC/0/CRS84h")]
+    public void Parse_WithSupportedBboxCrs_ReturnsFilter(string bbox, string crs)
+    {
+        var result = OgcBboxFilter.Parse(bbox, crs);
+
+        result.Filter.Should().NotBeNull();
+        result.Error.Should().BeNull();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("10,20,0,30,40,100", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
+    [InlineData("10,20,30,40", "http://www.opengis.net/def/crs/EPSG/0/3857")]
+    public void Parse_WithUnsupportedBboxCrsOrDimensionality_ReturnsError(string bbox, string crs)
+    {
+        var result = OgcBboxFilter.Parse(bbox, crs);
+
+        result.Filter.Should().BeNull();
+        result.Error.Should().NotBeNullOrWhiteSpace();
     }
 
     [UnitTest]

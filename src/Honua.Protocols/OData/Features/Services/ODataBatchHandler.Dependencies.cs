@@ -21,174 +21,174 @@ internal sealed partial class ODataBatchHandler
 
     // Earlier segments of the batch have already answered the ids in completed, so a request may depend
     // on them. Generated ids of parts without a Content-ID can repeat a client id from another segment.
-    private static DependencyOrderResult OrderRequestsByDependencies(
+    internal static DependencyOrderResult OrderRequestsByDependencies(
         ImmutableArray<ODataBatchRequestItem> requests,
-        Dictionary<string, ODataBatchResponseItem> completed)
+        Dictionary<string, ODataBatchResponseItem> completed,
+        IEnumerable<string>? completedGroups = null)
     {
-        var errorsById = new Dictionary<string, ODataBatchResponseItem>(StringComparer.Ordinal);
-        var requestById = new Dictionary<string, ODataBatchRequestItem>(StringComparer.Ordinal);
-        var orderedIds = new List<string>(requests.Length);
-        var invalid = new HashSet<string>(StringComparer.Ordinal);
+        var graph = new DependencyGraph(requests, completed, completedGroups);
+        graph.IndexRequests();
+        graph.ValidateAndLinkDependencies();
+        graph.PropagateInvalidDependencies();
+        return graph.TopologicalSort();
+    }
 
-        foreach (var request in requests)
+    private sealed class DependencyGraph(
+        ImmutableArray<ODataBatchRequestItem> requests,
+        Dictionary<string, ODataBatchResponseItem> completed,
+        IEnumerable<string>? completedGroups)
+    {
+        private readonly HashSet<string>? _groupSet = completedGroups is null
+            ? null
+            : new HashSet<string>(completedGroups, StringComparer.Ordinal);
+        private readonly Dictionary<string, ODataBatchResponseItem> _errorsById = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, ODataBatchRequestItem> _requestById = new(StringComparer.Ordinal);
+        private readonly List<string> _orderedIds = new(requests.Length);
+        private readonly HashSet<string> _invalid = new(StringComparer.Ordinal);
+        private readonly Queue<string> _invalidQueue = new();
+        private readonly Dictionary<string, List<string>> _dependents = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _indegree = new(StringComparer.Ordinal);
+
+        public void IndexRequests()
         {
-            if (!requestById.TryAdd(request.Id, request))
-            {
-                errorsById[request.Id] = CreateErrorResponse(
-                    request.Id,
-                    400,
-                    "InvalidRequest",
-                    $"Duplicate request id '{request.Id}'.");
-                invalid.Add(request.Id);
-                continue;
-            }
-
-            orderedIds.Add(request.Id);
-        }
-
-        bool changed;
-        do
-        {
-            changed = false;
             foreach (var request in requests)
             {
-                if (invalid.Contains(request.Id) || errorsById.ContainsKey(request.Id))
+                if (!_requestById.TryAdd(request.Id, request))
+                {
+                    MarkInvalid(request.Id, $"Duplicate request id '{request.Id}'.");
+                    continue;
+                }
+
+                _orderedIds.Add(request.Id);
+                _indegree[request.Id] = 0;
+                _dependents[request.Id] = [];
+            }
+        }
+
+        public void ValidateAndLinkDependencies()
+        {
+            foreach (var request in requests)
+            {
+                if (_invalid.Contains(request.Id) || request.DependsOn is not { Length: > 0 } deps)
                 {
                     continue;
                 }
 
-                if (request.DependsOn == null || request.DependsOn.Length == 0)
+                LinkRequestDependencies(request.Id, deps);
+            }
+        }
+
+        private void LinkRequestDependencies(string requestId, string[] deps)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var dependencyId in deps)
+            {
+                if (!seen.Add(dependencyId))
                 {
                     continue;
                 }
 
-                foreach (var dependencyId in request.DependsOn)
+                if (DescribeDependencyError(requestId, dependencyId) is { } error)
                 {
-                    if (string.IsNullOrWhiteSpace(dependencyId))
-                    {
-                        errorsById[request.Id] = CreateErrorResponse(
-                            request.Id,
-                            400,
-                            "InvalidRequest",
-                            "dependsOn contains an empty request id.");
-                        invalid.Add(request.Id);
-                        changed = true;
-                        break;
-                    }
+                    MarkInvalid(requestId, error);
+                    return;
+                }
 
-                    if (string.Equals(dependencyId, request.Id, StringComparison.Ordinal))
-                    {
-                        errorsById[request.Id] = CreateErrorResponse(
-                            request.Id,
-                            400,
-                            "InvalidRequest",
-                            "dependsOn cannot reference the same request id.");
-                        invalid.Add(request.Id);
-                        changed = true;
-                        break;
-                    }
-
-                    if (!requestById.ContainsKey(dependencyId) && !completed.ContainsKey(dependencyId))
-                    {
-                        errorsById[request.Id] = CreateErrorResponse(
-                            request.Id,
-                            400,
-                            "InvalidRequest",
-                            $"dependsOn references unknown request id '{dependencyId}'.");
-                        invalid.Add(request.Id);
-                        changed = true;
-                        break;
-                    }
-
-                    if (invalid.Contains(dependencyId))
-                    {
-                        errorsById[request.Id] = CreateErrorResponse(
-                            request.Id,
-                            400,
-                            "InvalidRequest",
-                            $"dependsOn references invalid request id '{dependencyId}'.");
-                        invalid.Add(request.Id);
-                        changed = true;
-                        break;
-                    }
+                if (_requestById.ContainsKey(dependencyId))
+                {
+                    _indegree[requestId]++;
+                    _dependents[dependencyId].Add(requestId);
                 }
             }
         }
-        while (changed);
 
-        var validIds = orderedIds
-            .Where(id => !invalid.Contains(id) && !errorsById.ContainsKey(id))
-            .ToList();
-        var validSet = new HashSet<string>(validIds, StringComparer.Ordinal);
-
-        var indegree = new Dictionary<string, int>(StringComparer.Ordinal);
-        var dependents = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var id in validIds)
+        private string? DescribeDependencyError(string requestId, string dependencyId)
         {
-            indegree[id] = 0;
-            dependents[id] = [];
+            if (string.IsNullOrWhiteSpace(dependencyId))
+            {
+                return "dependsOn contains an empty request id.";
+            }
+
+            if (string.Equals(dependencyId, requestId, StringComparison.Ordinal))
+            {
+                return "dependsOn cannot reference the same request id.";
+            }
+
+            var known = _requestById.ContainsKey(dependencyId)
+                || completed.ContainsKey(dependencyId)
+                || _groupSet?.Contains(dependencyId) == true;
+            return !known
+                ? $"dependsOn references unknown request id '{dependencyId}'."
+                : _invalid.Contains(dependencyId)
+                    ? $"dependsOn references invalid request id '{dependencyId}'."
+                    : null;
         }
 
-        foreach (var request in requests)
+        public void PropagateInvalidDependencies()
         {
-            if (!validSet.Contains(request.Id))
+            while (_invalidQueue.Count > 0)
             {
-                continue;
-            }
-
-            if (request.DependsOn == null || request.DependsOn.Length == 0)
-            {
-                continue;
-            }
-
-            foreach (var dependencyId in request.DependsOn)
-            {
-                if (!validSet.Contains(dependencyId))
+                var failedId = _invalidQueue.Dequeue();
+                if (!_dependents.TryGetValue(failedId, out var children))
                 {
                     continue;
                 }
 
-                indegree[request.Id]++;
-                dependents[dependencyId].Add(request.Id);
+                foreach (var childId in children)
+                {
+                    if (!_invalid.Contains(childId))
+                    {
+                        MarkInvalid(childId, $"dependsOn references invalid request id '{failedId}'.");
+                    }
+                }
             }
         }
 
-        var queue = new Queue<string>(validIds.Where(id => indegree[id] == 0));
-        var orderedRequests = new List<ODataBatchRequestItem>(validIds.Count);
-        var processed = new HashSet<string>(StringComparer.Ordinal);
-
-        while (queue.Count > 0)
+        public DependencyOrderResult TopologicalSort()
         {
-            var id = queue.Dequeue();
-            processed.Add(id);
-            orderedRequests.Add(requestById[id]);
-
-            foreach (var dependent in dependents[id])
+            var validIds = _orderedIds.Where(id => !_invalid.Contains(id)).ToList();
+            var queue = new Queue<string>(validIds.Where(id => _indegree[id] == 0));
+            var ordered = new List<ODataBatchRequestItem>(validIds.Count);
+            var processed = new HashSet<string>(StringComparer.Ordinal);
+            while (queue.Count > 0)
             {
-                indegree[dependent]--;
-                if (indegree[dependent] == 0)
+                var id = queue.Dequeue();
+                processed.Add(id);
+                ordered.Add(_requestById[id]);
+                EnqueueReadyDependents(id, queue);
+            }
+
+            foreach (var id in validIds.Where(id => !processed.Contains(id)))
+            {
+                _errorsById[id] = CreateErrorResponse(id, 400, "InvalidRequest", "dependsOn contains a cyclic dependency.");
+            }
+
+            return new DependencyOrderResult(ordered.ToImmutableArray(), _errorsById);
+        }
+
+        private void EnqueueReadyDependents(string id, Queue<string> queue)
+        {
+            foreach (var dependent in _dependents[id].Where(child => !_invalid.Contains(child)))
+            {
+                _indegree[dependent]--;
+                if (_indegree[dependent] == 0)
                 {
                     queue.Enqueue(dependent);
                 }
             }
         }
 
-        if (processed.Count != validSet.Count)
+        private void MarkInvalid(string requestId, string message)
         {
-            foreach (var id in validSet.Where(id => !processed.Contains(id)))
+            _errorsById[requestId] = CreateErrorResponse(requestId, 400, "InvalidRequest", message);
+            if (_invalid.Add(requestId))
             {
-                errorsById[id] = CreateErrorResponse(
-                    id,
-                    400,
-                    "InvalidRequest",
-                    "dependsOn contains a cyclic dependency.");
+                _invalidQueue.Enqueue(requestId);
             }
         }
-
-        return new DependencyOrderResult(orderedRequests.ToImmutableArray(), errorsById);
     }
 
-    private sealed record DependencyOrderResult(
+    internal sealed record DependencyOrderResult(
         ImmutableArray<ODataBatchRequestItem> OrderedRequests,
         Dictionary<string, ODataBatchResponseItem> ErrorsById);
 

@@ -239,6 +239,23 @@ class HeavyRunnerContractTests(unittest.TestCase):
     def test_every_ci_job_has_a_runner_class(self):
         self.assertEqual(set(self.jobs), HEAVY_JOBS | HOSTED_JOBS | PINNED_JOBS | set(REUSABLE_JOBS) | {"build", "aot-build", "core-package-compatibility", SHARD_JOBS["ci.yml"][0], "server-tests-light"})
 
+    def test_honua_light_runner_jobs_declare_no_services_or_containers(self):
+        offenders = []
+        for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            jobs = (yaml.safe_load(workflow.read_text()) or {}).get("jobs") or {}
+            for name, job in jobs.items():
+                if not isinstance(job, dict):
+                    continue
+                if "HONUA_LIGHT_RUNNER" in str(job.get("runs-on", "")) and (job.get("services") or job.get("container")):
+                    offenders.append(f"{workflow.name}:{name}")
+        self.assertEqual(offenders, [], f"HONUA_LIGHT_RUNNER jobs must not declare services or containers: {offenders}")
+
+    def test_light_pr_gate_jobs_have_headroom_for_smaller_runners(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/pr-gate.yml").read_text())["jobs"]
+        for name in ("affected-shards-select", "ci-router-validation"):
+            with self.subTest(job=name):
+                self.assertGreaterEqual(jobs[name]["timeout-minutes"], 20)
+
 
 PR_GATE_SELECTED_JOBS = {"pr-gate", "server-test-producer"}
 SELECTED_RUNNER = (

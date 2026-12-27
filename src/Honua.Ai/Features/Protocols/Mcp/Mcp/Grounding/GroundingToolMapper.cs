@@ -302,6 +302,8 @@ internal static class GroundingToolMapper
         Id = candidate.Id,
         Kind = candidate.Kind.ToString(),
         DisplayName = candidate.DisplayName,
+        ServiceId = candidate.ServiceId,
+        ServiceLayerIndex = candidate.ServiceLayerIndex,
         Score = candidate.Score,
         ConfidenceBand = candidate.ConfidenceBand.ToString(),
         Evidence = candidate.Evidence

@@ -321,6 +321,7 @@
       "honua_admin_layer_fields_set",
       "honua_admin_layer_popup_info_get",
       "honua_admin_layer_popup_info_set",
+      "honua_admin_layer_set_enabled",
       "honua_admin_metadata_layer_discovery_get",
       "honua_admin_metadata_layer_discovery_set",
       "honua_admin_metadata_service_discovery_get",

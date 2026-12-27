@@ -12,6 +12,7 @@ using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Models;
@@ -23,6 +24,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
@@ -315,6 +317,76 @@ public sealed class ImageServerCogExportTests
 
         await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status404NotFound);
         await _tileResolver.DidNotReceiveWithAnyArgs().GetTileAsync(default!, default, default, default, default, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportImageAsync_DamagedTileReadThrows_FailsWithServiceUnavailableInsteadOfGap()
+    {
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 12, Arg.Any<int>(), Arg.Any<int>(), RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(SolidRawRgbResult(SKColors.Red));
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 12, 1582, 654, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new IOException("corrupt tile block"));
+        var context = CreateContext();
+
+        var result = await _handler.ExportImageAsync(context, 1, Request(FullExtentBbox, size: 512));
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status503ServiceUnavailable);
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code).Should().BeTrue();
+        code.Should().Be(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportImageAsync_OnlyWebMercatorFileIsUnsupported_ReturnsUnsupportedMediaType()
+    {
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 11, 791, 327, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CogTileRefusedException(new CogTileLookup(null, false)
+            {
+                Failure = new CogTileFailure(CogTileFailureReason.UnsupportedSampleType, "Unsupported sample type."),
+            }));
+        var context = CreateContext();
+
+        var result = await _handler.ExportImageAsync(context, 1, Request(FullExtentBbox, size: 256));
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status415UnsupportedMediaType);
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code).Should().BeTrue();
+        code.Should().Be(StatusCodes.Status415UnsupportedMediaType);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportImageAsync_UndecodableTilePayload_FailsWithServiceUnavailableInsteadOfGap()
+    {
+        var jpegMetadata = CogMetadata() with { Compression = "JPEG", PhotometricInterpretation = 6 };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(new[] { Registration(jpegMetadata) });
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 12, Arg.Any<int>(), Arg.Any<int>(), RasterFormat.JPEG, Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = [0x01, 0x02, 0x03], ContentType = "image/jpeg", Width = 256, Height = 256 });
+        var context = CreateContext();
+
+        var result = await _handler.ExportImageAsync(context, 1, Request(FullExtentBbox, size: 512));
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status503ServiceUnavailable);
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code).Should().BeTrue();
+        code.Should().Be(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportImageAsync_MissingTileOutsideFootprint_StillComposesRemainingTiles()
+    {
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 12, Arg.Any<int>(), Arg.Any<int>(), RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(SolidRawRgbResult(SKColors.Red));
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 12, 1582, 654, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns((RasterResult?)null);
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 12, 1582, 654, RasterFormat.PNG, Arg.Any<CancellationToken>())
+            .Returns((RasterResult?)null);
+
+        var result = await _handler.ExportImageAsync(CreateContext(), 1, Request(FullExtentBbox, size: 512));
+
+        using var image = SKBitmap.Decode(result.Should().BeOfType<FileContentHttpResult>().Which.FileContents.ToArray());
+        image.GetPixel(64, 64).Alpha.Should().Be(0);
+        image.GetPixel(448, 448).Should().Be(SKColors.Red);
     }
 
     private static RasterResult? SolidRawRgbResult(SKColor color)

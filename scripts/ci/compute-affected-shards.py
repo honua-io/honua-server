@@ -153,6 +153,10 @@ apply_time_budget = time_budget.apply_time_budget
 
 CONTRACT = "honua.pr-gate-affected-shards/v1"
 FULL_SHARDS_REASON = "cross_cutting_full_shards"
+# Cap concurrent hosted shard jobs when a PR Gate run selects every shard so
+# the shared org pool keeps capacity for other PRs and the trailing trunk run.
+FULL_SELECTION_SERVER_MAX_PARALLEL = 10
+FULL_SELECTION_OTHER_MAX_PARALLEL = 6
 FULL_SHARD_PATHS_KEY = "full_shard_paths"
 DEFAULT_CAP = 6
 SPLIT_CHILD_SUFFIX = re.compile(r" \d+$")
@@ -906,6 +910,12 @@ def render_summary(result: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def matrix_max_parallel(result: dict[str, Any], matrix_count: int, full_cap: int) -> int:
+    if result.get("reason") == FULL_SHARDS_REASON:
+        return full_cap
+    return max(matrix_count, 1)
+
+
 def append_github_output(result: dict[str, Any], include: list[dict[str, Any]]) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
     if not path:
@@ -917,6 +927,8 @@ def append_github_output(result: dict[str, Any], include: list[dict[str, Any]]) 
         early, held = partition_producer_matrices(include)
         handle.write(f"matrix_server={json.dumps(early, separators=(',', ':'))}\n")
         handle.write(f"matrix_other={json.dumps(held, separators=(',', ':'))}\n")
+        handle.write(f"max_parallel_server={matrix_max_parallel(result, len(early), FULL_SELECTION_SERVER_MAX_PARALLEL)}\n")
+        handle.write(f"max_parallel_other={matrix_max_parallel(result, len(held), FULL_SELECTION_OTHER_MAX_PARALLEL)}\n")
         # Suffixes only. The execution matrix carries test filters and must
         # not enter a job environment (validate-matrix-file-transport.py).
         receipt_matrix = [
