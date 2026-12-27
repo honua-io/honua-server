@@ -6,10 +6,14 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Realtime;
 using Honua.Infrastructure.Security;
-using Honua.Server.Features.Realtime;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Streaming;
+
+internal readonly record struct RealtimeNotificationSessionLimits(
+    int MaxPerPrincipal,
+    int MaxPerTenant,
+    int MaxPerNode);
 
 internal enum RealtimeNotificationAdmissionLimit
 {
@@ -20,7 +24,7 @@ internal enum RealtimeNotificationAdmissionLimit
 }
 
 // Bounds concurrent SSE streams on /api/v1/streaming/layers and /api/v1/streaming/jobs per principal, tenant, and node.
-internal sealed class RealtimeNotificationSessionLimiter(IOptions<RealtimeOptions> options)
+internal sealed class RealtimeNotificationSessionLimiter(RealtimeNotificationSessionLimits limits)
 {
     internal static readonly IDisposable UnmanagedLease = new AdmissionLease(null, default, RealtimeNotificationAdmissionLimit.None);
 
@@ -93,21 +97,20 @@ internal sealed class RealtimeNotificationSessionLimiter(IOptions<RealtimeOption
 
     private RealtimeNotificationAdmissionLimit TryReserve(AdmissionPartition partition)
     {
-        var limits = options.Value;
         lock (_gate)
         {
-            if (_principalCounts.GetValueOrDefault(partition.PrincipalKey) >= limits.MaxNotificationSessionsPerPrincipal)
+            if (_principalCounts.GetValueOrDefault(partition.PrincipalKey) >= limits.MaxPerPrincipal)
             {
                 return RealtimeNotificationAdmissionLimit.Principal;
             }
 
             if (partition.TenantKey is { } tenantKey
-                && _tenantCounts.GetValueOrDefault(tenantKey) >= limits.MaxNotificationSessionsPerTenant)
+                && _tenantCounts.GetValueOrDefault(tenantKey) >= limits.MaxPerTenant)
             {
                 return RealtimeNotificationAdmissionLimit.Tenant;
             }
 
-            if (_activeSessions >= limits.MaxNotificationSessionsPerNode)
+            if (_activeSessions >= limits.MaxPerNode)
             {
                 return RealtimeNotificationAdmissionLimit.Node;
             }

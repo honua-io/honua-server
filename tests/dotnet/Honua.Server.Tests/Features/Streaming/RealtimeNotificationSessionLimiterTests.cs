@@ -137,12 +137,7 @@ public sealed class RealtimeNotificationSessionLimiterTests
     }
 
     private static RealtimeNotificationSessionLimiter CreateLimiter(int perPrincipal, int perTenant, int perNode)
-        => new(Options.Create(new RealtimeOptions
-        {
-            MaxNotificationSessionsPerPrincipal = perPrincipal,
-            MaxNotificationSessionsPerTenant = perTenant,
-            MaxNotificationSessionsPerNode = perNode,
-        }));
+        => new(new RealtimeNotificationSessionLimits(perPrincipal, perTenant, perNode));
 
     private static DefaultHttpContext CreateContext(RealtimeNotificationSessionLimiter limiter, string userId)
         => BuildContext(

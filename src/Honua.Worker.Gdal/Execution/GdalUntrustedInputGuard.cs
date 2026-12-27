@@ -76,11 +76,6 @@ internal static class GdalUntrustedInputGuard
         return false;
     }
 
-    // Every marker begins with '<' and every prefix with '/', so scanning only those lead bytes keeps
-    // linear-time matching across ASCII/UTF-8, UTF-16LE/BE, and UTF-32LE/BE inputs.
-    internal static string? FindRefused(ReadOnlySpan<byte> window)
-        => ScanRefusal(window, default).Refusal;
-
     internal static GuardRefusalResult ScanRefusal(ReadOnlySpan<byte> window, GuardScanState state)
     {
         var scan = ScanWindow(window, state);

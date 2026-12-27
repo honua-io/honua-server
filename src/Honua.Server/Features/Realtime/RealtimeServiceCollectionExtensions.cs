@@ -56,7 +56,14 @@ internal static class RealtimeServiceCollectionExtensions
         services.AddRealtimeEventLog(configuration);
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.TryAddSingleton<IRealtimeStreamLifecycle, RealtimeStreamLifecycle>();
-        services.TryAddSingleton<RealtimeNotificationSessionLimiter>();
+        services.TryAddSingleton(provider =>
+        {
+            var options = provider.GetRequiredService<IOptions<RealtimeOptions>>().Value;
+            return new RealtimeNotificationSessionLimiter(new RealtimeNotificationSessionLimits(
+                options.MaxNotificationSessionsPerPrincipal,
+                options.MaxNotificationSessionsPerTenant,
+                options.MaxNotificationSessionsPerNode));
+        });
         AddSecurityAwareDispatcher(services, configuration);
         services.TryAddSingleton<IRealtimeTransactionWriter, RealtimeTransactionWriter>();
         services.TryAddSingleton<IRealtimeWakeSignal>(provider => provider.GetRequiredService<RealtimeDispatcher>());
