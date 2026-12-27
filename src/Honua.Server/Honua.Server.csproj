@@ -211,9 +211,9 @@
     <EmbeddedResource Include="Migrations\*.sql" />
     <EmbeddedResource Include="MigrationContracts\attachment-schema-preamble.v1.sql.template"
                       LogicalName="Honua.Server.MigrationContracts.attachment-schema-preamble.v1.sql.template" />
-    <EmbeddedResource Include="..\..\docs\gis\data\capability-manifest-crosswalk.v1.json"
-                      Link="DeploymentProfiles\capability-manifest-crosswalk.v1.json"
-                      LogicalName="Honua.Server.DeploymentProfiles.capability-manifest-crosswalk.v1.json" />
+    <EmbeddedResource Include="..\..\docs\gis\data\capability-projection.v1.json"
+                      Link="Capabilities\capability-projection.v1.json"
+                      LogicalName="Honua.Server.Capabilities.capability-projection.v1.json" />
     <!-- Embed the same declaration the release resolver reads so capability versions cannot drift. -->
     <EmbeddedResource Include="..\..\eng\release\component-versions.v1.json"
                       Link="Release\component-versions.json"

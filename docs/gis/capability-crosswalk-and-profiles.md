@@ -42,7 +42,9 @@ Each profile carries four independent axes:
 
 ## Validation
 
-Run the drift check and offline unit tests with:
+Run the drift check, fail-closed GA release evidence gate, and offline unit tests with:
 
+- `python3 scripts/ci/generate-capability-projection.py --check`
+- `python3 scripts/ci/generate-capability-matrix.py --validate-release`
 - `python3 scripts/ci/fixtures/validate-capability-crosswalk-and-fixtures.py`
 - `python3 scripts/ci/fixtures/validate-capability-crosswalk-and-fixtures.py --test`

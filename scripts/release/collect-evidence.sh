@@ -16,10 +16,11 @@ set -euo pipefail
 REGISTRY=""
 INTEGRATION_NDJSON=""
 SDK_NDJSON=""
+CAPABILITY_MATRIX=""
 OUTPUT=""
 
 usage() {
-  echo "Usage: collect-evidence.sh --registry <bundle-suites.json> [--integration <ndjson>] [--sdk <ndjson>] --output <evidence.json>" >&2
+  echo "Usage: collect-evidence.sh --registry <bundle-suites.json> [--integration <ndjson>] [--sdk <ndjson>] [--capability-matrix <matrix.json>] --output <evidence.json>" >&2
   exit 2
 }
 
@@ -28,6 +29,7 @@ while [[ $# -gt 0 ]]; do
     --registry) REGISTRY="$2"; shift 2 ;;
     --integration) INTEGRATION_NDJSON="$2"; shift 2 ;;
     --sdk) SDK_NDJSON="$2"; shift 2 ;;
+    --capability-matrix) CAPABILITY_MATRIX="$2"; shift 2 ;;
     --output) OUTPUT="$2"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "[ERROR] unknown arg: $1" >&2; usage ;;
@@ -37,6 +39,16 @@ done
 command -v jq >/dev/null 2>&1 || { echo "[ERROR] jq required" >&2; exit 1; }
 [[ -n "$REGISTRY" && -f "$REGISTRY" ]] || { echo "[ERROR] --registry file required" >&2; usage; }
 [[ -n "$OUTPUT" ]] || usage
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+CAPABILITY_EVIDENCE_VALIDATED="false"
+if [[ -n "$CAPABILITY_MATRIX" ]]; then
+  [[ -f "$CAPABILITY_MATRIX" ]] || { echo "[ERROR] capability matrix not found: $CAPABILITY_MATRIX" >&2; exit 1; }
+  command -v python3 >/dev/null 2>&1 || { echo "[ERROR] python3 required for capability release evidence validation" >&2; exit 1; }
+  python3 "$REPO_ROOT/scripts/ci/generate-capability-matrix.py" --validate-release --matrix "$CAPABILITY_MATRIX"
+  CAPABILITY_EVIDENCE_VALIDATED="true"
+fi
 
 # Collected results keyed by signal id (empty array if file absent/empty).
 collected() {
@@ -55,7 +67,8 @@ jq -e 'all(.[]; [.profile, .receipt.profile, .evidence_receipt.profile] | all(. 
 jq -n \
   --slurpfile registry "$REGISTRY" \
   --argjson integration "$integration_results" \
-  --argjson sdk "$sdk_results" '
+  --argjson sdk "$sdk_results" \
+  --argjson capabilityEvidenceValidated "$CAPABILITY_EVIDENCE_VALIDATED" '
 
   ($registry[0]) as $reg |
   ($integration | INDEX(.id)) as $intByeId |
@@ -121,7 +134,11 @@ jq -n \
                           and ($required_conclusions | all(. != null))
                           and ($server_conclusions | all(. == "success"))
                        then "success" else "missing" end) }
-      ]
+      ] + (if $capabilityEvidenceValidated then [
+        { id: "capability-ga-evidence",
+          requirement: "Every advertised GA capability passes fail-closed release evidence validation across all governed axes.",
+          conclusion: "success" }
+      ] else [] end)
     )
   }
 ' >"$OUTPUT"
