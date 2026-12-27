@@ -20,8 +20,11 @@ public sealed record SceneFeatureGeometry
 
     public required IReadOnlyList<SceneVertex> Vertices { get; init; }
 
-    // The lines of a multi-line, or the outer ring of each polygon. Interior rings are counted but not carried.
+    // The lines of a multi-line, or the outer ring of each polygon.
     public IReadOnlyList<IReadOnlyList<SceneVertex>>? Parts { get; init; }
+
+    // Optional interior hole rings for a single polygon geometry.
+    public IReadOnlyList<IReadOnlyList<SceneVertex>>? InteriorRings { get; init; }
 
     public int InteriorRingCount { get; init; }
 }

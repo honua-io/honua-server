@@ -284,6 +284,20 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "InvalidParameterValue", "WMS request includes an invalid FILTER.", StatusCodes.Status400BadRequest);
         }
 
+        if (exception is ServiceUnavailableException serviceUnavailable)
+        {
+            if (serviceUnavailable.RetryAfterSeconds is > 0 and var retryAfterSeconds)
+            {
+                context.Response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return CreateWmsServiceException(
+                context,
+                "NoApplicableCode",
+                "The service is temporarily unavailable. Please try again later.",
+                StatusCodes.Status503ServiceUnavailable);
+        }
+
         if (ExceptionMapper.IsLayerSourceRefusal(exception))
         {
             var mapped = ExceptionMapper.Map(exception);

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -12,10 +13,40 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureSourc
     public async Task<string> CaptureSnapshotTokenAsync(CancellationToken cancellationToken = default)
     {
         await using var lease = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (_compiledSqlQuery is not null)
+        {
+            return await CaptureSqlQuerySnapshotTokenAsync(lease, cancellationToken).ConfigureAwait(false);
+        }
+
         var relKind = await ReadRelationKindAsync(lease, cancellationToken).ConfigureAwait(false);
         return relKind is "r" or "p" or "m"
             ? await CaptureHeapSnapshotTokenAsync(lease, cancellationToken).ConfigureAwait(false)
             : await CaptureViewSnapshotTokenAsync(lease, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<string> CaptureSqlQuerySnapshotTokenAsync(
+        NpgsqlConnectionLease lease,
+        CancellationToken cancellationToken)
+    {
+        var sql = new SqlBuilder();
+        var extentExpr = _geometryColumn is null
+            ? "''::text"
+            : $"COALESCE(ST_AsText(ST_Extent({_geometryColumn}::geometry)), '')";
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT
+                COUNT(*)::bigint,
+                COALESCE(MIN({_primaryKeyColumn}::text), ''),
+                COALESCE(MAX({_primaryKeyColumn}::text), ''),
+                COALESCE(BIT_XOR(hashtextextended({_primaryKeyColumn}::text, 0)), 0)::bigint,
+                {extentExpr}
+            FROM {BuildSqlQueryFeatureSource(new FeatureQuery(), sql)}
+            """);
+        await using var command = CreateReadCommand(lease, sql);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"pg-sqlq:{reader.GetInt64(0)}:{reader.GetString(1)}:{reader.GetString(2)}:{reader.GetInt64(3)}:{reader.GetString(4)}");
     }
 
     private async Task<string?> ReadRelationKindAsync(NpgsqlConnectionLease lease, CancellationToken cancellationToken)

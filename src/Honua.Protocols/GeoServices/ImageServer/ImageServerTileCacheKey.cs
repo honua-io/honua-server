@@ -4,9 +4,16 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Claims;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
+using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Security;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.GeoServices.ImageServer;
 
@@ -135,6 +142,87 @@ internal static class ImageServerTileCacheKey
         return timeStart is { } start
             ? $"{start.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)}~{end}"
             : end;
+    }
+
+    private static readonly string[] RoleClaimTypes = [ClaimTypes.Role, "role", "roles"];
+    private static readonly string[] PermissionClaimTypes = ["permission", "scope", "scp"];
+    private static readonly string[] GroupClaimTypes = ["group", "groups"];
+
+    // Derives the tenant, active-schema, and caller-identity discriminator folded into the tile
+    // cache key. Tenant and schema must vary the key even for anonymous requests because default
+    // tenant/schema isolation scopes catalog and raster access. All segments are length-prefixed
+    // so delimiters inside claim values cannot collide.
+    internal static string ResolveTenantAuthKey(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var services = context.RequestServices;
+        var tenantId = services?.GetService<ITenantContext>()?.TenantId ?? string.Empty;
+        var activeSchema = SchemaContext.AmbientCurrentSchema
+            ?? services?.GetService<ISchemaContext>()?.CurrentSchema
+            ?? string.Empty;
+        var identitySegment = FormatCallerIdentitySegment(context.User);
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"tenant:{tenantId.Length}:{tenantId}|schema:{activeSchema.Length}:{activeSchema}|{identitySegment}");
+    }
+
+    private static string FormatCallerIdentitySegment(ClaimsPrincipal? principal)
+    {
+        var identity = principal?.Identity;
+        if (principal is null || identity?.IsAuthenticated != true)
+        {
+            return "auth:0:|issuer:0:|principal:0:|apikey:0:|roles:0:|perms:0:|groups:0:";
+        }
+
+        var authType = identity.AuthenticationType ?? string.Empty;
+        var issuer = CanonicalSecurityActor.FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim)
+            ?? principal.FindFirstValue("iss")
+            ?? string.Empty;
+        var principalId = principal.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? principal.FindFirstValue("sub")
+            ?? identity.Name
+            ?? string.Empty;
+        var apiKeyId = principal.FindFirstValue("api_key_id") ?? string.Empty;
+        var roles = FormatClaimSet(principal, RoleClaimTypes, StringComparer.OrdinalIgnoreCase);
+        var perms = FormatClaimSet(principal, PermissionClaimTypes, StringComparer.Ordinal);
+        var groups = FormatClaimSet(principal, GroupClaimTypes, StringComparer.OrdinalIgnoreCase);
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"auth:{authType.Length}:{authType}|issuer:{issuer.Length}:{issuer}|principal:{principalId.Length}:{principalId}|apikey:{apiKeyId.Length}:{apiKeyId}|roles:{roles}|perms:{perms}|groups:{groups}");
+    }
+
+    private static string FormatClaimSet(ClaimsPrincipal principal, string[] claimTypes, StringComparer comparer)
+    {
+        var values = principal.Claims
+            .Where(claim => MatchesClaimType(claim.Type, claimTypes) && !string.IsNullOrWhiteSpace(claim.Value))
+            .Select(static claim => claim.Value)
+            .Distinct(comparer)
+            .OrderBy(static value => value, comparer)
+            .ToArray();
+
+        if (values.Length == 0)
+        {
+            return "0:";
+        }
+
+        var encoded = string.Join(',', values.Select(static value =>
+            string.Create(CultureInfo.InvariantCulture, $"{value.Length}:{value}")));
+        return string.Create(CultureInfo.InvariantCulture, $"{values.Length}:{encoded}");
+    }
+
+    private static bool MatchesClaimType(string claimType, string[] candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            if (string.Equals(claimType, candidate, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string BuildWindowKey(RasterTileWindow? window)

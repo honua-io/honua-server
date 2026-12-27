@@ -95,7 +95,8 @@ internal sealed class ConfigurationSceneDatasetRegistry : ISceneDatasetRegistry
                 : entry.TilesetFileName!,
             ServingFormat = servingFormat,
             ContentKind = contentKind,
-            AccessPolicy = entry.AccessPolicy?.ToAccessPolicy()
+            AccessPolicy = entry.AccessPolicy?.ToAccessPolicy(),
+            EditionGate = string.IsNullOrWhiteSpace(entry.EditionGate) ? null : entry.EditionGate.Trim()
         };
         return true;
     }
