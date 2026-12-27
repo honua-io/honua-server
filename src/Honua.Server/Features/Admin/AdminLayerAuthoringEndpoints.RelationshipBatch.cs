@@ -28,6 +28,7 @@ internal static partial class AdminLayerAuthoringEndpoints
             return problem!;
         }
 
+        context.Response.Headers.ETag = saved.Etag;
         var response = new LayerRelationshipBatchResponse
         {
             Layers = request.Layers.Select(item => BuildRelationshipResponse(
@@ -56,64 +57,35 @@ internal static partial class AdminLayerAuthoringEndpoints
                 $"Supply between 1 and {MaxRelationshipBatchLayers} distinct layers."));
         }
 
+        var expectedIfMatch = AdminPreconditions.ReadIfMatch(context);
         for (var attempt = 1; attempt <= MetadataMutationMaxAttempts; attempt++)
         {
             // Resolve every resource and field again after an ETag conflict. Relationships
             // built from an older snapshot must never be applied to a new graph blindly.
             var snapshot = await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var replacements = new Dictionary<string, MetadataV2Object>(StringComparer.Ordinal);
-            foreach (var item in request.Layers)
+            if (expectedIfMatch is not null && !AdminPreconditions.ETagMatches(expectedIfMatch, snapshot.Etag))
             {
-                var (resource, resolutionError) = ResolveRelationshipResource(item.StorageLayerId, snapshot, context);
-                if (resource is null || resolutionError is not null)
-                {
-                    return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                        resolutionError ?? "Layer could not be resolved."));
-                }
-
-                var (relationships, error) = BuildRelationships(item.StorageLayerId, resource,
-                    new LayerRelationshipUpdateRequest { Relationships = item.Relationships }, snapshot, context);
-                if (error is not null)
-                {
-                    return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, error));
-                }
-
-                if (!replacements.TryAdd(resource.Metadata.Id, resource with { Relationships = relationships }))
-                {
-                    return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                        "Multiple layer entries resolve to the same resource. Supply each resource once."));
-                }
+                return (null, RelationshipsChangedProblem(context));
             }
 
-            ReciprocalRelationshipEdits.UpdateOtherSides(snapshot, replacements);
-            var candidate = snapshot.Graph with
+            var (replacements, buildProblem) = BuildRelationshipReplacements(request, snapshot, context);
+            if (buildProblem is not null || replacements is null)
             {
-                Resources = snapshot.Graph.Resources.Select(resource =>
-                    replacements.GetValueOrDefault(resource.Metadata.Id, resource)).ToArray(),
-                Revision = snapshot.Graph.Revision + 1,
-            };
-            if (!MetadataV2GraphValidator.Validate(candidate).IsValid)
-            {
-                return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                    "The relationship batch violates canonical metadata rules. Composite relationships require reciprocal declarations and read-only resources."));
+                return (null, buildProblem);
             }
 
-#if !HONUA_EXCLUDE_GEOSERVICES
-            if (ServiceRelationshipIdRule.DescribeIntroducedClash(
-                snapshot, new MetadataV2GraphSnapshot(candidate, snapshot.Etag, snapshot.LoadedAt), replacements.Keys) is { } clash)
-            {
-                return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, clash));
-            }
-#endif
-
-            MetadataV2GraphSnapshot saved;
-            try
-            {
-                saved = await graphStore.SaveAsync(candidate, snapshot.Etag, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (IsEtagMismatch(ex))
+            var (saved, saveProblem, retry) = await SaveRelationshipCandidateAsync(
+                (snapshot, replacements),
+                (context, graphStore, expectedIfMatch),
+                cancellationToken).ConfigureAwait(false);
+            if (retry)
             {
                 continue;
+            }
+
+            if (saveProblem is not null || saved is null)
+            {
+                return (null, saveProblem);
             }
 
             var affectedLayerIds = saved.Graph.Publications
@@ -127,6 +99,78 @@ internal static partial class AdminLayerAuthoringEndpoints
         return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict,
             "Metadata changed during relationship authoring. Retry against the current catalog."));
     }
+
+    private static (Dictionary<string, MetadataV2Object>? Replacements, IResult? Problem) BuildRelationshipReplacements(
+        LayerRelationshipBatchUpdateRequest request, MetadataV2GraphSnapshot snapshot, HttpContext context)
+    {
+        var replacements = new Dictionary<string, MetadataV2Object>(StringComparer.Ordinal);
+        foreach (var item in request.Layers)
+        {
+            var (resource, resolutionError) = ResolveRelationshipResource(item.StorageLayerId, snapshot, context);
+            if (resource is null || resolutionError is not null)
+            {
+                return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
+                    resolutionError ?? "Layer could not be resolved."));
+            }
+
+            var (relationships, error) = BuildRelationships(item.StorageLayerId, resource,
+                new LayerRelationshipUpdateRequest { Relationships = item.Relationships }, snapshot, context);
+            if (error is not null)
+            {
+                return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, error));
+            }
+
+            if (!replacements.TryAdd(resource.Metadata.Id, resource with { Relationships = relationships }))
+            {
+                return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
+                    "Multiple layer entries resolve to the same resource. Supply each resource once."));
+            }
+        }
+
+        return (replacements, null);
+    }
+
+    private static async Task<(MetadataV2GraphSnapshot? Saved, IResult? Problem, bool Retry)> SaveRelationshipCandidateAsync(
+        (MetadataV2GraphSnapshot Snapshot, Dictionary<string, MetadataV2Object> Replacements) edit,
+        (HttpContext Context, IMetadataV2GraphStore GraphStore, string? ExpectedIfMatch) target,
+        CancellationToken cancellationToken)
+    {
+        ReciprocalRelationshipEdits.UpdateOtherSides(edit.Snapshot, edit.Replacements);
+        var candidate = edit.Snapshot.Graph with
+        {
+            Resources = edit.Snapshot.Graph.Resources.Select(resource =>
+                edit.Replacements.GetValueOrDefault(resource.Metadata.Id, resource)).ToArray(),
+            Revision = edit.Snapshot.Graph.Revision + 1,
+        };
+        if (!MetadataV2GraphValidator.Validate(candidate).IsValid)
+        {
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(target.Context, StatusCodes.Status400BadRequest,
+                "The relationship batch violates canonical metadata rules. Composite relationships require reciprocal declarations and read-only resources."), false);
+        }
+
+#if !HONUA_EXCLUDE_GEOSERVICES
+        if (ServiceRelationshipIdRule.DescribeIntroducedClash(
+            edit.Snapshot, new MetadataV2GraphSnapshot(candidate, edit.Snapshot.Etag, edit.Snapshot.LoadedAt), edit.Replacements.Keys) is { } clash)
+        {
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(target.Context, StatusCodes.Status400BadRequest, clash), false);
+        }
+#endif
+
+        try
+        {
+            return (await target.GraphStore.SaveAsync(candidate, edit.Snapshot.Etag, cancellationToken).ConfigureAwait(false), null, false);
+        }
+        catch (Exception ex) when (IsEtagMismatch(ex))
+        {
+            return target.ExpectedIfMatch is not null
+                ? (null, RelationshipsChangedProblem(target.Context), false)
+                : (null, null, true);
+        }
+    }
+
+    private static IResult RelationshipsChangedProblem(HttpContext context)
+        => ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status412PreconditionFailed,
+            "The catalog metadata changed since the relationships were read. Reload and retry.");
 
     // A layer that is not served stays editable, because a relationship id that the service already uses keeps it from being enabled.
     private static (MetadataV2Object? Resource, string? Error) ResolveRelationshipResource(

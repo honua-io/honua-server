@@ -70,7 +70,8 @@ public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateD
         await _fixture.DropSchemaAsync(_schema);
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task Reconcile_WhileVersionLockHeld_ThrowsLockContended()
     {
         var versionManager = CreateVersionManager();
@@ -88,7 +89,8 @@ public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateD
             .Which.VersionId.Should().Be(version.VersionId);
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task ConcurrentReconcileAndPost_AreSerializedByTheVersionLock()
     {
         var versionManager = CreateVersionManager();
@@ -110,7 +112,8 @@ public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateD
         result.CanPost.Should().BeTrue("the lock is free once the prior holder releases it");
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task AsyncReconcileJob_RunsToCompletion_AndIsPollable()
     {
         await using var provider = BuildServiceProvider();
@@ -132,7 +135,8 @@ public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateD
         terminal.ConflictCount.Should().Be(0);
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task AsyncReconcileJob_LockContended_TerminatesAsLockContended()
     {
         await using var provider = BuildServiceProvider();
@@ -153,7 +157,8 @@ public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateD
         terminal.Status.Should().Be(VersionJobStatus.LockContended);
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task AsyncReconcileJob_HostShuttingDown_TerminatesAsFailedWithShutdownMessage()
     {
         // the detached background job must observe IHostApplicationLifetime and
@@ -176,7 +181,8 @@ public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateD
         terminal.ErrorMessage.Should().Contain("shutting down");
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task Reconcile_AfterRestart_IsIdempotentAndResumesPendingConflicts()
     {
         var store = CreateFeatureStore();

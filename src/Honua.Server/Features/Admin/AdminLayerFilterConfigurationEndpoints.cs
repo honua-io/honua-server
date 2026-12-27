@@ -86,6 +86,15 @@ internal static class AdminLayerFilterConfigurationEndpoints
                 preview.ConflictDetail ?? "The layer id is published by more than one resource.");
         }
 
+        if (request.PermanentFilter is not null && preview.Resource is null)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context,
+                StatusCodes.Status400BadRequest,
+                "Invalid layer filter",
+                "Permanent filters are only supported on feature layers and tables.");
+        }
+
         var validationResult = ValidateAndBuildPermanentFilter(
             layerResult.Resource,
             request.PermanentFilter,

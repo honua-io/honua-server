@@ -7,6 +7,8 @@ using FluentAssertions;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
@@ -30,6 +32,8 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 [Protocol(TestProtocols.ImageServer)]
 public class ImageServerTileHandlerTests
 {
+    private static readonly long[] LockedRaster20 = [20L];
+
     private readonly TestMetadataV2GraphProvider _graphProvider = ImageServerTestFixtures.BuildGraphWithLayer(1);
     private readonly IRasterStore _rasterStore = Substitute.For<IRasterStore>();
     private readonly ImageServerTileHandler _handler;
@@ -321,6 +325,81 @@ public class ImageServerTileHandlerTests
         var context = CreateImageServerContext();
         var result = await _handler.GetImageTileAsync(context, 1, 0, 0, 0, "png");
         await AssertMissingTileAsync(context, result);
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
+    public async Task GetImageTileAsync_InvalidMosaicRule_ReturnsBadRequest()
+    {
+        var context = CreateImageServerContext();
+        var method = ImageServerMosaicRule.ToMosaicMethodWireValue("LockRaster");
+        var rule = JsonSerializer.Serialize(new { mosaicMethod = method });
+        context.Request.QueryString = new QueryString($"?mosaicRule={Uri.EscapeDataString(rule)}");
+
+        var result = await _handler.GetImageTileAsync(context, 1, 0, 0, 0, "png");
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
+        await _rasterStore.DidNotReceive()
+            .QueryRastersAsync(Arg.Any<int>(), Arg.Any<RasterSelectionQuery>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
+    public async Task GetImageTileAsync_LockRasterMosaicRule_RestrictsRastersAndDropsTimeFilter()
+    {
+        var first = CreateTestRasterInfo() with { Id = 10 };
+        var second = CreateTestRasterInfo() with { Id = 20 };
+        RasterSelectionQuery capturedQuery = default;
+        _rasterStore.QueryRastersAsync(
+                1,
+                Arg.Do<RasterSelectionQuery>(q => capturedQuery = q),
+                Arg.Any<CancellationToken>())
+            .Returns([first, second]);
+        _rasterStore.GetImageTileAsync(1, 20, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = [0x89], ContentType = "image/png", Width = 256, Height = 256, Srid = 3857 });
+
+        var licensing = Substitute.For<ILicenseEntitlementService>();
+        licensing.CheckEntitlement("raster.temporal-mosaic").Returns(new LicenseEntitlementDecision(
+            "raster.temporal-mosaic", true, default, default, RequiredEdition: null, UpgradeMessage: string.Empty));
+        var context = CreateImageServerContext(services => services.AddSingleton(licensing));
+        var method = ImageServerMosaicRule.ToMosaicMethodWireValue("LockRaster");
+        var rule = JsonSerializer.Serialize(new { mosaicMethod = method, lockRasterIds = LockedRaster20 });
+        context.Request.QueryString = new QueryString($"?time=1700000000000&mosaicRule={Uri.EscapeDataString(rule)}");
+
+        var result = await _handler.GetImageTileAsync(context, 1, 0, 0, 0, "png");
+
+        result.Should().BeOfType<FileContentHttpResult>();
+        capturedQuery.Timestamp.Should().BeNull();
+        capturedQuery.TimeStart.Should().BeNull();
+        await _rasterStore.Received(1).GetImageTileAsync(1, 20, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>());
+        await _rasterStore.DidNotReceive().GetMosaicImageTileAsync(
+            Arg.Any<int>(), Arg.Any<long[]>(), Arg.Any<RasterMergeStrategy>(),
+            Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<RasterFormat>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
+    public async Task GetImageTileAsync_NorthwestMosaicRule_ForwardsOrderingToStore()
+    {
+        var first = CreateTestRasterInfo() with { Id = 10 };
+        var second = CreateTestRasterInfo() with { Id = 20 };
+        _rasterStore.QueryRastersAsync(default, default, default).ReturnsForAnyArgs([first, second]);
+        RasterMosaicTileRequest capturedRequest = default;
+        _rasterStore.GetMosaicImageTileAsync(
+                Arg.Do<RasterMosaicTileRequest>(r => capturedRequest = r),
+                Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = [0x89], ContentType = "image/png", Width = 256, Height = 256, Srid = 3857 });
+
+        var context = CreateImageServerContext();
+        var method = ImageServerMosaicRule.ToMosaicMethodWireValue("NorthWest");
+        var rule = JsonSerializer.Serialize(new { mosaicMethod = method });
+        context.Request.QueryString = new QueryString($"?mosaicRule={Uri.EscapeDataString(rule)}");
+
+        var result = await _handler.GetImageTileAsync(context, 1, 0, 0, 0, "png");
+
+        result.Should().BeOfType<FileContentHttpResult>();
+        capturedRequest.Ordering.Should().Be(RasterMosaicOrdering.Northwest);
+        capturedRequest.RasterIds.Should().Equal(10, 20);
     }
 
     [UnitTest]

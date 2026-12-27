@@ -665,7 +665,8 @@ internal sealed class ODataCrudHandler(
                 Ieee754Compatible = ODataProtocolHeaders.IsIeee754CompatibleMediaType(context.Request.ContentType),
                 CallerSchema = replace
                     ? await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false)
-                    : null
+                    : null,
+                ReadbackMode = await ResolveUpdateReadbackModeAsync(context, layerValidation, effectiveToken).ConfigureAwait(false)
             }, effectiveToken);
         }
         if (result.IsSuccess)
@@ -1000,6 +1001,25 @@ internal sealed class ODataCrudHandler(
 
     private sealed record AuthorizedReadBinding(HttpContext Context,
         LayerValidationHelpers.MetadataV2ValidationResult Validation, int StorageLayerId);
+
+    private static async Task<ODataReadbackMode> ResolveUpdateReadbackModeAsync(
+        HttpContext context,
+        LayerValidationHelpers.MetadataV2ValidationResult layerValidation,
+        CancellationToken cancellationToken)
+    {
+        if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
+                context, layerValidation.Resource!, layerValidation.Service, AuthorizationOperation.Query, cancellationToken)
+            .ConfigureAwait(false))
+        {
+            return ODataReadbackMode.AcknowledgementOnly;
+        }
+
+        return await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                context, layerValidation.Resource!, cancellationToken)
+            .ConfigureAwait(false) is not null
+            ? ODataReadbackMode.Full
+            : ODataReadbackMode.AcknowledgementOnly;
+    }
 
     private static Task<IFeatureReader> ResolveMutationReaderAsync(
         AuthorizedReadBinding binding, CancellationToken cancellationToken)

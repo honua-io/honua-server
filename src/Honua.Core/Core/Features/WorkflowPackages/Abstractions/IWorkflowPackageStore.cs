@@ -16,6 +16,20 @@ public interface IWorkflowPackageStore
 
     Task<WorkflowPackage> SavePackageAsync(WorkflowPackage package, CancellationToken cancellationToken = default);
 
+    // Returns null, and changes nothing, when the stored draft was updated after ExpectedUpdatedAt.
+    async Task<WorkflowPackage?> TryUpdatePackageAsync(
+        WorkflowPackageUpdateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var existing = await GetPackageAsync(request.Package.PackageId, cancellationToken).ConfigureAwait(false);
+        if (existing is null || existing.UpdatedAt != request.ExpectedUpdatedAt)
+        {
+            return null;
+        }
+
+        return await SavePackageAsync(request.Package, cancellationToken).ConfigureAwait(false);
+    }
+
     // Version creation locks the draft and stores the validated hash, rejecting the call when the draft hash has changed.
     Task<WorkflowPackageVersion> CreateVersionAsync(
         string packageId,
@@ -65,4 +79,11 @@ public interface IWorkflowPackageStore
         string expectedDefinitionId,
         string replacementDefinitionId,
         CancellationToken cancellationToken = default);
+}
+
+public sealed record WorkflowPackageUpdateRequest
+{
+    public required WorkflowPackage Package { get; init; }
+
+    public required DateTimeOffset ExpectedUpdatedAt { get; init; }
 }
