@@ -17,7 +17,10 @@ public static class OgcCoveragesEndpoints
     {
         ArgumentNullException.ThrowIfNull(app);
 
+        // Discovery metadata is public by design; collection and coverage handlers enforce
+        // per-collection access via LayerValidationHelpers.*WithAccessV2Async.
         var group = app.MapGroup("/ogc/coverages")
+            .AllowAnonymous()
             .WithTags("OGC API - Coverages");
 
         MapMetadataEndpoints(group);
@@ -56,6 +59,7 @@ public static class OgcCoveragesEndpoints
     private static void MapOpenApiSpecEndpoints(RouteGroupBuilder group)
     {
         group.MapGet("/api", GetOpenApiSpec)
+            .AllowAnonymous()
             .WithDisplayName("Coverages API OpenAPI Specification Alias")
             .WithName("GetCoveragesOpenApiSpecAlias")
             .WithSummary("Get OpenAPI 3.0 specification for OGC API - Coverages")
@@ -69,6 +73,7 @@ public static class OgcCoveragesEndpoints
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
         group.MapGet("/openapi.json", GetOpenApiSpec)
+            .AllowAnonymous()
             .WithDisplayName("Coverages API OpenAPI Specification")
             .WithName("GetCoveragesOpenApiSpec")
             .WithSummary("Get OpenAPI 3.0 specification for OGC API - Coverages")
@@ -115,6 +120,7 @@ public static class OgcCoveragesEndpoints
     private static void MapCoverageDataEndpoints(RouteGroupBuilder group)
     {
         group.MapGet("/collections/{collectionId}/schema", GetSchema)
+            .AllowAnonymous()
             .WithDisplayName("Coverages API Collection Schema")
             .WithName("GetCoverageCollectionSchema")
             .WithSummary("Get field-selection schema for an OGC API - Coverages collection")
@@ -132,6 +138,7 @@ public static class OgcCoveragesEndpoints
         // parameters (bbox, bbox-crs, subset, scale-*, resolution, datetime, properties) and
         // must not be cached verbatim in shared caches; SharedCacheGuard enforces private, no-store.
         group.MapGet("/collections/{collectionId}/coverage", GetCoverage)
+            .AllowAnonymous()
             .WithDisplayName("Coverages API Collection Coverage")
             .WithName("GetCoverageCollectionCoverage")
             .WithSummary("Get coverage data for an OGC API - Coverages collection")
