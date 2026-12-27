@@ -33,7 +33,8 @@
       "tests/dotnet/Shared/SceneUnitSupport/CityGmlSceneFixtures.cs",
       "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
       "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
-      "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
+      "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
+      "src/Honua.Core/Core/Features/Federation/Services/FederationQueryPlanner.cs"
     ],
     "csproj": ""
   },

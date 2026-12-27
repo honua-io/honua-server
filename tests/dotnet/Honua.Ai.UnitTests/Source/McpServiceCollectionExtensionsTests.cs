@@ -244,4 +244,50 @@ public sealed partial class McpServiceCollectionExtensionsTests
         (await publisher.PublishMessage("unknown-session", "info", "honua.jobs", status.RootElement)).Should().BeFalse();
     }
 
+    [UnitTest]
+    public void AddMcpDataAccessSurface_WithSceneCatalogReaderButWithoutSceneCatalogFlag_DoesNotRegisterSceneTools()
+    {
+        var services = BuildBaseServices();
+        services.AddScoped(_ => Substitute.For<Honua.Core.Features.Scene.Abstractions.ISceneCatalogReader>());
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Capabilities:Experimental:serve.3d-tiles-scene:Enabled"] = "true"
+            })
+            .Build();
+
+        services.AddMcpDataAccessSurface(config);
+
+        RegisteredToolHandlers(services)
+            .Should().NotContain(new[]
+            {
+                typeof(Honua.Ai.Protocols.Mcp.SceneTools.SceneListTool),
+                typeof(Honua.Ai.Protocols.Mcp.SceneTools.SceneGetTool),
+                typeof(Honua.Ai.Protocols.Mcp.SceneTools.SceneResolveTool)
+            });
+    }
+
+    [UnitTest]
+    public void AddMcpDataAccessSurface_WithSceneCatalogReaderAndSceneCatalogFlag_RegistersSceneTools()
+    {
+        var services = BuildBaseServices();
+        services.AddScoped(_ => Substitute.For<Honua.Core.Features.Scene.Abstractions.ISceneCatalogReader>());
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Capabilities:Experimental:scene.catalog:Enabled"] = "true"
+            })
+            .Build();
+
+        services.AddMcpDataAccessSurface(config);
+
+        RegisteredToolHandlers(services)
+            .Should().Contain(new[]
+            {
+                typeof(Honua.Ai.Protocols.Mcp.SceneTools.SceneListTool),
+                typeof(Honua.Ai.Protocols.Mcp.SceneTools.SceneGetTool),
+                typeof(Honua.Ai.Protocols.Mcp.SceneTools.SceneResolveTool)
+            });
+    }
+
 }

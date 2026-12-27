@@ -265,4 +265,82 @@ public sealed class PostgresRasterStoreStretchTests
         bounds[0].Should().Be(new StretchBounds(0, 100));
         bounds[1].Should().Be(new StretchBounds(10, 200));
     }
+
+    [UnitTest]
+    public void BuildStretchedDisplayExpression_PngSingleBand_ClearsNoDataAndAddsAlphaMask()
+    {
+        var sql = PostgresRasterStore.BuildStretchedDisplayExpression(
+            "raster",
+            [new StretchBounds(10, 200)],
+            RasterFormat.PNG);
+
+        sql.Should().Contain("ST_SetBandNoDataValue(");
+        sql.Should().Contain("NULL::double precision");
+        sql.Should().Contain("ST_MapAlgebra(display_source.rast, 1, '8BUI', '255', 0)");
+    }
+
+    [UnitTest]
+    public void BuildStretchedDisplayExpression_PngThreeBand_ClearsNoDataAndAddsAlphaMask()
+    {
+        var sql = PostgresRasterStore.BuildStretchedDisplayExpression(
+            "raster",
+            [new StretchBounds(10, 200), new StretchBounds(10, 200), new StretchBounds(10, 200)],
+            RasterFormat.PNG);
+
+        sql.Should().Contain("ST_SetBandNoDataValue(");
+        sql.Should().Contain("ST_MapAlgebra(rast, 1, '8BUI', '255', 0)");
+        sql.Should().Contain("ST_NumBands(rast) = 4");
+        sql.Should().Contain("ST_BandNoDataValue(rast, 1) IS NOT NULL");
+        sql.Should().Contain("ELSE ST_SetBandNoDataValue(");
+    }
+
+    [UnitTest]
+    public void BuildStretchedDisplayExpression_PngThreeBandMosaic_UsesSourceNoDataCondition()
+    {
+        var sql = PostgresRasterStore.BuildStretchedDisplayExpression(
+            "raster",
+            [new StretchBounds(10, 200), new StretchBounds(10, 200), new StretchBounds(10, 200)],
+            new PostgresRasterStore.StretchedDisplayOptions
+            {
+                Format = RasterFormat.PNG,
+                SourceNoDataCondition = "source_has_nodata"
+            });
+
+        sql.Should().Contain("WHEN source_has_nodata THEN ST_AddBand(");
+        sql.Should().NotContain("ST_BandNoDataValue(rast, 1) IS NOT NULL");
+    }
+
+    [UnitTest]
+    public void BuildStretchedDisplayExpression_Jpeg_DoesNotAddAlphaMask()
+    {
+        var sql = PostgresRasterStore.BuildStretchedDisplayExpression(
+            "raster",
+            [new StretchBounds(10, 200)],
+            RasterFormat.JPEG);
+
+        sql.Should().NotContain("ST_AddBand");
+        sql.Should().NotContain("'255'");
+    }
+
+    [UnitTest]
+    public void BuildByteDisplayExpression_PngSignedAndFloatWithNoData_AddsAlphaMask()
+    {
+        var pngSql = PostgresRasterStore.BuildByteDisplayExpression("raster", 1, RasterFormat.PNG);
+        var jpegSql = PostgresRasterStore.BuildByteDisplayExpression("raster", 1, RasterFormat.JPEG);
+
+        pngSql.Should().Contain("IN ('8BSI', '16BSI', '32BSI', '32BF', '64BF')");
+        pngSql.Should().Contain("ST_BandNoDataValue(u.rast, 1) IS NOT NULL");
+        pngSql.Should().Contain("ST_MapAlgebra(u.rast, 1, '8BUI', '255', 0)");
+        jpegSql.Should().NotContain("'8BSI'");
+    }
+
+    [UnitTest]
+    public void BuildTileDisplayRasterExpression_PngUnstretched_ConvertsByteRange16BitRgbToBytes()
+    {
+        var sql = PostgresRasterStore.BuildTileDisplayRasterExpression(
+            "src.rast", "tile_ref.rast", RasterFormat.PNG, stretchBounds: null);
+
+        sql.Should().Contain("ST_BandPixelType(u.rast, 1) = '16BUI'");
+        sql.Should().Contain("ST_MapAlgebra(u.rast, 3, '8BUI'");
+    }
 }

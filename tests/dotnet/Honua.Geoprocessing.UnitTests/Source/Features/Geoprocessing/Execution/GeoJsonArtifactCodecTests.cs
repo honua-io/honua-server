@@ -154,6 +154,20 @@ public sealed class GeoJsonArtifactCodecTests
         Orientation.IsCCW(roundTripped.GetInteriorRingN(0).CoordinateSequence).Should().BeFalse();
     }
 
+    [UnitTheory]
+    [InlineData("""{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::26904"}}""", 26904)]
+    [InlineData("""{"type":"name","properties":{"name":"EPSG:3857"}}""", 3857)]
+    [InlineData("""{"type":"name","properties":{"name":"CRS84"}}""", 4326)]
+    public void TryParseJson_DeclaredGeoJsonCrs_AppliesSrid(string crsJson, int expectedSrid)
+    {
+        var json = $$$"""
+            {"type":"FeatureCollection","crs":{{{crsJson}}},"features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]}
+            """;
+
+        FeatureCollectionArtifact.TryParseJson(json, out var parsed, out var error).Should().BeTrue(error);
+        parsed.Should().ContainSingle().Which.Geometry.SRID.Should().Be(expectedSrid);
+    }
+
     private static IFeature[] BuildSampleFeatures(GeometryFactory factory)
     {
         var point3d = factory.CreatePoint(new CoordinateZ(10.5, 20.25, 30.75));

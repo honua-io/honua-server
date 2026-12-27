@@ -12,12 +12,17 @@ namespace Honua.Server.Features.Forms;
 
 internal static class FormPackageEndpoints
 {
+    private static bool HasFormPackageStore(IEndpointRouteBuilder endpoints)
+    {
+        var serviceInspector = endpoints.ServiceProvider.GetService<IServiceProviderIsService>();
+        return serviceInspector is null || serviceInspector.IsService(typeof(IFormPackageStore));
+    }
+
     public static IEndpointRouteBuilder MapFormPackageEndpoints(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
-        var serviceInspector = endpoints.ServiceProvider.GetService<IServiceProviderIsService>();
-        if (serviceInspector is not null && !serviceInspector.IsService(typeof(IFormPackageStore)))
+        if (!HasFormPackageStore(endpoints))
         {
             return endpoints;
         }
@@ -37,9 +42,10 @@ internal static class FormPackageEndpoints
 
         admin.MapPost("", HandleCreateDraft)
             .WithName("CreateFormDraft")
-            .WithSummary("Create a new Form Draft.")
+            .WithSummary("Create a new Form Draft (supports Idempotency-Key).")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .Produces<FormPackageVersion>(StatusCodes.Status201Created);
+            .Produces<FormPackageVersion>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         admin.MapFormXlsFormEndpoints();
 
@@ -79,15 +85,29 @@ internal static class FormPackageEndpoints
         admin.MapPost("/{formId}/versions/{formVersion:int}/publish", HandlePublish)
             .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
             .WithName("GoLiveFormDraft")
-            .WithSummary("Validate a Form Draft and go live with an immutable Released Version.")
+            .WithSummary("Validate a Form Draft and go live with an immutable Released Version (supports If-Match).")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .Produces<FormPackageVersion>();
+            .Produces<FormPackageVersion>()
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
 
         admin.MapPost("/{formId}/versions/{formVersion:int}/reopen", HandleReopen)
             .WithName("ReopenFormVersion")
-            .WithSummary("Create a new Form Draft from a Released Version.")
+            .WithSummary("Create a new Form Draft from a Released Version (supports Idempotency-Key).")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .Produces<FormPackageVersion>();
+            .Produces<FormPackageVersion>()
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        return endpoints;
+    }
+
+    public static IEndpointRouteBuilder MapFormPackageRuntimeEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+
+        if (!HasFormPackageStore(endpoints))
+        {
+            return endpoints;
+        }
 
         var runtime = endpoints.MapGroup("/api/v{version:apiVersion}/forms")
             .WithApiVersionSet()
@@ -95,6 +115,18 @@ internal static class FormPackageEndpoints
             .WithTags("Forms")
             .RequireAuthorization();
 
+        MapRuntimeReadEndpoints(runtime);
+        runtime.MapPost("/{formId}/submissions", HandleSubmit)
+            .WithName("SubmitForm")
+            .WithSummary("Submit field data and optional attachments for a Released Form Version.")
+            .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
+            .Produces<FormSubmissionResponse>();
+
+        return endpoints;
+    }
+
+    private static void MapRuntimeReadEndpoints(Asp.Versioning.Builder.IVersionedEndpointRouteBuilder runtime)
+    {
         runtime.MapGet("/{formId}", HandleGetRuntimeCurrent)
             .WithName("GetReleasedForm")
             .WithSummary("Get the current Released Form Version.")
@@ -119,14 +151,6 @@ internal static class FormPackageEndpoints
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Get]))
             .Produces<FormCompatibilityManifest>()
             .ProducesProblem(StatusCodes.Status404NotFound);
-
-        runtime.MapPost("/{formId}/submissions", HandleSubmit)
-            .WithName("SubmitForm")
-            .WithSummary("Submit field data and optional attachments for a Released Form Version.")
-            .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .Produces<FormSubmissionResponse>();
-
-        return endpoints;
     }
 
     private static Task<IResult> HandleListForms(

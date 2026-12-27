@@ -101,6 +101,39 @@ public sealed class GeoVolumesHandlerTests
         projection.TryProject(new(scene, Scene: null)).Should().BeNull();
     }
 
+    public static TheoryData<SceneExtent> MalformedExtents =>
+    [
+        new(10, 55, 11, 50, 0, 10),
+        new(10, 50, 11, 51, 90, 10),
+        new(-181, 50, 11, 51, 0, 10),
+        new(10, -91, 11, 51, 0, 10),
+        new(double.NaN, 50, 11, 51, 0, 10),
+        new(10, 50, 11, 51, 0, double.PositiveInfinity),
+    ];
+
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [MemberData(nameof(MalformedExtents))]
+    public void TryProject_MalformedExtent_IsOmitted(SceneExtent extent)
+    {
+        var scene = BuildScene() with { Extent = extent };
+        var projection = new GeoVolumeCollectionProjection(BuildServices("serve.3d-tiles-scene"), BaseUrl);
+
+        projection.TryProject(new(scene, Scene: null)).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void TryProject_AntimeridianCrossingExtent_IsPreserved()
+    {
+        var scene = BuildScene() with { Extent = new SceneExtent(179, -10, -179, 10, 0, 50) };
+        var projection = new GeoVolumeCollectionProjection(BuildServices("serve.3d-tiles-scene"), BaseUrl);
+
+        var collection = projection.TryProject(new(scene, Scene: null));
+
+        collection.Should().NotBeNull();
+        collection!.Extent.Spatial!.BoundingBox[0].Should().Equal(179, -10, 0, -179, 10, 50);
+    }
+
     [UnitTest]
     public void TryProject_HostedScene_LinksToTheExistingTilesetRoute()
     {

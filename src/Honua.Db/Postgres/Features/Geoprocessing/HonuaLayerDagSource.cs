@@ -84,7 +84,10 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
             stream = await ResolveStreamAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false);
         }
 
-        if (request.HasCanonicalSelectors || HasWatermark(request))
+        var canTranslateWhere = _selectionTranslator is not null
+            && resource is not null
+            && !string.IsNullOrWhiteSpace(request.Where);
+        if (request.HasCanonicalSelectors || HasWatermark(request) || canTranslateWhere)
         {
             query = await ApplyCanonicalSelectionAsync(request, resource, query, cancellationToken).ConfigureAwait(false);
         }

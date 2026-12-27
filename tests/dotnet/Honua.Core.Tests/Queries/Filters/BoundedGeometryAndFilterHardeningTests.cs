@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.TestKit.Attributes;
@@ -242,6 +243,21 @@ public sealed class BoundedGeometryAndFilterHardeningTests
             .WithMessage("*unsupported WKB geometry type*");
     }
 
+    [UnitTheory]
+    [InlineData(1002u | 0x40000000u)]
+    [InlineData(2001u | 0x80000000u)]
+    [InlineData(3003u | 0xC0000000u)]
+    public void EnsureWkbNestingDepth_MixedIsoAndEwkbDimensionFlags_FailsClosed(uint mixedTypeWord)
+    {
+        var wkb = BuildNestedGeometryCollectionWkb(1);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1, 4), mixedTypeWord);
+
+        var act = () => BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("*unsupported WKB geometry type*");
+    }
+
     [UnitTest]
     public void EnsureWkbNestingDepth_MalformedSiblingBeforeDeepNesting_FailsClosed()
     {
@@ -288,6 +304,18 @@ public sealed class BoundedGeometryAndFilterHardeningTests
             .WithMessage("*unbalanced parentheses*");
     }
 
+    [UnitTest]
+    public void WktCrsScope_FindMember_SkipsQuotedKeywordsAndMatchesTopLevelMember()
+    {
+        var quotedNoise = string.Concat(Enumerable.Repeat("PROJCS[", 20_000));
+        var wkt = $"COMPD_CS[\"{quotedNoise}\",PROJCS[\"Real\",GEOGCS[\"WGS84\"]]]";
+
+        var member = Honua.Core.Features.FileImport.Services.WktCrsScope.FindMember(wkt, "PROJCS");
+
+        member.Should().NotBeNull();
+        wkt[member!.Value.Start..(member.Value.End + 1)].Should().Be("PROJCS[\"Real\",GEOGCS[\"WGS84\"]]");
+    }
+
     private static string BuildNestedGeometryCollectionWkt(int depth)
         => string.Concat(Enumerable.Repeat("GEOMETRYCOLLECTION(", depth)) +
            "POINT(0 0)" +
@@ -312,5 +340,16 @@ public sealed class BoundedGeometryAndFilterHardeningTests
         BinaryPrimitives.WriteDoubleLittleEndian(point[13..21], 0.0);
         stream.Write(point);
         return stream.ToArray();
+    }
+
+    [UnitTheory]
+    [InlineData("objectid")]
+    [InlineData("object_id")]
+    public void FilterFieldSchema_ObjectIdAlias_ResolvesAsBigInteger(string fieldName)
+    {
+        var schema = FilterFieldSchema.From(new MetadataV2Object());
+
+        schema.TryGetFieldType(fieldName, out var fieldType).Should().BeTrue();
+        fieldType.Should().Be(MetadataV2FieldType.BigInteger);
     }
 }

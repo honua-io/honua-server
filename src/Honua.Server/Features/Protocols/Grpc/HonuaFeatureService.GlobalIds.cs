@@ -38,7 +38,10 @@ internal sealed partial class HonuaFeatureService
     }
 
     // Update and delete targets read through the caller's row-level view, keyed by object ID.
-    private readonly record struct VisibleEditTargets(FeatureEditBatch Batch, IReadOnlyDictionary<long, Feature> Stored);
+    private readonly record struct VisibleEditTargets(FeatureEditBatch Batch, IReadOnlyDictionary<long, Feature> Stored)
+    {
+        public List<FeatureEditHookRejection> MissingRows { get; init; } = [];
+    }
 
     private static Dictionary<long, string> StoredGlobalIds(IReadOnlyDictionary<long, Feature> stored, string? field)
     {
@@ -94,6 +97,10 @@ internal sealed partial class HonuaFeatureService
     private readonly record struct EditCall(Proto.ApplyEditsRequest Request, GrpcLayerContext Layer, ServerCallContext Context)
     {
         public bool HidesStoredValues { get; init; }
+
+        public bool ServiceRollbackOnFailure { get; init; }
+
+        public bool FailOnMissingTargets => Request.RollbackOnFailure || ServiceRollbackOnFailure;
     }
 
     // The layer's global-ID field when the caller may see it: not schema-hidden and not masked.

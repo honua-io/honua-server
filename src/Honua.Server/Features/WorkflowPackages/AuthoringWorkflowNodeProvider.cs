@@ -188,7 +188,7 @@ internal sealed class AuthoringWorkflowNodeProvider : IWorkflowNodeProvider
                 SupportsJob = true,
                 SupportsSchedule = true,
                 SupportsProcessEndpoint = false,
-                Executable = true
+                Executable = false
             },
             RuntimeHints = new WorkflowNodeRuntimeHints
             {

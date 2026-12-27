@@ -822,7 +822,7 @@ internal sealed partial class PostgresObservationStore
                 ValidateMembers(entitySet, existing);
             }
         }
-        var assignments = new List<string>();
+        var assignments = new List<(string Column, string Parameter)>();
         await using var command = new NpgsqlCommand { Connection = lease.Connection, Transaction = transaction };
         foreach (var column in Columns(entitySet))
         {
@@ -831,7 +831,7 @@ internal sealed partial class PostgresObservationStore
             var value = FindValue(patch, column.Name);
             if (value is null && column.Required && !column.AllowNull && !(entitySet == "Observations" && column.Name == "result")) throw new SensorThingsValidationException($"{column.Name} cannot be null.");
             var parameter = "v" + assignments.Count.ToString(CultureInfo.InvariantCulture);
-            assignments.Add(column.Column + "=@" + parameter);
+            assignments.Add((column.Column, parameter));
             command.Parameters.AddWithValue(parameter, column.Type, value is null ? entitySet == "Observations" && column.Name == "result" ? "null" : DBNull.Value : ConvertValue(entitySet, column, value));
         }
         if (entitySet == "Observations" && patch.TryGetPropertyValue("phenomenonTime", out var phenomenonTime))
@@ -846,12 +846,12 @@ internal sealed partial class PostgresObservationStore
                     throw new SensorThingsValidationException("phenomenonTime must be an ordered time interval.");
                 end = parsedEnd;
             }
-            assignments.Add("phenomenon_time_end=@end"); command.Parameters.AddWithValue("end", NpgsqlDbType.TimestampTz, end);
+            assignments.Add(("phenomenon_time_end", "end")); command.Parameters.AddWithValue("end", NpgsqlDbType.TimestampTz, end);
         }
         if (entitySet == "Observations" && patch.TryGetPropertyValue("result", out var result))
         {
             object numericResult = result is JsonValue numeric && numeric.TryGetValue<double>(out var number) ? number : DBNull.Value;
-            assignments.Add("result=@numericResult"); command.Parameters.AddWithValue("numericResult", NpgsqlDbType.Double, numericResult);
+            assignments.Add(("result", "numericResult")); command.Parameters.AddWithValue("numericResult", NpgsqlDbType.Double, numericResult);
         }
         var patchBudget = new DeepInsertBudget();
         foreach (var (navigation, column) in ForeignKeys(entitySet))
@@ -859,12 +859,12 @@ internal sealed partial class PostgresObservationStore
             if (!patch.TryGetPropertyValue(navigation, out var navigationValue)) continue;
             var related = await ResolveEntityAsync(tables, lease.Connection, transaction, SensorThingsRelationships.For(entitySet)[navigation].Target, navigationValue, 0, patchBudget, cancellationToken).ConfigureAwait(false);
             var parameter = "v" + assignments.Count.ToString(CultureInfo.InvariantCulture);
-            assignments.Add(column + "=@" + parameter); command.Parameters.AddWithValue(parameter, related);
-            if (entitySet == "Observations") assignments.Add((navigation == "Datastream" ? "datastream_reference_id" : "feature_of_interest_reference_id") + "=@" + parameter);
+            assignments.Add((column, parameter)); command.Parameters.AddWithValue(parameter, related);
+            if (entitySet == "Observations") assignments.Add((navigation == "Datastream" ? "datastream_reference_id" : "feature_of_interest_reference_id", parameter));
         }
         if (assignments.Count > 0)
         {
-            command.CommandText = $"UPDATE {tables.EntityTable(entitySet)} SET {string.Join(",", assignments)} WHERE id=@id{ObservationTimeClause(observationPhenomenonTime)}";
+            command.CommandText = BuildUpdateEntitySql(tables.EntityTable(entitySet), assignments, observationPhenomenonTime);
             command.Parameters.AddWithValue("id", id);
             BindObservationTime(command, observationPhenomenonTime);
             var updated = await ExecuteCatalogNonQueryAsync(command, cancellationToken).ConfigureAwait(false);
@@ -995,6 +995,40 @@ internal sealed partial class PostgresObservationStore
         await using var reader = await ExecuteCatalogReaderAsync(command, cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) times.Add(reader.GetFieldValue<DateTimeOffset>(0));
         return times;
+    }
+
+    internal static string BuildUpdateEntitySql(
+        string tableName,
+        IReadOnlyList<(string Column, string Parameter)> assignments,
+        DateTimeOffset? observationPhenomenonTime)
+    {
+        var sql = new System.Text.StringBuilder("UPDATE ");
+        sql.Append(tableName);
+        sql.Append(" SET ");
+        for (var i = 0; i < assignments.Count; i++)
+        {
+            var (column, parameter) = assignments[i];
+            if (!SchemaSearchPath.IsValidIdentifier(column))
+            {
+                throw new InvalidOperationException($"Invalid column identifier '{column}'.");
+            }
+
+            if (!SchemaSearchPath.IsValidIdentifier(parameter))
+            {
+                throw new InvalidOperationException($"Invalid parameter identifier '{parameter}'.");
+            }
+
+            if (i > 0)
+            {
+                sql.Append(',');
+            }
+
+            sql.Append(column).Append("=@").Append(parameter);
+        }
+
+        sql.Append(" WHERE id=@id");
+        sql.Append(ObservationTimeClause(observationPhenomenonTime));
+        return sql.ToString();
     }
 
     private static string ObservationTimeClause(DateTimeOffset? phenomenonTime) =>

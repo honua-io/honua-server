@@ -17,6 +17,16 @@ internal sealed record LayerUsageTarget
 
 internal static class LayerUsageRequestExtractor
 {
+    public static bool CouldServePublishedLayers(string path) =>
+        path.Contains("/services/", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("/collections/", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("/wms", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("/wfs", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("/wcs", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("/wmts", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("/ogc/", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("/tiles", StringComparison.OrdinalIgnoreCase);
+
     public static LayerUsageTarget? TryExtract(HttpRequest request)
     {
         var path = request.Path.Value ?? string.Empty;

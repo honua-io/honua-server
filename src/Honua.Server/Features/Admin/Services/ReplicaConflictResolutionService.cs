@@ -205,93 +205,24 @@ internal sealed partial class ReplicaConflictResolutionService
         // afterwards would already describe an edit the probe did not see, and the write would then
         // accept the very change the probe exists to reject; binding both to one snapshot makes them a
         // single decision.
-        string? expectedStateToken = null;
-        var expectedRowAbsent = false;
-        var tokenPersisted = true;
-        bool stale;
-        try
+        var preparation = new ResolutionPreparationContext
         {
-            if (_applier is not null &&
-                plan.Effect != ReplicaConflictResolutionEffect.None &&
-                claimed.StorageLayerId is { } tokenLayerId)
-            {
-                var snapshot = await _applier
-                    .CaptureStateTokenAsync(RowOf(claimed, tokenLayerId), cancellationToken)
-                    .ConfigureAwait(false);
-                expectedStateToken = snapshot.StateToken;
-                expectedRowAbsent = !snapshot.Exists;
-
-                // Durable IMMEDIATELY, before the probe runs. Capture plus probe can outlast the lease,
-                // and a recovery that took the claim over in that window would re-apply against a still
-                // null persisted token — i.e. with no precondition at all — and overwrite whatever
-                // arrived meanwhile.
-                tokenPersisted = await _conflictRepository.TryUpdateFinalizationStateAsync(
-                        new ReplicaConflictFinalizationUpdate(
-                            claimed.ConflictId,
-                            request.Actor,
-                            request.Action,
-                            claimed.ResolvedAt ?? default,
-                            WriteCommitted: null,
-                            ResolvedServerGeneration: null,
-                            Finalized: null,
-                            PreWriteStateToken: expectedStateToken,
-                            PreWriteRowAbsent: expectedRowAbsent),
-                        CancellationToken.None)
-                    .ConfigureAwait(false);
-                claimed = claimed with
-                {
-                    PreWriteStateToken = expectedStateToken,
-                    PreWriteRowAbsent = expectedRowAbsent,
-                };
-            }
-
-            stale = request.Action != ReplicaConflictResolutionAction.Defer &&
-                await HasPostConflictEditAsync(claimed, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex)
+            Claimed = claimed,
+            Plan = plan,
+            Request = request,
+            Activity = activity,
+        };
+        var prepared = await PrepareResolutionPlanAsync(preparation, cancellationToken)
+            .ConfigureAwait(false);
+        if (prepared.EarlyResult is { } earlyResult)
         {
-            // The claim already moved the record out of the reviewable state, but nothing has been
-            // written and — crucially — the staleness question is still unanswered. Leaving the claim
-            // would let a retry resume straight to finalization (no-write plans) or take the claim over
-            // with the check explicitly skipped, either way accepting or overwriting a post-conflict
-            // edit this probe was about to detect. Release with a fresh token: the request's own token
-            // is typically the thing that was cancelled.
-            await ReleaseClaimAsync(claimed, CancellationToken.None).ConfigureAwait(false);
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            throw;
+            return earlyResult;
         }
 
-        if (!tokenPersisted)
-        {
-            // The guarded update matched nothing, so this request no longer owns the claim: a retry
-            // took it over while the capture or probe was running. Continuing would write under an
-            // ownership another attempt now holds.
-            Log.ResolutionClaimLost(_logger, claimed.ConflictId);
-            activity?.SetStatus(ActivityStatusCode.Error, "claim-lost");
-            return Failure(ReplicaConflictResolutionStatus.AlreadyResolved, message: null);
-        }
-
-        if (stale)
-        {
-            // The feature moved after this conflict was recorded, so the captured conflict-time state
-            // is no longer a safe thing to write: applying it would silently clobber that newer edit.
-            await ReleaseClaimAsync(claimed, CancellationToken.None).ConfigureAwait(false);
-            if (claimed.ClientEditOutcomeUnknown)
-            {
-                // The post-base change may be the originating upload itself: its lost acknowledgement
-                // is exactly why this record cannot classify the outcome. Releasing it unchanged would
-                // make every retry rediscover that same change and answer Stale forever. Re-point the
-                // now-pending record at a stable snapshot of the state that actually exists, clear the
-                // ambiguous attribution, and require the operator to review that current state once.
-                await RebaselineAsync(claimed, CancellationToken.None).ConfigureAwait(false);
-            }
-            Log.ResolutionStale(
-                _logger, claimed.ConflictId, claimed.ServiceId, claimed.LayerId, claimed.ObjectId);
-            activity?.SetStatus(ActivityStatusCode.Error, "stale");
-            return Failure(
-                ReplicaConflictResolutionStatus.Stale,
-                "This feature was edited after the conflict was recorded, so applying the conflict-time resolution would overwrite that newer edit. Re-review the conflict against the current server state.");
-        }
+        claimed = prepared.Claimed;
+        plan = prepared.Plan;
+        var expectedStateToken = prepared.ExpectedStateToken;
+        var expectedRowAbsent = prepared.ExpectedRowAbsent;
 
         if (plan.Effect != ReplicaConflictResolutionEffect.None)
         {
@@ -833,6 +764,11 @@ internal sealed partial class ReplicaConflictResolutionService
             var snapshot = await _applier
                 .CaptureStateTokenAsync(row, cancellationToken)
                 .ConfigureAwait(false);
+            if (snapshot.HiddenByLayerFilter)
+            {
+                Log.ResolutionRebaselineSkipped(_logger, conflict.ConflictId);
+                return;
+            }
             var committedGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken)
                 .ConfigureAwait(false);
             var generation = await _changeTracker.GetCurrentGenerationAsync(cancellationToken)

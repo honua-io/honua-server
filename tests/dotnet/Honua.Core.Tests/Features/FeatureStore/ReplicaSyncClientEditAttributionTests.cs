@@ -518,6 +518,31 @@ public sealed partial class ReplicaSyncClientEditAttributionTests
                 "the overwrite must bind to state B captured in the durable envelope, not an earlier read");
     }
 
+    [UnitTest]
+    public async Task ApplyUpload_LastWriteWinsWithExpectedMaxGeneration_BindsAllDispatchedTargets()
+    {
+        var tracker = new RecordingChangeTracker();
+        var repository = new RecordingConflictRepository();
+        var service = new ReplicaSyncService(tracker, repository, NullLogger<ReplicaSyncService>.Instance);
+        var applier = new PartialFailureEditApplier(committedEditIndexes: [0, 1], failed: false);
+
+        var request = CreateRequest(
+            ImmutableArray.Create(
+                new ReplicaUploadEdit(FeatureEditOperationKind.Update, ObjectId: 7, Payload: null),
+                new ReplicaUploadEdit(FeatureEditOperationKind.Delete, ObjectId: 8, Payload: null))) with
+        {
+            ExpectedMaxGeneration = 42
+        };
+
+        await service.ApplyUploadAsync(request, applier, serverStateCapturer: new TokenCapturer());
+
+        applier.Preconditions.Should().BeEquivalentTo(new[]
+        {
+            new FeatureEditPrecondition { ObjectId = 7, ExpectedMaxGeneration = 42 },
+            new FeatureEditPrecondition { ObjectId = 8, ExpectedMaxGeneration = 42 }
+        });
+    }
+
     private sealed class AbaTokenCapturer : IReplicaServerStateCapturer
     {
         public Task<IReadOnlyDictionary<(int PublicLayerId, long ObjectId), ReplicaConflictServerStateCapture>> CaptureAsync(

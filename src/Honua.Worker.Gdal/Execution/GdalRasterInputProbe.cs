@@ -115,8 +115,11 @@ internal static class GdalRasterInputProbe
             var detail = string.IsNullOrWhiteSpace(commandResult.StandardError)
                 ? "GDAL could not open the input with the configured driver allowlist"
                 : GdalErrorSanitizer.Sanitize(commandResult.StandardError, request.Workspace);
+            var isTransientRemote = GdalRemoteInputScope.Classify([request.InputPath]).Remote
+                && IsTransientRemoteError(commandResult.StandardError);
+            var message = $"{prefix}: unable to verify raster input with GDAL ({detail}).";
             return RasterInputProbeResult.Rejected(
-                JobExecutionResult.InvalidInput($"{prefix}: unable to verify raster input with GDAL ({detail})."));
+                isTransientRemote ? JobExecutionResult.Failed(message) : JobExecutionResult.InvalidInput(message));
         }
 
         return AdmitOpenedInput(
@@ -353,6 +356,51 @@ internal static class GdalRasterInputProbe
             "CFLOAT64" => 128,
             _ => null,
         };
+    }
+
+    private static readonly string[] TransientRemoteMarkers =
+    [
+        "timed out",
+        "timeout",
+        "connection reset",
+        "connection refused",
+        "connection closed",
+        "temporarily unavailable",
+        "temporary failure",
+        "service unavailable",
+        "could not resolve host",
+        "failed to connect",
+        "recv failure",
+        "ssl connect error",
+        "slow down",
+        "throttl",
+        "try again",
+        "internalerror",
+        "requesttimeout",
+        "http response code: 408",
+        "http response code: 429",
+        "http response code: 500",
+        "http response code: 502",
+        "http response code: 503",
+        "http response code: 504",
+    ];
+
+    internal static bool IsTransientRemoteError(string? stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr))
+        {
+            return false;
+        }
+
+        foreach (var marker in TransientRemoteMarkers)
+        {
+            if (stderr.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string NormalizePrefix(string? errorPrefix)

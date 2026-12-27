@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using Honua.Core.Features.Edit.Receipts;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -72,7 +73,7 @@ internal sealed class EditReceiptClaim(IdempotencyPayloadStore payloads, Idempot
         KeyedEdit edit,
         CancellationToken cancellationToken)
     {
-        var begun = await FreeKeyOnFailureAsync(() => TryBeginAsync(writer, cancellationToken)).ConfigureAwait(false);
+        var begun = await FreeKeyOnFailureAsync(() => TryBeginAsync(writer, edit.Batch, cancellationToken)).ConfigureAwait(false);
         if (begun is not { } transaction)
         {
             return await FreeKeyOnFailureAsync(() => HoldAsync(cancellationToken)).ConfigureAwait(false)
@@ -98,11 +99,21 @@ internal sealed class EditReceiptClaim(IdempotencyPayloadStore payloads, Idempot
         }
     }
 
-    private static async Task<IFeatureWriterTransaction?> TryBeginAsync(IFeatureWriter writer, CancellationToken cancellationToken)
+    private static async Task<IFeatureWriterTransaction?> TryBeginAsync(
+        IFeatureWriter writer,
+        FeatureEditBatch batch,
+        CancellationToken cancellationToken)
     {
+        // Expected-generation preconditions read the row's latest change generation after acquiring FOR UPDATE.
+        // ReadCommitted lets that read observe the winning writer and report a precondition conflict instead of 40001.
+        var hasExpectedGeneration = !batch.Preconditions.IsDefaultOrEmpty &&
+            batch.Preconditions.Any(static p => p.ExpectedMaxGeneration.HasValue);
+        var isolationLevel = hasExpectedGeneration
+            ? IsolationLevel.ReadCommitted
+            : IsolationLevel.RepeatableRead;
         try
         {
-            return await writer.BeginTransactionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            return await writer.BeginTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
         }
         catch (NotSupportedException)
         {

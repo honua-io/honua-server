@@ -105,4 +105,28 @@ public sealed class ODataCrudServiceWriteAcknowledgementTests
         result.ETag.Should().BeNull();
         result.Data.Should().ContainKey("ObjectId").WhoseValue.Should().Be(ObjectId);
     }
+
+    [UnitTest]
+    public async Task UpdateFeatureAsync_WhenReadbackIsAcknowledgementOnly_OmitsRowDataAndKeepsMutationFeature()
+    {
+        var writer = SucceedingUpdateWriter();
+        var stored = Feature.Create(ObjectId, null, ImmutableDictionary<string, object?>.Empty.Add("name", "secret-north"));
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(Arg.Any<int>(), ObjectId, Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult<Feature?>(stored));
+        var service = CreateCommittedService(reader, writer);
+
+        var result = await service.UpdateFeatureAsync(
+            new ODataUpdateRequest(LayerId, ObjectId, Payload(new Dictionary<string, object?> { ["name"] = "secret-south" }),
+                "https://example.test", null, null, LayerId, false, CreateNamedResource(), reader)
+            {
+                ReadbackMode = ODataReadbackMode.AcknowledgementOnly
+            },
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.ETag.Should().BeNull();
+        result.Data!.Keys.Should().BeEquivalentTo("LayerId", "ObjectId");
+        result.MutationFeature.Should().NotBeNull();
+    }
 }

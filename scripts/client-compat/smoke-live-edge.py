@@ -27,6 +27,9 @@ from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from feature_response_checks import parse_json_object  # noqa: E402
+
 MAX_BODY_BYTES = 65536
 ACCEPTABLE_ORIGIN_STATUSES = (HTTPStatus.OK, HTTPStatus.NOT_FOUND)
 STRICT_OK_STATUSES = (HTTPStatus.OK,)
@@ -201,16 +204,25 @@ def _check_rest_catalog(config: SmokeConfig, fetcher: HttpFetcher) -> ProbeResul
     resp, ms = _timed_fetch(config, _FetchTarget("/rest/services?f=json"), fetcher)
     if resp.error:
         return _error_result("rest_services_catalog", ms, f"request error: {resp.error}")
-    try:
-        parsed = json.loads(resp.body.decode("utf-8", errors="replace")) if resp.status == HTTPStatus.OK else None
-    except ValueError:
-        parsed = None
-    ok = resp.status == HTTPStatus.OK and isinstance(parsed, dict)
-    detail = "valid GeoServices catalog JSON" if ok else f"status={resp.status} (invalid or non-200)"
+    error_detail = _geoservices_body_error(resp)
+    ok = resp.status == HTTPStatus.OK and error_detail is None
+    detail = "valid GeoServices catalog JSON" if ok else (
+        error_detail or f"status={resp.status} (invalid or non-200)"
+    )
     return ProbeResult(
         name="rest_services_catalog", passed=ok, status=resp.status,
         duration_ms=ms, waf_blocked=_is_waf_block(resp), detail=detail,
     )
+
+
+def _geoservices_body_error(resp: HttpResponse) -> str | None:
+    if resp.status != HTTPStatus.OK:
+        return None
+    try:
+        parse_json_object(resp.body)
+        return None
+    except ValueError as exc:
+        return f"HTTP {resp.status} GeoServices error: {exc}"
 
 
 def _check_wmts_uppercase(config: SmokeConfig, fetcher: HttpFetcher) -> ProbeResult:
@@ -233,8 +245,9 @@ def _check_waf_query_probe(probe: tuple[str, str], config: SmokeConfig, fetcher:
         return _error_result(name, ms, f"request error: {resp.error}")
     if _is_waf_block(resp):
         return _waf_result(name, ms, resp)
-    ok = HTTPStatus.OK <= resp.status < HTTPStatus.INTERNAL_SERVER_ERROR
-    detail = f"HTTP {resp.status} (not WAF-blocked)" if ok else f"unexpected server error HTTP {resp.status}"
+    error_detail = _geoservices_body_error(resp) if name.startswith("waf_where_") else None
+    ok = HTTPStatus.OK <= resp.status < HTTPStatus.INTERNAL_SERVER_ERROR and error_detail is None
+    detail = error_detail or (f"HTTP {resp.status} (not WAF-blocked)" if ok else f"unexpected server error HTTP {resp.status}")
     return ProbeResult(name=name, passed=ok, status=resp.status, duration_ms=ms, waf_blocked=False, detail=detail)
 
 
@@ -254,8 +267,9 @@ def _score_ua_response(spec: tuple[str, tuple[int, ...]], resp: HttpResponse, ms
         return _error_result(name, ms, f"request error: {resp.error}")
     if _is_waf_block(resp):
         return _waf_result(name, ms, resp)
-    ok = resp.status in expected_statuses
-    detail = f"HTTP {resp.status}" if ok else f"unexpected HTTP {resp.status}"
+    error_detail = _geoservices_body_error(resp) if name.endswith("_rest_services") else None
+    ok = resp.status in expected_statuses and error_detail is None
+    detail = error_detail or (f"HTTP {resp.status}" if ok else f"unexpected HTTP {resp.status}")
     return ProbeResult(name=name, passed=ok, status=resp.status, duration_ms=ms, waf_blocked=False, detail=detail)
 
 

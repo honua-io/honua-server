@@ -3,6 +3,8 @@
 
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Licensing.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -87,7 +89,18 @@ internal static class ControlPlaneReconcileRegistration
     // scheduler entrypoint can drive each once on a host that runs no timers.
     public static IServiceCollection AddExecutionJobReconciliation(this IServiceCollection services)
     {
-        services.TryAddSingleton<IExecutionJobReconciler, ExecutionJobReconciler>();
+        services.TryAddSingleton<IExecutionJobReconciler>(sp => new ExecutionJobReconciler(
+            sp.GetRequiredService<IExecutionJobStore>(),
+            sp.GetServices<IBatchComputeBackend>(),
+            sp.GetRequiredService<IUniversalProgressStore>(),
+            sp.GetRequiredService<ILogger<ExecutionJobReconciler>>(),
+            sp.GetService<ILicenseOperationPolicy>(),
+            sp.GetServices<IJobTerminalCallback>(),
+            sp.GetServices<IExecutionJobRetryGuard>(),
+            sp.GetService<IJobStoreClock>())
+        {
+            LogStore = sp.GetService<IExecutionLogStore>(),
+        });
         services.TryAddSingleton<ExecutionJobBackstopSweepService>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScheduledTickHandler, JobStoreRetentionScheduledTickHandler>());
         return services;

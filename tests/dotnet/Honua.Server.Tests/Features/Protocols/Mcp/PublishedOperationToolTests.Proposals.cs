@@ -38,7 +38,9 @@ public sealed partial class PublishedOperationToolTests
             catalog, [executor],
             new AllowAllPolicyDecisionPoint(), TimeProvider.System, bridge);
         var tool = new PublishedOperationTool(descriptor, "cat-v6662", NullLogger.Instance);
-        tool.Describe().Description.Should().Contain("proposal only").And.Contain("separately authenticated");
+        tool.Describe().Description.Should().Contain("proposal only")
+            .And.Contain("Console with an interactive sign-in")
+            .And.NotContain("separately authenticated");
         var authorization = ProposalAuthorization();
         var http = Context(dispatcher, authorization: authorization, roles: ["admin"]);
         http.Request.Headers["Idempotency-Key"] = "fixture-6662";
@@ -208,13 +210,22 @@ public sealed partial class PublishedOperationToolTests
             .ToArray();
 
         operatorGated.Should().NotBeEmpty();
+        AssertOperatorGateProposalDescriptions(operatorGated);
+    }
+
+    private static void AssertOperatorGateProposalDescriptions(IEnumerable<PublishedOperationTool> operatorGated)
+    {
         foreach (var tool in operatorGated)
         {
             tool.Resumes(McpRequestStateKind.Approval).Should().BeTrue(
                 $"{tool.Name} is an advertised OperatorGate tool backed by an approval mapper and must file a proposal instead of dead-ending");
             tool.Describe().Description.Should().Contain(
                 "proposal only",
-                $"{tool.Name} must advertise proposal-only behavior");
+                $"{tool.Name} must advertise proposal-only behavior")
+                .And.Contain("Console with an interactive sign-in")
+                .And.NotContain("separately authenticated")
+                .And.NotContain("separate approver")
+                .And.NotContain("separate principal");
         }
     }
 

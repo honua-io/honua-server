@@ -23,18 +23,31 @@ internal sealed partial class PostgresRasterStore
         public int[]? Bands { get; init; }
     }
 
+    private readonly record struct DefaultDisplayStretchRequest
+    {
+        public required string RasterExpression { get; init; }
+
+        public required SourceRangeRequest Source { get; init; }
+
+        public required RasterFormat Format { get; init; }
+    }
+
     // PNG and JPEG carry 8-bit samples, so a picture of a deeper raster with no rendering rule gets
     // the same automatic stretch as a tile. TIFF, COG and raw output keep the source values.
     private async Task<string> ApplyDefaultDisplayStretchAsync(
-        string rasterExpr,
-        SourceRangeRequest source,
+        DefaultDisplayStretchRequest request,
         CancellationToken cancellationToken)
     {
-        var stats = await ReadDisplayStatisticsAsync(source, cancellationToken).ConfigureAwait(false);
-        return BuildDefaultDisplayExpression(rasterExpr, stats);
+        var stats = await ReadDisplayStatisticsAsync(request.Source, cancellationToken).ConfigureAwait(false);
+        return BuildDefaultDisplayExpression(request.RasterExpression, stats, request.Format);
     }
 
-    private static string BuildDefaultDisplayExpression(string rasterExpression, RasterStatistics[] stats)
+    private static string BuildDefaultDisplayExpression(
+        string rasterExpression, RasterStatistics[] stats, RasterFormat format)
+        => BuildDefaultDisplayExpression(rasterExpression, stats, new StretchedDisplayOptions { Format = format });
+
+    private static string BuildDefaultDisplayExpression(
+        string rasterExpression, RasterStatistics[] stats, StretchedDisplayOptions options)
     {
         if (stats.Length == 0)
         {
@@ -42,21 +55,67 @@ internal sealed partial class PostgresRasterStore
         }
 
         return DefaultDisplayStretch.Resolve(stats) is { } bounds
-            ? BuildStretchedDisplayExpression(rasterExpression, bounds)
-            : BuildByteDisplayExpression(rasterExpression, stats.Length);
+            ? BuildStretchedDisplayExpression(rasterExpression, bounds, options)
+            : BuildByteDisplayExpression(rasterExpression, stats.Length, options.Format);
+    }
+
+    private const string MergedSourceHasNoDataColumn = "source_has_nodata";
+
+    private const string SourceHasNoDataSql =
+        "COALESCE(bool_or(ST_BandNoDataValue(rast, 1) IS NOT NULL "
+        + "OR (ST_NumBands(rast) >= 2 AND ST_BandNoDataValue(rast, 2) IS NOT NULL) "
+        + "OR (ST_NumBands(rast) >= 3 AND ST_BandNoDataValue(rast, 3) IS NOT NULL)), FALSE)";
+
+    internal readonly record struct StretchedDisplayOptions
+    {
+        public required RasterFormat Format { get; init; }
+
+        public string? SourceNoDataCondition { get; init; }
     }
 
     // A 16-bit PNG scales samples to 65535, so samples already inside the 8-bit range would be nearly
-    // black. The encoder narrows the other pixel types itself.
-    private static string BuildByteDisplayExpression(string rasterExpression, int colorBands)
+    // black. Signed and float rasters with NoData inside the 8-bit range lose their mask when GDAL
+    // clamps negative NoData to 0, so PNG emits an explicit validity alpha band for them.
+    internal static string BuildByteDisplayExpression(
+        string rasterExpression, int colorBands, RasterFormat format = RasterFormat.PNG)
     {
         var bands = string.Join(", ", Enumerable.Range(1, colorBands).Select(BuildByteBandExpression));
         var bytes = $"ST_AddBand(NULL::raster, ARRAY[{bands}]::raster[])";
         var withAlpha = colorBands == DefaultDisplayStretch.ColorBands
             ? $"CASE WHEN ST_NumBands(u.rast) = 4 THEN ST_AddBand({bytes}, {BuildByteAlphaExpression("u.rast", 4)}) ELSE {bytes} END"
             : bytes;
+        var maskedBranch = format == RasterFormat.PNG
+            ? $"WHEN ST_BandPixelType(u.rast, 1) IN ('8BSI', '16BSI', '32BSI', '32BF', '64BF') "
+                + $"AND ST_BandNoDataValue(u.rast, 1) IS NOT NULL THEN {BuildMaskedByteDisplayExpression("u.rast", colorBands)} "
+            : string.Empty;
         return $"(WITH u AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
-            + $"SELECT CASE WHEN ST_BandPixelType(u.rast, 1) = '16BUI' THEN {withAlpha} ELSE u.rast END FROM u)";
+            + $"SELECT CASE WHEN ST_BandPixelType(u.rast, 1) = '16BUI' THEN {withAlpha} {maskedBranch}ELSE u.rast END FROM u)";
+    }
+
+    private static string BuildMaskedByteDisplayExpression(string raster, int colorBands)
+    {
+        var bands = string.Join(", ", Enumerable.Range(1, colorBands).Select(band =>
+        {
+            var bandText = band.ToString(CultureInfo.InvariantCulture);
+            return $"ST_SetBandNoDataValue(ST_MapAlgebra({raster}, {bandText}, '8BUI', 'LEAST(255.0, GREATEST(0.0, [rast.val]))', 0), 1, NULL::double precision)";
+        }));
+        var alpha = BuildValidMaskAlphaBand(raster);
+        return $"ST_AddBand(NULL::raster, ARRAY[{bands}, {alpha}]::raster[])";
+    }
+
+    private static string BuildValidMaskAlphaBand(string raster)
+        => $"ST_SetBandNoDataValue(ST_MapAlgebra({raster}, 1, '8BUI', '255', 0), 1, NULL::double precision)";
+
+    private static string ClearBandNoData(string raster, int bandCount)
+    {
+        var current = raster;
+        for (var band = 1; band <= bandCount; band++)
+        {
+            var bandText = band.ToString(CultureInfo.InvariantCulture);
+            current = $"ST_SetBandNoDataValue({current}, {bandText}, NULL::double precision)";
+        }
+
+        return current;
     }
 
     // A NoData value that does not fit a byte moves to 0, and valid black moves to 1 to stay opaque.
@@ -127,12 +186,55 @@ internal sealed partial class PostgresRasterStore
 
     // Three bounds over four bands means the display selection kept a recorded alpha band. Opacity
     // is an absolute scale, so it is converted to bytes instead of stretched over its observed range.
-    internal static string BuildStretchedDisplayExpression(string rasterExpression, IReadOnlyList<StretchBounds> bounds)
-        => bounds.Count != DefaultDisplayStretch.ColorBands
-            ? BuildStretchedRasterExpression(rasterExpression, bounds)
-            : $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast), "
+    // On PNG, stretched bands clear their inherited 0 NoData and carry an explicit validity alpha
+    // band when a color band defines NoData, so a valid minimum (mapped to 0) stays opaque black
+    // while missing samples stay transparent and NoData-free RGB stays 3-band opaque.
+    internal static string BuildStretchedDisplayExpression(
+        string rasterExpression,
+        IReadOnlyList<StretchBounds> bounds,
+        RasterFormat format = RasterFormat.TIFF)
+        => BuildStretchedDisplayExpression(rasterExpression, bounds, new StretchedDisplayOptions { Format = format });
+
+    internal static string BuildStretchedDisplayExpression(
+        string rasterExpression,
+        IReadOnlyList<StretchBounds> bounds,
+        StretchedDisplayOptions options)
+    {
+        if (options.Format != RasterFormat.PNG)
+        {
+            return bounds.Count != DefaultDisplayStretch.ColorBands
+                ? BuildStretchedRasterExpression(rasterExpression, bounds)
+                : $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast), "
+                    + $"display_colors AS MATERIALIZED (SELECT rast, {BuildStretchedRasterExpression("display_source.rast", bounds)} AS colors FROM display_source) "
+                    + $"SELECT CASE WHEN ST_NumBands(rast) = 4 THEN ST_AddBand(colors, {BuildByteAlphaExpression("rast", 4)}) ELSE colors END FROM display_colors)";
+        }
+
+        if (bounds.Count == 1)
+        {
+            var gray = BuildStretchedRasterExpression("display_source.rast", bounds);
+            var masked = $"ST_AddBand(ST_SetBandNoDataValue({gray}, 1, NULL::double precision), {BuildValidMaskAlphaBand("display_source.rast")}, 1)";
+            return $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
+                + $"SELECT CASE WHEN ST_NumBands(display_source.rast) = 1 THEN {masked} ELSE {gray} END FROM display_source)";
+        }
+
+        if (bounds.Count == DefaultDisplayStretch.ColorBands)
+        {
+            var colors = ClearBandNoData("colors", DefaultDisplayStretch.ColorBands);
+            var recordedAlpha = $"ST_SetBandNoDataValue({BuildByteAlphaExpression("rast", 4)}, 1, NULL::double precision)";
+            var validityAlpha = BuildValidMaskAlphaBand("rast");
+            var hasNoData = options.SourceNoDataCondition
+                ?? "ST_BandNoDataValue(rast, 1) IS NOT NULL "
+                    + "OR ST_BandNoDataValue(rast, 2) IS NOT NULL "
+                    + "OR ST_BandNoDataValue(rast, 3) IS NOT NULL";
+            return $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast), "
                 + $"display_colors AS MATERIALIZED (SELECT rast, {BuildStretchedRasterExpression("display_source.rast", bounds)} AS colors FROM display_source) "
-                + $"SELECT CASE WHEN ST_NumBands(rast) = 4 THEN ST_AddBand(colors, {BuildByteAlphaExpression("rast", 4)}) ELSE colors END FROM display_colors)";
+                + $"SELECT CASE WHEN ST_NumBands(rast) = 4 THEN ST_AddBand({colors}, {recordedAlpha}) "
+                + $"WHEN {hasNoData} THEN ST_AddBand({colors}, {validityAlpha}) "
+                + $"ELSE {colors} END FROM display_colors)";
+        }
+
+        return BuildStretchedRasterExpression(rasterExpression, bounds);
+    }
 
     private static string BuildByteAlphaExpression(string raster, int band)
     {

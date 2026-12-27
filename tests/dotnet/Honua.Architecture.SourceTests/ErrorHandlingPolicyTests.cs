@@ -112,8 +112,6 @@ public sealed class ErrorHandlingPolicyTests
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Operations", "Status", "OperateStatusEndpoints.cs"),
         // Pure route wiring; request validation and error shaping live in SpatialAnalyticsRequestHandlers.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "SpatialAnalytics", "SpatialAnalyticsEndpoints.cs"),
-        // Delegates layer-not-found and access errors to LayerValidationHelpers.ValidationProtocol.ProblemJson.
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Tiles", "TileJsonEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "StaticMap", "StaticMapEndpoints.cs"),
         // Pure DTO mapping partial for TemporalHistorySlicesEndpoints.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Temporal", "TemporalHistorySlicesEndpoints.Mapping.cs"),

@@ -117,7 +117,8 @@ public sealed class VolatileOperationInstanceStore : IOperationInstanceStore
     }
 
     private static bool IsActive(OperationHandle envelope)
-        => envelope.Status is OperationHandleStatus.Accepted
+        => envelope.PendingReconciliationAudit is not null
+            || envelope.Status is OperationHandleStatus.Accepted
             or OperationHandleStatus.Queued
             or OperationHandleStatus.Running
             or OperationHandleStatus.RequiresApproval;

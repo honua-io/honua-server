@@ -99,6 +99,7 @@ public static class Fes20Parser
 
     public static XElement ParseFilterDocument(string filterXml)
     {
+        EnsureWithinGuard(() => FilterParserGuard.EnsureFilterTextLength(filterXml));
         try
         {
             var doc = RemoteXmlDocumentParser.ParseProhibitingDtd(filterXml, LoadOptions.None);

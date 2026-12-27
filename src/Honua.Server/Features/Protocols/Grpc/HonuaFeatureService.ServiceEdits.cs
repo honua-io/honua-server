@@ -60,7 +60,10 @@ internal sealed partial class HonuaFeatureService
             var layer = await ValidateGrpcLayerAsync(request.ServiceId, edit.LayerId, context.CancellationToken)
                 .ConfigureAwait(false);
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
-            result[index] = await PrepareGrpcEditAsync(new EditCall(edit, layer, context)).ConfigureAwait(false);
+            result[index] = await PrepareGrpcEditAsync(new EditCall(edit, layer, context)
+            {
+                ServiceRollbackOnFailure = request.RollbackOnFailure
+            }).ConfigureAwait(false);
             creates.AddRange(result[index].Batch.Creates);
             updates.AddRange(result[index].Batch.Updates);
             deletes.AddRange(result[index].Batch.Deletes);

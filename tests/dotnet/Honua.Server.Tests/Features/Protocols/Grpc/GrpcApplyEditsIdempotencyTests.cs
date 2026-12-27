@@ -14,6 +14,7 @@ using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Backpressure;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -448,8 +449,16 @@ public sealed class GrpcApplyEditsIdempotencyTests
         var first = async () => await harness.Service.ApplyEdits(AddRequest(), harness.Context(user, tenantId: null));
         var retry = async () => await harness.Service.ApplyEdits(AddRequest(), harness.Context(user, tenantId: null));
 
-        (await first.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.Aborted);
-        (await retry.Should().ThrowAsync<RpcException>()).Which.Status.Detail.Should().Contain("may have committed");
+        var firstException = (await first.Should().ThrowAsync<RpcException>()).Which;
+        firstException.StatusCode.Should().Be(StatusCode.Aborted);
+        firstException.Trailers.Single(entry => entry.Key == BackpressureMetadata.ErrorCodeKey).Value
+            .Should().Be(HonuaFeatureService.CommitOutcomeUnknownErrorCode);
+
+        var retryException = (await retry.Should().ThrowAsync<RpcException>()).Which;
+        retryException.StatusCode.Should().Be(StatusCode.Aborted);
+        retryException.Status.Detail.Should().Contain("may have committed");
+        retryException.Trailers.Single(entry => entry.Key == BackpressureMetadata.ErrorCodeKey).Value
+            .Should().Be(HonuaFeatureService.CommitOutcomeUnknownErrorCode);
         harness.WriteCount.Should().Be(1);
     }
 

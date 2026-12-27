@@ -148,7 +148,8 @@ internal sealed class McpOperatorReadService(
     private async Task<ProposalPage> ReadActiveProposalsAsync(ClaimsPrincipal principal, ProposalFilter filter, CancellationToken cancellationToken)
     {
         var proposals = await RequireProposalStore().ListActiveAsync(filter.Kind, cancellationToken).ConfigureAwait(false);
-        var visible = proposals.Where(proposal => IsVisible(principal, filter, proposal));
+        var visible = proposals.Where(proposal =>
+            !OperationProposalStatuses.HasEnded(proposal.Status) && IsVisible(principal, filter, proposal));
         return new(await ListedProposalSettlement.KeepApprovableAsync(visible, services, cancellationToken).ConfigureAwait(false));
     }
 
@@ -235,7 +236,7 @@ internal sealed class McpOperatorReadService(
         RequestedBy = proposal.RequestedBy,
         RequestedByAgent = proposal.RequestedByAgent,
         FindingId = proposal.AutonomyMetadata?.FindingId,
-        Summary = proposal.Plan.Summary,
+        Summary = ProposalContentView.SummaryOf(proposal),
         ResolutionReason = proposal.ResolutionReason,
         RiskLevel = proposal.Plan.RiskLevel.ToString(),
         CreatedAt = proposal.CreatedAt,

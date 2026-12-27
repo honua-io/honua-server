@@ -985,6 +985,11 @@
         "capability": "serve.wmts"
       },
       {
+        "clientLane": "js",
+        "protocol": "terrain-rgb",
+        "capability": "raster.terrain-rgb"
+      },
+      {
         "clientLane": "js-cesium",
         "protocol": "wms",
         "capability": "serve.wms"

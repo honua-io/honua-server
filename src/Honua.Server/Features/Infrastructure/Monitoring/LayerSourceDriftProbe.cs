@@ -24,6 +24,8 @@ internal sealed record LayerSourceDriftScanResult(IReadOnlyList<LayerSourceDrift
     public int FailedLayerChecks { get; init; }
 
     public IReadOnlyList<int> UncheckedLayerIds { get; init; } = [];
+
+    public DateTimeOffset? OldestObservedAt { get; init; }
 }
 
 internal interface ILayerSourceDriftProbe
@@ -37,6 +39,7 @@ internal sealed class LayerValidationSourceDriftProbe(
     LayerSourceDriftSweep sweep) : ILayerSourceDriftProbe
 {
     internal const int MaxLayersPerPass = 200;
+    private const int MaxConcurrentConnections = 4;
 
     internal static readonly TimeSpan PassTimeLimit = TimeSpan.FromSeconds(20);
     internal static readonly TimeSpan LayerTimeLimit = TimeSpan.FromSeconds(10);
@@ -81,31 +84,61 @@ internal sealed class LayerValidationSourceDriftProbe(
     {
         using var passLimit = new CancellationTokenSource(PassTimeLimit, sweep.Clock);
         using var pass = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, passLimit.Token);
-        var inspected = 0;
-        foreach (var layerId in sweep.LeastRecentlyInspectedFirst(layerIds))
+        var ordered = sweep.LeastRecentlyInspectedFirst(layerIds);
+        var groups = ordered
+            .GroupBy(id => bindings[id].ConnectionId ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var context = new DriftPassContext
         {
-            var connectionId = bindings[layerId].ConnectionId;
+            PassLimit = passLimit,
+            PassToken = pass.Token,
+            CallerToken = cancellationToken,
+        };
+        await Parallel.ForEachAsync(
+            groups,
+            new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentConnections, CancellationToken = cancellationToken },
+            async (group, _) => await InspectConnectionGroupAsync(group, context).ConfigureAwait(false))
+            .ConfigureAwait(false);
+    }
+
+    private async Task InspectConnectionGroupAsync(
+        IGrouping<string, int> group,
+        DriftPassContext context)
+    {
+        var connectionId = group.Key.Length == 0 ? null : group.Key;
+        foreach (var layerId in group)
+        {
             if (sweep.IsAwaitingRetry(connectionId))
             {
                 sweep.RecordSkipped(layerId);
                 continue;
             }
 
-            if (inspected == MaxLayersPerPass)
+            if (Interlocked.Increment(ref context.Inspected) > MaxLayersPerPass)
             {
-                continue;
+                return;
             }
 
-            var check = await InspectLayerAsync(layerId, connectionId, pass.Token).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (passLimit.IsCancellationRequested && !check.Conclusive)
+            var check = await InspectLayerAsync(layerId, connectionId, context.PassToken).ConfigureAwait(false);
+            context.CallerToken.ThrowIfCancellationRequested();
+            if (context.PassLimit.IsCancellationRequested && !check.Conclusive)
             {
                 return;
             }
 
             sweep.RecordInspection(layerId, check);
-            inspected++;
         }
+    }
+
+    private sealed class DriftPassContext
+    {
+        public int Inspected;
+
+        public required CancellationTokenSource PassLimit { get; init; }
+
+        public required CancellationToken PassToken { get; init; }
+
+        public required CancellationToken CallerToken { get; init; }
     }
 
     private async Task<LayerSourceDriftCheck> InspectLayerAsync(

@@ -92,6 +92,13 @@ public interface IRasterStore
         RasterFormat format = RasterFormat.PNG,
         CancellationToken cancellationToken = default);
 
+    Task<RasterResult?> GetMosaicImageTileAsync(
+        RasterMosaicTileRequest request,
+        CancellationToken cancellationToken = default)
+        => request.Window is { } window
+            ? GetMosaicImageTileAsync(request.LayerId, request.RasterIds, request.MergeStrategy, window, request.Format, cancellationToken)
+            : GetMosaicImageTileAsync(request.LayerId, request.RasterIds, request.MergeStrategy, request.Level, request.Row, request.Col, request.Format, cancellationToken);
+
     // Persisted statistics are served unless a rendering rule is set, because a full-pixel scan is too slow to repeat and a rendered histogram cannot reuse the raw statistics.
     Task<RasterStatistics[]> GetStatisticsAsync(
         int layerId,

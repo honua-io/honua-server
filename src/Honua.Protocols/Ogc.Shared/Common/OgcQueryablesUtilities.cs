@@ -2,15 +2,57 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Globalization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Protocols.Ogc.Common;
 
-internal static class OgcQueryablesUtilities
+internal static partial class OgcQueryablesUtilities
 {
+    public static bool IsUnavailableSourceFailure(Exception exception, CancellationToken cancellationToken)
+        => !cancellationToken.IsCancellationRequested
+            && exception is not OutOfMemoryException
+            and not OperationCanceledException
+            and not TimeoutException
+            && exception.InnerException is not TimeoutException
+            && !IsMissingOrDriftedSource(exception);
+
+    // Let dropped tables/schemas and schema drift reach callers that omit broken collections
+    // from listings while failing direct single-collection requests with 500/502.
+    private static bool IsMissingOrDriftedSource(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SourceSchemaDriftException or DbException { SqlState: "42P01" or "3F000" })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public readonly record struct TemporalExtentRead
+    {
+        public required MetadataV2Object Resource { get; init; }
+        public required int LayerIndex { get; init; }
+        public required IFeatureReader FeatureReader { get; init; }
+        public ILogger? Logger { get; init; }
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(
+            Level = LogLevel.Warning,
+            Message = "Failed to read temporal extent for layer {LayerIndex} field '{FieldName}'; omitting temporal extent.")]
+        public static partial void TemporalExtentReadFailed(
+            ILogger logger, int layerIndex, string fieldName, Exception exception);
+    }
     public static bool IsSimpleQueryableField(MetadataV2Field field)
     {
         ArgumentNullException.ThrowIfNull(field);
@@ -30,13 +72,12 @@ internal static class OgcQueryablesUtilities
 
     [RequiresPublishedLayerScope]
     public static async Task<TemporalExtent?> BuildTemporalExtentAsync(
-        MetadataV2Object resource,
-        int layerIndex,
-        IFeatureReader featureReader,
+        TemporalExtentRead request,
         CancellationToken cancellationToken)
     {
+        var resource = request.Resource;
         ArgumentNullException.ThrowIfNull(resource);
-        ArgumentNullException.ThrowIfNull(featureReader);
+        ArgumentNullException.ThrowIfNull(request.FeatureReader);
 
         // The range of a field the caller may not see is that field's values, so it is not reported.
         if (!TryResolveTemporalFieldsV2(resource, out var startName, out var startType, out var endName, out var endType)
@@ -45,13 +86,8 @@ internal static class OgcQueryablesUtilities
             return null;
         }
 
-        TemporalExtentResult? startExtent;
-        try
-        {
-            startExtent = await featureReader.GetTemporalExtentAsync(
-                layerIndex, startName!, startType, cancellationToken).ConfigureAwait(false);
-        }
-        catch (NotSupportedException)
+        var (startExtent, startFailed) = await TryReadTemporalBoundaryAsync(request, (startName!, startType), cancellationToken).ConfigureAwait(false);
+        if (startFailed)
         {
             return null;
         }
@@ -60,32 +96,52 @@ internal static class OgcQueryablesUtilities
         if (!string.IsNullOrWhiteSpace(endName) &&
             !string.Equals(endName, startName, StringComparison.OrdinalIgnoreCase))
         {
-            try
-            {
-                endExtent = await featureReader.GetTemporalExtentAsync(
-                    layerIndex, endName!, endType, cancellationToken).ConfigureAwait(false);
-            }
-            catch (NotSupportedException)
+            var (readEnd, endFailed) = await TryReadTemporalBoundaryAsync(request, (endName!, endType), cancellationToken).ConfigureAwait(false);
+            if (endFailed)
             {
                 return null;
             }
+
+            endExtent = readEnd;
         }
 
-        var hasExtent = startExtent != null || endExtent != null;
-        if (!hasExtent)
+        if (startExtent is null && endExtent is null)
         {
             return null;
         }
 
-        var min = startExtent?.Start;
-        var max = TemporalExtentResult.LatestOf(startExtent, endExtent);
-
         return new TemporalExtent
         {
             Interval = ImmutableArray.Create(ImmutableArray.Create(
-                FormatTemporalValue(min),
-                FormatTemporalValue(max)))
+                FormatTemporalValue(startExtent?.Start),
+                FormatTemporalValue(TemporalExtentResult.LatestOf(startExtent, endExtent))))
         };
+    }
+
+    [RequiresPublishedLayerScope]
+    private static async Task<(TemporalExtentResult? Extent, bool Failed)> TryReadTemporalBoundaryAsync(
+        TemporalExtentRead request,
+        (string FieldName, TemporalPropertyType FieldType) field,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await request.FeatureReader.GetTemporalExtentAsync(
+                request.LayerIndex, field.FieldName, field.FieldType, cancellationToken).ConfigureAwait(false), false);
+        }
+        catch (NotSupportedException)
+        {
+            return (null, true);
+        }
+        catch (Exception ex) when (IsUnavailableSourceFailure(ex, cancellationToken))
+        {
+            if (request.Logger is { } logger)
+            {
+                Log.TemporalExtentReadFailed(logger, request.LayerIndex, field.FieldName, ex);
+            }
+
+            return (null, true);
+        }
     }
 
     public static bool TryResolveTemporalFieldsV2(

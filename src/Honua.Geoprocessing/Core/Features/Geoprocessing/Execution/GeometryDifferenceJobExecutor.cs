@@ -83,7 +83,7 @@ internal sealed partial class GeometryDifferenceJobExecutor : IProcessExecutor
 
         if (difference == null || difference.IsEmpty)
         {
-            return JobExecutionResult.Failed(
+            return JobExecutionResult.InvalidInput(
                 "Difference computation produced an empty geometry; the eraser may fully cover the target.");
         }
 

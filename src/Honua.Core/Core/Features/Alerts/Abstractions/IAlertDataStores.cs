@@ -86,6 +86,8 @@ public interface IAlertEventStore
         CancellationToken cancellationToken = default);
 }
 
+public readonly record struct AlertDispatchClaim(long DispatchId, Guid ClaimToken);
+
 public interface IAlertDispatchStore
 {
     Task EnqueueAsync(
@@ -102,6 +104,12 @@ public interface IAlertDispatchStore
         int maxCount,
         DateTimeOffset now,
         CancellationToken cancellationToken = default);
+
+    // Extends in-flight claims so another dispatcher task cannot reclaim items in a long batch.
+    Task<int> RenewClaimsAsync(
+        IReadOnlyCollection<AlertDispatchClaim> claims,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(claims.Count);
 
     Task<bool> MarkDeliveredAsync(
         long dispatchId,

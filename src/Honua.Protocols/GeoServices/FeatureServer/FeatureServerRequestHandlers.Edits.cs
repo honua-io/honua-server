@@ -863,6 +863,13 @@ internal static partial class FeatureServerEndpoints
                 ["Service-level applyEdits does not accept attachment or assetMaps edits; submit them through the layer attachment endpoints."]);
         }
 
+        if (layerEdits.Any(static entry => HasServiceAttachmentPayload(entry.Splits)))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "splits edits are not supported",
+                ["Service-level applyEdits does not accept splits edits."]);
+        }
+
         var unsupportedControlError = CreateUnsupportedEditControlError(context, sharedOptions);
         if (unsupportedControlError is not null)
         {
@@ -1267,7 +1274,12 @@ internal static partial class FeatureServerEndpoints
 
     internal static int ResolveLayerFailureErrorCode(int? statusCode, long? objectId, bool isAdd, bool isDelete)
     {
-        if (statusCode is >= 1000 and <= 1019)
+        if (statusCode is (>= 1000 and <= 1019)
+            or GeoServicesEditErrorCodes.InvalidObjectId
+            or GeoServicesEditErrorCodes.UpdateConflict
+            or GeoServicesEditErrorCodes.FeatureLocked
+            or GeoServicesEditErrorCodes.ValidationFailed
+            or GeoServicesEditErrorCodes.CommitOutcomeUnknown)
         {
             return statusCode.Value;
         }

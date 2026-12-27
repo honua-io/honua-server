@@ -101,6 +101,10 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
 
     def test_nightly_lambda_aot_guards_cache_to_and_target_repo(self) -> None:
         job = load_workflow("nightly-container-build.yml")["jobs"]["build-lambda-aot"]
+        self.assertEqual(
+            job.get("environment"),
+            "${{ needs.select-candidate.outputs.publish == 'true' && 'publish-images' || '' }}",
+        )
         policy = step_by_name(job, "Determine build cache export policy")
         self.assertEqual(policy.get("id"), "cache_policy")
         self.assertIn("PUBLISH_MODE", policy.get("env") or {})
@@ -172,7 +176,16 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
         wf = load_workflow("worker-nvidia-geoai-image.yml")
         build_job = wf["jobs"]["build-scan-sign"]
         scan_step = step_by_name(build_job, "Scan image with Trivy (CRITICAL/HIGH)")
-        self.assertEqual(str((scan_step.get("with") or {}).get("exit-code")), "1")
+        self.assertEqual(str((scan_step.get("with") or {}).get("exit-code")), "0")
+        gate_step = step_by_name(build_job, "Evaluate Trivy scan result")
+        self.assertIn("scripts/ci/check-trivy-sarif.py", gate_step["run"])
+        scan_mode = str((gate_step.get("env") or {}).get("SCAN_MODE", ""))
+        self.assertIn("inputs.push_ecr", scan_mode)
+        self.assertIn("'publish'", scan_mode)
+        self.assertIn("'report'", scan_mode)
+        triggers = wf.get("on") or wf.get(True)
+        self.assertIn("push", triggers)
+        self.assertIn("schedule", triggers)
         export_step = step_by_name(build_job, "Export scanned image archive for promotion")
         self.assertIn("docker save", export_step["run"])
         self.assertIn("sha256sum", export_step["run"])
@@ -215,6 +228,21 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
         select_if = str(select.get("if") or "")
         self.assertIn("steps.trusted-base.outcome == 'success'", select_if)
         self.assertIn("head.repo.full_name == github.repository", select_if)
+
+    def test_worker_nvidia_geoai_dockerfile_is_reproducible_and_pinned(self) -> None:
+        dockerfile = (ROOT / "docker/worker-nvidia-geoai/Dockerfile").read_text(encoding="utf-8")
+        workflow = (WORKFLOWS / "worker-nvidia-geoai-image.yml").read_text(encoding="utf-8")
+        self.assertNotIn("apt-get upgrade", dockerfile)
+        self.assertNotIn('">=', dockerfile)
+        base_image = "pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime"
+        self.assertIn(f"ARG NVIDIA_BASE_IMAGE={base_image}", dockerfile)
+        self.assertIn(f"imagetools inspect {base_image}", workflow)
+        for pin in (
+            "Brotli==1.2.1", "certifi==2026.10.18", "dnspython==2.9.2", "fsspec==2026.6.0",
+            "geopandas==1.1.2", "jaraco.context==6.1.0", "pillow==13.0.0", "pyarrow==23.0.1",
+            "requests==2.33.0", "setuptools==78.1.1", "soupsieve==4.0", "urllib3==2.8.0", "wheel==0.46.2",
+        ):
+            self.assertIn(f'"{pin}"', dockerfile)
 
     def test_alerting_candidate_runs_e2e_directly_without_cross_run_download(self) -> None:
         workflow = load_workflow("alerting-enabled-candidate.yml")

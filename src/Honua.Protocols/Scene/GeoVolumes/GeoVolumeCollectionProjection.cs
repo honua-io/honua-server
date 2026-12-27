@@ -40,10 +40,11 @@ internal sealed class GeoVolumeCollectionProjection
 
     internal bool ServesI3s { get; }
 
-    // A scene without a three-dimensional extent or a servable encoding is not a 3D GeoVolume.
+    // A scene without a valid three-dimensional extent or a servable encoding is not a 3D GeoVolume.
     internal GeoVolumeCollection? TryProject(ResolvedScene scene)
     {
-        if (scene.Extent is not { ZMin: { } bottom, ZMax: { } top } extent)
+        if (scene.Extent is not { ZMin: { } bottom, ZMax: { } top } extent
+            || !HasValidBounds(extent, bottom, top))
         {
             return null;
         }
@@ -105,6 +106,20 @@ internal sealed class GeoVolumeCollectionProjection
             Configuration = _configuration,
             Services = _services,
         }).Permitted;
+
+    private static bool HasValidBounds(SceneExtent extent, double bottom, double top)
+        => double.IsFinite(extent.XMin)
+            && double.IsFinite(extent.YMin)
+            && double.IsFinite(extent.XMax)
+            && double.IsFinite(extent.YMax)
+            && double.IsFinite(bottom)
+            && double.IsFinite(top)
+            && extent.XMin is >= -180d and <= 180d
+            && extent.XMax is >= -180d and <= 180d
+            && extent.YMin is >= -90d and <= 90d
+            && extent.YMax is >= -90d and <= 90d
+            && extent.YMin <= extent.YMax
+            && bottom <= top;
 
     // The I3S encoder produces 3D Object nodes from hosted 3D Tiles only.
     private bool PermitsI3s(ResolvedScene scene)

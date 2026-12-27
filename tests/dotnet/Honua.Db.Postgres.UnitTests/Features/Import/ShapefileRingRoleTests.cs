@@ -51,6 +51,35 @@ public sealed class ShapefileRingRoleTests
         geometry.Area.Should().BeApproximately(area, 1e-9, ringOrder);
     }
 
+    public static TheoryData<RingOrderCase> InvertedRingOrders => new()
+    {
+        new RingOrderCase("inverted polygon with hole", [Hole(0, 0, 10), Shell(3, 3, 4)], new ExpectedShape(1, 2, 84)),
+        new RingOrderCase("inverted lake with island", [Hole(0, 0, 30), Shell(5, 5, 20), Hole(10, 10, 10)], new ExpectedShape(2, 3, 600)),
+        new RingOrderCase("inverted island with its own hole", [Hole(0, 0, 30), Shell(5, 5, 20), Hole(10, 10, 10), Shell(13, 13, 4)], new ExpectedShape(2, 4, 584)),
+    };
+
+    [UnitTheory]
+    [Operation(Operations.Import)]
+    [MemberData(nameof(InvertedRingOrders))]
+    public async Task ReadShapefile_AllRingsWrittenInOppositeDirection_KeepsIslandsAndHolesAsRepaired(RingOrderCase ringCase)
+    {
+        var (ringOrder, rings, (polygons, ringCount, area)) = ringCase;
+        var shapefile = new ShapefileTestFiles { ShapeType = 5 };
+        shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord(rings));
+        shapefile.Rows.Add([ringOrder]);
+
+        var feature = (await shapefile.ReadFeaturesAsync()).Should().ContainSingle().Subject;
+
+        feature.Should().BeOfType<RepairedSourceGeometryFeature>(ringOrder);
+        var geometry = feature.Geometry!;
+        geometry.IsValid.Should().BeTrue(ringOrder);
+        geometry.NumGeometries.Should().Be(polygons, ringOrder);
+        Enumerable.Range(0, geometry.NumGeometries)
+            .Sum(index => ((Polygon)geometry.GetGeometryN(index)).NumInteriorRings + 1)
+            .Should().Be(ringCount, ringOrder);
+        geometry.Area.Should().BeApproximately(area, 1e-9, ringOrder);
+    }
+
     [UnitTest]
     [Operation(Operations.Import)]
     public async Task ReadShapefile_CounterClockwiseRingTouchingAShellFromOutside_IsKeptAsItsOwnPart()
