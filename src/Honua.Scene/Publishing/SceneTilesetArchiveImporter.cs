@@ -22,6 +22,7 @@ namespace Honua.Infrastructure.Scene;
 internal sealed partial class SceneTilesetArchiveImporter
 {
     internal const long DefaultMaxSingleEntryBytes = 128L * 1024 * 1024;
+    internal const long DefaultMaxTilesetJsonBytes = 32L * 1024 * 1024;
     internal const int DefaultMaxPathDepth = 32;
     internal const int DefaultMaxRelativePathLength = 512;
     internal const double DefaultMaxCompressionRatio = 200d;
@@ -175,6 +176,8 @@ internal sealed partial class SceneTilesetArchiveImporter
                 OutputDirectory = outputDirectory,
                 TilesetFileName = tilesetFileName,
                 DatasetType = SceneDatasetType.HostedTiles,
+                ServingFormat = SceneServingFormat.ThreeDTiles,
+                ContentKind = DeriveContentKind(extracted.ExtractedFiles),
                 Extent = inspection.Extent,
                 Crs = "EPSG:4979",
                 CacheMaxAgeSeconds = cacheMaxAge,
@@ -561,6 +564,13 @@ internal sealed partial class SceneTilesetArchiveImporter
                 $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive does not contain a root '{tilesetFileName}'.");
         }
 
+        var tilesetInfo = new FileInfo(tilesetPath);
+        if (tilesetInfo.Length > DefaultMaxTilesetJsonBytes)
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.OptionsInvalid}: Root '{tilesetFileName}' exceeds the {DefaultMaxTilesetJsonBytes}-byte JSON document limit.");
+        }
+
         JsonDocument document;
         try
         {
@@ -801,6 +811,44 @@ internal sealed partial class SceneTilesetArchiveImporter
         return double.IsFinite(minLon) && double.IsFinite(maxLon)
             ? new SceneExtent(minLon, minLat, maxLon, maxLat, minH, maxH)
             : null;
+    }
+
+    private static SceneContentKind? DeriveContentKind(HashSet<string> extractedFiles)
+    {
+        var hasPointCloud = false;
+        var hasBuildings = false;
+        var hasMeshOrOther = false;
+        foreach (var path in extractedFiles)
+        {
+            var ext = Path.GetExtension(path);
+            if (ext.Equals(".pnts", StringComparison.OrdinalIgnoreCase))
+            {
+                hasPointCloud = true;
+            }
+            else if (ext.Equals(".b3dm", StringComparison.OrdinalIgnoreCase))
+            {
+                hasBuildings = true;
+            }
+            else if (ext.Equals(".glb", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".gltf", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".i3dm", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".cmpt", StringComparison.OrdinalIgnoreCase))
+            {
+                hasMeshOrOther = true;
+            }
+        }
+
+        if (hasPointCloud && !hasBuildings && !hasMeshOrOther)
+        {
+            return SceneContentKind.PointCloud;
+        }
+
+        if (hasBuildings && !hasPointCloud && !hasMeshOrOther)
+        {
+            return SceneContentKind.Buildings;
+        }
+
+        return null;
     }
 
     private readonly record struct ValidatedZipEntry(ZipArchiveEntry Entry, string NormalizedPath);

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
@@ -116,6 +117,27 @@ internal sealed partial class Wfs20Handler
         public required SpatialFilter? SpatialFilter { get; init; }
         public required ImmutableArray<OrderByClause>? OrderBy { get; init; }
         public required string? SrsName { get; init; }
+        public SqlQueryParameterValues? SqlQueryParameters { get; init; }
+    }
+
+    private static SqlQueryParameterValues? ResolveWfsSqlQueryParameters(WfsFeatureTypeDescriptor descriptor)
+    {
+        if (WfsCqlFilterHelper.CurrentViewParamsError is { } requestError)
+        {
+            throw new WfsQueryException("InvalidParameterValue", requestError, "viewparams");
+        }
+
+        var binding = descriptor.Snapshot.ResolveStorageBinding(descriptor.Publication);
+        var resolution = SqlQueryRequestParameters.ResolveViewParams(binding, WfsCqlFilterHelper.CurrentViewParams);
+        if (!resolution.IsValid)
+        {
+            throw new WfsQueryException(
+                "InvalidParameterValue",
+                resolution.ErrorMessage ?? "Invalid VIEWPARAMS parameter.",
+                "viewparams");
+        }
+
+        return resolution.Parameters;
     }
 
     private async ValueTask<WfsBuiltQuery> BuildFeatureQueryWithProjectionAsync(
@@ -142,6 +164,7 @@ internal sealed partial class Wfs20Handler
         sqlFilter = resourceIds.MatchesNothing
             ? SqlFragmentHelpers.CombineSqlFilters(sqlFilter, FalseSqlFilter)
             : sqlFilter;
+        var sqlQueryParameters = ResolveWfsSqlQueryParameters(descriptor);
         return await ConvertAndBuildFeatureQueryAsync(new ResolvedWfsQueryParts
         {
             Resource = resource,
@@ -151,7 +174,8 @@ internal sealed partial class Wfs20Handler
             ProjectedFields = projectedFields,
             SpatialFilter = spatialFilter,
             OrderBy = ParseSortBy(resource, request.SortBy, fieldAliases),
-            SrsName = request.SrsName
+            SrsName = request.SrsName,
+            SqlQueryParameters = sqlQueryParameters
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -186,7 +210,8 @@ internal sealed partial class Wfs20Handler
 
         var built = _queryProcessor.ToFeatureQuery(unifiedQuery, parts.Resource) with
         {
-            ExcludeAttributes = parts.ProjectedFields is { Length: 0 }
+            ExcludeAttributes = parts.ProjectedFields is { Length: 0 },
+            SqlQueryParameters = parts.SqlQueryParameters
         };
         return new WfsBuiltQuery(built, parts.ProjectedFields);
     }

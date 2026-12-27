@@ -23,6 +23,7 @@ error (bad inputs, clone/verify failure), 3 = job cancelled.
 from __future__ import annotations
 
 import dataclasses
+import ctypes
 import os
 import signal
 import sys
@@ -208,7 +209,27 @@ def _run_steps(
             log.warn(f"source fetch failed: {exc}")
             return EXIT_HARNESS_ERROR
 
-        # --- 3. Restore extra deps (SDK + geo already baked in) ------------
+    # --- 3. Scoped client, THEN scrub credentials BEFORE pip/weights/user code
+    state["phase"] = "client"
+    journal.phase("client")
+    try:
+        client = build_scoped_client(
+            spec.base_url, spec.job_token, client_factory=client_factory,
+            job_id=(os.environ if env is None else env).get("HONUA_JOB_ID")
+        )
+    except Exception as exc:  # noqa: BLE001 - surface SDK construction errors
+        log.warn(f"failed to construct scoped client: {exc}")
+        return EXIT_HARNESS_ERROR
+
+    if strip_env:
+        removed = strip_credential_env()
+        _disable_process_dumping(log)
+        log.info(f"stripped credential env before deps/user code: {list(removed)}")
+        # Invariant: nothing sensitive may remain visible to build scripts or user code.
+        assert_credentials_stripped()
+
+    # --- 4. Restore extra deps (SDK + geo already baked in) ----------------
+    if spec.source_mode != SOURCE_MODE_BAKED:
         state["phase"] = "dependencies"
         journal.phase("dependencies")
         try:
@@ -219,7 +240,7 @@ def _run_steps(
             log.warn(f"dependency restore failed: {exc}")
             return EXIT_HARNESS_ERROR
 
-    # --- 3.5. Model weights staging (capability-authenticated, pre-scrub) --
+    # --- 4.5. Model weights staging (capability-authenticated) -------------
     staged_inputs: dict[str, Path] = {}
     if spec.weights_artifact and spec.weights_sha256:
         state["phase"] = "models"
@@ -240,24 +261,6 @@ def _run_steps(
         except WeightsFetchError as exc:
             log.warn(f"model weights staging failed: {exc}")
             return EXIT_HARNESS_ERROR
-
-    # --- 4. Scoped client, THEN scrub credentials --------------------------
-    state["phase"] = "client"
-    journal.phase("client")
-    try:
-        client = build_scoped_client(
-            spec.base_url, spec.job_token, client_factory=client_factory,
-            job_id=(os.environ if env is None else env).get("HONUA_JOB_ID")
-        )
-    except Exception as exc:  # noqa: BLE001 - surface SDK construction errors
-        log.warn(f"failed to construct scoped client: {exc}")
-        return EXIT_HARNESS_ERROR
-
-    if strip_env:
-        removed = strip_credential_env()
-        log.info(f"stripped credential env before user code: {list(removed)}")
-        # Invariant: nothing sensitive may remain visible to the tool.
-        assert_credentials_stripped()
 
     # --- 5. Load entrypoint + run -----------------------------------------
     state["phase"] = "execute"
@@ -382,6 +385,22 @@ def _emit_gpu_telemetry(log: Any) -> None:
         )
     except Exception:  # noqa: BLE001 - telemetry is best-effort
         pass
+
+
+def _disable_process_dumping(log: Any) -> None:
+    """Clear Linux PR_SET_DUMPABLE so same-UID children cannot read /proc/<ppid>/environ or ptrace."""
+    if sys.platform != "linux":
+        return
+    try:
+        libc = ctypes.CDLL(None)
+        prctl = getattr(libc, "prctl", None)
+        if prctl is not None:
+            prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+            prctl.restype = ctypes.c_int
+            if prctl(4, 0, 0, 0, 0) != 0:
+                log.warn("prctl(PR_SET_DUMPABLE, 0) returned non-zero.")
+    except OSError as exc:
+        log.warn(f"prctl(PR_SET_DUMPABLE, 0) failed: {exc}")
 
 
 def _install_cancellation_handler(token: CancellationToken, log: Any) -> None:

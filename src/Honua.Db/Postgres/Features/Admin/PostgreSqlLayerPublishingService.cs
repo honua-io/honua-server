@@ -265,6 +265,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentNullException.ThrowIfNull(request);
+        if (request.SqlQuery is not null)
+        {
+            return await PublishSqlQueryLayerAsync(connectionString, request, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         using var pinnedSchema = OpenCommittedSchemaScope(
             connectionString, request.ConnectionEndpointFingerprint,
             request.CommittedSinkPublication, request.Schema, request.Table);

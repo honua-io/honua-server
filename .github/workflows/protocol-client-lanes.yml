@@ -4,7 +4,8 @@ name: Protocol client lanes
 # routes to (`client_lanes` in .github/ci-shards.json, selected by
 # compute-affected-shards.py with PR Gate's arguments) against an image built
 # from the pull request and the client seed, plus every lane whose own sources
-# the change edits (docker/client-compat/lanes.json). A change touching one
+# the change edits (docker/client-compat/lanes.json). A change that only touches
+# files outside the image selects no lane through its shards. A change touching one
 # protocol runs only that protocol's lanes. Image builds stay out of the lean PR Gate,
 # so this runs beside it. Advisory for now: the check is not a required
 # context; its evidence and per-shard results are CI artifacts.
@@ -46,7 +47,7 @@ jobs:
             --time-budget \
             --json artifacts/pr-gate/routing.json \
             --summary artifacts/pr-gate/protocol-client-lanes.md > /dev/null
-          git diff --name-only HEAD^1 HEAD > artifacts/pr-gate/changed-files.txt
+          git diff --name-only --no-renames HEAD^1 HEAD > artifacts/pr-gate/changed-files.txt
           routed="$(jq -c '[.client_lanes[].lane]' artifacts/pr-gate/routing.json)"
           lanes="$(python3 scripts/client-compat/client_lanes.py pull-request \
             --routed "${routed}" --changed-files artifacts/pr-gate/changed-files.txt)"

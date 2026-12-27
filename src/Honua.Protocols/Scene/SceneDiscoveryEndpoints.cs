@@ -6,12 +6,15 @@ using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Catalog;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Scene;
 using Honua.Protocols.Scene.Models;
+using Honua.Scene.Grpc;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 
 namespace Honua.Protocols.Scene;
 
@@ -19,6 +22,7 @@ internal static partial class SceneDiscoveryEndpoints
 {
     private const string ScenesTag = "Scenes";
     private const string HostedTilesLegacyCapability = "hosted_tiles";
+    private const int MaxPageLimit = 1000;
     private static readonly string[] ProtectedSchemes = ["Bearer", "ApiKey"];
 
     public static IEndpointRouteBuilder MapSceneDiscoveryEndpoints(this IEndpointRouteBuilder endpoints)
@@ -31,6 +35,7 @@ internal static partial class SceneDiscoveryEndpoints
             .WithSummary("List hosted scenes visible to SDK clients")
             .WithDescription("Returns SDK-compatible scene summaries for public/mobile discovery without exposing admin management operations.")
             .WithTags(ScenesTag)
+            .CacheOutput(static policy => policy.NoCache())
             .Produces<PublicSceneListResponse>(StatusCodes.Status200OK, contentType: "application/json")
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
@@ -48,6 +53,7 @@ internal static partial class SceneDiscoveryEndpoints
             .WithSummary("Resolve a hosted scene into render-ready endpoint URLs")
             .WithDescription("Returns SDK-compatible render endpoint metadata for a hosted scene.")
             .WithTags(ScenesTag)
+            .CacheOutput(static policy => policy.NoCache())
             .Produces<PublicSceneResolution>(StatusCodes.Status200OK, contentType: "application/json")
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -60,6 +66,7 @@ internal static partial class SceneDiscoveryEndpoints
             .WithSummary("Get SDK-compatible metadata for a hosted scene")
             .WithDescription("Returns public/mobile discovery metadata for a hosted scene without exposing admin management fields.")
             .WithTags(ScenesTag)
+            .CacheOutput(static policy => policy.NoCache())
             .Produces<PublicSceneMetadata>(StatusCodes.Status200OK, contentType: "application/json")
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -78,35 +85,9 @@ internal static partial class SceneDiscoveryEndpoints
 
         try
         {
-            var includeInactive = ParseBoolean(context.Request.Query["includeDisabled"].ToString());
-            if (includeInactive && await RequireAdministratorAsync(context).ConfigureAwait(false) is { } inactiveDenied)
-            {
-                return inactiveDenied;
-            }
-
-            if (!TryParseListFilters(context.Request.Query, out var filters, out var filterError))
-            {
-                return StandardErrorHelpers.CreateBadRequest(context, filterError);
-            }
-
-            var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var registration = context.RequestServices.GetService<ISceneRegistrationService>();
-            var entries = await EnumerateCatalogEntriesAsync(
-                context,
-                registration,
-                registry,
-                options.Value ?? new SceneDatasetOptions(),
-                includeInactive,
-                cancellationToken).ConfigureAwait(false);
-
-            var summaries = entries
-                .Where(entry => MatchesFilters(entry, filters))
-                .Select(entry => ToSummary(entry, baseUrl))
-                .OrderBy(scene => scene.Id, StringComparer.Ordinal)
-                .ToArray();
-
-            var response = new PublicSceneListResponse { Scenes = summaries };
-            return Results.Json(response, PublicSceneDiscoveryJsonContext.Default.PublicSceneListResponse);
+            var request = new SceneListRequest(context, registry, options.Value ?? new SceneDatasetOptions());
+            var response = await BuildListResponseAsync(request, cancellationToken).ConfigureAwait(false);
+            return response;
         }
         // Endpoint boundary: catch-all is intentional here, translated to a logged 500 below.
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -114,6 +95,70 @@ internal static partial class SceneDiscoveryEndpoints
             Log.SceneDiscoveryFailed(logger, "list", ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "Failed to list scenes.");
         }
+    }
+
+    private readonly record struct SceneListRequest(
+        HttpContext Context,
+        ISceneDatasetRegistry Registry,
+        SceneDatasetOptions Options);
+
+    private static async Task<IResult> BuildListResponseAsync(
+        SceneListRequest request,
+        CancellationToken cancellationToken)
+    {
+        var context = request.Context;
+        var includeInactive = ParseBoolean(context.Request.Query["includeDisabled"].ToString());
+        if (includeInactive)
+        {
+            context.Response.Headers[HeaderNames.CacheControl] = "private, no-store";
+            VaryHeader.AppendMissing(context.Response.Headers, "Authorization, X-API-Key");
+            if (await RequireAdministratorAsync(context).ConfigureAwait(false) is { } inactiveDenied)
+            {
+                return inactiveDenied;
+            }
+        }
+
+        if (!TryParseListFilters(context.Request.Query, out var filters, out var filterError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, filterError);
+        }
+
+        var pagination = ParsePagination(context.Request.Query);
+        if (pagination.Error is not null)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, pagination.Error);
+        }
+
+        var payload = await BuildListPayloadAsync(request, (includeInactive, filters, pagination), cancellationToken)
+            .ConfigureAwait(false);
+        return Results.Json(payload, PublicSceneDiscoveryJsonContext.Default.PublicSceneListResponse);
+    }
+
+    private static async Task<PublicSceneListResponse> BuildListPayloadAsync(
+        SceneListRequest request,
+        (bool IncludeInactive, SceneDiscoveryListFilters Filters, PaginationParseResult Pagination) query,
+        CancellationToken cancellationToken)
+    {
+        var baseUrl = BaseUrlResolver.GetBaseUrl(request.Context);
+        var registration = request.Context.RequestServices.GetService<ISceneRegistrationService>();
+        var entries = await EnumerateCatalogEntriesAsync(
+            request.Context, registration, request.Registry, request.Options, query.IncludeInactive, cancellationToken).ConfigureAwait(false);
+
+        var filtered = entries
+            .Where(entry => MatchesFilters(entry, query.Filters))
+            .Select(entry => ToSummary(entry, baseUrl))
+            .OrderBy(scene => scene.Id, StringComparer.Ordinal)
+            .ToArray();
+
+        var page = query.Pagination.IsRequested
+            ? filtered.Skip(query.Pagination.Offset ?? 0).Take(query.Pagination.Limit ?? MaxPageLimit).ToArray()
+            : filtered;
+
+        return new PublicSceneListResponse
+        {
+            Scenes = page,
+            TotalCount = query.Pagination.IsRequested ? filtered.Length : null
+        };
     }
 
     private static async Task<IResult> HandleGetScene(
@@ -163,7 +208,19 @@ internal static partial class SceneDiscoveryEndpoints
             }
 
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var response = ToResolution(SceneCatalog.ToEntry(scene!.Value), baseUrl);
+            var entry = SceneCatalog.ToEntry(scene!.Value);
+            var configuration = context.RequestServices.GetService<IConfiguration>();
+            var delivery = SceneCanonicalPolicy.EvaluateThreeDTilesDelivery(new SceneDeliveryPolicyInput
+            {
+                Entry = entry,
+                EditionGate = scene.Value.EditionGate,
+                Configuration = configuration,
+                Services = context.RequestServices,
+            });
+            var suppressThreeDTiles = entry.ServingFormat == SceneServingFormat.ThreeDTiles && !delivery.Permitted;
+            var response = suppressThreeDTiles
+                ? ToSuppressedThreeDTilesResolution(entry, baseUrl)
+                : ToResolution(entry, baseUrl);
             return Results.Json(response, PublicSceneDiscoveryJsonContext.Default.PublicSceneResolution);
         }
         // Endpoint boundary: catch-all is intentional here, translated to a logged 500 below.
@@ -304,6 +361,28 @@ internal static partial class SceneDiscoveryEndpoints
         };
     }
 
+    internal static PublicSceneResolution ToSuppressedThreeDTilesResolution(SceneCatalogEntry entry, string baseUrl)
+    {
+        var resolution = SceneCatalog.ResolveEndpoints(entry, baseUrl);
+        var endpoints = resolution.Endpoints
+            .Where(static endpoint => !string.Equals(
+                endpoint.EndpointFormat,
+                SceneServingProjection.ThreeDTilesWireFormat,
+                StringComparison.Ordinal))
+            .Select(ToEndpointDto)
+            .ToArray();
+        return new PublicSceneResolution
+        {
+            SceneId = resolution.SceneId,
+            ServingFormat = SceneServingProjection.ToWireValue(resolution.ServingFormat),
+            ContentKind = SceneServingProjection.ToWireValue(resolution.ContentKind),
+            TilesetUrl = null,
+            Capabilities = resolution.Capabilities.ToArray(),
+            Auth = ToAuth(resolution.RequiresAuthentication),
+            Endpoints = endpoints
+        };
+    }
+
     internal static PublicSceneAuthRequirements ToAuth(SceneDatasetRecord record)
         => ToAuth(SceneServingProjection.ToAccessPolicy(record) is not null);
 
@@ -336,18 +415,79 @@ internal static partial class SceneDiscoveryEndpoints
                 West = extent.XMin,
                 South = extent.YMin,
                 East = extent.XMax,
-                North = extent.YMax
+                North = extent.YMax,
+                MinHeight = extent.ZMin,
+                MaxHeight = extent.ZMax
             };
 
     private static PublicSceneCoordinate? ToCenter(PublicSceneBounds? bounds)
-        => bounds is null
-            ? null
-            : new PublicSceneCoordinate
+    {
+        if (bounds is null)
+        {
+            return null;
+        }
+
+        double? height = (bounds.MinHeight, bounds.MaxHeight) switch
+        {
+            ({ } minH, { } maxH) => (minH + maxH) / 2.0,
+            ({ } minH, null) => minH,
+            (null, { } maxH) => maxH,
+            _ => 1200
+        };
+
+        return new PublicSceneCoordinate
+        {
+            Latitude = (bounds.South + bounds.North) / 2,
+            Longitude = (bounds.West + bounds.East) / 2,
+            Height = height
+        };
+    }
+
+    private readonly record struct PaginationParseResult
+    {
+        public int? Limit { get; init; }
+        public int? Offset { get; init; }
+        public string? Error { get; init; }
+        public bool IsRequested => Limit.HasValue || Offset.HasValue;
+    }
+
+    private static PaginationParseResult ParsePagination(IQueryCollection query)
+    {
+        int? limit = null;
+        var rawLimit = query["limit"].ToString();
+        if (!string.IsNullOrWhiteSpace(rawLimit))
+        {
+            if (!int.TryParse(rawLimit, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedLimit)
+                || parsedLimit < 1
+                || parsedLimit > MaxPageLimit)
             {
-                Latitude = (bounds.South + bounds.North) / 2,
-                Longitude = (bounds.West + bounds.East) / 2,
-                Height = 1200
-            };
+                return new PaginationParseResult
+                {
+                    Error = $"Query parameter 'limit' must be an integer between 1 and {MaxPageLimit}."
+                };
+            }
+
+            limit = parsedLimit;
+        }
+
+        int? offset = null;
+        var rawOffset = query["offset"].ToString();
+        if (!string.IsNullOrWhiteSpace(rawOffset))
+        {
+            if (!int.TryParse(rawOffset, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedOffset)
+                || parsedOffset < 0)
+            {
+                return new PaginationParseResult
+                {
+                    Error = "Query parameter 'offset' must be a non-negative integer."
+                };
+            }
+
+            offset = parsedOffset;
+        }
+
+        return new PaginationParseResult { Limit = limit, Offset = offset };
+    }
 
     private static bool TryParseListFilters(
         IQueryCollection query,
