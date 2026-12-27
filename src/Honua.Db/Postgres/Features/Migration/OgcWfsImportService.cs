@@ -829,7 +829,9 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             $"ALTER TABLE {schema}.{SqlIdentifier.QuoteIdentifier(promotion.StagingTable)} RENAME TO {target}; " +
             $"ALTER INDEX {schema}.{SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.StagingTable))} RENAME TO {SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.TargetTable))}",
             cancellationToken).ConfigureAwait(false);
-        await ImportSourceScopes.RecordAsync(transaction, promotion.Schema, promotion.Source).ConfigureAwait(false);
+        await ImportSourceScopes.RecordAsync(
+            new ImportSourceScopeWrite(transaction, promotion.Schema, promotion.Source),
+            cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 

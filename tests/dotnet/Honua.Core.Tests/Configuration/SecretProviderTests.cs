@@ -205,6 +205,10 @@ public class ConfigurationValidationAttributeTests
         Assert.False(IsValid(attribute, TimeSpan.FromSeconds(30))); // Too short
         Assert.False(IsValid(attribute, TimeSpan.FromHours(2))); // Too long
         Assert.True(IsValid(attribute, 1800)); // Valid seconds (30 minutes)
+        Assert.False(IsValid(attribute, double.PositiveInfinity));
+        Assert.False(IsValid(attribute, double.NaN));
+        Assert.False(IsValid(attribute, 1e12));
+        Assert.False(IsValid(attribute, long.MaxValue));
         Assert.False(IsValid(attribute, "invalid"));
     }
 
