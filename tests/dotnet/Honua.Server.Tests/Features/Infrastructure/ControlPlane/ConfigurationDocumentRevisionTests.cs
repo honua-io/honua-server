@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Cryptography;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.ControlPlane.Security;
 using Honua.Core.Features.Identity.Domain;
@@ -10,6 +11,9 @@ using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.DataProtection;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -304,6 +308,99 @@ public sealed class ConfigurationDocumentRevisionTests(DatabaseFixtureAdapter da
         await store.CreatePolicyAsync(Policy(30, policy.PolicyId));
         (await documents.FindAsync(RateCollection(), Key(policy), default))!.Revision
             .Should().Be(3, "backfill from revision history must prevent reusing revisions of already-deleted keys");
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    public async Task FindAsync_CrossKeyCiphertextSwap_ThrowsCryptographicException()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var documents = harness.CreateConfigurationDocuments();
+        var store = new PostgresRateLimitPolicyStore(documents);
+        var source = await store.CreatePolicyAsync(Policy(10, name: "Source"));
+        var target = await store.CreatePolicyAsync(Policy(99, name: "Target"));
+
+        var sourcePayload = (await harness.ScalarAsync<byte[]>(
+            $"SELECT payload FROM {harness.Table("configuration_documents")} WHERE kind = @kind AND key = @key",
+            new NpgsqlParameter("kind", RateKind),
+            new NpgsqlParameter("key", Key(source))))!;
+
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("configuration_documents")} SET payload = @payload WHERE kind = @kind AND key = @key",
+            new NpgsqlParameter("payload", NpgsqlDbType.Bytea) { Value = sourcePayload },
+            new NpgsqlParameter("kind", RateKind),
+            new NpgsqlParameter("key", Key(target)));
+
+        await Assert.ThrowsAsync<CryptographicException>(() =>
+            documents.FindAsync(RateCollection(), Key(target), default));
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    public async Task FindAsync_RevisionReplay_ThrowsCryptographicException()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var documents = harness.CreateConfigurationDocuments();
+        var store = new PostgresRateLimitPolicyStore(documents);
+        var policy = await store.CreatePolicyAsync(Policy(10, name: "Rev1"));
+
+        var rev1Payload = (await harness.ScalarAsync<byte[]>(
+            $"SELECT payload FROM {harness.Table("configuration_documents")} WHERE kind = @kind AND key = @key",
+            new NpgsqlParameter("kind", RateKind),
+            new NpgsqlParameter("key", Key(policy))))!;
+
+        await store.UpdatePolicyAsync(policy.PolicyId, current => Policy(20, current.PolicyId, "Rev2"));
+
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("configuration_documents")} SET payload = @payload WHERE kind = @kind AND key = @key",
+            new NpgsqlParameter("payload", NpgsqlDbType.Bytea) { Value = rev1Payload },
+            new NpgsqlParameter("kind", RateKind),
+            new NpgsqlParameter("key", Key(policy)));
+
+        await Assert.ThrowsAsync<CryptographicException>(() =>
+            documents.FindAsync(RateCollection(), Key(policy), default));
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    public async Task FindAsync_AndUndo_LegacyPerKindCiphertext_ReadsAndReencryptsWithBoundPurpose()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var keyRing = new EphemeralDataProtectionProvider();
+        var documents = harness.CreateConfigurationDocuments(keyRing);
+        var store = new PostgresRateLimitPolicyStore(documents);
+        var original = await store.CreatePolicyAsync(Policy(10, name: "Legacy"));
+        var target = await store.CreatePolicyAsync(Policy(99, name: "Other"));
+        await store.UpdatePolicyAsync(original.PolicyId, current => Policy(20, current.PolicyId, "Updated"));
+
+        var legacyProtector = keyRing.CreateProtector("Honua.ConfigurationDocuments", RateKind);
+        var legacyPayload = legacyProtector.Protect(
+            JsonSerializer.SerializeToUtf8Bytes(original, SharedConfigurationJsonContext.Default.RateLimitPolicy));
+
+        var revisions = await documents.ListRevisionsAsync(Document(original), default);
+        var firstRevisionId = revisions[^1].RevisionId;
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("configuration_document_revisions")} SET payload = @payload WHERE revision_id = @id",
+            new NpgsqlParameter("payload", NpgsqlDbType.Bytea) { Value = legacyPayload },
+            new NpgsqlParameter("id", firstRevisionId));
+
+        var undo = await documents.UndoAsync(Undo(Document(original), revisions[0].RevisionId, DeletedDocumentUndo.Recreate), default);
+        undo.Outcome.Should().Be(ConfigurationUndoOutcome.Undone);
+        var restored = (await documents.FindAsync(RateCollection(), Key(original), default))!;
+        restored.Value.RequestsPerWindow.Should().Be(10);
+
+        var reencryptedPayload = (await harness.ScalarAsync<byte[]>(
+            $"SELECT payload FROM {harness.Table("configuration_documents")} WHERE kind = @kind AND key = @key",
+            new NpgsqlParameter("kind", RateKind),
+            new NpgsqlParameter("key", Key(original))))!;
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("configuration_documents")} SET payload = @payload WHERE kind = @kind AND key = @key",
+            new NpgsqlParameter("payload", NpgsqlDbType.Bytea) { Value = reencryptedPayload },
+            new NpgsqlParameter("kind", RateKind),
+            new NpgsqlParameter("key", Key(target)));
+
+        await Assert.ThrowsAsync<CryptographicException>(() =>
+            documents.FindAsync(RateCollection(), Key(target), default));
     }
 
     private static ConfigurationCollection<RateLimitPolicy> RateCollection()
