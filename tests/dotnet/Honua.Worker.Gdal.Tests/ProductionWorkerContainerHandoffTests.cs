@@ -130,9 +130,22 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
             using var reconciler = new JobReconciliationService(
                 store, queue, queue, new ExecutionJobCancellationTokens(), [], logStore,
                 NullLogger<JobReconciliationService>.Instance, new JobReconciliationContext(store, store));
-            await reconciler.SweepActiveJobsAsync(CancellationToken.None);
+            ExecutionJobRecord? failed = null;
+            var reconcileDeadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
+            do
+            {
+                await reconciler.SweepActiveJobsAsync(CancellationToken.None);
+                failed = await store.GetAsync(crash.OperationId);
+                if (failed?.Status == ExecutionJobStatus.Failed)
+                {
+                    break;
+                }
 
-            var failed = await store.GetAsync(crash.OperationId);
+                // A read exceeding StoreStallThreshold (1s) pauses expiry for one HeartbeatPolicy.Timeout (50ms).
+                await Task.Delay(TimeSpan.FromMilliseconds(100));
+            }
+            while (DateTimeOffset.UtcNow < reconcileDeadline);
+
             failed.Should().NotBeNull();
             failed!.Status.Should().Be(ExecutionJobStatus.Failed);
             failed.CurrentPhase.Should().Be("Failed (heartbeat expired)");
