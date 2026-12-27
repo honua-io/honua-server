@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -26,7 +27,7 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
     [Fact]
     public async Task CreateAttemptAsync_DistinctSourceRevisionAndRowVersion_PreservesBothWithoutSwapping()
     {
-        var session = new ColumnNamedAttemptSession(BuildAttemptColumnValues());
+        var session = AttemptSessionProxy.Create(BuildAttemptColumnValues());
         var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
 
         var saved = await store.CreateAttemptAsync(
@@ -45,7 +46,7 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
     [Fact]
     public async Task GetAttemptAsync_DistinctSourceRevisionAndRowVersion_MapsColumnsWithoutSwapping()
     {
-        var session = new ColumnNamedAttemptSession(BuildAttemptColumnValues());
+        var session = AttemptSessionProxy.Create(BuildAttemptColumnValues());
         var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
 
         var loaded = await store.GetAttemptAsync(DatasetId, Generation, AttemptNumber);
@@ -58,7 +59,7 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
     [Fact]
     public async Task GetLatestAttemptAsync_DistinctSourceRevisionAndRowVersion_MapsColumnsWithoutSwapping()
     {
-        var session = new ColumnNamedAttemptSession(BuildAttemptColumnValues());
+        var session = AttemptSessionProxy.Create(BuildAttemptColumnValues());
         var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
 
         var loaded = await store.GetLatestAttemptAsync(DatasetId, Generation);
@@ -139,7 +140,7 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
 
     // Populates returned row ordinals strictly from the SQL projection list (SELECT ... FROM / RETURNING ...),
     // so any mismatch between column order and MapAttempt ordinals fails immediately.
-    private sealed class ColumnNamedAttemptSession(Dictionary<string, object?> attemptColumns) : IDatabaseSession
+    private class AttemptSessionProxy : DispatchProxy
     {
         private static readonly Dictionary<string, object?> GenerationColumns = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -159,65 +160,93 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
             ["base_generation"] = null,
         };
 
-        public string ConnectionString => "scripted";
+        private static readonly MethodInfo MapSingleMethod =
+            typeof(AttemptSessionProxy).GetMethod(nameof(MapSingle), BindingFlags.NonPublic | BindingFlags.Instance)!;
 
-        public bool IsTransactional => true;
+        private static readonly MethodInfo MapStreamMethod =
+            typeof(AttemptSessionProxy).GetMethod(nameof(MapStream), BindingFlags.NonPublic | BindingFlags.Instance)!;
 
-        public TimeSpan? CommandTimeout { get; set; }
+        private Dictionary<string, object?> _attemptColumns = [];
+        private IDatabaseSession _self = null!;
+        private TimeSpan? _commandTimeout;
 
-        public Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
-            => Task.FromResult(1);
-
-        public Task<T?> QuerySingleOrDefaultAsync<T>(string sql, object? parameters = null, CancellationToken cancellationToken = default)
+        public static IDatabaseSession Create(Dictionary<string, object?> attemptColumns)
         {
+            var session = DispatchProxy.Create<IDatabaseSession, AttemptSessionProxy>();
+            var proxy = (AttemptSessionProxy)(object)session;
+            proxy._attemptColumns = attemptColumns;
+            proxy._self = session;
+            return session;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            var method = targetMethod!;
+            return method.Name switch
+            {
+                "get_ConnectionString" => "scripted",
+                "get_IsTransactional" => true,
+                "get_CommandTimeout" => _commandTimeout,
+                "set_CommandTimeout" => _commandTimeout = (TimeSpan?)args![0],
+                nameof(IDatabaseSession.ExecuteAsync) => Task.FromResult(1),
+                nameof(IDatabaseSession.BeginTransactionAsync) => Task.FromResult(_self),
+                nameof(IDatabaseSession.CommitAsync) or nameof(IDatabaseSession.RollbackAsync) => Task.CompletedTask,
+                nameof(IAsyncDisposable.DisposeAsync) => ValueTask.CompletedTask,
+                nameof(IDatabaseSession.QuerySingleOrDefaultAsync) => HandleSingle(method, args!),
+                nameof(IDatabaseSession.QueryAsync) => HandleStream(method, args!),
+                _ => throw new NotSupportedException(method.Name),
+            };
+        }
+
+        private object? HandleSingle(MethodInfo method, object?[] args)
+        {
+            var typeArg = method.GetGenericArguments()[0];
+            var sql = (string)args[0]!;
+            if (args.Length == 4)
+            {
+                return MapSingleMethod.MakeGenericMethod(typeArg).Invoke(this, [sql, args[1]]);
+            }
+
             if (sql.Contains("COUNT(*)", StringComparison.OrdinalIgnoreCase))
             {
-                return Task.FromResult((T?)(object)0L);
+                return Task.FromResult((object?)0L);
             }
 
             if (sql.Contains("COALESCE(MAX(attempt), 0) + 1", StringComparison.OrdinalIgnoreCase))
             {
-                return Task.FromResult((T?)(object)AttemptNumber);
+                return Task.FromResult((object?)AttemptNumber);
             }
 
             throw new NotSupportedException(sql);
         }
 
-        public IAsyncEnumerable<T> QueryAsync<T>(string sql, object? parameters = null, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException(sql);
+        private object? HandleStream(MethodInfo method, object?[] args)
+        {
+            var sql = (string)args[0]!;
+            if (args.Length != 4)
+            {
+                throw new NotSupportedException(sql);
+            }
 
-        public Task<T?> QuerySingleOrDefaultAsync<T>(
-            string sql,
-            Func<IDatabaseRow, T> rowMapper,
-            object? parameters = null,
-            CancellationToken cancellationToken = default)
+            return MapStreamMethod.MakeGenericMethod(method.GetGenericArguments()[0]).Invoke(this, [sql, args[1]]);
+        }
+
+        private Task<T?> MapSingle<T>(string sql, Func<IDatabaseRow, T> rowMapper)
         {
             var source = sql.Contains("network_topology_generations", StringComparison.OrdinalIgnoreCase)
                 ? GenerationColumns
-                : attemptColumns;
+                : _attemptColumns;
             return Task.FromResult<T?>(rowMapper(BuildRow(sql, source)));
         }
 
-        public async IAsyncEnumerable<T> QueryAsync<T>(
+        private async IAsyncEnumerable<T> MapStream<T>(
             string sql,
             Func<IDatabaseRow, T> rowMapper,
-            object? parameters = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            yield return rowMapper(BuildRow(sql, attemptColumns));
+            yield return rowMapper(BuildRow(sql, _attemptColumns));
             await Task.CompletedTask;
         }
-
-        public Task<IDatabaseSession> BeginTransactionAsync(
-            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult<IDatabaseSession>(this);
-
-        public Task CommitAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task RollbackAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
         private static NamedRow BuildRow(string sql, Dictionary<string, object?> columnValues)
         {

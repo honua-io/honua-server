@@ -20,24 +20,27 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
     private readonly AzureBlobOptions _options;
     private readonly BlobContainerClient _containerClient;
 
+    internal readonly record struct AzureBlobStorageDependencies(
+        IOptions<CloudStorageOptions> Options,
+        ILogger<AzureBlobFileStorage> Logger,
+        IUploadProgressStore ProgressStore);
+
     public AzureBlobFileStorage(
         IOptions<CloudStorageOptions> options,
         ILogger<AzureBlobFileStorage> logger,
         IUploadProgressStore progressStore)
-        : this(options, logger, progressStore, containerClient: null)
+        : this(new AzureBlobStorageDependencies(options, logger, progressStore), containerClient: null)
     {
     }
 
     internal AzureBlobFileStorage(
-        IOptions<CloudStorageOptions> options,
-        ILogger<AzureBlobFileStorage> logger,
-        IUploadProgressStore progressStore,
+        AzureBlobStorageDependencies dependencies,
         BlobContainerClient? containerClient)
-        : base(logger, progressStore)
+        : base(dependencies.Logger, dependencies.ProgressStore)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(dependencies.Options);
 
-        var resolved = options.Value ?? throw new ArgumentNullException(nameof(options));
+        var resolved = dependencies.Options.Value ?? throw new ArgumentNullException(nameof(dependencies));
         _signedUrlLifetime = resolved.SignedUrlLifetime;
         DeleteProtectedFolders = NormalizeFolders(resolved.DeleteProtectedFolders);
         _options = resolved.AzureBlob ?? throw new InvalidOperationException("Azure Blob options are not configured.");

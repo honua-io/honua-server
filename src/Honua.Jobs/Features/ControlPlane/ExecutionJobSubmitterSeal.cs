@@ -50,9 +50,9 @@ internal static class ExecutionJobSubmitterSeal
     internal static bool VerifiesOwnerScope(
         IExecutionJobSecretProtector protector,
         string binding,
-        CustomCodeOwnerScope ownerScope,
-        string? seal)
-        => seal is not null && protector.VerifySeal(ComputeOwnerScopeDigest(binding, ownerScope), seal);
+        SealedOwnerScope sealedScope)
+        => sealedScope.Seal is not null
+            && protector.VerifySeal(ComputeOwnerScopeDigest(binding, sealedScope.OwnerScope), sealedScope.Seal);
 
     private static OperationAuditInfo SealSubmitter(OperationAuditInfo audit, string binding, IExecutionJobSecretProtector protector)
     {
@@ -97,7 +97,7 @@ internal static class ExecutionJobSubmitterSeal
             return audit;
         }
 
-        return VerifiesOwnerScope(protector, binding, ownerScope, audit.CustomCodeOwnerScopeSeal)
+        return VerifiesOwnerScope(protector, binding, new SealedOwnerScope(ownerScope, audit.CustomCodeOwnerScopeSeal))
             ? audit with { CustomCodeOwnerScopeSeal = null }
             : audit with { CustomCodeOwnerScope = null, UnverifiedCustomCodeOwnerScope = ownerScope };
     }
@@ -120,3 +120,6 @@ internal static class ExecutionJobSubmitterSeal
 
 // A stored snapshot and the seal stored with it.
 internal readonly record struct StoredSnapshot(JobSecurityContext Snapshot, string? Seal);
+
+// A stored custom-code owner scope and the seal stored with it.
+internal readonly record struct SealedOwnerScope(CustomCodeOwnerScope OwnerScope, string? Seal);

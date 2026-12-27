@@ -133,6 +133,29 @@ public sealed class ExecutionJobSecurityAndPoisonRowTests
         roundTripped.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().Be(Token);
         roundTripped.Spec.Parameters[ExecutionJobSecretParameters.RedemptionCode].Should().Be(RedemptionCode);
 
+        AssertTransplantsRejected(protectedA, jobB, secrets);
+
+        var legacyEncrypted = jobA with
+        {
+            Spec = jobA.Spec with
+            {
+                Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [ExecutionJobSecretParameters.JobToken] = secrets.Protect(Token),
+                    [ExecutionJobSecretParameters.RedemptionCode] = secrets.Protect(RedemptionCode),
+                },
+            },
+        };
+        var legacyRead = ExecutionJobSecretParameters.Unprotect(legacyEncrypted, secrets);
+        legacyRead.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().Be(Token);
+        legacyRead.Spec.Parameters[ExecutionJobSecretParameters.RedemptionCode].Should().Be(RedemptionCode);
+    }
+
+    private static void AssertTransplantsRejected(
+        ExecutionJobRecord protectedA,
+        ExecutionJobRecord jobB,
+        DataProtectionExecutionJobSecrets secrets)
+    {
         // Same-row transplant: copying HONUA_JOB_TOKEN ciphertext into HONUA_JOB_REDEMPTION_CODE must fail.
         var keySwapped = protectedA with
         {
@@ -159,22 +182,6 @@ public sealed class ExecutionJobSecurityAndPoisonRowTests
             },
         };
         Assert.ThrowsAny<CryptographicException>(() => ExecutionJobSecretParameters.Unprotect(crossRow, secrets));
-
-        // Pre-upgrade legacy v1 static-purpose ciphertext still reads back cleanly.
-        var legacyEncrypted = jobA with
-        {
-            Spec = jobA.Spec with
-            {
-                Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    [ExecutionJobSecretParameters.JobToken] = secrets.Protect(Token),
-                    [ExecutionJobSecretParameters.RedemptionCode] = secrets.Protect(RedemptionCode),
-                },
-            },
-        };
-        var legacyRead = ExecutionJobSecretParameters.Unprotect(legacyEncrypted, secrets);
-        legacyRead.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().Be(Token);
-        legacyRead.Spec.Parameters[ExecutionJobSecretParameters.RedemptionCode].Should().Be(RedemptionCode);
     }
 
     [UnitTest]
@@ -222,9 +229,30 @@ public sealed class ExecutionJobSecurityAndPoisonRowTests
     [UnitTest]
     public async Task UnservedJobSweepService_PoisonOldestRow_DoesNotHaltSweepForSubsequentUnservedJobs()
     {
-        const string poisonId = "poison-oldest-job";
         var validJob = CreateQueuedNativeJob("valid-second-job");
+        var harness = CreatePoisonSweepHarness("poison-oldest-job", validJob);
+        using var sweep = harness.Sweep;
 
+        for (var sighting = 0; sighting < UnservedJobSweepService.RequiredSightings; sighting++)
+        {
+            await sweep.SweepAsync(CancellationToken.None);
+        }
+
+        harness.SavedJob().Should().NotBeNull();
+        harness.SavedJob()!.OperationId.Should().Be(validJob.OperationId);
+        harness.SavedJob()!.Status.Should().Be(ExecutionJobStatus.Failed);
+        await harness.Queue.Received(1).RemoveAsync(validJob.OperationId, Arg.Any<CancellationToken>());
+        await harness.TerminalCallback.Received(1).OnTerminalAsync(
+            Arg.Is<ExecutionJobRecord>(job => job.OperationId == validJob.OperationId),
+            Arg.Any<CancellationToken>());
+    }
+
+    private static (
+        UnservedJobSweepService Sweep,
+        IJobQueue Queue,
+        IJobTerminalCallback TerminalCallback,
+        Func<ExecutionJobRecord?> SavedJob) CreatePoisonSweepHarness(string poisonId, ExecutionJobRecord validJob)
+    {
         var presence = Substitute.For<IJobWorkerPresence>();
         presence.ListUnservedQueuedJobIdsAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
             .Returns([poisonId, validJob.OperationId]);
@@ -232,8 +260,7 @@ public sealed class ExecutionJobSecurityAndPoisonRowTests
         var jobStore = Substitute.For<IExecutionJobStore>();
         jobStore.GetAsync(poisonId, Arg.Any<CancellationToken>())
             .ThrowsAsync(new CryptographicException("Corrupted secret envelope on oldest unserved job."));
-        jobStore.GetAsync(validJob.OperationId, Arg.Any<CancellationToken>())
-            .Returns(validJob);
+        jobStore.GetAsync(validJob.OperationId, Arg.Any<CancellationToken>()).Returns(validJob);
         ExecutionJobRecord? savedFailed = null;
         jobStore.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
             .Returns(call =>
@@ -244,26 +271,13 @@ public sealed class ExecutionJobSecurityAndPoisonRowTests
 
         var queue = Substitute.For<IJobQueue>();
         var terminalCallback = Substitute.For<IJobTerminalCallback>();
-
-        using var sweep = new UnservedJobSweepService(
+        var sweep = new UnservedJobSweepService(
             new RuntimeProfileAvailability(),
             new JobExecutionStorage(queue, jobStore),
             new JobExecutionCallbacks([], [terminalCallback]),
             NullLogger<UnservedJobSweepService>.Instance,
             presence);
-
-        for (var sighting = 0; sighting < UnservedJobSweepService.RequiredSightings; sighting++)
-        {
-            await sweep.SweepAsync(CancellationToken.None);
-        }
-
-        savedFailed.Should().NotBeNull();
-        savedFailed!.OperationId.Should().Be(validJob.OperationId);
-        savedFailed.Status.Should().Be(ExecutionJobStatus.Failed);
-        await queue.Received(1).RemoveAsync(validJob.OperationId, Arg.Any<CancellationToken>());
-        await terminalCallback.Received(1).OnTerminalAsync(
-            Arg.Is<ExecutionJobRecord>(job => job.OperationId == validJob.OperationId),
-            Arg.Any<CancellationToken>());
+        return (sweep, queue, terminalCallback, () => savedFailed);
     }
 
     private static DataProtectionExecutionJobSecrets CreateSecrets()

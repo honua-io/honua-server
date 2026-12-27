@@ -1,8 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Net;
+using System.Text;
+using System.Text.Json;
 using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
@@ -83,7 +84,7 @@ public sealed class AzureKeyVaultLicenseContentResolverSecurityTests
             uri =>
             {
                 factoryCalls++;
-                return new FakeSecretClient(uri.Host + "-payload");
+                return new SecretClient(uri, new StaticTokenCredential(), CreateSecretOptions(uri.Host + "-payload"));
             });
 
         var first = await resolver.ResolveLicenseContentAsync(
@@ -134,13 +135,29 @@ public sealed class AzureKeyVaultLicenseContentResolverSecurityTests
         handler.RequestedUris.Should().NotContain(uri => uri.Host == "attacker.example");
     }
 
-    private sealed class FakeSecretClient(string value) : SecretClient
+    private static SecretClientOptions CreateSecretOptions(string value)
     {
-        public override Task<Response<KeyVaultSecret>> GetSecretAsync(
-            string name,
-            string? version = null,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult(Response.FromValue(new KeyVaultSecret(name, value), new StubResponse()));
+        var handler = new SecretReturningHandler(value);
+        var options = AzureKeyVaultLicenseContentResolver.CreateClientOptions(new HttpClientTransport(new HttpClient(handler)));
+        options.Retry.MaxRetries = 0;
+        return options;
+    }
+
+    private sealed class SecretReturningHandler(string value) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                value,
+                id = request.RequestUri?.ToString() ?? "https://example.vault.azure.net/secrets/license-pro",
+            });
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json"),
+            };
+            return Task.FromResult(response);
+        }
     }
 
     private sealed class RedirectReturningHandler : HttpMessageHandler
@@ -163,36 +180,5 @@ public sealed class AzureKeyVaultLicenseContentResolverSecurityTests
 
         public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
             => ValueTask.FromResult(new AccessToken("test-token", DateTimeOffset.UtcNow.AddHours(1)));
-    }
-
-    private sealed class StubResponse : Response
-    {
-        public override int Status => 200;
-
-        public override string ReasonPhrase => "OK";
-
-        public override Stream? ContentStream { get; set; }
-
-        public override string ClientRequestId { get; set; } = string.Empty;
-
-        public override void Dispose()
-        {
-        }
-
-        protected override bool TryGetHeader(string name, [NotNullWhen(true)] out string? value)
-        {
-            value = null;
-            return false;
-        }
-
-        protected override bool TryGetHeaderValues(string name, [NotNullWhen(true)] out IEnumerable<string>? values)
-        {
-            values = null;
-            return false;
-        }
-
-        protected override bool ContainsHeader(string name) => false;
-
-        protected override IEnumerable<HttpHeader> EnumerateHeaders() => [];
     }
 }
