@@ -68,4 +68,45 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
         var reader = CreateReader(resource, attributesColumn: attributesColumn);
         return BuildFeatureSelect(reader, new FeatureQuery { SqlFilter = filter });
     }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildFeatureSelect_CanonicalArrayPredicate_RewritesPhysicalJsonColumn()
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [new MetadataV2Field { Name = "tags", Type = MetadataV2FieldType.Json }]
+        };
+        var filter = new PostgresSqlFilterTranslator(useJsonAttributes: true).Translate(
+            new ArrayPredicate(
+                ArrayOperator.Contains,
+                new PropertyReference("tags"),
+                new ArrayLiteral([new Literal("a", LiteralType.Text)])),
+            resource);
+
+        var sql = BuildFeatureSelect(CreateReader(resource), new FeatureQuery { SqlFilter = filter });
+
+        sql.Should().Contain("(\"tags\")::jsonb @> $");
+        sql.Should().NotContain("\"attributes\" -> 'tags'");
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildFeatureSelect_CanonicalArrayPredicate_JsonbRetainsAttributesAccessor()
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [new MetadataV2Field { Name = "tags", Type = MetadataV2FieldType.Json }]
+        };
+        var filter = new PostgresSqlFilterTranslator(useJsonAttributes: true).Translate(
+            new ArrayPredicate(
+                ArrayOperator.Contains,
+                new PropertyReference("tags"),
+                new ArrayLiteral([new Literal("a", LiteralType.Text)])),
+            resource);
+
+        var sql = BuildFeatureSelect(CreateReader(resource, attributesColumn: "attributes"), new FeatureQuery { SqlFilter = filter });
+
+        sql.Should().Contain("\"attributes\" -> 'tags' @> $");
+    }
 }

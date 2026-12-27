@@ -1511,7 +1511,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             });
         }
 
-        return AttributeTextAccessRegex().Replace(
+        if (usePhysicalNumericColumns)
+        {
+            sql = RewritePhysicalJsonAccessExpressions(sql, resolveColumnExpression);
+        }
+
+        return RewriteTextAccessMatches(sql, resolveColumnExpression, resolveFieldType);
+    }
+
+    private static string RewriteTextAccessMatches(
+        string sql,
+        Func<string, string> resolveColumnExpression,
+        Func<string, MetadataV2FieldType?>? resolveFieldType)
+        => AttributeTextAccessRegex().Replace(
             sql,
             match =>
             {
@@ -1527,14 +1539,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 // NULLIF(..., '') would make `field IS NOT NULL` (and `field = ''`) silently
                 // drop empty-string rows, diverging from the source service.
                 var fieldType = resolveFieldType?.Invoke(fieldName);
-                if (PreservesEmptyString(fieldType))
-                {
-                    return column;
-                }
-
-                return $"NULLIF({column}, '')";
+                return PreservesEmptyString(fieldType) ? column : $"NULLIF({column}, '')";
             });
-    }
+
+    private static string RewritePhysicalJsonAccessExpressions(
+        string sql,
+        Func<string, string> resolveColumnExpression)
+        => AttributeJsonAccessRegex().Replace(
+            sql,
+            match =>
+            {
+                var fieldName = match.Groups["field"].Value.Replace("''", "'", StringComparison.Ordinal);
+                return $"({resolveColumnExpression(fieldName)})::jsonb";
+            });
 
     // String-like fields whose empty-string values must survive filter translation as a
     // non-NULL value. Null (unresolved) field type keeps the legacy NULLIF behavior so the
@@ -2494,6 +2511,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         @"(?:""attributes""|attributes)\s*->>\s*'(?<field>(?:''|[^'])+)'",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AttributeTextAccessRegex();
+
+    [GeneratedRegex(
+        @"(?:""attributes""|attributes)\s*->(?!>)\s*'(?<field>(?:''|[^'])+)'",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AttributeJsonAccessRegex();
 
     [GeneratedRegex(
         @"\bNULLIF\(\s*(?:""attributes""|attributes)\s*->>\s*'(?<field>(?:''|[^'])+)'\s*,\s*''\s*\)\s*::\s*(?<cast>integer|bigint|real|double precision)(?![\w\[])",

@@ -348,6 +348,20 @@ public sealed class InMemoryFilterEvaluatorTests
         InMemoryFilterEvaluator.TryValidateStreamingExpression(negText, out _).Should().BeFalse();
     }
 
+    [UnitTest]
+    public void Evaluate_DateTimeStringLiteralWithoutOffset_UsesUtcNotHostLocal()
+    {
+        var expression = new BinaryExpression(
+            new PropertyReference("ts"),
+            BinaryOperator.Equal,
+            new Literal("2025-01-01T12:00:00", LiteralType.DateTime));
+
+        InMemoryFilterEvaluator.Evaluate(expression, CreateProperties("""{"ts":"2025-01-01T12:00:00Z"}"""))
+            .Should().BeTrue();
+        InMemoryFilterEvaluator.Evaluate(expression, CreateProperties("""{"ts":"2025-01-01T12:00:00"}"""))
+            .Should().BeTrue();
+    }
+
     private static Dictionary<string, JsonElement> CreateProperties(string json)
     {
         using var document = JsonDocument.Parse(json);

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
@@ -567,5 +568,52 @@ public sealed class FilterExpressionNormalizerTests
 
         normalized.Should().BeOfType<BinaryExpression>().Subject.Right
             .Should().BeOfType<Literal>().Subject.Type.Should().Be(LiteralType.DateTime);
+    }
+
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.DateTime)]
+    [InlineData(MetadataV2FieldType.Date)]
+    [InlineData(MetadataV2FieldType.Boolean)]
+    [InlineData(MetadataV2FieldType.Integer)]
+    [InlineData(MetadataV2FieldType.BigInteger)]
+    [InlineData(MetadataV2FieldType.Float)]
+    [InlineData(MetadataV2FieldType.Double)]
+    [InlineData(MetadataV2FieldType.TimestampOffset)]
+    [InlineData(MetadataV2FieldType.Decimal)]
+    [InlineData(MetadataV2FieldType.Uuid)]
+    [InlineData(MetadataV2FieldType.Time)]
+    [InlineData(MetadataV2FieldType.String)]
+    public void Normalize_NullLiteralComparisonsAndInList_PreservesNull(MetadataV2FieldType fieldType)
+    {
+        var resource = ResourceWithField("target", fieldType);
+        var nullLiteral = new Literal(null, LiteralType.Null);
+
+        var equal = (BinaryExpression)FilterExpressionNormalizer.Normalize(
+            new BinaryExpression(new PropertyReference("target"), BinaryOperator.Equal, nullLiteral),
+            resource);
+        var notEqual = (BinaryExpression)FilterExpressionNormalizer.Normalize(
+            new BinaryExpression(new PropertyReference("target"), BinaryOperator.NotEqual, nullLiteral),
+            resource);
+        var inList = (BinaryExpression)FilterExpressionNormalizer.Normalize(
+            new BinaryExpression(new PropertyReference("target"), BinaryOperator.In, new ValueList([nullLiteral])),
+            resource);
+
+        equal.Right.Should().BeOfType<Literal>().Which.Type.Should().Be(LiteralType.Null);
+        notEqual.Right.Should().BeOfType<Literal>().Which.Type.Should().Be(LiteralType.Null);
+        inList.Right.Should().BeOfType<ValueList>().Which.Values
+            .Should().ContainSingle().Which.Should().BeOfType<Literal>().Which.Type.Should().Be(LiteralType.Null);
+    }
+
+    [UnitTest]
+    public void Normalize_NullLiteralOnUnknownField_StillThrowsUnknownFilterFieldException()
+    {
+        var expression = new BinaryExpression(
+            new PropertyReference("missing"),
+            BinaryOperator.Equal,
+            new Literal(null, LiteralType.Null));
+
+        var act = () => FilterExpressionNormalizer.Normalize(expression, ResourceWithField("known", MetadataV2FieldType.Integer));
+
+        act.Should().Throw<UnknownFilterFieldException>().Which.PropertyName.Should().Be("missing");
     }
 }

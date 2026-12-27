@@ -695,16 +695,6 @@ internal sealed partial class ConsoleJobService(
             Message = job.Status == ExecutionJobStatus.Failed ? job.ErrorMessage : null
         };
 
-    private static ConsoleJobLogEntry MapLogEntry(ExecutionLogEntry entry)
-        => new()
-        {
-            Timestamp = entry.Timestamp,
-            Level = entry.Level.ToString(),
-            Message = entry.Message,
-            Phase = entry.Phase,
-            Metadata = entry.Metadata is null ? null : new Dictionary<string, string>(entry.Metadata)
-        };
-
     private bool ResultsExpired(ExecutionJobRecord job, DateTimeOffset now)
     {
         var retention = serviceProvider.GetRequiredService<IOptionsMonitor<GeoprocessingExecutorOptions>>().CurrentValue.ResultRetention;

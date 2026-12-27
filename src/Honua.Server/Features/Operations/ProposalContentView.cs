@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Honua.Core.Features.ControlPlane;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Ai.Protocols.Mcp.Tools;
@@ -28,6 +29,8 @@ internal sealed record ProposalContentView
     public string Summary { get; private init; } = string.Empty;
 
     public IReadOnlyList<string> Diff { get; private init; } = [];
+
+    public IReadOnlyList<string> DiffWithoutExecutionPayload { get; private init; } = [];
 
     public IReadOnlyList<string> DryRun { get; private init; } = [];
 
@@ -78,6 +81,7 @@ internal sealed record ProposalContentView
         writer.ReadPlan();
         var summary = ShowSummary(proposal, writer);
         string[] diff = [.. plan.Diff.Select(line => ShowDiffLine(proposal, line, writer))];
+        string[] diffWithoutPayload = ShowDiffWithoutPayload(proposal, payload, diff);
         string[] dryRun = [.. plan.DryRun.Select(line => ReviewText.Escape(writer.ShowLine(line, "dryRun")))];
         string[] warnings = [.. plan.Warnings.Select(warning => ReviewText.Escape(writer.ShowPlainText(warning, "warnings")))];
         string[] reasons = [.. plan.BlockingReasons.Select(reason => ReviewText.Escape(writer.ShowPlainText(reason, "blockingReasons")))];
@@ -87,6 +91,7 @@ internal sealed record ProposalContentView
             ExecutionPayload = payload is null ? null : ReviewText.Escape(payload),
             Summary = summary,
             Diff = diff,
+            DiffWithoutExecutionPayload = diffWithoutPayload,
             DryRun = dryRun,
             Warnings = [.. warnings, .. CountWarnings(writer)],
             BlockingReasons = refusal is null || !IsOpen(proposal) ? reasons : [.. reasons, refusal],
@@ -107,6 +112,18 @@ internal sealed record ProposalContentView
         => proposal.OperationId == McpApprovedToolCall.OperationId && line.StartsWith(ArgumentsLine, StringComparison.Ordinal)
             ? $"{ArgumentsLine}shown in executionPayload"
             : ReviewText.Escape(writer.ShowLine(line, "diff"));
+
+    private static string[] ShowDiffWithoutPayload(OperationProposal proposal, string? payload, string[] diff)
+    {
+        if (proposal.OperationId != McpApprovedToolCall.OperationId)
+        {
+            return diff;
+        }
+
+        var argumentsLine = ReviewText.Escape(ProposalInlineData.ArgumentsLineFromPayload(payload));
+        return [.. proposal.Plan.Diff.Select((line, index) =>
+            line.StartsWith(ArgumentsLine, StringComparison.Ordinal) ? argumentsLine : diff[index])];
+    }
 
     private static IEnumerable<string> CountWarnings(ReviewContentWriter writer)
     {
