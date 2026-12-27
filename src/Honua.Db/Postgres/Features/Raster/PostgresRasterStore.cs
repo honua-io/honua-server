@@ -1209,7 +1209,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var band = terrain.Band.ToString(CultureInfo.InvariantCulture);
-        var zFactor = FormatStretchNumber(terrain.ZFactor);
+        // PostGIS ST_HillShade and ST_Slope take scale as the vertical-to-horizontal ratio that
+        // divides elevation deltas, the reciprocal of z-factor (which multiplies elevation).
+        var reciprocal = 1.0 / terrain.ZFactor;
+        if (!double.IsFinite(reciprocal) || reciprocal <= 0)
+        {
+            throw new ArgumentException("Terrain z-factor must be a finite number greater than zero.", nameof(terrain));
+        }
+
+        var postGisScale = FormatStretchNumber(reciprocal);
 
         switch (terrain.Method)
         {
@@ -1226,10 +1234,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
                 var azimuth = FormatStretchNumber(terrain.AzimuthDegrees);
                 var altitude = FormatStretchNumber(terrain.AltitudeDegrees);
-                return $"ST_HillShade({baseExpr}, {band}, '32BF', {azimuth}, {altitude}, 255, {zFactor}, FALSE)";
+                return $"ST_HillShade({baseExpr}, {band}, '32BF', {azimuth}, {altitude}, 255, {postGisScale}, FALSE)";
 
             case RasterTerrainMethod.Slope:
-                return $"ST_Slope({baseExpr}, {band}, '32BF', 'DEGREES', {zFactor}, FALSE)";
+                return $"ST_Slope({baseExpr}, {band}, '32BF', 'DEGREES', {postGisScale}, FALSE)";
 
             case RasterTerrainMethod.Aspect:
                 return $"ST_Aspect({baseExpr}, {band}, '32BF', 'DEGREES', FALSE)";
@@ -2499,7 +2507,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 includeOverviewResampling: false, cancellationToken).ConfigureAwait(false);
         }
 
-        var stats = await ReadSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
+        var stats = await ReadLayerSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
         return new MosaicTilePlan
         {
             TileFormat = tileFormat,

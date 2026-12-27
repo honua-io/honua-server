@@ -27,7 +27,7 @@ internal enum GdbFieldType : byte
     GlobalId = 11,
     Xml = 12,
     Int64 = 13,
-    DateTimeOffset = 14,
+    DateOnly = 14,
     TimeOnly = 15,
-    DateOnly = 16,
+    DateTimeOffset = 16,
 }
