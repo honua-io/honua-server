@@ -156,6 +156,39 @@ public sealed class McpAccessAuditTests
         auditLog.Events.Should().ContainSingle().Which.Outcome.Should().Be(AuditOutcome.Denied);
     }
 
+    [UnitTest]
+    public async Task DeniedToolCall_WithUnpairedSurrogateTarget_StillRecordsDeniedAuditEvent()
+    {
+        var auditLog = new RecordingAuditLog();
+
+        var response = await DispatchAsync(
+            Surface(),
+            Context(auditLog),
+            ("tools/call",
+            """{"name":"honua_query_features","arguments":{"serviceId":"\ud800","fail":"denied"}}"""));
+
+        response.Result!.Value.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var record = auditLog.Events.Should().ContainSingle().Which;
+        record.Outcome.Should().Be(AuditOutcome.Denied);
+        record.Details.Should().Be("""{"targets":{},"code":"permission_denied"}""");
+    }
+
+    [UnitTest]
+    public async Task CancelledToolCall_WithUnpairedSurrogateTarget_StillRecordsCancelledAuditEvent()
+    {
+        var auditLog = new RecordingAuditLog();
+
+        var call = () => DispatchAsync(
+            Surface(),
+            Context(auditLog),
+            ("tools/call",
+            """{"name":"honua_query_features","arguments":{"serviceId":"\ud800","fail":"cancelled"}}"""));
+
+        await call.Should().ThrowAsync<OperationCanceledException>();
+        auditLog.Events.Should().ContainSingle().Which.Details.Should()
+            .Be("""{"targets":{},"code":"cancelled"}""");
+    }
+
     private static McpDataAccessSurface Surface() =>
         new(
             [new StubTool("honua_list_layers"), new StubTool("honua_query_features")],

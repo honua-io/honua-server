@@ -141,7 +141,8 @@ internal static class McpAccessAudit
         {
             writer.WriteNumber(name, number);
         }
-        else if (value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text)
+        else if (value.ValueKind == JsonValueKind.String
+            && McpModernProtocol.TryGetString(value) is { Length: > 0 } text)
         {
             writer.WriteString(name, text.Length > MaxTargetValueLength ? text[..MaxTargetValueLength] : text);
         }

@@ -4401,6 +4401,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "description": "Access policy metadata changed (expectedMetadataEtag is stale)."
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -35591,6 +35594,11 @@
       "UpdateAccessPolicyRequest": {
         "type": "object",
         "properties": {
+          "expectedMetadataEtag": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional exact metadata ETag returned in the ETag response header of GET /services/{serviceName}/settings (also GET /services/{serviceName}/settings-caps and layer metadata GET). A stale value rejects the update with 409 Conflict."
+          },
           "allowAnonymous": {
             "type": "boolean"
           },
