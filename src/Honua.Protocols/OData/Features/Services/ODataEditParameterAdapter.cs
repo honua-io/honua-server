@@ -126,6 +126,7 @@ internal sealed class ODataEditParameterAdapter(
             : EditFeature.ForUpdate(objectId, geometry, attributes, updateMode);
         return feature with
         {
+            PreserveOmittedMaskedAttributes = updateMode == EditUpdateMode.Merge,
             PreserveOmittedGeometry = updateMode == EditUpdateMode.Merge && !request.Payload.GeometrySpecified
         };
     }

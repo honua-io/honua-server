@@ -57,7 +57,7 @@
       "capability": "scene.catalog",
       "maturity": "deferred",
       "reasonCode": "release-deferred",
-      "reason": "3D moved wholesale to 2027.1 by owner decision D0.2, so advertising a scene key as GA in 2026.1 contradicts the release ladder. The public scene-discovery routes (GET /api/scenes, /api/scenes/{sceneId}, /api/scenes/{sceneId}/resolve) stay registered, unauthenticated and serving exactly as before — this row changes the claim, not the surface. It also wires the `scene.catalog` demotion that previously could only be recorded as documentation-only, because scene.catalog has no CapabilityRegistry descriptor for CapabilityGateResolver to act on.",
+      "reason": "3D moved wholesale to 2027.1 by owner decision D0.2, so advertising a scene key as GA in 2026.1 contradicts the release ladder. scene.catalog now has a CapabilityRegistry descriptor with CapabilityMaturity.Experimental (src/Honua.Core/Core/Features/Capabilities/CapabilityRegistry.cs), and its routes (/api/scenes*, admin scene registry, gRPC SceneService) are opt-in and return 404/UNIMPLEMENTED unless Capabilities:Experimental:scene.catalog:Enabled=true. This demotion-only override keeps the catalog maturity from advertising GA.",
       "decision": "honua-release#100 / decision D0.2; see honua-release#86 and honua-server#3279 for the rest of the scene keys"
     },
     {

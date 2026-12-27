@@ -126,6 +126,7 @@ internal static partial class SceneDatasetEndpoints
             ContentKind = contentKind,
             Extent = extent,
             Crs = NormalizeOptional(request.Crs),
+            SourceLayerId = NormalizeOptional(request.SourceLayerId),
             CachePolicy = cachePolicy,
             EditionGate = NormalizeOptional(request.EditionGate),
             RequiresAuth = request.RequiresAuth,
@@ -287,11 +288,13 @@ internal static partial class SceneDatasetEndpoints
             ContentKind = contentKind,
             Extent = extent,
             Crs = crs,
+            SourceLayerId = request.SourceLayerId is null ? existing.SourceLayerId : NormalizeOptional(request.SourceLayerId),
             CachePolicy = cachePolicy,
             EditionGate = editionGate,
             RequiresAuth = requiresAuth,
             IsPublic = isPublic,
-            AllowedRoles = allowedRoles
+            AllowedRoles = allowedRoles,
+            Revision = request.ExpectedRevision ?? existing.Revision
         };
         error = string.Empty;
         return true;

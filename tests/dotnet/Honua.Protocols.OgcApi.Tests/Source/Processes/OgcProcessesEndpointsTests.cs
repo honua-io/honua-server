@@ -205,7 +205,7 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
 
         var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var processes = json.RootElement.GetProperty("processes").EnumerateArray().ToArray();
-        processes.Should().HaveCount(86, "the canonical plan process plus all 85 catalog Job processes are projected once");
+        processes.Should().HaveCount(87, "the canonical plan process plus all 86 catalog Job processes are projected once");
 
         var first = processes[0];
         first.GetProperty("id").GetString().Should().Be("honua-geoprocessing");
@@ -223,6 +223,7 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
             "proximity.near",
             "statistics.summarize",
             "raster.interpolate-kriging",
+            "sink.honua-layer",
             "transform.reproject"]);
         foreach (var processId in new[] { "routing.closest-facilities", "routing.od-cost-matrix", "routing.location-allocation" })
         {
