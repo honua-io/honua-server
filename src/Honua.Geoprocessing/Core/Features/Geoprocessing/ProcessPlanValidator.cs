@@ -669,14 +669,14 @@ internal static partial class ProcessPlanValidator
             if (char.IsAsciiLetter(c))
             {
                 var scan = ConsumeMapAlgebraIdentifier(expr, bandCount, i);
-                if (scan.Error is not null || scan.IsBandVariable is null)
+                if (scan.Error is not null || scan.Kind == IdentifierKind.Invalid)
                 {
                     error = scan.Error ?? "contains a disallowed identifier";
                     return false;
                 }
 
                 i = scan.NextIndex;
-                referencedAny |= scan.IsBandVariable.Value;
+                referencedAny |= scan.Kind == IdentifierKind.BandVariable;
                 continue;
             }
 

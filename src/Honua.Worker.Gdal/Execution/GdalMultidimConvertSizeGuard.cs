@@ -135,19 +135,20 @@ internal static class GdalMultidimConvertSizeGuard
             return true;
         }
 
-        return TryAddArrayTotals(spec.Name, count.Count.Value, ResolveDatatypeBytes(spec.Element), state);
+        return TryAddArrayTotals(spec.Name, new ArrayTotals(count.Count.Value, ResolveDatatypeBytes(spec.Element)), state);
     }
+
+    private readonly record struct ArrayTotals(long ElementCount, long ElementBytes);
 
     private static bool TryAddArrayTotals(
         string arrayName,
-        long elementCount,
-        long elementBytes,
+        ArrayTotals totals,
         SizeGuardState state)
     {
         try
         {
-            var arrayBytes = checked(elementCount * elementBytes);
-            state.TotalElements = checked(state.TotalElements + elementCount);
+            var arrayBytes = checked(totals.ElementCount * totals.ElementBytes);
+            state.TotalElements = checked(state.TotalElements + totals.ElementCount);
             state.TotalDecodedBytes = checked(state.TotalDecodedBytes + arrayBytes);
         }
         catch (OverflowException)

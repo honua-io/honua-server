@@ -82,24 +82,18 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         return (yAxisAscending, zarrRootPath, vsiOut);
     }
 
+    // Best-effort convert via gdalmdimtranslate (ADR-0039 Path B) so pixel slices resolve through the Zarr reader.
     private async Task<(string? ZarrRootPath, string VsiOut)> ConvertToZarrAsync(
         ConvertStageRequest stage,
         CancellationToken toolCancellation)
     {
-        // Best-effort convert so pixel slices resolve through the existing Zarr
-        // reader (ADR-0039 Path B). This is a multidimensional dataset, so use
-        // gdalmdimtranslate rather than the classic-raster gdal_translate CLI.
-        // The same derived store is what classic gdalinfo can open inside a
-        // container: GDAL's netCDF driver refuses /vsi sources unless Linux
-        // userfaultfd is available, and Docker's default seccomp blocks it.
         if (IsZarrSourceKey(stage.ObjectKey))
         {
             // Never run gdalmdimtranslate --overwrite over an existing Zarr store.
             return (null, stage.VsiPath.TrimEnd('/'));
         }
 
-        var opts = options.CurrentValue;
-        if (ValidateZarrConvertSize(stage.MdimJson, opts) is { } sizeError)
+        if (ValidateZarrConvertSize(stage.MdimJson, options.CurrentValue) is { } sizeError)
         {
             Log.ZarrConvertFailed(logger, stage.OperationId, sizeError);
             return (null, string.Empty);

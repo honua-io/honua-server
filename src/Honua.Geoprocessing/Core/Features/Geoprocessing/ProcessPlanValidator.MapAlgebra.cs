@@ -7,7 +7,14 @@ internal static partial class ProcessPlanValidator
 {
     private readonly record struct ParenUpdate(int Depth, string? Error);
 
-    private readonly record struct IdentifierScan(bool? IsBandVariable, int NextIndex, string? Error);
+    private enum IdentifierKind
+    {
+        Invalid,
+        Function,
+        BandVariable,
+    }
+
+    private readonly record struct IdentifierScan(IdentifierKind Kind, int NextIndex, string? Error);
 
     private static ParenUpdate UpdateParenDepth(char paren, int position, int parenDepth)
     {
@@ -40,12 +47,12 @@ internal static partial class ProcessPlanValidator
         if (identifier.Length == 1 && identifier[0] is >= 'A' and <= 'Z')
         {
             return identifier[0] - 'A' >= bandCount
-                ? new(null, index, $"references band variable '{identifier}' but only {bandCount} source raster(s) were supplied")
-                : new(true, index, null);
+                ? new(IdentifierKind.Invalid, index, $"references band variable '{identifier}' but only {bandCount} source raster(s) were supplied")
+                : new(IdentifierKind.BandVariable, index, null);
         }
 
         return MapAlgebraFunctions.Contains(identifier)
-            ? new(false, index, null)
-            : new(null, index, $"contains a disallowed identifier '{identifier}'");
+            ? new(IdentifierKind.Function, index, null)
+            : new(IdentifierKind.Invalid, index, $"contains a disallowed identifier '{identifier}'");
     }
 }

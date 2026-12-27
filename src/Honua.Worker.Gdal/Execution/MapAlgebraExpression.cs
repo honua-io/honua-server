@@ -95,14 +95,14 @@ internal static class MapAlgebraExpression
             if (char.IsAsciiLetter(c))
             {
                 var identifier = ConsumeIdentifier(expr, bandCount, i);
-                if (identifier.Error is not null || identifier.IsBandVariable is null)
+                if (identifier.Error is not null || identifier.Kind == IdentifierKind.Invalid)
                 {
                     error = identifier.Error ?? "'expression' contains a disallowed identifier";
                     return false;
                 }
 
                 i = identifier.NextIndex;
-                referencedAny |= identifier.IsBandVariable.Value;
+                referencedAny |= identifier.Kind == IdentifierKind.BandVariable;
                 continue;
             }
 
@@ -125,9 +125,16 @@ internal static class MapAlgebraExpression
         return true;
     }
 
+    private enum IdentifierKind
+    {
+        Invalid,
+        Function,
+        BandVariable,
+    }
+
     private readonly record struct LiteralScan(int NextIndex, string? Error);
 
-    private readonly record struct IdentifierScan(bool? IsBandVariable, int NextIndex, string? Error);
+    private readonly record struct IdentifierScan(IdentifierKind Kind, int NextIndex, string? Error);
 
     private static LiteralScan ConsumeNumericLiteral(string expr, int start)
     {
@@ -172,13 +179,13 @@ internal static class MapAlgebraExpression
         if (identifier.Length == 1 && identifier[0] is >= 'A' and <= 'Z')
         {
             return identifier[0] - 'A' >= bandCount
-                ? new(null, index, $"'expression' references band variable '{identifier}' but only {bandCount} source raster(s) were supplied")
-                : new(true, index, null);
+                ? new(IdentifierKind.Invalid, index, $"'expression' references band variable '{identifier}' but only {bandCount} source raster(s) were supplied")
+                : new(IdentifierKind.BandVariable, index, null);
         }
 
         return AllowedFunctions.Contains(identifier)
-            ? new(false, index, null)
-            : new(null, index, $"'expression' contains a disallowed identifier '{identifier}'");
+            ? new(IdentifierKind.Function, index, null)
+            : new(IdentifierKind.Invalid, index, $"'expression' contains a disallowed identifier '{identifier}'");
     }
 
     private static bool IsAllowedSymbol(char c) => c switch
