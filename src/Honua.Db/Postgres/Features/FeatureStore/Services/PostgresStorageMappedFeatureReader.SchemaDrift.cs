@@ -89,31 +89,46 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                          AND attnum > 0 AND NOT attisdropped)
         """;
 
-    // A failed statement aborts an open transaction, so the catalogs can be read only outside one.
+    // A failed statement aborts an open transaction, so read the catalogs outside it.
     private async Task<SourceSchemaDrift?> DescribeSchemaDriftAsync(SchemaDriftProbe probe, CancellationToken cancellationToken)
     {
-        if (probe.Transaction is not null || System.Transactions.Transaction.Current is not null)
+        if (System.Transactions.Transaction.Current is not null)
         {
             return null;
         }
 
         try
         {
-            var (sourceExists, geometryExists) = await ReadSourceShapeAsync(probe.Connection, cancellationToken).ConfigureAwait(false);
-            var attributes = sourceExists ? await DriftedAttributesAsync(probe.Connection, cancellationToken).ConfigureAwait(false) : [];
-            string[] drifted = geometryExists || !sourceExists ? attributes : [.. attributes, _mapping.GeometryColumn!];
-            if (sourceExists && drifted.Length == 0)
+            if (probe.Transaction is null)
             {
-                return null;
+                return await ReadDriftAsync(probe.Connection, cancellationToken).ConfigureAwait(false);
             }
 
-            LogSourceSchemaDrift(_logger, LayerName, sourceExists ? string.Join(", ", drifted) : "the whole table");
-            return new SourceSchemaDrift(LayerName, drifted) { SourceMissing = !sourceExists };
+            // Budgeted streams run inside a local transaction for SET LOCAL statement_timeout;
+            // probe on a fresh non-transactional connection so drifted exports still report 502.
+            await using var fresh = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            return fresh.Transaction is null
+                ? await ReadDriftAsync(fresh.Connection, cancellationToken).ConfigureAwait(false)
+                : null;
         }
         catch (Exception check) when (check is NpgsqlException or InvalidOperationException or TimeoutException)
         {
             return null;
         }
+    }
+
+    private async Task<SourceSchemaDrift?> ReadDriftAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        var (sourceExists, geometryExists) = await ReadSourceShapeAsync(connection, cancellationToken).ConfigureAwait(false);
+        var attributes = sourceExists ? await DriftedAttributesAsync(connection, cancellationToken).ConfigureAwait(false) : [];
+        string[] drifted = geometryExists || !sourceExists ? attributes : [.. attributes, _mapping.GeometryColumn!];
+        if (sourceExists && drifted.Length == 0)
+        {
+            return null;
+        }
+
+        LogSourceSchemaDrift(_logger, LayerName, sourceExists ? string.Join(", ", drifted) : "the whole table");
+        return new SourceSchemaDrift(LayerName, drifted) { SourceMissing = !sourceExists };
     }
 
     private string LayerName => _resource.Metadata.Title ?? _resource.Metadata.Name;

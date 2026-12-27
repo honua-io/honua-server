@@ -520,12 +520,10 @@ public sealed class I3sProductionResourceEndpointTests : IAsyncLifetime
             });
         }
 
-        using var layer = await GetJsonAsync(Base);
-        layer.RootElement.TryGetProperty("nodePages", out _).Should().BeFalse();
-        layer.RootElement.GetProperty("geometryDefinitions").GetArrayLength().Should().Be(0);
-        layer.RootElement.GetProperty("textureSetDefinitions").GetArrayLength().Should().Be(0);
         const string unavailable = "not available as I3S";
-        layer.RootElement.GetProperty("description").GetString().Should().Contain(unavailable).And.NotContain(_root);
+        using var layerResponse = await _fixture.Client.GetAsync(Base);
+        await layerResponse.AssertGeoServicesErrorAsync(422, 422);
+        (await layerResponse.Content.ReadAsStringAsync()).Should().Contain(unavailable).And.NotContain(_root);
         foreach (var resource in new[] { "/nodepages/0", "/nodes/1/geometries/0", "/nodes/1/attributes/f_0/0", "/nodes/2/textures/0" })
         {
             var response = await _fixture.Client.GetAsync(Base + resource);
@@ -542,11 +540,13 @@ public sealed class I3sProductionResourceEndpointTests : IAsyncLifetime
     {
         await RewriteGlbAsync("tiles/1.glb", json => json["meshes"]![0]!["primitives"]![0]!["mode"] = 0);
 
-        using var service = await GetJsonAsync("/rest/services/i3s-persisted/SceneServer");
+        using var service = await _fixture.Client.GetAsync("/rest/services/i3s-persisted/SceneServer");
         using var page = await _fixture.Client.GetAsync(Base + "/nodepages/0");
 
         const string reason = "point or line geometry";
-        service.RootElement.GetProperty("layers")[0].GetProperty("description").GetString().Should().Contain(reason);
+        await service.AssertGeoServicesErrorAsync(422, 422);
+        (await service.Content.ReadAsStringAsync()).Should().Contain(reason);
+        await page.AssertGeoServicesErrorAsync(404, 404);
         (await page.Content.ReadAsStringAsync()).Should().Contain(reason);
     }
 

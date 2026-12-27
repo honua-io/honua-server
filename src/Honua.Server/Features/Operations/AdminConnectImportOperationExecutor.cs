@@ -112,11 +112,16 @@ internal sealed class AdminConnectImportOperationExecutor(
         // The replay reads the caller's isolated test schema; hosts honor the header only with HONUA_TEST_SCHEMA_HEADERS on.
         CopyHeader(current, message, "X-Honua-Test-Schema");
         AdminOperationLoopbackTls.PinServedCertificate(message, current);
-        var authorizedUrlImport = (OperationId is "admin.import.upload-url" or "admin.import.upload-object") &&
+        var importLoadMode = (OperationId is "admin.import.upload-url" or "admin.import.upload-object")
+            ? ResolveImportLoadMode(request)
+            : null;
+        var authorizedUrlImport = importLoadMode is { } resolvedLoadMode &&
             current.User.Identity?.IsAuthenticated == true &&
             !string.IsNullOrWhiteSpace(context.OperationInstanceId) &&
             !string.IsNullOrWhiteSpace(context.AuditId) &&
-            await ImportAdminAuthorization.IsAuthorizedAsync(current, current.User, cancellationToken).ConfigureAwait(false);
+            await ImportAdminAuthorization.IsAuthorizedAsync(
+                new ImportAuthorizationRequest(current, current.User, resolvedLoadMode),
+                cancellationToken).ConfigureAwait(false);
         AdminApiKeyRecord? executionCredential = null;
         if (!string.IsNullOrWhiteSpace(context.ApprovedProposalId) || authorizedUrlImport)
         {
@@ -332,6 +337,21 @@ internal sealed class AdminConnectImportOperationExecutor(
             else content.Add(part, pair.Key);
         }
         return content;
+    }
+
+    private static ImportLoadMode? ResolveImportLoadMode(OperationRequest request)
+    {
+        var rawLoadMode = request.Parameters
+            .FirstOrDefault(static pair => string.Equals(pair.Key, "loadMode", StringComparison.OrdinalIgnoreCase))
+            .Value;
+        return rawLoadMode?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "createonly" => ImportLoadMode.CreateOnly,
+            "createvalidated" => ImportLoadMode.CreateValidated,
+            "append" => ImportLoadMode.Append,
+            "replace" => ImportLoadMode.Replace,
+            _ => null,
+        };
     }
 
     internal static Dictionary<string, string> ReadQueuedResources(string payload)

@@ -267,22 +267,16 @@ internal static class ContentPublicationEndpoints
         using var activity = HonuaTelemetry.StartActivity(ContentPublicationTelemetry.RevisionPreview);
         try
         {
-            var resolved = await request.Service.GetVersionAsync(request.PublicationId, request.VersionSelector, request.Context.RequestAborted).ConfigureAwait(false);
-            if (resolved is null)
+            var (route, resolved, error) = await ResolveAuthorizedVersionAsync(request).ConfigureAwait(false);
+            if (error is not null || route is null || resolved is null)
             {
-                return ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status404NotFound, "Content publication version not found.");
-            }
-
-            var detail = await request.Service.GetAsync(request.PublicationId, request.Context.RequestAborted).ConfigureAwait(false);
-            if (detail is null)
-            {
-                return ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status404NotFound, "Content publication not found.");
+                return error!;
             }
 
             activity?.SetTag(ContentPublicationTelemetry.TagPublicationId, request.PublicationId);
             activity?.SetTag(ContentPublicationTelemetry.TagRevision, resolved.Revision);
-            request.Context.Response.Headers.ETag = $"\"{detail.Route.Etag}\"";
-            return Results.Json(BuildVersionDocument(resolved, detail.Route), ContentPublicationJsonContext.Default.ContentPublicationVersionDocument);
+            request.Context.Response.Headers.ETag = $"\"{route.Etag}\"";
+            return Results.Json(BuildVersionDocument(resolved, route), ContentPublicationJsonContext.Default.ContentPublicationVersionDocument);
         }
         catch (ContentPublicationException ex)
         {
@@ -298,6 +292,34 @@ internal static class ContentPublicationEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status500InternalServerError, "An internal error occurred while retrieving the version document.");
         }
     }
+
+    private static async Task<(ContentPublicationRouteState? Route, ContentPublicationVersion? Version, IResult? Error)>
+        ResolveAuthorizedVersionAsync(VersionDocumentRequest request)
+    {
+        var resolved = await request.Service.GetVersionAsync(request.PublicationId, request.VersionSelector, request.Context.RequestAborted).ConfigureAwait(false);
+        if (resolved is null)
+        {
+            return (null, null, ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status404NotFound, "Content publication version not found."));
+        }
+
+        var detail = await request.Service.GetAsync(request.PublicationId, request.Context.RequestAborted).ConfigureAwait(false);
+        if (detail is null)
+        {
+            return (null, null, ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status404NotFound, "Content publication not found."));
+        }
+
+        return CanReadVersionDocument(request.Context, detail.Route, resolved)
+            ? (detail.Route, resolved, null)
+            : (null, null, AdminDataReadAuthority.RequireEveryLayer(request.Context)!);
+    }
+
+    private static bool CanReadVersionDocument(
+        HttpContext context,
+        ContentPublicationRouteState route,
+        ContentPublicationVersion resolved)
+        => AdminDataReadAuthority.CoversEveryLayer(context)
+            || (route.Policy.Visibility == ContentPublicationVisibility.Public
+                && string.Equals(resolved.VersionId, route.ActiveVersionId, StringComparison.Ordinal));
 
     private static ContentPublicationVersionDocument BuildVersionDocument(
         ContentPublicationVersion resolved,

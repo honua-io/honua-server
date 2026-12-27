@@ -117,7 +117,7 @@ Open `http://localhost:8080/rest/services/parks/FeatureServer/{layerIndex}/query
 | `404` for the service or layer (FeatureServer: HTTP 200 with error code `404`) | Check the service name and layer id with `honua services` and `honua layers <service-id>`. The layer must be published and bound to a storage layer. |
 | Edits rejected on DuckDB / SQL Server / Oracle layers | Those providers are read-only in the current release. Move writable layers to the PostgreSQL provider. |
 | Geometry rejected | Vertex count and payload size are capped by `Limits__Geometry__*`; oversized or invalid geometries return a validation error naming the limit. |
-| A valid row in a batch was not written | `applyEdits` rolls the whole batch back when one row fails (the other rows report code `1008`). Pass `rollbackOnFailure=false` to keep the rows that succeed. |
+| A valid row in a batch was not written | `applyEdits` rolls the whole batch back when one row fails (the other rows report code `1003`). Pass `rollbackOnFailure=false` to keep the rows that succeed. |
 
 More general failures: [Troubleshooting](../deploy/troubleshooting.md).
 
