@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Data.Common;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -152,7 +153,7 @@ public sealed class SourceBackedRelationshipStoreIntegrationTests(PostgresFixtur
         var translated = filters.Translate(filters.Parse(FilterLanguage.GeoServicesSql, where).Expression!,
             Resource("children", 14, MetadataV2FieldType.Integer));
 
-        var result = await CreateStore(providerName: DataProviderNames.SqlServer, readerOverride: reader)
+        var result = await CreateStoreForProvider(DataProviderNames.SqlServer, reader)
             .QueryRelatedAsync(13, RelatedQuery.ForObjects([901], 14, "join_id", "join_id") with
             {
                 Where = where,
@@ -164,13 +165,83 @@ public sealed class SourceBackedRelationshipStoreIntegrationTests(PostgresFixtur
             query.Where == "(details = 'low') AND (\"join_id\" IN (2055))"), Arg.Any<CancellationToken>());
     }
 
-    private SourceBackedRelationshipStore CreateStore(MetadataV2FieldType keyType = MetadataV2FieldType.Integer,
-        IFieldMaskSource? fieldMasks = null,
-        string providerName = DataProviderNames.Postgis,
+    [Fact]
+    public async Task QueryRelatedAsync_OrderByMaskedJoinKey_IsRejected()
+    {
+        var masks = Substitute.For<IFieldMaskSource>();
+        masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray.Create("join_id"));
+
+        var action = () => CreateStore(fieldMasks: masks).QueryRelatedAsync(13,
+            RelatedQuery.ForObjects([901, 903], 14, "join_id", "join_id") with
+            {
+                OrderBy = [new OrderByClause("join_id", ascending: true)],
+            });
+
+        await action.Should().ThrowAsync<MaskedFieldReferenceException>();
+    }
+
+    [Fact]
+    public async Task QueryRelatedAsync_HiddenSchemaColumn_IsWithheldWhenFieldMaskSourceReturnsEmpty()
+    {
+        await fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.children ADD COLUMN internal_notes text;
+            UPDATE {_schema}.children SET internal_notes = 'classified';
+            """);
+        var emptyMasks = Substitute.For<IFieldMaskSource>();
+        emptyMasks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray<string>.Empty);
+        var store = CreateStoreWithExtraChildFields(
+            emptyMasks,
+            [new MetadataV2Field { Name = "internal_notes", Type = MetadataV2FieldType.String, Hidden = true }]);
+
+        var result = await store.QueryRelatedAsync(13, RelatedQuery.ForObjects([901, 903], 14, "join_id", "join_id"));
+        result.Items.Select(row => row.Id).Should().BeEquivalentTo([81L, 82L, 83L]);
+        result.Items.Should().OnlyContain(row => !row.Attributes.ContainsKey("internal_notes"));
+
+        var orderAct = () => store.QueryRelatedAsync(13,
+            RelatedQuery.ForObjects([901], 14, "join_id", "join_id") with
+            {
+                OrderBy = [new OrderByClause("internal_notes", ascending: true)],
+            });
+        await orderAct.Should().ThrowAsync<MaskedFieldReferenceException>();
+    }
+
+    private SourceBackedRelationshipStore CreateStoreWithExtraChildFields(
+        IFieldMaskSource? fieldMasks,
+        MetadataV2Field[] extraChildFields)
+    {
+        var child = Resource("children", 14, MetadataV2FieldType.Integer);
+        return CreateStoreForResources(
+            [Resource("parents", 13, MetadataV2FieldType.Integer), child with { SchemaFields = [.. child.SchemaFields, .. extraChildFields] }],
+            fieldMasks,
+            (DataProviderNames.Postgis, null));
+    }
+
+    private SourceBackedRelationshipStore CreateStore(
+        MetadataV2FieldType keyType = MetadataV2FieldType.Integer,
+        IFieldMaskSource? fieldMasks = null)
+        => CreateStoreForResources(
+            [Resource("parents", 13, keyType), Resource("children", 14, keyType)],
+            fieldMasks,
+            (DataProviderNames.Postgis, null));
+
+    private SourceBackedRelationshipStore CreateStoreForProvider(
+        string providerName,
         IFeatureReader? readerOverride = null)
+        => CreateStoreForResources(
+            [Resource("parents", 13, MetadataV2FieldType.Integer), Resource("children", 14, MetadataV2FieldType.Integer)],
+            null,
+            (providerName, readerOverride));
+
+    private SourceBackedRelationshipStore CreateStoreForResources(
+        MetadataV2Object[] resources,
+        IFieldMaskSource? fieldMasks,
+        (string ProviderName, IFeatureReader? ReaderOverride) target)
     {
         var service = new MetadataV2Service { Metadata = new() { Id = "service" } };
-        var resources = new[] { Resource("parents", 13, keyType), Resource("children", 14, keyType) };
+        var providerName = target.ProviderName;
+        var readerOverride = target.ReaderOverride;
         var bindings = resources.Select((resource, index) => new MetadataV2StorageBinding
         {
             Metadata = new() { Id = resource.StorageBindingIds[0] },
