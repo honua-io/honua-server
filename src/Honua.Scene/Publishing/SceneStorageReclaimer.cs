@@ -18,11 +18,7 @@ namespace Honua.Infrastructure.Scene;
 internal sealed partial class SceneStorageReclaimer(
     ISceneJobLedger ledger,
     TimeProvider clock,
-    ILogger<SceneStorageReclaimer> logger,
-    ICloudFileStorage? storage = null,
-    IOptions<SceneGenerationServerOptions>? generationOptions = null,
-    IHostEnvironment? environment = null,
-    IServiceScopeFactory? scopeFactory = null) : BackgroundService
+    ILogger<SceneStorageReclaimer> logger) : BackgroundService
 {
     internal static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
 
@@ -32,12 +28,20 @@ internal sealed partial class SceneStorageReclaimer(
 
     private const string StagingPrefix = ".staging-";
 
+    public ICloudFileStorage? Storage { get; init; }
+
+    public IOptions<SceneGenerationServerOptions>? GenerationOptions { get; init; }
+
+    public IHostEnvironment? HostEnvironment { get; init; }
+
+    public IServiceScopeFactory? ScopeFactory { get; init; }
+
     // Readers that resolved a scene just before it stopped being served finish within this time.
     public TimeSpan Grace { get; init; } = TimeSpan.FromHours(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (storage is null && (generationOptions is null || environment is null))
+        if (Storage is null && (GenerationOptions is null || HostEnvironment is null))
         {
             return;
         }
@@ -59,9 +63,9 @@ internal sealed partial class SceneStorageReclaimer(
     internal async Task<int> SweepAsync(CancellationToken cancellationToken)
     {
         var reclaimed = 0;
-        if (storage is not null)
+        if (Storage is not null)
         {
-            reclaimed += await SweepObjectStoreAsync(storage, cancellationToken).ConfigureAwait(false);
+            reclaimed += await SweepObjectStoreAsync(Storage, cancellationToken).ConfigureAwait(false);
         }
 
         reclaimed += await ReclaimOrphanedLocalDirectoriesAsync(cancellationToken).ConfigureAwait(false);
@@ -95,15 +99,15 @@ internal sealed partial class SceneStorageReclaimer(
 
     internal async Task<int> ReclaimOrphanedLocalDirectoriesAsync(CancellationToken cancellationToken)
     {
-        if (generationOptions?.Value.OutputRoot is not { Length: > 0 } outputRoot
-            || environment is null)
+        if (GenerationOptions?.Value.OutputRoot is not { Length: > 0 } outputRoot
+            || HostEnvironment is null)
         {
             return 0;
         }
 
         var rooted = Path.IsPathRooted(outputRoot)
             ? outputRoot
-            : Path.Join(environment.ContentRootPath, outputRoot);
+            : Path.Join(HostEnvironment.ContentRootPath, outputRoot);
         var canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rooted));
         if (!Directory.Exists(canonicalRoot))
         {
@@ -138,14 +142,14 @@ internal sealed partial class SceneStorageReclaimer(
 
     private async Task<HashSet<string>?> LoadReferencedAssetRootsAsync(CancellationToken cancellationToken)
     {
-        if (scopeFactory is null || environment is null)
+        if (ScopeFactory is null || HostEnvironment is null)
         {
             return null;
         }
 
         try
         {
-            await using var scope = scopeFactory.CreateAsyncScope();
+            await using var scope = ScopeFactory.CreateAsyncScope();
             var registration = scope.ServiceProvider.GetService<ISceneRegistrationService>();
             if (registration is null)
             {
@@ -163,7 +167,7 @@ internal sealed partial class SceneStorageReclaimer(
 
                 var rooted = Path.IsPathRooted(record.AssetRoot)
                     ? record.AssetRoot
-                    : Path.Join(environment.ContentRootPath, record.AssetRoot);
+                    : Path.Join(HostEnvironment.ContentRootPath, record.AssetRoot);
                 active.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(rooted)));
             }
 

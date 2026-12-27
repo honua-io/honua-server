@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Protocols.Scene;
 using Honua.TestKit.Attributes;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Scene;
 
@@ -199,7 +201,7 @@ public sealed class SceneOpenUsdManifestReaderTests
               "extras": { "bounds": { "west": -1, "south": 1, "east": 2, "north": 3, "minHeight": 5, "maxHeight": 50 } }
             }
             """);
-        var reader = new StubOriginReader(new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        var reader = CreateStubOriginReader(new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
             ["tileset.json"] = tilesetBytes,
         });
@@ -217,45 +219,38 @@ public sealed class SceneOpenUsdManifestReaderTests
         input.Extent.MaxHeight.Should().Be(50);
     }
 
-    private sealed class StubOriginReader(IReadOnlyDictionary<string, byte[]> files)
-        : Honua.Core.Features.Scene.Abstractions.ISceneObjectOriginReader
+    private static ISceneObjectOriginReader CreateStubOriginReader(Dictionary<string, byte[]> files)
     {
-        public bool IsObjectStoreAuthoritative(SceneDataset scene) => true;
-
-        public Task<Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata?> GetMetadataAsync(
-            SceneDataset scene,
-            string relativeAssetPath,
-            CancellationToken cancellationToken = default)
-        {
-            if (!files.TryGetValue(relativeAssetPath, out var bytes))
+        var reader = Substitute.For<ISceneObjectOriginReader>();
+        reader.IsObjectStoreAuthoritative(Arg.Any<SceneDataset>()).Returns(true);
+        reader.GetMetadataAsync(Arg.Any<SceneDataset>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
             {
-                return Task.FromResult<Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata?>(null);
-            }
-
-            return Task.FromResult<Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata?>(
-                new Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata
-                {
-                    RelativePath = relativeAssetPath,
-                    ContentType = "application/json",
-                    ContentLength = bytes.Length,
-                    ETag = "\"stub\"",
-                    LastModifiedUtc = DateTimeOffset.UtcNow,
-                });
-        }
-
-        public Task<Honua.Core.Features.Scene.Domain.SceneObjectAssetReadResult> OpenReadAsync(
-            SceneDataset scene,
-            Honua.Core.Features.Scene.Domain.SceneObjectAssetMetadata metadata,
-            Honua.Core.Features.Scene.Domain.SceneByteRange? range = null,
-            CancellationToken cancellationToken = default)
-        {
-            if (!files.TryGetValue(metadata.RelativePath, out var bytes))
+                var path = call.ArgAt<string>(1);
+                return files.TryGetValue(path, out var bytes)
+                    ? Task.FromResult<SceneObjectAssetMetadata?>(new SceneObjectAssetMetadata
+                    {
+                        RelativePath = path,
+                        ContentType = "application/json",
+                        ContentLength = bytes.Length,
+                        ETag = "\"stub\"",
+                        LastModifiedUtc = DateTimeOffset.UtcNow,
+                    })
+                    : Task.FromResult<SceneObjectAssetMetadata?>(null);
+            });
+        reader.OpenReadAsync(
+                Arg.Any<SceneDataset>(),
+                Arg.Any<SceneObjectAssetMetadata>(),
+                Arg.Any<SceneByteRange?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call =>
             {
-                return Task.FromResult(Honua.Core.Features.Scene.Domain.SceneObjectAssetReadResult.NotFound());
-            }
-
-            return Task.FromResult(Honua.Core.Features.Scene.Domain.SceneObjectAssetReadResult.Found(metadata, new MemoryStream(bytes)));
-        }
+                var meta = call.ArgAt<SceneObjectAssetMetadata>(1);
+                return Task.FromResult(files.TryGetValue(meta.RelativePath, out var bytes)
+                    ? SceneObjectAssetReadResult.Found(meta, new MemoryStream(bytes))
+                    : SceneObjectAssetReadResult.NotFound());
+            });
+        return reader;
     }
 
     private static SceneDataset CreateDataset(string root) => new()

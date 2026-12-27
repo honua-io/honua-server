@@ -10,6 +10,7 @@ using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Scene;
 using Honua.Server.Features.Admin.Scene;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Scene;
 
@@ -46,10 +47,10 @@ internal static class SceneGenerationServiceCollectionExtensions
         services.TryAddScoped<ISceneFeatureSource>(sp => CreateSceneFeatureSource(sp, configuration));
         services.TryAddSingleton<SceneJobAdmissionControl>();
         services.TryAddScoped<SceneJobBudget>();
-        services.TryAddSingleton<SceneJobCoordinator>();
+        services.TryAddSingleton(CreateSceneJobCoordinator);
         services.AddHostedService<SceneJobRecoveryHostedService>();
         services.AddHostedService<SceneUsageSampler>();
-        services.AddHostedService<SceneStorageReclaimer>();
+        services.AddHostedService(CreateStorageReclaimer);
         if (scene3dTilesEnabled)
         {
             services.TryAddScoped<SceneTilesPublishExecutor>();
@@ -96,6 +97,28 @@ internal static class SceneGenerationServiceCollectionExtensions
         {
             SchemaName = serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"],
             Router = serviceProvider.GetService<FeatureProviderQueryRouter>()
+        };
+
+    private static SceneJobCoordinator CreateSceneJobCoordinator(IServiceProvider serviceProvider)
+        => new(new SceneJobCoordinatorDependencies
+        {
+            ScopeFactory = serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            Lifetime = serviceProvider.GetRequiredService<IHostApplicationLifetime>(),
+            Admission = serviceProvider.GetRequiredService<SceneJobAdmissionControl>(),
+            Logger = serviceProvider.GetRequiredService<ILogger<SceneJobCoordinator>>(),
+            JobStore = serviceProvider.GetService<ISceneJobStore>(),
+        });
+
+    private static SceneStorageReclaimer CreateStorageReclaimer(IServiceProvider serviceProvider)
+        => new(
+            serviceProvider.GetRequiredService<ISceneJobLedger>(),
+            serviceProvider.GetRequiredService<TimeProvider>(),
+            serviceProvider.GetRequiredService<ILogger<SceneStorageReclaimer>>())
+        {
+            Storage = serviceProvider.GetService<ICloudFileStorage>(),
+            GenerationOptions = serviceProvider.GetService<IOptions<SceneGenerationServerOptions>>(),
+            HostEnvironment = serviceProvider.GetService<IHostEnvironment>(),
+            ScopeFactory = serviceProvider.GetService<IServiceScopeFactory>(),
         };
 
     private static bool UsesPostgresProvider(IConfiguration configuration)

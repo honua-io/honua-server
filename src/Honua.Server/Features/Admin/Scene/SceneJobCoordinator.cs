@@ -19,6 +19,15 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Admin.Scene;
 
+internal sealed class SceneJobCoordinatorDependencies
+{
+    public required IServiceScopeFactory ScopeFactory { get; init; }
+    public required IHostApplicationLifetime Lifetime { get; init; }
+    public required SceneJobAdmissionControl Admission { get; init; }
+    public required ILogger<SceneJobCoordinator> Logger { get; init; }
+    public ISceneJobStore? JobStore { get; init; }
+}
+
 internal sealed partial class SceneJobCoordinator : IDisposable
 {
     private const int MaxRetainedJobs = 500;
@@ -32,19 +41,15 @@ internal sealed partial class SceneJobCoordinator : IDisposable
     private readonly SemaphoreSlim _concurrencyGate;
     private readonly ConcurrentDictionary<string, SceneJobEntry> _jobs = new(StringComparer.Ordinal);
 
-    public SceneJobCoordinator(
-        IServiceScopeFactory scopeFactory,
-        IHostApplicationLifetime lifetime,
-        SceneJobAdmissionControl admission,
-        ILogger<SceneJobCoordinator> logger,
-        ISceneJobStore? jobStore = null)
+    public SceneJobCoordinator(SceneJobCoordinatorDependencies dependencies)
     {
-        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
-        _lifetime = lifetime ?? throw new ArgumentNullException(nameof(lifetime));
-        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _jobStore = jobStore;
-        ArgumentNullException.ThrowIfNull(admission);
-        var maxRunningJobs = admission.Budgets.MaxRunningJobs;
+        ArgumentNullException.ThrowIfNull(dependencies);
+        _scopeFactory = dependencies.ScopeFactory ?? throw new ArgumentNullException(nameof(dependencies));
+        _lifetime = dependencies.Lifetime ?? throw new ArgumentNullException(nameof(dependencies));
+        _logger = dependencies.Logger ?? throw new ArgumentNullException(nameof(dependencies));
+        _jobStore = dependencies.JobStore;
+        ArgumentNullException.ThrowIfNull(dependencies.Admission);
+        var maxRunningJobs = dependencies.Admission.Budgets.MaxRunningJobs;
         _concurrencyGate = new SemaphoreSlim(maxRunningJobs, maxRunningJobs);
     }
 
