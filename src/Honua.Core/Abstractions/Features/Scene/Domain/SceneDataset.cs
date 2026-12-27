@@ -29,4 +29,6 @@ public sealed record SceneDataset
     public AccessPolicy? AccessPolicy { get; init; }
 
     public SceneCachePolicy? CachePolicy { get; init; }
+
+    public string? EditionGate { get; init; }
 }

@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
@@ -231,19 +232,148 @@ public class ImageServerTileCacheKeyTests
             .Should().NotBe(ResolveTenantAuthKey("tenant-a", "user-2"));
     }
 
+    // protects=schema-per-tenant raster tile cache isolation; fails_when=two active schemas share an ImageServer tile cache key; no_claim=database query execution.
+    [UnitTest]
+    public void ResolveTenantAuthKey_VariesByActiveSchema_EvenWhenAnonymous()
+    {
+        var schemaA = ResolveTenantAuthKey(new TenantAuthKeyInput { TenantId = "tenant-a", ActiveSchema = "tenant_a" });
+        var schemaB = ResolveTenantAuthKey(new TenantAuthKeyInput { TenantId = "tenant-a", ActiveSchema = "tenant_b" });
+        var defaultSchema = ResolveTenantAuthKey(new TenantAuthKeyInput { TenantId = "tenant-a" });
+
+        schemaA.Should().NotBe(schemaB);
+        schemaA.Should().NotBe(defaultSchema);
+        Build(tenantAuthKey: schemaA).Should().NotBe(Build(tenantAuthKey: schemaB));
+    }
+
+    // protects=cross-IdP OIDC/SAML subject isolation in ImageServer tile cache; fails_when=distinct issuers with identical sub collide; no_claim=JWT signature validation.
+    [UnitTest]
+    public void ResolveTenantAuthKey_VariesByIssuer_WhenSubjectMatches()
+    {
+        var idpA = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            Claims = [new Claim(ClaimTypes.NameIdentifier, "1001"), new Claim("iss", "https://idp-a.example")]
+        });
+        var idpB = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            Claims = [new Claim(ClaimTypes.NameIdentifier, "1001"), new Claim("iss", "https://idp-b.example")]
+        });
+
+        idpA.Should().NotBe(idpB);
+        Build(tenantAuthKey: idpA).Should().NotBe(Build(tenantAuthKey: idpB));
+    }
+
+    // protects=managed API key tile cache isolation when keys share default display names; fails_when=distinct api_key_id values collide; no_claim=API key authentication handler.
+    [UnitTest]
+    public void ResolveTenantAuthKey_VariesByApiKeyId_WhenDisplayNameMatches()
+    {
+        var keyA = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            AuthenticationType = "ApiKey",
+            Claims = [new Claim(ClaimTypes.Name, "scoped-api-key"), new Claim("api_key_id", "11111111-1111-1111-1111-111111111111")]
+        });
+        var keyB = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            AuthenticationType = "ApiKey",
+            Claims = [new Claim(ClaimTypes.Name, "scoped-api-key"), new Claim("api_key_id", "22222222-2222-2222-2222-222222222222")]
+        });
+
+        keyA.Should().NotBe(keyB);
+        Build(tenantAuthKey: keyA).Should().NotBe(Build(tenantAuthKey: keyB));
+    }
+
+    // protects=role-partitioned ImageServer tile cache keys against delimiter collision; fails_when=distinct role sets or comma-containing roles share a key; no_claim=RBAC policy evaluation.
+    [UnitTest]
+    public void ResolveTenantAuthKey_VariesByRoles_AndPreventsDelimiterCollision()
+    {
+        var combinedRole = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            Claims = [new Claim(ClaimTypes.NameIdentifier, "user-1"), new Claim(ClaimTypes.Role, "a,b")]
+        });
+        var splitRoles = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            Claims = [new Claim(ClaimTypes.NameIdentifier, "user-1"), new Claim(ClaimTypes.Role, "a"), new Claim(ClaimTypes.Role, "b")]
+        });
+        var reorderedSplitRoles = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            Claims = [new Claim(ClaimTypes.NameIdentifier, "user-1"), new Claim("roles", "b"), new Claim("role", "a")]
+        });
+
+        combinedRole.Should().NotBe(splitRoles);
+        splitRoles.Should().Be(reorderedSplitRoles);
+    }
+
+    // protects=permission, scope, and group claim partitioning in ImageServer tile cache; fails_when=same principal with different permissions or groups collides; no_claim=access policy storage.
+    [UnitTest]
+    public void ResolveTenantAuthKey_VariesByPermissionsAndGroups()
+    {
+        var permA = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            Claims = [new Claim(ClaimTypes.NameIdentifier, "user-1"), new Claim("permission", "layer:1:read")]
+        });
+        var permB = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            Claims = [new Claim(ClaimTypes.NameIdentifier, "user-1"), new Claim("permission", "layer:2:read")]
+        });
+        var groupA = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            Claims = [new Claim(ClaimTypes.NameIdentifier, "user-1"), new Claim("groups", "gis-editors")]
+        });
+        var groupB = ResolveTenantAuthKey(new TenantAuthKeyInput
+        {
+            TenantId = "tenant-a",
+            Claims = [new Claim(ClaimTypes.NameIdentifier, "user-1"), new Claim("groups", "gis-viewers")]
+        });
+
+        permA.Should().NotBe(permB);
+        groupA.Should().NotBe(groupB);
+    }
+
+    private sealed record TenantAuthKeyInput
+    {
+        public required string TenantId { get; init; }
+        public string? PrincipalId { get; init; }
+        public string? ActiveSchema { get; init; }
+        public string AuthenticationType { get; init; } = "test";
+        public Claim[]? Claims { get; init; }
+    }
+
     private static string ResolveTenantAuthKey(string tenantId, string? principalId = null)
+        => ResolveTenantAuthKey(new TenantAuthKeyInput { TenantId = tenantId, PrincipalId = principalId });
+
+    private static string ResolveTenantAuthKey(TenantAuthKeyInput input)
     {
         var tenantContext = Substitute.For<ITenantContext>();
-        tenantContext.TenantId.Returns(tenantId);
-        var services = new ServiceCollection()
-            .AddSingleton(tenantContext)
-            .BuildServiceProvider();
+        tenantContext.TenantId.Returns(input.TenantId);
+        var serviceCollection = new ServiceCollection()
+            .AddSingleton(tenantContext);
+        if (input.ActiveSchema is not null)
+        {
+            var schemaContext = Substitute.For<ISchemaContext>();
+            schemaContext.CurrentSchema.Returns(input.ActiveSchema);
+            serviceCollection.AddSingleton(schemaContext);
+        }
+
+        using var services = serviceCollection.BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services };
-        if (principalId is not null)
+        if (input.Claims is not null)
+        {
+            context.User = new ClaimsPrincipal(new ClaimsIdentity(input.Claims, authenticationType: input.AuthenticationType));
+        }
+        else if (input.PrincipalId is not null)
         {
             context.User = new ClaimsPrincipal(new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, principalId)],
-                authenticationType: "test"));
+                [new Claim(ClaimTypes.NameIdentifier, input.PrincipalId)],
+                authenticationType: input.AuthenticationType));
         }
 
         return ImageServerTileHandler.ResolveTenantAuthKey(context);

@@ -328,7 +328,7 @@ internal static class ServiceCollectionExtensions
         return (kept, types);
     }
 
-    private static (List<string> Names, Dictionary<string, string> Types) DiscoverAttributeColumns(
+    internal static (List<string> Names, Dictionary<string, string> Types) DiscoverAttributeColumns(
         string connectionString, DuckDBOptions options, DuckDBLayerOptions layerOpt, ILogger logger)
     {
         try
@@ -338,7 +338,10 @@ internal static class ServiceCollectionExtensions
             PrepareSchemaDiscoveryConnection(connection, options, layerOpt);
 
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = $"PRAGMA table_info({DuckDBExternalSourceSql.QuoteLiteral(layerOpt.Table)})";
+            cmd.CommandText = "SELECT cid, name, type FROM pragma_table_info(?)";
+            var tableParam = cmd.CreateParameter();
+            tableParam.Value = layerOpt.Table;
+            cmd.Parameters.Add(tableParam);
             using var reader = cmd.ExecuteReader();
 
             var columns = new List<string>();
@@ -403,13 +406,14 @@ internal static class ServiceCollectionExtensions
         {
             ExecuteNonQuery(
                 connection,
-                $"SET extension_directory={DuckDBExternalSourceSql.QuoteLiteral(options.SpatialExtensionPath)}");
+                BuildSetExtensionDirectorySql(options.SpatialExtensionPath));
         }
 
         foreach (var extension in DuckDBExternalSourceSql.GetRequiredExtensions(options))
         {
-            ExecuteNonQuery(connection, $"INSTALL {extension}");
-            ExecuteNonQuery(connection, $"LOAD {extension}");
+            var (installSql, loadSql) = ResolveExtensionBootstrapCommands(extension);
+            ExecuteNonQuery(connection, installSql);
+            ExecuteNonQuery(connection, loadSql);
         }
 
         ExecuteNonQuery(connection, "INSTALL spatial");
@@ -420,6 +424,17 @@ internal static class ServiceCollectionExtensions
             ExecuteNonQuery(connection, command.Sql);
         }
     }
+
+    internal static string BuildSetExtensionDirectorySql(string extensionDirectory)
+        => string.Concat("SET extension_directory=", DuckDBExternalSourceSql.QuoteLiteral(extensionDirectory));
+
+    internal static (string InstallSql, string LoadSql) ResolveExtensionBootstrapCommands(string extension)
+        => extension switch
+        {
+            "httpfs" => ("INSTALL httpfs", "LOAD httpfs"),
+            "azure" => ("INSTALL azure", "LOAD azure"),
+            _ => throw new InvalidOperationException($"Unsupported DuckDB bootstrap extension '{extension}'.")
+        };
 
     private static void ExecuteNonQuery(DuckDBConnection connection, string sql)
     {

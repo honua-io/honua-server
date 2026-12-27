@@ -293,6 +293,46 @@ public sealed class SqlServerRowEditorTests
         Assert.All(result.CreateResults, r => Assert.False(r.IsSuccess));
     }
 
+    [Fact]
+    public void BuildMutationBatchSql_WrapsStatementWithOutputTable()
+    {
+        var sql = SqlServerRowEditor.BuildMutationBatchSql("DELETE FROM [dbo].[parcels] OUTPUT DELETED.[objectid] INTO @edited WHERE [objectid] = @id");
+
+        Assert.Equal(
+            "DECLARE @edited TABLE (id bigint); DELETE FROM [dbo].[parcels] OUTPUT DELETED.[objectid] INTO @edited WHERE [objectid] = @id; SELECT id FROM @edited;",
+            sql);
+    }
+
+    [Fact]
+    public void BuildVisibilityCheckSql_WithPolicy_UsesQuotedTableLockHintsAndParameters()
+    {
+        var layer = new SqlServerEditLayer(
+            BuildMapping(SqlServerGeometryColumnType.Geometry),
+            ["name"],
+            new Honua.Core.Queries.Filters.SqlFragment("[scope] = @p0", ["visible"]));
+
+        var sql = SqlServerRowEditor.BuildVisibilityCheckSql(layer);
+
+        Assert.Equal(
+            "SELECT 1 FROM [dbo].[parcels] WITH (UPDLOCK,HOLDLOCK) WHERE [objectid] = @id AND ([scope] = @p0)",
+            sql);
+    }
+
+    [Fact]
+    public void BuildReadLockedSql_WithGeometryAndAttributes_QuotesIdentifiersAndAppendsPolicy()
+    {
+        var layer = new SqlServerEditLayer(
+            BuildMapping(SqlServerGeometryColumnType.Geometry),
+            ["name", "status"],
+            new Honua.Core.Queries.Filters.SqlFragment("[scope] = @p0", ["visible"]));
+
+        var sql = SqlServerRowEditor.BuildReadLockedSql(layer);
+
+        Assert.Equal(
+            "SELECT [shape].STAsBinary(), [name], [status] FROM [dbo].[parcels] WITH (UPDLOCK,HOLDLOCK) WHERE [objectid] = @id AND ([scope] = @p0)",
+            sql);
+    }
+
     private static Feature FeatureWithId(long id)
         => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty);
 

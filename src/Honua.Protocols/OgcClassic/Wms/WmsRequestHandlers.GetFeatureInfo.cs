@@ -286,6 +286,13 @@ internal static partial class WmsRequestHandlers
                 .GroupBy(item => item.PublicationId, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.First().Filter, StringComparer.Ordinal);
 
+        var (sqlQueryParametersByPublicationId, sqlQueryParamError) = TryResolveWmsFeatureInfoSqlQueryParameters(
+            context, query, queryLayers);
+        if (sqlQueryParamError is not null)
+        {
+            return sqlQueryParamError;
+        }
+
         var featureCount = DefaultFeatureInfoCount;
         var featureCountRaw = GetQueryValue(query, "FEATURE_COUNT");
         if (!string.IsNullOrWhiteSpace(featureCountRaw) &&
@@ -351,6 +358,7 @@ internal static partial class WmsRequestHandlers
                     && temporalFiltersByPublicationId.TryGetValue(layer.Publication.Metadata.Id, out var temporalFilter)
                     ? temporalFilter
                     : null,
+                SqlQueryParameters = FindSqlQueryParameters(sqlQueryParametersByPublicationId, layer.Publication.Metadata.Id),
                 SpatialReferenceSrid = serviceSrid,
                 OutputSrid = requestSrid
             };
