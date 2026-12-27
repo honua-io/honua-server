@@ -325,6 +325,7 @@ public sealed class PluginCustomEndpointsTests
     [IntegrationTest]
     [SecurityTest("Ensures invalid traversal patterns and duplicate custom endpoint routes fail fast at startup.")]
     [Operation(Operations.Security)]
+    [Endpoint("GET /plugins/duplicate")]
     public void CustomEndpoint_TraversalOrDuplicatePattern_RejectedAtStartup()
     {
         FluentActions.Invoking(() => CreateCustomPluginServer(p => p.Add<TraversalEndpointPlugin>()))

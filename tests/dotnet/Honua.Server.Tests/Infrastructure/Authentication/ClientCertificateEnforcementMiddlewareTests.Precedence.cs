@@ -5,6 +5,7 @@ using System.Security.Claims;
 using FluentAssertions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Authentication.ClientCertificates;
+using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Configuration;
@@ -15,7 +16,7 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 
 public sealed partial class ClientCertificateEnforcementMiddlewareTests
 {
-    [Theory]
+    [UnitTheory]
     [InlineData("Authorization", "Bearer eyJ.non-admin.token")]
     [InlineData("X-API-Key", "honua_key_non_admin")]
     [InlineData("Cookie", "honua_admin_session=session-cookie-value")]
@@ -41,7 +42,7 @@ public sealed partial class ClientCertificateEnforcementMiddlewareTests
             .Should().BeOfType<ClientCertificateValidationResult>().Which.Succeeded.Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task InvokeAsync_CertOnlyRequest_RunsRegisteredClaimsTransformationsBeforeAssigningUser()
     {
         using var certificate = CreateCertificate();
@@ -62,7 +63,7 @@ public sealed partial class ClientCertificateEnforcementMiddlewareTests
         context.User.FindFirstValue("honua:test_transformed").Should().Be("true");
     }
 
-    [Fact]
+    [UnitTest]
     public void AddOidcAuthorization_AdminPolicy_ExcludesAmbientClientCertificateScheme()
     {
         var services = new ServiceCollection();

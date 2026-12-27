@@ -5,12 +5,13 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.ControlPlane;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 public sealed class ArgoRolloutsPatchSerializerTests
 {
-    [Fact]
+    [UnitTest]
     public void SerializeSetImageJsonPatch_TestsContainerNameAndReplacesImage()
     {
         var patch = ArgoRolloutsPatchSerializer.SerializeSetImageJsonPatch(1, "honua", "ghcr.io/honua/server:sha-42");
@@ -30,7 +31,7 @@ public sealed class ArgoRolloutsPatchSerializerTests
         replaceOp.GetProperty("value").GetString().Should().Be("ghcr.io/honua/server:sha-42");
     }
 
-    [Fact]
+    [UnitTest]
     public void ParseRollout_MultiContainer_ResolvesTargetContainerImageByName()
     {
         const string json = """
