@@ -151,4 +151,37 @@ public sealed class PublicSceneDiscoveryEndpointTests : IAsyncLifetime
         document.RootElement.GetProperty("sceneId").GetString().Should().Be(SceneId);
         document.RootElement.GetProperty("tilesetPath").GetString().Should().Be("tileset.json");
     }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /api/scenes")]
+    public async Task ListScenes_WithPagination_ReturnsBoundedSliceAndTotalCount()
+    {
+        var response = await _fixture.Client.GetAsync("/api/scenes?limit=1&offset=0");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.GetProperty("scenes").GetArrayLength().Should().BeLessThanOrEqualTo(1);
+        document.RootElement.GetProperty("totalCount").GetInt32().Should().BeGreaterThanOrEqualTo(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /api/scenes")]
+    public async Task ListScenes_WithInvalidPagination_ReturnsBadRequest()
+    {
+        var response = await _fixture.Client.GetAsync("/api/scenes?limit=0");
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /api/scenes")]
+    public async Task ListScenes_WithIncludeDisabled_SetsPrivateNoStoreAndVaryHeaders()
+    {
+        var response = await _fixture.Client.GetAsync("/api/scenes?includeDisabled=true");
+        response.Headers.CacheControl?.Private.Should().BeTrue();
+        response.Headers.CacheControl?.NoStore.Should().BeTrue();
+        response.Headers.Vary.Should().Contain("Authorization");
+    }
 }

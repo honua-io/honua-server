@@ -228,7 +228,7 @@ public sealed class SceneObjectOriginEndpointTests : IAsyncLifetime
     [InlineData("/scenes/{0}/SceneServer", true)]
     [InlineData("/scenes/{0}/SceneServer/layers/0/nodes/1/geometries/0", true)]
     [InlineData("/scenes/{0}/SceneServer/layers/0/nodes/1/attributes/f_0/0", true)]
-    [InlineData("/scenes/{0}/exports/openusd/stage.usda", true)]
+    [InlineData("/scenes/{0}/exports/openusd/stage.usda", false)]
     [InlineData("/scenes/{0}/tileset.json", false)]
     [Operation(Operations.GetTileMetadata)]
     [Endpoint("GET /scenes/{sceneId}/SceneServer")]
@@ -236,7 +236,7 @@ public sealed class SceneObjectOriginEndpointTests : IAsyncLifetime
     [Endpoint("GET /scenes/{sceneId}/SceneServer/layers/{layerId:int}/nodes/{nodeId:int}/attributes/{fieldKey}/{attributeId:int}")]
     public async Task SceneRoutes_HydrateOnlyForFileReadersAndOnlyAfterAuthorization(string route, bool hydrates)
     {
-        _host.Put("tileset.json", "{}");
+        _host.Put("tileset.json", """{"asset":{"version":"1.1"}}""");
 
         using var denied = await _host.Client.GetAsync(string.Format(null, route, "vault"));
         denied.StatusCode.Should().Be(HttpStatusCode.Unauthorized);

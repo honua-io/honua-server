@@ -76,7 +76,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         extent_xmin, extent_ymin, extent_xmax, extent_ymax, crs,
         cache_max_age_seconds, cache_no_store, edition_gate, requires_auth, is_public,
         allowed_roles, status, validation_message, revision, created_at, created_by, updated_at,
-        asset_storage_prefix, serving_format, content_kind, extent_zmin, extent_zmax
+        asset_storage_prefix, serving_format, content_kind, extent_zmin, extent_zmax, source_layer_id
         """;
 
     // Raised by the scene_datasets trigger that guards storage the reclaim sweep has claimed.
@@ -147,13 +147,13 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 extent_xmin, extent_ymin, extent_xmax, extent_ymax, crs,
                 cache_max_age_seconds, cache_no_store, edition_gate, requires_auth, is_public,
                 allowed_roles, status, validation_message, revision, created_at, created_by, updated_at,
-                asset_storage_prefix, serving_format, content_kind, extent_zmin, extent_zmax
+                asset_storage_prefix, serving_format, content_kind, extent_zmin, extent_zmax, source_layer_id
             ) VALUES (
                 @dataset_id, @id, @name, @description, @asset_root, @tileset_file_name, @dataset_type,
                 @extent_xmin, @extent_ymin, @extent_xmax, @extent_ymax, @crs,
                 @cache_max_age_seconds, @cache_no_store, @edition_gate, @requires_auth, @is_public,
                 @allowed_roles, @status, @validation_message, @revision, @created_at, @created_by, @updated_at,
-                @asset_storage_prefix, @serving_format, @content_kind, @extent_zmin, @extent_zmax
+                @asset_storage_prefix, @serving_format, @content_kind, @extent_zmin, @extent_zmax, @source_layer_id
             )
             """;
 
@@ -299,6 +299,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 extent_zmin           = @extent_zmin,
                 extent_zmax           = @extent_zmax,
                 crs                   = @crs,
+                source_layer_id       = @source_layer_id,
                 cache_max_age_seconds = @cache_max_age_seconds,
                 cache_no_store        = @cache_no_store,
                 edition_gate          = @edition_gate,
@@ -310,24 +311,15 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 revision              = revision + 1,
                 updated_at            = NOW()
             WHERE dataset_id = @dataset_id
+              AND revision = @expected_revision
             RETURNING revision
             """;
 
         try
         {
             await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            command.CommandText = sql;
-            AddRecordParameters(command, record, includeInsertOnly: false);
-
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                throw new InvalidOperationException(
-                    $"Scene dataset {record.DatasetId} not found for update.");
-            }
-
-            var newRevision = reader.GetInt32(0);
+            var newRevision = await ExecuteRevisionCheckedUpdateAsync(new RevisionCheckedUpdate(connection, sql, record), cancellationToken)
+                .ConfigureAwait(false);
             _logUpdated(_logger, record.DatasetId, newRevision, null);
             return record with { Revision = newRevision, UpdatedAt = DateTimeOffset.UtcNow };
         }
@@ -341,11 +333,47 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 "A scene dataset with this name already exists.", ex);
         }
         catch (Exception ex) when (ex is not SceneDatasetAlreadyExistsException
+                                   and not SceneDatasetConcurrencyException
                                    and not InvalidOperationException)
         {
             _logUpdateFailed(_logger, record.DatasetId, ex);
             throw;
         }
+    }
+
+    private readonly record struct RevisionCheckedUpdate(
+        DbConnection Connection,
+        string Sql,
+        SceneDatasetRecord Record);
+
+    private static async Task<int> ExecuteRevisionCheckedUpdateAsync(
+        RevisionCheckedUpdate update,
+        CancellationToken cancellationToken)
+    {
+        var (connection, sql, record) = update;
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        AddRecordParameters(command, record, includeInsertOnly: false);
+        command.Parameters.Add(new NpgsqlParameter("@expected_revision", record.Revision));
+
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return reader.GetInt32(0);
+            }
+        }
+
+        await using var existsCommand = connection.CreateCommand();
+        existsCommand.CommandText = "SELECT EXISTS (SELECT 1 FROM honua.scene_datasets WHERE dataset_id = @dataset_id)";
+        existsCommand.Parameters.Add(new NpgsqlParameter("@dataset_id", record.DatasetId));
+        if (await existsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true)
+        {
+            throw new SceneDatasetConcurrencyException(
+                $"Scene dataset {record.DatasetId} was modified concurrently (expected revision {record.Revision}).");
+        }
+
+        throw new InvalidOperationException($"Scene dataset {record.DatasetId} not found for update.");
     }
 
     private static SceneStorageReclaimedException ReclaimedStorage(PostgresException exception)
@@ -355,7 +383,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
     {
         var sql = $"""
             UPDATE honua.scene_datasets
-            SET status = '{StatusInactive}', updated_at = NOW()
+            SET status = '{StatusInactive}', revision = revision + 1, updated_at = NOW()
             WHERE dataset_id = @dataset_id AND status <> '{StatusInactive}'
             """;
 
@@ -382,7 +410,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         }
     }
 
-    private SceneDataset ProjectToServing(SceneDatasetRecord record)
+    internal SceneDataset ProjectToServing(SceneDatasetRecord record)
     {
         return new SceneDataset
         {
@@ -396,7 +424,8 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             ServingFormat = SceneServingProjection.ResolveServingFormat(record),
             ContentKind = SceneServingProjection.ResolveContentKind(record),
             AccessPolicy = SceneServingProjection.ToAccessPolicy(record),
-            CachePolicy = record.CachePolicy
+            CachePolicy = record.CachePolicy,
+            EditionGate = record.EditionGate
         };
     }
 
@@ -461,6 +490,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             && SceneServingProjection.TryParseContentKind(reader.GetString(26), out var parsedKind)
             ? parsedKind
             : null;
+        var sourceLayerId = reader.IsDBNull(29) ? null : reader.GetString(29);
 
         return new SceneDatasetRecord
         {
@@ -476,6 +506,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             ContentKind = contentKind,
             Extent = extent,
             Crs = crs,
+            SourceLayerId = sourceLayerId,
             CachePolicy = new SceneCachePolicy(cacheMaxAge, cacheNoStore),
             EditionGate = editionGate,
             RequiresAuth = requiresAuth,
@@ -506,9 +537,9 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             string.IsNullOrWhiteSpace(record.TilesetFileName) ? "tileset.json" : record.TilesetFileName));
         command.Parameters.Add(new NpgsqlParameter("@dataset_type", ToDatabaseValue(record.DatasetType)));
         command.Parameters.Add(new NpgsqlParameter("@serving_format",
-            record.ServingFormat is { } format ? SceneServingProjection.ToWireValue(format) : DBNull.Value));
+            record.ServingFormat is { } format ? ToValidatedServingFormatWireValue(format) : DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@content_kind",
-            record.ContentKind is { } kind ? SceneServingProjection.ToWireValue(kind) : DBNull.Value));
+            record.ContentKind is { } kind ? ToValidatedContentKindWireValue(kind) : DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@extent_xmin", (object?)record.Extent?.XMin ?? DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@extent_ymin", (object?)record.Extent?.YMin ?? DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@extent_xmax", (object?)record.Extent?.XMax ?? DBNull.Value));
@@ -518,6 +549,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         command.Parameters.Add(new NpgsqlParameter("@extent_zmax",
             record.Extent?.ZMax is { } zMax ? zMax : DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@crs", (object?)record.Crs ?? DBNull.Value));
+        command.Parameters.Add(new NpgsqlParameter("@source_layer_id", (object?)record.SourceLayerId ?? DBNull.Value));
 
         var cachePolicy = record.CachePolicy ?? SceneCachePolicy.Default;
         command.Parameters.Add(new NpgsqlParameter("@cache_max_age_seconds", cachePolicy.MaxAgeSeconds));
@@ -548,6 +580,16 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 (object?)record.UpdatedAt ?? DBNull.Value));
         }
     }
+
+    private static string ToValidatedServingFormatWireValue(SceneServingFormat format)
+        => Enum.IsDefined(format)
+            ? SceneServingProjection.ToWireValue(format)
+            : throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown scene serving format.");
+
+    private static string ToValidatedContentKindWireValue(SceneContentKind kind)
+        => Enum.IsDefined(kind)
+            ? SceneServingProjection.ToWireValue(kind)
+            : throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown scene content kind.");
 
     private static string ToDatabaseValue(SceneDatasetType type) => type switch
     {

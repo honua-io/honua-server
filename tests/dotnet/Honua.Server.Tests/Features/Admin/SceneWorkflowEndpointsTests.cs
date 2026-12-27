@@ -261,6 +261,19 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
 
         using var list = await _client.GetAsync("/api/v1/admin/scenes/jobs");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, list.StatusCode);
+
+        using var cancel = await _client.DeleteAsync("/api/v1/admin/scenes/jobs/nonexistent");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, cancel.StatusCode);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("DELETE /api/v1/admin/scenes/jobs/{jobId}")]
+    public async Task CancelSceneJob_UnknownIdWhenEnabled_ReturnsNotFound()
+    {
+        EnableExperimentalAsyncJobs();
+        using var response = await _client.DeleteAsync("/api/v1/admin/scenes/jobs/00000000000000000000000000000000");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     private void EnableExperimentalAsyncJobs()

@@ -145,7 +145,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .ConfigureAwait(false);
         }
 
-        var refreshedExtent = await RefreshLayerExtentAsync(transaction, transactions.Source, plan.LayerId, cancellationToken).ConfigureAwait(false);
+        var refreshedExtent = plan.Storage.StorageType == MetadataV2StorageType.SqlQuery
+            ? null
+            : await RefreshLayerExtentAsync(transaction, transactions.Source, plan.LayerId, cancellationToken).ConfigureAwait(false);
         var timeColumns = TimeColumnsForPublish(plan.Request, plan.Fields);
         var timeSpan = refreshedExtent is { Source: var refreshedLayer } && timeColumns is not null
             ? await ReadLayerTimeSpanAsync(transactions.Source.Transaction, new LayerTimeScan(refreshedLayer, timeColumns), cancellationToken)
@@ -154,7 +156,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await EnsureServiceLayerAsync(connection, transaction, plan.ServiceName, plan.LayerId, cancellationToken).ConfigureAwait(false);
         await UpdateServiceExtentAsync(connection, transaction, plan.ServiceName, cancellationToken).ConfigureAwait(false);
-        return new LayerDataExtent(refreshedExtent?.Extent, timeSpan);
+        return new LayerDataExtent(refreshedExtent?.Extent ?? plan.Extent, timeSpan);
     }
 
     // Projects into the Metadata v2 graph inside the same database transaction as the layer rows when the

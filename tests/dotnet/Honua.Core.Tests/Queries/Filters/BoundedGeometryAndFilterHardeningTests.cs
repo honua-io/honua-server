@@ -5,10 +5,12 @@ using System.Buffers.Binary;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.TestKit.Attributes;
 using Moq;
+using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Tests.Queries.Filters;
 
@@ -245,9 +247,12 @@ public sealed class BoundedGeometryAndFilterHardeningTests
 
     [UnitTheory]
     [InlineData(1002u | 0x40000000u)]
+    [InlineData(1003u | 0xC0000000u)]
     [InlineData(2001u | 0x80000000u)]
-    [InlineData(3003u | 0xC0000000u)]
-    public void EnsureWkbNestingDepth_MixedIsoAndEwkbDimensionFlags_FailsClosed(uint mixedTypeWord)
+    [InlineData(2003u | 0xC0000000u)]
+    [InlineData(3003u | 0x80000000u)]
+    [InlineData(3003u | 0x40000000u)]
+    public void EnsureWkbNestingDepth_ConflictingIsoAndEwkbDimensionFlags_FailsClosed(uint mixedTypeWord)
     {
         var wkb = BuildNestedGeometryCollectionWkb(1);
         BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1, 4), mixedTypeWord);
@@ -256,6 +261,36 @@ public sealed class BoundedGeometryAndFilterHardeningTests
 
         act.Should().Throw<ArgumentException>()
             .WithMessage("*unsupported WKB geometry type*");
+    }
+
+    [UnitTheory]
+    [InlineData(Ordinates.XYZ)]
+    [InlineData(Ordinates.XYM)]
+    [InlineData(Ordinates.XYZM)]
+    public void EnsureWkbNestingDepth_ConsistentDualIsoAndEwkbDimensionFlags_Succeeds(Ordinates ordinates)
+    {
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+        var polygon = factory.CreatePolygon([
+            new CoordinateZM(0, 0, 1, 10),
+            new CoordinateZM(0, 1, 2, 20),
+            new CoordinateZM(1, 1, 3, 30),
+            new CoordinateZM(0, 0, 1, 10)
+        ]);
+        var multiPolygon = factory.CreateMultiPolygon([polygon]);
+        var wkb = new GeometryWkbWriter
+        {
+            EmbedsSrid = true,
+            WritesZ = ordinates.HasFlag(Ordinates.Z),
+            WritesM = ordinates.HasFlag(Ordinates.M)
+        }.Write(multiPolygon);
+
+        var rawType = BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1, 4));
+        ((rawType & ~0xE0000000u) / 1000).Should().BeGreaterThan(0);
+        (rawType & 0xC0000000u).Should().NotBe(0u);
+
+        var act = () => BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
+
+        act.Should().NotThrow();
     }
 
     [UnitTest]
