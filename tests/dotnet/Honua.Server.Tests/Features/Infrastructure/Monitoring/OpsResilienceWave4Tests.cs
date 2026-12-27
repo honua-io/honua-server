@@ -31,35 +31,27 @@ public sealed class OpsResilienceWave4Tests
     [Operation(Operations.TestInfrastructure)]
     public async Task OpsFindings_RepeatedLayerServerErrors_NamesFailingLayer()
     {
-        var tracker = ServingResourceErrorTracker.Shared;
-        tracker.Clear();
-        try
+        var tracker = new ServingResourceErrorTracker();
+        var now = DateTimeOffset.UtcNow;
+        for (var i = 0; i < 300; i++)
         {
-            var now = DateTimeOffset.UtcNow;
-            for (var i = 0; i < 300; i++)
-            {
-                tracker.Record(new PathString($"/collections/bogus-{i}"), StatusCodes.Status404NotFound, now);
-            }
-
-            var path = new PathString("/rest/services/roads/FeatureServer/2/query");
-            for (var i = 0; i < 6; i++)
-            {
-                tracker.Record(path, StatusCodes.Status500InternalServerError, now);
-                tracker.Record(path, StatusCodes.Status200OK, now);
-            }
-
-            var service = CreateFindingsService();
-            var findings = await service.EvaluateAsync();
-
-            var finding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleServingResourceErrors);
-            Assert.Contains("roads layer 2", finding.Title, StringComparison.Ordinal);
-            Assert.Equal("roads", finding.Subject.TargetId);
-            Assert.Equal("2", finding.Subject.WorkloadId);
+            tracker.Record(new PathString($"/collections/bogus-{i}"), StatusCodes.Status404NotFound, now);
         }
-        finally
+
+        var path = new PathString("/rest/services/roads/FeatureServer/2/query");
+        for (var i = 0; i < 6; i++)
         {
-            tracker.Clear();
+            tracker.Record(path, StatusCodes.Status500InternalServerError, now);
+            tracker.Record(path, StatusCodes.Status200OK, now);
         }
+
+        var service = CreateFindingsService(new OpsFindingsExtendedSignals { ResourceErrors = tracker });
+        var findings = await service.EvaluateAsync();
+
+        var finding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleServingResourceErrors);
+        Assert.Contains("roads layer 2", finding.Title, StringComparison.Ordinal);
+        Assert.Equal("roads", finding.Subject.TargetId);
+        Assert.Equal("2", finding.Subject.WorkloadId);
     }
 
     [UnitTest]

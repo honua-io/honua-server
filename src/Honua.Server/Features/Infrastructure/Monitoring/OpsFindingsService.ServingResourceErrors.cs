@@ -10,7 +10,7 @@ internal sealed partial class OpsFindingsService
 {
     internal const string RuleServingResourceErrors = "serving-resource-errors";
 
-    private readonly ServingResourceErrorTracker _resourceErrors = ServingResourceErrorTracker.Shared;
+    private readonly ServingResourceErrorTracker _resourceErrors;
 
     private void EvaluateServingResourceErrors(
         DateTimeOffset now,

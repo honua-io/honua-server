@@ -100,6 +100,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         _externalEventStore = extendedSignals?.ExternalEventStore;
         _jobProgress = extendedSignals?.JobProgress;
         _collectionLedger = extendedSignals?.CollectionLedger ?? new OpsFindingsCollectionLedger();
+        _resourceErrors = extendedSignals?.ResourceErrors ?? ServingResourceErrorTracker.Shared;
         _clock = extendedSignals?.TimeProvider ?? TimeProvider.System;
     }
 
