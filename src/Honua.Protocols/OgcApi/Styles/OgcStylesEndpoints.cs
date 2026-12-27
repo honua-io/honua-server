@@ -433,6 +433,15 @@ public static partial class OgcStylesEndpoints
         IMetadataV2GraphProvider graphProvider,
         CancellationToken cancellationToken)
     {
+        // Match OgcStyleProjection precedence: non-mirrored styles in the independent catalog
+        // take precedence over same-named layer resources and retain public read behavior.
+        if (!IsMirroredLayerStyleId(styleId)
+            && context.RequestServices.GetService<IStyleCatalog>() is { } styleCatalog
+            && await styleCatalog.GetStyleAsync(styleId, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return null;
+        }
+
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resource = ResolveStyleResource(snapshot, styleId);
         if (resource is null)
@@ -579,7 +588,7 @@ public static partial class OgcStylesEndpoints
                 if (result.UnsupportedSymbolizers is { Count: > 0 })
                 {
                     context.Response.Headers["X-Style-Unsupported-Symbolizers"] =
-                        string.Join(" | ", result.UnsupportedSymbolizers);
+                        FormatDiagnosticHeader(result.UnsupportedSymbolizers);
                 }
 
                 return Results.NoContent();

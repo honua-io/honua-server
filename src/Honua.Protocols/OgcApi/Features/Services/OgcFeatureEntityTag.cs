@@ -48,16 +48,6 @@ internal static class OgcFeatureEntityTag
     {
         ArgumentNullException.ThrowIfNull(etagService);
 
-        if (etagService.MatchesPrecondition(precondition, entityETag))
-        {
-            return true;
-        }
-
-        if (allowWeak && !etagService.IsModified(precondition, entityETag))
-        {
-            return true;
-        }
-
         var tokens = precondition
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (tokens.Any(static token => string.Equals(token, "*", StringComparison.Ordinal)))
@@ -65,12 +55,84 @@ internal static class OgcFeatureEntityTag
             return true;
         }
 
+        if (!allowWeak && IsWeakTag(entityETag))
+        {
+            return false;
+        }
+
         var entityToken = NormalizeTagToken(entityETag);
-        var representationPrefix = string.Concat(RepresentationTagPrefix, entityToken, "-");
-        return tokens
-            .Select(NormalizeTagToken)
-            .Any(tag => tag.StartsWith(representationPrefix, StringComparison.Ordinal)
-                || IsDecoratedEntityToken(tag, entityToken));
+        var match = new EntityTagMatchContext(entityETag, entityToken, etagService)
+        {
+            RepresentationPrefix = string.Concat(RepresentationTagPrefix, entityToken, "-"),
+        };
+        return allowWeak
+            ? tokens.Any(rawToken => WeakOrStrongTokenMatchesEntity(rawToken, match))
+            : tokens.Any(rawToken => StrongTokenMatchesEntity(rawToken, match));
+    }
+
+    private readonly record struct EntityTagMatchContext(
+        string EntityETag,
+        string EntityToken,
+        IETagService ETagService)
+    {
+        public required string RepresentationPrefix { get; init; }
+    }
+
+    private static bool StrongTokenMatchesEntity(string rawToken, EntityTagMatchContext match)
+    {
+        var tag = ParseStrongTagToken(rawToken);
+        return tag is not null && ParsedTagMatchesEntity(rawToken, tag, match);
+    }
+
+    private static bool WeakOrStrongTokenMatchesEntity(string rawToken, EntityTagMatchContext match)
+    {
+        var tag = ParseWeakOrStrongTagToken(rawToken);
+        return tag is not null
+            && (ParsedTagMatchesEntity(rawToken, tag, match)
+                || !match.ETagService.IsModified(rawToken, match.EntityETag));
+    }
+
+    private static bool ParsedTagMatchesEntity(string rawToken, string tag, EntityTagMatchContext match)
+        => match.ETagService.MatchesPrecondition(rawToken, match.EntityETag)
+            || string.Equals(tag, match.EntityToken, StringComparison.Ordinal)
+            || IsRepresentationToken(tag, match.RepresentationPrefix)
+            || IsDecoratedEntityToken(tag, match.EntityToken);
+
+    private static bool IsRepresentationToken(string candidate, string representationPrefix)
+        => candidate.Length > representationPrefix.Length
+            && candidate.StartsWith(representationPrefix, StringComparison.Ordinal);
+
+    private static bool IsWeakTag(string etag)
+        => etag.TrimStart().StartsWith("W/", StringComparison.OrdinalIgnoreCase);
+
+    private static string? ParseStrongTagToken(string rawToken)
+    {
+        var token = rawToken.AsSpan().Trim();
+        return token.StartsWith("W/", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : ParseQuotedOpaqueTag(token);
+    }
+
+    private static string? ParseWeakOrStrongTagToken(string rawToken)
+    {
+        var token = rawToken.AsSpan().Trim();
+        if (token.StartsWith("W/", StringComparison.OrdinalIgnoreCase))
+        {
+            token = token[2..].TrimStart();
+        }
+
+        return ParseQuotedOpaqueTag(token);
+    }
+
+    private static string? ParseQuotedOpaqueTag(ReadOnlySpan<char> token)
+    {
+        if (token.Length < 2 || token[0] != '"' || token[^1] != '"')
+        {
+            return null;
+        }
+
+        var opaque = token[1..^1];
+        return opaque.Contains('"') ? null : opaque.ToString();
     }
 
     private static bool IsDecoratedEntityToken(string candidate, string entityToken)
