@@ -289,7 +289,7 @@ internal static class TenantDenialResponseWriter
     }
 
     private static McpRequestInspection ParseTruncatedPayload(ReadOnlySpan<byte> payload, int maxBatchErrors)
-        => IsJsonArray(payload)
+        => BackpressureResponseWriter.IsJsonArray(payload)
             ? ParseTruncatedBatchPrefix(payload, maxBatchErrors)
             : ParseTruncatedObjectPrefix(payload);
 
@@ -491,17 +491,6 @@ internal static class TenantDenialResponseWriter
                 return null;
             }
         }
-    }
-
-    private static bool IsJsonArray(ReadOnlySpan<byte> payload)
-    {
-        var index = 0;
-        while (index < payload.Length && char.IsWhiteSpace((char)payload[index]))
-        {
-            index++;
-        }
-
-        return index < payload.Length && payload[index] == (byte)'[';
     }
 
     private static bool IsMcpJsonRpcRequest(HttpRequest request)
