@@ -126,7 +126,7 @@ public sealed class LayerReadSecurityResolver
         }
 
         var maskedFields = query.EnforcedMaskedFields is { } existingMaskedFields
-            ? UnionHiddenSchemaFields(resource, existingMaskedFields, query.PublicIdAttributeName)
+            ? MergeHiddenSchemaFields(resource, existingMaskedFields, query.PublicIdAttributeName)
             : await ResolveQueryMaskedFieldsAsync(resource, query.PublicIdAttributeName, cancellationToken).ConfigureAwait(false);
         if (!maskedFields.IsDefaultOrEmpty)
         {
@@ -275,6 +275,30 @@ public sealed class LayerReadSecurityResolver
         return _fieldMaskSource is null
             ? ImmutableArray<string>.Empty
             : await _fieldMaskSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Caller-supplied EnforcedMaskedFields may intentionally mask only a specific logical alias
+    // (for example when another visible field shares the physical column name), so merge hidden
+    // schema fields and their source columns without re-expanding caller-supplied masks.
+    private static ImmutableArray<string> MergeHiddenSchemaFields(
+        MetadataV2Object resource,
+        ImmutableArray<string> existingMasks,
+        string? publicIdAttributeName)
+    {
+        var hiddenMasks = UnionHiddenSchemaFields(resource, ImmutableArray<string>.Empty, publicIdAttributeName);
+        if (hiddenMasks.IsDefaultOrEmpty)
+        {
+            return existingMasks;
+        }
+
+        if (existingMasks.IsDefaultOrEmpty)
+        {
+            return hiddenMasks;
+        }
+
+        var combined = new HashSet<string>(existingMasks, StringComparer.OrdinalIgnoreCase);
+        combined.UnionWith(hiddenMasks);
+        return combined.ToImmutableArray();
     }
 
     public static ImmutableArray<string> UnionHiddenSchemaFields(

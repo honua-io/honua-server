@@ -73,7 +73,39 @@ public sealed class LayerReadSecurityResolverHiddenFieldTests
 
         applied.EnforcedMaskedFields.Should().NotBeNull();
         applied.EnforcedMaskedFields!.Value.Should().BeEquivalentTo(
-            ["policy_secret", "raw_policy_secret", "internal_notes", "raw_internal_notes"]);
+            ["policy_secret", "internal_notes", "raw_internal_notes"]);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ApplyAsync_PrePopulatedEnforcedMaskedFields_DoesNotExpandCallerMaskToShadowedPublishedField()
+    {
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-shadow", Name = "shadowed_items" },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            StorageBindingIds = ["binding-hidden"],
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "staff_priority", SourceColumn = "priority", Type = MetadataV2FieldType.Integer },
+                new MetadataV2Field { Name = "priority", SourceColumn = "display_priority", Type = MetadataV2FieldType.Integer },
+            ],
+        };
+        var resolver = new LayerReadSecurityResolver(
+            new FixedGraphProvider(BuildSnapshot(resource, [])),
+            filterExpressionService: null,
+            rlsFilterSource: null,
+            fieldMaskSource: null);
+        var query = new FeatureQuery
+        {
+            EnforcedMaskedFields = ["staff_priority"],
+            OrderBy = [new OrderByClause("priority", ascending: true)],
+        };
+
+        var applied = await resolver.ApplyAsync(resource, query, CancellationToken.None);
+
+        applied.EnforcedMaskedFields.Should().NotBeNull();
+        applied.EnforcedMaskedFields!.Value.Should().BeEquivalentTo(["staff_priority"]);
     }
 
     [Trait("Tier", "Fast")]
