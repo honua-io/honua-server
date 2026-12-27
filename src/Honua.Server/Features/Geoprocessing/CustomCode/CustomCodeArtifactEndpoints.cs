@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,12 +12,14 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.CustomCode;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 
 namespace Honua.Server.Features.Geoprocessing.CustomCode;
 
@@ -31,14 +34,20 @@ internal static class CustomCodeArtifactEndpoints
     private const int MaximumUploadAttempts = 3;
     private const int MaxConcurrentTempSpools = 4;
     private const int MaxConcurrentUploadsPerJob = 2;
+    private const int MaxConcurrentUploadsPerTenant = 2;
+    private const int MaxConcurrentDownloadsPerJob = 2;
+    private const int MaxConcurrentDownloadsPerTenant = 2;
     private static readonly TimeSpan WeightsPresignedUrlLifetime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan UploadSpoolAcquireTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan DownloadSpoolAcquireTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DownloadReadIdleTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MaxDownloadDuration = TimeSpan.FromMinutes(5);
     private static readonly UploadSpoolLimiter UploadSpools = new(
-        MaxConcurrentTempSpools,
-        MaxConcurrentUploadsPerJob,
+        new UploadSpoolLimits(MaxConcurrentTempSpools, MaxConcurrentUploadsPerJob, MaxConcurrentUploadsPerTenant),
         UploadSpoolAcquireTimeout);
-    private static readonly SemaphoreSlim DownloadSpoolSemaphore = new(MaxConcurrentTempSpools, MaxConcurrentTempSpools);
+    private static readonly UploadSpoolLimiter DownloadSpools = new(
+        new UploadSpoolLimits(MaxConcurrentTempSpools, MaxConcurrentDownloadsPerJob, MaxConcurrentDownloadsPerTenant),
+        DownloadSpoolAcquireTimeout);
 
     public static void MapCustomCodeArtifactEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -227,18 +236,12 @@ internal static class CustomCodeArtifactEndpoints
             Provider = storage.Provider,
         };
         // Bound concurrent /tmp spooling (e.g. AWS Lambda 512 MiB /tmp cap) and prevent one job
-        // from starving other tenants' uploads. Reservations stay charged on failure once taken.
-        var acquisition = await UploadSpools.TryAcquireAsync(jobId, context.RequestAborted).ConfigureAwait(false);
+        // or tenant from starving other tenants' uploads. Reservations stay charged on failure once taken.
+        var tenantKey = ResolveSpoolTenantKey(context, session.Principal);
+        var acquisition = await UploadSpools.TryAcquireAsync(tenantKey, jobId, context.RequestAborted).ConfigureAwait(false);
         if (acquisition.Status != UploadSpoolAcquireStatus.Acquired)
         {
-            context.Response.Headers.RetryAfter = "5";
-            var status = acquisition.Status == UploadSpoolAcquireStatus.PerJobLimitReached
-                ? StatusCodes.Status429TooManyRequests
-                : StatusCodes.Status503ServiceUnavailable;
-            var message = acquisition.Status == UploadSpoolAcquireStatus.PerJobLimitReached
-                ? "Too many concurrent artifact uploads for this job; retry shortly."
-                : "Artifact upload capacity is currently saturated; retry shortly.";
-            return Problem(context, status, message);
+            return UploadLimitRefusal(context, acquisition.Status);
         }
 
         using var spoolLease = acquisition.Lease!;
@@ -463,58 +466,41 @@ internal static class CustomCodeArtifactEndpoints
 
         // Verify the stored content before returning any bytes. A changed bucket/account
         // under the same provider must not serve unrelated content with the original ETag.
-        // Use a dedicated download semaphore with a bounded wait so slow client downloads cannot
-        // starve worker artifact uploads.
+        // Use a dedicated per-job/per-tenant download limiter with bounded read and drain
+        // deadlines so slow downloads cannot starve worker uploads or other tenants.
         await using var cloudStream = stream;
-        if (!await DownloadSpoolSemaphore.WaitAsync(DownloadSpoolAcquireTimeout, context.RequestAborted).ConfigureAwait(false))
+        var tenantKey = ResolveSpoolTenantKey(context, context.User, job);
+        var acquisition = await DownloadSpools.TryAcquireAsync(tenantKey, jobId, context.RequestAborted).ConfigureAwait(false);
+        if (acquisition.Status != UploadSpoolAcquireStatus.Acquired)
         {
-            return Problem(context, 503, "Artifact download capacity is currently saturated; retry shortly.");
+            return DownloadLimitRefusal(context, acquisition.Status);
         }
 
-        var semaphoreOwnedByStream = false;
+        var lease = acquisition.Lease!;
+        var leaseOwnedByResult = false;
         try
         {
-#pragma warning disable CA2000 // Ownership transfers to SemaphoreReleasingStream -> Results.Stream on success; disposed in finally otherwise.
+#pragma warning disable CA2000 // Ownership transfers to BoundedDownloadStreamResult on success; disposed in finally otherwise.
             var verified = PrivateTempFile.CreateScratch("honua-custom-code-download-", null, 64 * 1024);
 #pragma warning restore CA2000
             var responseOwnsStream = false;
             try
             {
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                var buffer = new byte[64 * 1024];
-                long total = 0;
-                while (true)
+                var refusal = await CopyAndVerifyDownloadAsync(
+                    context,
+                    new DownloadVerificationTarget(cloudStream, verified, artifact)).ConfigureAwait(false);
+                if (refusal is not null)
                 {
-                    var read = await cloudStream.ReadAsync(buffer, context.RequestAborted).ConfigureAwait(false);
-                    if (read == 0)
-                    {
-                        break;
-                    }
-
-                    total += read;
-                    if (total > artifact.SizeBytes || total > MaximumArtifactBytes)
-                    {
-                        return Problem(context, 409, "Artifact content does not match its immutable receipt.");
-                    }
-
-                    hash.AppendData(buffer, 0, read);
-                    await verified.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted).ConfigureAwait(false);
-                }
-
-                if (total != artifact.SizeBytes || !string.Equals(Convert.ToHexStringLower(hash.GetHashAndReset()), artifact.Sha256, StringComparison.Ordinal))
-                {
-                    return Problem(context, 409, "Artifact content does not match its immutable receipt.");
+                    return refusal;
                 }
 
                 verified.Position = 0;
-                context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-#pragma warning disable CA2000 // Ownership transfers directly to Results.Stream, which disposes it after streaming.
-                var guarded = new SemaphoreReleasingStream(verified, DownloadSpoolSemaphore);
-#pragma warning restore CA2000
-                var result = Results.Stream(guarded, "application/octet-stream", name,
-                    entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue('"' + artifact.Sha256 + '"'));
+                var result = new BoundedDownloadStreamResult(
+                    verified,
+                    lease,
+                    new BoundedDownloadOptions(name, artifact.Sha256!, MaxDownloadDuration));
                 responseOwnsStream = true;
-                semaphoreOwnedByStream = true;
+                leaseOwnedByResult = true;
                 return result;
             }
             finally
@@ -527,9 +513,9 @@ internal static class CustomCodeArtifactEndpoints
         }
         finally
         {
-            if (!semaphoreOwnedByStream)
+            if (!leaseOwnedByResult)
             {
-                DownloadSpoolSemaphore.Release();
+                lease.Dispose();
             }
         }
     }
@@ -610,57 +596,181 @@ internal static class CustomCodeArtifactEndpoints
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    private sealed class SemaphoreReleasingStream(Stream inner, SemaphoreSlim semaphore) : Stream
+    private static string ResolveSpoolTenantKey(
+        HttpContext context,
+        ClaimsPrincipal? principal = null,
+        ExecutionJobRecord? job = null)
     {
-        private int _released;
-
-        private void ReleaseOnce()
+        var jobTenant = job?.Audit.SubmitterSecurityContext?.TenantId;
+        if (!string.IsNullOrWhiteSpace(jobTenant))
         {
-            if (Interlocked.Exchange(ref _released, 1) == 0)
+            return jobTenant.Trim();
+        }
+
+        var claimTenant = principal?.FindFirst(ScopedJobTokenIssuer.TenantClaimType)?.Value;
+        if (!string.IsNullOrWhiteSpace(claimTenant))
+        {
+            return claimTenant.Trim();
+        }
+
+        var contextTenant = context.RequestServices.GetService<ITenantContext>()?.TenantId;
+        if (!string.IsNullOrWhiteSpace(contextTenant))
+        {
+            return contextTenant.Trim();
+        }
+
+        return "__default__";
+    }
+
+    private readonly record struct DownloadVerificationTarget(
+        Stream Source,
+        Stream Destination,
+        CustomCodeArtifactDescriptor Artifact);
+
+    internal readonly record struct BoundedDownloadOptions(
+        string FileDownloadName,
+        string Sha256,
+        TimeSpan DrainDeadline);
+
+    private static async Task<IResult?> CopyAndVerifyDownloadAsync(
+        HttpContext context,
+        DownloadVerificationTarget target)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var readTotalCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        readTotalCts.CancelAfter(MaxDownloadDuration);
+        var buffer = new byte[64 * 1024];
+        long total = 0;
+        while (true)
+        {
+            var chunk = await ReadDownloadChunkAsync(context, target.Source, (buffer, readTotalCts.Token)).ConfigureAwait(false);
+            if (chunk.Refusal is not null || chunk.BytesRead == 0)
             {
-                semaphore.Release();
+                if (chunk.Refusal is not null) { return chunk.Refusal; }
+                break;
+            }
+
+            total += chunk.BytesRead;
+            if (total > target.Artifact.SizeBytes || total > MaximumArtifactBytes)
+            {
+                return Problem(context, 409, "Artifact content does not match its immutable receipt.");
+            }
+
+            hash.AppendData(buffer, 0, chunk.BytesRead);
+            if (await WriteDownloadChunkAsync(context, target.Destination, (buffer.AsMemory(0, chunk.BytesRead), readTotalCts.Token)).ConfigureAwait(false) is { } refusal)
+            {
+                return refusal;
             }
         }
 
-        public override bool CanRead => inner.CanRead;
-        public override bool CanSeek => inner.CanSeek;
-        public override bool CanWrite => inner.CanWrite;
-        public override long Length => inner.Length;
-        public override long Position { get => inner.Position; set => inner.Position = value; }
-        public override void Flush() => inner.Flush();
-        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-            => inner.ReadAsync(buffer, cancellationToken);
-        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
-        public override void SetLength(long value) => inner.SetLength(value);
-        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+        return total != target.Artifact.SizeBytes
+            || !string.Equals(Convert.ToHexStringLower(hash.GetHashAndReset()), target.Artifact.Sha256, StringComparison.Ordinal)
+            ? Problem(context, 409, "Artifact content does not match its immutable receipt.")
+            : null;
+    }
 
-        protected override void Dispose(bool disposing)
+    private static async Task<(int BytesRead, IResult? Refusal)> ReadDownloadChunkAsync(
+        HttpContext context,
+        Stream source,
+        (byte[] Buffer, CancellationToken TotalToken) read)
+    {
+        using var readIdleCts = CancellationTokenSource.CreateLinkedTokenSource(read.TotalToken);
+        readIdleCts.CancelAfter(DownloadReadIdleTimeout);
+        try
         {
-            try
+            return (await source.ReadAsync(read.Buffer, readIdleCts.Token).ConfigureAwait(false), null);
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            return (0, Problem(context, StatusCodes.Status504GatewayTimeout,
+                "Artifact download timed out while reading from storage."));
+        }
+    }
+
+    private static async Task<IResult?> WriteDownloadChunkAsync(
+        HttpContext context,
+        Stream destination,
+        (ReadOnlyMemory<byte> Data, CancellationToken TotalToken) write)
+    {
+        try
+        {
+            await destination.WriteAsync(write.Data, write.TotalToken).ConfigureAwait(false);
+            return null;
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            return Problem(context, StatusCodes.Status504GatewayTimeout,
+                "Artifact download timed out while spooling content.");
+        }
+    }
+
+    private static IResult UploadLimitRefusal(HttpContext context, UploadSpoolAcquireStatus status)
+        => CreateSpoolLimitRefusal(context, status, "upload");
+
+    private static IResult DownloadLimitRefusal(HttpContext context, UploadSpoolAcquireStatus status)
+        => CreateSpoolLimitRefusal(context, status, "download");
+
+    private static IResult CreateSpoolLimitRefusal(
+        HttpContext context,
+        UploadSpoolAcquireStatus status,
+        string noun)
+    {
+        context.Response.Headers.RetryAfter = "5";
+        var (httpStatus, detail) = status switch
+        {
+            UploadSpoolAcquireStatus.PerJobLimitReached => (
+                StatusCodes.Status429TooManyRequests,
+                $"Too many concurrent artifact {noun}s for this job; retry shortly."),
+            UploadSpoolAcquireStatus.PerTenantLimitReached => (
+                StatusCodes.Status429TooManyRequests,
+                $"Too many concurrent artifact {noun}s for this tenant; retry shortly."),
+            _ => (
+                StatusCodes.Status503ServiceUnavailable,
+                $"Artifact {noun} capacity is currently saturated; retry shortly."),
+        };
+        return Problem(context, httpStatus, detail);
+    }
+
+    internal sealed class BoundedDownloadStreamResult(
+        Stream content,
+        IDisposable lease,
+        BoundedDownloadOptions options) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            await using var ownedContent = content;
+            using var ownedLease = lease;
+            httpContext.Response.StatusCode = StatusCodes.Status200OK;
+            httpContext.Response.ContentType = "application/octet-stream";
+            httpContext.Response.ContentLength = ownedContent.CanSeek ? ownedContent.Length : null;
+            httpContext.Response.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment")
             {
-                if (disposing)
+                FileName = options.FileDownloadName,
+            }.ToString();
+            httpContext.Response.Headers.ETag = new EntityTagHeaderValue('"' + options.Sha256 + '"').ToString();
+            httpContext.Response.Headers["X-Content-Type-Options"] = "nosniff";
+
+            using var deadlineCts = new CancellationTokenSource(options.DrainDeadline);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
+                httpContext.RequestAborted,
+                deadlineCts.Token);
+            using var abortRegistration = deadlineCts.Token.Register(static state =>
+            {
+                var ctx = (HttpContext)state!;
+                if (!ctx.RequestAborted.IsCancellationRequested)
                 {
-                    inner.Dispose();
+                    ctx.Abort();
                 }
-            }
-            finally
-            {
-                ReleaseOnce();
-                base.Dispose(disposing);
-            }
-        }
+            }, httpContext);
 
-        public override async ValueTask DisposeAsync()
-        {
             try
             {
-                await inner.DisposeAsync().ConfigureAwait(false);
+                await ownedContent.CopyToAsync(httpContext.Response.Body, 64 * 1024, linkedCts.Token).ConfigureAwait(false);
+                await httpContext.Response.Body.FlushAsync(linkedCts.Token).ConfigureAwait(false);
             }
-            finally
+            catch (OperationCanceledException) when (deadlineCts.IsCancellationRequested)
             {
-                ReleaseOnce();
-                await base.DisposeAsync().ConfigureAwait(false);
+                httpContext.Abort();
             }
         }
     }

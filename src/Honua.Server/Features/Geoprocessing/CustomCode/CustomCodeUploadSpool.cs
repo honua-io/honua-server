@@ -17,12 +17,20 @@ internal enum UploadSpoolAcquireStatus
 {
     Acquired,
     PerJobLimitReached,
+    PerTenantLimitReached,
     Saturated,
 }
 
 internal readonly record struct UploadSpoolAcquisition(UploadSpoolAcquireStatus Status, IDisposable? Lease);
 
-internal readonly record struct SpoolReadRequest(Stream Spool, long ExpectedLength, TimeSpan ReadIdleTimeout);
+internal readonly record struct SpoolReadTimeouts(TimeSpan Idle, TimeSpan Total);
+
+internal readonly record struct SpoolReadRequest(
+    Stream Spool,
+    long ExpectedLength,
+    SpoolReadTimeouts Timeouts);
+
+internal readonly record struct UploadSpoolLimits(int MaxGlobal, int MaxPerJob, int MaxPerTenant);
 
 internal sealed class SpoolUploadRequest
 {
@@ -41,23 +49,23 @@ internal readonly record struct SpoolUploadOutcome(
     UploadResult? Uploaded,
     IResult? Refusal);
 
-internal sealed class UploadSpoolLimiter(int maxGlobal, int maxPerJob, TimeSpan acquireTimeout) : IDisposable
+internal sealed class UploadSpoolLimiter(UploadSpoolLimits limits, TimeSpan acquireTimeout) : IDisposable
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, int> _activePerJob = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _semaphore = new(maxGlobal, maxGlobal);
+    private readonly Dictionary<string, int> _activePerTenant = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _semaphore = new(limits.MaxGlobal, limits.MaxGlobal);
 
-    public async Task<UploadSpoolAcquisition> TryAcquireAsync(string jobId, CancellationToken cancellationToken)
+    public async Task<UploadSpoolAcquisition> TryAcquireAsync(
+        string tenantId,
+        string jobId,
+        CancellationToken cancellationToken)
     {
-        lock (_gate)
+        var tenantKey = string.IsNullOrWhiteSpace(tenantId) ? "__default__" : tenantId.Trim();
+        var reservation = TryReserveSlots(tenantKey, jobId);
+        if (reservation != UploadSpoolAcquireStatus.Acquired)
         {
-            var current = _activePerJob.GetValueOrDefault(jobId);
-            if (current >= maxPerJob)
-            {
-                return new UploadSpoolAcquisition(UploadSpoolAcquireStatus.PerJobLimitReached, null);
-            }
-
-            _activePerJob[jobId] = current + 1;
+            return new UploadSpoolAcquisition(reservation, null);
         }
 
         var acquired = false;
@@ -70,42 +78,70 @@ internal sealed class UploadSpoolLimiter(int maxGlobal, int maxPerJob, TimeSpan 
             }
 
 #pragma warning disable CA2000 // Ownership transfers to the returned UploadSpoolAcquisition.Lease; caller disposes it.
-            return new UploadSpoolAcquisition(UploadSpoolAcquireStatus.Acquired, new Lease(this, jobId));
+            return new UploadSpoolAcquisition(UploadSpoolAcquireStatus.Acquired, new Lease(this, tenantKey, jobId));
 #pragma warning restore CA2000
         }
         finally
         {
             if (!acquired)
             {
-                ReleaseJobSlot(jobId);
+                ReleaseSlots(tenantKey, jobId);
             }
         }
     }
 
     public void Dispose() => _semaphore.Dispose();
 
-    private void Release(string jobId)
-    {
-        ReleaseJobSlot(jobId);
-        _semaphore.Release();
-    }
-
-    private void ReleaseJobSlot(string jobId)
+    private UploadSpoolAcquireStatus TryReserveSlots(string tenantKey, string jobId)
     {
         lock (_gate)
         {
-            if (_activePerJob.TryGetValue(jobId, out var current) && current > 1)
+            var currentJob = _activePerJob.GetValueOrDefault(jobId);
+            if (currentJob >= limits.MaxPerJob)
             {
-                _activePerJob[jobId] = current - 1;
+                return UploadSpoolAcquireStatus.PerJobLimitReached;
             }
-            else
+
+            var currentTenant = _activePerTenant.GetValueOrDefault(tenantKey);
+            if (currentTenant >= limits.MaxPerTenant)
             {
-                _activePerJob.Remove(jobId);
+                return UploadSpoolAcquireStatus.PerTenantLimitReached;
             }
+
+            _activePerJob[jobId] = currentJob + 1;
+            _activePerTenant[tenantKey] = currentTenant + 1;
+            return UploadSpoolAcquireStatus.Acquired;
         }
     }
 
-    private sealed class Lease(UploadSpoolLimiter owner, string jobId) : IDisposable
+    private void Release(string tenantKey, string jobId)
+    {
+        ReleaseSlots(tenantKey, jobId);
+        _semaphore.Release();
+    }
+
+    private void ReleaseSlots(string tenantKey, string jobId)
+    {
+        lock (_gate)
+        {
+            DecrementSlot(_activePerJob, jobId);
+            DecrementSlot(_activePerTenant, tenantKey);
+        }
+    }
+
+    private static void DecrementSlot(Dictionary<string, int> counts, string key)
+    {
+        if (counts.TryGetValue(key, out var current) && current > 1)
+        {
+            counts[key] = current - 1;
+        }
+        else
+        {
+            counts.Remove(key);
+        }
+    }
+
+    private sealed class Lease(UploadSpoolLimiter owner, string tenantKey, string jobId) : IDisposable
     {
         private int _disposed;
 
@@ -113,7 +149,7 @@ internal sealed class UploadSpoolLimiter(int maxGlobal, int maxPerJob, TimeSpan 
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
-                owner.Release(jobId);
+                owner.Release(tenantKey, jobId);
             }
         }
     }
@@ -121,7 +157,9 @@ internal sealed class UploadSpoolLimiter(int maxGlobal, int maxPerJob, TimeSpan 
 
 internal static class CustomCodeUploadSpool
 {
-    private static readonly TimeSpan ReadIdleTimeout = TimeSpan.FromSeconds(30);
+    private static readonly SpoolReadTimeouts UploadTimeouts = new(
+        TimeSpan.FromSeconds(30),
+        TimeSpan.FromMinutes(5));
 
     public static async Task<SpoolUploadOutcome> SpoolAndUploadAsync(
         SpoolUploadRequest input,
@@ -131,7 +169,7 @@ internal static class CustomCodeUploadSpool
         await using var spool = PrivateTempFile.CreateScratch("honua-custom-code-upload-", null, 64 * 1024);
         var readResult = await ReadBodyIntoSpoolAsync(
             context,
-            new SpoolReadRequest(spool, input.Length, ReadIdleTimeout)).ConfigureAwait(false);
+            new SpoolReadRequest(spool, input.Length, UploadTimeouts)).ConfigureAwait(false);
         if (readResult.Refusal is not null)
         {
             return new SpoolUploadOutcome(input.Artifact, null, readResult.Refusal);
@@ -164,11 +202,13 @@ internal static class CustomCodeUploadSpool
         SpoolReadRequest request)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = new byte[64 * 1024];
+        using var totalCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        totalCts.CancelAfter(request.Timeouts.Total);
+        var readState = new ChunkReadState(new byte[64 * 1024], request.Timeouts.Idle, totalCts.Token);
         long readTotal = 0;
         while (true)
         {
-            var chunk = await ReadChunkAsync(context, buffer, request.ReadIdleTimeout).ConfigureAwait(false);
+            var chunk = await ReadChunkAsync(context, readState).ConfigureAwait(false);
             if (chunk.Refusal is not null)
             {
                 return (null, chunk.Refusal);
@@ -185,8 +225,12 @@ internal static class CustomCodeUploadSpool
                 return (null, Problem(context, 413, "The body exceeds its reserved byte length."));
             }
 
-            hash.AppendData(buffer, 0, chunk.BytesRead);
-            await request.Spool.WriteAsync(buffer.AsMemory(0, chunk.BytesRead), context.RequestAborted).ConfigureAwait(false);
+            hash.AppendData(readState.Buffer, 0, chunk.BytesRead);
+            var data = readState.Buffer.AsMemory(0, chunk.BytesRead);
+            if (await WriteSpoolChunkAsync(context, new SpoolChunkWrite(request.Spool, data, totalCts.Token)).ConfigureAwait(false) is { } refusal)
+            {
+                return (null, refusal);
+            }
         }
 
         return readTotal != request.ExpectedLength
@@ -194,22 +238,41 @@ internal static class CustomCodeUploadSpool
             : (Convert.ToHexStringLower(hash.GetHashAndReset()), null);
     }
 
+    private readonly record struct ChunkReadState(byte[] Buffer, TimeSpan IdleTimeout, CancellationToken TotalToken);
+
+    private readonly record struct SpoolChunkWrite(Stream Spool, ReadOnlyMemory<byte> Data, CancellationToken TotalToken);
+
     private static async Task<(int BytesRead, IResult? Refusal)> ReadChunkAsync(
         HttpContext context,
-        byte[] buffer,
-        TimeSpan idleTimeout)
+        ChunkReadState state)
     {
-        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
-        readCts.CancelAfter(idleTimeout);
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(state.TotalToken);
+        readCts.CancelAfter(state.IdleTimeout);
         try
         {
-            var read = await context.Request.Body.ReadAsync(buffer, readCts.Token).ConfigureAwait(false);
+            var read = await context.Request.Body.ReadAsync(state.Buffer, readCts.Token).ConfigureAwait(false);
             return (read, null);
         }
         catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
         {
-            return (0, Problem(context, StatusCodes.Status408RequestTimeout,
-                "Artifact upload body read timed out while waiting for data."));
+            var detail = state.TotalToken.IsCancellationRequested
+                ? "Artifact upload exceeded its maximum duration."
+                : "Artifact upload body read timed out while waiting for data.";
+            return (0, Problem(context, StatusCodes.Status408RequestTimeout, detail));
+        }
+    }
+
+    private static async Task<IResult?> WriteSpoolChunkAsync(HttpContext context, SpoolChunkWrite write)
+    {
+        try
+        {
+            await write.Spool.WriteAsync(write.Data, write.TotalToken).ConfigureAwait(false);
+            return null;
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            return Problem(context, StatusCodes.Status408RequestTimeout,
+                "Artifact upload exceeded its maximum duration.");
         }
     }
 
