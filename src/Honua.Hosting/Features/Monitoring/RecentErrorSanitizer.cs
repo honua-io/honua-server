@@ -5,25 +5,33 @@ using System.Text.RegularExpressions;
 
 namespace Honua.Infrastructure.Monitoring;
 
-internal static class RecentErrorSanitizer
+internal static partial class RecentErrorSanitizer
 {
     private const int MaxMessageLength = 240;
 
-    private static readonly Regex _emailPattern = new(
+    [GeneratedRegex(
         "\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: 100)]
+    private static partial Regex EmailPattern();
 
-    private static readonly Regex _keyValuePattern = new(
-        "(?i)\\b(password|pwd|secret|token|api[-_]?key|access[-_]?key|client[-_]?secret)\\b\\s*([:=])\\s*([^;\\s]+)",
-        RegexOptions.CultureInvariant);
+    [GeneratedRegex(
+        "\\b(password|pwd|secret|token|api[-_]?key|access[-_]?key|client[-_]?secret)\\b\\s*([:=])\\s*([^;\\s]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: 100)]
+    private static partial Regex KeyValuePattern();
 
-    private static readonly Regex _authorizationPattern = new(
-        "(?i)\\bauthorization\\b\\s*([:=])\\s*([^;\\s]+)",
-        RegexOptions.CultureInvariant);
+    [GeneratedRegex(
+        "\\bauthorization\\b\\s*([:=])\\s*(?:(?:bearer|basic|token|digest|negotiate|apikey)\\s+)?([^;,\\r\\n\\s]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: 100)]
+    private static partial Regex AuthorizationPattern();
 
-    private static readonly Regex _bearerPattern = new(
-        "(?i)\\bbearer\\s+[A-Za-z0-9-._~+/]+=*",
-        RegexOptions.CultureInvariant);
+    [GeneratedRegex(
+        "\\b(bearer|basic)\\s+[A-Za-z0-9\\-._~+/]+=*",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: 100)]
+    private static partial Regex AuthSchemeTokenPattern();
 
     public static string Sanitize(string? message)
     {
@@ -38,10 +46,10 @@ internal static class RecentErrorSanitizer
             sanitized = sanitized[..MaxMessageLength] + "...";
         }
 
-        sanitized = _emailPattern.Replace(sanitized, "***");
-        sanitized = _keyValuePattern.Replace(sanitized, "$1$2***");
-        sanitized = _authorizationPattern.Replace(sanitized, "Authorization$1***");
-        sanitized = _bearerPattern.Replace(sanitized, "Bearer ***");
+        sanitized = EmailPattern().Replace(sanitized, "***");
+        sanitized = KeyValuePattern().Replace(sanitized, "$1$2***");
+        sanitized = AuthorizationPattern().Replace(sanitized, "Authorization$1***");
+        sanitized = AuthSchemeTokenPattern().Replace(sanitized, "$1 ***");
 
         return sanitized;
     }

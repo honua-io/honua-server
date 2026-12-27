@@ -46,7 +46,7 @@ public static class LicenseTestSupport
             new
             {
                 schema = "honua.license/v2",
-                licenseId = "lic-test-338",
+                licenseId = options.LicenseId,
                 licensedTo = "Honua Test Operator",
                 edition = edition.ToString(),
                 issuedAt = options.IssuedAt ?? DefaultIssuedAt(options.ExpiresAt),
@@ -144,6 +144,7 @@ public sealed record SignedLicenseTestOptions
     public object? Capacity { get; init; }
     public byte[]? SigningSeed { get; init; }
     public DateTimeOffset? IssuedAt { get; init; }
+    public string LicenseId { get; init; } = "lic-test-338";
 }
 
 public sealed record SignedLicenseTestFile(byte[] LicenseData, string PublicKeySetting);

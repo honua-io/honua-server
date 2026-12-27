@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Infrastructure.Tiles;
@@ -78,6 +79,66 @@ public sealed class TileExportJobExecutorTests
 
         keys.Should().HaveCount(2);
         keys[0].Should().NotBe(keys[1]);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public void ArtifactIdentity_DifferentActiveSchemas_ProduceDistinctArtifactKeys()
+    {
+        var plan = CreatePlan();
+        var submitter = new JobSecurityContext("user-a", TenantId: null, []);
+
+        var schemaA = TileExportArtifactIdentity.BuildObjectKey(plan, submitter, activeSchema: "tenant_a");
+        var schemaB = TileExportArtifactIdentity.BuildObjectKey(plan, submitter, activeSchema: "tenant_b");
+        var defaultSchema = TileExportArtifactIdentity.BuildObjectKey(plan, submitter, activeSchema: null);
+
+        schemaA.Should().NotBe(schemaB);
+        schemaA.Should().NotBe(defaultSchema);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public Task ExecuteAsync_InactiveManagedMembership_FailsClosedBeforeProducer()
+        => AssertManagedMembershipRejectedAsync(new PrincipalMembership(IsActive: false, Roles: ["analyst"]));
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public Task ExecuteAsync_RemovedManagedRole_FailsClosedBeforeProducer()
+        => AssertManagedMembershipRejectedAsync(new PrincipalMembership(IsActive: true, Roles: ["viewer"]));
+
+    private static async Task AssertManagedMembershipRejectedAsync(PrincipalMembership currentMembership)
+    {
+        var plan = CreatePlan();
+        var storage = Substitute.For<ICloudFileStorage>();
+        var producer = Substitute.For<ITileExportPackageProducer>();
+        producer.CanProduce(Arg.Any<TileExportJobPlan>()).Returns(true);
+        var membership = Substitute.For<IPrincipalMembershipSource>();
+        membership.ResolveMembershipAsync("user-managed", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(currentMembership);
+        var fence = Substitute.For<ITileExportSourceFence>();
+        fence.SourceKind.Returns(TileExportSourceKind.Map);
+        fence.IsAvailableAsync(Arg.Any<TileExportJobPlan>(), Arg.Any<CancellationToken>()).Returns(true);
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(TimeProvider.System)
+            .AddSingleton(storage).AddSingleton(producer).AddSingleton(fence).AddSingleton(membership)
+            .AddSingleton<TileExportJobExecutor>().BuildServiceProvider();
+        var job = JobFor(plan, "export-revoked") with
+        {
+            Audit = new OperationAuditInfo
+            {
+                SubmitterSecurityContext = new JobSecurityContext("user-managed", "tenant-a",
+                [
+                    new JobSecurityClaim(JobSecurityContextClaimTypes.ManagedMembershipMarker, JobSecurityContextClaimTypes.ManagedMembershipMarkerValue),
+                    new JobSecurityClaim(System.Security.Claims.ClaimTypes.Role, "analyst"),
+                ])
+            }
+        };
+
+        var result = await services.GetRequiredService<TileExportJobExecutor>()
+            .ExecuteAsync(job, new RecordingContext(job.OperationId), default);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        await producer.DidNotReceiveWithAnyArgs().ProduceAsync(default!, default!, default);
+        await storage.DidNotReceiveWithAnyArgs().GetMetadataAsync(default!, default);
     }
 
     [UnitTest]

@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using Honua.Core.Features.Authorization.Domain;
 using System.Text;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Infrastructure.Middleware;
 
 namespace Honua.Infrastructure.Tiles;
 
@@ -122,35 +123,61 @@ internal static class TileExportArtifactIdentity
         return Convert.ToHexStringLower(SHA256.HashData(canonical.GetBuffer().AsSpan(0, checked((int)canonical.Length))));
     }
 
-    internal static string Compute(TileExportJobPlan plan, JobSecurityContext submitter)
-        => BindSecurityIdentity(Compute(plan), submitter);
+    internal static string Compute(TileExportJobPlan plan, JobSecurityContext submitter, string? activeSchema = null)
+        => BindSecurityIdentity(Compute(plan), submitter, activeSchema);
 
-    internal static string BindSecurityIdentity(string contentIdentity, JobSecurityContext submitter)
+    internal static string BindSecurityIdentity(
+        string contentIdentity,
+        JobSecurityContext submitter,
+        string? activeSchema = null)
     {
         ArgumentNullException.ThrowIfNull(submitter);
+        var resolvedSchema = ResolveActiveSchema(submitter, activeSchema);
         using var canonical = new MemoryStream();
         using (var writer = new BinaryWriter(canonical, Encoding.UTF8, leaveOpen: true))
         {
-            writer.Write(1);
+            writer.Write(resolvedSchema is null ? 1 : 2);
             WriteString(writer, contentIdentity);
             WriteString(writer, submitter.PrincipalId ?? string.Empty);
             WriteString(writer, submitter.TenantId ?? string.Empty);
             WriteString(writer, submitter.RoleClaimType ?? string.Empty);
-            var claims = submitter.Claims.Distinct()
-                .OrderBy(static claim => claim.Type, StringComparer.Ordinal)
-                .ThenBy(static claim => claim.Value, StringComparer.Ordinal).ToArray();
-            writer.Write(claims.Length);
-            foreach (var claim in claims)
+            if (resolvedSchema is not null)
             {
-                WriteString(writer, claim.Type);
-                WriteString(writer, claim.Value);
+                WriteString(writer, resolvedSchema);
             }
+
+            WriteCanonicalClaims(writer, submitter.Claims);
         }
+
         return Convert.ToHexStringLower(SHA256.HashData(canonical.ToArray()));
     }
 
-    internal static string BuildObjectKey(TileExportJobPlan plan, JobSecurityContext submitter)
-        => $"tile-exports/{Compute(plan, submitter)}.{GetExtension(plan.PackageFormat)}";
+    internal static string? ResolveActiveSchema(JobSecurityContext submitter, string? explicitSchema = null)
+    {
+        var candidate = !string.IsNullOrWhiteSpace(explicitSchema)
+            ? explicitSchema
+            : submitter.Claims.FirstOrDefault(static claim =>
+                string.Equals(claim.Type, JobSecurityContextClaimTypes.ActiveSchema, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(claim.Value))?.Value
+            ?? SchemaContext.AmbientCurrentSchema;
+        return string.IsNullOrWhiteSpace(candidate) ? null : candidate.Trim();
+    }
+
+    private static void WriteCanonicalClaims(BinaryWriter writer, IReadOnlyList<JobSecurityClaim> sourceClaims)
+    {
+        var claims = sourceClaims.Distinct()
+            .OrderBy(static claim => claim.Type, StringComparer.Ordinal)
+            .ThenBy(static claim => claim.Value, StringComparer.Ordinal).ToArray();
+        writer.Write(claims.Length);
+        foreach (var claim in claims)
+        {
+            WriteString(writer, claim.Type);
+            WriteString(writer, claim.Value);
+        }
+    }
+
+    internal static string BuildObjectKey(TileExportJobPlan plan, JobSecurityContext submitter, string? activeSchema = null)
+        => $"tile-exports/{Compute(plan, submitter, activeSchema)}.{GetExtension(plan.PackageFormat)}";
 
     internal static string BuildObjectKey(TileExportJobPlan plan)
         => $"tile-exports/{Compute(plan)}.{GetExtension(plan.PackageFormat)}";

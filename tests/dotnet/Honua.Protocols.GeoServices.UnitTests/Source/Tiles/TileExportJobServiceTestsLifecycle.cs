@@ -6,9 +6,13 @@ using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Middleware;
 using Microsoft.AspNetCore.Http;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Honua.Core.Features.Geoprocessing.Abstractions;
@@ -235,6 +239,68 @@ public sealed partial class TileExportJobServiceTests
 
         await FluentActions.Awaiting(() => service.SubmitAsync(CreatePlan(), null, null, principal, default))
             .Should().ThrowAsync<TileExportValidationException>();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task Submit_ManagedPrincipalAndSchemaContext_CapturesMarkerAndActiveSchema()
+    {
+        var store = new InMemoryExecutionJobStore();
+        var membership = Substitute.For<IPrincipalMembershipSource>();
+        membership.ResolveMembershipAsync(Owner, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new PrincipalMembership(IsActive: true, Roles: ["viewer"]));
+        var schema = Substitute.For<ISchemaContext>();
+        schema.CurrentSchema.Returns("tenant_schema_a");
+        var service = new TileExportJobService(new TileExportJobServiceDependencies
+        {
+            TimeProvider = TimeProvider.System,
+            StorageOptions = StorageOptions(),
+            Logger = NullLogger<TileExportJobService>.Instance,
+            JobStore = store,
+            JobQueue = new InMemoryJobQueue(),
+            PrincipalMembershipSource = membership,
+            SchemaContext = schema,
+        });
+
+        var job = await service.SubmitAsync(CreatePlan(), null, null, Principal(Owner), default);
+
+        job.Audit.SubmitterSecurityContext!.Claims.Should().Contain(c =>
+            c.Type == JobSecurityContextClaimTypes.ManagedMembershipMarker);
+        job.Audit.SubmitterSecurityContext.Claims.Should().Contain(c =>
+            c.Type == JobSecurityContextClaimTypes.ActiveSchema && c.Value == "tenant_schema_a");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task GetResult_CallerLostRasterSourceAccess_ThrowsForbiddenBeforeMintingUrl()
+    {
+        var store = new InMemoryExecutionJobStore();
+        var storage = Substitute.For<ICloudFileStorage>();
+        var authorizer = Substitute.For<ILayerAccessAuthorizer>();
+        authorizer.AuthorizeLayerAsync(Arg.Any<ClaimsPrincipal>(), 7, AuthorizationOperation.Export, Arg.Any<CancellationToken>())
+            .Returns(AccessDecision.Forbidden("revoked"));
+        var service = new TileExportJobService(new TileExportJobServiceDependencies
+        {
+            TimeProvider = TimeProvider.System,
+            StorageOptions = StorageOptions(),
+            Logger = NullLogger<TileExportJobService>.Instance,
+            JobStore = store,
+            JobQueue = new InMemoryJobQueue(),
+            Storage = storage,
+            LayerAccessAuthorizer = authorizer,
+        });
+        var plan = CreatePlan() with
+        {
+            SourceKind = TileExportSourceKind.Raster,
+            ResourceId = "7",
+            Source = new TileExportRasterSourceDescriptor(42, "7", "First", null, "fp-1"),
+        };
+        var job = await service.SubmitAsync(plan, null, null, Principal(Owner), default);
+        await MarkSucceededAsync(store, job.OperationId, "artifact-key");
+
+        await FluentActions.Awaiting(() => service.GetResultAsync(job.OperationId, ScopeFor(plan), Principal(Owner), default))
+            .Should().ThrowAsync<TileExportForbiddenException>();
+        await storage.DidNotReceive().GetPresignedUrlAsync(Arg.Any<string>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
     }
 
 }

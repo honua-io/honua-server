@@ -278,11 +278,10 @@ public static partial class OidcAuthenticationExtensions
         BindOptions(configuration.GetSection(OidcAuthenticationOptions.SectionName), oidcOptions);
 
         // Update the admin policy to accept composite OIDC/JWT/session and
-        // client-certificate principals with admin roles.
+        // client-certificate principals with admin roles via CompositeScheme.
         services.PostConfigure<Microsoft.AspNetCore.Authorization.AuthorizationOptions>(authzOptions =>
         {
-            var schemes = BuildSchemes(
-                ClientCertificateAuthenticationExtensions.IsMtlsCapabilityEnabled(configuration));
+            var schemes = BuildSchemes();
             var adminRoles = BuildRoleSet(
                 oidcOptions.AdminRoles,
                 "admin",
@@ -332,30 +331,20 @@ public static partial class OidcAuthenticationExtensions
         return services;
     }
 
-    private static List<string> BuildSchemes(bool mtlsCapabilityEnabled)
+    private static List<string> BuildSchemes()
     {
-        // Admin APIs authenticate through the composite scheme. Interactive provider
-        // schemes are used by backend-assisted login endpoints; adding them to API
-        // authorization policies makes failed bearer-token requests perform OIDC
-        // metadata discovery during challenge handling.
-        var schemes = new List<string>
-        {
+        // Admin APIs authenticate through the composite scheme, which owns single-credential
+        // precedence (explicit Bearer/API-Key/Session over ambient client certificates). Adding
+        // HonuaClientCertificate directly to policy.AuthenticationSchemes would cause ASP.NET Core
+        // PolicyEvaluator to merge ambient mTLS admin roles onto an explicit non-admin Bearer.
+        return
+        [
             CompositeScheme,
             // Console-consumable operator bearer: admin policies must accept
             // a principal projected from a forwardable operator bearer so it resolves
             // to the same RBAC as the cookie session it was issued from.
-            OperatorBearerScheme
-        };
-
-        // The client-certificate scheme is only registered when the security.mtls
-        // experimental capability is enabled; adding an unregistered scheme name to a
-        // policy throws at authorization time, so it must be conditional here too.
-        if (mtlsCapabilityEnabled)
-        {
-            schemes.Add(ClientCertificateAuthenticationDefaults.AuthenticationScheme);
-        }
-
-        return schemes;
+            OperatorBearerScheme,
+        ];
     }
 
     private static HashSet<string> BuildRoleSet(IEnumerable<string> roles, params string[] additionalRoles)

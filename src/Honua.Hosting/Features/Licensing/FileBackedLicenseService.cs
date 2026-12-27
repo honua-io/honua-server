@@ -140,30 +140,47 @@ internal sealed partial class FileBackedLicenseService :
                 return snapshot;
             }
 
-            var now = _timeProvider.GetUtcNow();
-            if (snapshot.Edition != HonuaEdition.Community &&
-                snapshot.ValidationState == LicenseValidationState.Valid &&
-                snapshot.ExpiresAt <= now)
-            {
-                (snapshot, transitionAlert, cancellationToCancel) = ExpireSignedSnapshotLocked(snapshot, now);
-            }
-            else if (snapshot.InGracePeriod &&
-                snapshot.GraceDeadline is { } graceDeadline &&
-                graceDeadline <= now)
-            {
-                var reason = snapshot.GraceReason ?? "transient-revalidation-fault";
-                (snapshot, transitionAlert, cancellationToCancel) = TransitionToGraceExpiredLocked(new GraceTransition(reason, graceDeadline, now));
-            }
-            else
-            {
-                warningAlerts = EvaluateExpiryWarningsLocked(snapshot, now);
-            }
+            (snapshot, transitionAlert, warningAlerts, cancellationToCancel) =
+                EvaluateSnapshotStateLocked(snapshot);
         }
 
         CancelOperations(cancellationToCancel);
         DispatchAlertIfPresent(transitionAlert);
         DispatchAlerts(warningAlerts);
         return snapshot;
+    }
+
+    private (LicenseSnapshot Snapshot, LicenseAlertEvent? TransitionAlert, List<LicenseAlertEvent>? WarningAlerts, CancellationTokenSource? Cancellation)
+        EvaluateSnapshotStateLocked(LicenseSnapshot snapshot)
+    {
+        var (effectiveNow, backwardSkew) = EvaluateMonotonicNowLocked(_timeProvider.GetUtcNow());
+        if (snapshot.Edition != HonuaEdition.Community &&
+            snapshot.IsValid &&
+            backwardSkew > ResolveClockRollbackHardLimit(CurrentOptions))
+        {
+            var (updated, alert, cts) = ApplyClockRollbackFaultLocked(snapshot);
+            return (updated, alert, null, cts);
+        }
+
+        if (snapshot.Edition != HonuaEdition.Community &&
+            snapshot.ValidationState == LicenseValidationState.Valid &&
+            snapshot.ExpiresAt <= effectiveNow)
+        {
+            var (updated, alert, cts) = ExpireSignedSnapshotLocked(snapshot, effectiveNow);
+            return (updated, alert, null, cts);
+        }
+
+        if (snapshot.InGracePeriod &&
+            snapshot.GraceDeadline is { } graceDeadline &&
+            graceDeadline <= effectiveNow)
+        {
+            var reason = snapshot.GraceReason ?? "transient-revalidation-fault";
+            var (updated, alert, cts) = TransitionToGraceExpiredLocked(
+                new GraceTransition(reason, graceDeadline, effectiveNow));
+            return (updated, alert, null, cts);
+        }
+
+        return (snapshot, null, EvaluateExpiryWarningsLocked(snapshot, effectiveNow), null);
     }
 
     private LicenseSnapshot CreateExpiredSnapshot(LicenseSnapshot current)
@@ -551,25 +568,55 @@ internal sealed partial class FileBackedLicenseService :
             return CreateInvalidResult(LicenseValidationState.Revoked, "revoked", payload, context.KeyId, context.Edition);
         }
 
-        var now = _timeProvider.GetUtcNow();
-        if (payload.ExpiresAt.HasValue && payload.ExpiresAt.Value <= now)
+        var wallNow = _timeProvider.GetUtcNow();
+        var (effectiveNow, backwardSkew) = EvaluateMonotonicNow(wallNow);
+
+        if (backwardSkew > IssuedAtClockSkew)
+        {
+            return CreateClockRollbackResult(payload, context, backwardSkew);
+        }
+
+        if (payload.ExpiresAt.HasValue && payload.ExpiresAt.Value <= effectiveNow)
         {
             return CreateInvalidResult(LicenseValidationState.Expired, "expired", payload, context.KeyId, context.Edition);
         }
 
         // The issue time is the license's not-before: one dated beyond clock skew was not issued yet.
-        if (payload.IssuedAt!.Value > now + IssuedAtClockSkew)
+        if (payload.IssuedAt!.Value > wallNow + IssuedAtClockSkew)
         {
-            return CreateIssuedInFutureResult(payload, context, now);
+            return CreateIssuedInFutureResult(payload, context, wallNow);
         }
 
         var snapshot = CreateSnapshot(
             context.Edition, isValid: true, LicenseValidationState.Valid,
             NextSnapshotVersion(), payload, context.KeyId) with
         {
-            LastVerifiedAt = now,
+            LastVerifiedAt = effectiveNow,
         };
         return new LicenseValidationResult(snapshot, "valid", LicenseValidationFailureKind.None);
+    }
+
+    private (DateTimeOffset EffectiveNow, TimeSpan BackwardSkew) EvaluateMonotonicNow(DateTimeOffset wallNow)
+    {
+        lock (_runtimeLock)
+        {
+            return EvaluateMonotonicNowLocked(wallNow);
+        }
+    }
+
+    private LicenseValidationResult CreateClockRollbackResult(
+        SignedLicensePayload payload,
+        VerifiedPayloadContext context,
+        TimeSpan backwardSkew)
+    {
+        var minorSkewTolerance = context.Options.GetMinorClockSkewGraceTolerance();
+        var failureKind = minorSkewTolerance > IssuedAtClockSkew && backwardSkew <= minorSkewTolerance
+            ? LicenseValidationFailureKind.MinorClockSkew
+            : LicenseValidationFailureKind.HardFailure;
+        return CreateInvalidResult(LicenseValidationState.Malformed, "clock-rollback", payload, context.KeyId, context.Edition) with
+        {
+            FailureKind = failureKind,
+        };
     }
 
     private LicenseValidationResult CreateIssuedInFutureResult(

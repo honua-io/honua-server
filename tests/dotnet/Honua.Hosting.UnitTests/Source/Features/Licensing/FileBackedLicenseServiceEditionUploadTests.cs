@@ -220,6 +220,46 @@ public sealed class FileBackedLicenseServiceEditionUploadTests
         await service.StopAsync(CancellationToken.None);
     }
 
+    [UnitTest]
+    public async Task StartAsync_RevokedUploadedOverride_AdoptsNewerConfiguredRenewal()
+    {
+        var clock = new TransitionClock();
+        var now = clock.GetUtcNow();
+        var revoked = LicenseTestSupport.CreateSignedLicenseWithOptions(HonuaEdition.Enterprise,
+            new SignedLicenseTestOptions { LicenseId = "lic-revoked-01", IssuedAt = now.AddDays(-10), ExpiresAt = now.AddDays(30) });
+        var renewed = LicenseTestSupport.CreateSignedLicenseWithOptions(HonuaEdition.Enterprise,
+            new SignedLicenseTestOptions { LicenseId = "lic-renewed-02", IssuedAt = now.AddMinutes(-5), ExpiresAt = now.AddDays(90) });
+        using var directory = new TemporaryLicenseDirectory();
+        await File.WriteAllBytesAsync(directory.UploadedPath, revoked.LicenseData);
+        await File.WriteAllBytesAsync(directory.LicensePath, renewed.LicenseData);
+
+        var options = new LicenseOptions
+        {
+            Edition = HonuaEdition.Enterprise,
+            AllowAdminUpload = true,
+            LicensePath = directory.LicensePath,
+            RevokedLicenseIds = ["lic-revoked-01"],
+            TrustedKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [LicenseTestSupport.KeyId] = revoked.PublicKeySetting,
+            },
+        };
+        using var service = new FileBackedLicenseService(
+            Options.Create(options), new MlDsaLicenseSignatureVerifier(), NullLogger<FileBackedLicenseService>.Instance, timeProvider: clock);
+
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            service.GetSnapshot().IsValid.Should().BeTrue();
+            service.GetSnapshot().LicenseId.Should().Be("lic-renewed-02");
+            service.IsBlocked.Should().BeFalse();
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+        }
+    }
+
     private static async Task<LicenseUploadResult> UploadAsync(FileBackedLicenseService service, SignedLicenseTestFile license)
     {
         using var stream = new MemoryStream(license.LicenseData);
