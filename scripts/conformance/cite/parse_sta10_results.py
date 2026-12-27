@@ -206,13 +206,29 @@ def _tally_by_level(test_methods: list[MethodResult]) -> dict[str, dict]:
     return {level: asdict(tally) for level, tally in by_level.items()}
 
 
+def _validate_profile_disposition(baseline: dict) -> tuple[dict | None, list[str]]:
+    disposition = baseline.get("profileDisposition")
+    if disposition is None:
+        return None, []
+    errors: list[str] = []
+    ets_ver = disposition.get("etsSpecVersion")
+    target_ver = disposition.get("targetEndpointVersion")
+    if ets_ver != target_ver and disposition.get("certifiesTargetVersion") is not False:
+        errors.append(
+            f"Profile disposition cannot certify STA {target_ver} using STA {ets_ver} ETS results"
+        )
+    return disposition, errors
+
+
 def _build_report(req: EvalRequest, acc: EvalAccumulator, errors: list[str]) -> dict:
     selected_levels = set(PROFILE_LEVELS[req.profile])
     use_baseline = req.profile in {"default", "full", "level-3"}
     test_methods = [m for m in req.parsed.methods if not m.test_id.endswith("[config]")]
+    disposition, disposition_errors = _validate_profile_disposition(req.baseline)
+    all_errors = list(errors) + disposition_errors
     ev = acc.evaluated
-    passed = not errors and ev.total > 0 and ev.passed == ev.total and ev.failed == ev.skipped == ev.canttell == 0
-    return {
+    passed = not all_errors and ev.total > 0 and ev.passed == ev.total and ev.failed == ev.skipped == ev.canttell == 0
+    report = {
         "schema": "honua.sta10-cite-results/v1",
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "profile": req.profile,
@@ -230,8 +246,11 @@ def _build_report(req: EvalRequest, acc: EvalAccumulator, errors: list[str]) -> 
         "levels": _tally_by_level(test_methods),
         "knownUpstreamDefects": acc.matched_defects,
         "unexpectedFailures": acc.unexpected_failures,
-        "errors": errors,
+        "errors": all_errors,
     }
+    if disposition is not None:
+        report["profileDisposition"] = disposition
+    return report
 
 
 def evaluate(req: EvalRequest) -> dict:

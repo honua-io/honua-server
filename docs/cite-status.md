@@ -138,3 +138,48 @@ WPS 2.0 Basic and Async conformance is included in the authoritative aggregate
 above: 21/21 selected assertions passed, with 22/22 raw assertions passing when
 the unselected Sync class is included. The ETS source is pinned to
 `e2acc691440fad98d32e873a6b7237c9d759b8df`.
+
+### SensorThings API 1.0 ETS (`ets-sta10`) vs `/sta/v1.1` Profile Disposition
+
+The upstream `ets-sta10` suite targets OGC SensorThings API 1.0 while Honua
+advertises `/sta/v1.1`. Honua records `ets-sta10` results strictly as a
+**SensorThings 1.0 compatibility subset** (`certifiesTargetVersion: false` in
+`scripts/conformance/cite/sta10-baseline.json`) and never relabels 1.0 ETS
+passes as full SensorThings 1.1 certification:
+
+- **What `ets-sta10` proves against `/sta/v1.1`:** Level 1 Sensing Core
+  resource paths, service root discovery, collection and single-entity reads,
+  and property navigation across `Things`, `Locations`, `HistoricalLocations`,
+  `Datastreams`, `Sensors`, `ObservedProperties`, `Observations`, and
+  `FeaturesOfInterest`; Level 2 Create/Update/Delete including deep insert and
+  invalid payload rejection; and Level 3 Filtering Extension query options
+  (`$count`, `$expand`, `$orderby`, `$select`, `$skip`, `$top`) — 20/20
+  required assertions pass, with 2 documented upstream `ets-sta10` 1.5 defects
+  covered natively by Honua integration tests.
+- **What `ets-sta10` does not prove for `/sta/v1.1`:** SensorThings 1.1
+  additions (`properties` objects on `Location`, `Sensor`, `ObservedProperty`,
+  and `FeatureOfInterest`), `MultiDatastream`, explicit 1.1 conformance-class
+  URI assertions, and MQTT push transport (out of scope unless advertised).
+  Until an official SensorThings 1.1 ETS is published, 1.1-specific behavior,
+  pagination (`@iot.nextLink`), and temporal observation filtering are covered
+  by `Honua.Server.Tests.Features.Protocols.SensorThings.*` and the pinned
+  external `FROST-Client 0.46` lane (`docker/client-compat/frost/`).
+
+### Diagnostic Nightly ETS Lanes (Non-Release-Gating)
+
+Developmental or newly wired conformance suites run on nightly schedules
+outside PR CI and are tracked separately from the 15-suite aggregate above
+until live stabilization promotes them:
+
+- **OGC API – Maps 1.0 (`ets-ogcapi-maps10`, diagnostic nightly):** pinned to
+  `opengeospatial/ets-ogcapi-maps10` commit
+  `83d256077c8dc620c0945d84f44306cd6b7783a2` in
+  `.github/workflows/maps10-cite-nightly.yml` (`diagnostic-only: true`).
+  OGC API – Coverages 1.0 remains preview/deferred.
+- **OGC API – EDR 1.0 (`ets-ogcapi-edr10`, diagnostic nightly):** pinned in
+  `.github/workflows/edr10-cite-nightly.yml` (`diagnostic-only: true`).
+- **GeoTIFF 1.1 (`ets-geotiff11`) and CoverageJSON 1.0 (diagnostic nightly):**
+  run in `.github/workflows/geotiff11-cite-nightly.yml` and
+  `.github/workflows/coveragejson-conformance-nightly.yml`; unwired runs without
+  a live candidate `base_url` emit explicit `not-run` evidence and fail closed
+  rather than reporting green.

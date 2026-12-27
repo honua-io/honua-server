@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,6 +30,26 @@ from covjson_evidence import run_live_suite, verify_evidence  # noqa: E402,F401
 from nightly_producer_run import producer_run  # noqa: E402
 
 WORKFLOW = "coveragejson-conformance-nightly.yml"
+NOT_RUN_SCHEMA = "honua.coveragejson10-conformance-not-run/v1"
+
+
+def emit_not_run_evidence(output_dir: Path, pin_path: Path, reason: str) -> dict:
+    pin = load_pin(pin_path)
+    pin_digest = "sha256:" + hashlib.sha256(pin_path.read_bytes()).hexdigest()
+    payload = {
+        "schema": NOT_RUN_SCHEMA,
+        "workflow": WORKFLOW,
+        "executionStatus": "not-run",
+        "result": "not-run",
+        "passed": False,
+        "reason": reason,
+        "suite": pin.get("suite", "coveragejson-1.0"),
+        "pinSha256": pin_digest,
+        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "coveragejson-evidence.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
 
 
 def _add_run_parser(sub: argparse._SubParsersAction) -> None:
@@ -65,10 +87,18 @@ def _build_parser() -> argparse.ArgumentParser:
         ("--allow-failed-verdict", {"action": "store_true"}), ("--pin", {"type": Path, "default": DEFAULT_PIN_PATH}),
     ):
         verify_cmd.add_argument(flag, **kwargs)
+    not_run_cmd = sub.add_parser("not-run", help="Emit fail-closed not-run evidence when no live candidate is wired.")
+    not_run_cmd.add_argument("--output-dir", type=Path, required=True)
+    not_run_cmd.add_argument("--pin", type=Path, default=DEFAULT_PIN_PATH)
+    not_run_cmd.add_argument("--reason", default="no live candidate base_url supplied")
     return parser
 
 
 def _dispatch(args: argparse.Namespace) -> int:
+    if args.command == "not-run":
+        payload = emit_not_run_evidence(args.output_dir, args.pin, args.reason)
+        print(json.dumps(payload, indent=2))
+        return 1
     if args.command == "validate-doc":
         pin = load_pin(args.pin)
         doc = load_strict_json_object(args.input, args.input.name)
