@@ -40,6 +40,7 @@ internal static class AdminMutationInventory
         new("cancelImportUpload", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("cancelMigrationRun", Classification.MigrationBacklog, "Pending ADR 0089 migration (Migration family)."),
         new("cancelOperation", Classification.ControlPlaneOrAuth, "Operation runtime control endpoint; outside governed operation catalog."),
+        new("cancelSceneJob", Classification.MigrationBacklog, "Pending ADR 0089 migration (Scenes family)."),
         new("cancelTileOperationJob", Classification.MigrationBacklog, "Pending ADR 0089 migration (Tile Operations family)."),
         new("commentFieldWorkflowSubmission", Classification.MigrationBacklog, "Pending ADR 0089 migration (Field Workflows family)."),
         new("compatibilityImportFileFromUrl", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),

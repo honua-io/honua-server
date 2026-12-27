@@ -39,6 +39,8 @@ internal readonly record struct ResolvedScene(SceneDatasetRecord? Record, SceneD
     public AccessPolicy? AccessPolicy => Record is { } record
         ? SceneServingProjection.ToAccessPolicy(record)
         : Scene!.AccessPolicy;
+
+    public string? EditionGate => Record is not null ? Record.EditionGate : Scene?.EditionGate;
 }
 
 internal static class SceneCatalog
