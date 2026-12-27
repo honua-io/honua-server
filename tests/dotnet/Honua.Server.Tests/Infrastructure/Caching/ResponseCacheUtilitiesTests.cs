@@ -22,7 +22,6 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure.Caching;
 
-[Collection("Unit")]
 public sealed class ResponseCacheUtilitiesTests
 {
     [Fact]

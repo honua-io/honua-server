@@ -19,7 +19,6 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Admin.Exports;
 
-[Collection("Unit")]
 public sealed class PublicExportPublicationFilterEligibilityTests
 {
     [UnitTest]
