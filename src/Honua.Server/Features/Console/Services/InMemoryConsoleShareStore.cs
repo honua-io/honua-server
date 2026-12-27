@@ -35,7 +35,9 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
     public Task<ConsoleShareState> UpdateAccessTierAsync(string itemId, ConsoleShareAccessTier tier, string? principalId, CancellationToken cancellationToken = default)
     {
         // The mutator sets the tier explicitly, so the seed tier is equal to it.
-        var updated = Mutate(itemId, tier, principalId, state => state with { AccessTier = tier });
+        var updated = Mutate(itemId, tier, principalId, state => tier == ConsoleShareAccessTier.Private
+            ? state with { AccessTier = tier, EmbedEnabled = false, EmbedAudience = null }
+            : state with { AccessTier = tier });
         return Task.FromResult(updated);
     }
 
@@ -206,9 +208,13 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
                     continue;
                 }
 
-                // Embedding being switched off, changing the embed audience, or a token
-                // past its hard TTL revokes outstanding tokens. All deny uniformly.
-                if (!state.EmbedEnabled || state.EmbedAudience != candidate.Audience || candidate.IsExpired || candidate.ExpiresAt <= now)
+                // Embedding being switched off, downgrading access to Private, changing the embed audience,
+                // or a token past its hard TTL revokes outstanding tokens. All deny uniformly.
+                if (!state.EmbedEnabled
+                    || state.AccessTier == ConsoleShareAccessTier.Private
+                    || state.EmbedAudience != candidate.Audience
+                    || candidate.IsExpired
+                    || candidate.ExpiresAt <= now)
                 {
                     return Task.FromResult<ConsoleEmbedTokenResolution?>(null);
                 }
