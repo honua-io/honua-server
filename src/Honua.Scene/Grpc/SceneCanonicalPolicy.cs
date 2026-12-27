@@ -84,7 +84,7 @@ internal static class SceneCanonicalPolicy
         IServiceProvider? services)
     {
         var entry = SceneCatalog.ToEntry(scene);
-        var editionGate = scene.Record?.EditionGate;
+        var editionGate = scene.EditionGate;
         var editionEntitled = IsEditionGateSatisfied(services, editionGate);
         var httpSceneServingPermitted = editionEntitled && IsSceneServingCapabilityEnabled(configuration);
         var (permitted, reason) = EvaluateThreeDTilesDelivery(new SceneDeliveryPolicyInput

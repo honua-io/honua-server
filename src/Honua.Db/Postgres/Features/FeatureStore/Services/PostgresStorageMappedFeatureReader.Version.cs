@@ -148,6 +148,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IBranchVersio
 
     private string BuildFeatureSource(FeatureQuery query, SqlBuilder sql)
     {
+        if (_compiledSqlQuery is not null)
+        {
+            return BuildSqlQueryFeatureSource(query, sql);
+        }
+
         if (query.VersionContext is not { IsDefault: false } version)
         {
             // Keep DEFAULT SQL and parameter ordering byte-for-byte unchanged.

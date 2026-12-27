@@ -988,6 +988,8 @@ if (replicaProvider != DataProviderNames.DuckDb &&
                 SchemaName = schemaName,
                 VersionLock = sp.GetRequiredService<Honua.Core.Features.FeatureStore.Abstractions.IVersionLock>(),
                 ReadSecurity = Honua.Core.Features.FeatureStore.Services.LayerReadSecurityResolver.FromServices(sp),
+                Logger = sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()
+                    ?.CreateLogger("Honua.Db.Postgres.Features.FeatureStore.Services.PostgresVersionManager"),
             });
     });
 }
