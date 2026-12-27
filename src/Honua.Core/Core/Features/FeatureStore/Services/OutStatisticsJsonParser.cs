@@ -21,6 +21,7 @@ public sealed record OutStatisticsParse
 
 public static class OutStatisticsJsonParser
 {
+    public const int MaxOutStatistics = 100;
     public const string InvalidJsonMessage = "outStatistics must be a valid JSON array.";
 
     private const string RequiredMembersMessage =
@@ -45,7 +46,13 @@ public static class OutStatisticsJsonParser
 
     private static OutStatisticsParse ParseEntries(JsonElement entries, Func<string, bool> isAllowedFieldName)
     {
-        var definitions = ImmutableArray.CreateBuilder<StatisticDefinition>(entries.GetArrayLength());
+        var count = entries.GetArrayLength();
+        if (count > MaxOutStatistics)
+        {
+            return Failure($"outStatistics supports at most {MaxOutStatistics} entries.");
+        }
+
+        var definitions = ImmutableArray.CreateBuilder<StatisticDefinition>(count);
         foreach (var entry in entries.EnumerateArray())
         {
             var (definition, error) = ParseEntry(entry, isAllowedFieldName);
