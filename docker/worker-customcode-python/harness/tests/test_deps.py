@@ -184,6 +184,7 @@ def _make_pip_context():
             self.find_links: list[str] = []
             self.index_urls = list(scope.index_urls)
             self.format_control = opts.format_control
+            self.release_control = getattr(opts, "release_control", None)
 
     return opts, _Finder()
 
