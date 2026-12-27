@@ -8,6 +8,7 @@ using Honua.Ai.Protocols.Mcp.Resources;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Alerts.Ops;
 using Honua.ControlPlane;
+using Honua.Core.Features.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
@@ -97,17 +98,84 @@ public sealed class ProposalReaderRedactionTests
         json.RootElement.GetProperty("executionPayload").GetString().Should().Contain("[REDACTED]");
     }
 
-    private static ServiceProvider BuildProvider(IOperationProposalStore store)
+    [UnitTest]
+    public async Task ProposalStatusResource_ReadAsync_NonProposerImport_DescribesInlineDataAndRedactsCredentialsInDiff()
+    {
+        var reader = NonAdminReaderPrincipal("reviewer-1");
+        var proposal = ImportToolCallProposal("other-agent-proposer");
+        var store = Substitute.For<IOperationProposalStore>();
+        store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
+        var auth = Substitute.For<IAuthorizationService>();
+        auth.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(AuthorizationResult.Success());
+        await using var provider = BuildProvider(store, auth);
+        var context = new DefaultHttpContext { User = reader, RequestServices = provider };
+        var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
+
+        var read = await resource.ReadAsync(context, $"honua://proposals/{ProposalId}", default);
+
+        var text = read.Contents.Single().Text!;
+        text.Should().Contain("sha256")
+            .And.Contain("a full administrator can open the content")
+            .And.Contain("[REDACTED]")
+            .And.NotContain("first-row-value")
+            .And.NotContain(Secret);
+        using var json = JsonDocument.Parse(text);
+        json.RootElement.TryGetProperty("executionPayload", out _).Should().BeFalse();
+        json.RootElement.GetProperty("diff")[1].GetString().Should()
+            .Contain("sha256")
+            .And.Contain("a full administrator can open the content")
+            .And.Contain("[REDACTED]");
+    }
+
+    private static ServiceProvider BuildProvider(IOperationProposalStore store, IAuthorizationService? auth = null)
     {
         var tenant = Substitute.For<ITenantContext>();
         tenant.TenantId.Returns("public");
-        return new ServiceCollection()
+        var services = new ServiceCollection()
             .AddSingleton(store)
             .AddSingleton(tenant)
             .AddSingleton(Options.Create(new TenantContextOptions()))
             .AddSingleton<IProposalReviewView, ProposalContentReviewView>()
-            .AddSingleton(Substitute.For<IGeoprocessingJobService>())
-            .BuildServiceProvider();
+            .AddSingleton(Substitute.For<IGeoprocessingJobService>());
+        if (auth is not null)
+        {
+            services.AddSingleton(auth);
+        }
+
+        return services.BuildServiceProvider();
+    }
+
+    private static ClaimsPrincipal NonAdminReaderPrincipal(string name)
+        => new(new ClaimsIdentity(
+            [
+                new Claim("api_key_id", Guid.NewGuid().ToString()),
+                new Claim(ClaimTypes.NameIdentifier, name),
+                new Claim(AdminApiKeyPermission.PermissionClaimType, "admin:read"),
+            ],
+            AuthenticationExtensions.ApiKeyScheme));
+
+    private static OperationProposal ImportToolCallProposal(string requestedBy)
+    {
+        var args = $$$"""{"format":"csv","data":"id,name\n1,first-row-value","datasetName":"inspections","apiKey":"{{{Secret}}}"}""";
+        var payload = JsonSerializer.Serialize(new { toolName = "honua_ingest_dataset", arguments = args });
+        return new OperationProposal
+        {
+            ProposalId = ProposalId,
+            TenantId = "public",
+            OperationId = McpApprovedToolCall.OperationId,
+            Kind = OperationClass.DataImport,
+            Status = OperationProposalStatus.AwaitingApproval,
+            RequestedBy = requestedBy,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Plan = new OperationProposalPlan
+            {
+                Summary = "Import 1 row into dataset 'inspections'.",
+                Diff = ["tool: honua_ingest_dataset", ProposalInlineData.ArgumentsLine(args)],
+                ExecutionPayload = payload,
+            },
+        };
     }
 
     private static ClaimsPrincipal AdminPrincipal(string name)
