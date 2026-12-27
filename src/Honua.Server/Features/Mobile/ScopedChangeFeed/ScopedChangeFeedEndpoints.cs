@@ -62,6 +62,11 @@ internal static class ScopedChangeFeedEndpoints
             return entitlementGate;
         }
 
+        if (AdminDataReadAuthority.RequireEveryLayer(context) is { } denied)
+        {
+            return denied;
+        }
+
         var (request, parseError) = BuildRequest(layerId, context.Request.Query);
         if (request is null)
         {
@@ -80,7 +85,7 @@ internal static class ScopedChangeFeedEndpoints
         var options = ResolveOptions(context.RequestServices.GetService<IConfiguration>());
         var service = new ScopedChangeFeedService(args.ChangeTracker, new CanonicalScopedChangeFeatureSource(reader, access), options);
 
-        // Only a platform administrator reaches this route, and it addresses the dataset, not a published layer.
+        // Only a full administrator reaches this route, and it addresses the dataset, not a published layer.
         using var wholeResource = LayerDefinitionFilterScope.PushWholeResource();
         ScopedChangeFeedResponse response;
         try

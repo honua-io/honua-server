@@ -23,9 +23,13 @@ public sealed class SceneAnalysisService
 
     public const int MaxShadowSamples = 1024;
 
+    public const double MaxShadowLengthMeters = 100_000.0;
+
     public const int DefaultSliceSampleCount = 128;
 
     public const int MaxSliceSamples = 2048;
+
+    public const double MaxSliceLengthMeters = 200_000.0;
 
     private readonly IElevationService _elevationService;
 
@@ -46,6 +50,13 @@ public sealed class SceneAnalysisService
             throw new ElevationQueryException(
                 ElevationFailureKind.InvalidGeometry,
                 "Maximum shadow length must be a positive finite distance in meters.");
+        }
+
+        if (options.MaxShadowLengthMeters > MaxShadowLengthMeters)
+        {
+            throw new ElevationQueryException(
+                ElevationFailureKind.InvalidGeometry,
+                $"Maximum shadow length ({options.MaxShadowLengthMeters}) exceeds the maximum allowed distance of {MaxShadowLengthMeters} meters.");
         }
 
         if (observer.Longitude < -180 || observer.Longitude > 180
@@ -203,19 +214,8 @@ public sealed class SceneAnalysisService
         RasterMergeStrategy mergeStrategy,
         CancellationToken cancellationToken = default)
     {
-        if (Math.Abs(plane.StartLongitude - plane.EndLongitude) <= CoordinateEqualityTolerance
-            && Math.Abs(plane.StartLatitude - plane.EndLatitude) <= CoordinateEqualityTolerance)
-        {
-            throw new ElevationQueryException(
-                ElevationFailureKind.InvalidGeometry,
-                "Slice plane start and end must be distinct coordinates.");
-        }
-
-        var resolvedSampleCount = Math.Clamp(
-            sampleCount ?? DefaultSliceSampleCount,
-            2,
-            MaxSliceSamples);
-
+        ValidateSlicePlane(plane);
+        var resolvedSampleCount = Math.Clamp(sampleCount ?? DefaultSliceSampleCount, 2, MaxSliceSamples);
         var profile = await SampleLineAsync(
             layerId,
             plane.StartLongitude,
@@ -226,6 +226,32 @@ public sealed class SceneAnalysisService
             mergeStrategy,
             cancellationToken).ConfigureAwait(false);
 
+        return BuildSliceResult(layerId, plane, profile);
+    }
+
+    private static void ValidateSlicePlane(SlicePlane plane)
+    {
+        if (Math.Abs(plane.StartLongitude - plane.EndLongitude) <= CoordinateEqualityTolerance
+            && Math.Abs(plane.StartLatitude - plane.EndLatitude) <= CoordinateEqualityTolerance)
+        {
+            throw new ElevationQueryException(
+                ElevationFailureKind.InvalidGeometry,
+                "Slice plane start and end must be distinct coordinates.");
+        }
+
+        var sliceDistanceMeters = ComputeGeodesicDistanceMeters(
+            (plane.StartLongitude, plane.StartLatitude),
+            (plane.EndLongitude, plane.EndLatitude));
+        if (sliceDistanceMeters > MaxSliceLengthMeters)
+        {
+            throw new ElevationQueryException(
+                ElevationFailureKind.InvalidGeometry,
+                $"Slice plane length ({sliceDistanceMeters:F1} m) exceeds the maximum allowed distance of {MaxSliceLengthMeters} meters.");
+        }
+    }
+
+    private static SliceResult BuildSliceResult(int layerId, SlicePlane plane, ElevationProfileResult profile)
+    {
         var lineLength = profile.LineLengthMeters;
         var samples = new SliceSample[profile.Samples.Length];
         double? minElevation = null;
@@ -264,7 +290,6 @@ public sealed class SceneAnalysisService
         }
 
         double? relief = minElevation is { } lo && maxElevation is { } hi ? hi - lo : null;
-
         return new SliceResult
         {
             LayerId = layerId,
@@ -419,6 +444,23 @@ public sealed class SceneAnalysisService
             options,
             mergeStrategy,
             cancellationToken);
+    }
+
+    public static double ComputeGeodesicDistanceMeters(
+        (double Longitude, double Latitude) start,
+        (double Longitude, double Latitude) end)
+    {
+        var phi1 = DegToRad(start.Latitude);
+        var lambda1 = DegToRad(start.Longitude);
+        var phi2 = DegToRad(end.Latitude);
+        var lambda2 = DegToRad(end.Longitude);
+
+        var deltaPhi = phi2 - phi1;
+        var deltaLambda = lambda2 - lambda1;
+        var a = Math.Sin(deltaPhi / 2) * Math.Sin(deltaPhi / 2)
+            + Math.Cos(phi1) * Math.Cos(phi2) * Math.Sin(deltaLambda / 2) * Math.Sin(deltaLambda / 2);
+        var angular = 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(Math.Max(0.0, 1.0 - a)));
+        return angular * SpatialConstants.EarthRadius;
     }
 
     internal static (double Longitude, double Latitude) InterpolateGeodesic(

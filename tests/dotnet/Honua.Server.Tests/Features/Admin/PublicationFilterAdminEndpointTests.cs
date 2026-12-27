@@ -75,6 +75,25 @@ public sealed class PublicationFilterAdminEndpointTests
     }
 
     [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/published-layers/{layerId}/filter")]
+    public async Task PutPublicationFilter_RasterDataset_ReturnsBadRequest()
+    {
+        await using var fixture = CreateHost(MetadataV2ObjectType.RasterDataset);
+        await fixture.InitializeAsync();
+        using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+
+        using var setResponse = await client.PutAsJsonAsync(
+            $"{BasePath}/pub-roads/filter",
+            new { permanentFilter = new { expression = "objectid = 1", language = "geoservices-sql" } });
+        using var clearResponse = await client.PutAsJsonAsync(
+            $"{BasePath}/pub-roads/filter",
+            new { permanentFilter = (object?)null });
+
+        setResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        clearResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /api/v1/admin/metadata/published-layers/{layerId}/filter")]
     [Endpoint("PUT /api/v1/admin/metadata/published-layers/{layerId}/filter")]
     public async Task PutGetAndClearPublicationFilter_TwoPublicationsSameDataset_IsolatesFilters()
@@ -248,12 +267,13 @@ public sealed class PublicationFilterAdminEndpointTests
             .Should().OnlyContain(c => c == expected.Category);
     }
 
-    private static WebAppFixture CreateHost()
+    private static WebAppFixture CreateHost(MetadataV2ObjectType resourceType = MetadataV2ObjectType.FeatureDataset)
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddService("svc-infra", "infra", protocols: [MetadataV2ServiceProtocols.FeatureServer],
                 accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddResource("res-assets", "assets",
+                resourceType,
                 fields:
                 [
                     new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },

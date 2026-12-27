@@ -6,6 +6,7 @@ using Honua.Core.Features.Raster;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.TestKit.Attributes;
+using NSubstitute;
 
 namespace Honua.Core.Tests.Features.Raster;
 
@@ -379,6 +380,124 @@ public sealed class VisibilityAnalysisServiceTests
         nearSamples.Should().OnlyContain(s => s.Visible);
         farSamples.Should().NotBeEmpty();
         farSamples.Should().OnlyContain(s => !s.Visible);
+    }
+
+    [UnitTest]
+    public async Task ComputeViewshedAsync_ManyRays_BoundsConcurrencyAndPreservesAzimuthOrder()
+    {
+        var tracker = new ConcurrencyTracker();
+        var service = new VisibilityAnalysisService(CreateTrackingElevationService(tracker));
+
+        var result = await service.ComputeViewshedAsync(
+            LayerId,
+            new VisibilityPoint { Longitude = 0, Latitude = 0 },
+            new ViewshedOptions
+            {
+                RadiusMeters = 5000,
+                RayCount = 32,
+                SamplesPerRay = 4,
+                ObserverHeightOffsetMeters = 10
+            },
+            RasterMergeStrategy.Newest);
+
+        tracker.TotalCalls.Should().Be(32);
+        tracker.MaxObserved.Should().BeLessThanOrEqualTo(VisibilityAnalysisService.MaxConcurrentRayQueries);
+        result.Samples.Should().HaveCount(32 * 4);
+        result.Samples.Select(s => s.AzimuthDegrees).Should().BeInAscendingOrder();
+    }
+
+    private static IElevationService CreateTrackingElevationService(ConcurrencyTracker tracker)
+    {
+        var inner = new FlatTerrainElevationService(elevation: 50);
+        var elevationService = Substitute.For<IElevationService>();
+        elevationService.QueryProfileAsync(
+                Arg.Any<int>(),
+                Arg.Any<byte[]>(),
+                Arg.Any<int>(),
+                Arg.Any<ProfileSamplingOptions>(),
+                Arg.Any<RasterMergeStrategy>(),
+                Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                tracker.Enter();
+                try
+                {
+                    await Task.Delay(5, call.Arg<CancellationToken>()).ConfigureAwait(false);
+                    return await inner.QueryProfileAsync(
+                        call.ArgAt<int>(0),
+                        call.ArgAt<byte[]>(1),
+                        call.ArgAt<int>(2),
+                        call.ArgAt<ProfileSamplingOptions>(3),
+                        call.ArgAt<RasterMergeStrategy>(4),
+                        call.ArgAt<CancellationToken>(5)).ConfigureAwait(false);
+                }
+                finally
+                {
+                    tracker.Exit();
+                }
+            });
+        return elevationService;
+    }
+
+    private sealed class ConcurrencyTracker
+    {
+        private int _inFlight;
+        private int _maxObserved;
+        private int _totalCalls;
+
+        public int TotalCalls => Volatile.Read(ref _totalCalls);
+        public int MaxObserved => Volatile.Read(ref _maxObserved);
+
+        public void Enter()
+        {
+            Interlocked.Increment(ref _totalCalls);
+            var current = Interlocked.Increment(ref _inFlight);
+            while (true)
+            {
+                var snapshot = Volatile.Read(ref _maxObserved);
+                if (current <= snapshot || Interlocked.CompareExchange(ref _maxObserved, current, snapshot) == snapshot)
+                {
+                    return;
+                }
+            }
+        }
+
+        public void Exit() => Interlocked.Decrement(ref _inFlight);
+    }
+
+    [UnitTest]
+    public async Task ComputeViewshedAsync_WhenRayZeroFails_AbortsBeforeFanOut()
+    {
+        var totalCalls = 0;
+        var elevationService = Substitute.For<IElevationService>();
+        elevationService.QueryProfileAsync(
+                Arg.Any<int>(),
+                Arg.Any<byte[]>(),
+                Arg.Any<int>(),
+                Arg.Any<ProfileSamplingOptions>(),
+                Arg.Any<RasterMergeStrategy>(),
+                Arg.Any<CancellationToken>())
+            .Returns<ElevationProfileResult>(_ =>
+            {
+                Interlocked.Increment(ref totalCalls);
+                throw new ElevationQueryException(ElevationFailureKind.SourceUnavailable, "Missing dataset");
+            });
+        var service = new VisibilityAnalysisService(elevationService);
+
+        var act = async () => await service.ComputeViewshedAsync(
+            LayerId,
+            new VisibilityPoint { Longitude = 0, Latitude = 0 },
+            new ViewshedOptions
+            {
+                RadiusMeters = 5000,
+                RayCount = 32,
+                SamplesPerRay = 4
+            },
+            RasterMergeStrategy.Newest);
+
+        await act.Should().ThrowAsync<ElevationQueryException>()
+            .Where(ex => ex.FailureKind == ElevationFailureKind.SourceUnavailable);
+        totalCalls.Should().Be(1);
     }
 
     private static ElevationSample[] BuildSamples(double[] elevations, double totalDistance)

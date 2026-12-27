@@ -150,7 +150,9 @@ internal static class Wfs20DispatcherEndpoint
             if (!string.IsNullOrWhiteSpace(requestParam))
             {
                 context.Items[RequestTelemetryClassifier.OperationItemKey] =
-                    "wfs." + requestParam.Trim().ToLowerInvariant();
+                    requestParam.AsSpan().Trim().Length > 32
+                        ? "wfs.unsupported"
+                        : RequestTelemetryClassifier.ResolveBoundedOgcOperation("wfs", requestParam);
             }
 
             if (string.IsNullOrEmpty(requestParam))

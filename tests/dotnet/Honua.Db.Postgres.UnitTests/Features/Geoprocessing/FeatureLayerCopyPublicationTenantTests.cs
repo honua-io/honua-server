@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -92,6 +93,51 @@ public sealed class FeatureLayerCopyPublicationTenantTests
         Assert.Null(_selected);
     }
 
+    [Fact]
+    public async Task CopyAsync_NamedRlsPolicyOnSource_RefusesBeforeOpeningConnection()
+    {
+        var rls = Substitute.For<IRlsPolicyStore>();
+        rls.ListPoliciesAsync(Arg.Any<CancellationToken>())
+            .Returns([new RlsPolicy { Role = "viewer", Service = "shared", Layer = "shared", Attribute = "region", ClaimType = "region" }]);
+        var copier = CreateCopier(CreateSnapshot(true, "tenant-b"), rlsPolicies: rls);
+        using var scope = JobSecurityScope.Begin(Administrator);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            copier.CopyAsync(1, "copy", new FeatureQuery(), "job", 1024, CancellationToken.None));
+
+        await _connections.DidNotReceive().OpenConnectionAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CopyAsync_NamedFieldMaskPolicyOnSource_RefusesBeforeOpeningConnection()
+    {
+        var masks = Substitute.For<IFieldMaskPolicyStore>();
+        masks.ListPoliciesAsync(Arg.Any<CancellationToken>())
+            .Returns([new FieldMaskPolicy { Role = "viewer", Service = "*", Layer = "shared", Attribute = "owner" }]);
+        var copier = CreateCopier(CreateSnapshot(true, "tenant-b"), fieldMaskPolicies: masks);
+        using var scope = JobSecurityScope.Begin(Administrator);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            copier.CopyAsync(1, "copy", new FeatureQuery(), "job", 1024, CancellationToken.None));
+
+        await _connections.DidNotReceive().OpenConnectionAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CopyAsync_WildcardLayerPolicy_AllowsCopyBecausePolicyCoversNewLayerName()
+    {
+        var rls = Substitute.For<IRlsPolicyStore>();
+        rls.ListPoliciesAsync(Arg.Any<CancellationToken>())
+            .Returns([new RlsPolicy { Role = "viewer", Service = "shared", Layer = "*", Attribute = "region", ClaimType = "region" }]);
+        var copier = CreateCopier(CreateSnapshot(true, "tenant-b"), rlsPolicies: rls);
+        using var scope = JobSecurityScope.Begin(Administrator);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            copier.CopyAsync(1, "copy", new FeatureQuery(), "job", 1024, CancellationToken.None));
+
+        Assert.Same(_checkpoint, error);
+    }
+
     private static JobSecurityContext Administrator => SubmitterWithRole("admin");
 
     private static JobSecurityContext SubmitterWithRole(string role)
@@ -110,7 +156,10 @@ public sealed class FeatureLayerCopyPublicationTenantTests
         };
     }
 
-    private PostgresFeatureLayerCopyService CreateCopier(MetadataV2GraphSnapshot snapshot)
+    private PostgresFeatureLayerCopyService CreateCopier(
+        MetadataV2GraphSnapshot snapshot,
+        IRlsPolicyStore? rlsPolicies = null,
+        IFieldMaskPolicyStore? fieldMaskPolicies = null)
     {
         var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore>();
         var provider = Substitute.For<IFeatureDataProvider, IBindableFeatureDataProvider>();
@@ -125,7 +174,15 @@ public sealed class FeatureLayerCopyPublicationTenantTests
 #pragma warning restore CA2012
         _connections.OpenConnectionAsync(Arg.Any<CancellationToken>())
             .Returns(Task.FromException<System.Data.Common.DbConnection>(_checkpoint));
-        return new PostgresFeatureLayerCopyService(router, _connections, metadata, Substitute.For<ILayerPublishingService>());
+        return new PostgresFeatureLayerCopyService(new FeatureLayerCopyServices
+        {
+            Router = router,
+            Connections = _connections,
+            Metadata = metadata,
+            Publisher = Substitute.For<ILayerPublishingService>(),
+            RlsPolicies = rlsPolicies,
+            FieldMaskPolicies = fieldMaskPolicies,
+        });
     }
 
     private static MetadataV2GraphSnapshot CreateSnapshot(bool authorizedFirst, string alternateTenant)

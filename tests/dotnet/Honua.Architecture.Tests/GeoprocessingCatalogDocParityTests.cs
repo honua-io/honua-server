@@ -25,9 +25,9 @@ public sealed class GeoprocessingCatalogDocParityTests
         processes.Should().NotContain(
             process => process.ExecutionKind == ProcessExecutionKind.Unclassified,
             "protocol adapters must not guess whether a catalog process is directly callable");
-        processes.Count(process => process.ExecutionKind == ProcessExecutionKind.Job).Should().Be(85);
+        processes.Count(process => process.ExecutionKind == ProcessExecutionKind.Job).Should().Be(86);
         processes.Count(process => process.ExecutionKind == ProcessExecutionKind.ProtocolOnly).Should().Be(4);
-        processes.Count(process => process.ExecutionKind == ProcessExecutionKind.WorkflowOnly).Should().Be(12);
+        processes.Count(process => process.ExecutionKind == ProcessExecutionKind.WorkflowOnly).Should().Be(11);
         processes.Should().NotContain(
             process => process.ExecutionKind == ProcessExecutionKind.Unavailable,
             "the catalog admits no advertised-but-unexecutable state: an operation is either callable "

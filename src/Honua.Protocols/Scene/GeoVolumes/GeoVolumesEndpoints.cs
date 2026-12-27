@@ -19,8 +19,12 @@ internal static class GeoVolumesEndpoints
     private const string OpenApiPath = RootPath + "/openapi.json";
     private const string ConformancePath = RootPath + "/conformance";
     private const string ConformanceClassPrefix = "https://www.opengis.net/spec/ogcapi-geovolumes-1/1.0/conf/";
+    private const string Oas30ConformanceClass = "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/oas30";
 
     private static readonly HashSet<string> MetadataQueryParameters = new(StringComparer.OrdinalIgnoreCase) { "f" };
+    private static readonly IReadOnlyDictionary<string, string> OpenApiFormatParameters =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["json"] = MediaTypes.OpenApi };
+    private static readonly string[] OpenApiSupportedMediaTypes = [MediaTypes.OpenApi, MediaTypes.Json];
 
     public static IEndpointRouteBuilder MapGeoVolumesEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -44,7 +48,8 @@ internal static class GeoVolumesEndpoints
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .CacheOutput(static policy => policy.NoCache())
             .Produces<object>(StatusCodes.Status200OK, MediaTypes.OpenApi)
-            .Produces(StatusCodes.Status400BadRequest);
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status406NotAcceptable);
 
         endpoints.MapGet(ConformancePath, HandleGetConformance)
             .WithName("GeoVolumesConformance")
@@ -116,9 +121,15 @@ internal static class GeoVolumesEndpoints
 
     private static IResult HandleGetApiDefinition(HttpContext context, string? f)
     {
-        if (OgcCoreMetadataUtilities.ValidateJsonOnlyRequest(context, f, MetadataQueryParameters) is { } error)
+        if (OgcCommonUtilities.ValidateQueryParameters(context.Request, MetadataQueryParameters) is { } paramError)
         {
-            return error;
+            return StandardErrorHelpers.CreateBadRequest(context, paramError.Value ?? "Invalid query parameters.");
+        }
+
+        if (!OgcCommonUtilities.TryGetOutputFormat(
+                f, context, OpenApiFormatParameters, OpenApiSupportedMediaTypes, MediaTypes.OpenApi, out _, out var formatError))
+        {
+            return OgcCommonUtilities.CreateFormatError(context, formatError);
         }
 
         return Results.Text(
@@ -141,6 +152,7 @@ internal static class GeoVolumesEndpoints
             ConformsTo =
             [
                 .. OgcConformanceUris.Common,
+                Oas30ConformanceClass,
                 .. ResolveConformanceClasses(new GeoVolumeCollectionProjection(context.RequestServices, baseUrl)),
             ],
             Links = OgcCoreMetadataUtilities.BuildConformanceLinks(context, baseUrl + ConformancePath, outputFormat),

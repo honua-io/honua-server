@@ -131,7 +131,7 @@ public sealed class GeoServicesSourceExecutionProofTests
         {
             request.RequestUri!.AbsolutePath.Should().Be("/arcgis/rest/services/Stations/FeatureServer/7/query");
             var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
-            query["where"].ToString().Should().Be("status = 'active' AND edited >= TIMESTAMP '2026-01-01T00:00:00Z'");
+            query["where"].ToString().Should().Be("(status = 'active') AND edited >= TIMESTAMP '2026-01-01T00:00:00Z'");
             query["outFields"].ToString().Should().Be("OBJECTID,name,value");
             query["outSR"].ToString().Should().Be("4326");
             query["resultRecordCount"].ToString().Should().Be("2");

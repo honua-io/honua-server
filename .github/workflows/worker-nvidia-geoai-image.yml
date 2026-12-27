@@ -99,7 +99,7 @@ jobs:
             fi
             echo "digest=${BASE_IMAGE_DIGEST}" >> "$GITHUB_OUTPUT"
           else
-            resolved=$(docker buildx imagetools inspect pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime --format '{{json .Manifest.Digest}}' | tr -d '"')
+            resolved=$(docker buildx imagetools inspect pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime --format '{{json .Manifest.Digest}}' | tr -d '"')
             echo "digest=@${resolved}" >> "$GITHUB_OUTPUT"
           fi
 

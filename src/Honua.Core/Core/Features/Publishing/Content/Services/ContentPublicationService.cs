@@ -157,7 +157,7 @@ public sealed class ContentPublicationService : IContentPublicationService
             CreatedAt = now,
         };
 
-        var @event = BuildEvent(publicationId, ContentPublicationOperation.Publish, versionId, 1, slug, actor, correlationId, now, detail: null);
+        var @event = BuildEvent(publicationId, ContentPublicationOperation.Publish, versionId, 1, slug, actor, correlationId, now, detail: ExposureEventDetail(policy));
         await _store.AppendVersionAndSetRouteAsync(version, route, @event, expectedEtag: null, cancellationToken).ConfigureAwait(false);
 
         ContentPublicationServiceLog.Published(_logger, publicationId, 1, request.Kind, slug, versionId);
@@ -302,7 +302,7 @@ public sealed class ContentPublicationService : IContentPublicationService
             UpdatedAt = now,
         };
 
-        var @event = BuildEvent(publicationId, ContentPublicationOperation.Republish, versionId, newRevision, route.RouteSlug, actor, correlationId, now, detail: null);
+        var @event = BuildEvent(publicationId, ContentPublicationOperation.Republish, versionId, newRevision, route.RouteSlug, actor, correlationId, now, detail: ExposureEventDetail(route.Policy));
         await _store.AppendVersionAndSetRouteAsync(version, updatedRoute, @event, expectedEtag: route.Etag, cancellationToken).ConfigureAwait(false);
 
         ContentPublicationServiceLog.Republished(_logger, publicationId, newRevision, route.RouteSlug, versionId);
@@ -403,7 +403,7 @@ public sealed class ContentPublicationService : IContentPublicationService
             UpdatedAt = now,
         };
 
-        var @event = BuildEvent(publicationId, ContentPublicationOperation.Rollback, target.VersionId, target.Revision, route.RouteSlug, actor, correlationId, now, detail: null);
+        var @event = BuildEvent(publicationId, ContentPublicationOperation.Rollback, target.VersionId, target.Revision, route.RouteSlug, actor, correlationId, now, detail: ExposureEventDetail(route.Policy));
         await _store.SetRouteAsync(updatedRoute, @event, expectedEtag: route.Etag, cancellationToken).ConfigureAwait(false);
 
         ContentPublicationServiceLog.RolledBack(_logger, publicationId, target.Revision, route.RouteSlug, target.VersionId);
@@ -544,7 +544,7 @@ public sealed class ContentPublicationService : IContentPublicationService
             UpdatedAt = now,
         };
 
-        var @event = BuildEvent(publicationId, operation, route.ActiveVersionId, route.ActiveRevision, route.RouteSlug, actor, correlationId, now, detail: null);
+        var @event = BuildEvent(publicationId, operation, route.ActiveVersionId, route.ActiveRevision, route.RouteSlug, actor, correlationId, now, detail: ExposureEventDetail(newPolicy));
         await _store.SetRouteAsync(updatedRoute, @event, expectedEtag: route.Etag, cancellationToken).ConfigureAwait(false);
 
         ContentPublicationServiceLog.PolicyUpdated(_logger, publicationId, route.RouteSlug, operation);
@@ -883,6 +883,11 @@ public sealed class ContentPublicationService : IContentPublicationService
             or ContentPublicationDependencyKind.ResultPackage
             or ContentPublicationDependencyKind.Report
             or ContentPublicationDependencyKind.ProvenanceItem;
+
+    private static string? ExposureEventDetail(ContentPublicationPolicy policy)
+        => policy.Visibility == ContentPublicationVisibility.Public || policy.Share.AllowAnonymous
+            ? "public"
+            : null;
 
     private static ContentPublicationEvent BuildEvent(
         string publicationId,
