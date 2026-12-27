@@ -19,8 +19,22 @@ internal static class CogTileRefusalHttpResults
             return RasterAdmissionHttpResults.ToHttpResult(context, denial);
         }
 
-        return lookup.Failure is { } failure ? Create(context, failure) : null;
+        if (lookup.Failure is { } failure)
+        {
+            return Create(context, failure);
+        }
+
+        return lookup.Result is null && lookup.ReadFailed ? CreateUnavailable(context) : null;
     }
+
+    private static IResult CreateUnavailable(HttpContext context)
+        => StandardErrorResponseFormatter.FormatError(
+            context,
+            new StandardErrorResponse(
+                StatusCodes.Status503ServiceUnavailable,
+                "Service Unavailable",
+                "The layer's COG imagery could not be read."),
+            new ErrorResponseFormatterOptions { GeoServicesUseHttpStatus = true });
 
     // Tile clients act on the transport status, so GeoServices routes carry it as well.
     private static IResult Create(HttpContext context, CogTileFailure failure)

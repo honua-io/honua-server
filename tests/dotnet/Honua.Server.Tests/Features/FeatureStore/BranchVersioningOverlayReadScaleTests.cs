@@ -116,7 +116,8 @@ public sealed class BranchVersioningOverlayReadScaleTests : IClassFixture<Privat
         await _fixture.DropSchemaAsync(_schema);
     }
 
-    [Fact]
+    [ScaleTest]
+    [Operation(Operations.VersionManagement)]
     public async Task VersionedSpatialRead_OnLargeDivergentVersion_OverlaysCorrectlyUnderBbox()
     {
         var store = CreateFeatureStore();
@@ -144,7 +145,8 @@ public sealed class BranchVersioningOverlayReadScaleTests : IClassFixture<Privat
             .And.NotContain("case6-orig", "the read must reflect the overlay attribute image, not the base");
     }
 
-    [Fact]
+    [ScaleTest]
+    [Operation(Operations.VersionManagement)]
     public async Task VersionedSpatialRead_Plan_UsesGeometryIndex_NotFullScan()
     {
         var queryBuilder = CreateQueryBuilder();

@@ -86,6 +86,27 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
     [IntegrationTest]
     [Operation(Operations.Metadata)]
     [Endpoint("PUT /api/v1/admin/metadata/layers/relationships/batch")]
+    public async Task PutRelationshipBatch_StaleIfMatch_Returns412WithoutMutation()
+    {
+        var before = PrepareRelationshipBatchGraph();
+        using var client = _fixture.CreateAdminClient();
+        using var get = await client.GetAsync("/api/v1/admin/metadata/layers/0/relationships");
+        get.Be200Ok();
+        get.Headers.ETag.Should().NotBeNull();
+
+        using var request = new HttpRequestMessage(HttpMethod.Put, RelationshipBatchPath)
+        {
+            Content = JsonContent.Create(CompositeBatch(), LayerAuthoringJsonContext.Default.LayerRelationshipBatchUpdateRequest)
+        };
+        request.Headers.TryAddWithoutValidation("If-Match", "\"stale-etag\"");
+        using var response = await client.SendAsync(request);
+        response.StatusCode.Should().Be(System.Net.HttpStatusCode.PreconditionFailed);
+        _fixture.GetCurrentV2GraphSnapshot().Graph.Should().BeEquivalentTo(before.Graph);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/relationships/batch")]
     public async Task PutRelationshipBatch_EditableComposite_IsRejectedWithoutChangingCapabilities()
     {
         PrepareRelationshipBatchGraph(canModify: true);

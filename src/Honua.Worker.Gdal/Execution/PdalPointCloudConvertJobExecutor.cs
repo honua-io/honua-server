@@ -73,31 +73,20 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
 
         var reproject = hasSourceSrs && !IsGeographicSrs(sourceSrs);
 
-        if (!GdalJobInputReader.TryGetBase64Input(parameters, "source", opts.MaxArtifactBytes, out var sourceBytes, out var inputError))
+        var sourceLimit = context is GdalStagedOutputContext ? opts.MaxStagedArtifactBytes : opts.MaxArtifactBytes;
+        var input = StagedPointCloudInputResolver.Resolve(parameters, opts, sourceLimit);
+        if (!input.IsSuccess)
         {
-            Log.InvalidInputs(logger, job.OperationId, inputError);
-            return JobExecutionResult.InvalidInput($"Invalid point-cloud conversion inputs: {inputError}");
+            Log.InvalidInputs(logger, job.OperationId, input.Error!);
+            return JobExecutionResult.InvalidInput($"Invalid point-cloud conversion inputs: {input.Error}");
         }
 
-        if (LasPublicHeader.TryReadPointCount(sourceBytes, out var declaredPoints, out var recordLength))
+        var headerBytes = input.InlineBytes
+            ?? await StagedPointCloudInputResolver.ReadHeaderPrefixAsync(input.StagedPath!, cancellationToken).ConfigureAwait(false);
+        if (StagedPointCloudInputResolver.ValidateDeclaredHeader(headerBytes, opts, sourceLimit) is { } headerError)
         {
-            if (declaredPoints > (ulong)opts.MaxPointCloudPoints)
-            {
-                Log.InvalidInputs(logger, job.OperationId,
-                    $"declared point count {declaredPoints} exceeds MaxPointCloudPoints={opts.MaxPointCloudPoints}");
-                return JobExecutionResult.InvalidInput(
-                    $"Invalid point-cloud conversion inputs: declared point count {declaredPoints.ToString(CultureInfo.InvariantCulture)} " +
-                    $"exceeds configured MaxPointCloudPoints={opts.MaxPointCloudPoints.ToString(CultureInfo.InvariantCulture)}.");
-            }
-
-            if (recordLength > 0 && declaredPoints > (ulong)(opts.MaxArtifactBytes / recordLength))
-            {
-                Log.InvalidInputs(logger, job.OperationId,
-                    $"estimated uncompressed LAS payload exceeds MaxArtifactBytes={opts.MaxArtifactBytes}");
-                return JobExecutionResult.InvalidInput(
-                    $"Invalid point-cloud conversion inputs: declared point count {declaredPoints.ToString(CultureInfo.InvariantCulture)} " +
-                    $"exceeds configured MaxArtifactBytes={opts.MaxArtifactBytes.ToString(CultureInfo.InvariantCulture)}.");
-            }
+            Log.InvalidInputs(logger, job.OperationId, headerError);
+            return JobExecutionResult.InvalidInput(headerError);
         }
 
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
@@ -112,7 +101,14 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
             // never be rooted and silently discard workspace.
             var inputPath = Path.Join(workspace, "input.laz");
             var outputPath = Path.Join(workspace, "output.las");
-            await File.WriteAllBytesAsync(inputPath, sourceBytes, cancellationToken).ConfigureAwait(false);
+            if (input.StagedPath is not null)
+            {
+                File.Copy(input.StagedPath, inputPath, overwrite: true);
+            }
+            else
+            {
+                await File.WriteAllBytesAsync(inputPath, input.InlineBytes!, cancellationToken).ConfigureAwait(false);
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(
@@ -121,7 +117,7 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
                 cancellationToken).ConfigureAwait(false);
 
             var args = BuildTranslateArguments(
-                inputPath, outputPath, reproject ? sourceSrs : null, ResolveOutputPointFormat(sourceBytes));
+                inputPath, outputPath, reproject ? sourceSrs : null, ResolveOutputPointFormat(headerBytes));
 
             await GdalCommandLog.LogCommandAsync(context, "pdal", args, workspace, cancellationToken).ConfigureAwait(false);
 
@@ -161,40 +157,94 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
                 return JobExecutionResult.Failed("pdal translate produced an empty output point cloud.");
             }
 
-            if (outputInfo.Length > opts.MaxArtifactBytes)
+            var publishRequest = new LasPublishRequest
             {
-                Log.ArtifactTooLarge(logger, job.OperationId, outputInfo.Length, opts.MaxArtifactBytes);
-                return JobExecutionResult.Failed(
-                    $"Decompressed LAS size {outputInfo.Length} bytes exceeds configured " +
-                    $"MaxArtifactBytes={opts.MaxArtifactBytes}.");
+                Context = context,
+                Options = opts,
+                OperationId = job.OperationId,
+                OutputPath = outputPath,
+                OutputLength = outputInfo.Length,
+                Reproject = reproject,
+            };
+            if (context is GdalStagedOutputContext)
+            {
+                return await PublishStagedLasAsync(publishRequest, cancellationToken).ConfigureAwait(false);
             }
 
-            var bounded = await GdalArtifactPublisher.ReadBoundedPayloadAsync(outputPath, opts.MaxArtifactBytes, cancellationToken)
-                .ConfigureAwait(false);
-            if (bounded.ExceededLimit)
-            {
-                Log.ArtifactTooLarge(logger, job.OperationId, bounded.Length, opts.MaxArtifactBytes);
-                return JobExecutionResult.Failed(
-                    $"Decompressed LAS size {bounded.Length} bytes exceeds configured " +
-                    $"MaxArtifactBytes={opts.MaxArtifactBytes}.");
-            }
-
-            if (bounded.Payload is not { Length: > 0 } outputBytes)
-            {
-                return JobExecutionResult.Failed("pdal translate produced an empty output point cloud.");
-            }
-
-            var artifactUri = GdalDataUri.Build(UncompressedLasContentType, outputBytes);
-            await context.PublishArtifactAsync(artifactUri, cancellationToken).ConfigureAwait(false);
-            await context.ReportProgressAsync(100, "Point-cloud conversion completed", cancellationToken).ConfigureAwait(false);
-
-            Log.ConversionCompleted(logger, job.OperationId, reproject, outputBytes.Length);
-            return JobExecutionResult.Succeeded();
+            return await PublishInlineLasAsync(publishRequest, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
+    }
+
+    private sealed class LasPublishRequest
+    {
+        public required IJobExecutionContext Context { get; init; }
+        public required GdalWorkerOptions Options { get; init; }
+        public required string OperationId { get; init; }
+        public required string OutputPath { get; init; }
+        public required long OutputLength { get; init; }
+        public required bool Reproject { get; init; }
+    }
+
+    private async Task<JobExecutionResult> PublishStagedLasAsync(
+        LasPublishRequest request,
+        CancellationToken cancellationToken)
+    {
+        var publishError = await GdalArtifactPublisher.PublishFileAsync(
+            request.Context,
+            request.Options,
+            logger,
+            request.OperationId,
+            request.OutputPath,
+            UncompressedLasContentType,
+            "Decompressed LAS",
+            cancellationToken).ConfigureAwait(false);
+        if (publishError is not null)
+        {
+            return JobExecutionResult.Failed(publishError);
+        }
+
+        await request.Context.ReportProgressAsync(100, "Point-cloud conversion completed", cancellationToken).ConfigureAwait(false);
+        Log.ConversionCompleted(logger, request.OperationId, request.Reproject, request.OutputLength);
+        return JobExecutionResult.Succeeded();
+    }
+
+    private async Task<JobExecutionResult> PublishInlineLasAsync(
+        LasPublishRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.OutputLength > request.Options.MaxArtifactBytes)
+        {
+            Log.ArtifactTooLarge(logger, request.OperationId, request.OutputLength, request.Options.MaxArtifactBytes);
+            return JobExecutionResult.Failed(
+                $"Decompressed LAS size {request.OutputLength} bytes exceeds configured " +
+                $"MaxArtifactBytes={request.Options.MaxArtifactBytes}.");
+        }
+
+        var bounded = await GdalArtifactPublisher.ReadBoundedPayloadAsync(
+            request.OutputPath, request.Options.MaxArtifactBytes, cancellationToken).ConfigureAwait(false);
+        if (bounded.ExceededLimit)
+        {
+            Log.ArtifactTooLarge(logger, request.OperationId, bounded.Length, request.Options.MaxArtifactBytes);
+            return JobExecutionResult.Failed(
+                $"Decompressed LAS size {bounded.Length} bytes exceeds configured " +
+                $"MaxArtifactBytes={request.Options.MaxArtifactBytes}.");
+        }
+
+        if (bounded.Payload is not { Length: > 0 } outputBytes)
+        {
+            return JobExecutionResult.Failed("pdal translate produced an empty output point cloud.");
+        }
+
+        var artifactUri = GdalDataUri.Build(UncompressedLasContentType, outputBytes);
+        await request.Context.PublishArtifactAsync(artifactUri, cancellationToken).ConfigureAwait(false);
+        await request.Context.ReportProgressAsync(100, "Point-cloud conversion completed", cancellationToken).ConfigureAwait(false);
+
+        Log.ConversionCompleted(logger, request.OperationId, request.Reproject, outputBytes.Length);
+        return JobExecutionResult.Succeeded();
     }
 
     // PDAL writes zeros for a channel the source lacks and omits a channel the output format lacks, so the

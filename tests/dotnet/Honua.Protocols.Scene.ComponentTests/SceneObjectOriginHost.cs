@@ -112,7 +112,8 @@ internal sealed class SceneObjectOriginHost : IAsyncDisposable, ISceneDatasetReg
         {
             ["Public:BaseUrl"] = "https://gis.example.test",
             ["Honua:SceneAccessSigning:SigningKey"] = SigningKey,
-            ["Scenes:ObjectOrigin:MaxRangeReadBytes"] = "64"
+            ["Scenes:ObjectOrigin:MaxRangeReadBytes"] = "64",
+            ["Capabilities:Experimental:serve.3d-tiles-scene:Enabled"] = "true"
         });
         builder.Logging.SetMinimumLevel(LogLevel.Trace).AddProvider(new TelemetryLoggerProvider(Telemetry));
         builder.Services.AddSingleton<TimeProvider>(Clock);

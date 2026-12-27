@@ -82,6 +82,7 @@ public static class BuildingSceneLayerBuilder
                         if (height > maxHeight) maxHeight = height;
                     }
 
+                    var interiorRings = TransformInteriorRings(surface.InteriorRings, transform);
                     var attributes = BuildAttributeBag(
                         building, storey, surface, genericKeys, seenGenericKeys);
 
@@ -91,7 +92,9 @@ public static class BuildingSceneLayerBuilder
                         Geometry = new SceneFeatureGeometry
                         {
                             Kind = SceneGeometryKind.Polygon,
-                            Vertices = vertices
+                            Vertices = vertices,
+                            InteriorRings = interiorRings.Count > 0 ? interiorRings : null,
+                            InteriorRingCount = interiorRings.Count
                         },
                         Attributes = attributes
                     });
@@ -159,6 +162,36 @@ public static class BuildingSceneLayerBuilder
             Disciplines = disciplines.ToArray(),
             Warnings = warnings.AsReadOnly(),
         };
+    }
+
+    private static List<IReadOnlyList<SceneVertex>> TransformInteriorRings(
+        IReadOnlyList<IReadOnlyList<CityGmlVertex>> sourceRings,
+        CityGmlGeoTransform transform)
+    {
+        var interiorRings = new List<IReadOnlyList<SceneVertex>>(sourceRings.Count);
+        foreach (var hole in sourceRings)
+        {
+            if (hole.Count < 3)
+            {
+                continue;
+            }
+
+            var holeVertices = new List<SceneVertex>(hole.Count);
+            foreach (var v in hole)
+            {
+                var (lon, lat, height) = transform(v.X, v.Y, v.Z);
+                if (!double.IsFinite(lon) || !double.IsFinite(lat) || !double.IsFinite(height))
+                {
+                    throw new ArgumentException("CityGML transform produced non-finite coordinates.", nameof(transform));
+                }
+
+                holeVertices.Add(new SceneVertex(lon, lat, height));
+            }
+
+            interiorRings.Add(holeVertices);
+        }
+
+        return interiorRings;
     }
 
     private static Dictionary<string, object?> BuildAttributeBag(

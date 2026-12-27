@@ -81,6 +81,24 @@ internal sealed class ExportLayerSource
     public static bool IsSupportedBinding(MetadataV2Object resource, MetadataV2StorageBinding binding)
         => ResolveBindingMode(resource, binding) != ExportBindingMode.Unsupported;
 
+    internal static bool IsParameterizedSqlQuery(
+        MetadataV2GraphSnapshot snapshot,
+        PublicExportLayerTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(target);
+        return snapshot.Graph.Publications.Any(candidate =>
+            snapshot.IsRoutable(candidate) &&
+            string.Equals(candidate.ServiceId, target.ServiceId, StringComparison.Ordinal) &&
+            string.Equals(candidate.ResourceId, target.ResourceId, StringComparison.Ordinal) &&
+            (target.LayerId is null || string.Equals(candidate.Metadata.Id, target.LayerId, StringComparison.Ordinal)) &&
+            snapshot.ResolveStorageBinding(candidate) is
+            {
+                StorageType: MetadataV2StorageType.SqlQuery,
+                SqlQuery.Parameters.Count: > 0
+            });
+    }
+
     internal static ExportBindingMode ResolveBindingMode(
         MetadataV2Object resource,
         MetadataV2StorageBinding binding)
@@ -90,7 +108,15 @@ internal sealed class ExportLayerSource
             return ExportBindingMode.ManagedTable;
         }
 
-        if (binding.StorageType is MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView)
+        if (binding.StorageType == MetadataV2StorageType.SqlQuery &&
+            binding.SqlQuery is { Parameters.Count: > 0 })
+        {
+            return ExportBindingMode.Unsupported;
+        }
+
+        if (binding.StorageType is MetadataV2StorageType.RelationalTable
+            or MetadataV2StorageType.SqlView
+            or MetadataV2StorageType.SqlQuery)
         {
             try
             {
@@ -118,7 +144,14 @@ internal sealed class ExportLayerSource
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, serviceId, layerId)
             ?? throw new ExportException("The export target is not a routable layer of the service.");
-        var mode = snapshot.ResolveStorageBinding(published.Publication) is { } binding
+        var binding = snapshot.ResolveStorageBinding(published.Publication);
+        if (binding is { StorageType: MetadataV2StorageType.SqlQuery, SqlQuery.Parameters.Count: > 0 })
+        {
+            throw new ExportException(
+                "Parameterized SQL query layers cannot be exported as static snapshots.");
+        }
+
+        var mode = binding is not null
             ? ResolveBindingMode(published.Resource, binding)
             : ExportBindingMode.Unsupported;
         if (mode == ExportBindingMode.Unsupported)

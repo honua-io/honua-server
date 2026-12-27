@@ -24,17 +24,30 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Geoprocessing;
 
-internal sealed partial class PostgresFeatureLayerCopyService(
-    FeatureProviderQueryRouter router,
-    IAdoNetDatabaseConnectionProvider connections,
-    IMetadataV2GraphStore metadata,
-    ILayerPublishingService publisher,
-    IFieldMaskSource? fieldMasks = null) : IFeatureLayerCopyService
+internal sealed record FeatureLayerCopyServices
 {
-    private readonly string _layersTable = publisher is Features.Admin.PostgreSqlLayerPublishingService pgPublisher
+    public required FeatureProviderQueryRouter Router { get; init; }
+    public required IAdoNetDatabaseConnectionProvider Connections { get; init; }
+    public required IMetadataV2GraphStore Metadata { get; init; }
+    public required ILayerPublishingService Publisher { get; init; }
+    public IFieldMaskSource? FieldMasks { get; init; }
+    public IRlsPolicyStore? RlsPolicies { get; init; }
+    public IFieldMaskPolicyStore? FieldMaskPolicies { get; init; }
+}
+
+internal sealed partial class PostgresFeatureLayerCopyService(FeatureLayerCopyServices services) : IFeatureLayerCopyService
+{
+    private readonly FeatureProviderQueryRouter router = services.Router;
+    private readonly IAdoNetDatabaseConnectionProvider connections = services.Connections;
+    private readonly IMetadataV2GraphStore metadata = services.Metadata;
+    private readonly ILayerPublishingService publisher = services.Publisher;
+    private readonly IFieldMaskSource? fieldMasks = services.FieldMasks;
+    private readonly IRlsPolicyStore? rlsPolicies = services.RlsPolicies;
+    private readonly IFieldMaskPolicyStore? fieldMaskPolicies = services.FieldMaskPolicies;
+    private readonly string _layersTable = services.Publisher is Features.Admin.PostgreSqlLayerPublishingService pgPublisher
         ? pgPublisher.LayersTable
         : SchemaSearchPath.QualifyTable("layers", PostgresSchemaConfiguration.DefaultMetadataSchema);
-    private readonly PostgresSchemaConfiguration _schemaConfiguration = publisher is Features.Admin.PostgreSqlLayerPublishingService pgPublisher
+    private readonly PostgresSchemaConfiguration _schemaConfiguration = services.Publisher is Features.Admin.PostgreSqlLayerPublishingService pgPublisher
         ? pgPublisher.SchemaConfiguration
         : new PostgresSchemaConfiguration(
             PostgresSchemaConfiguration.DefaultMetadataSchema,
@@ -53,6 +66,7 @@ internal sealed partial class PostgresFeatureLayerCopyService(
         var publication = SelectLayerToCopy(snapshot, resource, sourceLayerId);
         var service = snapshot.Index.ServicesById[publication.ServiceId];
         var serviceName = service.Metadata.Name;
+        await EnsureNoNamedReadPoliciesAsync(serviceName, resource.Metadata.Name, cancellationToken).ConfigureAwait(false);
         var binding = await router.ResolveBindingAsync(snapshot, service, resource, publication,
             sourceLayerId, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
         var source = FeatureProviderQueryRouter.CreateReader(binding with { NamedLayer = null }) as IStreamingFeatureStore
@@ -234,6 +248,47 @@ internal sealed partial class PostgresFeatureLayerCopyService(
             : null;
         return showsWholeDataset ?? throw new PublishedLayerNotNamedException(resource.Metadata.Id);
     }
+
+    private async Task EnsureNoNamedReadPoliciesAsync(
+        string serviceName,
+        string? layerName,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(layerName) || (rlsPolicies is null && fieldMaskPolicies is null))
+        {
+            return;
+        }
+
+        // Wildcard layer policies still match the copy published in the same service.
+        // Name-scoped policies would silently stop matching under the copy's new name.
+        if (rlsPolicies is not null)
+        {
+            var policies = await rlsPolicies.ListPoliciesAsync(cancellationToken).ConfigureAwait(false);
+            if (policies.Any(policy => MatchesNamedLayerPolicy((policy.Service, policy.Layer), (serviceName, layerName))))
+            {
+                throw new InvalidOperationException(
+                    "Copying this layer would drop row-level security policies scoped to its name.");
+            }
+        }
+
+        if (fieldMaskPolicies is not null)
+        {
+            var policies = await fieldMaskPolicies.ListPoliciesAsync(cancellationToken).ConfigureAwait(false);
+            if (policies.Any(policy => MatchesNamedLayerPolicy((policy.Service, policy.Layer), (serviceName, layerName))))
+            {
+                throw new InvalidOperationException(
+                    "Copying this layer would drop field-masking policies scoped to its name.");
+            }
+        }
+    }
+
+    private static bool MatchesNamedLayerPolicy(
+        (string Service, string Layer) policy,
+        (string Service, string Layer) source)
+        => !string.Equals(policy.Layer, "*", StringComparison.Ordinal)
+            && string.Equals(policy.Layer, source.Layer, StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(policy.Service, "*", StringComparison.Ordinal)
+                || string.Equals(policy.Service, source.Service, StringComparison.OrdinalIgnoreCase));
 
     private async Task CleanupAsync(string connectionString, string schema, string table, CancellationToken cancellationToken)
     {

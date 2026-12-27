@@ -59,6 +59,7 @@
     <InternalsVisibleTo Include="Honua.TestKit.Postgres" />
     <InternalsVisibleTo Include="Honua.Protocols.GeoServices.Tests" />
     <InternalsVisibleTo Include="Honua.Protocols.OgcApi.Tests" />
+    <InternalsVisibleTo Include="Honua.Protocols.OgcClassic.Tests" />
   </ItemGroup>
 
 </Project>

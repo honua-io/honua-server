@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Protocols.Scene;
 using Honua.TestKit.Attributes;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Scene;
 
@@ -33,13 +35,12 @@ public sealed class SceneOpenUsdManifestReaderTests
 
         try
         {
-            var input = await OpenUsdSceneManifestReader.ReadAsync(
-                CreateDataset(root),
-                record: null,
-                manifestUrl: "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
-                tilesetUrl: "https://example.test/scenes/scene-1/tileset.json",
-                accessEnvelopeUrl: null,
-                CancellationToken.None);
+            var input = await OpenUsdSceneManifestReader.ReadAsync(new OpenUsdManifestReadRequest
+            {
+                Scene = CreateDataset(root),
+                ManifestUrl = "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
+                TilesetUrl = "https://example.test/scenes/scene-1/tileset.json",
+            }, CancellationToken.None);
 
             var expectedUrl = "https://example.test/scenes/scene-1/project%20data/observations%20data.json";
             input.ObservationsUrl.Should().Be(expectedUrl);
@@ -63,13 +64,12 @@ public sealed class SceneOpenUsdManifestReaderTests
         try
         {
             var exception = await Assert.ThrowsAsync<OpenUsdManifestValidationException>(() =>
-                OpenUsdSceneManifestReader.ReadAsync(
-                    CreateDataset(root),
-                    record: null,
-                    manifestUrl: "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
-                    tilesetUrl: "https://example.test/scenes/scene-1/tileset.json",
-                    accessEnvelopeUrl: null,
-                    CancellationToken.None));
+                OpenUsdSceneManifestReader.ReadAsync(new OpenUsdManifestReadRequest
+                {
+                    Scene = CreateDataset(root),
+                    ManifestUrl = "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
+                    TilesetUrl = "https://example.test/scenes/scene-1/tileset.json",
+                }, CancellationToken.None));
 
             exception.Reason.Should().Be("tileset_json_invalid");
             exception.Message.Should().Be("Scene tileset.json could not be parsed.");
@@ -99,13 +99,12 @@ public sealed class SceneOpenUsdManifestReaderTests
         try
         {
             var exception = await Assert.ThrowsAsync<OpenUsdManifestValidationException>(() =>
-                OpenUsdSceneManifestReader.ReadAsync(
-                    CreateDataset(root),
-                    record: null,
-                    manifestUrl: "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
-                    tilesetUrl: "https://example.test/scenes/scene-1/tileset.json",
-                    accessEnvelopeUrl: null,
-                    CancellationToken.None));
+                OpenUsdSceneManifestReader.ReadAsync(new OpenUsdManifestReadRequest
+                {
+                    Scene = CreateDataset(root),
+                    ManifestUrl = "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
+                    TilesetUrl = "https://example.test/scenes/scene-1/tileset.json",
+                }, CancellationToken.None));
 
             exception.Reason.Should().Be("observations_sidecar_invalid");
             exception.Message.Should().Be("Observation sidecar could not be parsed.");
@@ -137,13 +136,13 @@ public sealed class SceneOpenUsdManifestReaderTests
         try
         {
             var exception = await Assert.ThrowsAsync<OpenUsdManifestValidationException>(() =>
-                OpenUsdSceneManifestReader.ReadAsync(
-                    CreateDataset(root),
-                    new OpenUsdSceneManifestReader.SceneDatasetRecordView(Extent: null, Crs: crs),
-                    manifestUrl: "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
-                    tilesetUrl: "https://example.test/scenes/scene-1/tileset.json",
-                    accessEnvelopeUrl: null,
-                    CancellationToken.None));
+                OpenUsdSceneManifestReader.ReadAsync(new OpenUsdManifestReadRequest
+                {
+                    Scene = CreateDataset(root),
+                    Record = new OpenUsdSceneManifestReader.SceneDatasetRecordView(Extent: null, Crs: crs),
+                    ManifestUrl = "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
+                    TilesetUrl = "https://example.test/scenes/scene-1/tileset.json",
+                }, CancellationToken.None));
 
             exception.Reason.Should().Be("scene_crs_unsupported");
         }
@@ -151,6 +150,107 @@ public sealed class SceneOpenUsdManifestReaderTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [UnitTest]
+    public async Task ReadAsync_RecordExtentWithVerticalBounds_PreservesZMinAndZMax()
+    {
+        var root = CreateTempSceneRoot(
+            """
+            {
+              "asset": { "version": "1.1" }
+            }
+            """);
+
+        try
+        {
+            var extent = new SceneExtent(-157.9, 21.2, -157.8, 21.3, ZMin: 12.5, ZMax: 148.75);
+            var input = await OpenUsdSceneManifestReader.ReadAsync(new OpenUsdManifestReadRequest
+            {
+                Scene = CreateDataset(root),
+                Record = new OpenUsdSceneManifestReader.SceneDatasetRecordView(extent, "EPSG:4979"),
+                ManifestUrl = "https://example.test/scenes/scene-1/exports/openusd/stage.usda",
+                TilesetUrl = "https://example.test/scenes/scene-1/tileset.json",
+            }, CancellationToken.None);
+
+            input.Extent.Should().NotBeNull();
+            input.Extent!.MinHeight.Should().Be(12.5);
+            input.Extent.MaxHeight.Should().Be(148.75);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [UnitTest]
+    public async Task ReadAsync_ObjectStoreAuthoritativeScene_ReadsTilesetWithoutLocalFiles()
+    {
+        var missingRoot = Path.Join(Path.GetTempPath(), "honua-openusd-missing-" + Guid.NewGuid().ToString("N"));
+        var dataset = new SceneDataset
+        {
+            Id = "scene-obj",
+            Name = "Object Scene",
+            AssetRoot = missingRoot,
+            AssetStoragePrefix = "scenes/scene-obj",
+            TilesetFileName = "tileset.json",
+        };
+        var tilesetBytes = System.Text.Encoding.UTF8.GetBytes("""
+            {
+              "asset": { "version": "1.1" },
+              "extras": { "bounds": { "west": -1, "south": 1, "east": 2, "north": 3, "minHeight": 5, "maxHeight": 50 } }
+            }
+            """);
+        var reader = CreateStubOriginReader(new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["tileset.json"] = tilesetBytes,
+        });
+
+        var input = await OpenUsdSceneManifestReader.ReadAsync(new OpenUsdManifestReadRequest
+        {
+            Scene = dataset,
+            ManifestUrl = "https://example.test/scenes/scene-obj/exports/openusd/stage.usda",
+            TilesetUrl = "https://example.test/scenes/scene-obj/tileset.json",
+            OriginReader = reader,
+        }, CancellationToken.None);
+
+        input.Extent.Should().NotBeNull();
+        input.Extent!.MinHeight.Should().Be(5);
+        input.Extent.MaxHeight.Should().Be(50);
+    }
+
+    private static ISceneObjectOriginReader CreateStubOriginReader(Dictionary<string, byte[]> files)
+    {
+        var reader = Substitute.For<ISceneObjectOriginReader>();
+        reader.IsObjectStoreAuthoritative(Arg.Any<SceneDataset>()).Returns(true);
+        reader.GetMetadataAsync(Arg.Any<SceneDataset>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var path = call.ArgAt<string>(1);
+                return files.TryGetValue(path, out var bytes)
+                    ? Task.FromResult<SceneObjectAssetMetadata?>(new SceneObjectAssetMetadata
+                    {
+                        RelativePath = path,
+                        ContentType = "application/json",
+                        ContentLength = bytes.Length,
+                        ETag = "\"stub\"",
+                        LastModifiedUtc = DateTimeOffset.UtcNow,
+                    })
+                    : Task.FromResult<SceneObjectAssetMetadata?>(null);
+            });
+        reader.OpenReadAsync(
+                Arg.Any<SceneDataset>(),
+                Arg.Any<SceneObjectAssetMetadata>(),
+                Arg.Any<SceneByteRange?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var meta = call.ArgAt<SceneObjectAssetMetadata>(1);
+                return Task.FromResult(files.TryGetValue(meta.RelativePath, out var bytes)
+                    ? SceneObjectAssetReadResult.Found(meta, new MemoryStream(bytes))
+                    : SceneObjectAssetReadResult.NotFound());
+            });
+        return reader;
     }
 
     private static SceneDataset CreateDataset(string root) => new()

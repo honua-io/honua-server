@@ -258,16 +258,16 @@ public sealed class AuditFixServer_Batch1AuthOpsTests
     public void JOB07_CustomCodeArtifactEndpoints_SeparatesUploadAndDownloadSemaphores()
     {
         var type = typeof(CustomCodeArtifactEndpoints);
-        var uploadField = type.GetField("UploadSpoolSemaphore", BindingFlags.NonPublic | BindingFlags.Static);
-        var downloadField = type.GetField("DownloadSpoolSemaphore", BindingFlags.NonPublic | BindingFlags.Static);
+        var uploadField = type.GetField("UploadSpools", BindingFlags.NonPublic | BindingFlags.Static);
+        var downloadField = type.GetField("DownloadSpools", BindingFlags.NonPublic | BindingFlags.Static);
 
-        uploadField.Should().NotBeNull("UploadAsync must use a dedicated upload spool semaphore");
-        downloadField.Should().NotBeNull("DownloadAsync must use a dedicated download spool semaphore");
+        uploadField.Should().NotBeNull("UploadAsync must use a dedicated upload spool limiter");
+        downloadField.Should().NotBeNull("DownloadAsync must use a dedicated download spool limiter");
 
-        var uploadSemaphore = (SemaphoreSlim)uploadField!.GetValue(null)!;
-        var downloadSemaphore = (SemaphoreSlim)downloadField!.GetValue(null)!;
-        ReferenceEquals(uploadSemaphore, downloadSemaphore).Should().BeFalse(
-            "slow client downloads must not share a semaphore with worker uploads");
+        var uploadLimiter = (UploadSpoolLimiter)uploadField!.GetValue(null)!;
+        var downloadLimiter = (UploadSpoolLimiter)downloadField!.GetValue(null)!;
+        ReferenceEquals(uploadLimiter, downloadLimiter).Should().BeFalse(
+            "slow client downloads must not share a limiter with worker uploads");
     }
 
     [UnitTest]
@@ -591,7 +591,7 @@ public sealed class AuditFixServer_Batch1AuthOpsTests
     [Operation(Operations.Configuration)]
     public async Task NLQ01_AgentWorkspaceAuthorization_MarksAgentPrincipalAsDelegated()
     {
-        var roleStore = new InMemoryRoleStore();
+        var roleStore = new Honua.Server.Features.Admin.Services.InMemoryRoleStore();
         await using var provider = new ServiceCollection()
             .AddLogging()
             .AddSingleton<IRoleStore>(roleStore)

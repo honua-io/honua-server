@@ -51,6 +51,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private bool CanUseScopedSpatialPlan(FeatureQuery query) =>
         _mapping.IsSourceBacked &&
+        !_mapping.IsSqlQuery &&
         _geometryColumn != null &&
         !query.Distinct &&
         query.VersionContext is not { IsDefault: false } &&

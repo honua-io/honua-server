@@ -105,7 +105,10 @@ internal sealed class ProposalStatusResource : IMcpResource
                 .GetAsync(operationInstanceId, cancellationToken).ConfigureAwait(false)
             : null;
         var execution = OperationProposalExecutionView.From(proposal, operation);
+        var reviewView = httpContext.RequestServices.GetService<IProposalReviewView>()
+            ?? throw new InvalidOperationException("The proposal review view service is unavailable.");
         var shown = ProposalContentAccess.ForCaller(httpContext, proposal);
+        var reviewed = reviewView.ForProposal(shown);
         var resource = new McpProposalResource
         {
             ProposalId = proposal.ProposalId,
@@ -114,13 +117,13 @@ internal sealed class ProposalStatusResource : IMcpResource
             CorrelationId = proposal.Audit.CorrelationId,
             Kind = proposal.Kind.ToString(),
             Status = execution.Status,
-            Summary = proposal.Plan.Summary,
+            Summary = reviewed.Summary,
             RiskLevel = proposal.Plan.RiskLevel.ToString(),
-            Diff = shown.Plan.Diff,
-            ExecutionPayload = isProposer ? BoundedExecutionPayload(shown.Plan.ExecutionPayload) : null,
-            DryRun = proposal.Plan.DryRun,
-            BlockingReasons = proposal.Plan.BlockingReasons,
-            Warnings = proposal.Plan.Warnings,
+            Diff = reviewed.Diff,
+            ExecutionPayload = isProposer ? BoundedExecutionPayload(reviewed.ExecutionPayload) : null,
+            DryRun = reviewed.DryRun,
+            BlockingReasons = reviewed.BlockingReasons,
+            Warnings = reviewed.Warnings,
             ResolvedBy = proposal.ResolvedBy,
             ResolutionReason = ProposalContentAccess.ForCaller(httpContext, proposal, execution).ResolutionReason,
             RequiresReproposal = RequiresReproposal(execution),

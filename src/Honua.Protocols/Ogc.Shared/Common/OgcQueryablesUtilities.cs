@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Globalization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -17,7 +19,23 @@ internal static partial class OgcQueryablesUtilities
             && exception is not OutOfMemoryException
             and not OperationCanceledException
             and not TimeoutException
-            && exception.InnerException is not TimeoutException;
+            && exception.InnerException is not TimeoutException
+            && !IsMissingOrDriftedSource(exception);
+
+    // Let dropped tables/schemas and schema drift reach callers that omit broken collections
+    // from listings while failing direct single-collection requests with 500/502.
+    private static bool IsMissingOrDriftedSource(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SourceSchemaDriftException or DbException { SqlState: "42P01" or "3F000" })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public readonly record struct TemporalExtentRead
     {
