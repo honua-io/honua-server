@@ -154,6 +154,14 @@ public static partial class MetadataV2GraphValidator
                 errors.Add(
                     $"storage binding '{storageBinding.Metadata.Id}' references missing connection '{storageBinding.ConnectionId}'.");
             }
+
+            if (storageBinding.StorageType == MetadataV2StorageType.SqlQuery)
+            {
+                foreach (var sqlError in FeatureStore.Domain.SqlQueryTemplateCompiler.Validate(storageBinding.SqlQuery))
+                {
+                    errors.Add($"storage binding '{storageBinding.Metadata.Id}': {sqlError}");
+                }
+            }
         }
     }
 

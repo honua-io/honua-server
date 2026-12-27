@@ -131,6 +131,30 @@ public sealed class GrpcMetadataProjectorTests
     }
 
     [UnitTest]
+    public void Domain_InvalidExactValues_AreReturnedAsStored()
+    {
+        var coded = GrpcMetadataProjector.Domain(new()
+        {
+            Type = "codedValue",
+            CodedValues =
+            [
+                new() { Code = Json("\"not-a-number\""), Name = "Bad" },
+                new() { Code = Json("\"0.1000\""), Name = "Good" }
+            ]
+        }, MetadataV2FieldType.Decimal);
+        var range = GrpcMetadataProjector.Domain(new()
+        {
+            Type = "range",
+            Range = [Json("123"), Json("\"2026-11-15T00:00:00+00:00\"")]
+        }, MetadataV2FieldType.TimestampOffset);
+
+        coded.CodedValues.Values[0].Code.StringValue.Should().Be("not-a-number");
+        coded.CodedValues.Values[1].Code.DecimalValue.Should().Be("0.1000");
+        range.Range.Minimum.Int32Value.Should().Be(123);
+        range.Range.Maximum.TimestampOffsetValue.Should().Be("2026-11-15T00:00:00+00:00");
+    }
+
+    [UnitTest]
     public void Field_TypedDefaultsAndDomain_PreservesIntegerPrecision()
     {
         var field = GrpcMetadataProjector.Field(new MetadataV2Field

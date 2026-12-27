@@ -58,6 +58,7 @@ internal sealed class PublicExportPromoter(
 
     internal const string NotConfiguredMessage = "public data is not configured";
     internal const string RevocationPendingReason = "an earlier withdrawal of the public copy has not finished; publish again later";
+    internal const string ReasonParameterizedSqlQuery = "stays on signed-in routes: parameterized SQL query";
 
     private sealed record ArtifactCopySpec
     {
@@ -185,6 +186,11 @@ internal sealed class PublicExportPromoter(
     {
         var snapshot = await deps!.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var target = new PublicExportLayerTarget(input.Service.Metadata.Id, input.Resource.Metadata.Id, input.Layer.Metadata.Id);
+        if (ExportLayerSource.IsParameterizedSqlQuery(snapshot, target))
+        {
+            return PublicExportEligibilityResult.Ineligible(ReasonParameterizedSqlQuery);
+        }
+
         return await deps.Eligibility.EvaluateSnapshotAsync(snapshot, target, cancellationToken).ConfigureAwait(false);
     }
 

@@ -289,19 +289,38 @@ public static class GeometryTileBuilder
                 break;
 
             case SceneGeometryKind.Polygon:
-                if (feature.Geometry.Parts is { Count: > 0 } polygonParts)
-                {
-                    foreach (var ring in polygonParts)
-                    {
-                        AppendPolygonRingTriangles(feature, ring, featureIndex, extrusion, positions, featureIds);
-                    }
-                }
-                else
-                {
-                    AppendPolygonRingTriangles(feature, vertices, featureIndex, extrusion, positions, featureIds);
-                }
+                AppendPolygonGeometry(feature, extrusion, (featureIndex, positions, featureIds));
                 break;
         }
+    }
+
+    private static void AppendPolygonGeometry(
+        SceneFeature feature,
+        MetadataV2ExtrusionInfo? extrusion,
+        (float FeatureIndex, List<double> Positions, List<float> FeatureIds) buffer)
+    {
+        var polygonTarget = new PolygonRingTarget
+        {
+            Feature = feature,
+            Ring = feature.Geometry.Vertices,
+            InteriorRings = feature.Geometry.InteriorRings,
+            FeatureIndex = buffer.FeatureIndex,
+            Extrusion = extrusion,
+            Positions = buffer.Positions,
+            FeatureIds = buffer.FeatureIds,
+        };
+        if (feature.Geometry.Parts is { Count: > 0 } polygonParts)
+        {
+            foreach (var ring in polygonParts)
+            {
+                ScenePolygonTriangulator.AppendPolygon(
+                    polygonTarget with { Ring = ring, InteriorRings = null },
+                    AppendPolygonVertex);
+            }
+            return;
+        }
+
+        ScenePolygonTriangulator.AppendPolygon(polygonTarget, AppendPolygonVertex);
     }
 
     private static void AppendVertex(
@@ -325,85 +344,8 @@ public static class GeometryTileBuilder
         featureIds.Add(featureIndex);
     }
 
-    private static void AppendPolygonRingTriangles(
-        SceneFeature feature,
-        IReadOnlyList<SceneVertex> ring,
-        float featureIndex,
-        MetadataV2ExtrusionInfo? extrusion,
-        List<double> positions,
-        List<float> featureIds)
-    {
-        if (ring.Count < 3)
-        {
-            return;
-        }
-
-        // v1 uses a fan triangulation rooted at the first vertex; correct for
-        // convex rings and deterministic for non-convex inputs (rendering may
-        // be visually imperfect — documented limitation).
-        var ringCount = ring.Count;
-        // If the ring is closed (first == last, within tolerance), drop the duplicate.
-        if (SceneVertexCoordinates.IsRingClosingDuplicate(ring[0], ring[ringCount - 1]))
-        {
-            ringCount--;
-        }
-        if (ringCount < 3)
-        {
-            return;
-        }
-
-        var hasExtrusion = extrusion is not null;
-        var topHeight = hasExtrusion
-            ? SceneExtrusionResolver.ResolveTopHeightMeters(feature, extrusion!)
-            : 0.0;
-
-        if (!hasExtrusion)
-        {
-            // Flat polygon: triangulate top face only with feature vertices' Z.
-            for (var i = 1; i < ringCount - 1; i++)
-            {
-                AppendVertex(ring[0], heightOverride: null, positions, featureIds, featureIndex);
-                AppendVertex(ring[i], heightOverride: null, positions, featureIds, featureIndex);
-                AppendVertex(ring[i + 1], heightOverride: null, positions, featureIds, featureIndex);
-            }
-            return;
-        }
-
-        // Extruded prism: top face, bottom face (reversed winding), and walls.
-        var baseHeight = SceneExtrusionResolver.ResolveBaseHeightMeters(feature, extrusion!);
-        var topZ = baseHeight + topHeight;
-
-        for (var i = 1; i < ringCount - 1; i++)
-        {
-            AppendVertex(ring[0], topZ, positions, featureIds, featureIndex);
-            AppendVertex(ring[i], topZ, positions, featureIds, featureIndex);
-            AppendVertex(ring[i + 1], topZ, positions, featureIds, featureIndex);
-        }
-
-        if (topHeight == 0)
-        {
-            return;
-        }
-
-        for (var i = 1; i < ringCount - 1; i++)
-        {
-            AppendVertex(ring[0], baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(ring[i + 1], baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(ring[i], baseHeight, positions, featureIds, featureIndex);
-        }
-        for (var i = 0; i < ringCount; i++)
-        {
-            var current = ring[i];
-            var next = ring[(i + 1) % ringCount];
-            AppendVertex(current, baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(next, baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(next, topZ, positions, featureIds, featureIndex);
-
-            AppendVertex(current, baseHeight, positions, featureIds, featureIndex);
-            AppendVertex(next, topZ, positions, featureIds, featureIndex);
-            AppendVertex(current, topZ, positions, featureIds, featureIndex);
-        }
-    }
+    private static void AppendPolygonVertex(SceneVertex vertex, double? heightOverride, PolygonRingTarget target)
+        => AppendVertex(vertex, heightOverride, target.Positions, target.FeatureIds, target.FeatureIndex);
 
     private static byte[] AsByteSpan(List<float> values)
     {
