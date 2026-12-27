@@ -119,7 +119,7 @@ public sealed class GdalWorkerExecutorTests
     {
         var scratch = GdalCli.NewScratch(ScratchSuite);
         var store = new GdalArtifactPublisherTests.InMemoryOutputObjectStore();
-        var bytes = Encoding.UTF8.GetBytes("staged-tiff-test-payload");
+        var bytes = TiffHeaderBuilder.Classic(width: 16, height: 16, bands: 1, bits: 8, littleEndian: true);
         const string objectKey = "gp/outputs/job-1/a1/output/result.tif";
         store.Objects[objectKey] = bytes;
         var handler = new CapturingProcessExecutor("test.staged-input");
@@ -178,7 +178,7 @@ public sealed class GdalWorkerExecutorTests
     {
         var scratch = GdalCli.NewScratch(ScratchSuite);
         var store = new GdalArtifactPublisherTests.InMemoryOutputObjectStore();
-        var bytes = Encoding.UTF8.GetBytes("staged-tiff-test-payload");
+        var bytes = TiffHeaderBuilder.Classic(width: 16, height: 16, bands: 1, bits: 8, littleEndian: true);
         const string objectKey = "gp/outputs/job-1/a1/output/result.tif";
         store.Objects[objectKey] = bytes;
         var handler = new CapturingProcessExecutor("test.staged-input");
