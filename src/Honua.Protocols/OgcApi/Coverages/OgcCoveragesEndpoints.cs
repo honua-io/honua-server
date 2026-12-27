@@ -4,6 +4,7 @@
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.SharedCaching;
 using Honua.Protocols.Ogc.Api.Coverages.Handlers;
 using Honua.Protocols.Ogc.Api.Coverages.Models;
 using Honua.Protocols.Ogc.Common;
@@ -34,7 +35,8 @@ public static class OgcCoveragesEndpoints
             .Produces<string>(StatusCodes.Status200OK, MediaTypes.Html)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status406NotAcceptable)
-            .CacheOutput("OgcCoveragesLandingPage");
+            .CacheOutput("OgcCoveragesLandingPage")
+            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
         group.MapGet("/conformance", GetConformance)
             .WithDisplayName("Coverages API Conformance")
@@ -45,7 +47,8 @@ public static class OgcCoveragesEndpoints
             .Produces<string>(StatusCodes.Status200OK, MediaTypes.Html)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status406NotAcceptable)
-            .CacheOutput("OgcCoveragesConformance");
+            .CacheOutput("OgcCoveragesConformance")
+            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
         MapOpenApiSpecEndpoints(group);
     }
@@ -62,7 +65,8 @@ public static class OgcCoveragesEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable)
-            .CacheOutput("OgcCoveragesOpenApi");
+            .CacheOutput("OgcCoveragesOpenApi")
+            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
         group.MapGet("/openapi.json", GetOpenApiSpec)
             .WithDisplayName("Coverages API OpenAPI Specification")
@@ -74,7 +78,8 @@ public static class OgcCoveragesEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable)
-            .CacheOutput("OgcCoveragesOpenApi");
+            .CacheOutput("OgcCoveragesOpenApi")
+            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
     }
 
     private static void MapCollectionEndpoints(RouteGroupBuilder group)
@@ -88,7 +93,8 @@ public static class OgcCoveragesEndpoints
             .Produces<string>(StatusCodes.Status200OK, MediaTypes.Html)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status406NotAcceptable)
-            .Produces(StatusCodes.Status500InternalServerError);
+            .Produces(StatusCodes.Status500InternalServerError)
+            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
         group.MapGet("/collections/{collectionId}", GetCollection)
             .WithDisplayName("Coverages API Collection")
@@ -100,7 +106,8 @@ public static class OgcCoveragesEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable)
-            .Produces(StatusCodes.Status500InternalServerError);
+            .Produces(StatusCodes.Status500InternalServerError)
+            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
         MapCoverageDataEndpoints(group);
     }
@@ -118,8 +125,12 @@ public static class OgcCoveragesEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable)
-            .Produces(StatusCodes.Status500InternalServerError);
+            .Produces(StatusCodes.Status500InternalServerError)
+            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
+        // Intentionally omits WithSharedCacheClass: coverage reads accept ad-hoc spatial/subset
+        // parameters (bbox, bbox-crs, subset, scale-*, resolution, datetime, properties) and
+        // must not be cached verbatim in shared caches; SharedCacheGuard enforces private, no-store.
         group.MapGet("/collections/{collectionId}/coverage", GetCoverage)
             .WithDisplayName("Coverages API Collection Coverage")
             .WithName("GetCoverageCollectionCoverage")
