@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.ZarrParser;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Raster.GeoZarr;
 
@@ -317,7 +318,7 @@ public static class GeoZarrMultiscaleResolver
 
     private static double ComputeScaleDenominator(double cellSize, int srid)
     {
-        var metersPerPixel = srid is 4326 or 4269 ? cellSize * GeographicMetersPerDegree : cellSize;
+        var metersPerPixel = GeographicSridClassifier.IsGeographicSrid(srid) ? cellSize * GeographicMetersPerDegree : cellSize;
         return metersPerPixel / OgcStandardPixelMeters;
     }
 
