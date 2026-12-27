@@ -32,8 +32,24 @@ internal sealed partial class MySqlConnectionDriver : IConnectionDriver, ISecure
             "Pooling", "Minimum Pool Size", "Maximum Pool Size", "Connection Lifetime",
             "Connection Idle Timeout", "Connection Reset", "Keepalive", "Load Balance",
             "Application Name", "Auto Enlist", "Use Affected Rows", "Allow User Variables");
-        return new(ConnectionStringKeywordPolicy.SplitHosts(builder.Server),
-            builder.SslMode is MySqlSslMode.Required or MySqlSslMode.VerifyCA or MySqlSslMode.VerifyFull);
+        if (builder.Port is < 1 or > 65535)
+        {
+            throw new ArgumentException("MySQL port must be between 1 and 65535.");
+        }
+
+        var effectiveSslMode = MapCoreSslMode(builder.SslMode);
+        return new(ConnectionStringKeywordPolicy.SplitHosts(builder.Server), effectiveSslMode >= CoreSslMode.Require)
+        {
+            Port = (int)builder.Port,
+            EffectiveSslMode = effectiveSslMode,
+        };
+    }
+
+    public bool MatchesDeclaredHost(string declaredHost, string resolvedHost)
+    {
+        var target = resolvedHost.Trim().Trim('[', ']');
+        return declaredHost.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Any(host => string.Equals(host.Trim('[', ']'), target, StringComparison.OrdinalIgnoreCase));
     }
 
     public string BuildConnectionString(ConnectionTarget target)
@@ -98,6 +114,16 @@ internal sealed partial class MySqlConnectionDriver : IConnectionDriver, ISecure
         CoreSslMode.VerifyCa => MySqlSslMode.VerifyCA,
         CoreSslMode.VerifyFull => MySqlSslMode.VerifyFull,
         _ => MySqlSslMode.Preferred
+    };
+
+    private static CoreSslMode MapCoreSslMode(MySqlSslMode sslMode) => sslMode switch
+    {
+        MySqlSslMode.None => CoreSslMode.Disable,
+        MySqlSslMode.Preferred => CoreSslMode.Prefer,
+        MySqlSslMode.Required => CoreSslMode.Require,
+        MySqlSslMode.VerifyCA => CoreSslMode.VerifyCa,
+        MySqlSslMode.VerifyFull => CoreSslMode.VerifyFull,
+        _ => throw new ArgumentException($"Unsupported MySQL SSL mode '{sslMode}'.")
     };
 }
 

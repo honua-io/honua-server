@@ -3360,6 +3360,7 @@ internal sealed partial class FeatureServerQueryHandler(
             .Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Select(field => field.Trim())
             .Where(field => field.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         return parsed.Length == 0 ? null : parsed;
     }
@@ -3371,12 +3372,13 @@ internal sealed partial class FeatureServerQueryHandler(
             return result;
         }
 
+        var uniqueOutFields = outFields.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var distinct = ImmutableArray.CreateBuilder<Feature>();
 
         foreach (var feature in result.Items)
         {
-            var key = BuildDistinctKey(feature, outFields);
+            var key = BuildDistinctKey(feature, uniqueOutFields);
             if (seen.Add(key))
             {
                 distinct.Add(feature);

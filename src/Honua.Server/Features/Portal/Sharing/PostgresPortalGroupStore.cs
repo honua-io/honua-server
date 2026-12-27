@@ -13,20 +13,40 @@ internal sealed class PostgresPortalGroupStore(
     TimeProvider timeProvider,
     string? schema = null) : IPortalGroupStore
 {
+    internal const int ListCommandTimeoutSeconds = 15;
+    internal const int DefaultMaxPortalGroups = 10_000;
+
     private readonly string _table = PortalSharingTables.Qualify("portal_community_groups", schema);
+
+    internal static string BuildListSql(string table)
+        => $"SELECT {Columns} FROM {table} ORDER BY created_at, group_id LIMIT @max_rows_plus_one";
 
     public async Task<IReadOnlyList<PortalGroupRecord>> ListAsync(CancellationToken cancellationToken)
     {
         var result = new List<PortalGroupRecord>();
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand($"SELECT {Columns} FROM {_table} ORDER BY created_at, group_id", connection);
+        await using var command = new NpgsqlCommand(BuildListSql(_table), connection)
+        {
+            CommandTimeout = ListCommandTimeoutSeconds
+        };
+        command.Parameters.AddWithValue("max_rows_plus_one", NpgsqlTypes.NpgsqlDbType.Integer, DefaultMaxPortalGroups + 1);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             result.Add(Read(reader));
         }
 
+        EnsureWithinGroupLimit(result.Count, DefaultMaxPortalGroups);
         return result;
+    }
+
+    internal static void EnsureWithinGroupLimit(int rowCount, int maxRows)
+    {
+        if (rowCount > maxRows)
+        {
+            throw new InvalidOperationException(
+                $"Portal group list exceeds the configured read cap of {maxRows} rows.");
+        }
     }
 
     public async Task<PortalGroupRecord?> GetAsync(string groupId, CancellationToken cancellationToken)

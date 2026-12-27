@@ -73,7 +73,31 @@ public sealed class RuntimeServerSettingsEndpointsTests
         tile.Be200Ok();
         tile.Content.Headers.ContentType!.MediaType.Should().Be("image/png");
         (await tile.Content.ReadAsByteArrayAsync()).Should().Equal(StubTileProvider.Tile);
+        tile.Headers.TryGetValues("X-Content-Type-Options", out var nosniff).Should().BeTrue();
+        nosniff.Should().Contain("nosniff");
+        tile.Headers.TryGetValues("Content-Security-Policy", out var csp).Should().BeTrue();
+        csp.Should().Contain("default-src 'none'; sandbox");
         upstream.Requested.Should().ContainSingle().Which.Should().Be($"https://tiles.example.com/3/2/1.png?key={Token}");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/server/basemap/tiles/{z}/{x}/{y}")]
+    public async Task GetTile_SvgUpstream_IsRejectedWithBadGateway()
+    {
+        using var upstream = new StubTileProvider
+        {
+            ContentType = "image/svg+xml",
+            Body = Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>"),
+        };
+        await using var fixture = await StartAsync(upstream);
+        using var admin = CreateAdminClient(fixture);
+        using var put = await PutAsync(admin, """{"defaultBasemapUrl":"https://tiles.example.com/{z}/{x}/{y}.svg"}""");
+        put.Be200Ok();
+
+        using var response = await admin.GetAsync("/api/v1/admin/server/basemap/tiles/1/0/0");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadGateway);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("<svg");
     }
 
     [IntegrationTheory]

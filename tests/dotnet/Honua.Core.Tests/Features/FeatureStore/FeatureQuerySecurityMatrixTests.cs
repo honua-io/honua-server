@@ -288,6 +288,22 @@ public sealed class FeatureQuerySecurityMatrixTests
         classified.DeleteIds.Should().Equal(3, 5);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_WhereExceedingMaxFilterTextLength_ThrowsArgumentException()
+    {
+        var query = new FeatureQuery
+        {
+            Where = "name = '" + new string('a', FilterParserGuard.MaxFilterTextLength) + "'",
+            EnforcedMaskedFields = ImmutableArray.Create("secret")
+        };
+
+        var act = () => FeatureQuerySecurity.Validate(query);
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage($"*maximum length of {FilterParserGuard.MaxFilterTextLength}*");
+    }
+
     private static FeatureChange NewChange(long objectId, FeatureChangeOperation operation, long? preImageChangeId = null)
         => new()
         {

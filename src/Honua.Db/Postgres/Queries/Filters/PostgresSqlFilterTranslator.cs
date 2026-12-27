@@ -1233,6 +1233,11 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
                 throw new ArgumentException($"Array predicates require JSON array fields. '{propertyReference.PropertyName}' is not JSON.");
             }
 
+            if (!_useJsonAttributes)
+            {
+                return $"{QuoteIdentifier(field.Value.Name)}::jsonb";
+            }
+
             var attributesColumn = QuoteIdentifier(_attributesColumn);
             var key = EscapeSqlLiteral(field.Value.Name);
             return $"{attributesColumn} -> '{key}'";

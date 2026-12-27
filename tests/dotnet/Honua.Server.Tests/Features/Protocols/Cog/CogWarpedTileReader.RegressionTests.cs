@@ -346,7 +346,7 @@ public sealed partial class CogWarpedTileReaderTests
     {
         var cachedType = typeof(CogTileResolver).GetNestedType("CachedCogMetadata", System.Reflection.BindingFlags.NonPublic)!;
         var entry = Activator.CreateInstance(cachedType, registration.Metadata!, registration.ObjectETag!, 65536L)!;
-        cache.Set(CogTileResolver.MetadataCacheKey(registration.Id), entry, new MemoryCacheEntryOptions { Size = 1 });
+        cache.Set(CogTileResolver.MetadataCacheKey(registration), entry, new MemoryCacheEntryOptions { Size = 1 });
     }
 
     private static RasterWindowRequest NewTileRequest(int z, RasterResampling resampling) => new()

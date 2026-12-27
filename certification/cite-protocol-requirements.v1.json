@@ -542,7 +542,7 @@
       "fixture_revision": "docker/cng/seed.sql@{source_sha}",
       "budget_expectations": null,
       "cite_lane_status": "absent",
-      "cite_lane_absence_reason": "No CITE runner exists in this repository: the surface has no docker/cite/<suite> composition and no scripts/conformance/cite runner, so the declared nightly lane produces no receipt (honua-server#4425)."
+      "cite_lane_absence_reason": "A diagnostic-only OGC API EDR 1.0 ETS lane exists (docker/cite/ogc-api-edr/compose.yml, scripts/conformance/edr/run-cite-edr-tests.sh, .github/workflows/edr10-cite-nightly.yml), but ogc-api-edr is not registered in scripts/conformance/cite/build_protocol_certification_fragment.py SUITE_BY_SURFACE, so the release fragment builder emits no receipt yet."
     },
     {
       "capability_key": "serve.ogc-api-features",

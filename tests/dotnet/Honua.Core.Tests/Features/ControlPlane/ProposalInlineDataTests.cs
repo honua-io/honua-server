@@ -27,6 +27,15 @@ public sealed class ProposalInlineDataTests
         => ProposalInlineData.ArgumentsLine("""{"jobId":"job-1"}""").Should().Be("""arguments: {"jobId":"job-1"}""");
 
     [UnitTest]
+    public void ArgumentsLineFromPayload_ExtractsArgumentsOrReportsNotShown()
+    {
+        ProposalInlineData.ArgumentsLineFromPayload("""{"toolName":"honua_ingest_dataset","arguments":"{\"format\":\"csv\"}"}""")
+            .Should().Be("""arguments: {"format":"csv"}""");
+        ProposalInlineData.ArgumentsLineFromPayload(null).Should().Be("arguments: not shown");
+        ProposalInlineData.ArgumentsLineFromPayload("{bad-json").Should().Be("arguments: not shown");
+    }
+
+    [UnitTest]
     public void WithoutInlineData_ToolCall_NamesTheDataBySizeAndDigestAndKeepsTheOtherArguments()
     {
         var plan = PlanWithArguments(new { format = "csv", data = $"name\n{RowValue}", datasetName = "inspections" });

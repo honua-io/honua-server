@@ -11,7 +11,7 @@ namespace Honua.Protocols.SensorThings;
 internal static partial class SensorThingsEndpoints
 {
 
-    private static void ConfigureNavigation(RouteHandlerBuilder builder, string name) =>
+    private static RouteHandlerBuilder ConfigureNavigation(RouteHandlerBuilder builder, string name) =>
         builder
             .AddEndpointFilter(EnforceReadAccessAsync)
             .WithDisplayName($"STA {name} Navigation")

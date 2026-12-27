@@ -45,6 +45,58 @@ public sealed class ManagedPagePlanIntegrationTests(PostgresFixture fixture)
         }
     }
 
+    [Fact]
+    public async Task ExecuteCustomPageReader_WhenSelectFailsDuringNextResult_DisposesReaderAndLeavesConnectionReusable()
+    {
+        await using var connection = await fixture.GetConnectionAsync();
+        var failingRequest = new CachedPlanReadRequest
+        {
+            Connection = connection,
+            Sql = "SELECT 1 / 0",
+            Behavior = System.Data.CommandBehavior.SequentialAccess | System.Data.CommandBehavior.SingleResult,
+            CommandTimeoutSeconds = 30,
+            Operation = "select_failing_page",
+        };
+
+        var act = () => FeatureDataAccess.ExecuteCustomPageReaderAsync(failingRequest, CancellationToken.None);
+        var ex = await act.Should().ThrowAsync<PostgresException>();
+        ex.Which.SqlState.Should().Be(PostgresErrorCodes.DivisionByZero);
+
+        await using var probe = new NpgsqlCommand("SELECT 1", connection);
+        (await probe.ExecuteScalarAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ExecuteCustomPageReader_WhenSelectTimesOutDuringNextResult_DisposesReaderAndLeavesConnectionReusable()
+    {
+        await using var connection = await fixture.GetConnectionAsync();
+        await using (var setTimeout = new NpgsqlCommand("SET statement_timeout = '50ms'", connection))
+        {
+            await setTimeout.ExecuteNonQueryAsync();
+        }
+
+        var timedOutRequest = new CachedPlanReadRequest
+        {
+            Connection = connection,
+            Sql = "SELECT pg_catalog.pg_sleep(2)",
+            Behavior = System.Data.CommandBehavior.SequentialAccess | System.Data.CommandBehavior.SingleResult,
+            CommandTimeoutSeconds = 30,
+            Operation = "select_timeout_page",
+        };
+
+        var act = () => FeatureDataAccess.ExecuteCustomPageReaderAsync(timedOutRequest, CancellationToken.None);
+        var ex = await act.Should().ThrowAsync<PostgresException>();
+        ex.Which.SqlState.Should().Be(PostgresErrorCodes.QueryCanceled);
+
+        await using (var resetTimeout = new NpgsqlCommand("RESET statement_timeout", connection))
+        {
+            await resetTimeout.ExecuteNonQueryAsync();
+        }
+
+        await using var probe = new NpgsqlCommand("SELECT 1", connection);
+        (await probe.ExecuteScalarAsync()).Should().Be(1);
+    }
+
     private static async Task<(List<long> Ids, HashSet<string> ObservedModes)> ReadCustomPageIdsAndModesAsync(
         Honua.Db.Postgres.Features.Infrastructure.Caching.CachedPlanReadRequest request)
     {

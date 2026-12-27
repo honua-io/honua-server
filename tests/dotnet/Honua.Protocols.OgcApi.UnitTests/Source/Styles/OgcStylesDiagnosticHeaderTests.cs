@@ -72,6 +72,63 @@ public sealed class OgcStylesDiagnosticHeaderTests
         }
     }
 
+    [UnitTest]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /ogc/styles/{styleId}")]
+    public async Task UpdateStyle_UnsupportedSymbolizersWithControlCharsAndOverflow_WritesSanitizedBoundedHeader()
+    {
+        await using var app = BuildUpdateStyleApp();
+        var context = BuildUpdateStyleContext(app.Services);
+        var endpoint = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(static source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Single(static candidate => candidate.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "UpdateStyle");
+
+        await endpoint.RequestDelegate!(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status204NoContent);
+        var header = context.Response.Headers["X-Style-Unsupported-Symbolizers"].ToString();
+        header.Should().NotBeNullOrEmpty();
+        header.Length.Should().BeLessThan(5 * 1024);
+        header.All(static ch => ch is >= (char)0x20 and <= (char)0x7E).Should().BeTrue();
+        header.Should().Contain("bad %C3%A9%25symbolizer-0");
+        header.Should().EndWith("more diagnostics omitted");
+    }
+
+    private static WebApplication BuildUpdateStyleApp()
+    {
+        var unsupported = Enumerable.Range(0, 350)
+            .Select(index => $"renderer-{index}: bad\r\n\u00e9%symbolizer-{index}")
+            .ToArray();
+        var projection = Substitute.For<IOgcStyleProjection>();
+        projection.UpdateStyleAsync(
+                StyleId, Arg.Any<string>(), Arg.Any<OgcStyleWriteOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null, unsupported));
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(projection);
+        builder.Services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphBuilder()
+            .AddResource("roads", "Roads", accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddStorageBinding("roads-binding", "roads", "roads", storageLayerId: 41)
+            .BuildProvider());
+        var app = builder.Build();
+        app.MapOgcStylesEndpoints();
+        return app;
+    }
+
+    private static DefaultHttpContext BuildUpdateStyleContext(IServiceProvider services)
+    {
+        var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
+        context.Request.Method = HttpMethods.Put;
+        context.Request.Path = $"/ogc/styles/{StyleId}";
+        context.Request.RouteValues["styleId"] = StyleId;
+        context.Request.ContentType = "application/json";
+        var payload = Encoding.UTF8.GetBytes("""{"version":8,"layers":[]}""");
+        context.Request.Body = new MemoryStream(payload);
+        context.Request.ContentLength = payload.Length;
+        return context;
+    }
+
     private static WebApplication BuildApp(string maskedField)
     {
         var projection = Substitute.For<IOgcStyleProjection>();
