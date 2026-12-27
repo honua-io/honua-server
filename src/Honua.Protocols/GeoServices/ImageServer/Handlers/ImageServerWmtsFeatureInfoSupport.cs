@@ -42,29 +42,54 @@ internal static class ImageServerWmtsFeatureInfoSupport
         var snapshot = await request.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         if (FindLayer(snapshot, new(request.LayerId, request.PublicationId), context) is not { } resolved)
         {
-            return (null, null);
+            return (null, ImageServerWmtsHandler.CreateExceptionReport(
+                "InvalidParameterValue", "layer", "Layer not found.", StatusCodes.Status404NotFound));
         }
 
-        if (await ValidateFieldsAsync(context, (request, resolved.Resource), cancellationToken).ConfigureAwait(false) is { } maskError)
+        if (!ImageServerMosaicRule.TryParse(request.MosaicRule, out var mosaicRule, out var ruleError, out var ruleNotImplemented))
+        {
+            return (null, ruleNotImplemented
+                ? CreateUnsupportedMosaicRuleError(ruleError)
+                : CreateBadMosaicRuleError(ruleError));
+        }
+
+        if (await ValidateFieldsAsync(context, (request, resolved.Resource, mosaicRule), cancellationToken).ConfigureAwait(false) is { } maskError)
         {
             return (null, maskError);
         }
 
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, request.MosaicRule);
+        return await QueryAndIdentifyAsync(
+            context, (request, snapshot, resolved, mosaicRule), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(PixelValueResult? Pixel, IResult? Error)> QueryAndIdentifyAsync(
+        HttpContext context,
+        (WmtsFeatureInfoQuery Request, MetadataV2GraphSnapshot Snapshot, ImageServerV2Lookups.ResolvedImageLayer Resolved, ImageServerMosaicRule MosaicRule) input,
+        CancellationToken cancellationToken)
+    {
+        var (request, snapshot, resolved, mosaicRule) = input;
+        var isLockRaster = mosaicRule.Method == MosaicMethod.LockRaster;
         var selected = await request.RasterStore.QueryRastersAsync(
             request.LayerId,
             new RasterSelectionQuery
             {
                 Geometry = ImageServerMosaicHelpers.CreatePointGeometry(request.WorldX, request.WorldY),
                 GeometrySrid = request.LocationSrid,
-                Timestamp = request.Timestamp,
-                TimeStart = request.TimeStart,
+                Timestamp = isLockRaster ? null : request.Timestamp,
+                TimeStart = isLockRaster ? null : request.TimeStart,
             },
             cancellationToken).ConfigureAwait(false);
+        selected = mosaicRule.RestrictToLockedRasters(selected);
+
+        if (mosaicRule.Method == MosaicMethod.Unsupported && selected.Length > 1)
+        {
+            return (null, CreateUnsupportedMosaicRuleError("mosaicRule mosaicMethod is not implemented on this service."));
+        }
 
         if (selected.Length > 0)
         {
-            return (await IdentifySelectedAsync(request, (selected, mergeStrategy), cancellationToken).ConfigureAwait(false), null);
+            var mergeStrategy = mosaicRule.Operation ?? ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule: null);
+            return (await IdentifySelectedAsync(request, (selected, mergeStrategy, mosaicRule), cancellationToken).ConfigureAwait(false), null);
         }
 
         var cog = await ImageServerCogIdentify.TryReadAsync(
@@ -74,23 +99,34 @@ internal static class ImageServerWmtsFeatureInfoSupport
         return cog?.Refusal is { } cogRefusal ? (null, cogRefusal) : (cog?.Pixel, null);
     }
 
+    private static IResult CreateBadMosaicRuleError(string message)
+        => ImageServerWmtsHandler.CreateExceptionReport(
+            "InvalidParameterValue",
+            "mosaicRule",
+            message,
+            StatusCodes.Status400BadRequest);
+
+    private static IResult CreateUnsupportedMosaicRuleError(string message)
+        => ImageServerWmtsHandler.CreateExceptionReport(
+            "OperationNotSupported",
+            "mosaicRule",
+            message,
+            StatusCodes.Status501NotImplemented);
+
     private static Task<IResult?> ValidateFieldsAsync(
         HttpContext context,
-        (WmtsFeatureInfoQuery Request, MetadataV2Object? Resource) target,
+        (WmtsFeatureInfoQuery Request, MetadataV2Object? Resource, ImageServerMosaicRule MosaicRule) target,
         CancellationToken cancellationToken)
-    {
-        _ = ImageServerMosaicRule.TryParse(target.Request.MosaicRule, out var mosaicRule, out _, out _);
-        return ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+        => ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
             context,
             target.Resource,
-            (target.Request.Timestamp, target.Request.TimeStart, mosaicRule),
+            (target.Request.Timestamp, target.Request.TimeStart, target.MosaicRule),
             "GetFeatureInfo references a masked catalog field.",
             cancellationToken);
-    }
 
     private static async Task<PixelValueResult?> IdentifySelectedAsync(
         WmtsFeatureInfoQuery request,
-        (RasterInfo[] Rasters, RasterMergeStrategy MergeStrategy) selection,
+        (RasterInfo[] Rasters, RasterMergeStrategy MergeStrategy, ImageServerMosaicRule MosaicRule) selection,
         CancellationToken cancellationToken)
         => selection.Rasters.Length == 1
             ? await request.RasterStore.IdentifyAsync(
@@ -107,5 +143,7 @@ internal static class ImageServerWmtsFeatureInfoSupport
                 request.WorldX,
                 request.WorldY,
                 request.LocationSrid,
+                ordering: selection.MosaicRule.ToOrdering(),
+                attributeSort: selection.MosaicRule.ToAttributeSort(),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 }

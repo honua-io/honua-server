@@ -133,45 +133,13 @@ internal sealed class PackReleaseProcessCatalog(
 
     private IReadOnlyList<ActiveManagedPackRelease> ResolveActiveReleases()
     {
-        // Fast non-blocking path for in-memory stores whose tasks complete synchronously:
-        // zero thread-pool blocking and immediate visibility for tests/activations.
-        var bindingsPending = releaseStore.ListBindingsAsync(CancellationToken.None);
-        if (TryGetCompletedResult(bindingsPending, out var bindings))
+        // Only explicit in-memory stores execute synchronously; durable stores must always
+        // serve from the cached snapshot and refresh in the background after CacheTtl.
+        if (releaseStore is InMemoryGpProcessReleaseStore)
         {
-            if (bindings.Count == 0)
-            {
-                _snapshot = new CachedSnapshot([], DateTimeOffset.UtcNow);
-                return [];
-            }
-
-            var syncResults = new List<ActiveManagedPackRelease>(bindings.Count);
-            var allSync = true;
-            foreach (var binding in bindings)
-            {
-                var releasePending = releaseStore.GetReleaseAsync(binding.LockDigest, CancellationToken.None);
-                if (!TryGetCompletedResult(releasePending, out var release))
-                {
-                    allSync = false;
-                    break;
-                }
-
-                if (release?.Lock.ManagedPack is not { } pack
-                    || !string.Equals(pack.ExecutionMode, GpReleaseManagedPack.BakedPackMode, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                syncResults.Add(new ActiveManagedPackRelease(binding, release, pack, ToProcessDefinition(binding, release.Lock, pack)));
-            }
-
-            if (allSync)
-            {
-                _snapshot = new CachedSnapshot(syncResults, DateTimeOffset.UtcNow);
-                return syncResults;
-            }
+            return ResolveSynchronousReleases();
         }
 
-        // Async-safe cached path for durable stores (never blocks request threads with sync-over-async).
         var cached = _snapshot;
         if (DateTimeOffset.UtcNow - cached.LoadedAt >= CacheTtl)
         {
@@ -179,6 +147,42 @@ internal sealed class PackReleaseProcessCatalog(
         }
 
         return cached.Releases;
+    }
+
+    private IReadOnlyList<ActiveManagedPackRelease> ResolveSynchronousReleases()
+    {
+        var bindingsPending = releaseStore.ListBindingsAsync(CancellationToken.None);
+        if (!TryGetCompletedResult(bindingsPending, out var bindings))
+        {
+            return _snapshot.Releases;
+        }
+
+        if (bindings.Count == 0)
+        {
+            _snapshot = new CachedSnapshot([], DateTimeOffset.UtcNow);
+            return [];
+        }
+
+        var syncResults = new List<ActiveManagedPackRelease>(bindings.Count);
+        foreach (var binding in bindings)
+        {
+            var releasePending = releaseStore.GetReleaseAsync(binding.LockDigest, CancellationToken.None);
+            if (!TryGetCompletedResult(releasePending, out var release))
+            {
+                return _snapshot.Releases;
+            }
+
+            if (release?.Lock.ManagedPack is not { } pack
+                || !string.Equals(pack.ExecutionMode, GpReleaseManagedPack.BakedPackMode, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            syncResults.Add(new ActiveManagedPackRelease(binding, release, pack, ToProcessDefinition(binding, release.Lock, pack)));
+        }
+
+        _snapshot = new CachedSnapshot(syncResults, DateTimeOffset.UtcNow);
+        return syncResults;
     }
 
     private static bool TryGetCompletedResult<T>(Task<T> completed, out T value)

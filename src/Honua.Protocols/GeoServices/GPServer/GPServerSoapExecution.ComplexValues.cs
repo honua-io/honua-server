@@ -242,20 +242,56 @@ internal static partial class GPServerSoapExecution
         {
             case "esriFieldTypeOID" or "esriFieldTypeInteger" or "esriFieldTypeSmallInteger"
                 when schemaType is "int" or "short" or "long":
-                writer.WriteNumberValue(XmlConvert.ToInt64(text));
+                writer.WriteNumberValue(ReadXmlInt64(text));
                 break;
             case "esriFieldTypeDouble" or "esriFieldTypeSingle" when schemaType is "double" or "float":
-                writer.WriteNumberValue(Finite(XmlConvert.ToDouble(text)));
+                writer.WriteNumberValue(ReadXmlFiniteDouble(text));
                 break;
             case "esriFieldTypeString" or "esriFieldTypeGUID" or "esriFieldTypeGlobalID" when schemaType == "string":
                 writer.WriteStringValue(text);
                 break;
             case "esriFieldTypeDate" when schemaType == "dateTime":
                 // GSR JSON dates are epoch milliseconds, as accepted on the REST path.
-                writer.WriteNumberValue(XmlConvert.ToDateTimeOffset(text).ToUnixTimeMilliseconds());
+                writer.WriteNumberValue(ReadXmlDateTimeOffset(text).ToUnixTimeMilliseconds());
                 break;
             default:
                 throw Invalid($"RecordSet value type '{schemaType}' does not match field type '{fieldType}'.");
+        }
+    }
+
+    private static long ReadXmlInt64(string text)
+    {
+        try
+        {
+            return XmlConvert.ToInt64(text);
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException)
+        {
+            throw Invalid("RecordSet integer values must be valid 64-bit integers.");
+        }
+    }
+
+    private static double ReadXmlFiniteDouble(string text)
+    {
+        try
+        {
+            return Finite(XmlConvert.ToDouble(text));
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException)
+        {
+            throw Invalid("RecordSet numeric values must be valid finite numbers.");
+        }
+    }
+
+    private static DateTimeOffset ReadXmlDateTimeOffset(string text)
+    {
+        try
+        {
+            return XmlConvert.ToDateTimeOffset(text);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException)
+        {
+            throw Invalid("RecordSet date values must be valid ISO-8601 dateTime values.");
         }
     }
 
@@ -388,16 +424,16 @@ internal static partial class GPServerSoapExecution
         ValidateGeometrySpatialReference(point, shape);
         var ordinates = new List<double>(4)
         {
-            Finite(XmlConvert.ToDouble(RequiredScalar(point, "X"))),
-            Finite(XmlConvert.ToDouble(RequiredScalar(point, "Y")))
+            ReadXmlFiniteDouble(RequiredScalar(point, "X")),
+            ReadXmlFiniteDouble(RequiredScalar(point, "Y"))
         };
         if (shape.HasZ)
         {
-            ordinates.Add(Finite(XmlConvert.ToDouble(RequiredScalar(point, "Z"))));
+            ordinates.Add(ReadXmlFiniteDouble(RequiredScalar(point, "Z")));
         }
         if (shape.HasM)
         {
-            ordinates.Add(Finite(XmlConvert.ToDouble(RequiredScalar(point, "M"))));
+            ordinates.Add(ReadXmlFiniteDouble(RequiredScalar(point, "M")));
         }
         return [.. ordinates];
     }
