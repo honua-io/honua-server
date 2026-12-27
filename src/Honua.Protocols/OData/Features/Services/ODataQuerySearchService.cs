@@ -122,6 +122,11 @@ internal sealed class ODataQuerySearchService
             cancellationToken)
             .ConfigureAwait(false);
 
+    public Task<ODataSearchResult> HandleSearchAsync(
+        ODataSearchRequest request,
+        CancellationToken cancellationToken = default)
+        => _searchService.HandleSearchAsync(request, cancellationToken);
+
     public async Task<ODataSearchResult> HandleSearchAsync(
         int layerId,
         string searchExpression,
@@ -137,17 +142,17 @@ internal sealed class ODataQuerySearchService
         CancellationToken cancellationToken = default)
     {
         return await _searchService.HandleSearchAsync(
-            layerId,
-            searchExpression,
-            baseUrl,
-            top,
-            skip,
-            count,
-            filter,
-            orderby,
-            select,
-            expand,
-            context,
+            new ODataSearchRequest(layerId, searchExpression, baseUrl)
+            {
+                Top = top,
+                Skip = skip,
+                Count = count,
+                Filter = filter,
+                OrderBy = orderby,
+                Select = select,
+                Expand = expand,
+                Context = context
+            },
             cancellationToken);
     }
 

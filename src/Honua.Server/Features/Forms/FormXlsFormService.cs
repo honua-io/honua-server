@@ -53,8 +53,14 @@ internal sealed class FormXlsFormService
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, $"Layer {layerId} of service '{serviceId}' was not found or is not routable.");
         }
 
+        var idempotencyRead = Honua.Server.Features.Admin.AdminPreconditions.ReadIdempotencyKey(context);
+        if (idempotencyRead.Error is not null)
+        {
+            return idempotencyRead.Error;
+        }
+
         var upload = await FormXlsFormUpload.ReadAsync(context).ConfigureAwait(false);
-        return upload.Error ?? await ImportWorkbookAsync(context, upload.Content, target).ConfigureAwait(false);
+        return upload.Error ?? await ImportWorkbookAsync(context, new WorkbookImport(upload.Content, target, idempotencyRead.Key)).ConfigureAwait(false);
     }
 
     public async Task<IResult> ExportAsync(HttpContext context, string formId)
@@ -86,11 +92,13 @@ internal sealed class FormXlsFormService
         return Results.File(buffer.ToArray(), WorkbookContentType, fileName);
     }
 
-    private async Task<IResult> ImportWorkbookAsync(HttpContext context, byte[] content, FormXlsFormTarget target)
+    private sealed record WorkbookImport(byte[] Content, FormXlsFormTarget Target, string? IdempotencyKey);
+
+    private async Task<IResult> ImportWorkbookAsync(HttpContext context, WorkbookImport import)
     {
-        using var stream = new MemoryStream(content, writable: false);
+        using var stream = new MemoryStream(import.Content, writable: false);
         var workbook = XlsFormWorkbookIO.Read(stream);
-        var mapped = workbook.Value is null ? null : FormXlsFormImportMapper.ToPackage(workbook.Value, target);
+        var mapped = workbook.Value is null ? null : FormXlsFormImportMapper.ToPackage(workbook.Value, import.Target);
         if (mapped?.Value is null)
         {
             var diagnostics = mapped?.Diagnostics ?? workbook.Diagnostics;
@@ -99,7 +107,26 @@ internal sealed class FormXlsFormService
         }
 
         var actor = ActorResolver.Resolve(context, ActorResolution.SubjectOrName);
-        var version = await _store.SaveDraftAsync(mapped.Value, actor, context.RequestAborted).ConfigureAwait(false);
+        var idempotency = import.IdempotencyKey is null
+            ? null
+            : new FormCreateIdempotency
+            {
+                Scope = "forms.import_xlsform",
+                ActorHash = Honua.Server.Features.Admin.AdminPreconditions.HashActor(context),
+                Key = import.IdempotencyKey,
+                RequestHash = Honua.Server.Features.Admin.AdminPreconditions.HashSha256Hex(
+                    $"{import.Target.Definition.ServiceId}|{import.Target.Definition.LayerId}|{Honua.Server.Features.Admin.AdminPreconditions.HashSha256Hex(import.Content)}")
+            };
+        var created = await _store.SaveDraftIdempotentAsync(
+            new FormDraftCreateRequest { Package = mapped.Value, Actor = actor, Idempotency = idempotency },
+            context.RequestAborted).ConfigureAwait(false);
+        if (created.IsConflict || created.Version is null)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status409Conflict, "Idempotency-Key was already used with a different workbook import request.");
+        }
+
+        var version = created.Version;
         context.Response.Headers.ETag = version.ETag;
         context.Response.Headers.CacheControl = "no-store";
         await _events.ImportedAsync(context, version).ConfigureAwait(false);

@@ -164,32 +164,49 @@ internal sealed partial class ODataStreamingQueryHandler
             }
         }
 
-        using var response = new MemoryStream();
-        await using (var writer = new Utf8JsonWriter(response))
-        {
-            writer.WriteStartObject();
-            var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
-            if (ODataUtilityService.ShouldIncludeContext(context.Request, query.Format))
-            {
-                writer.WriteString("@odata.context", $"{baseUrl}/odata/$metadata#Features" + (snapshot.IsDelta ? "/$delta" : ""));
-            }
-            var page = SnapshotRows(snapshot);
-            if (query.Count == true) { writer.WriteNumber("@odata.count", page.Length); }
-            writer.WritePropertyName("value");
-            writer.WriteStartArray();
-            var end = Math.Min((long)offset + pageSize, page.Length);
-            for (var index = offset; index < end; index++) { page[index].WriteTo(writer); }
-            writer.WriteEndArray();
-            var hasMore = end < page.Length;
-            var token = $"v2.{snapshot.Id:N}.{(hasMore ? end : 0).ToString(CultureInfo.InvariantCulture)}.{(hasMore ? "p" : "t")}";
-            writer.WriteString(hasMore ? "@odata.nextLink" : "@odata.deltaLink", $"{baseUrl}{context.Request.Path}?$deltatoken={token}");
-            writer.WriteEndObject();
-            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
-        }
+        var bytes = await WriteDeltaResponseBytesAsync(
+            snapshot, (context, offset, pageSize, ODataUtilityService.GetBaseUrl(context.Request)), cancellationToken).ConfigureAwait(false);
         ODataCrsUtilities.SetFeatureResponseHeaders(context, resource.ReadSrid() ?? 4326);
         ODataUtilityService.ApplyTrackChangesPreference(context);
         HonuaTelemetry.SetSuccess(Activity.Current, (int)Math.Min(pageSize, SnapshotRows(snapshot).Length - offset));
-        return Results.Bytes(response.ToArray(), ODataUtilityService.GetODataContentType(context.Request, query.Format));
+        return Results.Bytes(bytes, ODataUtilityService.GetODataContentType(context.Request, query.Format));
+    }
+
+    private static async Task<byte[]> WriteDeltaResponseBytesAsync(
+        ODataQuerySnapshot snapshot,
+        (HttpContext Context, int Offset, int PageSize, string BaseUrl) pageSpec,
+        CancellationToken cancellationToken)
+    {
+        var context = pageSpec.Context;
+        var isV4 = ODataProtocolHeaders.GetResponseVersion(context) == ODataProtocolHeaders.V4CompatibleVersion;
+        var ieee754 = ODataProtocolHeaders.IsIeee754Compatible(context.Request, snapshot.Query.Format);
+        using var response = new MemoryStream();
+        await using var writer = new Utf8JsonWriter(response);
+        writer.WriteStartObject();
+        if (ODataUtilityService.ShouldIncludeContext(context.Request, snapshot.Query.Format))
+        {
+            writer.WriteString("@odata.context", $"{pageSpec.BaseUrl}/odata/$metadata#Features" + (snapshot.IsDelta ? "/$delta" : ""));
+        }
+        var page = SnapshotRows(snapshot);
+        if (snapshot.Query.Count == true)
+        {
+            if (ieee754) { writer.WriteString("@odata.count", page.Length.ToString(CultureInfo.InvariantCulture)); }
+            else { writer.WriteNumber("@odata.count", page.Length); }
+        }
+        writer.WritePropertyName("value");
+        writer.WriteStartArray();
+        var end = Math.Min((long)pageSpec.Offset + pageSpec.PageSize, page.Length);
+        for (var index = pageSpec.Offset; index < end; index++)
+        {
+            WriteDeltaRow(writer, page[index], (pageSpec.BaseUrl, snapshot.Query.LayerId, isV4, ieee754));
+        }
+        writer.WriteEndArray();
+        var hasMore = end < page.Length;
+        var token = $"v2.{snapshot.Id:N}.{(hasMore ? end : 0).ToString(CultureInfo.InvariantCulture)}.{(hasMore ? "p" : "t")}";
+        writer.WriteString(hasMore ? "@odata.nextLink" : "@odata.deltaLink", $"{pageSpec.BaseUrl}{context.Request.Path}?$deltatoken={token}");
+        writer.WriteEndObject();
+        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        return response.ToArray();
     }
 
     private sealed class DeltaSnapshotFeatureInput
@@ -217,6 +234,7 @@ internal sealed partial class ODataStreamingQueryHandler
             ComputeExpressions = input.Compute,
             GeometryService = _geometryService,
             PropertyTypes = ODataDynamicPropertyTypes.None,
+            Ieee754Compatible = ODataProtocolHeaders.IsIeee754Compatible(context.Request, input.Query.Format),
             CancellationToken = cancellationToken
         };
         var items = new List<JsonElement>(input.Items.Length);
@@ -240,13 +258,46 @@ internal sealed partial class ODataStreamingQueryHandler
         return (items.ToArray(), null);
     }
 
+    private static long ReadDeltaObjectId(JsonElement item)
+    {
+        var prop = item.GetProperty("ObjectId");
+        return prop.ValueKind == JsonValueKind.String
+            ? long.Parse(prop.GetString()!, CultureInfo.InvariantCulture)
+            : prop.GetInt64();
+    }
+
+    internal static void WriteDeltaRow(
+        Utf8JsonWriter writer,
+        JsonElement row,
+        (string BaseUrl, int LayerId, bool IsV4, bool Ieee754) options)
+    {
+        if (options.IsV4 && row.TryGetProperty("@removed", out var removed))
+        {
+            var objectId = row.GetProperty("ObjectId");
+            var idText = objectId.ValueKind == JsonValueKind.String
+                ? objectId.GetString()
+                : objectId.GetInt64().ToString(CultureInfo.InvariantCulture);
+            var reason = removed.TryGetProperty("reason", out var reasonProp) && reasonProp.ValueKind == JsonValueKind.String
+                ? reasonProp.GetString() ?? "changed"
+                : "changed";
+            writer.WriteStartObject();
+            writer.WriteString("@odata.context", $"{options.BaseUrl}/odata/$metadata#Features/$deletedEntity");
+            writer.WriteString("id", $"{options.BaseUrl}/odata/Features(LayerId={options.LayerId},ObjectId={idText})");
+            writer.WriteString("reason", reason);
+            writer.WriteEndObject();
+            return;
+        }
+
+        row.WriteTo(writer);
+    }
+
     internal static JsonElement[] SnapshotRows(ODataQuerySnapshot snapshot)
         => snapshot.IsDelta ? snapshot.Changes : snapshot.Items;
 
     internal static JsonElement[] ComputeDeltaChanges(JsonElement[] previous, JsonElement[] current, int layerId)
     {
-        var before = previous.ToDictionary(item => item.GetProperty("ObjectId").GetInt64());
-        var after = current.ToDictionary(item => item.GetProperty("ObjectId").GetInt64());
+        var before = previous.ToDictionary(ReadDeltaObjectId);
+        var after = current.ToDictionary(ReadDeltaObjectId);
         var changes = new List<JsonElement>();
         foreach (var id in before.Keys.Union(after.Keys).Order())
         {

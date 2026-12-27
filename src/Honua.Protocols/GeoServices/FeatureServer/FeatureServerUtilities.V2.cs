@@ -1003,12 +1003,14 @@ internal static partial class FeatureServerEndpoints
         => resource.SchemaFields.FirstOrDefault(field => !field.Hidden && field.Type == MetadataV2FieldType.Uuid &&
             field.Name.Equals(resource.Editing?.GlobalIdField, StringComparison.OrdinalIgnoreCase))?.Name;
 
+    // An attachment belongs to a feature, and a raster has none.
     internal static bool ResourceSupportsAttachmentsV2(MetadataV2Object resource)
     {
-        return resource.Editing?.SupportsAttachments ??
-               TryReadBoolAnnotation(resource.Metadata.Annotations, "honua.io/attachments") ??
-               TryReadBoolAnnotation(resource.Metadata.Annotations, "supportsAttachments") ??
-               false;
+        return resource.Type is not MetadataV2ObjectType.RasterDataset &&
+               (resource.Editing?.SupportsAttachments ??
+                TryReadBoolAnnotation(resource.Metadata.Annotations, "honua.io/attachments") ??
+                TryReadBoolAnnotation(resource.Metadata.Annotations, "supportsAttachments") ??
+                false);
     }
 
     private static bool IsPolygonalGeometryTypeV2(MetadataV2GeometryType geometryType)

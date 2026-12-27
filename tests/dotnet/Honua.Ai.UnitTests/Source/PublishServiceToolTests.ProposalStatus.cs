@@ -132,6 +132,22 @@ public sealed partial class PublishServiceToolTests
         status.TryGetProperty("executionPayload", out _).Should().BeFalse();
     }
 
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    [Endpoint("POST /mcp resources/read honua://proposals/{proposalId}")]
+    public async Task ProposalStatus_Proposer_OmitsOversizedExecutionPayload()
+    {
+        var oversized = new string('x', (8 * 1024) + 1);
+        var context = PublishProposalContext(
+            new Dictionary<string, string>(StringComparer.Ordinal),
+            OperationProposalStatus.AwaitingApproval,
+            options: new ProposalContextOptions { ExecutionPayload = oversized });
+
+        var status = await ReadProposalAsync(context);
+
+        status.TryGetProperty("executionPayload", out _).Should().BeFalse();
+    }
+
     private sealed class ProposalContextOptions
     {
         public IOperationProposalSettlement? Settlement { get; init; }
@@ -160,6 +176,7 @@ public sealed partial class PublishServiceToolTests
         {
             services.AddSingleton(store);
             services.AddSingleton(instances);
+            services.AddSingleton(PassThroughReviewView());
             services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
             if (options?.Settlement is { } settlement)
             {
@@ -173,6 +190,26 @@ public sealed partial class PublishServiceToolTests
         store.GetAsync(PublishProposalId, Arg.Any<CancellationToken>())
             .Returns(BuildProposal(context, (operation.OperationInstanceId, status), options));
         return context;
+    }
+
+    private static IProposalReviewView PassThroughReviewView()
+    {
+        var reviewView = Substitute.For<IProposalReviewView>();
+        reviewView.ForProposal(Arg.Any<OperationProposal>())
+            .Returns(call =>
+            {
+                var plan = call.Arg<OperationProposal>().Plan;
+                return new ProposalReviewContent
+                {
+                    Summary = plan.Summary,
+                    Diff = plan.Diff,
+                    DryRun = plan.DryRun,
+                    ExecutionPayload = plan.ExecutionPayload,
+                    Warnings = plan.Warnings,
+                    BlockingReasons = plan.BlockingReasons,
+                };
+            });
+        return reviewView;
     }
 
     private static void RegisterAdminAuthorization(IServiceCollection services)

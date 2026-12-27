@@ -591,7 +591,7 @@ public sealed class AuditFixServer_Batch1AuthOpsTests
     [Operation(Operations.Configuration)]
     public async Task NLQ01_AgentWorkspaceAuthorization_MarksAgentPrincipalAsDelegated()
     {
-        var roleStore = new InMemoryRoleStore();
+        var roleStore = new Honua.Server.Features.Admin.Services.InMemoryRoleStore();
         await using var provider = new ServiceCollection()
             .AddLogging()
             .AddSingleton<IRoleStore>(roleStore)

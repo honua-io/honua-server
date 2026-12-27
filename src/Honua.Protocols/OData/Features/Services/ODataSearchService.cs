@@ -23,10 +23,27 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.OData.Services;
 
+internal sealed record ODataSearchRequest(
+    int LayerId,
+    string SearchExpression,
+    string BaseUrl)
+{
+    public int? Top { get; init; }
+    public int? Skip { get; init; }
+    public bool? Count { get; init; }
+    public string? Filter { get; init; }
+    public string? OrderBy { get; init; }
+    public string? Select { get; init; }
+    public string? Expand { get; init; }
+    public BoundingBox? Bbox { get; init; }
+    public HttpContext? Context { get; init; }
+}
+
 internal sealed record ODataApplyRequest(
     int LayerId, string Expression, string? Filter, string BaseUrl, HttpContext? Context)
 {
     public ODataApplyResultOptions? ResultOptions { get; init; }
+    public BoundingBox? Bbox { get; init; }
 }
 
 internal readonly record struct ODataLayerReadRequest(
@@ -74,47 +91,27 @@ internal sealed partial class ODataSearchService
         _maxExpandedRows = dependencies.Options.Value.MaxPageSize;
     }
 
-    public async Task<ODataSearchResult> HandleSearchAsync(
-        int layerId,
-        string searchExpression,
-        string baseUrl,
-        int? top = null,
-        int? skip = null,
-        bool? count = null,
-        string? filter = null,
-        string? orderby = null,
-        string? select = null,
-        string? expand = null,
+    public Task<ODataSearchResult> HandleSearchAsync(
+        ODataSearchRequest request,
         CancellationToken cancellationToken = default)
-        => await HandleSearchAsync(
-            layerId,
-            searchExpression,
-            baseUrl,
-            top,
-            skip,
-            count,
-            filter,
-            orderby,
-            select,
-            expand,
-            context: null,
-            cancellationToken)
-            .ConfigureAwait(false);
+        => ExecuteSearchAsync(request, cancellationToken);
 
-    public async Task<ODataSearchResult> HandleSearchAsync(
-        int layerId,
-        string searchExpression,
-        string baseUrl,
-        int? top = null,
-        int? skip = null,
-        bool? count = null,
-        string? filter = null,
-        string? orderby = null,
-        string? select = null,
-        string? expand = null,
-        HttpContext? context = null,
-        CancellationToken cancellationToken = default)
+    private async Task<ODataSearchResult> ExecuteSearchAsync(
+        ODataSearchRequest request,
+        CancellationToken cancellationToken)
     {
+        var layerId = request.LayerId;
+        var searchExpression = request.SearchExpression;
+        var baseUrl = request.BaseUrl;
+        var top = request.Top;
+        var skip = request.Skip;
+        var count = request.Count;
+        var filter = request.Filter;
+        var orderby = request.OrderBy;
+        var select = request.Select;
+        var expand = request.Expand;
+        var context = request.Context;
+        var bbox = request.Bbox;
         if (string.IsNullOrWhiteSpace(searchExpression))
         {
             throw new ArgumentException("$search parameter is required.");
@@ -147,6 +144,7 @@ internal sealed partial class ODataSearchService
             select,
             expand,
             count,
+            bbox: bbox,
             cancellationToken: cancellationToken, publicLayerId: resolvedLayer.PublicLayerId).ConfigureAwait(false);
         if (queryError != null)
         {
@@ -307,21 +305,36 @@ internal sealed partial class ODataSearchService
             .Prepend(filter);
         await ThrowOnUnsupportedSridAsync(applyFilters, cancellationToken).ConfigureAwait(false);
 
-        // Use existing aggregation handler for processing
-        var reader = resolvedLayer.Reader;
+        var result = await RunApplyHandlerAsync(request, (resolvedLayer, resource, aggregation), cancellationToken).ConfigureAwait(false);
+        var shapeOptions = request.ResultOptions is { Filter.Length: > 0 } opts
+            ? opts with { ApplyFilter = _queryService.ApplyBasicFilter }
+            : request.ResultOptions;
+        return ODataApplyResultShaper.Shape(
+            result,
+            new(aggregation, ODataDecimalText.FieldsOf(resource)),
+            shapeOptions);
+    }
+
+    [RequiresPublishedLayerScope]
+    private Task<ODataAggregationResult> RunApplyHandlerAsync(
+        ODataApplyRequest request,
+        (ResolvedODataLayer Layer, MetadataV2Object Resource, ParsedAggregation Aggregation) context,
+        CancellationToken cancellationToken)
+    {
+        var reader = context.Layer.Reader;
         var stream = ReferenceEquals(reader, _featureReader)
             ? _streamingFeatureStore
             : reader as IStreamingFeatureStore;
         var handler = new ODataAggregationHandler(reader, stream, _queryService, _maxApplyInputRows);
-        var result = await handler.ProcessAggregationAsync(
-            resolvedLayer.StorageLayerId,
-            resource,
-            applyExpression,
-            filter,
-            baseUrl,
-            resolvedLayer.PublicLayerId,
+        return handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(context.Layer.StorageLayerId, context.Resource, request.Expression)
+            {
+                BaseUrl = request.BaseUrl,
+                Filter = request.Filter,
+                PublicLayerId = context.Layer.PublicLayerId,
+                Bbox = request.Bbox
+            },
             cancellationToken);
-        return ODataApplyResultShaper.Shape(result, new(aggregation, ODataDecimalText.FieldsOf(resource)), request.ResultOptions);
     }
 
     private static ParsedAggregation[] ParseApplyPipeline(string applyExpression)
@@ -346,66 +359,6 @@ internal sealed partial class ODataSearchService
         {
             throw new ArgumentException(sridError);
         }
-    }
-
-    private static List<List<(string term, bool isNegated, bool isPhrase)>> ParseSearchExpression(string search)
-    {
-        var termGroups = new List<List<(string term, bool isNegated, bool isPhrase)>>();
-        var currentGroup = new List<(string term, bool isNegated, bool isPhrase)>();
-        var negate = false;
-
-        var tokenMatches = SearchTokenRegex().Matches(search);
-
-        // Not rewritten as `.Select(...)`: beyond mapping match -> token, this loop carries
-        // mutable parser state (currentGroup/negate/termGroups) across iterations and throws
-        // on overlong terms, so a LINQ projection would not simplify it.
-        foreach (var token in (tokenMatches).Select(match => match.Value))
-        {
-
-            if (token.Equals("OR", StringComparison.OrdinalIgnoreCase))
-            {
-                if (currentGroup.Count > 0)
-                {
-                    termGroups.Add(currentGroup);
-                    currentGroup = new List<(string term, bool isNegated, bool isPhrase)>();
-                }
-                negate = false;
-                continue;
-            }
-
-            if (token.Equals("AND", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (token.Equals("NOT", StringComparison.OrdinalIgnoreCase))
-            {
-                negate = true;
-                continue;
-            }
-
-            var isPhrase = token.Length >= 2 && token.StartsWith('"') && token.EndsWith('"');
-            var term = isPhrase ? token[1..^1] : token.Trim('(', ')');
-
-            if (!string.IsNullOrWhiteSpace(term))
-            {
-                if (term.Length > MaxSearchTermLength)
-                {
-                    throw new ArgumentException(
-                        $"$search term length exceeds {MaxSearchTermLength} characters.");
-                }
-
-                currentGroup.Add((term, negate, isPhrase));
-                negate = false;
-            }
-        }
-
-        if (currentGroup.Count > 0)
-        {
-            termGroups.Add(currentGroup);
-        }
-
-        return termGroups;
     }
 
     private static SqlFragment BuildTextSearchCondition(
@@ -733,12 +686,7 @@ internal sealed partial class ODataSearchService
             var metadataName = ODataUtilityService.BuildRelationshipMetadataNameForV2(
                 relationship.Name,
                 relationship.Id);
-            if (!TryGetExpandRelationshipOptions(
-                    relationshipOptions,
-                    relationship.Name,
-                    sanitizedName,
-                    metadataName,
-                    out var expandOptions))
+            if (FindExpandRelationshipOptions(relationshipOptions, (relationship.Name, sanitizedName, metadataName)) is not { } expandOptions)
             {
                 continue;
             }
@@ -832,7 +780,7 @@ internal sealed partial class ODataSearchService
         };
     }
 
-    private sealed record ExpandRelationshipOptions(string Name, HashSet<string>? SelectFields);
+    internal sealed record ExpandRelationshipOptions(string Name, HashSet<string>? SelectFields);
 
     // Skipping an unknown name would leave @odata.context claiming an expansion that is absent.
     private static void EnsureExpandTargetsExist(
@@ -854,7 +802,7 @@ internal sealed partial class ODataSearchService
         }
     }
 
-    private static Dictionary<string, ExpandRelationshipOptions> ParseExpandRelationshipOptions(string expand)
+    internal static Dictionary<string, ExpandRelationshipOptions> ParseExpandRelationshipOptions(string expand)
     {
         var optionsByName = new Dictionary<string, ExpandRelationshipOptions>(StringComparer.OrdinalIgnoreCase);
         if (string.IsNullOrWhiteSpace(expand))
@@ -909,7 +857,7 @@ internal sealed partial class ODataSearchService
             var separator = option.IndexOf('=', StringComparison.Ordinal);
             if (separator <= 0)
             {
-                continue;
+                throw new ArgumentException($"Invalid option '{option}' inside $expand.");
             }
 
             var key = option[..separator].Trim();
@@ -920,7 +868,7 @@ internal sealed partial class ODataSearchService
 
             if (!key.Equals("$select", StringComparison.OrdinalIgnoreCase))
             {
-                continue;
+                throw new ArgumentException($"Option '{key}' is not supported inside $expand.");
             }
 
             var value = option[(separator + 1)..];
@@ -935,36 +883,24 @@ internal sealed partial class ODataSearchService
             : null;
     }
 
-    private static bool TryGetExpandRelationshipOptions(
-        IReadOnlyDictionary<string, ExpandRelationshipOptions> optionsByName,
-        string relationshipName,
-        string sanitizedName,
-        string metadataName,
-        out ExpandRelationshipOptions options)
+    private static ExpandRelationshipOptions? FindExpandRelationshipOptions(
+        Dictionary<string, ExpandRelationshipOptions> optionsByName,
+        (string RelationshipName, string SanitizedName, string MetadataName) names)
     {
-        if (optionsByName.TryGetValue(relationshipName, out var relationshipOptions))
+        if (optionsByName.TryGetValue(names.RelationshipName, out var relationshipOptions))
         {
-            options = relationshipOptions;
-            return true;
+            return relationshipOptions;
         }
 
-        if (optionsByName.TryGetValue(sanitizedName, out var sanitizedOptions))
+        if (optionsByName.TryGetValue(names.SanitizedName, out var sanitizedOptions))
         {
-            options = sanitizedOptions;
-            return true;
+            return sanitizedOptions;
         }
 
-        if (optionsByName.TryGetValue(metadataName, out var metadataOptions))
-        {
-            options = metadataOptions;
-            return true;
-        }
-
-        options = null!;
-        return false;
+        return optionsByName.TryGetValue(names.MetadataName, out var metadataOptions) ? metadataOptions : null;
     }
 
-    [GeneratedRegex(@"""[^""]+""|\S+", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"""[^""]+""|\(|\)|[^\s()""]+", RegexOptions.CultureInvariant)]
     private static partial Regex SearchTokenRegex();
 
     private static partial class Log

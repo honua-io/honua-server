@@ -19,6 +19,7 @@ internal sealed partial class CacheRefreshCoordinator : BackgroundService, ICach
     // NotifyInvalidation either marks a live key or finds it already cleaned up.
     private readonly ConcurrentDictionary<string, byte> _pendingKeys = new(StringComparer.Ordinal);
     private readonly CacheRefreshBackoff _retryBackoff;
+    private readonly TimeProvider _timeProvider;
     private readonly CacheOptions _options;
     private readonly IPerformanceMonitor _performanceMonitor;
     private readonly ILogger<CacheRefreshCoordinator> _logger;
@@ -33,7 +34,8 @@ internal sealed partial class CacheRefreshCoordinator : BackgroundService, ICach
         TimeProvider? timeProvider = null)
     {
         _options = options.Value;
-        _retryBackoff = new CacheRefreshBackoff(timeProvider ?? TimeProvider.System);
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _retryBackoff = new CacheRefreshBackoff(_timeProvider);
         _performanceMonitor = performanceMonitor;
         _logger = logger;
 
@@ -140,8 +142,10 @@ internal sealed partial class CacheRefreshCoordinator : BackgroundService, ICach
     {
         try
         {
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            timeoutCts.CancelAfter(_options.RefreshTimeout);
+            using var timeoutCts = new CancellationTokenSource(_options.RefreshTimeout, _timeProvider);
+            using var stopRegistration = stoppingToken.Register(
+                static state => ((CancellationTokenSource)state!).Cancel(),
+                timeoutCts);
 
             using var scope = _performanceMonitor.StartOperation("cache_background_refresh")
                 .WithTag("cache_type", MetricsCacheType)

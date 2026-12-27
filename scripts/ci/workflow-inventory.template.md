@@ -998,12 +998,13 @@ hosted runners (run 44271438677, all 225 shards, no larger runner size) against
 193-327 minutes on the six `honua-heavy` runners. The matrix stays on one pool.
 
 A full run of the default branch also sends a share of its shards to idle
-`honua-light` runners in a second matrix, `server-tests-light`, with the same
-steps and check names. `shard-runner-split` runs hosted beside Build, reads the
+runners in the dedicated `HONUA_LIGHT_SHARD_RUNNER` pool in a second matrix,
+`server-tests-light`, with the same steps and check names. `shard-runner-split`
+runs hosted beside Build only when `HONUA_LIGHT_SHARD_RUNNER` is set, reads the
 light host's heartbeat (`scripts/ci/select-full-run-light-runners.sh`, read-only,
 bounded) and splits the selection with `scripts/ci/split-full-run-shards.py`
 under `.github/ci-shards.json` `full_run_light_placement`: `reserve_idle` runners
-stay free for the review, hygiene and docs workflows on that pool, at most
+stay free for other work on that pool, at most
 `max_runners` take shards, and the shortest shards go light while
 `dispatch_rank * slowdown` over those runners drains no later than the hosted
 remainder over `hosted_parallel`. The longest shard stays hosted. A missing
@@ -1211,9 +1212,14 @@ Operator Eval children keep Ryuk and PostGIS 17, and Core and Cloud Contracts ch
 Repository hygiene, Clean code, Runner label lint, Review Gate Attestation,
 Review Event Bridge and OpenAPI drift/governance use the fork-guarded
 `HONUA_LIGHT_RUNNER` JSON selector with
-`ubuntu-latest` fallback. The shared reusable workflows must be pinned to a
-revision supporting that selector. Each local shell job establishes `TMPDIR`,
-`TEMP` and `TMP` from `RUNNER_TEMP` before checkout. Clearing the variable affects
+`ubuntu-latest` fallback; jobs on `HONUA_LIGHT_RUNNER` declare no service or
+job containers. Full-run test shards (`server-tests-light`) and their planner
+(`shard-runner-split`) follow the separate fork-guarded
+`HONUA_LIGHT_SHARD_RUNNER` selector so `HONUA_LIGHT_RUNNER` can target small
+containerless runners. Leaving `HONUA_LIGHT_SHARD_RUNNER` unset keeps every
+shard on the runners used today. The shared reusable workflows must be pinned to a
+revision supporting `HONUA_LIGHT_RUNNER`. Each local shell job establishes `TMPDIR`,
+`TEMP` and `TMP` from `RUNNER_TEMP` before checkout. Clearing either variable affects
 new jobs; it does not migrate queued or running jobs.
 
 OpenAPI Contract Governance includes `scripts/ci/lib/python-resolve.sh` in its

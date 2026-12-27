@@ -125,6 +125,87 @@ public partial class ScimProvisioningEndpointsTests
     }
 
     [IntegrationTest]
+    [Endpoint("PUT /scim/v2/Users/{id}")]
+    public async Task ReplaceUser_WithoutActive_PreservesStoredActiveState()
+    {
+        var userName = $"preserve-active-{Guid.NewGuid():N}@example.com";
+        await CreateUserAsync(userName);
+
+        using var activeUpdate = await SendRawAsync(
+            HttpMethod.Put,
+            $"/scim/v2/Users/{userName}",
+            $$"""{"userName":"{{userName}}","externalId":"oidc|{{userName}}","displayName":"Still Active"}""");
+        Assert.Equal(HttpStatusCode.OK, activeUpdate.StatusCode);
+        Assert.True((await ReadAsync(activeUpdate)).GetProperty("active").GetBoolean());
+        Assert.True((await StoredUserAsync(userName)).IsActive);
+
+        using var deactivated = await PatchRawAsync(
+            $"/scim/v2/Users/{userName}",
+            """{"op":"replace","path":"active","value":false}""");
+        Assert.Equal(HttpStatusCode.OK, deactivated.StatusCode);
+        Assert.False((await StoredUserAsync(userName)).IsActive);
+
+        using var inactiveUpdate = await SendRawAsync(
+            HttpMethod.Put,
+            $"/scim/v2/Users/{userName}",
+            $$"""{"userName":"{{userName}}","externalId":"oidc|{{userName}}","displayName":"Still Inactive"}""");
+        Assert.Equal(HttpStatusCode.OK, inactiveUpdate.StatusCode);
+        var updated = await ReadAsync(inactiveUpdate);
+        Assert.Equal(JsonValueKind.False, updated.GetProperty("active").ValueKind);
+        Assert.Equal("Still Inactive", updated.GetProperty("displayName").GetString());
+        Assert.False((await StoredUserAsync(userName)).IsActive);
+    }
+
+    [IntegrationTheory]
+    [Endpoint("POST /scim/v2/Users")]
+    [Endpoint("PUT /scim/v2/Users/{id}")]
+    [InlineData("[null]")]
+    [InlineData("[null,{\"value\":\"valid@example.com\"}]")]
+    [InlineData("[{\"value\":\"valid@example.com\"},null]")]
+    public async Task UserWrite_NullEmailEntry_ReturnsInvalidValue(string emailsJson)
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        string newUser = $"null-email-new-{suffix}@example.com", existing = $"null-email-existing-{suffix}@example.com";
+        await CreateUserAsync(existing);
+
+        using var create = await SendRawAsync(
+            HttpMethod.Post,
+            "/scim/v2/Users",
+            $$"""{"userName":"{{newUser}}","externalId":"oidc|{{newUser}}","emails":{{emailsJson}}}""");
+        await AssertInvalidValueAsync(create);
+        Assert.Null(await _fixture.Services.GetRequiredService<IUserStore>().GetUserAsync(newUser));
+
+        using var replace = await SendRawAsync(
+            HttpMethod.Put,
+            $"/scim/v2/Users/{existing}",
+            $$"""{"userName":"{{existing}}","externalId":"oidc|{{existing}}","emails":{{emailsJson}}}""");
+        await AssertInvalidValueAsync(replace);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PATCH /scim/v2/Users/{id}")]
+    [Endpoint("PATCH /scim/v2/Groups/{id}")]
+    public async Task Patch_NullOperationEntry_ReturnsInvalidValue()
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        string userName = $"null-op-{suffix}@example.com", groupName = $"null-op-{suffix}";
+        await CreateUserAsync(userName);
+        using var created = await SendRawAsync(
+            HttpMethod.Post,
+            "/scim/v2/Groups",
+            $$"""{"displayName":"{{groupName}}","members":[{"value":"{{userName}}"}]}""");
+        var groupId = (await ReadAsync(created)).GetProperty("id").GetString()!;
+
+        using var userPatch = await PatchRawAsync($"/scim/v2/Users/{userName}", "null");
+        await AssertInvalidValueAsync(userPatch);
+        Assert.True((await StoredUserAsync(userName)).IsActive);
+
+        using var groupPatch = await PatchRawAsync($"/scim/v2/Groups/{groupId}", "null");
+        await AssertInvalidValueAsync(groupPatch);
+        Assert.Equal([userName], await ReadMemberIdsAsync(groupId));
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /scim/v2/Users")]
     [Endpoint("GET /scim/v2/Groups")]
     public async Task Lookup_BeforeAndAfterCreate_AnswersWithTheStandardListNames()

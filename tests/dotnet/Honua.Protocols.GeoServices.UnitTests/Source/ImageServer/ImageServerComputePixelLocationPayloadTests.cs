@@ -74,6 +74,22 @@ public sealed class ImageServerComputePixelLocationPayloadTests
             context, result, StatusCodes.Status400BadRequest);
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputePixelLocationAsync_TooManyDistinctSourceSrids_ReturnsBadRequest()
+    {
+        var points = string.Join(
+            ",",
+            Enumerable.Range(0, 9).Select(i => $"{{\"x\":{i},\"y\":{i},\"spatialReference\":{{\"wkid\":{32601 + i}}}}}"));
+        var context = ImageServerTestFixtures.CreateContext(Path);
+
+        var result = await CreateHandler().ComputePixelLocationAsync(
+            context, 1, Values($"[{points}]"), CancellationToken.None);
+
+        await GeoServicesErrorAssertions.AssertGeoServicesErrorAsync(
+            context, result, StatusCodes.Status400BadRequest);
+    }
+
     private static Dictionary<string, StringValues> Values(string geometries)
         => new()
         {

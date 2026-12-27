@@ -52,8 +52,8 @@ public sealed class CogRegistrationTileTests
                 "/rest/services/imagery-a/ImageServer/tile/8/0/0?format=" + (sharedJpegTables ? "jpg" : "png"));
             if (sharedJpegTables)
             {
-                // DEFLATE bytes relabelled as JPEG with empty tables: no frame, so never image/jpeg.
-                await ownTile.AssertGeoServicesErrorAsync(404);
+                // DEFLATE bytes relabelled as JPEG with empty tables: ReadFailed surfaces as 503, never image/jpeg.
+                await ownTile.AssertGeoServicesErrorAsync(503);
                 ownTile.Content.Headers.ContentType!.MediaType.Should().NotBe("image/jpeg");
             }
             else

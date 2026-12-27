@@ -309,13 +309,22 @@ internal sealed class GroundingService : IGroundingService
             ? []
             : await ReadableMetadataCatalog.GetPublicationsAsync(context, snapshot, cancellationToken).ConfigureAwait(false);
         var layerCandidates = MetadataV2GroundingCatalog.BuildLayers(snapshot, publications)
-            .Select(l => new LayerCandidate(l.LayerId, l.Name, l.Description))
+            .Select(l => new LayerCandidate(l.LayerId, l.Name, l.Description)
+            {
+                Title = l.Title,
+                ServiceId = l.ServiceId,
+                ServiceLayerIndex = l.ServiceLayerIndex
+            })
             .ToArray();
         IReadOnlyList<MetadataV2Service> services = context is null
             ? []
             : await ReadableMetadataCatalog.GetServicesAsync(context, publications, cancellationToken).ConfigureAwait(false);
         var serviceCandidates = services
-            .Select(s => new ServiceCandidate(s.Metadata.Name, s.Metadata.Description))
+            .Select(s => new ServiceCandidate(s.Metadata.Name, s.Metadata.Description)
+            {
+                Title = string.IsNullOrWhiteSpace(s.Metadata.Title) ? s.Metadata.Name : s.Metadata.Title,
+                ServiceId = s.Metadata.Id
+            })
             .Where(s => !string.IsNullOrWhiteSpace(s.Name))
             .ToArray();
 
