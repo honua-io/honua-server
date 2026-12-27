@@ -79,9 +79,16 @@ public sealed partial class PublishedOperationImplementationTests : IAsyncLifeti
         HasSuccessAnswer(document.RootElement, "updateServiceTimeInfo").Should().BeFalse();
     }
 
-    private static string UnknownResourcePath(string path) =>
-        RouteParameter().Replace(path, static parameter =>
-            parameter.Groups[1].Value is "storageLayerId" or "serviceLayerIndex" ? UnknownNumber : UnknownIdentifier);
+    private static string UnknownResourcePath(string path)
+    {
+        var numericIdRoute = path.StartsWith("/zarr-stores/", StringComparison.Ordinal)
+            || path.StartsWith("/cloud-rasters/", StringComparison.Ordinal);
+        return RouteParameter().Replace(path, parameter =>
+            parameter.Groups[1].Value is "storageLayerId" or "serviceLayerIndex"
+                || (numericIdRoute && parameter.Groups[1].Value == "id")
+                ? UnknownNumber
+                : UnknownIdentifier);
+    }
 
     private static bool HasSuccessAnswer(JsonElement root, string openApiOperationId) =>
         AdminApiOperationCatalog.FindOperation(root, openApiOperationId).GetProperty("responses").EnumerateObject()

@@ -9,6 +9,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
+using Honua.Server.Features.Operations;
 using Honua.Server.Features.Protocols.Zarr.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -50,7 +51,9 @@ internal static class ZarrEndpoints
             .RequireAdminAuthorization()
             .RequirePlatformAdminAuthorization();
 
-        group.MapPost("/", HandleRegister)
+        var register = AdminHttpOperationRouteBinding.ForOperate("admin.zarr-stores.register", "/zarr-stores");
+        group.MapMethods(register.RoutePattern, register.Methods, HandleRegister)
+            .WithAdminOperation(register.Definition)
             .WithDisplayName("Register Zarr Store")
             .WithSummary("Register a Zarr coverage store for read-only serving");
 
@@ -62,11 +65,15 @@ internal static class ZarrEndpoints
             .WithDisplayName("Get Zarr Store")
             .WithSummary("Get registration details for a Zarr store");
 
-        group.MapDelete("/{id:long}", HandleDelete)
+        var unregister = AdminHttpOperationRouteBinding.ForOperate("admin.zarr-stores.unregister", "/zarr-stores", "/{id:long}");
+        group.MapMethods(unregister.RoutePattern, unregister.Methods, HandleDelete)
+            .WithAdminOperation(unregister.Definition)
             .WithDisplayName("Unregister Zarr Store")
             .WithSummary("Unregister a Zarr store");
 
-        group.MapPost("/{id:long}/refresh", HandleRefresh)
+        var refresh = AdminHttpOperationRouteBinding.ForOperate("admin.zarr-stores.refresh", "/zarr-stores", "/{id:long}/refresh");
+        group.MapMethods(refresh.RoutePattern, refresh.Methods, HandleRefresh)
+            .WithAdminOperation(refresh.Definition)
             .WithDisplayName("Refresh Zarr Metadata")
             .WithSummary("Re-scan Zarr metadata from the backing store");
     }

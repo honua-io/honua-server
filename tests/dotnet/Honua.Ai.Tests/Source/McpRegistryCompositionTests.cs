@@ -268,9 +268,9 @@ public sealed class McpRegistryCompositionTests
     {
         // The explicit full-catalog opt-in publishes every eligible
         // descriptor publishes except the audited exclusions and hand-authored duplicates.
-        const int ExpectedCatalogAdminOperations = 138;
+        const int ExpectedCatalogAdminOperations = 144;
         const int ExpectedExclusionsInCatalog = 11;
-        const int ExpectedPublishedAdminTools = 127;
+        const int ExpectedPublishedAdminTools = 133;
 
         await using var provider = BuildProductionOperationsComposition(new Dictionary<string, string?>
         {
