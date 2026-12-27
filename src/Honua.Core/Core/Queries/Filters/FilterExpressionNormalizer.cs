@@ -305,13 +305,17 @@ public static partial class FilterExpressionNormalizer
             throw UnknownFilterFieldException.ForProperty(property.PropertyName);
         }
 
+        if (literal.Type == LiteralType.Null)
+        {
+            return literal;
+        }
+
         return fieldType switch
         {
             MetadataV2FieldType.String => CoerceStringLiteral(literal),
             MetadataV2FieldType.Uuid => CoerceUuidLiteral(property.PropertyName, literal),
             MetadataV2FieldType.DateTime => CoerceDateTimeLiteral(property.PropertyName, literal),
-            MetadataV2FieldType.TimestampOffset => literal.Type == LiteralType.Null
-                ? literal : CoerceDateTimeLiteral(property.PropertyName, literal),
+            MetadataV2FieldType.TimestampOffset => CoerceDateTimeLiteral(property.PropertyName, literal),
             MetadataV2FieldType.Decimal => CoerceDecimalLiteral(property.PropertyName, literal),
             MetadataV2FieldType.Date => CoerceDateLiteral(property.PropertyName, literal),
             MetadataV2FieldType.Time => CoerceTimeLiteral(property.PropertyName, literal),

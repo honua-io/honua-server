@@ -519,3 +519,66 @@ public class CachingDatabaseConnectionProviderTests : IDisposable
         GC.SuppressFinalize(this);
     }
 }
+
+public sealed class PreparedStatementCacheMemoryTests
+{
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void ResolveConnectionPolicy_DynamicConnectionString_IsNotPinnedPastCallerLifetime()
+    {
+        using var cache = new PreparedStatementCache(
+            Options.Create(new QueryCacheOptions()),
+            NullLogger<PreparedStatementCache>.Instance);
+
+        var weakRef = CachePolicyForDynamicConnectionString(cache);
+
+        for (var i = 0; i < 3; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        weakRef.TryGetTarget(out _).Should().BeFalse(
+            "cached policies must not pin dynamically rotated connection strings containing credentials");
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void UntrackConnectionStatement_LastStatementRemoved_DeletesEmptyConnectionEntry()
+    {
+        using var cache = new PreparedStatementCache(
+            Options.Create(new QueryCacheOptions()),
+            NullLogger<PreparedStatementCache>.Instance);
+
+        var track = typeof(PreparedStatementCache).GetMethod(
+            "TrackConnectionStatement",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var untrack = typeof(PreparedStatementCache).GetMethod(
+            "UntrackConnectionStatement",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var statementsField = typeof(PreparedStatementCache).GetField(
+            "_connectionStatements",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+        var key = (ConnectionId: 4242, StatementHash: PreparedStatementCache.StatementHash.Compute("SELECT 1"));
+        track.Invoke(cache, [key]);
+        var statements = (System.Collections.ICollection)statementsField.GetValue(cache)!;
+        statements.Count.Should().Be(1);
+
+        untrack.Invoke(cache, [key]);
+        statements.Count.Should().Be(0);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<string> CachePolicyForDynamicConnectionString(PreparedStatementCache cache)
+    {
+        var dynamicPassword = Guid.NewGuid().ToString("N");
+        var connectionString = $"Host=localhost;Database=honua;Username=u;Password={dynamicPassword}";
+        using var connection = new NpgsqlConnection(connectionString);
+        var resolve = typeof(PreparedStatementCache).GetMethod(
+            "ResolveConnectionPolicy",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        resolve.Invoke(cache, [connection]);
+        return new WeakReference<string>(connection.ConnectionString);
+    }
+}
