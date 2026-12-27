@@ -119,7 +119,8 @@ internal sealed partial class ZarrCoverageService
             Domain = CreateDomain(metadata, primary, georeferenced),
             DomainSet = domainSet,
             RangeType = domainSet is null ? null : CreateGeoTiffRangeType(primary),
-            DefaultFields = metadata.Arrays.Select(static array => array.Name).ToImmutableArray()
+            DefaultFields = metadata.Arrays.Select(static array => array.Name).ToImmutableArray(),
+            GeoZarr = CreateGeoZarrDescriptor(metadata),
         };
     }
 
