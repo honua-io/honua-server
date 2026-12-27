@@ -182,7 +182,8 @@ internal sealed class MetadataV2ImageServerLayerResolver(
         var candidate = candidates
             .Where(static candidate =>
                 candidate.Service is not null &&
-                MetadataV2ServiceProtocols.IsProtocolEnabled(candidate.Service, MetadataV2ServiceProtocols.ImageServer))
+                MetadataV2ServiceProtocols.IsProtocolEnabled(
+                    candidate.Service, candidate.Publication, MetadataV2ServiceProtocols.ImageServer))
             .OrderByDescending(static candidate => candidate.Publication.IsPrimary)
             .ThenBy(static candidate => candidate.Service!.Metadata.Name, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
@@ -234,8 +235,8 @@ internal sealed class MetadataV2ImageServerLayerResolver(
         var snapshot = await metadataGraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         if (!snapshot.Index.ServicesById.TryGetValue(serviceId, out var service)
             || !service.IsRoutable()
-            || !MetadataV2ServiceProtocols.IsProtocolEnabled(service, MetadataV2ServiceProtocols.ImageServer)
             || !snapshot.Index.PublicationsById.TryGetValue(publicationId, out var publication)
+            || !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, MetadataV2ServiceProtocols.ImageServer)
             || !snapshot.IsRoutable(publication, MetadataV2ServiceProtocols.ImageServer)
             || !string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal)
             || publication.LayerIndex != expectedPublicationLayerIndex
