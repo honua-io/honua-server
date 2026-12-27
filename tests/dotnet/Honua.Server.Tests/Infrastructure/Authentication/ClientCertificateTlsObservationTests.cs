@@ -199,7 +199,7 @@ public sealed class ClientCertificateTlsObservationTests
         return request.CreateSelfSigned(now.AddDays(-2), expired ? now.AddDays(-1) : now.AddDays(1));
     }
 
-    private sealed class RecordingLogger : ILogger
+    internal sealed class RecordingLogger : ILogger
     {
         public List<Dictionary<string, object?>> Events { get; } = [];
         public bool ThrowOnLog { get; init; }
