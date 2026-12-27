@@ -1,0 +1,92 @@
+name: OGC API Maps 1.0 CITE Diagnostic
+
+# Tier: nightly diagnostic lane (never a per-PR job).
+# Runs the pinned opengeospatial/ets-ogcapi-maps10 suite against an exact
+# Honua Server candidate image or checkout, preserving raw TeamEngine output
+# and digest-bound serve.ogc-api-maps diagnostic evidence.
+
+on:
+  schedule:
+    - cron: '25 5 * * *'
+  workflow_dispatch:
+    inputs:
+      server_image:
+        description: Optional immutable Honua Server image digest (image@sha256:...)
+        required: false
+        default: ''
+        type: string
+      source_sha:
+        description: Full Honua source SHA represented by server_image
+        required: false
+        default: ''
+        type: string
+  workflow_call:
+    inputs:
+      server_image:
+        required: false
+        default: ''
+        type: string
+      source_sha:
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  validate-inputs:
+    name: Validate Maps 1.0 ETS pin and candidate inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out honua-server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Validate pinned Maps 1.0 ETS metadata and run unit tests
+        run: |
+          python3 -m pip install --quiet PyYAML
+          python3 scripts/conformance/maps/evaluate_maps10.py --check-pin
+          python3 -m unittest discover -s scripts/conformance/maps/tests -v
+
+      - name: Reject mutable candidate image tags or partial source SHAs
+        env:
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          if [[ -n "$SERVER_IMAGE" ]]; then
+            if [[ ! "$SERVER_IMAGE" =~ ^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$ ]]; then
+              echo '::error::server_image must be a canonical lowercase immutable image@sha256 digest reference'
+              exit 1
+            fi
+            if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo '::error::source_sha must be the full lowercase source commit represented by server_image'
+              exit 1
+            fi
+          elif [[ -n "$SOURCE_SHA" && ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::source_sha must be a full lowercase 40-char git SHA'
+            exit 1
+          fi
+
+  cite:
+    needs: validate-inputs
+    uses: ./.github/workflows/cite-conformance-common.yml
+    with:
+      suite: ogcapi-maps10
+      display-name: OGC API Maps 1.0
+      runner-script: ./scripts/conformance/maps/run-cite-maps-tests.sh
+      results-dir: cite-maps-results
+      summary-file: cite-maps-summary.md
+      timeout-seconds: 2400
+      job-timeout-minutes: 50
+      cite-profile: diagnostic
+      tested-honua-git-sha: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
+      honua-image: ${{ inputs.server_image || '' }}
+      extra-artifact-paths: docker/cite/ogc-api-maps/config/
+      diagnostic-only: true
