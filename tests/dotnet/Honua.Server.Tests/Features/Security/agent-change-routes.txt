@@ -50,6 +50,7 @@ DELETE /api/v{version:apiVersion}/admin/performance/enhanced/cache/invalidate
 DELETE /api/v{version:apiVersion}/admin/rate-limits/{id:guid}
 DELETE /api/v{version:apiVersion}/admin/rls-policies/{id:guid}
 DELETE /api/v{version:apiVersion}/admin/roles/{id:guid}
+DELETE /api/v{version:apiVersion}/admin/scenes/jobs/{jobId}
 DELETE /api/v{version:apiVersion}/admin/scenes/{id:guid}
 DELETE /api/v{version:apiVersion}/admin/security/client-certificates/profiles/{profileId}
 DELETE /api/v{version:apiVersion}/admin/security/client-certificates/profiles/{profileId}/mappings/{mappingId}

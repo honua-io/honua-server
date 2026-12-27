@@ -68,7 +68,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // The source and filter builders themselves decide, so nothing they add can be counted as the whole table.
     private bool IsWholeTable(FeatureQuery query)
     {
-        if (query.SpatialFilter is not null || !HasOnlySpatialPredicate(query))
+        if (_mapping.IsSqlQuery || query.SpatialFilter is not null || !HasOnlySpatialPredicate(query))
         {
             return false;
         }

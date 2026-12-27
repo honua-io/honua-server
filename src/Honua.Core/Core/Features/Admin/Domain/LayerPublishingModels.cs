@@ -105,6 +105,12 @@ public sealed class LayerPublishRequest
 
     public LayerStorageMode StorageMode { get; init; } = LayerStorageMode.Source;
 
+    public MetadataV2SqlQueryBinding? SqlQuery { get; init; }
+
+    // Set by an authorized platform-admin call site when publishing a parameterized SQL query under multi-tenancy.
+    [JsonIgnore]
+    public bool PlatformAdminAuthorizedForSqlQuery { get; init; }
+
     public IReadOnlyList<string>? Capabilities { get; init; }
 
     public string? ConnectionEndpointFingerprint { get; set; }

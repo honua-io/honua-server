@@ -30,6 +30,8 @@ public sealed record SceneDatasetRecord
 
     public string? Crs { get; init; }
 
+    public string? SourceLayerId { get; init; }
+
     public SceneCachePolicy CachePolicy { get; init; } = SceneCachePolicy.Default;
 
     public string? EditionGate { get; init; }

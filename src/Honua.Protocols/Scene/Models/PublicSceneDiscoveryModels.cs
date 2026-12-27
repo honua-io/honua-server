@@ -8,6 +8,8 @@ namespace Honua.Protocols.Scene.Models;
 internal sealed class PublicSceneListResponse
 {
     public PublicSceneSummary[] Scenes { get; init; } = [];
+
+    public int? TotalCount { get; init; }
 }
 
 internal sealed class PublicSceneSummary
@@ -127,6 +129,10 @@ internal sealed class PublicSceneBounds
     public required double East { get; init; }
 
     public required double North { get; init; }
+
+    public double? MinHeight { get; init; }
+
+    public double? MaxHeight { get; init; }
 }
 
 internal sealed class PublicSceneCoordinate

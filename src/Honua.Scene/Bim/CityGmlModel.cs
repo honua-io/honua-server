@@ -49,6 +49,8 @@ public sealed record CityGmlBoundarySurface
         = new Dictionary<string, string>(StringComparer.Ordinal);
 
     public required IReadOnlyList<CityGmlVertex> Ring { get; init; }
+
+    public IReadOnlyList<IReadOnlyList<CityGmlVertex>> InteriorRings { get; init; } = [];
 }
 
 public readonly record struct CityGmlVertex(double X, double Y, double Z);

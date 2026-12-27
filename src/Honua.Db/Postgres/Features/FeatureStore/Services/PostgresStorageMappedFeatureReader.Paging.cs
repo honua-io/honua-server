@@ -247,7 +247,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     }
 
     private bool CanUsePrimaryKeyPaging() =>
-        _mapping.IsSourceBacked && !string.IsNullOrWhiteSpace(_mapping.SchemaName) &&
+        _mapping.IsSourceBacked && !_mapping.IsSqlQuery && !string.IsNullOrWhiteSpace(_mapping.SchemaName) &&
         TryResolveFieldType(_primaryIdFieldName) is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger;
 
     // A parent index does not cover inherited rows. Both paging strategies depend on a
