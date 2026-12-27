@@ -85,6 +85,94 @@ public sealed class ManagedKeyProviderSettingsTests
         settings.IsManaged.Should().BeTrue();
     }
 
+    [UnitTest]
+    public void ReadServer_AwsAllowedDecryptKeyArns_WiresIndexedAndCommaSeparatedLists()
+    {
+        const string ringPrevious = "arn:aws:kms:us-east-1:123456789012:key/aaaa1111-1111-4111-8111-111111111111";
+        const string connPrevious1 = "arn:aws:kms:us-west-2:123456789012:key/bbbb2222-2222-4222-8222-222222222222";
+        const string connPrevious2 = "arn:aws:kms:us-west-2:123456789012:key/cccc3333-3333-4333-8333-333333333333";
+        var configuration = Configuration(new Dictionary<string, string?>
+        {
+            ["Operations:SecretChannel:KeyRingProvider"] = "AwsKms",
+            ["Operations:SecretChannel:AwsKmsKeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/mrk-0123456789abcdef0123456789abcdef",
+            ["Operations:SecretChannel:AwsKmsAllowedDecryptKeyArns:0"] = ringPrevious,
+            ["Operations:SecretChannel:AwsKmsConnectionKeyArn"] = $"arn:aws:kms:us-west-2:123456789012:key/{DistinctConnectionKeyId}",
+            ["Operations:SecretChannel:AwsKmsConnectionAllowedDecryptKeyArns"] = $"{connPrevious1}, {connPrevious2}"
+        });
+
+        var settings = ManagedKeyProviderSettings.ReadServer(configuration, ManagedKeyRequirement.ManagedOnly);
+        string[]? capturedRingAllowed = null;
+        string[]? capturedConnAllowed = null;
+        settings.CreateKeyRingKey((_, allowed) =>
+        {
+            capturedRingAllowed = allowed?.ToArray();
+            return new EphemeralWrappingKey();
+        });
+        settings.CreateConnectionKey((_, allowed) =>
+        {
+            capturedConnAllowed = allowed?.ToArray();
+            return new EphemeralWrappingKey();
+        });
+
+        capturedRingAllowed.Should().Equal(ringPrevious);
+        capturedConnAllowed.Should().Equal(connPrevious1, connPrevious2);
+    }
+
+    [UnitTest]
+    public void ReadWorker_AwsAllowedDecryptKeyArns_WiresIntoKeyRingFactory()
+    {
+        const string previous = "arn:aws:kms:us-east-1:123456789012:key/aaaa1111-1111-4111-8111-111111111111";
+        var configuration = Configuration(new Dictionary<string, string?>
+        {
+            ["Operations:SecretChannel:KeyRingProvider"] = "AwsKms",
+            ["Operations:SecretChannel:AwsKmsKeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/mrk-0123456789abcdef0123456789abcdef",
+            ["Operations:SecretChannel:AwsKmsAllowedDecryptKeyArns:0"] = previous
+        });
+
+        var settings = ManagedKeyProviderSettings.ReadWorker(configuration, ManagedKeyRequirement.ManagedOnly);
+        string[]? capturedAllowed = null;
+        settings.CreateKeyRingKey((_, allowed) =>
+        {
+            capturedAllowed = allowed?.ToArray();
+            return new EphemeralWrappingKey();
+        });
+
+        capturedAllowed.Should().Equal(previous);
+    }
+
+    [UnitTest]
+    public void ReadServer_AwsAllowedDecryptKeyArnInDifferentRegion_RefusesTheConfiguration()
+    {
+        var configuration = Configuration(new Dictionary<string, string?>
+        {
+            ["Operations:SecretChannel:KeyRingProvider"] = "AwsKms",
+            ["Operations:SecretChannel:AwsKmsKeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/mrk-0123456789abcdef0123456789abcdef",
+            ["Operations:SecretChannel:AwsKmsAllowedDecryptKeyArns:0"] = "arn:aws:kms:eu-west-1:123456789012:key/aaaa1111-1111-4111-8111-111111111111",
+            ["Operations:SecretChannel:AwsKmsConnectionKeyArn"] = $"arn:aws:kms:us-west-2:123456789012:key/{DistinctConnectionKeyId}"
+        });
+
+        var read = () => ManagedKeyProviderSettings.ReadServer(configuration, ManagedKeyRequirement.ManagedOnly);
+
+        read.Should().Throw<InvalidOperationException>().WithMessage("*same AWS region*");
+    }
+
+    [UnitTest]
+    public void ReadServer_AwsAllowedDecryptKeyArnReusingOtherCustodyKey_RefusesTheConfiguration()
+    {
+        const string connectionArn = $"arn:aws:kms:us-east-1:123456789012:key/{DistinctConnectionKeyId}";
+        var configuration = Configuration(new Dictionary<string, string?>
+        {
+            ["Operations:SecretChannel:KeyRingProvider"] = "AwsKms",
+            ["Operations:SecretChannel:AwsKmsKeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/mrk-0123456789abcdef0123456789abcdef",
+            ["Operations:SecretChannel:AwsKmsAllowedDecryptKeyArns:0"] = connectionArn,
+            ["Operations:SecretChannel:AwsKmsConnectionKeyArn"] = connectionArn
+        });
+
+        var read = () => ManagedKeyProviderSettings.ReadServer(configuration, ManagedKeyRequirement.ManagedOnly);
+
+        read.Should().Throw<InvalidOperationException>().WithMessage("*require distinct managed wrapping keys*");
+    }
+
     private static Dictionary<string, string?> CompleteVaultSettings() => new()
     {
         ["Operations:SecretChannel:KeyRingProvider"] = "VaultTransit",
