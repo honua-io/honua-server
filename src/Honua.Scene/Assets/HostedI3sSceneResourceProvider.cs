@@ -139,6 +139,37 @@ internal sealed partial class HostedI3sSceneResourceProvider(
 
     private sealed record CacheEntry(DateTimeOffset Created, I3sSceneResources Resources);
 
+    internal static IReadOnlyDictionary<string, SceneTextureBinding> MergeCompatibleTextures(SceneDecodedMesh[] meshes)
+    {
+        if (meshes.Length == 0)
+        {
+            return new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
+        }
+
+        var baseline = meshes[0].Textures;
+        for (var index = 1; index < meshes.Length; index++)
+        {
+            var candidate = meshes[index].Textures;
+            if (candidate.Count != baseline.Count)
+            {
+                return new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
+            }
+
+            foreach (var (key, expected) in baseline)
+            {
+                if (!candidate.TryGetValue(key, out var actual)
+                    || actual.TexCoord != expected.TexCoord
+                    || !Nullable.Equals(actual.Factor, expected.Factor)
+                    || !actual.Resource.Bytes.AsSpan().SequenceEqual(expected.Resource.Bytes))
+                {
+                    return new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal);
+                }
+            }
+        }
+
+        return baseline;
+    }
+
     private sealed class ResourceBuilder(SceneDataset scene, CancellationToken cancellationToken)
     {
         private readonly List<Node> _nodes = [];
@@ -200,7 +231,7 @@ internal sealed partial class HostedI3sSceneResourceProvider(
                 .Select(entries => new I3sNodePageDocument { Nodes = entries }).ToArray();
             var result = new I3sSceneResources(pages, resources, attributes, I3sPersistedResourceEncoder.BuildFields(attributes), materials, textures,
                 I3sPersistedResourceEncoder.Statistics(features, attributes),
-                new(all.Min(p => p.Longitude), all.Min(p => p.Latitude), all.Max(p => p.Longitude), all.Max(p => p.Latitude), all.Min(p => p.Height), all.Max(p => p.Height)),
+                ComputeGeographicExtent(all),
                 _assets.ToArray());
             if (result.ByteSize > I3sServingLimits.MaxSceneBytes) { throw SceneBytesExceeded(); }
             if (!result.Assets.All(asset => IsCurrent(scene, asset)))
@@ -241,6 +272,34 @@ internal sealed partial class HostedI3sSceneResourceProvider(
             }
         }
 
+        private static SceneExtent ComputeGeographicExtent(IReadOnlyList<(double Longitude, double Latitude, double Height)> points)
+        {
+            var rawMinLon = points.Min(p => p.Longitude);
+            var rawMaxLon = points.Max(p => p.Longitude);
+            var minLon = rawMinLon;
+            var maxLon = rawMaxLon;
+
+            // If the points span >180° around the globe, check whether wrapping across ±180° is narrower.
+            if (rawMaxLon - rawMinLon > 180d)
+            {
+                var minWrapped = points.Min(p => p.Longitude < 0d ? p.Longitude + 360d : p.Longitude);
+                var maxWrapped = points.Max(p => p.Longitude < 0d ? p.Longitude + 360d : p.Longitude);
+                if (maxWrapped - minWrapped < rawMaxLon - rawMinLon)
+                {
+                    minLon = minWrapped > 180d ? minWrapped - 360d : minWrapped;
+                    maxLon = maxWrapped > 180d ? maxWrapped - 360d : maxWrapped;
+                }
+            }
+
+            return new(
+                minLon,
+                points.Min(p => p.Latitude),
+                maxLon,
+                points.Max(p => p.Latitude),
+                points.Min(p => p.Height),
+                points.Max(p => p.Height));
+        }
+
         private static I3sNodeGeometry? BuildRootCompositeGeometry(
             SceneDecodedMesh[] meshes,
             SceneCachedFeature[] features,
@@ -278,11 +337,14 @@ internal sealed partial class HostedI3sSceneResourceProvider(
                 return null;
             }
 
+            // Preserve textures when all coarsest meshes share compatible bindings; the legacy
+            // nodes/0 and nodes/root geometry alias merges vertices/UVs while nodepages/0 stays structural.
+            var preservedTextures = MergeCompatibleTextures(meshes);
             var compositeMesh = new SceneDecodedMesh(
                 mergedTriangles,
                 features,
                 meshes[0].Material,
-                new Dictionary<string, SceneTextureBinding>(StringComparer.Ordinal));
+                preservedTextures);
             var encoded = I3sPersistedResourceEncoder.Encode(compositeMesh, rootObb, attributes, cancellationToken);
             return encoded.Geometry;
         }

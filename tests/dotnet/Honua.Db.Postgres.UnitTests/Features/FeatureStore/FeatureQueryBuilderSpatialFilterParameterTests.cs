@@ -504,4 +504,21 @@ public sealed class FeatureQueryBuilderSpatialFilterParameterTests
         result.Sql.Should().Contain("ST_TileEnvelope");
         result.Sql.Should().NotContain("ST_SnapToGrid");
     }
+
+    [Fact]
+    public void BuildDistanceEnvelopePrefilter_CapsSegmentizePieceLengthAndWidensReach()
+    {
+        var sql = FeatureQueryBuilder.BuildDistanceEnvelopePrefilter(
+            "geometry",
+            "ST_SetSRID($1, 4326)",
+            "$1::geography",
+            distanceInMeters: 1d,
+            spatialReferenceSrid: 4326);
+
+        sql.Should().Contain("ST_Length($1::geography)");
+        sql.Should().Contain("ST_Perimeter($1::geography)");
+        sql.Should().Contain("/ 4096.0");
+        sql.Should().Contain("ST_Segmentize($1::geography, s.seg_len)");
+        sql.Should().Contain("g.seg_len / 2.0");
+    }
 }

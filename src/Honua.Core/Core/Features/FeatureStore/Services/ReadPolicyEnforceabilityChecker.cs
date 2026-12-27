@@ -155,6 +155,28 @@ public sealed class ReadPolicyEnforceabilityChecker
             ?.Metadata.Name;
     }
 
+    // Returns a named resource that is not a feature dataset or table so callers can refuse
+    // row-level security policies targeting raster or tile datasets whose readers ignore them.
+    public async Task<MetadataV2Object?> FindNonFilterableNamedTargetAsync(
+        string service,
+        string layer,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        ArgumentNullException.ThrowIfNull(layer);
+
+        if (_graphProvider is null || layer == Wildcard)
+        {
+            return null;
+        }
+
+        var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        return snapshot.Index.ResourcesById.Values
+            .Where(resource => IsTargeted(snapshot, resource, service, layer))
+            .FirstOrDefault(static resource =>
+                resource.Type is not (MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table));
+    }
+
     private static bool IsTargeted(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, string service, string layer)
     {
         if (string.IsNullOrWhiteSpace(resource.Metadata.Name))

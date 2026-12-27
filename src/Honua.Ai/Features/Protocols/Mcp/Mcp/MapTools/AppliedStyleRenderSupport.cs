@@ -25,6 +25,7 @@ internal static class AppliedStyleRenderSupport
             "circle-radius", "circle-color", "circle-opacity",
             "circle-stroke-color", "circle-stroke-opacity", "circle-stroke-width",
         },
+        ["symbol"] = new(StringComparer.Ordinal) { "icon-color", "icon-opacity" },
     };
 
     private static readonly Dictionary<string, HashSet<string>> HonouredLayout = new(StringComparer.Ordinal)
@@ -32,9 +33,10 @@ internal static class AppliedStyleRenderSupport
         ["fill"] = new(StringComparer.Ordinal) { "visibility" },
         ["line"] = new(StringComparer.Ordinal) { "visibility", "line-cap", "line-join" },
         ["circle"] = new(StringComparer.Ordinal) { "visibility" },
+        ["symbol"] = new(StringComparer.Ordinal) { "visibility", "icon-image", "icon-size", "icon-rotate" },
     };
 
-    private static readonly string[] PointLayerTypes = ["circle"];
+    private static readonly string[] PointLayerTypes = ["circle", "symbol"];
     private static readonly string[] LineLayerTypes = ["line"];
     private static readonly string[] PolygonLayerTypes = ["fill", "line"];
 
@@ -80,9 +82,9 @@ internal static class AppliedStyleRenderSupport
                 {
                     unsupported.Add($"{label} has no type");
                 }
-                else if (!IsRasterizableType(type))
+                else if (!IsRasterizableLayer(layer, type))
                 {
-                    unsupported.Add($"{label} type '{type}' is not rasterized by the server renderer (supported: fill, line, circle)");
+                    unsupported.Add($"{label} type '{type}' is not rasterized by the server renderer (supported: fill, line, circle, symbol with icon-image)");
                 }
                 else if (drawable is not null && Array.IndexOf(drawable, type) < 0)
                 {
@@ -101,7 +103,16 @@ internal static class AppliedStyleRenderSupport
     private static void AddIgnoredProperties(JsonElement layer, string type, string label, List<string> unsupported)
     {
         var hasPaint = layer.TryGetProperty("paint", out var paint) && paint.ValueKind == JsonValueKind.Object;
-        if (!hasPaint || !paint.EnumerateObject().Any())
+        if (string.Equals(type, "symbol", StringComparison.Ordinal))
+        {
+            if (hasPaint)
+            {
+                unsupported.AddRange(paint.EnumerateObject()
+                    .Where(property => !HonouredPaint[type].Contains(property.Name))
+                    .Select(property => $"{label} paint property '{property.Name}' is not rendered by the server renderer"));
+            }
+        }
+        else if (!hasPaint || !paint.EnumerateObject().Any())
         {
             // StyleTranslator substitutes its own default symbology for a layer without paint.
             unsupported.Add($"{label} has no paint properties; the server substitutes its default symbology");
@@ -121,8 +132,12 @@ internal static class AppliedStyleRenderSupport
         }
     }
 
-    private static bool IsRasterizableType(string type)
-        => type is "fill" or "line" or "circle";
+    private static bool IsRasterizableLayer(JsonElement layer, string type)
+        => type is "fill" or "line" or "circle"
+            || (string.Equals(type, "symbol", StringComparison.Ordinal)
+                && layer.TryGetProperty("layout", out var layout)
+                && layout.ValueKind == JsonValueKind.Object
+                && layout.TryGetProperty("icon-image", out _));
 
     private static string[]? DrawableLayerTypes(MetadataV2GeometryType geometryType) => geometryType switch
     {

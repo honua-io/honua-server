@@ -335,7 +335,7 @@ internal static partial class ImportEndpoints
         }
 
         CancellationToken cancellationToken = context.RequestAborted;
-        if (!await AuthorizeImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
+        if (!await AuthorizeAnyImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
@@ -493,7 +493,7 @@ internal static partial class ImportEndpoints
         }
 
         CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        if (!await AuthorizeImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
+        if (!await AuthorizeAnyImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
@@ -506,6 +506,10 @@ internal static partial class ImportEndpoints
         }
 
         var request = body.Value!;
+        if (!await AuthorizeImportMutationAsync(context, request.LoadMode.ToLoadMode(), cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
 
         if (string.IsNullOrWhiteSpace(request.SourceUrl))
         {
@@ -625,9 +629,31 @@ internal static partial class ImportEndpoints
         }
     }
 
-    internal static async Task<bool> AuthorizeImportMutationAsync(HttpContext context, CancellationToken cancellationToken)
+    internal static Task<bool> AuthorizeImportMutationAsync(HttpContext context, CancellationToken cancellationToken)
+        => AuthorizeImportMutationAsync(context, ImportLoadMode.CreateOnly, cancellationToken);
+
+    internal static async Task<bool> AuthorizeImportMutationAsync(
+        HttpContext context,
+        ImportLoadMode loadMode,
+        CancellationToken cancellationToken)
     {
-        if (await ImportAdminAuthorization.IsAuthorizedAsync(context, context.User, cancellationToken).ConfigureAwait(false))
+        if (await ImportAdminAuthorization.IsAuthorizedAsync(
+                new ImportAuthorizationRequest(context, context.User, loadMode),
+                cancellationToken).ConfigureAwait(false))
+        {
+            return true;
+        }
+
+        var denial = context.User.Identity?.IsAuthenticated == true
+            ? Results.Forbid()
+            : Results.Unauthorized();
+        await denial.ExecuteAsync(context);
+        return false;
+    }
+
+    internal static async Task<bool> AuthorizeAnyImportMutationAsync(HttpContext context, CancellationToken cancellationToken)
+    {
+        if (await ImportAdminAuthorization.IsAuthorizedForAnyLoadModeAsync(context, context.User, cancellationToken).ConfigureAwait(false))
         {
             return true;
         }
@@ -660,7 +686,7 @@ internal static partial class ImportEndpoints
 
         try
         {
-            if (!await AuthorizeImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
+            if (!await AuthorizeImportMutationAsync(context, request.LoadMode, cancellationToken).ConfigureAwait(false))
             {
                 return;
             }

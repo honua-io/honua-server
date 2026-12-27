@@ -140,6 +140,7 @@ internal sealed partial class Wfs20Handler
 
             var selectedTypes = await WithCallerMasksAsync(
                 context, ResolveRequestedFeatureTypes(publishedTypes, requestedTypes), cancellationToken).ConfigureAwait(false);
+            RecordWfsLayerUsage(context, Wfs20Utilities.Operations.GetPropertyValue, selectedTypes);
             if (selectedTypes.Length == 0)
             {
                 return isHitsRequest

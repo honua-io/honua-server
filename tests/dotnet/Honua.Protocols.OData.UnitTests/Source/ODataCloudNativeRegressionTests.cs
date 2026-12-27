@@ -127,8 +127,9 @@ public sealed class ODataCloudNativeRegressionTests
             .Returns(call => { observed = call.Arg<FeatureQuery>(); return Features(1); });
         var handler = new ODataAggregationHandler(reader, stream, null!);
 
-        await handler.ProcessAggregationAsync(41, Resource(), "aggregate($count as n)", null,
-            "https://example.test", null, CancellationToken.None);
+        await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(41, Resource(), "aggregate($count as n)") { BaseUrl = "https://example.test" },
+            CancellationToken.None);
 
         observed.Should().NotBeNull();
         observed!.Value.Limit.Should().Be(10001);
@@ -144,8 +145,9 @@ public sealed class ODataCloudNativeRegressionTests
             .Returns(Features(10001));
         var handler = new ODataAggregationHandler(Substitute.For<IFeatureReader>(), stream, null!);
 
-        var act = () => handler.ProcessAggregationAsync(41, Resource(), apply, null,
-            "https://example.test", null, CancellationToken.None);
+        var act = () => handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(41, Resource(), apply) { BaseUrl = "https://example.test" },
+            CancellationToken.None);
 
         await act.Should().ThrowAsync<Honua.Core.Exceptions.ValidationException>().WithMessage("*10000*");
     }
@@ -161,8 +163,9 @@ public sealed class ODataCloudNativeRegressionTests
             .Returns(QueryResult<Feature>.Create(3, [Feature.Create(1, null)], hasMoreResults: true));
         var handler = new ODataAggregationHandler(reader, null, null!, maxInputRows: 2);
 
-        var act = () => handler.ProcessAggregationAsync(41, Resource(), apply, null,
-            "https://example.test", null, CancellationToken.None);
+        var act = () => handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(41, Resource(), apply) { BaseUrl = "https://example.test" },
+            CancellationToken.None);
 
         await act.Should().ThrowAsync<Honua.Core.Exceptions.ValidationException>().WithMessage("*maximum input row count of 2*");
         await reader.Received().QueryAsync(41, Arg.Is<FeatureQuery>(query => query.Limit == 3),
@@ -182,12 +185,7 @@ public sealed class ODataCloudNativeRegressionTests
         var resource = AmountResource();
 
         var result = await handler.ProcessAggregationAsync(
-            41,
-            resource,
-            "aggregate(amount with sum as s, $count as n)",
-            filter: null,
-            "https://example.test",
-            publicLayerId: null,
+            new ODataAggregationRequest(41, resource, "aggregate(amount with sum as s, $count as n)") { BaseUrl = "https://example.test" },
             CancellationToken.None);
 
         captured.Should().NotBeNull();

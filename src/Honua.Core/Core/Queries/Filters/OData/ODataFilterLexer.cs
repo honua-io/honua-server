@@ -26,6 +26,7 @@ internal sealed class ODataFilterLexer
             ["sub"] = ODataFilterTokenType.Sub,
             ["mul"] = ODataFilterTokenType.Mul,
             ["div"] = ODataFilterTokenType.Div,
+            ["divby"] = ODataFilterTokenType.DivBy,
             ["mod"] = ODataFilterTokenType.Mod,
             ["true"] = ODataFilterTokenType.BooleanLiteral,
             ["false"] = ODataFilterTokenType.BooleanLiteral,

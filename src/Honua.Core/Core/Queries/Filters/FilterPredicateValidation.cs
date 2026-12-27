@@ -121,7 +121,7 @@ public static class FilterPredicateValidation
             Literal { Type: LiteralType.Boolean or LiteralType.Null } => true,
             SpatialPredicate => true,
             UnaryExpression { Operator: UnaryOperator.Not or UnaryOperator.IsNull or UnaryOperator.IsNotNull } => true,
-            BinaryExpression { Operator: BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Modulo } => false,
+            BinaryExpression { Operator: BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Div or BinaryOperator.Modulo } => false,
             BinaryExpression => true,
             FunctionCall fn => isBooleanFunction(fn),
             _ => false

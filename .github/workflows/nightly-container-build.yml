@@ -750,6 +750,9 @@ jobs:
       group: nightly-publish-${{ needs.select-candidate.outputs.sha }}-lambda-${{ matrix.arch }}
       cancel-in-progress: false
     runs-on: ${{ matrix.runner }}
+    # Publishing runs enter publish-images like build-aot and build-jit;
+    # non-publish proof runs read no registry publishing credentials.
+    environment: ${{ needs.select-candidate.outputs.publish == 'true' && 'publish-images' || '' }}
     # 180, not 90: a COLD native-AOT build of this image does not fit in 90 minutes, and a timeout
     # is self-perpetuating. buildx exports the registry layer cache in `cache-to`, which only runs
     # after a successful build — so a job killed at the ceiling exports nothing, the next run starts

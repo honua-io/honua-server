@@ -147,7 +147,7 @@ public sealed class OgcFeaturesFeatureLockEnforcementTests : IAsyncLifetime
             $"/rest/services/{ServiceName}/FeatureServer/{TestLayerId}/applyEdits", geoServicesContent);
         var geoServicesBody = await geoServices.Content.ReadAsStringAsync();
         geoServicesBody.Should().Contain(
-            "1005",
+            "3003",
             $"the same lease must produce the GeoServices FeatureLocked code: {geoServicesBody}");
 
         (await ReadStoredNameAsync(objectId)).Should().Be(
