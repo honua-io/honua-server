@@ -269,6 +269,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
+    private sealed record SqlQueryStorageSpec
+    {
+        public required string Schema { get; init; }
+        public required string Table { get; init; }
+        public required string PrimaryKeyColumn { get; init; }
+        public string? GeometryColumn { get; init; }
+        public required int StorageSrid { get; init; }
+        public required MetadataV2SqlQueryBinding SqlQuery { get; init; }
+    }
+
     private sealed record PublishedLayerStorage(
         string Schema,
         string? BindingSchemaName,
@@ -281,6 +291,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
         IReadOnlyList<string>? SmallintColumns = null)
     {
         public MetadataV2StorageType StorageType { get; init; } = MetadataV2StorageType.RelationalTable;
+
+        public MetadataV2SqlQueryBinding? SqlQuery { get; init; }
+
+        public static PublishedLayerStorage ForSqlQuery(SqlQueryStorageSpec spec)
+            => new(
+                spec.Schema,
+                BindingSchemaName: null,
+                spec.Table,
+                spec.PrimaryKeyColumn,
+                spec.GeometryColumn,
+                spec.StorageSrid,
+                SourceBackedStorageOptionsJson,
+                IsManagedStore: false)
+            {
+                StorageType = MetadataV2StorageType.SqlQuery,
+                SqlQuery = spec.SqlQuery
+            };
 
         public static PublishedLayerStorage ForSourceTable(
             string schema,

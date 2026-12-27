@@ -268,6 +268,8 @@ public sealed partial class GdalRasterExecutionSummaryTests : IDisposable
     private ExecutionJobRecord JobWithStagedSource(int sourceLength)
     {
         var bytes = new byte[sourceLength];
+        var header = TiffHeaderBuilder.Classic(width: 64, height: 32, bands: 3, bits: 16, littleEndian: true);
+        header.AsSpan(0, Math.Min(header.Length, bytes.Length)).CopyTo(bytes);
         _store.Objects[SourceKey] = bytes;
         var checksum = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         var source = new StagedArtifactRasterSourceDescriptor

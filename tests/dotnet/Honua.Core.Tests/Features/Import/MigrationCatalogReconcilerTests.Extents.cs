@@ -88,4 +88,33 @@ public sealed partial class MigrationCatalogReconcilerTests
 
         report.Resources.Single().Findings.Should().NotContain(finding => finding.Code == MigrationCatalogReconciliationCodes.SridMismatch);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Reconcile_GeographicAntimeridianSourceVsCentralHemisphere_ReportsExtentMismatch()
+    {
+        var inventory = BuildInventoryResource() with
+        {
+            SpatialReferences =
+            [
+                new MigrationSpatialReferenceInfo { Role = "declared", SourceValue = "EPSG:4326", Srid = 4326 }
+            ]
+        };
+        var published = BuildPublishedResource() with
+        {
+            Spatial = BuildPublishedResource().Spatial! with
+            {
+                SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326" },
+                Bbox = new MetadataV2Bbox { West = 0, South = -10, East = 10, North = 10 }
+            }
+        };
+
+        var outcome = MigrationCatalogReconciler.ReconcileResource(
+            inventory,
+            published,
+            sourceBbox: [170, -10, -170, 10]);
+
+        outcome.Findings.Should().ContainSingle(finding => finding.Code == MigrationCatalogReconciliationCodes.ExtentMismatch)
+            .Which.Expected.Should().Be("[170,-10,-170,10]");
+    }
 }

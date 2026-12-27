@@ -112,6 +112,72 @@ public sealed partial class ConsoleJobEndpointsTests
         }
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/jobs/{jobId}/logs")]
+    public async Task GetJobLogs_SanitizesPathsSecretsAndRedactsImportValuesForScopedReader()
+    {
+        const string AdminPassword = "console-job-logs-admin-bootstrap-key";
+        var jobStore = new InMemoryJobStore();
+        jobStore.Set(CreateImportJobForLogTest("job-logs-import"));
+        var logStore = SensitiveLogStore("job-logs-import");
+        var gatedFixture = GatedFixture(AdminPassword, jobStore, logStore);
+        await gatedFixture.InitializeAsync();
+        try
+        {
+            using var admin = gatedFixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+            var readKey = await CreateApiKeyAsync(admin, "console-job-logs-read-only", ["admin:read"]);
+            using var reader = gatedFixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", readKey.Key));
+
+            var scopedBody = await reader.GetStringAsync("/api/v1/admin/jobs/job-logs-import/logs");
+            scopedBody.Should().NotContain("sensitive-row-ssn-999").And.NotContain("super-secret-val")
+                .And.NotContain("hunter2").And.NotContain("/tmp/honua-gp-ws-42/input.gpkg");
+
+            var adminBody = await admin.GetStringAsync("/api/v1/admin/jobs/job-logs-import/logs");
+            adminBody.Should().NotContain("super-secret-val").And.NotContain("hunter2")
+                .And.NotContain("/tmp/honua-gp-ws-42/input.gpkg");
+        }
+        finally
+        {
+            await gatedFixture.DisposeAsync();
+        }
+    }
+
+    private static ExecutionJobRecord CreateImportJobForLogTest(string operationId) => new()
+    {
+        OperationId = operationId,
+        Spec = new ExecutionJobSpec
+        {
+            Kind = ExecutionJobKind.FileImport,
+            WorkloadName = "import",
+            TargetKind = BatchComputeTargetKind.LocalProcess,
+            Backend = "local",
+            Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+        },
+        Status = ExecutionJobStatus.Failed,
+        CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-2),
+        UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+        Audit = new OperationAuditInfo { CorrelationId = "corr-logs-import" }
+    };
+
+    private static InMemoryLogStore SensitiveLogStore(string operationId)
+    {
+        var store = new InMemoryLogStore();
+        store.SetLogs(operationId, new ExecutionLogEntry
+        {
+            Timestamp = DateTimeOffset.UtcNow.AddMinutes(-1),
+            Level = ExecutionLogLevel.Error,
+            Phase = "gdal /tmp/honua-gp-ws-42/input.gpkg postgres://admin:hunter2@db.internal/gis",
+            Message = "Row 4 failed on 'sensitive-row-ssn-999' at /tmp/honua-gp-ws-42/input.gpkg postgres://admin:hunter2@db.internal/gis",
+            Metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["api_key"] = "super-secret-val",
+                ["source.url"] = "https://user:hunter2@files.internal/export.gpkg",
+                ["failure.classification"] = "validation_failed"
+            }
+        });
+        return store;
+    }
+
     private static WebAppFixture GatedFixture(string adminPassword, InMemoryJobStore jobStore, InMemoryLogStore logStore) => new WebAppFixture()
         .ConfigureWebHost(builder =>
         {

@@ -16,7 +16,10 @@ public static class EdrEndpoints
     {
         ArgumentNullException.ThrowIfNull(app);
 
+        // Discovery metadata is public by design; collection and query handlers enforce
+        // per-collection access via LayerValidationHelpers.*WithAccessV2Async.
         var group = app.MapGroup("/edr")
+            .AllowAnonymous()
             .WithCapabilityGate("serve.ogc-api-edr")
             .WithTags("OGC API - EDR");
 

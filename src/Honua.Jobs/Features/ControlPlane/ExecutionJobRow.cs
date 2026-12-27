@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Domain;
 using Npgsql;
@@ -91,40 +92,95 @@ internal sealed record ExecutionJobRow(
         };
 
     public static ExecutionJobRecord Read(NpgsqlDataReader reader, IExecutionJobSecretProtector secrets)
-        => TryRead(reader, secrets) ?? throw new InvalidOperationException(
-            $"Execution job {ReadOperationId(reader)} holds a record this build cannot read.");
+    {
+        var raw = new SerializedExecutionJobRow(ReadOperationId(reader), reader.GetString(11), reader.GetString(1));
+        var (record, status) = DeserializeRecord(raw, secrets);
+        return HydrateColumns(record, reader, status);
+    }
 
     public static string ReadOperationId(NpgsqlDataReader reader) => reader.GetString(12);
 
     public static ExecutionJobCursor ReadCursor(NpgsqlDataReader reader)
         => new(reader.GetFieldValue<DateTimeOffset>(13), ReadOperationId(reader));
 
-    // Null when the stored record is empty or not a record this build can deserialize, for
-    // example after corruption or when a newer build wrote it. Callers that scan many rows skip
-    // such a row instead of failing the whole read.
+    // Null when the stored record cannot be read by this build (for example corrupt JSON, an
+    // unreadable/rotated secret envelope, missing protector, or an unrecognized status value).
+    // Callers that scan many rows skip such a row instead of failing the whole read.
     public static ExecutionJobRecord? TryRead(NpgsqlDataReader reader, IExecutionJobSecretProtector secrets)
+    {
+        if (reader.IsDBNull(11) || reader.IsDBNull(1))
+        {
+            return null;
+        }
+
+        var raw = new SerializedExecutionJobRow(ReadOperationId(reader), reader.GetString(11), reader.GetString(1));
+        if (TryDeserializeRecord(raw, secrets) is not { } deserialized)
+        {
+            return null;
+        }
+
+        return HydrateColumns(deserialized.Record, reader, deserialized.Status);
+    }
+
+    internal readonly record struct SerializedExecutionJobRow(
+        string OperationId,
+        string RecordJson,
+        string StatusText);
+
+    internal static (ExecutionJobRecord Record, ExecutionJobStatus Status)? TryDeserializeRecord(
+        SerializedExecutionJobRow raw,
+        IExecutionJobSecretProtector secrets)
+    {
+        try
+        {
+            return DeserializeRecord(raw, secrets);
+        }
+        catch (Exception exception) when (exception is JsonException or CryptographicException or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    internal static (ExecutionJobRecord Record, ExecutionJobStatus Status) DeserializeRecord(
+        SerializedExecutionJobRow raw,
+        IExecutionJobSecretProtector secrets)
     {
         ExecutionJobRecord? record;
         try
         {
-            record = JsonSerializer.Deserialize(reader.GetString(11), ControlPlaneJsonContext.Default.ExecutionJobRecord);
+            record = JsonSerializer.Deserialize(raw.RecordJson, ControlPlaneJsonContext.Default.ExecutionJobRecord);
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            return null;
+            throw new InvalidOperationException(
+                $"Execution job {raw.OperationId} holds a record this build cannot read.",
+                exception);
         }
 
         if (record is null)
         {
-            return null;
+            throw new InvalidOperationException(
+                $"Execution job {raw.OperationId} holds a record this build cannot read.");
         }
 
-        record = ExecutionJobSubmitterSeal.Verify(ExecutionJobSecretParameters.Unprotect(record, secrets), secrets);
-        return record with
+        if (!Enum.TryParse(raw.StatusText, out ExecutionJobStatus status) || !Enum.IsDefined(status))
+        {
+            throw new InvalidOperationException(
+                $"Execution job {raw.OperationId} holds an unrecognized status '{raw.StatusText}'.");
+        }
+
+        return (ExecutionJobSubmitterSeal.Verify(ExecutionJobSecretParameters.Unprotect(record, secrets), secrets), status);
+    }
+
+    private static ExecutionJobRecord HydrateColumns(
+        ExecutionJobRecord record,
+        NpgsqlDataReader reader,
+        ExecutionJobStatus status)
+        => record with
         {
             ReadStore = "postgresql",
             Version = reader.GetInt64(0),
-            Status = Enum.Parse<ExecutionJobStatus>(reader.GetString(1)),
+            Status = status,
             AttemptCount = reader.GetInt32(2),
             ClaimedBy = reader.IsDBNull(3) ? null : reader.GetString(3),
             ClaimedAt = ReadTimestamp(reader, 4),
@@ -135,7 +191,6 @@ internal sealed record ExecutionJobRow(
             CurrentPhase = reader.IsDBNull(9) ? null : reader.GetString(9),
             UpdatedAt = reader.GetFieldValue<DateTimeOffset>(10)
         };
-    }
 
     public void AddRecordParameters(NpgsqlCommand command)
     {

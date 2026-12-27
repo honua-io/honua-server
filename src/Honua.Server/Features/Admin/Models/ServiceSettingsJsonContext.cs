@@ -32,6 +32,7 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(ApiResponse<ServiceSettingsCapsResponse>))]
 [JsonSerializable(typeof(ServiceSettingsCapsResponse))]
 [JsonSerializable(typeof(UpdateServiceSettingsCapsRequest))]
+[JsonSerializable(typeof(string[]))]
 internal sealed partial class ServiceSettingsJsonContext : JsonSerializerContext
 {
 }

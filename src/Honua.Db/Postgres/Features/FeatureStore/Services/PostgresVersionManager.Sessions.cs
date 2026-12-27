@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Data;
+using System.Diagnostics;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -15,9 +16,71 @@ internal sealed partial class PostgresVersionManager
     private static readonly TimeSpan DefaultSessionLease = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan MaxSessionLease = TimeSpan.FromHours(24);
 
+    private readonly record struct SessionTelemetryEvent
+    {
+        public Activity? Activity { get; init; }
+        public required string Operation { get; init; }
+        public required string Outcome { get; init; }
+        public required long Started { get; init; }
+        public string? Mode { get; init; }
+        public Exception? Error { get; init; }
+    }
+
+    private static void RecordSessionOutcome(SessionTelemetryEvent telemetry)
+    {
+        telemetry.Activity?.SetTag("honua.version.outcome", telemetry.Outcome);
+        if (telemetry.Error is { } ex)
+        {
+            telemetry.Activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
+        }
+        else if (!string.Equals(telemetry.Outcome, "locked", StringComparison.Ordinal))
+        {
+            telemetry.Activity?.SetStatus(ActivityStatusCode.Ok);
+        }
+
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = telemetry.Operation,
+            Outcome = telemetry.Outcome,
+            Duration = Stopwatch.GetElapsedTime(telemetry.Started),
+            Mode = telemetry.Mode,
+        });
+    }
+
     public async Task<VersionSessionInfo> StartSessionAsync(
         VersionSessionRequest request,
         CancellationToken cancellationToken = default)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var modeTag = PostgresVersionManagerTelemetry.ModeTag(request.Mode);
+        using var activity = PostgresVersionManagerTelemetry.StartActivity("Version.Session.Start", request.VersionId, _lockScope);
+        activity?.SetTag("honua.version.session_mode", modeTag);
+
+        try
+        {
+            var session = await StartSessionCoreAsync(request, cancellationToken).ConfigureAwait(false);
+            activity?.SetTag("honua.version.session_id", session.SessionId.ToString());
+            activity?.SetTag("honua.version.moment", session.Moment);
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.start", Outcome = "ok", Started = started, Mode = modeTag });
+            PostgresVersionManagerTelemetry.LogSessionStarted(_logger, request.Mode, session);
+            return session;
+        }
+        catch (VersionLockedException)
+        {
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.start", Outcome = "locked", Started = started, Mode = modeTag });
+            PostgresVersionManagerTelemetry.LogSessionLocked(_logger, request.Mode, request.VersionId);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.start", Outcome = "error", Started = started, Mode = modeTag, Error = ex });
+            throw;
+        }
+    }
+
+    private async Task<VersionSessionInfo> StartSessionCoreAsync(
+        VersionSessionRequest request,
+        CancellationToken cancellationToken)
     {
         var owner = NormalizeOwner(request.Owner);
         var lease = ResolveSessionLease(request.LeaseDuration);
@@ -59,6 +122,36 @@ internal sealed partial class PostgresVersionManager
         VersionStopSessionRequest request,
         CancellationToken cancellationToken = default)
     {
+        var started = Stopwatch.GetTimestamp();
+        var modeTag = PostgresVersionManagerTelemetry.ModeTag(request.Mode);
+        using var activity = PostgresVersionManagerTelemetry.StartActivity("Version.Session.Stop", request.VersionId, _lockScope);
+        activity?.SetTag("honua.version.session_mode", modeTag);
+
+        try
+        {
+            var removed = await StopSessionCoreAsync(request, cancellationToken).ConfigureAwait(false);
+            activity?.SetTag("honua.version.session_removed", removed);
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.stop", Outcome = removed ? "removed" : "not_found", Started = started, Mode = modeTag });
+            if (removed)
+            {
+                PostgresVersionManagerTelemetry.LogSessionRemoved(_logger, request.Mode, request.VersionId);
+            }
+            else
+            {
+                PostgresVersionManagerTelemetry.LogSessionStopNotFound(_logger, request.Mode, request.VersionId);
+            }
+
+            return removed;
+        }
+        catch (Exception ex)
+        {
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.stop", Outcome = "error", Started = started, Mode = modeTag, Error = ex });
+            throw;
+        }
+    }
+
+    private async Task<bool> StopSessionCoreAsync(VersionStopSessionRequest request, CancellationToken cancellationToken)
+    {
         var owner = NormalizeOwner(request.Owner);
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
 
@@ -75,13 +168,47 @@ internal sealed partial class PostgresVersionManager
             command.Parameters.AddWithValue("sid", sid);
         }
 
-        var affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        return affected > 0;
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
     }
 
     public async Task<IReadOnlyList<VersionSessionInfo>> GetActiveSessionsAsync(
         Guid versionId,
         CancellationToken cancellationToken = default)
+    {
+        var started = Stopwatch.GetTimestamp();
+        using var activity = PostgresVersionManagerTelemetry.StartActivity("Version.Session.List", versionId, _lockScope);
+
+        try
+        {
+            var result = await GetActiveSessionsCoreAsync(versionId, cancellationToken).ConfigureAwait(false);
+            activity?.SetTag("honua.version.session_count", result.Count);
+            activity?.SetTag("honua.version.outcome", "ok");
+            activity?.SetStatus(ActivityStatusCode.Ok);
+            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+            {
+                Operation = "session.list",
+                Outcome = "ok",
+                Duration = Stopwatch.GetElapsedTime(started),
+            });
+            return result;
+        }
+        catch (Exception ex)
+        {
+            activity?.SetTag("honua.version.outcome", "error");
+            activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
+            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+            {
+                Operation = "session.list",
+                Outcome = "error",
+                Duration = Stopwatch.GetElapsedTime(started),
+            });
+            throw;
+        }
+    }
+
+    private async Task<IReadOnlyList<VersionSessionInfo>> GetActiveSessionsCoreAsync(
+        Guid versionId,
+        CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         const string sql = """
@@ -108,6 +235,41 @@ internal sealed partial class PostgresVersionManager
         VersionPurgeLockRequest request,
         CancellationToken cancellationToken = default)
     {
+        var started = Stopwatch.GetTimestamp();
+        var ownerFilter = string.IsNullOrWhiteSpace(request.LockOwnerFilter) ? null : request.LockOwnerFilter.Trim();
+        using var activity = PostgresVersionManagerTelemetry.StartActivity("Version.Session.PurgeLock", request.VersionId, _lockScope);
+        activity?.SetTag("honua.version.owner_filtered", ownerFilter is not null);
+
+        try
+        {
+            var result = await PurgeLockCoreAsync(request, ownerFilter, cancellationToken).ConfigureAwait(false);
+            activity?.SetTag("honua.version.purged_count", result.PurgedSessionCount);
+            activity?.SetTag("honua.version.lock_released", result.LockReleased);
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.purge_lock", Outcome = result.LockReleased ? "released" : "noop", Started = started });
+            PostgresVersionManagerTelemetry.RecordSessionsPurged(result.PurgedSessionCount);
+            if (ownerFilter is not null)
+            {
+                PostgresVersionManagerTelemetry.LogLockPurgedForOwner(_logger, request.VersionId, result.PurgedSessionCount);
+            }
+            else
+            {
+                PostgresVersionManagerTelemetry.LogLockPurgedAll(_logger, request.VersionId, result.PurgedSessionCount);
+            }
+
+            return result;
+        }
+        catch (Exception ex)
+        {
+            RecordSessionOutcome(new SessionTelemetryEvent { Activity = activity, Operation = "session.purge_lock", Outcome = "error", Started = started, Error = ex });
+            throw;
+        }
+    }
+
+    private async Task<VersionPurgeLockResult> PurgeLockCoreAsync(
+        VersionPurgeLockRequest request,
+        string? ownerFilter,
+        CancellationToken cancellationToken)
+    {
         _ = NormalizeOwner(request.PurgedBy);
 
         var (txConnection, dbTransaction) = await _connectionProvider
@@ -121,7 +283,6 @@ internal sealed partial class PostgresVersionManager
         var ctx = new SessionTx(connection, transaction, request.VersionId);
         var (_, moment) = await LockActiveVersionAsync(ctx, cancellationToken).ConfigureAwait(false);
 
-        var ownerFilter = string.IsNullOrWhiteSpace(request.LockOwnerFilter) ? null : request.LockOwnerFilter.Trim();
         var sql = ownerFilter is null
             ? "DELETE FROM honua.version_sessions WHERE version_id = @version"
             : "DELETE FROM honua.version_sessions WHERE version_id = @version AND LOWER(owner) = LOWER(@owner)";

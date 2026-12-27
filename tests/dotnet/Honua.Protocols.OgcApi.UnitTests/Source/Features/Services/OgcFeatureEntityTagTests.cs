@@ -165,6 +165,42 @@ public sealed class OgcFeatureEntityTagTests
     }
 
     [UnitTest]
+    public void MatchesEntityOrRepresentation_WeakOrMalformedIfMatchTokens_ReturnFalse()
+    {
+        var feature = MakeFeature(1, "current");
+        var entityETag = OgcFeatureEntityTag.Compute(feature, ETagService);
+        var entityToken = entityETag.Trim('"');
+        var payload = System.Text.Encoding.UTF8.GetBytes("{\"id\":1}");
+        var representation = OgcFeatureEntityTag.ComputeRepresentation(payload, entityETag, ETagService);
+        var representationToken = representation.Trim('"');
+
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"W/{entityETag}", entityETag, ETagService).Should().BeFalse();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"w/{entityETag}", entityETag, ETagService).Should().BeFalse();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"W/{representation}", entityETag, ETagService).Should().BeFalse();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"w/{representation}", entityETag, ETagService).Should().BeFalse();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"W/\"{entityToken}-g1\"", entityETag, ETagService).Should().BeFalse();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation(representationToken, entityETag, ETagService).Should().BeFalse();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"\"of-{entityToken}-\"", entityETag, ETagService).Should().BeFalse();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation(entityETag, $"W/{entityETag}", ETagService).Should().BeFalse();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation("*", $"W/{entityETag}", ETagService).Should().BeTrue();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"W/\"stale\", {representation}", entityETag, ETagService).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void MatchesEntityOrRepresentation_WeakTokensWhenWeakAllowed_ReturnTrue()
+    {
+        var feature = MakeFeature(1, "current");
+        var entityETag = OgcFeatureEntityTag.Compute(feature, ETagService);
+        var entityToken = entityETag.Trim('"');
+        var payload = System.Text.Encoding.UTF8.GetBytes("{\"id\":1}");
+        var representation = OgcFeatureEntityTag.ComputeRepresentation(payload, entityETag, ETagService);
+
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"W/{entityETag}", entityETag, ETagService, allowWeak: true).Should().BeTrue();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"W/{representation}", entityETag, ETagService, allowWeak: true).Should().BeTrue();
+        OgcFeatureEntityTag.MatchesEntityOrRepresentation($"W/\"{entityToken}-g1\"", entityETag, ETagService, allowWeak: true).Should().BeTrue();
+    }
+
+    [UnitTest]
     public async Task ReadUntilStorageStable_SkipsADivergentProjection()
     {
         var storage = new Queue<Feature?>(

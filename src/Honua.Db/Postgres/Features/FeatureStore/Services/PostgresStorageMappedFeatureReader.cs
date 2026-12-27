@@ -117,7 +117,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _logger = logger ?? NullLogger.Instance;
         _planHealContext = new CachedPlanHealContext(StatementCache: null, _logger);
-        _qualifiedTableName = QuoteQualifiedTableName(_mapping);
+        _compiledSqlQuery = _mapping.SqlQuery is { } sqlQuery
+            ? SqlQueryTemplateCompiler.Compile(sqlQuery)
+            : null;
+        _qualifiedTableName = _compiledSqlQuery is not null
+            ? ValidateAndQuoteIdentifier(FeatureStorageMapping.LogicalSqlQueryTableName)
+            : QuoteQualifiedTableName(_mapping);
         _primaryKeyColumn = ValidateAndQuoteIdentifier(_mapping.PrimaryKeyColumn);
         (_primaryIdFieldName, _injectObjectId, _encodedPrimaryIdName) = ResolvePrimaryIdNames();
         _documentStorePrimaryIdName = ResolveDocumentStorePrimaryIdField()?.Name;
@@ -1506,7 +1511,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             });
         }
 
-        return AttributeTextAccessRegex().Replace(
+        if (usePhysicalNumericColumns)
+        {
+            sql = RewritePhysicalJsonAccessExpressions(sql, resolveColumnExpression);
+        }
+
+        return RewriteTextAccessMatches(sql, resolveColumnExpression, resolveFieldType);
+    }
+
+    private static string RewriteTextAccessMatches(
+        string sql,
+        Func<string, string> resolveColumnExpression,
+        Func<string, MetadataV2FieldType?>? resolveFieldType)
+        => AttributeTextAccessRegex().Replace(
             sql,
             match =>
             {
@@ -1522,14 +1539,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 // NULLIF(..., '') would make `field IS NOT NULL` (and `field = ''`) silently
                 // drop empty-string rows, diverging from the source service.
                 var fieldType = resolveFieldType?.Invoke(fieldName);
-                if (PreservesEmptyString(fieldType))
-                {
-                    return column;
-                }
-
-                return $"NULLIF({column}, '')";
+                return PreservesEmptyString(fieldType) ? column : $"NULLIF({column}, '')";
             });
-    }
+
+    private static string RewritePhysicalJsonAccessExpressions(
+        string sql,
+        Func<string, string> resolveColumnExpression)
+        => AttributeJsonAccessRegex().Replace(
+            sql,
+            match =>
+            {
+                var fieldName = match.Groups["field"].Value.Replace("''", "'", StringComparison.Ordinal);
+                return $"({resolveColumnExpression(fieldName)})::jsonb";
+            });
 
     // String-like fields whose empty-string values must survive filter translation as a
     // non-NULL value. Null (unresolved) field type keeps the legacy NULLIF behavior so the
@@ -1561,7 +1583,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return predicate;
         }
 
-        if (query.VersionContext is { IsDefault: false } || string.IsNullOrEmpty(_primaryKeyColumn))
+        if (query.VersionContext is { IsDefault: false } || string.IsNullOrEmpty(_primaryKeyColumn) || _mapping.IsSqlQuery)
         {
             return $"({predicate} OR {_geometryColumn} IS NULL)";
         }
@@ -2020,6 +2042,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private async Task<NpgsqlConnectionLease> OpenConnectionAsync(CancellationToken cancellationToken)
     {
+        var lease = await OpenRawConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return _compiledSqlQuery is not null
+            ? await WrapSqlQueryReadOnlyLeaseAsync(lease, statementBudget: null, cancellationToken).ConfigureAwait(false)
+            : lease;
+    }
+
+    private async Task<NpgsqlConnectionLease> OpenRawConnectionAsync(CancellationToken cancellationToken)
+    {
         if (await TryOpenRecentlyUnwrappedAsync(cancellationToken).ConfigureAwait(false) is { } reused)
         {
             return reused;
@@ -2263,14 +2293,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
     }
 
-    private static NpgsqlCommand CreateReadCommand(NpgsqlConnection connection, SqlBuilder sql)
+    private static NpgsqlCommand CreateReadCommand(NpgsqlConnectionLease lease, SqlBuilder sql)
     {
         if (sql.SmallintComparison is not null)
         {
             throw new InvalidOperationException("A smallint query requires its type-verification batch.");
         }
 
-        var command = PostgresSqlSafety.CreateReadCommand(connection, sql.ToString());
+        var command = PostgresSqlSafety.CreateReadCommand(lease.Connection, sql.ToString());
+        command.Transaction = lease.Transaction;
         sql.BindTo(command.Parameters);
 
         return command;
@@ -2480,6 +2511,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         @"(?:""attributes""|attributes)\s*->>\s*'(?<field>(?:''|[^'])+)'",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AttributeTextAccessRegex();
+
+    [GeneratedRegex(
+        @"(?:""attributes""|attributes)\s*->(?!>)\s*'(?<field>(?:''|[^'])+)'",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AttributeJsonAccessRegex();
 
     [GeneratedRegex(
         @"\bNULLIF\(\s*(?:""attributes""|attributes)\s*->>\s*'(?<field>(?:''|[^'])+)'\s*,\s*''\s*\)\s*::\s*(?<cast>integer|bigint|real|double precision)(?![\w\[])",

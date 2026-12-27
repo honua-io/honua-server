@@ -6,10 +6,23 @@ using Honua.Protocols.Scene.Models;
 
 namespace Honua.Protocols.Scene;
 
-internal sealed record SceneAccessTokenPayload(
-    [property: JsonPropertyName("s")] string SceneId,
-    [property: JsonPropertyName("e")] long ExpiresAtUnixSeconds,
-    [property: JsonPropertyName("p")] string? PolicyFingerprint = null);
+internal sealed class SceneAccessTokenPayload
+{
+    [JsonPropertyName("s")]
+    public string SceneId { get; init; } = string.Empty;
+
+    [JsonPropertyName("e")]
+    public long ExpiresAtUnixSeconds { get; init; }
+
+    [JsonPropertyName("p")]
+    public string? PolicyFingerprint { get; init; }
+
+    [JsonPropertyName("k")]
+    public string? KeyId { get; init; }
+
+    [JsonPropertyName("u")]
+    public string? PrincipalFingerprint { get; init; }
+}
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

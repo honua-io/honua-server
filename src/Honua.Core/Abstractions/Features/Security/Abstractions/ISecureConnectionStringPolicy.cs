@@ -9,6 +9,12 @@ namespace Honua.Core.Features.Security.Abstractions;
 public interface ISecureConnectionStringPolicy
 {
     ConnectionStringSecurity InspectConnectionString(string connectionString);
+
+    bool MatchesDeclaredHost(string declaredHost, string resolvedHost)
+        => string.Equals(
+            declaredHost.Trim().Trim('[', ']'),
+            resolvedHost.Trim().Trim('[', ']'),
+            StringComparison.OrdinalIgnoreCase);
 }
 
 public interface IResolvedConnectionStringValidator
@@ -19,7 +25,14 @@ public interface IResolvedConnectionStringValidator
     string ApplyStoredSslMode(DataConnection connection, string connectionString);
 }
 
-public sealed record ConnectionStringSecurity(IReadOnlyList<string> Hosts, bool RequiresTls);
+public sealed record ConnectionStringSecurity(IReadOnlyList<string> Hosts, bool RequiresTls)
+{
+    public int? Port { get; init; }
+
+    public SslMode? EffectiveSslMode { get; init; }
+
+    public SslMode ResolvedSslMode => EffectiveSslMode ?? (RequiresTls ? SslMode.Require : SslMode.Disable);
+}
 
 public static class ConnectionStringKeywordPolicy
 {

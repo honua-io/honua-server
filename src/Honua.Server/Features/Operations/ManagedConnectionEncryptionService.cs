@@ -9,7 +9,10 @@ using Honua.Core.Features.Security.Domain;
 
 namespace Honua.Server.Features.Operations;
 
-internal readonly record struct SavedConnectionCiphertext(Guid ConnectionId, byte[] Value, int Version);
+internal readonly record struct SavedConnectionCiphertext(Guid ConnectionId, byte[] Value, int Version)
+{
+    public string? TenantId { get; init; }
+}
 
 internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wrappingKey)
     : IConnectionEncryptionService, IBoundReadConnectionDecryptor, IDisposable
@@ -74,7 +77,8 @@ internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wra
         {
             try
             {
-                batch.SetResult(await DecryptConnectionStringAsync(key.ConnectionId, ciphertext, key.Version)
+                batch.SetResult(await DecryptConnectionStringAsync(
+                        new SavedConnectionCiphertext(key.ConnectionId, ciphertext, key.Version) { TenantId = key.TenantId })
                     .ConfigureAwait(false));
             }
             catch (OperationCanceledException ex)
@@ -100,10 +104,20 @@ internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wra
         }
     }
 
-    public async Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString)
+    public Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString)
+        => EncryptConnectionStringCoreAsync(connectionId, connectionString, tenantId: null);
+
+    public Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString, string tenantId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        return EncryptConnectionStringCoreAsync(connectionId, connectionString, tenantId);
+    }
+
+    private async Task<byte[]> EncryptConnectionStringCoreAsync(
+        Guid connectionId, string connectionString, string? tenantId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var binding = GetContext(connectionId);
+        var binding = GetContext(connectionId, tenantId);
         var plaintext = Encoding.UTF8.GetBytes(connectionString);
         try
         {
@@ -115,10 +129,12 @@ internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wra
         }
     }
 
-    public async Task<string> DecryptConnectionStringAsync(Guid connectionId, byte[] encryptedData, int keyVersion)
+    public Task<string> DecryptConnectionStringAsync(Guid connectionId, byte[] encryptedData, int keyVersion)
+        => DecryptConnectionStringAsync(new SavedConnectionCiphertext(connectionId, encryptedData, keyVersion));
+
+    public async Task<string> DecryptConnectionStringAsync(SavedConnectionCiphertext encrypted)
     {
-        var plaintext = await DecryptAsync(new SavedConnectionCiphertext(connectionId, encryptedData, keyVersion), CancellationToken.None)
-            .ConfigureAwait(false);
+        var plaintext = await DecryptAsync(encrypted, CancellationToken.None).ConfigureAwait(false);
         try
         {
             return Encoding.UTF8.GetString(plaintext);
@@ -142,7 +158,8 @@ internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wra
             throw new CryptographicException("The saved connection uses an unsupported encryption envelope.");
         }
 
-        return _envelope.DecryptAsync(encrypted.Value, GetContext(encrypted.ConnectionId), token);
+        var tenantId = string.IsNullOrWhiteSpace(encrypted.TenantId) ? null : encrypted.TenantId;
+        return _envelope.DecryptAsync(encrypted.Value, GetContext(encrypted.ConnectionId, tenantId), token);
     }
 
     public Task VerifyKeyAsync(CancellationToken token)
@@ -166,9 +183,9 @@ internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wra
     public Task<int> RotateKeyAsync()
         => throw new NotSupportedException("Manage wrapping key rotation in AWS KMS or Vault Transit.");
 
-    private static ManagedKeyContext GetContext(Guid connectionId)
+    private static ManagedKeyContext GetContext(Guid connectionId, string? tenantId = null)
         => connectionId != Guid.Empty
-            ? new ManagedKeyContext(Purpose, connectionId.ToString("D"))
+            ? new ManagedKeyContext(Purpose, connectionId.ToString("D"), tenantId)
             : throw new CryptographicException("A saved connection identifier is required.");
 
     public void Dispose() => (wrappingKey as IDisposable)?.Dispose();

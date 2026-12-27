@@ -26,7 +26,10 @@ internal sealed partial class MySqlFeatureQueryBuilder
             return;
         }
 
-        if (filter.Srid.HasValue && filter.Srid.Value > 0 && filter.Srid.Value != mapping.Srid)
+        if (filter.Srid.HasValue
+            && filter.Srid.Value > 0
+            && SpatialReferenceExtensions.NormalizeWebMercatorSrid(filter.Srid.Value)
+                != SpatialReferenceExtensions.NormalizeWebMercatorSrid(mapping.Srid))
         {
             throw MySqlUnsupportedFeature.Create(
                 $"Cross-SRID spatial filters are not supported by the MySQL/MariaDB provider " +

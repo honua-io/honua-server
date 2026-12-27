@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -316,6 +317,15 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
                         $"Staged raster input '{staged.ArtifactReference}' failed content-integrity verification.");
                 }
 
+                var admissionFailure = await AdmitHydratedRasterAsync(
+                        new HydratedRasterCheck(outputPath, staged, options),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                if (admissionFailure is not null)
+                {
+                    return new StagedRasterHydration(job, workspace, admissionFailure);
+                }
+
                 var inputName = parameterKey[GdalWorkerParameterKeys.StepRasterSourcePrefix.Length..];
                 parameters[GdalWorkerParameterKeys.HydratedStagedSourcePrefix + inputName] = outputPath;
             }
@@ -329,6 +339,146 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
         {
             GdalScratch.TryCleanup(workspace, _logger);
             throw;
+        }
+    }
+
+    private const int MaxHydratedHeaderBytes = 1024 * 1024;
+
+    private readonly record struct HydratedRasterCheck(
+        string OutputPath,
+        StagedArtifactRasterSourceDescriptor Staged,
+        GdalWorkerOptions Options);
+
+    private readonly record struct HeaderPrefix(byte[] Bytes, int Length, long FileLength);
+
+    private static async Task<string?> AdmitHydratedRasterAsync(
+        HydratedRasterCheck check,
+        CancellationToken cancellationToken)
+    {
+        var guardFailure = await GdalUntrustedFileScanner.ScanFileAsync(check.OutputPath, cancellationToken)
+            .ConfigureAwait(false);
+        if (guardFailure is not null)
+        {
+            TryDeleteHydratedFile(check.OutputPath);
+            return $"Staged raster input '{check.Staged.ArtifactReference}' rejected: {guardFailure}.";
+        }
+
+        var rasterFailure = await ValidateHydratedRasterAsync(check, cancellationToken).ConfigureAwait(false);
+        if (rasterFailure is not null)
+        {
+            TryDeleteHydratedFile(check.OutputPath);
+            return $"Staged raster input '{check.Staged.ArtifactReference}' rejected: {rasterFailure}.";
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> ValidateHydratedRasterAsync(
+        HydratedRasterCheck check,
+        CancellationToken cancellationToken)
+    {
+        var prefix = await ReadHeaderPrefixAsync(check.OutputPath, cancellationToken).ConfigureAwait(false);
+        var span = prefix.Bytes.AsSpan(0, prefix.Length);
+        if (GdalRasterDimensionGuard.TryAdmit(span, check.Options, out var error))
+        {
+            return null;
+        }
+
+        return CanDeferTiffIfdCheck(prefix, check) ? null : error;
+    }
+
+    private static async Task<HeaderPrefix> ReadHeaderPrefixAsync(
+        string outputPath,
+        CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(
+            outputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true);
+        var fileLength = stream.Length;
+        var toRead = (int)Math.Min(fileLength, MaxHydratedHeaderBytes);
+        var header = new byte[toRead];
+        var read = 0;
+        while (read < toRead)
+        {
+            var chunk = await stream.ReadAsync(header.AsMemory(read, toRead - read), cancellationToken)
+                .ConfigureAwait(false);
+            if (chunk == 0)
+            {
+                break;
+            }
+
+            read += chunk;
+        }
+
+        return new HeaderPrefix(header, read, fileLength);
+    }
+
+    // Plain non-COG GeoTIFFs larger than the header prefix may place their first IFD near EOF.
+    // Still require TIFF magic, allowlist membership, an in-bounds IFD offset past the prefix,
+    // and bounded declared dimensions (the post-open gdalinfo probe verifies the real IFD).
+    private static bool CanDeferTiffIfdCheck(HeaderPrefix prefix, HydratedRasterCheck check)
+    {
+        var span = prefix.Bytes.AsSpan(0, prefix.Length);
+        return prefix.FileLength > prefix.Length
+            && GdalRasterDimensionGuard.ClassifyContainer(span) is GdalRasterDimensionGuard.RasterContainerFormat.Tiff
+            && GdalRasterDimensionGuard.TryAdmitContainerFormat(
+                GdalRasterDimensionGuard.RasterContainerFormat.Tiff, check.Options, out _)
+            && HasDeferredInBoundsTiffIfd(span, prefix.Length, prefix.FileLength)
+            && check.Staged.DeclaredDimensions is { } declared
+            && GdalRasterDimensionGuard.IsWithinLimits(
+                new GdalRasterDimensionGuard.RasterDimensions(
+                    declared.Width, declared.Height, declared.BandCount, declared.BitsPerSample),
+                check.Options,
+                out _);
+    }
+
+    private static bool HasDeferredInBoundsTiffIfd(ReadOnlySpan<byte> header, int prefixLength, long fileLength)
+    {
+        if (header.Length < 8)
+        {
+            return false;
+        }
+
+        var little = header[0] == 0x49;
+        var version = little
+            ? BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(2, 2))
+            : BinaryPrimitives.ReadUInt16BigEndian(header.Slice(2, 2));
+        if (version == 42)
+        {
+            long ifdOffset = little
+                ? BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(4, 4))
+                : BinaryPrimitives.ReadUInt32BigEndian(header.Slice(4, 4));
+            return ifdOffset >= prefixLength && ifdOffset <= fileLength - 2;
+        }
+
+        if (version == 43 && header.Length >= 16)
+        {
+            var offsetSize = little
+                ? BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(4, 2))
+                : BinaryPrimitives.ReadUInt16BigEndian(header.Slice(4, 2));
+            var reserved = little
+                ? BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(6, 2))
+                : BinaryPrimitives.ReadUInt16BigEndian(header.Slice(6, 2));
+            var ifdOffset = little
+                ? BinaryPrimitives.ReadUInt64LittleEndian(header.Slice(8, 8))
+                : BinaryPrimitives.ReadUInt64BigEndian(header.Slice(8, 8));
+            return offsetSize == 8
+                && reserved == 0
+                && ifdOffset >= (ulong)prefixLength
+                && ifdOffset <= (ulong)(fileLength - 8);
+        }
+
+        return false;
+    }
+
+    private static void TryDeleteHydratedFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Workspace cleanup in RunWithTelemetryAsync removes the directory.
         }
     }
 

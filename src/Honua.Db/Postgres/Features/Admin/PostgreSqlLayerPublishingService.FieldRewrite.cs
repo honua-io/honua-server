@@ -286,7 +286,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         var (graph, expectedEtag) = await LoadCurrentOrEmptyGraphAsync(sharedMetadataTransaction, cancellationToken)
             .ConfigureAwait(false);
-        var resource = FindPublishedResource(graph, layerId);
+        var resource = FindPublishedResource(graph, layerId, new LayerStorageScope(request.ConnectionId));
         if (resource is null)
         {
             if (request.ImportTarget is not null)
@@ -325,11 +325,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
     }
 
-    private static MetadataV2Object? FindPublishedResource(MetadataV2Graph graph, int layerId)
+    internal static MetadataV2Object? FindPublishedResource(
+        MetadataV2Graph graph,
+        int layerId,
+        LayerStorageScope? storageScope = null)
     {
         // An image resource can share the layer's storage id; it publishes no fields.
         var boundIds = graph.StorageBindings
-            .Where(candidate => candidate.StorageLayerId == layerId)
+            .Where(candidate => candidate.StorageLayerId == layerId
+                && (storageScope is null || BindingMatchesStorageScope(candidate, storageScope)))
             .Select(static candidate => candidate.ResourceId)
             .ToHashSet(StringComparer.Ordinal);
         var bound = graph.Resources
@@ -340,7 +344,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return bound;
         }
 
-        var resourceId = BuildResourceId(layerId);
+        var resourceId = BuildLayerGraphId("res-layer", layerId, storageScope?.ConnectionId);
         return graph.Resources.FirstOrDefault(resource =>
             string.Equals(resource.Metadata.Id, resourceId, StringComparison.Ordinal));
     }

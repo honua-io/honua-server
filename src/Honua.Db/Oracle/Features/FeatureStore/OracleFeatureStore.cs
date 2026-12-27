@@ -265,14 +265,17 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
         // tables before any read SQL runs. Result is cached per storage layer.
         await _spatialGuard.EnsureStandardSpatialAsync(mapping, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
-        var attributeColumns = binding.Resource.SchemaFields
-            .Where(f => f.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
-                && !f.Name.Equals(mapping.PrimaryKeyColumn, StringComparison.Ordinal))
-            .Select(f => f.Name)
-            .ToArray();
+        var attributeColumns = ResolveAttributeColumns(binding.Resource, mapping.PrimaryKeyColumn);
 
         return (mapping, attributeColumns);
     }
+
+    internal static string[] ResolveAttributeColumns(MetadataV2Object resource, string primaryKeyColumn)
+        => resource.SchemaFields
+            .Where(f => f.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
+                && !f.Name.Equals(primaryKeyColumn, StringComparison.OrdinalIgnoreCase))
+            .Select(f => f.Name)
+            .ToArray();
 
     private FeatureQuery PrepareQuery(FeatureQuery query, string primaryKeyColumn)
         => NonPostgresObjectIdConstraintNormalizer.Prepare(

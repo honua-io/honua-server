@@ -18,6 +18,9 @@ internal sealed class PostgresAdminApiKeyStore(
         "id, name, key_prefix, key_hash, permissions, created_at, updated_at, expires_at, last_used_at, rotated_at, revoked_at, created_by, " +
         "allowed_referrers, allowed_ip_ranges, key_salt";
 
+    internal const int ListCommandTimeoutSeconds = 15;
+    internal const int DefaultMaxAdminApiKeys = 10_000;
+
     private const int DisplayPrefixLength = 12;
     private const int WriteAttempts = 16;
 
@@ -27,18 +30,35 @@ internal sealed class PostgresAdminApiKeyStore(
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly string _table = Qualify(schema);
 
+    internal static string BuildListSql(string table)
+        => $"SELECT {Columns} FROM {table} ORDER BY created_at, id LIMIT @max_rows_plus_one";
+
     public async Task<IReadOnlyList<AdminApiKeyRecord>> ListAsync(CancellationToken cancellationToken)
     {
         var result = new List<AdminApiKeyRecord>();
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand($"SELECT {Columns} FROM {_table} ORDER BY created_at, id", connection);
+        await using var command = new NpgsqlCommand(BuildListSql(_table), connection)
+        {
+            CommandTimeout = ListCommandTimeoutSeconds
+        };
+        command.Parameters.AddWithValue("max_rows_plus_one", NpgsqlDbType.Integer, DefaultMaxAdminApiKeys + 1);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             result.Add(Read(reader));
         }
 
+        EnsureWithinKeyLimit(result.Count, DefaultMaxAdminApiKeys);
         return result;
+    }
+
+    internal static void EnsureWithinKeyLimit(int rowCount, int maxRows)
+    {
+        if (rowCount > maxRows)
+        {
+            throw new InvalidOperationException(
+                $"Admin API key list exceeds the configured read cap of {maxRows} rows.");
+        }
     }
 
     public Task<AdminApiKeyCreateResult> CreateAsync(

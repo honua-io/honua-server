@@ -49,7 +49,10 @@ internal sealed class PostgresOperationSecretStore(
             """);
         AddBindingParameters(command, reference.ReferenceId, binding);
         command.Parameters.Add(new NpgsqlParameter("name", NpgsqlDbType.Text) { Value = name });
-        command.Parameters.Add(new NpgsqlParameter("protected_value", NpgsqlDbType.Text) { Value = _protector.Protect(value) });
+        command.Parameters.Add(new NpgsqlParameter("protected_value", NpgsqlDbType.Text)
+        {
+            Value = CreateRowProtector(reference.ReferenceId, name, binding).Protect(value)
+        });
         command.Parameters.Add(new NpgsqlParameter("lifetime", NpgsqlDbType.Interval) { Value = ttl ?? _defaultLifetime });
         command.ExecuteNonQuery();
         return reference;
@@ -66,16 +69,17 @@ internal sealed class PostgresOperationSecretStore(
             FROM {_secrets}
             WHERE reference_id = @reference_id AND operation_instance_id = @operation_instance_id
               AND operation_id = @operation_id AND principal_id = @principal_id AND tenant_id = @tenant_id
-              AND expires_at > now()
+              AND name = @name AND expires_at > now()
             """);
         AddBindingParameters(command, reference.ReferenceId, binding);
+        command.Parameters.Add(new NpgsqlParameter("name", NpgsqlDbType.Text) { Value = reference.Name });
         if (command.ExecuteScalar() is not string protectedValue)
         {
             return null;
         }
 
         VerifyCustody();
-        return _protector.Unprotect(protectedValue);
+        return CreateRowProtector(reference.ReferenceId, reference.Name, binding).Unprotect(protectedValue);
     }
 
     public string? Consume(OperationSecretReference reference, OperationSecretBinding binding)
@@ -90,10 +94,11 @@ internal sealed class PostgresOperationSecretStore(
             DELETE FROM {_secrets}
             WHERE reference_id = @reference_id AND operation_instance_id = @operation_instance_id
               AND operation_id = @operation_id AND principal_id = @principal_id AND tenant_id = @tenant_id
-              AND expires_at > now()
+              AND name = @name AND expires_at > now()
             RETURNING protected_value
             """, connection, transaction);
         AddBindingParameters(command, reference.ReferenceId, binding);
+        command.Parameters.Add(new NpgsqlParameter("name", NpgsqlDbType.Text) { Value = reference.Name });
         if (command.ExecuteScalar() is not string protectedValue)
         {
             return null;
@@ -101,7 +106,7 @@ internal sealed class PostgresOperationSecretStore(
 
         // A failed unwrap rolls back the deletion. Concurrent consumers wait for this transaction.
         VerifyCustody();
-        var value = _protector.Unprotect(protectedValue);
+        var value = CreateRowProtector(reference.ReferenceId, reference.Name, binding).Unprotect(protectedValue);
         transaction.Commit();
         return value;
     }
@@ -123,6 +128,19 @@ internal sealed class PostgresOperationSecretStore(
     // Approval mappers use the synchronous operation secret store. Check live custody here
     // even when Data Protection has already cached the unwrapped key ring.
     private void VerifyCustody() => protection.VerifyCustodyAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+    private IDataProtector CreateRowProtector(string referenceId, string name, OperationSecretBinding binding)
+    {
+        var tenantId = binding.TenantId ?? string.Empty;
+        var principalId = binding.PrincipalId ?? AnonymousPrincipal;
+        return _protector.CreateProtector(
+            $"tenant:{tenantId.Length}:{tenantId}",
+            $"principal:{principalId.Length}:{principalId}",
+            $"op:{binding.OperationId.Length}:{binding.OperationId}",
+            $"inst:{binding.OperationInstanceId.Length}:{binding.OperationInstanceId}",
+            $"ref:{referenceId.Length}:{referenceId}",
+            $"name:{name.Length}:{name}");
+    }
 
     private static void AddBindingParameters(NpgsqlCommand command, string referenceId, OperationSecretBinding binding)
     {

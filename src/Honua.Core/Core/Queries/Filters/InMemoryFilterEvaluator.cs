@@ -293,7 +293,11 @@ public static class InMemoryFilterEvaluator
                 // CQL2/GeoServices DATE literals carry DateOnly; normalize to midnight UTC so
                 // temporal comparisons do not fall through to ordinal string comparison.
                 DateOnly d => new DateTimeOffset(d.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
-                string s => DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+                string s => DateTimeOffset.TryParse(
+                        s,
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                        out var parsed)
                     ? parsed
                     : (object?)s,
                 _ => lit.Value

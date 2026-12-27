@@ -470,6 +470,18 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
 
     [IntegrationTheory]
     [InlineData(3571)]
+    [InlineData(6931)]
+    [InlineData(3408)]
+    public async Task TransformExtentAsync_WithOutOfDomainCorner_ReturnsNullInsteadOfNaN(int fromSrid)
+    {
+        var result = await _service!.TransformExtentAsync(
+            -15_000_000d, -15_000_000d, 1_000_000d, 1_000_000d, fromSrid, 4326);
+
+        result.Should().BeNull();
+    }
+
+    [IntegrationTheory]
+    [InlineData(3571)]
     [InlineData(3572)]
     [InlineData(6931)]
     [InlineData(6932)]
