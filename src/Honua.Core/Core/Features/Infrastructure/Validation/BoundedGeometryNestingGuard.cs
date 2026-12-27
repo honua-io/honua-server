@@ -165,15 +165,22 @@ public static class BoundedGeometryNestingGuard
         {
             var typeWithoutFlags = rawType & ~EwkbFlagMask;
             var isoDimension = typeWithoutFlags / 1000;
-            var hasEwkbDimension = (rawType & (EwkbZFlag | EwkbMFlag)) != 0;
-            if (isoDimension > 0 && hasEwkbDimension)
+            if (isoDimension > 3)
+            {
+                return null;
+            }
+
+            // Writers such as GeometryWkbWriter emit both ISO dimension offsets (+1000/+2000/+3000)
+            // and matching EWKB Z/M bits when writing EWKB with SRID. Reject only conflicting combinations.
+            var ewkbDimension = ((rawType & EwkbZFlag) != 0 ? 1u : 0u)
+                | ((rawType & EwkbMFlag) != 0 ? 2u : 0u);
+            if (isoDimension > 0 && ewkbDimension > 0 && isoDimension != ewkbDimension)
             {
                 return null;
             }
 
             var baseType = typeWithoutFlags % 1000;
-            return isoDimension <= 3
-                && baseType is >= 1 and <= 7
+            return baseType is >= 1 and <= 7
                 && (!expectedType.HasValue || baseType == expectedType.Value)
                 ? baseType
                 : null;
@@ -182,8 +189,8 @@ public static class BoundedGeometryNestingGuard
         private static WkbHeader BuildHeader(uint rawType, uint baseType, WkbByteOrder byteOrder)
         {
             var isoDimension = (rawType & ~EwkbFlagMask) / 1000;
-            var hasZ = (rawType & EwkbZFlag) != 0 || isoDimension is 1 or 3;
-            var hasM = (rawType & EwkbMFlag) != 0 || isoDimension is 2 or 3;
+            var hasZ = isoDimension == 0 ? (rawType & EwkbZFlag) != 0 : isoDimension is 1 or 3;
+            var hasM = isoDimension == 0 ? (rawType & EwkbMFlag) != 0 : isoDimension is 2 or 3;
             var ordinateCount = 2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0);
             return new WkbHeader(baseType, ordinateCount, byteOrder);
         }
