@@ -7,6 +7,7 @@ using Honua.Core.Features.Realtime;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Realtime;
 using Honua.Server.Features.Realtime;
+using Honua.Server.Features.Streaming;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
