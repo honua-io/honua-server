@@ -1,0 +1,272 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Data;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Routing.Features.Routing.Domain;
+using Honua.Routing.Features.Routing.Providers;
+using Xunit;
+
+namespace Honua.Server.Tests.Routing;
+
+[global::Xunit.Trait("Tier", "Fast")]
+public sealed class PostgresNetworkTopologyRebuildStoreTests
+{
+    private const string DatasetId = "roads";
+    private const long Generation = 3;
+    private const long AttemptNumber = 2;
+    private const string OperationId = "op-rebuild-42";
+    private const long ExpectedSourceRevision = 42;
+    private const long ExpectedRowVersion = 17;
+
+    private static readonly DateTimeOffset Now = new(2026, 7, 11, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task CreateAttemptAsync_DistinctSourceRevisionAndRowVersion_PreservesBothWithoutSwapping()
+    {
+        var session = new ColumnNamedAttemptSession(BuildAttemptColumnValues());
+        var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
+
+        var saved = await store.CreateAttemptAsync(
+            DatasetId,
+            Generation,
+            expectedRowVersion: ExpectedRowVersion,
+            expectedSourceRevision: ExpectedSourceRevision,
+            OperationId);
+
+        Assert.Equal(ExpectedSourceRevision, saved.ExpectedSourceRevision);
+        Assert.Equal(ExpectedRowVersion, saved.ExpectedRowVersion);
+        Assert.Equal(OperationId, saved.OperationId);
+        Assert.Equal(NetworkTopologyRebuildAttemptState.Building, saved.State);
+    }
+
+    [Fact]
+    public async Task GetAttemptAsync_DistinctSourceRevisionAndRowVersion_MapsColumnsWithoutSwapping()
+    {
+        var session = new ColumnNamedAttemptSession(BuildAttemptColumnValues());
+        var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
+
+        var loaded = await store.GetAttemptAsync(DatasetId, Generation, AttemptNumber);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(ExpectedSourceRevision, loaded.ExpectedSourceRevision);
+        Assert.Equal(ExpectedRowVersion, loaded.ExpectedRowVersion);
+    }
+
+    [Fact]
+    public async Task GetLatestAttemptAsync_DistinctSourceRevisionAndRowVersion_MapsColumnsWithoutSwapping()
+    {
+        var session = new ColumnNamedAttemptSession(BuildAttemptColumnValues());
+        var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
+
+        var loaded = await store.GetLatestAttemptAsync(DatasetId, Generation);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(ExpectedSourceRevision, loaded.ExpectedSourceRevision);
+        Assert.Equal(ExpectedRowVersion, loaded.ExpectedRowVersion);
+    }
+
+    [Fact]
+    public async Task ListExpiredLeasesAsync_DistinctSourceRevisionAndRowVersion_MapsColumnsWithoutSwapping()
+    {
+        var session = new ColumnNamedAttemptSession(BuildAttemptColumnValues());
+        var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
+
+        var expired = await store.ListExpiredLeasesAsync(Now);
+
+        var attempt = Assert.Single(expired);
+        Assert.Equal(ExpectedSourceRevision, attempt.ExpectedSourceRevision);
+        Assert.Equal(ExpectedRowVersion, attempt.ExpectedRowVersion);
+    }
+
+    [Fact]
+    public async Task TryAcquireOrTakeoverLeaseAsync_DistinctSourceRevisionAndRowVersion_MapsColumnsWithoutSwapping()
+    {
+        var values = BuildAttemptColumnValues();
+        values["owner_id"] = "worker-a";
+        values["fencing_token"] = 1L;
+        var session = new ColumnNamedAttemptSession(values);
+        var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
+
+        var leased = await store.TryAcquireOrTakeoverLeaseAsync(
+            DatasetId,
+            Generation,
+            AttemptNumber,
+            "worker-a",
+            TimeSpan.FromMinutes(2));
+
+        Assert.NotNull(leased);
+        Assert.Equal(ExpectedSourceRevision, leased.ExpectedSourceRevision);
+        Assert.Equal(ExpectedRowVersion, leased.ExpectedRowVersion);
+        Assert.Equal("worker-a", leased.OwnerId);
+        Assert.Equal(1L, leased.FencingToken);
+    }
+
+    private static Dictionary<string, object?> BuildAttemptColumnValues() => new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["dataset_id"] = DatasetId,
+        ["generation"] = Generation,
+        ["attempt"] = AttemptNumber,
+        ["state"] = "building",
+        ["operation_id"] = OperationId,
+        ["expected_source_revision"] = ExpectedSourceRevision,
+        ["expected_row_version"] = ExpectedRowVersion,
+        ["shadow_edge_table"] = "honua.net_roads_g3_a2_edges",
+        ["shadow_vertex_table"] = "honua.net_roads_g3_a2_vertices",
+        ["evidence_digest"] = null,
+        ["failure_code"] = null,
+        ["owner_id"] = null,
+        ["fencing_token"] = 0L,
+        ["lease_expires_at"] = Now.AddMinutes(2),
+        ["last_heartbeat_at"] = null,
+        ["created_at"] = Now,
+        ["updated_at"] = Now,
+        ["completed_at"] = null,
+    };
+
+    private sealed class SingleSessionFactory(IDatabaseSession session) : IDatabaseSessionFactory
+    {
+        public Task<IDatabaseSession> OpenAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(session);
+
+        public Task<IDatabaseSession> OpenTransactionAsync(
+            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(session);
+    }
+
+    // Populates returned row ordinals strictly from the SQL projection list (SELECT ... FROM / RETURNING ...),
+    // so any mismatch between column order and MapAttempt ordinals fails immediately.
+    private sealed class ColumnNamedAttemptSession(Dictionary<string, object?> attemptColumns) : IDatabaseSession
+    {
+        private static readonly Dictionary<string, object?> GenerationColumns = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["dataset_id"] = DatasetId,
+            ["generation"] = Generation,
+            ["state"] = "dirty",
+            ["edge_table"] = "honua.ways",
+            ["vertex_table"] = "honua.ways_vertices_pgr",
+            ["srid"] = 4326,
+            ["source_revision"] = ExpectedSourceRevision,
+            ["row_version"] = ExpectedRowVersion,
+            ["failure_code"] = null,
+            ["created_at"] = Now,
+            ["updated_at"] = Now,
+            ["activated_at"] = null,
+            ["retired_at"] = null,
+            ["base_generation"] = null,
+        };
+
+        public string ConnectionString => "scripted";
+
+        public bool IsTransactional => true;
+
+        public TimeSpan? CommandTimeout { get; set; }
+
+        public Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(1);
+
+        public Task<T?> QuerySingleOrDefaultAsync<T>(string sql, object? parameters = null, CancellationToken cancellationToken = default)
+        {
+            if (sql.Contains("COUNT(*)", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult((T?)(object)0L);
+            }
+
+            if (sql.Contains("COALESCE(MAX(attempt), 0) + 1", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult((T?)(object)AttemptNumber);
+            }
+
+            throw new NotSupportedException(sql);
+        }
+
+        public IAsyncEnumerable<T> QueryAsync<T>(string sql, object? parameters = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException(sql);
+
+        public Task<T?> QuerySingleOrDefaultAsync<T>(
+            string sql,
+            Func<IDatabaseRow, T> rowMapper,
+            object? parameters = null,
+            CancellationToken cancellationToken = default)
+        {
+            var source = sql.Contains("network_topology_generations", StringComparison.OrdinalIgnoreCase)
+                ? GenerationColumns
+                : attemptColumns;
+            return Task.FromResult<T?>(rowMapper(BuildRow(sql, source)));
+        }
+
+        public async IAsyncEnumerable<T> QueryAsync<T>(
+            string sql,
+            Func<IDatabaseRow, T> rowMapper,
+            object? parameters = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            yield return rowMapper(BuildRow(sql, attemptColumns));
+            await Task.CompletedTask;
+        }
+
+        public Task<IDatabaseSession> BeginTransactionAsync(
+            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<IDatabaseSession>(this);
+
+        public Task CommitAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task RollbackAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        private static NamedRow BuildRow(string sql, Dictionary<string, object?> columnValues)
+        {
+            var projection = ExtractProjectedColumns(sql);
+            var values = new object?[projection.Length];
+            for (var i = 0; i < projection.Length; i++)
+            {
+                if (!columnValues.TryGetValue(projection[i], out var value))
+                {
+                    throw new KeyNotFoundException($"Unknown projected column '{projection[i]}' in SQL: {sql}");
+                }
+
+                values[i] = value;
+            }
+
+            return new NamedRow(values);
+        }
+
+        private static string[] ExtractProjectedColumns(string sql)
+        {
+            var returningMatch = Regex.Match(sql, @"RETURNING\s+(?<cols>[^;]+)", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            string raw;
+            if (returningMatch.Success)
+            {
+                raw = returningMatch.Groups["cols"].Value;
+            }
+            else
+            {
+                var selectMatch = Regex.Match(sql, @"SELECT\s+(?<cols>.+?)\s+FROM\s+", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                if (!selectMatch.Success)
+                {
+                    throw new InvalidOperationException($"Could not parse projected columns from SQL: {sql}");
+                }
+
+                raw = selectMatch.Groups["cols"].Value;
+            }
+
+            return raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        }
+
+        private sealed class NamedRow(object?[] values) : IDatabaseRow
+        {
+            public int FieldCount => values.Length;
+
+            public bool IsNull(int ordinal) => values[ordinal] is null;
+
+            public T GetFieldValue<T>(int ordinal) => (T)values[ordinal]!;
+
+            public int GetOrdinal(string name) => throw new NotSupportedException(name);
+        }
+    }
+}

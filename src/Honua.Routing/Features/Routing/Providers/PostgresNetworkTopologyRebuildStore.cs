@@ -11,7 +11,7 @@ namespace Honua.Routing.Features.Routing.Providers;
 internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebuildStore
 {
     private const string AttemptColumns =
-        "dataset_id, generation, attempt, state, operation_id, expected_row_version, expected_source_revision, " +
+        "dataset_id, generation, attempt, state, operation_id, expected_source_revision, expected_row_version, " +
         "shadow_edge_table, shadow_vertex_table, evidence_digest, failure_code, owner_id, fencing_token, " +
         "lease_expires_at, last_heartbeat_at, created_at, updated_at, completed_at";
 
@@ -667,24 +667,24 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
     };
 
     private static NetworkTopologyRebuildAttempt MapAttempt(IDatabaseRow row) => new(
-        row.GetFieldValue<string>(0),
-        row.GetFieldValue<long>(1),
-        row.GetFieldValue<long>(2),
-        ParseAttemptState(row.GetFieldValue<string>(3)),
-        row.GetFieldValue<string>(4),
-        row.GetFieldValue<long>(5),
-        row.GetFieldValue<long>(6),
-        row.IsNull(7) ? null : row.GetFieldValue<string>(7),
-        row.IsNull(8) ? null : row.GetFieldValue<string>(8),
-        row.IsNull(9) ? null : row.GetFieldValue<string>(9),
-        row.IsNull(10) ? null : row.GetFieldValue<string>(10),
-        row.IsNull(11) ? null : row.GetFieldValue<string>(11),
-        row.GetFieldValue<long>(12),
-        row.IsNull(13) ? null : row.GetFieldValue<DateTimeOffset>(13),
-        row.IsNull(14) ? null : row.GetFieldValue<DateTimeOffset>(14),
-        row.GetFieldValue<DateTimeOffset>(15),
-        row.GetFieldValue<DateTimeOffset>(16),
-        row.IsNull(17) ? null : row.GetFieldValue<DateTimeOffset>(17));
+        DatasetId: row.GetFieldValue<string>(0),
+        Generation: row.GetFieldValue<long>(1),
+        Attempt: row.GetFieldValue<long>(2),
+        State: ParseAttemptState(row.GetFieldValue<string>(3)),
+        OperationId: row.GetFieldValue<string>(4),
+        ExpectedSourceRevision: row.GetFieldValue<long>(5),
+        ExpectedRowVersion: row.GetFieldValue<long>(6),
+        ShadowEdgeTable: row.IsNull(7) ? null : row.GetFieldValue<string>(7),
+        ShadowVertexTable: row.IsNull(8) ? null : row.GetFieldValue<string>(8),
+        EvidenceDigest: row.IsNull(9) ? null : row.GetFieldValue<string>(9),
+        FailureCode: row.IsNull(10) ? null : row.GetFieldValue<string>(10),
+        OwnerId: row.IsNull(11) ? null : row.GetFieldValue<string>(11),
+        FencingToken: row.GetFieldValue<long>(12),
+        LeaseExpiresAt: row.IsNull(13) ? null : row.GetFieldValue<DateTimeOffset>(13),
+        LastHeartbeatAt: row.IsNull(14) ? null : row.GetFieldValue<DateTimeOffset>(14),
+        CreatedAt: row.GetFieldValue<DateTimeOffset>(15),
+        UpdatedAt: row.GetFieldValue<DateTimeOffset>(16),
+        CompletedAt: row.IsNull(17) ? null : row.GetFieldValue<DateTimeOffset>(17));
 
     private static NetworkTopologyRebuildCheckpoint MapCheckpoint(IDatabaseRow row) => new(
         row.GetFieldValue<string>(0),
