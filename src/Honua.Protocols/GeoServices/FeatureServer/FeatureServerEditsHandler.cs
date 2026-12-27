@@ -1905,12 +1905,7 @@ internal sealed partial class FeatureServerEditsHandler(
         CancellationToken cancellationToken)
     {
         var requestServices = _httpContextAccessor.HttpContext?.RequestServices;
-        var geometrySrid = editGeometry.SpatialReference?.LatestWkid ?? editGeometry.SpatialReference?.Wkid;
-        var sourceSrid = geometrySrid.HasValue &&
-                         SpatialReferenceExtensions.NormalizeWebMercatorSrid(geometrySrid.Value)
-                         != SpatialReferenceExtensions.NormalizeWebMercatorSrid(layerSrid)
-            ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(geometrySrid.Value)
-            : layerSrid;
+        var sourceSrid = ResolveEditGeometrySourceSrid(editGeometry, layerSrid);
         try
         {
             var ntsGeometry = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
@@ -1937,6 +1932,24 @@ internal sealed partial class FeatureServerEditsHandler(
                 SanitizeEditErrorMessage(ex.Message, InvalidGeometryPayloadMessage),
                 ex);
         }
+    }
+
+    private static int ResolveEditGeometrySourceSrid(GeoServicesGeometry editGeometry, int layerSrid)
+    {
+        if (editGeometry.SpatialReference is { } geometrySpatialReference
+            && geometrySpatialReference.LatestWkid is not > 0
+            && geometrySpatialReference.Wkid is not > 0)
+        {
+            throw new ArgumentException(
+                "Geometry spatial reference must specify a positive wkid or latestWkid; WKT-only spatial references are not supported.");
+        }
+
+        var geometrySrid = editGeometry.SpatialReference?.LatestWkid ?? editGeometry.SpatialReference?.Wkid;
+        return geometrySrid.HasValue &&
+               SpatialReferenceExtensions.NormalizeWebMercatorSrid(geometrySrid.Value)
+               != SpatialReferenceExtensions.NormalizeWebMercatorSrid(layerSrid)
+            ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(geometrySrid.Value)
+            : layerSrid;
     }
 
     internal async Task<Feature> BuildFeatureFromGeoServicesAsync(

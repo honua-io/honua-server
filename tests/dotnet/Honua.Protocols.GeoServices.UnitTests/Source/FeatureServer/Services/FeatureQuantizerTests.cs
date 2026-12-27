@@ -15,21 +15,22 @@ public sealed class FeatureQuantizerTests
 
     private static QuantizationTransform Parse(string json)
     {
-        FeatureQuantizer.TryParse(json, out var transform, out var error).Should().BeTrue(error);
-        transform.Should().NotBeNull();
-        return transform!;
+        var result = FeatureQuantizer.Parse(json);
+        result.Error.Should().BeNull();
+        result.Transform.Should().NotBeNull();
+        return result.Transform!;
     }
 
     [UnitTest]
-    public void TryParse_Absent_ReturnsNullTransform()
+    public void Parse_Absent_ReturnsNullTransform()
     {
-        FeatureQuantizer.TryParse(null, out var transform, out var error).Should().BeTrue();
-        transform.Should().BeNull();
-        error.Should().BeNull();
+        var result = FeatureQuantizer.Parse(null);
+        result.Error.Should().BeNull();
+        result.Transform.Should().BeNull();
     }
 
     [UnitTest]
-    public void TryParse_UpperLeft_AnchorsTranslateAtExtentTopLeft()
+    public void Parse_UpperLeft_AnchorsTranslateAtExtentTopLeft()
     {
         var transform = Parse(
             """{"originPosition":"upperLeft","tolerance":1.5,"extent":{"xmin":10,"ymin":20,"xmax":110,"ymax":120}}""");
@@ -42,7 +43,7 @@ public sealed class FeatureQuantizerTests
     }
 
     [UnitTest]
-    public void TryParse_LowerLeft_AnchorsTranslateAtExtentBottomLeft()
+    public void Parse_LowerLeft_AnchorsTranslateAtExtentBottomLeft()
     {
         var transform = Parse(
             """{"originPosition":"lowerLeft","tolerance":2,"extent":{"xmin":10,"ymin":20,"xmax":110,"ymax":120}}""");
@@ -52,36 +53,62 @@ public sealed class FeatureQuantizerTests
     }
 
     [UnitTest]
-    public void TryParse_MissingExtent_ReturnsError()
+    public void Parse_MissingExtent_ReturnsError()
     {
-        FeatureQuantizer.TryParse("""{"tolerance":1}""", out var transform, out var error).Should().BeFalse();
-        transform.Should().BeNull();
-        error.Should().Contain("extent");
+        var result = FeatureQuantizer.Parse("""{"tolerance":1}""");
+        result.Transform.Should().BeNull();
+        result.Error.Should().Contain("extent");
     }
 
     [UnitTest]
-    public void TryParse_NonPositiveTolerance_ReturnsError()
+    public void Parse_OmittedToleranceWithMaxAllowableOffset_UsesMaxAllowableOffset()
     {
-        FeatureQuantizer.TryParse(
-            """{"tolerance":0,"extent":{"xmin":0,"ymin":0,"xmax":1,"ymax":1}}""",
-            out _, out var error).Should().BeFalse();
-        error.Should().Contain("tolerance");
+        var result = FeatureQuantizer.Parse(
+            """{"originPosition":"upperLeft","extent":{"xmin":0,"ymin":0,"xmax":1000,"ymax":2000}}""",
+            maxAllowableOffset: 2.5);
+
+        result.Error.Should().BeNull();
+        result.Transform.Should().NotBeNull();
+        result.Transform!.ScaleX.Should().Be(2.5);
+        result.Transform.ScaleY.Should().Be(2.5);
     }
 
     [UnitTest]
-    public void TryParse_EditMode_ReturnsError()
+    public void Parse_OmittedToleranceWithoutMaxAllowableOffset_UsesTenThousandGridDefault()
     {
-        FeatureQuantizer.TryParse(
-            """{"mode":"edit","tolerance":1,"extent":{"xmin":0,"ymin":0,"xmax":1,"ymax":1}}""",
-            out _, out var error).Should().BeFalse();
-        error.Should().Contain("mode");
+        var result = FeatureQuantizer.Parse(
+            """{"originPosition":"upperLeft","extent":{"xmin":0,"ymin":0,"xmax":1000,"ymax":2000}}""");
+
+        result.Error.Should().BeNull();
+        result.Transform.Should().NotBeNull();
+        result.Transform!.ScaleX.Should().BeApproximately(0.1, 1e-12);
+        result.Transform.ScaleY.Should().BeApproximately(0.2, 1e-12);
     }
 
     [UnitTest]
-    public void TryParse_Malformed_ReturnsError()
+    public void Parse_NonPositiveTolerance_ReturnsError()
     {
-        FeatureQuantizer.TryParse("not json", out _, out var error).Should().BeFalse();
-        error.Should().NotBeNull();
+        var result = FeatureQuantizer.Parse(
+            """{"tolerance":0,"extent":{"xmin":0,"ymin":0,"xmax":1,"ymax":1}}""");
+        result.Transform.Should().BeNull();
+        result.Error.Should().Contain("tolerance");
+    }
+
+    [UnitTest]
+    public void Parse_EditMode_ReturnsError()
+    {
+        var result = FeatureQuantizer.Parse(
+            """{"mode":"edit","tolerance":1,"extent":{"xmin":0,"ymin":0,"xmax":1,"ymax":1}}""");
+        result.Transform.Should().BeNull();
+        result.Error.Should().Contain("mode");
+    }
+
+    [UnitTest]
+    public void Parse_Malformed_ReturnsError()
+    {
+        var result = FeatureQuantizer.Parse("not json");
+        result.Transform.Should().BeNull();
+        result.Error.Should().NotBeNull();
     }
 
     [UnitTest]

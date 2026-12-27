@@ -521,24 +521,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
     {
         if (string.Equals(function.FunctionName, "INTERVAL", StringComparison.OrdinalIgnoreCase))
         {
-            if (function.Arguments.Count != 2 ||
-                function.Arguments[0] is not Literal value ||
-                function.Arguments[1] is not Literal unit ||
-                unit.Value is not string unitText ||
-                value.Type is not (LiteralType.Text or LiteralType.Number) ||
-                !new[] { "YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND" }
-                    .Contains(unitText, StringComparer.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException("INTERVAL requires a supported value and unit.");
-            }
-
-            var translatedValue = TranslateExpression(value, context);
-            if (value.Type == LiteralType.Number)
-            {
-                translatedValue = $"({translatedValue})::text";
-            }
-
-            return $"({translatedValue} || ' {unitText.ToLowerInvariant()}')::interval";
+            return TranslateIntervalFunction(function, context);
         }
 
         if (string.Equals(function.FunctionName, "GEODISTANCE", StringComparison.OrdinalIgnoreCase))
@@ -887,6 +870,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             "TEXT" or "STRING" or "VARCHAR" => $"({value})::TEXT",
             "BOOLEAN" or "BOOL" => $"({value})::BOOLEAN",
             "DATE" => $"({value})::DATE",
+            "TIME" => $"({value})::TIME",
             "TIMESTAMP" => $"({value})::TIMESTAMP",
             "GEOMETRY" => $"({value})::GEOMETRY",
             "GEOGRAPHY" => $"({value})::GEOGRAPHY",
@@ -1152,21 +1136,26 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             return true;
         }
 
-        if (propertyName.Equals(DatabaseSchema.ObjectIdColumn, StringComparison.OrdinalIgnoreCase) ||
-            propertyName.Equals(DatabaseSchema.ObjectIdColumnAlt, StringComparison.OrdinalIgnoreCase))
+        if ((propertyName.Equals(DatabaseSchema.ObjectIdColumn, StringComparison.OrdinalIgnoreCase) ||
+             propertyName.Equals(DatabaseSchema.ObjectIdColumnAlt, StringComparison.OrdinalIgnoreCase)) &&
+            (declaredField is null ||
+             (declaredField.Value.IsPrimaryKey &&
+              (declaredField.Value.Name.Equals(_primaryKeyColumn, StringComparison.OrdinalIgnoreCase) ||
+               context.TryGetField(_primaryKeyColumn) is null))))
         {
             expression = QuoteIdentifier(_primaryKeyColumn);
             return true;
         }
 
-        if (propertyName.Equals(DatabaseSchema.LayerIdColumnAlt, StringComparison.OrdinalIgnoreCase) ||
-            propertyName.Equals(DatabaseSchema.LayerIdColumn, StringComparison.OrdinalIgnoreCase))
+        if ((propertyName.Equals(DatabaseSchema.LayerIdColumnAlt, StringComparison.OrdinalIgnoreCase) ||
+             propertyName.Equals(DatabaseSchema.LayerIdColumn, StringComparison.OrdinalIgnoreCase)) &&
+            declaredField is null)
         {
             expression = QuoteIdentifier(DatabaseSchema.LayerIdColumn);
             return true;
         }
 
-        if (IsGeometryAlias(propertyName))
+        if (IsGeometryAlias(propertyName) && (declaredField is null || declaredField.Value.IsGeometry))
         {
             expression = GetGeometryColumnExpression(context);
             return true;

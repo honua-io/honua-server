@@ -75,4 +75,28 @@ public sealed class LayerDefsParserTests
         ok.Should().BeTrue(error);
         layerDefs[0].Should().Be("category = 'test'");
     }
+
+    [Fact]
+    public void ParseDefinitions_WithJsonArrayOutFields_ParsesStringAndArrayForms()
+    {
+        var result = LayerDefsParser.ParseDefinitions(
+            """[{"layerId":0,"where":"status = 1","outFields":"name,status"},{"layerId":1,"outFields":["code","label"]}]""",
+            Validator);
+
+        result.Error.Should().BeNull();
+        result.Definitions[0].Where.Should().Be("status = 1");
+        result.Definitions[0].OutFields.Should().Be("name,status");
+        result.Definitions[1].Where.Should().BeNull();
+        result.Definitions[1].OutFields.Should().Be("code,label");
+    }
+
+    [Fact]
+    public void ParseDefinitions_WithNonStringOutFields_ReturnsError()
+    {
+        var result = LayerDefsParser.ParseDefinitions(
+            """[{"layerId":0,"outFields":123}]""",
+            Validator);
+
+        result.Error.Should().Contain("outFields");
+    }
 }

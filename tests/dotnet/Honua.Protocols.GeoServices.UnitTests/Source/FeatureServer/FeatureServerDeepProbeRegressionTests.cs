@@ -60,12 +60,11 @@ public sealed class FeatureServerDeepProbeRegressionTests
     [InlineData("""{"tolerance":1,"extent":{"xmin":0,"ymin":0,"xmax":10,"ymax":1e309}}""")]
     [InlineData("""{"tolerance":1,"extent":{"xmin":0,"ymin":0,"ymax":10}}""")]
     [InlineData("""{"tolerance":1e-320,"extent":{"xmin":-1e308,"ymin":-1e308,"xmax":1e308,"ymax":1e308}}""")]
-    public void FeatureQuantizerTryParse_NonFiniteOrMissingExtentBounds_ReturnsFalse(string raw)
+    public void FeatureQuantizerParse_NonFiniteOrMissingExtentBounds_ReturnsError(string raw)
     {
-        var ok = FeatureQuantizer.TryParse(raw, out var transform, out var error);
+        var result = FeatureQuantizer.Parse(raw);
 
-        ok.Should().BeFalse();
-        transform.Should().BeNull();
-        error.Should().NotBeNullOrWhiteSpace();
+        result.Transform.Should().BeNull();
+        result.Error.Should().NotBeNullOrWhiteSpace();
     }
 }

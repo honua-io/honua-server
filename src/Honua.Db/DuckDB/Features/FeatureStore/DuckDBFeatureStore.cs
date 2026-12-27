@@ -147,7 +147,12 @@ internal sealed class DuckDBFeatureStore :
 
     public string ProviderName => DataProviderNames.DuckDb;
 
-    public FeatureProviderCapabilities Capabilities => FeatureProviderCapabilities.ReadOnlyAnalytical;
+    private static readonly FeatureProviderCapabilities DuckDbCapabilities = FeatureProviderCapabilities.ReadOnlyAnalytical with
+    {
+        SupportsTopFeatures = true
+    };
+
+    public FeatureProviderCapabilities Capabilities => DuckDbCapabilities;
 
     public IFeatureReader Reader => this;
 

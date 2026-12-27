@@ -42,9 +42,73 @@ internal sealed partial class FeatureQueryBuilder
         ref int paramIndex,
         List<object>? parameters)
     {
+        if (NeedsBufferedFilterGeometry(filter))
+        {
+            var distanceMeters = _geometryProcessor.ConvertDistanceToMeters(filter.Distance!.Value, filter.DistanceUnit);
+            var geographyFilter = BuildGeographyFilterExpression(filter, query, ref paramIndex);
+            parameters?.Add(filter.Geometry);
+            var distanceParamIndex = paramIndex++;
+            parameters?.Add(distanceMeters);
+            return BuildBufferedFilterSql(filter, query, (geographyFilter, distanceParamIndex));
+        }
+
         var geometryExpression = _geometryProcessor.BuildSpatialFilterGeometryExpression(filter, query, ref paramIndex);
         parameters?.Add(filter.Geometry);
         return geometryExpression;
+    }
+
+    private static bool NeedsBufferedFilterGeometry(SpatialFilter filter)
+        => filter.Distance is > 0 &&
+           filter.SpatialRelationship is not (SpatialRelationship.WithinDistance
+               or SpatialRelationship.BeyondDistance
+               or SpatialRelationship.NearestNeighbor);
+
+    private static string BuildBufferedFilterSql(
+        SpatialFilter filter,
+        FeatureQuery query,
+        (string GeographyFilter, int DistanceParamIndex) args)
+    {
+        var buffered = $"ST_Buffer({args.GeographyFilter}, ${args.DistanceParamIndex})::geometry";
+        var wgs84Srid = SpatialReference.WGS84.Wkid;
+        if (query.SpatialReferenceSrid is int storageSrid && storageSrid != wgs84Srid)
+        {
+            buffered = DatumTransformSql.BuildFilterTransformExpression(
+                buffered,
+                new DatumTransformSql.FilterTransform(wgs84Srid, storageSrid, query.SpatialFilterDatumTransformation)
+                {
+                    Relationship = filter.SpatialRelationship,
+                });
+        }
+
+        return buffered;
+    }
+
+    internal static bool RelationPatternRequiresIntersection(string? pattern)
+        => pattern is { Length: 9 } &&
+           (IsIntersectionMatrixTrue(pattern[0]) ||
+            IsIntersectionMatrixTrue(pattern[1]) ||
+            IsIntersectionMatrixTrue(pattern[3]) ||
+            IsIntersectionMatrixTrue(pattern[4]));
+
+    private static bool IsIntersectionMatrixTrue(char cell)
+        => cell is '0' or '1' or '2' or 'T' or 't';
+
+    private static string RequireRelationPattern(string? pattern)
+        => !string.IsNullOrWhiteSpace(pattern)
+            ? pattern
+            : throw new ArgumentException("relationParam is required for SpatialRelationship.Relation.");
+
+    private static string BuildRelationPredicateSql(
+        SpatialFilter filter,
+        (string GeometryOperand, string FilterGeometry) operands,
+        string patternParam)
+    {
+        // GeoServices REST Shape Comparison Language evaluates the filter geometry
+        // as the first argument and each feature geometry as the second.
+        var relatePredicate = $"ST_Relate({operands.FilterGeometry}, {operands.GeometryOperand}, {patternParam})";
+        return RelationPatternRequiresIntersection(filter.RelationPattern)
+            ? IndexedAnd(operands.GeometryOperand, operands.FilterGeometry, filter.AntimeridianSplit, relatePredicate)
+            : relatePredicate;
     }
 
     private string BuildGeographyFilterExpression(SpatialFilter filter, FeatureQuery query, ref int paramIndex)
@@ -177,6 +241,13 @@ internal sealed partial class FeatureQueryBuilder
                     $"ST_Equals({geometryOperand}, {filterGeometry})");
                 break;
 
+            case SpatialRelationship.Relation:
+                var pattern = RequireRelationPattern(filter.RelationPattern);
+                filterGeometry = BuildSpatialFilterGeometryExpression(filter, query, ref paramIndex, parameters);
+                parameters?.Add(pattern);
+                clause = BuildRelationPredicateSql(filter, (geometryOperand, filterGeometry), $"${paramIndex++}");
+                break;
+
             case SpatialRelationship.WithinDistance:
                 // Use ST_DWithin with geography type for accurate geodesic distance calculations.
                 // On a projected layer the geography operand is ST_Transform(geometry, 4326)::geography,
@@ -253,6 +324,7 @@ internal sealed partial class FeatureQueryBuilder
     private static bool CanUseEnvelopeOnlyPointIntersects(FeatureQuery query, SpatialFilter filter)
         => filter.IsSimpleEnvelope &&
            filter.AllowEnvelopeOnly &&
+           filter.Distance is not > 0 &&
            query.GeometryType == MetadataV2GeometryType.Point &&
            !query.IncludeNullGeometry &&
            (!filter.Srid.HasValue ||
@@ -261,6 +333,7 @@ internal sealed partial class FeatureQueryBuilder
 
     private static bool CanUseExactPointEnvelopeIntersects(FeatureQuery query, SpatialFilter filter)
         => filter.IsSimpleEnvelope &&
+           filter.Distance is not > 0 &&
            query.GeometryType == MetadataV2GeometryType.Point &&
            !query.IncludeNullGeometry &&
            filter.EnvelopeMinX.HasValue &&
