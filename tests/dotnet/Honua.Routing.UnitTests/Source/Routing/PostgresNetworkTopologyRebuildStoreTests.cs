@@ -140,7 +140,9 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
 
     // Populates returned row ordinals strictly from the SQL projection list (SELECT ... FROM / RETURNING ...),
     // so any mismatch between column order and MapAttempt ordinals fails immediately.
+#pragma warning disable CA1852 // DispatchProxy subclasses this proxy type at runtime.
     private class AttemptSessionProxy : DispatchProxy
+#pragma warning restore CA1852
     {
         private static readonly Dictionary<string, object?> GenerationColumns = new(StringComparer.OrdinalIgnoreCase)
         {

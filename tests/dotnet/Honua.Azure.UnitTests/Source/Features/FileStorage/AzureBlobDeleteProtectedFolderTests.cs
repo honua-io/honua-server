@@ -139,7 +139,9 @@ public sealed class AzureBlobDeleteProtectedFolderTests
         return new AzureBlobFileStorage(dependencies, containerClient);
     }
 
+#pragma warning disable CA1852 // DispatchProxy subclasses this proxy type at runtime.
     private class DiscardedProgressStoreProxy : DispatchProxy
+#pragma warning restore CA1852
     {
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
         {
