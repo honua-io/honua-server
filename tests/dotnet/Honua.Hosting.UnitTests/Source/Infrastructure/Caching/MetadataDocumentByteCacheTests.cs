@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -416,6 +417,109 @@ public sealed class MetadataDocumentByteCacheTests
 
         Assert.Contains("community-doc", Encoding.UTF8.GetString(bodyCommunity), StringComparison.Ordinal);
         Assert.Contains("enterprise-doc", Encoding.UTF8.GetString(bodyEnterprise), StringComparison.Ordinal);
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Cache)]
+    [InlineData("api-key-id")]
+    [InlineData("auth-type")]
+    [InlineData("permission")]
+    [InlineData("scope")]
+    [InlineData("scp")]
+    [InlineData("group")]
+    [InlineData("groups")]
+    [InlineData("role-delimiter")]
+    public async Task GetOrBuildJsonAsync_PartitionsEntriesAcrossDistinctCallerClaims(string dimension)
+    {
+        var cache = new MetadataDocumentByteCache();
+        using var services = new ServiceCollection().AddSingleton(cache).BuildServiceProvider();
+        var (firstPrincipal, secondPrincipal) = BuildDistinctPrincipals(dimension);
+
+        var firstBody = await ExecuteCachedJsonAsAsync(services, firstPrincipal, () => new SampleJsonDoc("first", 1));
+        var secondBody = await ExecuteCachedJsonAsAsync(services, secondPrincipal, () => new SampleJsonDoc("second", 2));
+
+        Assert.Contains("first", firstBody, StringComparison.Ordinal);
+        Assert.Contains("second", secondBody, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cache)]
+    public async Task GetOrBuildJsonAsync_ReusesEntryWhenRoleOrderDiffers()
+    {
+        var cache = new MetadataDocumentByteCache();
+        using var services = new ServiceCollection().AddSingleton(cache).BuildServiceProvider();
+        var first = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "user-1"), new Claim(ClaimTypes.Role, "beta"), new Claim(ClaimTypes.Role, "alpha")],
+            "Bearer"));
+        var second = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "user-1"), new Claim("role", "alpha"), new Claim("roles", "beta")],
+            "Bearer"));
+
+        var firstBody = await ExecuteCachedJsonAsAsync(services, first, () => new SampleJsonDoc("shared", 1));
+        var secondBody = await ExecuteCachedJsonAsAsync(services, second, () => new SampleJsonDoc("rebuilt", 2));
+
+        Assert.Contains("shared", firstBody, StringComparison.Ordinal);
+        Assert.Contains("shared", secondBody, StringComparison.Ordinal);
+    }
+
+    private static (ClaimsPrincipal First, ClaimsPrincipal Second) BuildDistinctPrincipals(string dimension) => dimension switch
+    {
+        "api-key-id" => (
+            ApiKeyPrincipal("1111"),
+            ApiKeyPrincipal("2222")),
+        "auth-type" => (
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "admin")], "ApiKey")),
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "admin")], "Bearer"))),
+        "permission" => (
+            PrincipalWithClaim("permission", "service:alpha:read"),
+            PrincipalWithClaim("permission", "service:beta:read")),
+        "scope" => (
+            PrincipalWithClaim("scope", "service:alpha:read"),
+            PrincipalWithClaim("scope", "service:beta:read")),
+        "scp" => (
+            PrincipalWithClaim("scp", "service:alpha:read"),
+            PrincipalWithClaim("scp", "service:beta:read")),
+        "group" => (
+            PrincipalWithClaim("group", "group-alpha"),
+            PrincipalWithClaim("group", "group-beta")),
+        "groups" => (
+            PrincipalWithClaim("groups", "group-alpha"),
+            PrincipalWithClaim("groups", "group-beta")),
+        _ => (
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "a,b")], "Bearer")),
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "a"), new Claim(ClaimTypes.Role, "b")], "Bearer")))
+    };
+
+    private static ClaimsPrincipal ApiKeyPrincipal(string apiKeyId) => new(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Role, "scoped-api-key"),
+            new Claim(ClaimTypes.Role, "scoped_api_key"),
+            new Claim("api_key_id", apiKeyId)
+        ],
+        "ApiKey"));
+
+    private static ClaimsPrincipal PrincipalWithClaim(string claimType, string claimValue) => new(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, "user-1"),
+            new Claim(claimType, claimValue)
+        ],
+        "Bearer"));
+
+    private static async Task<string> ExecuteCachedJsonAsAsync(
+        IServiceProvider services,
+        ClaimsPrincipal principal,
+        Func<SampleJsonDoc> build)
+    {
+        var context = new DefaultHttpContext { RequestServices = services, User = principal };
+        context.Response.Body = new MemoryStream();
+        var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(context, new JsonMetadataCacheRequest<SampleJsonDoc>
+        {
+            CacheKey = "shared-key",
+            TypeInfo = SampleJsonDocContext.Default.SampleJsonDoc,
+            BuildAsync = () => Task.FromResult(build())
+        });
+        await result.ExecuteAsync(context);
+        return Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
     }
 
     private static ITenantContext CreateTenantContext(string tenantId)
