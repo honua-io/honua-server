@@ -102,7 +102,7 @@ internal sealed class GeoVolumeCollectionProjection
         => SceneCanonicalPolicy.EvaluateThreeDTilesDelivery(new SceneDeliveryPolicyInput
         {
             Entry = entry,
-            EditionGate = scene.Record?.EditionGate,
+            EditionGate = scene.EditionGate,
             Configuration = _configuration,
             Services = _services,
         }).Permitted;

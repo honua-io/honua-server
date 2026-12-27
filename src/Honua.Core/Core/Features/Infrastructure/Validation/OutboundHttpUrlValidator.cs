@@ -308,7 +308,8 @@ public static class OutboundHttpUrlValidator
             return new IPAddress(bytes[2..6]);
         }
 
-        if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b)
+        if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b &&
+            bytes[4..12].IndexOfAnyExcept((byte)0) < 0)
         {
             return new IPAddress(bytes[12..16]);
         }
@@ -333,5 +334,6 @@ public static class OutboundHttpUrlValidator
            (b[0] == 0xfe && (b[1] & 0xc0) == 0xc0) ||
            (b[0] & 0xfe) == 0xfc ||
            (b[0] == 0x01 && b[1] == 0x00 && b[2..8].IndexOfAnyExcept((byte)0) < 0) ||
+           (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4] == 0x00 && b[5] == 0x01) ||
            (b[0] == 0x20 && b[1] == 0x01 && ((b[2] & 0xfe) == 0x00 || (b[2] == 0x0d && b[3] == 0xb8)));
 }

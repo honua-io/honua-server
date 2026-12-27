@@ -231,9 +231,19 @@ public sealed class OutboundHttpUrlValidatorTests
     [InlineData("2001::1")]
     [InlineData("2001:10::1")]
     [InlineData("192.88.99.1")]
+    [InlineData("64:ff9b:1::1")]
+    [InlineData("64:ff9b:1:a9fe:a9fe::0101:0101")]
+    [InlineData("64:ff9b::169.254.169.254")]
     public void IsPrivateOrReservedAddress_WithRfc6890ReservedPrefixes_ReturnsTrue(string literal)
     {
         OutboundHttpUrlValidator.IsPrivateOrReservedAddress(IPAddress.Parse(literal)).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void Nat64WellKnownPrefixWithPublicIpv4_IsAllowed_WhileLocalUsePrefixReturnsNoEmbeddedIpv4()
+    {
+        OutboundHttpUrlValidator.IsPrivateOrReservedAddress(IPAddress.Parse("64:ff9b::93.184.216.34")).Should().BeFalse();
+        OutboundHttpUrlValidator.GetEmbeddedIpv4OrNull(IPAddress.Parse("64:ff9b:1:a9fe:a9fe::0101:0101")).Should().BeNull();
     }
 
     [UnitTheory]

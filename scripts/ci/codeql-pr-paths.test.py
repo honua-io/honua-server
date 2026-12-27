@@ -60,7 +60,7 @@ class CodeQlPrPathsTests(unittest.TestCase):
             "Features/Export",
             "FileStorage",
             "Infrastructure/Sql",
-            ".github/workflows/**",
+            ".github/workflows/codeql.yml",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)

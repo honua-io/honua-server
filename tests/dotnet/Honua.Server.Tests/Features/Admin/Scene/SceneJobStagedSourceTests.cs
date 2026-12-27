@@ -43,8 +43,13 @@ public sealed class SceneJobStagedSourceTests : IDisposable
         lifetime.ApplicationStopping.Returns(_stopping.Token);
         var services = new ServiceCollection().AddSingleton(_admission).AddScoped<SceneJobBudget>()
             .AddScoped<ISchemaContext, SchemaContext>().BuildServiceProvider();
-        _coordinator = new SceneJobCoordinator(
-            services.GetRequiredService<IServiceScopeFactory>(), lifetime, _admission, NullLogger<SceneJobCoordinator>.Instance);
+        _coordinator = new SceneJobCoordinator(new SceneJobCoordinatorDependencies
+        {
+            ScopeFactory = services.GetRequiredService<IServiceScopeFactory>(),
+            Lifetime = lifetime,
+            Admission = _admission,
+            Logger = NullLogger<SceneJobCoordinator>.Instance,
+        });
     }
 
     public void Dispose()

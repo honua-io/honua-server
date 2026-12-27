@@ -29,14 +29,65 @@ public sealed class SqlViewStorageBindingTests
     }
 
     [UnitTest]
-    public void FromMetadata_SqlQueryBinding_ThrowsUntilParameterizedSqlIsSupported()
+    public void FromMetadata_SqlQueryBindingWithoutDefinition_ThrowsInvalidOperationException()
     {
         var binding = CreateSourceBackedBinding(MetadataV2StorageType.SqlQuery, 4326);
         var resource = new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res-query", Name = "parcels_query" } };
 
         var action = () => FeatureStorageMapping.FromMetadata(resource, binding);
 
-        action.Should().Throw<InvalidOperationException>().WithMessage("*SqlQuery*");
+        action.Should().Throw<InvalidOperationException>().WithMessage("*sqlQuery*");
+    }
+
+    [UnitTest]
+    public void FromMetadata_SqlQueryOnlyInOptionsWithoutTopLevelBinding_ThrowsInvalidOperationException()
+    {
+        var binding = CreateBindingWithJson(
+            MetadataV2StorageType.SqlQuery,
+            """
+            {
+              "primaryKeyColumn": "id",
+              "sqlQuery": { "sql": "SELECT id FROM public.parcels" }
+            }
+            """);
+        var resource = new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res-query", Name = "parcels_query" } };
+
+        var action = () => FeatureStorageMapping.FromMetadata(resource, binding);
+
+        action.Should().Throw<InvalidOperationException>().WithMessage("*sqlQuery*");
+    }
+
+    [UnitTest]
+    public void FromMetadata_SqlQueryBindingWithDefinition_ResolvesMappingAndStaysReadOnly()
+    {
+        var binding = CreateSourceBackedBinding(MetadataV2StorageType.SqlQuery, 4326) with
+        {
+            SqlQuery = new MetadataV2SqlQueryBinding
+            {
+                Sql = "SELECT id, name, geom FROM public.parcels WHERE min_area >= :min_area",
+                Parameters =
+                [
+                    new SqlQueryParameterDefinition
+                    {
+                        Name = "min_area",
+                        DefaultValue = "10",
+                        ValidationPattern = "^[0-9]+$",
+                        DataType = SqlQueryParameterType.Int
+                    }
+                ]
+            }
+        };
+        var resource = new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res-query", Name = "parcels_query" } };
+
+        var mapping = FeatureStorageMapping.FromMetadata(resource, binding);
+
+        mapping.IsSqlQuery.Should().BeTrue();
+        mapping.IsSourceBacked.Should().BeTrue();
+        mapping.SupportsManagedWrites.Should().BeFalse();
+        mapping.PrimaryKeyColumn.Should().Be("id");
+        mapping.GeometryColumn.Should().Be("geom");
+        mapping.StorageSrid.Should().Be(4326);
+        FeatureStorageMapping.IsServerManagedTable(resource, binding).Should().BeFalse();
     }
 
     [UnitTest]

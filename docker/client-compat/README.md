@@ -96,7 +96,7 @@ shape across lanes.
 
 If a lane exits non-zero in CI, its artifact also contains `lane-exit-code.txt`
 and the complete `compose.log`, including initial migration diagnostics. The
-lane job fails after uploading evidence. The baseline-diff job still runs,
+lane job uploads its evidence even when a lane fails. The baseline-diff job still runs,
 requires real envelopes from every requested lane, checks their server source
 SHA against the workflow's built image, and performs strict baseline comparison.
 

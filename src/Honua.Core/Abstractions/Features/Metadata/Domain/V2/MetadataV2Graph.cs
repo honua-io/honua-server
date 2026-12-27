@@ -446,6 +446,10 @@ public sealed record MetadataV2StorageBinding : ExtensibleJsonRecord, IJsonOnDes
     [JsonPropertyName("options")]
     public IReadOnlyDictionary<string, JsonElement> Options { get; init; } = new Dictionary<string, JsonElement>();
 
+    [JsonPropertyName("sqlQuery")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MetadataV2SqlQueryBinding? SqlQuery { get; init; }
+
     [JsonPropertyName("status")]
     public MetadataV2Status Status { get; init; } = new();
 

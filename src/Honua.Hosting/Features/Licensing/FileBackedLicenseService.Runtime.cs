@@ -14,6 +14,7 @@ internal sealed partial class FileBackedLicenseService
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<CancellationTokenSource> _retiredCancellations = [];
     private CancellationTokenSource _operationCancellation = new();
+    private bool _operationCancellationScheduled;
     private Task? _revalidationTask;
     private bool _suppressExpiryWarnings;
     private string? _unreadableLicenseSecret;
@@ -25,12 +26,12 @@ internal sealed partial class FileBackedLicenseService
     {
         get
         {
+            if (GetSnapshot().Edition == HonuaEdition.Community)
+            {
+                return CancellationToken.None;
+            }
             lock (_runtimeLock)
             {
-                if (GetSnapshot().Edition == HonuaEdition.Community)
-                {
-                    return CancellationToken.None;
-                }
                 return _operationCancellation.Token;
             }
         }
@@ -122,11 +123,26 @@ internal sealed partial class FileBackedLicenseService
         }
     }
 
-    private void CancelOperations()
+    private CancellationTokenSource ScheduleOperationCancellationLocked()
     {
+        _operationCancellationScheduled = true;
+        return _operationCancellation;
+    }
+
+    private void CancelOperations(CancellationTokenSource? cancellation)
+    {
+        if (cancellation is null)
+        {
+            return;
+        }
+
         try
         {
-            _operationCancellation.Cancel();
+            cancellation.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Dispose raced with cancellation after releasing _runtimeLock.
         }
         catch (AggregateException)
         {

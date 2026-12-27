@@ -20,6 +20,12 @@ internal sealed class SceneAccessSigningOptions
 
     public string SigningKey { get; set; } = string.Empty;
 
+    public string? KeyId { get; set; }
+
+    public string? SecondarySigningKey { get; set; }
+
+    public string? SecondaryKeyId { get; set; }
+
     public int TokenTtlMinutes { get; set; } = DefaultTokenTtlMinutes;
 
     public double RefreshAfterFractionOfTtl { get; set; } = DefaultRefreshAfterFraction;
