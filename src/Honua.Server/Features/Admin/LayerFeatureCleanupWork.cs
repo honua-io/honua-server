@@ -7,9 +7,9 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
-using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.MultiTenancy;
+using Honua.Server.Features.Admin.Services;
 
 namespace Honua.Server.Features.Admin;
 
@@ -79,7 +79,7 @@ internal static partial class LayerFeatureCleanupWork
         await using var scope = runtime.ScopeFactory.CreateAsyncScope();
         var services = scope.ServiceProvider;
         ApplyTenantAndSchema(services, payload);
-        var connectionString = await ResolveConnectionStringAsync(services, payload, cancellationToken)
+        var connectionString = await ResolveConnectionStringAsync(services, cancellationToken)
             .ConfigureAwait(false);
         var publishing = services.GetRequiredService<ILayerPublishingService>();
         var (totalDeleted, batchNumber) = await DeleteAllBatchesAsync(
@@ -101,15 +101,27 @@ internal static partial class LayerFeatureCleanupWork
         }
     }
 
-    private static Task<string> ResolveConnectionStringAsync(
+    private static async Task<string> ResolveConnectionStringAsync(
         IServiceProvider services,
-        LayerFeatureCleanupJobPayload payload,
         CancellationToken cancellationToken)
     {
-        var resolver = services.GetRequiredService<ISecureConnectionResolver>();
-        return payload.ConnectionId != Guid.Empty
-            ? resolver.ResolveConnectionStringAsync(payload.ConnectionId, cancellationToken)
-            : resolver.ResolveConnectionStringAsync(payload.ConnectionKey, cancellationToken);
+        var serverConnection = await ManagedImportConnection
+            .ResolveCurrentConnectionStringAsync(services, cancellationToken)
+            .ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(serverConnection))
+        {
+            return serverConnection;
+        }
+
+        if (services.GetService<IAdoNetDatabaseConnectionProvider>() is { } provider
+            && provider.GetConnectionString() is { } providerConnection
+            && !string.IsNullOrWhiteSpace(providerConnection))
+        {
+            return providerConnection;
+        }
+
+        throw new InvalidOperationException(
+            "The server feature-store connection is not configured for background feature cleanup.");
     }
 
     private readonly record struct CleanupBatchRun(string ConnectionString, LayerFeatureCleanupExecution Execution);
