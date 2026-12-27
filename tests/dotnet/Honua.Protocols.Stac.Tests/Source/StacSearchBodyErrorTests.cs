@@ -89,6 +89,6 @@ public sealed class StacSearchBodyErrorTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType, text);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
         JsonElement.Parse(text).GetProperty("detail").GetString()
-            .Should().Be("STAC search POST requests must use Content-Type 'application/json'.");
+            .Should().Be("Content type '' is not supported on '/stac/search'.");
     }
 }
