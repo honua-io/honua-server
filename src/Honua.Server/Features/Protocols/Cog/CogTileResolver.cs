@@ -83,7 +83,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             IsForComposition = true,
         };
         var outcome = await ResolveWithWarmCacheAsync(reader, request, cancellationToken).ConfigureAwait(false);
-        return new CogTileLookup(outcome.Tile, false) { Failure = outcome.Failure, AdmissionDenial = outcome.AdmissionDenial, ReadFailed = outcome.ReadFailed }
+        return new CogTileLookup(outcome.Tile, false) { Failure = DescribeRefusal(outcome), AdmissionDenial = outcome.AdmissionDenial, ReadFailed = outcome.ReadFailed }
             .GetResultOrThrow();
     }
 
