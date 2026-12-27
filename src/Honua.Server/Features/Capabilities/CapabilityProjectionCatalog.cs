@@ -63,14 +63,6 @@ internal sealed class CapabilityProjectionCatalog
         => Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName)
             ?? throw new InvalidOperationException($"Embedded capability projection '{ResourceName}' was not found.");
 
-    internal static CapabilityProjectionCatalog LoadFromStream(Stream stream)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        var document = JsonSerializer.Deserialize(stream, CapabilityProjectionJsonContext.Default.CapabilityProjectionDocument)
-            ?? throw new InvalidOperationException("Unable to deserialize capability projection document.");
-        return new CapabilityProjectionCatalog(document);
-    }
-
     public CapabilityManifestProjectionInfo ToDocumentInfo() => new()
     {
         SchemaVersion = SchemaVersion,
