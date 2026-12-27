@@ -210,7 +210,7 @@ internal static partial class SceneDiscoveryEndpoints
             var delivery = SceneCanonicalPolicy.EvaluateThreeDTilesDelivery(new SceneDeliveryPolicyInput
             {
                 Entry = entry,
-                EditionGate = scene.Value.Record?.EditionGate,
+                EditionGate = scene.Value.EditionGate,
                 Configuration = configuration,
                 Services = context.RequestServices,
             });

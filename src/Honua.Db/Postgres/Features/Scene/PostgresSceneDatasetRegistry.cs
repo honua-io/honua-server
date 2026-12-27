@@ -410,7 +410,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         }
     }
 
-    private SceneDataset ProjectToServing(SceneDatasetRecord record)
+    internal SceneDataset ProjectToServing(SceneDatasetRecord record)
     {
         return new SceneDataset
         {
@@ -424,7 +424,8 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             ServingFormat = SceneServingProjection.ResolveServingFormat(record),
             ContentKind = SceneServingProjection.ResolveContentKind(record),
             AccessPolicy = SceneServingProjection.ToAccessPolicy(record),
-            CachePolicy = record.CachePolicy
+            CachePolicy = record.CachePolicy,
+            EditionGate = record.EditionGate
         };
     }
 
