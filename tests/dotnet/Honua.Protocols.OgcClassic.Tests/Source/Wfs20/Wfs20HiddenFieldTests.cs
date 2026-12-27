@@ -81,21 +81,13 @@ public sealed class Wfs20HiddenFieldTests : IClassFixture<Wfs20HiddenFieldTestsF
     [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
     public async Task Transaction_HiddenFieldIsPreservedOnUpdate()
     {
-        const string body = """
-            <wfs:Transaction service="WFS" version="2.0.0"
-                xmlns:wfs="http://www.opengis.net/wfs/2.0"
-                xmlns:fes="http://www.opengis.net/fes/2.0">
-              <wfs:Update typeName="Test_Layer">
-                <wfs:Property>
-                  <wfs:ValueReference>category</wfs:ValueReference>
-                  <wfs:Value>private-update-5614</wfs:Value>
-                </wfs:Property>
-                <fes:Filter><fes:ResourceId rid="test.Test_Layer.1" /></fes:Filter>
-              </wfs:Update>
-            </wfs:Transaction>
-            """;
-        using var content = new StringContent(body, System.Text.Encoding.UTF8, "application/xml");
-        var response = await _fixture.Client.PostAsync("/wfs", content);
+        using var hiddenContent = new StringContent(BuildUpdateTransactionBody("category", "private-update-5614"), System.Text.Encoding.UTF8, "application/xml");
+        var rejected = await _fixture.Client.PostAsync("/wfs", hiddenContent);
+        var rejectedPayload = await rejected.Content.ReadAsStringAsync();
+        rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest, rejectedPayload);
+
+        using var visibleContent = new StringContent(BuildUpdateTransactionBody("name", "visible-update-5614"), System.Text.Encoding.UTF8, "application/xml");
+        var response = await _fixture.Client.PostAsync("/wfs", visibleContent);
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
         payload.Should().Contain("<wfs:totalUpdated>1</wfs:totalUpdated>");
@@ -104,5 +96,20 @@ public sealed class Wfs20HiddenFieldTests : IClassFixture<Wfs20HiddenFieldTestsF
         command.CommandText = "SELECT attributes->>'category' FROM features WHERE objectid = 1 AND layer_id = 0";
         (await command.ExecuteScalarAsync()).Should().Be("test");
     }
+
+    private static string BuildUpdateTransactionBody(string fieldName, string value)
+        => $"""
+            <wfs:Transaction service="WFS" version="2.0.0"
+                xmlns:wfs="http://www.opengis.net/wfs/2.0"
+                xmlns:fes="http://www.opengis.net/fes/2.0">
+              <wfs:Update typeName="Test_Layer">
+                <wfs:Property>
+                  <wfs:ValueReference>{fieldName}</wfs:ValueReference>
+                  <wfs:Value>{value}</wfs:Value>
+                </wfs:Property>
+                <fes:Filter><fes:ResourceId rid="test.Test_Layer.1" /></fes:Filter>
+              </wfs:Update>
+            </wfs:Transaction>
+            """;
 
 }

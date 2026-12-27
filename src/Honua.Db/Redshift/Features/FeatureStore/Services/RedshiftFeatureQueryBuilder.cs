@@ -281,11 +281,8 @@ internal static partial class RedshiftFeatureQueryBuilder
             return "CAST(NULL AS VARBYTE)";
         }
 
-        // ST_AsBinary emits OGC 2D WKB. Geography columns are cast to geometry first because
-        // ST_AsBinary is defined on the geometry type in Redshift.
-        return mapping.GeometryColumnType == RedshiftGeometryColumnType.Geography
-            ? $"ST_AsBinary(ST_GeomFromWKB(ST_AsBinary({mapping.QuotedGeometryColumn})))"
-            : $"ST_AsBinary({mapping.QuotedGeometryColumn})";
+        // ST_AsBinary emits OGC 2D WKB directly for both geometry and geography columns.
+        return $"ST_AsBinary({mapping.QuotedGeometryColumn})";
     }
 
     private static string BuildExtentGeometryExpression(RedshiftLayerMapping mapping)

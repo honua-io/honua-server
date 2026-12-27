@@ -11,6 +11,8 @@ namespace Honua.Protocols.Ogc.Classic.Wcs20;
 
 internal sealed partial class Wcs20Handler
 {
+    private const long MaxWcsOutputPixels = 16L * 1024L * 1024L;
+
     private readonly record struct CoverageTrim(NtsEnvelope Envelope, CrsDefinition Crs);
 
     private readonly record struct CoverageGridSource(RasterInfo Raster, CoverageTrim? Trim);
@@ -105,18 +107,33 @@ internal sealed partial class Wcs20Handler
 
         // Validate the effective grid for every scaling operator and native export
         // before either the raster provider or a multidimensional reader allocates it.
-        if (grid.Width > MaxWcsOutputDimension || grid.Height > MaxWcsOutputDimension ||
-            (long)grid.Width * grid.Height > 16L * 1024L * 1024L)
+        if (grid.Width > MaxWcsOutputDimension || grid.Height > MaxWcsOutputDimension)
         {
-            return (grid, CreateCoverageOutputTooLargeError(query));
+            return (grid, CreateCoverageAxisTooLargeError(query));
+        }
+
+        if ((long)grid.Width * grid.Height > MaxWcsOutputPixels)
+        {
+            return (grid, CreateCoveragePixelBudgetExceededError(query));
         }
 
         return (grid, null);
     }
 
-    private static WcsParameterError CreateCoverageOutputTooLargeError(IQueryCollection query)
-    {
-        var locator = new[]
+    internal static WcsParameterError CreateCoverageAxisTooLargeError(IQueryCollection query)
+        => new(
+            Wcs20Utilities.ExceptionCodes.InvalidParameterValue,
+            $"Coverage output exceeds the {MaxWcsOutputDimension}-pixel per-axis limit. Select a smaller subset or down-scale the output.",
+            ResolveOutputLimitLocator(query));
+
+    internal static WcsParameterError CreateCoveragePixelBudgetExceededError(IQueryCollection query)
+        => new(
+            Wcs20Utilities.ExceptionCodes.InvalidParameterValue,
+            $"Coverage output exceeds the {MaxWcsOutputPixels}-pixel total limit. Select a smaller subset or down-scale the output.",
+            ResolveOutputLimitLocator(query));
+
+    private static string ResolveOutputLimitLocator(IQueryCollection query)
+        => new[]
         {
             Wcs20Utilities.Parameters.ScaleSize,
             Wcs20Utilities.Parameters.ScaleFactor,
@@ -124,9 +141,4 @@ internal sealed partial class Wcs20Handler
             Wcs20Utilities.Parameters.ScaleExtent
         }.FirstOrDefault(parameter => !string.IsNullOrWhiteSpace(GetQueryValue(query, parameter)))
             ?? Wcs20Utilities.Parameters.CoverageId;
-        return new WcsParameterError(
-            Wcs20Utilities.ExceptionCodes.InvalidParameterValue,
-            $"Coverage output exceeds the {MaxWcsOutputDimension}-pixel per-axis limit. Select a smaller subset or down-scale the output.",
-            locator);
-    }
 }

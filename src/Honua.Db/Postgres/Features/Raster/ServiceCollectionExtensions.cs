@@ -4,6 +4,7 @@
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Multidimensional.Abstractions;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -46,19 +47,19 @@ internal static class ServiceCollectionExtensions
                 provider.GetRequiredService<IDatabaseSchemaGuard>(),
                 schemaName));
 
-        // Register COG catalog store
+        // Register COG catalog store (cloud_raster_catalog is resident in honua regardless of Database:Schema)
         services.AddScoped<ICogStore>(provider =>
             new PostgresCogStore(
                 provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 provider.GetRequiredService<ILogger<PostgresCogStore>>(),
-                schemaName));
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
 
-        // Register multidimensional coverage catalog store (cloud-optimized HDF5 / NetCDF4)
+        // Register multidimensional coverage catalog store (multidim_coverage_catalog is resident in honua)
         services.AddScoped<IMultidimensionalCoverageStore>(provider =>
             new PostgresMultidimensionalCoverageStore(
                 provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 provider.GetRequiredService<ILogger<PostgresMultidimensionalCoverageStore>>(),
-                schemaName));
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
 
         AddPostgresZarrStore(services, schemaName);
 

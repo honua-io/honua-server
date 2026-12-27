@@ -62,6 +62,36 @@ public sealed partial class VersionManagementServerLayerRestrictionTests
         AppliedChangesOf(throughItsLayer).Should().Be(1, throughItsLayer);
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/post")]
+    public async Task FullPost_LayerHidesARow_IsRefusedAsAWholeAndTheRowsStay()
+    {
+        await ResolveBothConflictsAsync();
+        HideTheHiddenRow();
+
+        var syncPost = await PostAsync($"versions/{_version}/post", ("f", "json"));
+        var asyncPost = await RunFullPostJobAsync();
+        ShowEveryRow();
+
+        ErrorCodeOf(syncPost).Should().Be(403, syncPost);
+        asyncPost.Should().Contain("failed");
+        (await ReadDifferencesAsync()).Should().Contain(HiddenName + "-branch").And.Contain(ShownName + "-branch");
+    }
+
+    private async Task<string> RunFullPostJobAsync()
+        => await PollJobAsync(await SendForFullJobAsync());
+
+    private async Task<string> SendForFullJobAsync()
+    {
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["async"] = "true",
+            ["f"] = "json",
+        });
+        using var response = await _fixture.Client.PostAsync($"{VersionBase}/versions/{_version}/post", content);
+        return await response.Content.ReadAsStringAsync();
+    }
+
     private async Task ResolveBothConflictsAsync()
         => RemainingOf(await ResolveAsync(Resolution(_shownId, 0), Resolution(_hiddenId, 0))).Should().Be(0);
 
@@ -74,8 +104,11 @@ public sealed partial class VersionManagementServerLayerRestrictionTests
     private void ShowEveryRow() => ChangeServiceLayers(static layer => layer with { PermanentFilter = null });
 
     private async Task<string> RunPostJobAsync(long objectId)
+        => await PollJobAsync(await SendForJobAsync(objectId));
+
+    private async Task<string> PollJobAsync(string acceptedJson)
     {
-        using var accepted = JsonDocument.Parse(await SendForJobAsync(objectId));
+        using var accepted = JsonDocument.Parse(acceptedJson);
         var status = accepted.RootElement.GetProperty("statusUrl").GetString()!;
         string body;
         do

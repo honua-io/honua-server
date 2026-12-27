@@ -8,6 +8,9 @@ namespace Honua.Db.Postgres.Features.Migration;
 
 internal sealed record ImportSourceScope(string Table, string Collection, string Signature);
 
+internal readonly record struct ImportSourceScopeWrite(
+    NpgsqlTransaction Transaction, string SchemaName, ImportSourceScope Scope);
+
 // Records which remote collection filled each imported table. Every import target schema has its own table of records.
 internal static class ImportSourceScopes
 {
@@ -61,20 +64,20 @@ internal static class ImportSourceScopes
         return scopes;
     }
 
-    internal static async Task RecordAsync(NpgsqlTransaction transaction, string schemaName, ImportSourceScope scope)
+    internal static async Task RecordAsync(ImportSourceScopeWrite write, CancellationToken cancellationToken)
     {
         var sql = $"""
-            INSERT INTO {QualifiedTable(schemaName)} (table_name, collection_id, scope_signature)
+            INSERT INTO {QualifiedTable(write.SchemaName)} (table_name, collection_id, scope_signature)
             VALUES (@table, @collection, @signature)
             ON CONFLICT (table_name) DO UPDATE SET
                 collection_id = EXCLUDED.collection_id,
                 scope_signature = EXCLUDED.scope_signature,
                 recorded_at = now();
             """;
-        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
-        command.Parameters.AddWithValue("table", scope.Table);
-        command.Parameters.AddWithValue("collection", scope.Collection);
-        command.Parameters.AddWithValue("signature", scope.Signature);
-        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, write.Transaction.Connection, write.Transaction);
+        command.Parameters.AddWithValue("table", write.Scope.Table);
+        command.Parameters.AddWithValue("collection", write.Scope.Collection);
+        command.Parameters.AddWithValue("signature", write.Scope.Signature);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 }

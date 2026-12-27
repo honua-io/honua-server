@@ -127,30 +127,45 @@ internal sealed class StaFilterTranslator
             return TranslateOrderBy(schema, orderBy);
         }
 
-        var terms = new List<string>();
-        var parameters = new List<object?>();
+        if (RequestedSort.ExceedsMaxTerms(orderBy))
+        {
+            return StaFilterTranslation.Failure(RequestedSort.TooManyTermsMessage("$orderby"));
+        }
+
         try
         {
-            foreach (var rawTerm in StaQueryPlan.SplitTopLevel(orderBy, ','))
-            {
-                var translated = TranslateSingleOrderTerm(schema.EntitySet, rawTerm, parameters.Count);
-                if (!translated.IsSuccess || translated.Sql is null) return translated;
-                terms.Add(translated.Sql);
-                parameters.AddRange(translated.Parameters);
-            }
-
-            if (terms.Count == 0)
-            {
-                return StaFilterTranslation.Failure("$orderby requires a primitive expression.");
-            }
-
-            terms.Add(schema.DefaultOrderBySql);
-            return StaFilterTranslation.Success(string.Join(", ", terms), parameters);
+            return TranslateOrderTerms(schema, orderBy);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or SensorThingsValidationException)
         {
             return StaFilterTranslation.Failure(ex.Message);
         }
+    }
+
+    private StaFilterTranslation TranslateOrderTerms(StaEntitySchema schema, string orderBy)
+    {
+        var terms = new List<string>();
+        var parameters = new List<object?>();
+        foreach (var rawTerm in StaQueryPlan.SplitTopLevel(orderBy, ','))
+        {
+            if (terms.Count >= RequestedSort.MaxTerms)
+            {
+                return StaFilterTranslation.Failure(RequestedSort.TooManyTermsMessage("$orderby"));
+            }
+
+            var translated = TranslateSingleOrderTerm(schema.EntitySet, rawTerm, parameters.Count);
+            if (!translated.IsSuccess || translated.Sql is null) return translated;
+            terms.Add(translated.Sql);
+            parameters.AddRange(translated.Parameters);
+        }
+
+        if (terms.Count == 0)
+        {
+            return StaFilterTranslation.Failure("$orderby requires a primitive expression.");
+        }
+
+        terms.Add(schema.DefaultOrderBySql);
+        return StaFilterTranslation.Success(string.Join(", ", terms), parameters);
     }
 
     private StaFilterTranslation TranslateSingleOrderTerm(string entitySet, string rawTerm, int parameterOffset)

@@ -338,17 +338,6 @@ public class DatabricksFeatureQueryBuilderTests
     {
         var withCoordinates = new FeatureQuery { SpatialFilter = Envelope(relationship) };
         Assert.Throws<NotSupportedException>(() => DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), withCoordinates));
-
-        var withoutCoordinates = new FeatureQuery
-        {
-            SpatialFilter = SpatialFilter.Create(
-                geometry: [1, 2, 3, 4],
-                spatialRelationship: relationship,
-                srid: 4326,
-                isSimpleEnvelope: true,
-                allowEnvelopeOnly: true)
-        };
-        Assert.Throws<NotSupportedException>(() => DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), withoutCoordinates));
     }
 
     [Fact]

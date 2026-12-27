@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -66,5 +67,22 @@ public sealed class FeatureServerOutStatisticsTests
 
         accepted.Should().BeTrue(error);
         stats.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void StatisticsOrderBy_RepeatedGroupByFields_ResolvesAliasShadowingAndGroupField()
+    {
+        var groupBy = Enumerable.Repeat("name", 10_000).Append("zone").ToImmutableArray();
+        var stats = new StatisticDefinition[]
+        {
+            new() { StatisticType = StatisticType.Count, OnStatisticField = "*", OutStatisticFieldName = "Name" }
+        }.ToImmutableArray();
+
+        var ok = Honua.Protocols.GeoServices.FeatureServer.Services.GeoServicesStatisticsOrderBy.TryResolve(
+            "name DESC, zone ASC", stats, groupBy, out var orderBy, out var error);
+
+        ok.Should().BeTrue(error);
+        orderBy.Select(static c => (c.Field, c.Ascending))
+            .Should().Equal(("Name", false), ("zone", true));
     }
 }

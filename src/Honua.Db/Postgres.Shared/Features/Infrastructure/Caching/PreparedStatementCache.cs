@@ -23,7 +23,8 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
     private readonly ConcurrentDictionary<int, ConcurrentDictionary<StatementHash, byte>> _connectionStatements = new();
     // Tracks which connection IDs already have a StateChange subscription so we only subscribe once.
     private readonly ConcurrentDictionary<int, byte> _subscribedConnections = new();
-    private readonly ConcurrentDictionary<string, ConnectionPreparePolicy> _connectionPolicies = new(StringComparer.Ordinal);
+    // Keyed by the connection string instance so rotated credentials are never pinned past their data source.
+    private readonly ConditionalWeakTable<string, StrongBox<ConnectionPreparePolicy>> _connectionPolicies = new();
     private readonly Timer _cleanupTimer;
     private long _planInvalidationHeals;
     private volatile bool _disposed;
@@ -480,11 +481,12 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
     private ConnectionPreparePolicy ResolveConnectionPolicy(NpgsqlConnection connection)
     {
         var connectionString = connection.ConnectionString ?? string.Empty;
-        if (_connectionPolicies.TryGetValue(connectionString, out var policy))
+        if (_connectionPolicies.TryGetValue(connectionString, out var cached))
         {
-            return policy;
+            return cached.Value;
         }
 
+        ConnectionPreparePolicy policy;
         try
         {
             var builder = new NpgsqlConnectionStringBuilder(connectionString);
@@ -509,7 +511,7 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
             policy = ConnectionPreparePolicy.Unsupported;
         }
 
-        _connectionPolicies.TryAdd(connectionString, policy);
+        _connectionPolicies.AddOrUpdate(connectionString, new StrongBox<ConnectionPreparePolicy>(policy));
         return policy;
     }
 
@@ -703,10 +705,18 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
 
     private void TrackConnectionStatement((int ConnectionId, StatementHash StatementHash) cacheKey)
     {
-        var hashes = _connectionStatements.GetOrAdd(
-            cacheKey.ConnectionId,
-            static _ => new ConcurrentDictionary<StatementHash, byte>());
-        hashes.TryAdd(cacheKey.StatementHash, 0);
+        while (true)
+        {
+            var hashes = _connectionStatements.GetOrAdd(
+                cacheKey.ConnectionId,
+                static _ => new ConcurrentDictionary<StatementHash, byte>());
+            hashes.TryAdd(cacheKey.StatementHash, 0);
+            if (_connectionStatements.TryGetValue(cacheKey.ConnectionId, out var current) &&
+                ReferenceEquals(current, hashes))
+            {
+                return;
+            }
+        }
     }
 
     private void UntrackConnectionStatement((int ConnectionId, StatementHash StatementHash) cacheKey)
@@ -714,6 +724,10 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
         if (_connectionStatements.TryGetValue(cacheKey.ConnectionId, out var hashes))
         {
             hashes.TryRemove(cacheKey.StatementHash, out _);
+            if (hashes.IsEmpty)
+            {
+                _connectionStatements.TryRemove(KeyValuePair.Create(cacheKey.ConnectionId, hashes));
+            }
         }
     }
 

@@ -19,7 +19,7 @@ using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20;
 
-internal static class Wfs20DispatcherEndpoint
+internal static partial class Wfs20DispatcherEndpoint
 {
     internal const string ParsedXmlDocumentItemKey = "__honua_wfs20_parsed_xml_document";
     internal const string ParsedXmlQueriesItemKey = "__honua_wfs20_parsed_xml_queries";
@@ -570,7 +570,6 @@ internal static class Wfs20DispatcherEndpoint
                 Wfs20Utilities.ParameterNames.ResourceId,
                 Wfs20Utilities.ParameterNames.FeatureId);
             var storedQueryId = parameters.Get(Wfs20Utilities.ParameterNames.StoredQueryId);
-            var storedQueryFeatureId = parameters.Get(Wfs20Utilities.ParameterNames.Id, "id");
             var propertyName = parameters.Get(Wfs20Utilities.ParameterNames.PropertyName);
             var srsName = parameters.Get(
                 Wfs20Utilities.ParameterNames.SrsName,
@@ -579,7 +578,14 @@ internal static class Wfs20DispatcherEndpoint
 
             if (!string.IsNullOrWhiteSpace(storedQueryId))
             {
-                var storedQueryTypeName = parameters.Get(
+                var storedQueryFeatureId = GetStoredQueryParameter(
+                    context,
+                    parameters,
+                    Wfs20Utilities.ParameterNames.Id,
+                    "id");
+                var storedQueryTypeName = GetStoredQueryParameter(
+                    context,
+                    parameters,
                     Wfs20Utilities.ParameterNames.TypeNames,
                     Wfs20Utilities.ParameterNames.TypeName);
 
@@ -897,6 +903,11 @@ internal static class Wfs20DispatcherEndpoint
             if (Wfs20Utilities.AcceptHeaderExplicitlyRejectsXml(context.Request))
             {
                 return Results.StatusCode(StatusCodes.Status406NotAcceptable);
+            }
+
+            if (ValidateDropStoredQueryXmlRoot(context) is { } rootError)
+            {
+                return rootError;
             }
 
             var storedQueryId = parameters.Get(Wfs20Utilities.ParameterNames.StoredQueryId);
@@ -1228,12 +1239,12 @@ internal static class Wfs20DispatcherEndpoint
 
         var root = document.Root ?? throw new InvalidDataException("Invalid WFS XML request body.");
         context.Items[ParsedXmlDocumentItemKey] = document;
-        ApplyXmlParameters(context, root, values);
-        context.Items[RequestParameterValuesItemKey] = values;
+        var storedQueryParameters = ApplyXmlParameters(context, root, values);
+        StoreParsedXmlParameters(context, values, storedQueryParameters);
         return new WfsRequestParameters(query, values);
     }
 
-    private static int ApplyXmlParameters(HttpContext context, XElement root, Dictionary<string, string> values)
+    private static Dictionary<string, string>? ApplyXmlParameters(HttpContext context, XElement root, Dictionary<string, string> values)
     {
         SetValue(values, Wfs20Utilities.ParameterNames.Request, root.Name.LocalName);
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.Service, "service");
@@ -1336,6 +1347,7 @@ internal static class Wfs20DispatcherEndpoint
 
         var storedQuery = root.Elements()
             .FirstOrDefault(element => string.Equals(element.Name.LocalName, "StoredQuery", StringComparison.OrdinalIgnoreCase));
+        Dictionary<string, string>? storedQueryParameters = null;
         if (storedQuery != null)
         {
             CopyAttribute(storedQuery, values, Wfs20Utilities.ParameterNames.StoredQueryId, "id");
@@ -1348,7 +1360,8 @@ internal static class Wfs20DispatcherEndpoint
                     ?.Value;
                 if (!string.IsNullOrWhiteSpace(parameterName))
                 {
-                    SetValue(values, parameterName, parameterElement.Value);
+                    storedQueryParameters ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    SetValue(storedQueryParameters, parameterName, parameterElement.Value);
                 }
             }
         }
@@ -1365,7 +1378,7 @@ internal static class Wfs20DispatcherEndpoint
         }
 
         CopyElementValue(root, values, Wfs20Utilities.ParameterNames.ValueReference, "ValueReference");
-        return queries.Length;
+        return storedQueryParameters;
     }
 
     private static Wfs20XmlQueryParameters[] ParseXmlQueries(XElement[] queries)

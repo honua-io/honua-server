@@ -160,7 +160,30 @@ public sealed partial class ProposalContentViewTests
         var proposal = ReviewedProposal.With("""{"arguments":"{\"size\":2}"}""") with { OperationId = McpApprovedToolCall.OperationId };
         proposal = proposal with { Plan = proposal.Plan with { Diff = ["tool: honua_publish_map", """arguments: {"size":2}"""] } };
 
-        ProposalContentView.Of(proposal).Diff.Should().Equal("tool: honua_publish_map", "arguments: shown in executionPayload");
+        var view = ProposalContentView.Of(proposal);
+
+        view.Diff.Should().Equal("tool: honua_publish_map", "arguments: shown in executionPayload");
+        view.DiffWithoutExecutionPayload.Should().Equal("tool: honua_publish_map", """arguments: {"size":2}""");
+    }
+
+    [UnitTest]
+    public void Of_ToolCallOfAnAgentWithoutInlineData_DiffWithoutExecutionPayloadKeepsDigestAndRedactsCredentials()
+    {
+        var args = """{"format":"csv","data":"[14 bytes in all, sha256 deadbeef; a full administrator can open the content]","apiKey":"secret-value"}""";
+        var proposal = ReviewedProposal.With(JsonSerializer.Serialize(new { toolName = "honua_ingest_dataset", arguments = args })) with
+        {
+            OperationId = McpApprovedToolCall.OperationId,
+        };
+        proposal = proposal with { Plan = proposal.Plan with { Diff = ["tool: honua_ingest_dataset", $"arguments: {args}"] } };
+
+        var view = ProposalContentView.Of(proposal);
+
+        view.Diff.Should().Equal("tool: honua_ingest_dataset", "arguments: shown in executionPayload");
+        view.DiffWithoutExecutionPayload[1].Should()
+            .Contain("sha256 deadbeef")
+            .And.Contain("a full administrator can open the content")
+            .And.Contain("[REDACTED]")
+            .And.NotContain("secret-value");
     }
 
     [UnitTest]

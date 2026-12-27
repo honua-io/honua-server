@@ -34,50 +34,54 @@ internal static partial class SensorThingsEndpoints
 
     public static IEndpointRouteBuilder MapSensorThingsEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/sta/v1.1", HandleServiceRoot)
-            .AddEndpointFilter(EnforceReadAccessAsync)
-            .WithDisplayName("STA Service Document")
-            .WithName("StaServiceDocument")
-            .WithSummary("Discover the available SensorThings entity sets")
-            .WithTags("SensorThings")
-            .Produces<StaServiceDocument>(200, "application/json")
-            .Produces(401)
-            .Produces(403);
+        ConfigureReadAuthorization(
+            endpoints.MapGet("/sta/v1.1", HandleServiceRoot)
+                .AddEndpointFilter(EnforceReadAccessAsync)
+                .WithDisplayName("STA Service Document")
+                .WithName("StaServiceDocument")
+                .WithSummary("Discover the available SensorThings entity sets")
+                .WithTags("SensorThings")
+                .Produces<StaServiceDocument>(200, "application/json")
+                .Produces(401)
+                .Produces(403),
+            endpoints);
 
         // Each route is a literal first argument to MapGet so the source-scan
         // governance can anchor every EndpointRegistry entry to a concrete
         // MapGet call; the typed {id:long} constraint normalises to {id}.
-        ConfigureCollection(endpoints.MapGet("/sta/v1.1/Things", HandleCoreRead), "Things");
-        ConfigureById(endpoints.MapGet("/sta/v1.1/Things({id:long})", HandleCoreRead), "Things");
-        ConfigureCollection(endpoints.MapGet("/sta/v1.1/Sensors", HandleCoreRead), "Sensors");
-        ConfigureById(endpoints.MapGet("/sta/v1.1/Sensors({id:long})", HandleCoreRead), "Sensors");
-        ConfigureCollection(endpoints.MapGet("/sta/v1.1/ObservedProperties", HandleCoreRead), "ObservedProperties");
-        ConfigureById(endpoints.MapGet("/sta/v1.1/ObservedProperties({id:long})", HandleCoreRead), "ObservedProperties");
-        ConfigureCollection(endpoints.MapGet("/sta/v1.1/Datastreams", HandleCoreRead), "Datastreams");
-        ConfigureById(endpoints.MapGet("/sta/v1.1/Datastreams({id:long})", HandleCoreRead), "Datastreams");
-        ConfigureCollection(endpoints.MapGet("/sta/v1.1/Observations", HandleCoreRead), "Observations");
-        ConfigureById(endpoints.MapGet("/sta/v1.1/Observations({id:long})", HandleCoreRead), "Observations");
+        ConfigureReadAuthorization(ConfigureCollection(endpoints.MapGet("/sta/v1.1/Things", HandleCoreRead), "Things"), endpoints);
+        ConfigureReadAuthorization(ConfigureById(endpoints.MapGet("/sta/v1.1/Things({id:long})", HandleCoreRead), "Things"), endpoints);
+        ConfigureReadAuthorization(ConfigureCollection(endpoints.MapGet("/sta/v1.1/Sensors", HandleCoreRead), "Sensors"), endpoints);
+        ConfigureReadAuthorization(ConfigureById(endpoints.MapGet("/sta/v1.1/Sensors({id:long})", HandleCoreRead), "Sensors"), endpoints);
+        ConfigureReadAuthorization(ConfigureCollection(endpoints.MapGet("/sta/v1.1/ObservedProperties", HandleCoreRead), "ObservedProperties"), endpoints);
+        ConfigureReadAuthorization(ConfigureById(endpoints.MapGet("/sta/v1.1/ObservedProperties({id:long})", HandleCoreRead), "ObservedProperties"), endpoints);
+        ConfigureReadAuthorization(ConfigureCollection(endpoints.MapGet("/sta/v1.1/Datastreams", HandleCoreRead), "Datastreams"), endpoints);
+        ConfigureReadAuthorization(ConfigureById(endpoints.MapGet("/sta/v1.1/Datastreams({id:long})", HandleCoreRead), "Datastreams"), endpoints);
+        ConfigureReadAuthorization(ConfigureCollection(endpoints.MapGet("/sta/v1.1/Observations", HandleCoreRead), "Observations"), endpoints);
+        ConfigureReadAuthorization(ConfigureById(endpoints.MapGet("/sta/v1.1/Observations({id:long})", HandleCoreRead), "Observations"), endpoints);
 
-        endpoints.MapGet("/sta/v1.1/Datastreams({id:long})/Observations", HandleCoreRead)
-            .AddEndpointFilter(EnforceReadAccessAsync)
-            .WithDisplayName("STA Datastream Observations")
-            .WithName("StaDatastreamObservations")
-            .WithSummary("Get the Observations of a Datastream")
-            .WithTags("SensorThings")
-            .Produces<StaEntitySet<StaObservation>>(200, "application/json")
-            .Produces(400)
-            .Produces(401)
-            .Produces(403)
-            .Produces(404)
-            .Produces(501);
+        ConfigureReadAuthorization(
+            endpoints.MapGet("/sta/v1.1/Datastreams({id:long})/Observations", HandleCoreRead)
+                .AddEndpointFilter(EnforceReadAccessAsync)
+                .WithDisplayName("STA Datastream Observations")
+                .WithName("StaDatastreamObservations")
+                .WithSummary("Get the Observations of a Datastream")
+                .WithTags("SensorThings")
+                .Produces<StaEntitySet<StaObservation>>(200, "application/json")
+                .Produces(400)
+                .Produces(401)
+                .Produces(403)
+                .Produces(404)
+                .Produces(501),
+            endpoints);
 
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Things({id:long})/Datastreams", HandleCoreRead), "ThingsDatastreams");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Sensors({id:long})/Datastreams", HandleCoreRead), "SensorsDatastreams");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/ObservedProperties({id:long})/Datastreams", HandleCoreRead), "ObservedPropertiesDatastreams");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Datastreams({id:long})/Thing", HandleCoreRead), "DatastreamsThing");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Datastreams({id:long})/Sensor", HandleCoreRead), "DatastreamsSensor");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Datastreams({id:long})/ObservedProperty", HandleCoreRead), "DatastreamsObservedProperty");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Observations({id:long})/Datastream", HandleCoreRead), "ObservationsDatastream");
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Things({id:long})/Datastreams", HandleCoreRead), "ThingsDatastreams"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Sensors({id:long})/Datastreams", HandleCoreRead), "SensorsDatastreams"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/ObservedProperties({id:long})/Datastreams", HandleCoreRead), "ObservedPropertiesDatastreams"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Datastreams({id:long})/Thing", HandleCoreRead), "DatastreamsThing"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Datastreams({id:long})/Sensor", HandleCoreRead), "DatastreamsSensor"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Datastreams({id:long})/ObservedProperty", HandleCoreRead), "DatastreamsObservedProperty"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Observations({id:long})/Datastream", HandleCoreRead), "ObservationsDatastream"), endpoints);
 
         // Phase 2 ingest (REST/bulk observation creation + datastream creation) and
         // Phase 3 real-time streaming (SSE/WebSocket) are mapped from their partial-class
@@ -89,7 +93,7 @@ internal static partial class SensorThingsEndpoints
         return endpoints;
     }
 
-    private static void ConfigureCollection(RouteHandlerBuilder builder, string entitySet) =>
+    private static RouteHandlerBuilder ConfigureCollection(RouteHandlerBuilder builder, string entitySet) =>
         builder
             .AddEndpointFilter(EnforceReadAccessAsync)
             .WithDisplayName($"STA {entitySet}")
@@ -102,7 +106,7 @@ internal static partial class SensorThingsEndpoints
             .Produces(403)
             .Produces(501);
 
-    private static void ConfigureById(RouteHandlerBuilder builder, string entitySet) =>
+    private static RouteHandlerBuilder ConfigureById(RouteHandlerBuilder builder, string entitySet) =>
         builder
             .AddEndpointFilter(EnforceReadAccessAsync)
             .WithDisplayName($"STA {entitySet} by id")

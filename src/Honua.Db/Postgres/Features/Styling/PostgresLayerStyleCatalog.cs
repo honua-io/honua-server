@@ -31,14 +31,18 @@ internal sealed class PostgresLayerStyleCatalog : ILayerStyleCatalog, IRegistere
     private readonly string _refsTable;
     private readonly string _rlsTable;
 
-    public PostgresLayerStyleCatalog(IAdoNetDatabaseConnectionProvider connectionProvider, string? schemaName = null)
+    public PostgresLayerStyleCatalog(
+        IAdoNetDatabaseConnectionProvider connectionProvider,
+        string? schemaName = null,
+        string? residentSchemaName = null)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
+        var residentSchema = residentSchemaName ?? schemaName;
 
-        _rlsTable = Infrastructure.SchemaSearchPath.QualifyTable("rbac_rls_policies", schemaName);
+        _rlsTable = Infrastructure.SchemaSearchPath.QualifyTable("rbac_rls_policies", residentSchema);
         _layersTable = Infrastructure.SchemaSearchPath.QualifyTable("layers", schemaName);
-        _stylesTable = Infrastructure.SchemaSearchPath.QualifyTable("styles", schemaName);
-        _refsTable = Infrastructure.SchemaSearchPath.QualifyTable("layer_style_refs", schemaName);
+        _stylesTable = Infrastructure.SchemaSearchPath.QualifyTable("styles", residentSchema);
+        _refsTable = Infrastructure.SchemaSearchPath.QualifyTable("layer_style_refs", residentSchema);
     }
 
     private string LayerStyleSql() => $"""
