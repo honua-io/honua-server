@@ -54,6 +54,25 @@ internal sealed class PostgresOidcProviderStore(PostgresConfigurationDocuments d
         => _store.DeleteAsync(providerId.ToString("D"), cancellationToken);
 
     public async Task<OidcProviderTestResult> TestProviderAsync(Guid providerId, CancellationToken cancellationToken = default)
-        => await OidcProviderDiscoveryProbe.TestAsync(await GetProviderAsync(providerId, cancellationToken).ConfigureAwait(false),
+    {
+        var result = await OidcProviderDiscoveryProbe.TestAsync(await GetProviderAsync(providerId, cancellationToken).ConfigureAwait(false),
             httpClientFactory, cancellationToken).ConfigureAwait(false);
+        await UpdateProviderAsync(providerId, current => WithTestResult(current, result), cancellationToken).ConfigureAwait(false);
+        return result;
+    }
+
+    internal static OidcProviderConfiguration WithTestResult(OidcProviderConfiguration current, OidcProviderTestResult result) => new()
+    {
+        ProviderId = current.ProviderId,
+        Name = current.Name,
+        ProviderType = current.ProviderType,
+        Authority = current.Authority,
+        ClientId = current.ClientId,
+        ClientSecret = current.ClientSecret,
+        Enabled = current.Enabled,
+        IsHealthy = result.IsReachable,
+        CreatedAt = current.CreatedAt,
+        UpdatedAt = current.UpdatedAt,
+        LastHealthCheck = result.TestedAt,
+    };
 }
