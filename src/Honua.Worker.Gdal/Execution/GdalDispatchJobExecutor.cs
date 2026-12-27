@@ -4,7 +4,6 @@
 using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Diagnostics;
-using System.Security.Cryptography;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -211,6 +210,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
         try
         {
             var parameters = new Dictionary<string, string>(job.Spec.Parameters, StringComparer.Ordinal);
+            var budget = new StagedHydrationBudget(options.MaxStagedArtifactBytes);
             for (var index = 0; index < stagedSources.Count; index++)
             {
                 var (parameterKey, staged) = stagedSources[index];
@@ -238,12 +238,10 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
                         $"Staged raster input '{staged.ArtifactReference}' targets a different output store.");
                 }
 
-                if (staged.Content.SizeBytes > options.MaxStagedArtifactBytes)
+                var declaredFailure = budget.ReserveDeclared(staged);
+                if (declaredFailure is not null)
                 {
-                    return new StagedRasterHydration(
-                        job,
-                        workspace,
-                        $"Staged raster input '{staged.ArtifactReference}' size exceeds configured MaxStagedArtifactBytes={options.MaxStagedArtifactBytes}.");
+                    return new StagedRasterHydration(job, workspace, declaredFailure);
                 }
 
                 if (!await ArtifactStoreMeter.MeasureLeaseAsync(
@@ -266,56 +264,20 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
                         $"Staged raster input '{staged.ArtifactReference}' is unavailable in the configured output store.");
                 }
 
-                var fileName = $"source-{index}.tif";
-                var outputPath = Path.Join(workspace, fileName);
-                var copied = 0L;
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                await using (var output = new FileStream(
-                    outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
-                {
-                    var buffer = new byte[81920];
-                    while (true)
+                var outputPath = Path.Join(workspace, $"source-{index}.tif");
+                var materializeFailure = await MaterializeAndVerifyStagedSourceAsync(
+                    new StagedMaterializeRequest
                     {
-                        var read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-                        if (read == 0)
-                        {
-                            break;
-                        }
-
-                        copied = checked(copied + read);
-                        if (copied > staged.Content.SizeBytes || copied > options.MaxStagedArtifactBytes)
-                        {
-                            return new StagedRasterHydration(
-                                job,
-                                workspace,
-                                $"Staged raster input '{staged.ArtifactReference}' exceeded its declared size while materializing.");
-                        }
-
-                        hash.AppendData(buffer, 0, read);
-                        await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                    }
-                }
-
-                if (copied != staged.Content.SizeBytes)
+                        Source = source,
+                        OutputPath = outputPath,
+                        Descriptor = staged,
+                        Options = options,
+                        Budget = budget,
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (materializeFailure is not null)
                 {
-                    return new StagedRasterHydration(
-                        job,
-                        workspace,
-                        $"Staged raster input '{staged.ArtifactReference}' did not match its declared size.");
-                }
-
-                var expected = staged.Content.Checksum;
-                if (expected is null
-                    || !string.Equals(expected.Algorithm, "sha256", StringComparison.Ordinal)
-                    || !string.Equals(
-                        expected.Value,
-                        Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(),
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    return new StagedRasterHydration(
-                        job,
-                        workspace,
-                        $"Staged raster input '{staged.ArtifactReference}' failed content-integrity verification.");
+                    return new StagedRasterHydration(job, workspace, materializeFailure);
                 }
 
                 var admissionFailure = await AdmitHydratedRasterAsync(

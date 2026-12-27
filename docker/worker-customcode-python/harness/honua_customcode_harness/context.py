@@ -13,6 +13,8 @@ attributes is fine; renaming/removing breaks user tools pinned to an image.
 from __future__ import annotations
 
 import os
+import re
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +22,56 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from honua_sdk import HonuaClient
+
+_SAFE_ARTIFACT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_RESERVED_ARTIFACT_NAMES = frozenset({"honua-events.v1.jsonl"})
+
+
+def validate_transport_artifact_name(name: str) -> None:
+    """Ensure an artifact name is a single safe filename without traversal."""
+    if not name or not _SAFE_ARTIFACT_NAME_RE.fullmatch(name) or ".." in name:
+        raise ValueError(f"Artifact name {name!r} must be a simple file name.")
+
+
+def validate_artifact_name(name: str) -> None:
+    """Validate a user-registered artifact name, excluding reserved harness files."""
+    validate_transport_artifact_name(name)
+    if name.casefold() in _RESERVED_ARTIFACT_NAMES:
+        raise ValueError(f"Artifact name {name!r} is reserved for the harness event journal.")
+
+
+def _reject_symlink_ancestry(path: Path, workdir: Path, resolved_workdir: Path) -> None:
+    abs_workdir = Path(os.path.abspath(str(workdir)))
+    candidate = Path(os.path.abspath(str(path)))
+    while candidate != abs_workdir and candidate != resolved_workdir:
+        if candidate.is_symlink():
+            raise ValueError("Output artifacts cannot be or traverse symbolic links.")
+        parent = candidate.parent
+        if parent == candidate:
+            break
+        candidate = parent
+
+
+def validate_artifact_path(path: Path, workdir: Path | None = None) -> tuple[Path, int]:
+    """Verify an artifact is a regular non-symlink file contained inside ``workdir``."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        raise FileNotFoundError(f"Artifact path does not exist: {path}") from None
+    if stat.S_ISLNK(st.st_mode):
+        raise ValueError("Output artifacts cannot be or traverse symbolic links.")
+    if stat.S_ISDIR(st.st_mode):
+        raise FileNotFoundError(f"Artifact path is not a regular file: {path}")
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Artifact path must be a regular file: {path}")
+    if workdir is None:
+        return path, st.st_size
+    resolved_workdir = workdir.resolve(strict=True)
+    resolved = path.resolve(strict=True)
+    if not resolved.is_relative_to(resolved_workdir) or resolved == resolved_workdir:
+        raise ValueError("Output artifacts must be files inside the work directory.")
+    _reject_symlink_ancestry(path, workdir, resolved_workdir)
+    return resolved, st.st_size
 
 
 class GpStatus:
@@ -73,27 +125,24 @@ class OutputSink:
     after writing gigabytes.
     """
 
-    def __init__(self, *, max_total_bytes: int) -> None:
+    def __init__(self, *, max_total_bytes: int, workdir: str | os.PathLike[str] | None = None) -> None:
         if max_total_bytes <= 0:
             raise ValueError("max_total_bytes must be positive.")
         self._max_total_bytes = max_total_bytes
+        self._workdir = Path(workdir) if workdir is not None else None
         self._artifacts: list[Artifact] = []
         self._total_bytes = 0
 
     def add_artifact(self, name: str, path: str | os.PathLike[str]) -> Artifact:
         """Register a file on disk for upload under ``name``.
 
-        Raises if the file is missing or if adding it would exceed the
-        configured output-size cap.
+        Raises if the file is missing, outside ``workdir``, a symbolic link,
+        uses a reserved name, or would exceed the configured output-size cap.
         """
-        if not name or any(char in name for char in '/\\:') or name in {".", ".."}:
-            raise ValueError(f"Artifact name {name!r} must be a simple file name.")
+        validate_artifact_name(name)
         if any(artifact.name.casefold() == name.casefold() for artifact in self._artifacts):
             raise ValueError(f"Artifact name {name!r} is already registered.")
-        resolved = Path(path)
-        if not resolved.is_file():
-            raise FileNotFoundError(f"Artifact {name!r} path does not exist: {resolved}")
-        size = resolved.stat().st_size
+        resolved, size = validate_artifact_path(Path(path), self._workdir)
         projected = self._total_bytes + size
         if projected > self._max_total_bytes:
             raise OutputSizeExceeded(
