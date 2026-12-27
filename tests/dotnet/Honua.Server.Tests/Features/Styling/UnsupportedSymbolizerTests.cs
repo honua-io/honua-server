@@ -615,7 +615,7 @@ public class UnsupportedSymbolizerTests
         Assert.Equal("classBreaks", entry.SymbolizerType);
     }
 
-    [Fact]
+    [UnitTest]
     public void Convert_ClassBreaksRenderer_OverMaxClasses_ReportsPayloadIncomplete()
     {
         var layer = new StyleLayerDescriptor(1, "polys", MetadataV2GeometryType.Polygon);
@@ -630,7 +630,7 @@ public class UnsupportedSymbolizerTests
         Assert.Contains(result.Unsupported, info => info.Code == StyleErrorCodes.RendererPayloadIncomplete);
     }
 
-    [Fact]
+    [UnitTest]
     public void Convert_UniqueValueRenderer_OverMaxClasses_ReportsPayloadIncomplete()
     {
         var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);
@@ -645,7 +645,7 @@ public class UnsupportedSymbolizerTests
         Assert.Contains(result.Unsupported, info => info.Code == StyleErrorCodes.RendererPayloadIncomplete);
     }
 
-    [Fact]
+    [UnitTest]
     public void Convert_SimplePointRenderer_ClampsExcessiveSymbolSizeAndOutlineWidth()
     {
         var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);

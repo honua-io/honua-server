@@ -224,10 +224,16 @@ internal static partial class MapServerEndpoints
                     var filterResult = await ResolveCallerLayerFilterAsync(
                         new CallerLayerFilterRequest
                         {
-                            Context = context, FilterExpressionService = filterExpressionService, Resource = resource,
-                            LayerDefs = layerDefs, LayerId = renderLayer.Id, PublicLayerId = renderLayer.PublicLayerId,
-                            DefinitionExpression = renderLayer.DefinitionExpression, TimeValue = timeValue,
-                            TimeRelationValue = timeRelationValue, LayerTimeOptions = layerTimeOptions
+                            Context = context,
+                            FilterExpressionService = filterExpressionService,
+                            Resource = resource,
+                            LayerDefs = layerDefs,
+                            LayerId = renderLayer.Id,
+                            PublicLayerId = renderLayer.PublicLayerId,
+                            DefinitionExpression = renderLayer.DefinitionExpression,
+                            TimeValue = timeValue,
+                            TimeRelationValue = timeRelationValue,
+                            LayerTimeOptions = layerTimeOptions
                         }, cancellationToken).ConfigureAwait(false);
                     if (filterResult.Error is { } layerFilterError)
                     {
@@ -238,7 +244,9 @@ internal static partial class MapServerEndpoints
                     var featureQuery = new FeatureQuery
                     {
                         SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
-                        OutputSrid = 4326, Limit = layerFeatureCap + 1, SqlFilter = filterResult.SqlFilter
+                        OutputSrid = 4326,
+                        Limit = layerFeatureCap + 1,
+                        SqlFilter = filterResult.SqlFilter
                     };
 
                     var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
