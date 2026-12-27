@@ -243,6 +243,21 @@ public sealed class BoundedGeometryAndFilterHardeningTests
             .WithMessage("*unsupported WKB geometry type*");
     }
 
+    [UnitTheory]
+    [InlineData(1002u | 0x40000000u)]
+    [InlineData(2001u | 0x80000000u)]
+    [InlineData(3003u | 0xC0000000u)]
+    public void EnsureWkbNestingDepth_MixedIsoAndEwkbDimensionFlags_FailsClosed(uint mixedTypeWord)
+    {
+        var wkb = BuildNestedGeometryCollectionWkb(1);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1, 4), mixedTypeWord);
+
+        var act = () => BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("*unsupported WKB geometry type*");
+    }
+
     [UnitTest]
     public void EnsureWkbNestingDepth_MalformedSiblingBeforeDeepNesting_FailsClosed()
     {
@@ -287,6 +302,18 @@ public sealed class BoundedGeometryAndFilterHardeningTests
 
         act.Should().Throw<ArgumentException>()
             .WithMessage("*unbalanced parentheses*");
+    }
+
+    [UnitTest]
+    public void WktCrsScope_FindMember_SkipsQuotedKeywordsAndMatchesTopLevelMember()
+    {
+        var quotedNoise = string.Concat(Enumerable.Repeat("PROJCS[", 20_000));
+        var wkt = $"COMPD_CS[\"{quotedNoise}\",PROJCS[\"Real\",GEOGCS[\"WGS84\"]]]";
+
+        var member = Honua.Core.Features.FileImport.Services.WktCrsScope.FindMember(wkt, "PROJCS");
+
+        member.Should().NotBeNull();
+        wkt[member!.Value.Start..(member.Value.End + 1)].Should().Be("PROJCS[\"Real\",GEOGCS[\"WGS84\"]]");
     }
 
     private static string BuildNestedGeometryCollectionWkt(int depth)

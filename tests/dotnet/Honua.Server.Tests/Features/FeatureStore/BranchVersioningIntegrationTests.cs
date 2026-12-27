@@ -82,7 +82,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         await _fixture.DropSchemaAsync(_schema);
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task VersionedEdit_IsIsolatedFromDefault_AndVersionedReadOverlaysIt()
     {
         var store = CreateFeatureStore();
@@ -212,7 +213,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         NameOf(defaultRows.Items[0]).Should().Be("base");
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task VersionedFirstTouch_CapturesDefaultBaseImage()
     {
         var store = CreateFeatureStore();
@@ -242,7 +244,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         reader.GetBoolean(1).Should().BeTrue("base geometry is captured on first branch touch");
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task VersionedChange_IsTaggedInChangeLog_DefaultChangeIsNot()
     {
         var store = CreateFeatureStore();
@@ -276,7 +279,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         defaultNullVersionCount.Should().BeGreaterThan(0, "DEFAULT edits stay NULL-version (byte-identical change tracking)");
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task ResolveAsync_DefaultSentinelAndAbsent_ResolveToDefault()
     {
         var versionManager = CreateVersionManager();
@@ -287,7 +291,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         (await versionManager.ResolveAsync("does.not.exist", CancellationToken.None)).Should().BeNull();
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task CreateResolveDelete_VersionLifecycle_RoundTrips()
     {
         var versionManager = CreateVersionManager();
@@ -347,7 +352,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         await act.Should().ThrowAsync<ArgumentException>();
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task Reconcile_NoOverlappingDefaultEdits_IsCleanAndCanPost()
     {
         var store = CreateFeatureStore();
@@ -370,7 +376,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         result.Conflicts.Should().BeEmpty();
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task Reconcile_OverlappingDefaultEdit_DetectsConflictAndBlocksPost()
     {
         var store = CreateFeatureStore();
@@ -398,7 +405,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         post.BlockedByConflicts.Should().BeTrue();
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task Post_CleanVersion_ReflectsBranchEditsInDefault()
     {
         var store = CreateFeatureStore();
@@ -435,7 +443,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         names.Should().NotContain("Keep");
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task Reconcile_DisjointFieldEdits_AutoMergesWithoutConflict()
     {
         var store = CreateFeatureStore();
@@ -471,7 +480,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         FieldValue(merged, "status").Should().Be("closed");
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task Reconcile_ByObjectVsByAttribute_DivergeOnDisjointFieldEdits()
     {
         var store = CreateFeatureStore();
@@ -529,7 +539,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         blocked.BlockedByConflicts.Should().BeTrue();
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task Reconcile_OverlappingFieldEdits_ReportsThreeWayConflict()
     {
         var store = CreateFeatureStore();
@@ -568,7 +579,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         pending.Should().ContainSingle(c => c.ObjectId == feature.Id);
     }
 
-    [Theory]
+    [IntegrationTheory]
+    [Operation(Operations.VersionManagement)]
     [InlineData(VersionReconcilePolicy.VersionWins, "branch")]
     [InlineData(VersionReconcilePolicy.DefaultWins, "default")]
     [InlineData(VersionReconcilePolicy.LastWriteWins, "default")]
@@ -605,7 +617,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         FieldValue(resolved, "status").Should().Be(expectedStatus);
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task ResolveConflicts_TakeVersion_ClearsConflictAndPostsVersionImage()
     {
         var store = CreateFeatureStore();

@@ -58,8 +58,8 @@ internal static partial class AdminLayerAuthoringEndpoints
         var setDrawing = AdminHttpOperationRouteBinding.ForApi("admin.layer.drawing-info.set", "/metadata/layers", "/{storageLayerId:int}/drawing-info");
         _ = group.MapMethods(setDrawing.RoutePattern, setDrawing.Methods, HandleSetDrawingInfo).WithAdminOperation(setDrawing.Definition);
         _ = group.MapGet("/{storageLayerId:int}/relationships", HandleGetRelationships).WithName("GetAdminLayerRelationships");
-        _ = group.MapPut("/{storageLayerId:int}/relationships", HandleSetRelationships).WithName("SetAdminLayerRelationships");
-        _ = group.MapPut("/relationships/batch", HandleSetRelationshipsBatch).WithName("SetAdminLayerRelationshipsBatch");
+        _ = group.MapPut("/{storageLayerId:int}/relationships", HandleSetRelationships).WithName("SetAdminLayerRelationships").ProducesProblem(StatusCodes.Status412PreconditionFailed);
+        _ = group.MapPut("/relationships/batch", HandleSetRelationshipsBatch).WithName("SetAdminLayerRelationshipsBatch").ProducesProblem(StatusCodes.Status412PreconditionFailed);
         _ = group.MapGet("/{storageLayerId:int}/foreign-keys", HandleGetForeignKeys).WithName("GetAdminLayerForeignKeys");
     }
 
@@ -202,6 +202,7 @@ internal static partial class AdminLayerAuthoringEndpoints
                 error ?? $"Layer {storageLayerId} was not found.");
         }
 
+        context.Response.Headers.ETag = snapshot.Etag;
         return Results.Json(
             ApiResponse<LayerRelationshipResponse>.CreateSuccess(BuildRelationshipResponse(storageLayerId, resource, snapshot)),
             LayerAuthoringJsonContext.Default.ApiResponseLayerRelationshipResponse);
@@ -224,6 +225,7 @@ internal static partial class AdminLayerAuthoringEndpoints
             return problem!;
         }
 
+        context.Response.Headers.ETag = saved.Etag;
         var resource = ResolveRelationshipResource(storageLayerId, saved, context).Resource!;
         return Results.Json(
             ApiResponse<LayerRelationshipResponse>.CreateSuccess(BuildRelationshipResponse(storageLayerId, resource, saved)),

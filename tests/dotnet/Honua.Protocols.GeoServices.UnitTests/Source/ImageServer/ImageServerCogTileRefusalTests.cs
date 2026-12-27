@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
+using Honua.Infrastructure.Caching;
 using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -79,6 +80,49 @@ public sealed class ImageServerCogTileRefusalTests
         var result = await _handler.GetGridImageTileAsync(CreateContext(), 1, _worldCrs84Quad, level: 0, row: 0, col: 1, "png");
 
         result.Should().BeOfType<FileContentHttpResult>().Which.FileContents.ToArray().Should().Equal(1, 2, 3);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ErrorHandling)]
+    public async Task GetTile_StorageOutage_Returns503InBothTileRoutes()
+    {
+        _resolver.GetTileForLayerAsync(Arg.Any<CogLayerTileRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new CogTileLookup(null, false) { ReadFailed = true });
+
+        var webContext = CreateContext();
+        var (webStatus, webBody) = await ExecuteAsync(webContext, await _handler.GetImageTileAsync(webContext, 1, level: 0, row: 0, col: 0, "png"));
+        AssertServiceUnavailable(webContext, webStatus, webBody);
+
+        var gridContext = CreateContext();
+        var (gridStatus, gridBody) = await ExecuteAsync(gridContext, await _handler.GetGridImageTileAsync(gridContext, 1, _worldCrs84Quad, level: 0, row: 0, col: 0, "png"));
+        AssertServiceUnavailable(gridContext, gridStatus, gridBody);
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
+    public async Task GetTile_ReadFailedButLaterCogAnswered_ReturnsTile()
+    {
+        _resolver.GetTileForLayerAsync(Arg.Any<CogLayerTileRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new CogTileLookup(
+                new RasterResult { Data = [4, 5, 6], ContentType = "image/png", Width = 256, Height = 256 },
+                false)
+            {
+                ReadFailed = true,
+            });
+
+        var result = await _handler.GetImageTileAsync(CreateContext(), 1, level: 0, row: 0, col: 0, "png");
+
+        result.Should().BeOfType<FileContentHttpResult>().Which.FileContents.ToArray().Should().Equal(4, 5, 6);
+    }
+
+    private static void AssertServiceUnavailable(HttpContext context, int status, string body)
+    {
+        status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        using var envelope = JsonDocument.Parse(body);
+        envelope.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(StatusCodes.Status503ServiceUnavailable);
+        body.Should().Contain("could not be read");
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var cachedCode).Should().BeTrue();
+        cachedCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
     }
 
     private async Task<(int Status, string Body)> GetWebMercatorTileAsync()

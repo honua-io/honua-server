@@ -175,6 +175,33 @@ public sealed class WmtsTileCacheTests
         maskSnapshot.Fingerprint.Should().NotBeNullOrEmpty();
     }
 
+    [UnitTest]
+    public async Task CloudTileCache_RlsFingerprint_DistinguishesByteArraysAndRejectsUnknownParameterTypes()
+    {
+        var target = new TileCacheLayerPolicyTarget(1, new Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object());
+        var rls = Substitute.For<IRowLevelSecurityFilterSource>();
+        const string sql = "ST_Intersects(geometry, ST_GeomFromWKB(@p0, @p1))";
+
+        rls.ResolveAsync(Arg.Any<Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new Honua.Core.Queries.Filters.SqlFragment(sql, [new byte[] { 1 }, 4326]));
+        var areaA = await CloudTileCache.BuildRlsFingerprintAsync(rls, [target], CancellationToken.None);
+
+        rls.ResolveAsync(Arg.Any<Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new Honua.Core.Queries.Filters.SqlFragment(sql, [new byte[] { 2 }, 4326]));
+        var areaB = await CloudTileCache.BuildRlsFingerprintAsync(rls, [target], CancellationToken.None);
+
+        rls.ResolveAsync(Arg.Any<Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new Honua.Core.Queries.Filters.SqlFragment(sql, ["01", 4326]));
+        var hexString = await CloudTileCache.BuildRlsFingerprintAsync(rls, [target], CancellationToken.None);
+
+        new[] { areaA, areaB, hexString }.Distinct(StringComparer.Ordinal).Should().HaveCount(3);
+
+        rls.ResolveAsync(Arg.Any<Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new Honua.Core.Queries.Filters.SqlFragment("x = @p0", [new object()]));
+        var act = () => CloudTileCache.BuildRlsFingerprintAsync(rls, [target], CancellationToken.None);
+        await act.Should().ThrowAsync<NotSupportedException>();
+    }
+
     private static ICloudFileStorage CreateStorage(string key, byte[] payload, Action<FileUploadRequest> onUpload)
     {
         var storage = Substitute.For<ICloudFileStorage>();

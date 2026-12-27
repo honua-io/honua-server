@@ -9,6 +9,7 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Middleware;
@@ -40,7 +41,9 @@ public sealed class SourceBackedWriteGuardFeatureWriterTests
                          {"metadata":{"id":"p-man"},"resourceId":"man","serviceId":"svc"}]}
         """;
 
-    public static TheoryData<string> WriteKinds => ["create", "update", "delete", "batch", "receipt", "transaction"];
+    private static readonly string[] _writeKinds = ["create", "update", "delete", "batch", "receipt", "transaction"];
+
+    public static TheoryData<string> WriteKinds => [.. _writeKinds];
 
     [UnitTheory]
     [MemberData(nameof(WriteKinds))]
@@ -111,6 +114,54 @@ public sealed class SourceBackedWriteGuardFeatureWriterTests
         node["storageBindings"]![1]!["storageLayerId"] = SourceLayer;
 
         SourceBackedWriteGuardFeatureWriter.FindSourceTable(Snapshot(node), SourceLayer).Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("p-src", null, 0)]
+    [InlineData("p-man", null, 1)]
+    [InlineData("p-src", "raster-dataset", 0)]
+    [Operation(Operations.Create)]
+    public async Task WriteThroughALayer_FollowsWhereThatLayerKeepsItsRows(string publicationId, string? sourceType, int expectedWrites)
+    {
+        foreach (var kind in _writeKinds)
+        {
+            var node = JsonNode.Parse(Graph)!;
+            node["storageBindings"]![1]!["storageLayerId"] = SourceLayer;
+            if (sourceType is not null)
+            {
+                node["resources"]![0]!["type"] = sourceType;
+                node["storageBindings"]![0]!["options"] = new JsonObject();
+            }
+
+            var snapshot = Snapshot(node);
+            var inner = new CountingWriter();
+            var writer = new SourceBackedWriteGuardFeatureWriter(inner, new GraphProvider(snapshot));
+            using var layer = LayerDefinitionFilterScope.Push(snapshot.Index.PublicationsById[publicationId]);
+
+            var refusal = await Record.ExceptionAsync(() => WriteAsync(writer, kind, SourceLayer));
+
+            (refusal is null).Should().Be(expectedWrites == 1, kind);
+            inner.Calls.Should().Be(expectedWrites, kind);
+        }
+    }
+
+    [UnitTheory]
+    [MemberData(nameof(WriteKinds))]
+    [Operation(Operations.Create)]
+    public async Task WriteThroughALayerThatIsNoLongerPublished_IsRefusedBeforeTheProvider(string kind)
+    {
+        var published = Snapshot(JsonNode.Parse(Graph)!);
+        var withdrawn = published.Index.PublicationsById["p-man"] with
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "p-withdrawn", Name = "withdrawn" },
+        };
+        var (writer, inner) = CreateWriter();
+        using var layer = LayerDefinitionFilterScope.Push(withdrawn);
+
+        var write = () => WriteAsync(writer, kind, ManagedLayer);
+
+        await write.Should().ThrowAsync<ReadOnlyFeatureWriteException>();
+        inner.Calls.Should().Be(0);
     }
 
     [UnitTest]

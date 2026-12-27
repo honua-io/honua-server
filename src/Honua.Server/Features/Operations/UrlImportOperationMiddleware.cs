@@ -37,7 +37,7 @@ internal sealed class UrlImportOperationMiddleware(RequestDelegate next)
 
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var actor = CanonicalSecurityActor.Resolve(context.User)?.ActorId;
-        if (actor is null || !await ImportAdminAuthorization.IsAuthorizedAsync(context, context.User, cancellationToken).ConfigureAwait(false))
+        if (actor is null || !await ImportAdminAuthorization.IsAuthorizedForAnyLoadModeAsync(context, context.User, cancellationToken).ConfigureAwait(false))
         {
             await ProblemAsync(context, StatusCodes.Status403Forbidden, "Import mutation is not authorized.").ConfigureAwait(false);
             return;
@@ -55,6 +55,13 @@ internal sealed class UrlImportOperationMiddleware(RequestDelegate next)
             return;
         }
         var input = body.Value!;
+        if (!await ImportAdminAuthorization.IsAuthorizedAsync(
+                new ImportAuthorizationRequest(context, context.User, input.LoadMode.ToLoadMode()),
+                cancellationToken).ConfigureAwait(false))
+        {
+            await ProblemAsync(context, StatusCodes.Status403Forbidden, "Import mutation is not authorized.").ConfigureAwait(false);
+            return;
+        }
         if (string.IsNullOrWhiteSpace(input.SourceUrl) || string.IsNullOrWhiteSpace(input.TableName))
         {
             await ProblemAsync(context, StatusCodes.Status400BadRequest, "SourceUrl and TableName are required.").ConfigureAwait(false);

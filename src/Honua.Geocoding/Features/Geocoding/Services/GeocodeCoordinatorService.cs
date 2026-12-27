@@ -624,6 +624,8 @@ internal sealed class GeocodeCoordinatorService : IGeocodeCoordinatorService
     // An explicitly named provider is the only candidate. Substituting the default
     // (public Nominatim) when that provider is missing or down sends the caller's
     // address to a service they did not choose.
+    private const int MaxEchoedProviderNameLength = 64;
+
     private static GeocodeResult<T>? RefuseUnregisteredPreferredProvider<T>(
         string? providerName,
         List<IGeocodeProvider> providers)
@@ -633,12 +635,13 @@ internal sealed class GeocodeCoordinatorService : IGeocodeCoordinatorService
             return null;
         }
 
+        var displayName = TruncateProviderName(providerName);
         return new GeocodeResult<T>
         {
             Data = default!,
-            ProviderName = providerName,
+            ProviderName = displayName,
             IsSuccess = false,
-            ErrorMessage = $"provider_unavailable: geocoding provider '{providerName}' is not registered.",
+            ErrorMessage = $"provider_unavailable: geocoding provider '{displayName}' is not registered.",
             AttemptedProviders = [],
             Metadata = new Dictionary<string, object>(StringComparer.Ordinal)
             {
@@ -646,6 +649,11 @@ internal sealed class GeocodeCoordinatorService : IGeocodeCoordinatorService
             }
         };
     }
+
+    private static string TruncateProviderName(string providerName)
+        => providerName.Length <= MaxEchoedProviderNameLength
+            ? providerName
+            : string.Concat(providerName.AsSpan(0, MaxEchoedProviderNameLength - 3), "...");
 
     private List<IGeocodeProvider> GetProvidersToTry(string? preferredProviderName, bool allowFailover)
     {

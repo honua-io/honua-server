@@ -171,4 +171,77 @@ public sealed class ProcessPlanValidatorWave3Tests
             v.FieldPath == "steps[s1].inputs.expression"
             && v.Code == "MISSING_REQUIRED_PARAMETER");
     }
+
+    [UnitTest]
+    public void Validate_ExceedingMaxSteps_ReturnsSingleTooManyStepsViolation()
+    {
+        var steps = Enumerable.Range(0, ProcessPlanValidator.MaxSteps + 1)
+            .Select(i => new AnalysisPlanStep
+            {
+                StepId = string.Create(CultureInfo.InvariantCulture, $"s{i}"),
+                Kind = AnalysisPlanStepKind.Geoprocess,
+                ProcessId = "import.dataset",
+                Inputs = new Dictionary<string, string>(),
+            })
+            .ToArray();
+        var plan = new AnalysisPlan { PlanId = "p-many", IntentId = "i-many", Steps = steps };
+
+        var (violations, _) = ProcessPlanValidator.Validate(plan, new BuiltInProcessCatalog());
+
+        violations.Should().ContainSingle().Which.Code.Should().Be("TOO_MANY_STEPS");
+    }
+
+    [UnitTest]
+    public void Validate_UnknownInputsWithLongStepId_TruncatesStepIdAndCapsViolations()
+    {
+        var longStepId = new string('s', 10_000);
+        var inputs = Enumerable.Range(0, ProcessPlanValidator.MaxViolations + 20)
+            .ToDictionary(i => string.Create(CultureInfo.InvariantCulture, $"bad_{i}"), _ => "x");
+        var plan = new AnalysisPlan
+        {
+            PlanId = "p-long",
+            IntentId = "i-long",
+            Steps =
+            [
+                new AnalysisPlanStep
+                {
+                    StepId = longStepId,
+                    Kind = AnalysisPlanStepKind.Geoprocess,
+                    ProcessId = "geometry.buffer",
+                    Inputs = inputs,
+                },
+            ],
+        };
+
+        var (violations, _) = ProcessPlanValidator.Validate(plan, new BuiltInProcessCatalog());
+
+        violations.Count.Should().Be(ProcessPlanValidator.MaxViolations);
+        violations.Should().OnlyContain(v => v.Message.Length < 400 && v.FieldPath!.Length < 300);
+    }
+
+    [UnitTest]
+    public void Validate_ExceedingMaxInputsPerStep_ReturnsTooManyInputsViolation()
+    {
+        var inputs = Enumerable.Range(0, ProcessPlanValidator.MaxInputsPerStep + 1)
+            .ToDictionary(i => string.Create(CultureInfo.InvariantCulture, $"k_{i}"), _ => "x");
+        var plan = new AnalysisPlan
+        {
+            PlanId = "p-inputs",
+            IntentId = "i-inputs",
+            Steps =
+            [
+                new AnalysisPlanStep
+                {
+                    StepId = "s1",
+                    Kind = AnalysisPlanStepKind.Geoprocess,
+                    ProcessId = "geometry.buffer",
+                    Inputs = inputs,
+                },
+            ],
+        };
+
+        var (violations, _) = ProcessPlanValidator.Validate(plan, new BuiltInProcessCatalog());
+
+        violations.Should().ContainSingle().Which.Code.Should().Be("TOO_MANY_INPUTS");
+    }
 }

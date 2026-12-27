@@ -7,6 +7,8 @@ using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.SceneTools;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Security.Domain;
@@ -119,6 +121,59 @@ public sealed class McpSceneToolTests
     }
 
     [UnitTest]
+    public async Task SceneResolveTool_WhenThreeDTilesCapabilityDisabled_SuppressesSceneBackedEndpointsAndTilesetUrl()
+    {
+        var reader = BuildReader([PublicBuildings, ProtectedCopc]);
+        var tool = new SceneResolveTool(BuildJobService(), NullLogger<SceneResolveTool>.Instance);
+
+        using var buildingsArgs = JsonDocument.Parse("""{"sceneId":"downtown-buildings"}""");
+        var context = CreateHttpContext(reader, ["viewer"], new SceneToolContextOptions(EnabledCapabilities: []));
+        var result = await tool.InvokeAsync(context, buildingsArgs.RootElement, CancellationToken.None);
+        using var doc = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
+        var root = doc.RootElement;
+
+        root.GetProperty("sceneId").GetString().Should().Be("downtown-buildings");
+        root.TryGetProperty("tilesetUrl", out _).Should().BeFalse();
+        root.GetProperty("endpoints").GetArrayLength().Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task SceneResolveTool_WhenEditionGateNotSatisfied_SuppressesAllEndpointsAndTilesetUrl()
+    {
+        var reader = BuildReader([PublicBuildings]);
+        var tool = new SceneResolveTool(BuildJobService(), NullLogger<SceneResolveTool>.Instance);
+        var registration = BuildRegistration("downtown-buildings", editionGate: "enterprise");
+        var license = BuildLicense(HonuaEdition.Community, LicenseValidationState.Valid);
+
+        using var args = JsonDocument.Parse("""{"sceneId":"downtown-buildings"}""");
+        var context = CreateHttpContext(reader, ["viewer"], new SceneToolContextOptions(Registration: registration, License: license));
+        var result = await tool.InvokeAsync(context, args.RootElement, CancellationToken.None);
+        using var doc = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
+        var root = doc.RootElement;
+
+        root.TryGetProperty("tilesetUrl", out _).Should().BeFalse();
+        root.GetProperty("endpoints").GetArrayLength().Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task SceneResolveTool_WhenEditionGateSatisfied_EmitsEndpoints()
+    {
+        var reader = BuildReader([PublicBuildings]);
+        var tool = new SceneResolveTool(BuildJobService(), NullLogger<SceneResolveTool>.Instance);
+        var registration = BuildRegistration("downtown-buildings", editionGate: "enterprise");
+        var license = BuildLicense(HonuaEdition.Enterprise, LicenseValidationState.Valid);
+
+        using var args = JsonDocument.Parse("""{"sceneId":"downtown-buildings"}""");
+        var context = CreateHttpContext(reader, ["viewer"], new SceneToolContextOptions(Registration: registration, License: license));
+        var result = await tool.InvokeAsync(context, args.RootElement, CancellationToken.None);
+        using var doc = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
+        var root = doc.RootElement;
+
+        root.GetProperty("tilesetUrl").GetString().Should().EndWith("/scenes/downtown-buildings/tileset.json");
+        root.GetProperty("endpoints").GetArrayLength().Should().Be(1);
+    }
+
+    [UnitTest]
     public void SceneTools_ClosedInputSchemas_RefuseUnknownArguments()
     {
         var tool = new SceneResolveTool(BuildJobService(), NullLogger<SceneResolveTool>.Instance);
@@ -195,25 +250,94 @@ public sealed class McpSceneToolTests
         return reader;
     }
 
-    private static DefaultHttpContext CreateHttpContext(ISceneCatalogReader reader, string[] roles)
+    private sealed record SceneToolContextOptions(
+        string[]? EnabledCapabilities = null,
+        ISceneRegistrationService? Registration = null,
+        ILicenseEntitlementService? License = null);
+
+    private static DefaultHttpContext CreateHttpContext(
+        ISceneCatalogReader reader,
+        string[] roles,
+        SceneToolContextOptions? options = null)
+    {
+        var services = BuildTestServices(reader, options);
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = BuildTestUser(roles)
+        };
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("maps.example.test");
+        return context;
+    }
+
+    private static ServiceProvider BuildTestServices(ISceneCatalogReader reader, SceneToolContextOptions? options)
     {
         var services = new ServiceCollection();
         services.AddSingleton(reader);
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        if (options?.Registration is { } registration)
+        {
+            services.AddSingleton(registration);
+        }
+        if (options?.License is { } license)
+        {
+            services.AddSingleton(license);
+        }
+
+        var enabledCapabilities = options?.EnabledCapabilities ?? ["serve.3d-tiles-scene"];
+        var configValues = enabledCapabilities.ToDictionary(
+            static key => $"Capabilities:Experimental:{key}:Enabled",
+            static _ => (string?)"true",
+            StringComparer.Ordinal);
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(configValues).Build());
         services.AddValidationServices();
+        return services.BuildServiceProvider();
+    }
+
+    private static ClaimsPrincipal BuildTestUser(string[] roles)
+    {
         var claims = new List<Claim> { new(ClaimTypes.Name, "mcp-tester") };
         foreach (var role in roles)
         {
             claims.Add(new Claim(ClaimTypes.Role, role));
         }
 
-        var context = new DefaultHttpContext
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+    }
+
+    private static ISceneRegistrationService BuildRegistration(string sceneId, string? editionGate)
+    {
+        var registration = Substitute.For<ISceneRegistrationService>();
+        registration.GetBySceneIdAsync(sceneId, Arg.Any<CancellationToken>())
+            .Returns(new SceneDatasetRecord
+            {
+                Id = sceneId,
+                Name = sceneId,
+                AssetRoot = "/tmp/scenes",
+                CreatedBy = "test",
+                EditionGate = editionGate
+            });
+        return registration;
+    }
+
+    private static ILicenseEntitlementService BuildLicense(HonuaEdition edition, LicenseValidationState state)
+    {
+        var license = Substitute.For<ILicenseEntitlementService>();
+        license.GetSnapshot().Returns(new LicenseSnapshot(
+            Edition: edition,
+            IsValid: state == LicenseValidationState.Valid,
+            ValidationState: state,
+            ExpiresAt: null,
+            LicensedTo: "test",
+            LicenseId: "test-id",
+            IssuedAt: null,
+            Entitlements: [],
+            ActiveEntitlementKeys: new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            SnapshotVersion: 1,
+            KeyId: null)
         {
-            RequestServices = services.BuildServiceProvider(),
-            User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"))
-        };
-        context.Request.Scheme = "https";
-        context.Request.Host = new HostString("maps.example.test");
-        return context;
+            Mode = LicenseMode.Enabled
+        });
+        return license;
     }
 }

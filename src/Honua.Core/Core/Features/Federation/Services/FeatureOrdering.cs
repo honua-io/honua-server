@@ -69,11 +69,17 @@ public static class FeatureOrdering
         {
             var leftClause = leftOrder[index];
             var rightClause = rightOrder[index];
-            var comparison = FederationLocalRefinement.CompareValues(
-                ResolveValue(left, leftResource, leftClause.Field),
-                ResolveValue(right, rightResource, rightClause.Field),
-                leftClause.NullOrdering,
-                leftClause.Ascending);
+            var leftValue = ResolveValue(left, leftResource, leftClause.Field);
+            var rightValue = ResolveValue(right, rightResource, rightClause.Field);
+            var comparison = leftClause.ByCodePoint &&
+                             leftClause.FieldType == MetadataV2FieldType.String &&
+                             rightClause.FieldType == MetadataV2FieldType.String
+                ? FederationLocalRefinement.CompareTextByCodePoint(leftValue, rightValue, leftClause)
+                : FederationLocalRefinement.CompareValues(
+                    leftValue,
+                    rightValue,
+                    leftClause.NullOrdering,
+                    leftClause.Ascending);
             if (comparison != 0)
             {
                 return leftClause.Ascending ? comparison : -comparison;

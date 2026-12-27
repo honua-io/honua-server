@@ -75,21 +75,55 @@ const EXTENSION_IDS = [
   'JS-EXT-01', 'JS-EXT-02',
 ];
 
+const PROTOCOL_BY_FILE: Record<string, string> = {
+  'terrain-rgb.spec.ts': 'terrain-rgb',
+};
+
+const APPLICABLE_PER_PROTOCOL: Record<string, ReadonlySet<string>> = {
+  'terrain-rgb': new Set(['CERT-DISC-01', 'CERT-CONN-01', 'CERT-RNDR-01']),
+};
+
 // Regex to extract cert IDs from test titles, e.g. "[CERT-RNDR-01]" or
 // the 4-part slice IDs like "[CERT-RNDR-SYM-01]".
 const CERT_ID_REGEX = /\[((?:[A-Z]+-)+\d+)]/g;
 
+type TrackedResult = { status: CertResult['status']; duration_ms: number; notes: string };
+
+function deriveProtocol(test: TestCase): string {
+  const file = test.location?.file ?? '';
+  for (const [suffix, protocol] of Object.entries(PROTOCOL_BY_FILE)) {
+    if (file.endsWith(suffix)) return protocol;
+  }
+  return 'mvt';
+}
+
+function summarize(results: CertResult[]): CertEnvelope['summary'] {
+  return {
+    total: results.length,
+    passed: results.filter((r) => r.status === 'pass').length,
+    failed: results.filter((r) => r.status === 'fail').length,
+    skipped: results.filter((r) => r.status === 'skip').length,
+    not_applicable: results.filter((r) => r.status === 'not-applicable').length,
+  };
+}
+
 class CertReporter implements Reporter {
-  private results = new Map<string, { status: CertResult['status']; duration_ms: number; notes: string }>();
+  private byProtocol = new Map<string, Map<string, TrackedResult>>();
 
   onTestEnd(test: TestCase, result: TestResult): void {
     const ids = [...test.title.matchAll(CERT_ID_REGEX)].map((m) => m[1]);
     if (ids.length === 0) return;
 
+    const protocol = deriveProtocol(test);
+    let results = this.byProtocol.get(protocol);
+    if (!results) {
+      results = new Map();
+      this.byProtocol.set(protocol, results);
+    }
+
     const status: CertResult['status'] =
       result.status === 'passed' ? 'pass'
       : result.status === 'failed' ? 'fail'
-      : result.status === 'skipped' ? 'skip'
       : 'skip';
 
     const notes = result.status === 'failed'
@@ -100,39 +134,29 @@ class CertReporter implements Reporter {
       // Keep the worst status: fail > pass > skip. When the same CERT ID is
       // attached to multiple tests (or a test is retried), a later pass must
       // not mask an earlier failure.
-      const prev = this.results.get(id);
+      const prev = results.get(id);
       if (prev) {
         if (prev.status === 'fail') continue;
         if (prev.status === 'pass' && status !== 'fail') continue;
       }
-      this.results.set(id, { status, duration_ms: result.duration, notes });
+      results.set(id, { status, duration_ms: result.duration, notes });
     }
   }
 
-  async onEnd(_result: FullResult): Promise<void> {
-    const runDate = new Date();
-    const runId = runDate.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-
-    let clientVersion: string;
-    try {
-      clientVersion = getMapLibreVersion();
-    } catch {
-      clientVersion = 'unknown';
+  private buildProtocolResult(protocol: string, id: string, results: Map<string, TrackedResult>): CertResult {
+    const tracked = results.get(id);
+    if (tracked) {
+      return {
+        test_case_id: id,
+        status: tracked.status,
+        duration_ms: tracked.duration_ms,
+        measured_count: null,
+        measured_delta: null,
+        notes: tracked.notes,
+        evidence_ref: '',
+      };
     }
-
-    const buildSeededResult = (id: string): CertResult => {
-      const tracked = this.results.get(id);
-      if (tracked) {
-        return {
-          test_case_id: id,
-          status: tracked.status,
-          duration_ms: tracked.duration_ms,
-          measured_count: null,
-          measured_delta: null,
-          notes: tracked.notes,
-          evidence_ref: '',
-        };
-      }
+    if (protocol === 'mvt') {
       if (SLICE_TEST_IDS.has(id)) {
         return {
           test_case_id: id,
@@ -155,60 +179,69 @@ class CertReporter implements Reporter {
           evidence_ref: '',
         };
       }
-      return {
-        test_case_id: id,
-        status: 'not-applicable',
-        duration_ms: null,
-        measured_count: null,
-        measured_delta: null,
-        notes: '',
-        evidence_ref: '',
-      };
+    }
+    const applicable = APPLICABLE_PER_PROTOCOL[protocol];
+    return {
+      test_case_id: id,
+      status: applicable?.has(id) ? 'skip' : 'not-applicable',
+      duration_ms: null,
+      measured_count: null,
+      measured_delta: null,
+      notes: '',
+      evidence_ref: '',
     };
+  }
 
-    const buildExtensionResult = (id: string): CertResult => {
-      const r = this.results.get(id);
-      return {
-        test_case_id: id,
-        status: r?.status ?? 'skip',
-        duration_ms: r?.duration_ms ?? null,
-        measured_count: null,
-        measured_delta: null,
-        notes: r?.notes ?? '',
-        evidence_ref: '',
-      };
-    };
+  async onEnd(_result: FullResult): Promise<void> {
+    const runDate = new Date();
+    const runId = runDate.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 
-    const fullResults: CertResult[] = COMMON_CORE_IDS.map(buildSeededResult);
-    const extResults = EXTENSION_IDS.map(buildExtensionResult);
-
-    const summary = {
-      total: fullResults.length,
-      passed: fullResults.filter((r) => r.status === 'pass').length,
-      failed: fullResults.filter((r) => r.status === 'fail').length,
-      skipped: fullResults.filter((r) => r.status === 'skip').length,
-      not_applicable: fullResults.filter((r) => r.status === 'not-applicable').length,
-    };
-
-    const envelope: CertEnvelope = {
-      schema_version: '1.0',
-      run_id: runId,
-      run_date: runDate.toISOString(),
-      server_version: process.env.GITHUB_SHA ?? 'local',
-      client_lane: 'js',
-      client_version: clientVersion,
-      protocol: 'mvt',
-      environment: process.env.CI ? 'ci' : 'local',
-      results: fullResults,
-      summary,
-      cite_results: null,
-      extensions: extResults,
-    };
+    let clientVersion: string;
+    try {
+      clientVersion = getMapLibreVersion();
+    } catch {
+      clientVersion = 'unknown';
+    }
 
     const outDir = resolve(import.meta.dirname, '..', '..', 'test-results');
     mkdirSync(outDir, { recursive: true });
-    const filename = `${runId}-js-mvt.cert.json`;
-    writeFileSync(resolve(outDir, filename), JSON.stringify(envelope, null, 2) + '\n');
+
+    for (const [protocol, results] of this.byProtocol.entries()) {
+      const fullResults: CertResult[] = COMMON_CORE_IDS.map((id) =>
+        this.buildProtocolResult(protocol, id, results));
+      const extResults: CertResult[] = protocol === 'mvt'
+        ? EXTENSION_IDS.map((id) => {
+          const r = results.get(id);
+          return {
+            test_case_id: id,
+            status: r?.status ?? 'skip',
+            duration_ms: r?.duration_ms ?? null,
+            measured_count: null,
+            measured_delta: null,
+            notes: r?.notes ?? '',
+            evidence_ref: '',
+          };
+        })
+        : [];
+
+      const envelope: CertEnvelope = {
+        schema_version: '1.0',
+        run_id: runId,
+        run_date: runDate.toISOString(),
+        server_version: process.env.GITHUB_SHA ?? 'local',
+        client_lane: 'js',
+        client_version: clientVersion,
+        protocol,
+        environment: process.env.CI ? 'ci' : 'local',
+        results: fullResults,
+        summary: summarize(fullResults),
+        cite_results: null,
+        extensions: extResults,
+      };
+
+      const filename = `${runId}-js-${protocol}.cert.json`;
+      writeFileSync(resolve(outDir, filename), JSON.stringify(envelope, null, 2) + '\n');
+    }
   }
 }
 
