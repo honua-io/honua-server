@@ -84,21 +84,41 @@ internal sealed partial class GdalVectorSourceReadJobExecutor
             return new ZipExtraction(string.Empty, directoryFailure);
         }
 
-        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
-        if (ValidateArchiveEntries(archive, target, cancellationToken) is { } validationFailure)
+        if (await ExtractArchiveStreamAsync(stream, target, cancellationToken).ConfigureAwait(false) is { } extractFailure)
         {
-            return new ZipExtraction(string.Empty, validationFailure);
-        }
-
-        if (await WriteArchiveEntriesAsync(archive, target, cancellationToken).ConfigureAwait(false) is { } writeFailure)
-        {
-            return new ZipExtraction(string.Empty, writeFailure);
+            return new ZipExtraction(string.Empty, extractFailure);
         }
 
         var dataset = DiscoverDataset(extractRoot, request.SourceFormat);
         return new ZipExtraction(
             dataset,
             await RefuseUntrustedArchiveFilesAsync(dataset, extractRoot, cancellationToken).ConfigureAwait(false));
+    }
+
+    private static async Task<string?> ExtractArchiveStreamAsync(
+        Stream stream,
+        ZipExtractionTarget target,
+        CancellationToken cancellationToken)
+    {
+        ZipArchive? archive = null;
+        try
+        {
+            archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            if (ValidateArchiveEntries(archive, target, cancellationToken) is { } validationFailure)
+            {
+                return validationFailure;
+            }
+
+            return await WriteArchiveEntriesAsync(archive, target, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidDataException)
+        {
+            return "Source ZIP archive is invalid or incomplete.";
+        }
+        finally
+        {
+            archive?.Dispose();
+        }
     }
 
     private static string? EnsureZipDirectory(Stream stream, int maxEntries)
@@ -126,12 +146,18 @@ internal sealed partial class GdalVectorSourceReadJobExecutor
         }
 
         var totals = new DeclaredZipTotals();
+        var paths = new GdalZipArchivePathTracker();
         foreach (var entry in archive.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (ValidateDeclaredEntry(entry, target, totals) is { } failure)
             {
                 return failure;
+            }
+
+            if (!paths.TryRegister(entry))
+            {
+                return GdalZipArchivePathTracker.ConflictingPathsMessage;
             }
         }
 
@@ -188,8 +214,15 @@ internal sealed partial class GdalVectorSourceReadJobExecutor
 
         if (IsDirectoryEntry(request.Entry))
         {
-            Directory.CreateDirectory(resolved.Destination);
-            return new EntryWriteResult(request.WrittenTotal, Failure: null);
+            try
+            {
+                Directory.CreateDirectory(resolved.Destination);
+                return new EntryWriteResult(request.WrittenTotal, Failure: null);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return new EntryWriteResult(request.WrittenTotal, GdalZipArchivePathTracker.ConflictingPathsMessage);
+            }
         }
 
         return await ExtractEntryFileAsync(request with { Destination = resolved.Destination }, cancellationToken)
@@ -200,14 +233,14 @@ internal sealed partial class GdalVectorSourceReadJobExecutor
         EntryWriteRequest request,
         CancellationToken cancellationToken)
     {
-        var parent = Path.GetDirectoryName(request.Destination);
-        if (!string.IsNullOrEmpty(parent))
-        {
-            Directory.CreateDirectory(parent);
-        }
-
         try
         {
+            var parent = Path.GetDirectoryName(request.Destination);
+            if (!string.IsNullOrEmpty(parent))
+            {
+                Directory.CreateDirectory(parent);
+            }
+
             await using var entryStream = request.Entry.Open();
             await using var output = new FileStream(
                 request.Destination, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true);
@@ -217,6 +250,10 @@ internal sealed partial class GdalVectorSourceReadJobExecutor
         catch (InvalidDataException)
         {
             return new EntryWriteResult(request.WrittenTotal, "Archive entry could not be read.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new EntryWriteResult(request.WrittenTotal, GdalZipArchivePathTracker.ConflictingPathsMessage);
         }
     }
 
@@ -353,10 +390,8 @@ internal sealed partial class GdalVectorSourceReadJobExecutor
         => "Archive entry '" + fullName + "' is a symbolic link and is not permitted.";
 
     private static string UncompressedSizeMessage(string fullName, long maxEntry)
-        => "Archive entry '" + fullName + "' exceeds maximum uncompressed size ("
-            + maxEntry.ToString(CultureInfo.InvariantCulture) + " bytes).";
+        => $"Archive entry '{fullName}' exceeds maximum uncompressed size ({maxEntry.ToString(CultureInfo.InvariantCulture)} bytes).";
 
     private static string TotalUncompressedMessage(long maxTotal)
-        => "Archive extraction exceeds maximum total uncompressed size ("
-            + maxTotal.ToString(CultureInfo.InvariantCulture) + " bytes).";
+        => $"Archive extraction exceeds maximum total uncompressed size ({maxTotal.ToString(CultureInfo.InvariantCulture)} bytes).";
 }

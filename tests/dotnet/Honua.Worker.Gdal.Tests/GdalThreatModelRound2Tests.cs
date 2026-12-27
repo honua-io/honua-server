@@ -17,7 +17,7 @@ using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
-public sealed class GdalThreatModelRound2Tests
+public sealed partial class GdalThreatModelRound2Tests
 {
     private static readonly GdalWorkerOptions DefaultOptions = new() { MaxArtifactBytes = 512 * 1024 };
 
