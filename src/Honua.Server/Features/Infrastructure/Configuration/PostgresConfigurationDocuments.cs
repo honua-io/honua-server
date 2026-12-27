@@ -100,7 +100,7 @@ internal sealed partial class PostgresConfigurationDocuments(
     {
         try
         {
-            var plaintext = UnprotectPayload(collection.Kind, document.Key, document.Revision, document.Value);
+            var plaintext = UnprotectPayload(new ProtectedDocumentSlot(collection.Kind, document.Key, document.Revision), document.Value);
             var value = JsonSerializer.Deserialize(plaintext, collection.Type)
                 ?? throw new JsonException("Configuration document is empty.");
             return new(document.Key, document.Revision, value);
@@ -281,15 +281,17 @@ internal sealed partial class PostgresConfigurationDocuments(
     private IDataProtector LegacyProtector(string kind)
         => protection.Provider.CreateProtector("Honua.ConfigurationDocuments", kind);
 
-    private byte[] UnprotectPayload(string kind, string key, long revision, byte[] payload)
+    private readonly record struct ProtectedDocumentSlot(string Kind, string Key, long Revision);
+
+    private byte[] UnprotectPayload(ProtectedDocumentSlot slot, byte[] payload)
     {
         try
         {
-            return Protector(kind, key, revision).Unprotect(payload);
+            return Protector(slot.Kind, slot.Key, slot.Revision).Unprotect(payload);
         }
         catch (CryptographicException)
         {
-            return LegacyProtector(kind).Unprotect(payload);
+            return LegacyProtector(slot.Kind).Unprotect(payload);
         }
     }
 

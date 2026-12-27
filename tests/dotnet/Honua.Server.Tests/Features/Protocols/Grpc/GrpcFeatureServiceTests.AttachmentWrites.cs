@@ -331,25 +331,8 @@ public sealed partial class GrpcFeatureServiceTests
     {
         ArrangeAttachmentEditing();
         byte[] pngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
-        var upload = ValidAttachmentUpload();
-        upload.Name = "photo.png";
-        upload.ContentType = "image/png";
-        upload.SizeBytes = pngBytes.Length;
-        upload.Sha256 = ByteString.CopyFrom(SHA256.HashData(pngBytes));
-
-        var store = Substitute.For<IAttachmentUploadSessionStore>();
-        store.BeginAsync(Arg.Any<AttachmentUploadRequest>(), Arg.Any<CancellationToken>())
-            .Returns(call => Task.FromResult(NewAttachmentSession(call.Arg<AttachmentUploadRequest>())));
-        store.AppendAsync(Arg.Any<AttachmentUploadChunk>(), Arg.Any<CancellationToken>())
-            .Returns(call => Task.FromResult(NewAttachmentSession(
-                TestUploadRequest(call.Arg<AttachmentUploadChunk>().Key.OwnerId, "unary")) with
-            { NextOffsetBytes = pngBytes.Length }));
-        var publisher = Substitute.For<IAttachmentUploadPublisher>();
-        publisher.PublishAsync(Arg.Any<AttachmentUploadSession>(), Arg.Any<CancellationToken>())
-            .Returns(Attachment.CreateForUpload(24, 900, 42, "photo.png", "image/png", pngBytes.Length, "private/file"));
-        var metadata = Substitute.For<IAttachmentNativeMetadataStore>();
-        metadata.GetNativeMetadataAsync(Arg.Any<AttachmentNativeMetadataQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new Dictionary<long, AttachmentNativeMetadata>());
+        var upload = BuildValidPngUpload(pngBytes);
+        var (store, publisher, metadata) = CreateValidPngAttachmentMocks(pngBytes.Length);
 
         using var context = CreateCallContext(null, null, null, services =>
         {
@@ -370,6 +353,37 @@ public sealed partial class GrpcFeatureServiceTests
 
         response.Attachment.AttachmentId.Should().Be(24);
         await store.Received(1).BeginAsync(Arg.Is<AttachmentUploadRequest>(r => r.Filename == "photo.png"), Arg.Any<CancellationToken>());
+    }
+
+    private static Proto.AttachmentUploadMetadata BuildValidPngUpload(byte[] pngBytes)
+    {
+        var upload = ValidAttachmentUpload();
+        upload.Name = "photo.png";
+        upload.ContentType = "image/png";
+        upload.SizeBytes = pngBytes.Length;
+        upload.Sha256 = ByteString.CopyFrom(SHA256.HashData(pngBytes));
+        return upload;
+    }
+
+    private static (
+        IAttachmentUploadSessionStore Store,
+        IAttachmentUploadPublisher Publisher,
+        IAttachmentNativeMetadataStore Metadata) CreateValidPngAttachmentMocks(int length)
+    {
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
+        store.BeginAsync(Arg.Any<AttachmentUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(NewAttachmentSession(call.Arg<AttachmentUploadRequest>())));
+        store.AppendAsync(Arg.Any<AttachmentUploadChunk>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(NewAttachmentSession(
+                TestUploadRequest(call.Arg<AttachmentUploadChunk>().Key.OwnerId, "unary")) with
+            { NextOffsetBytes = length }));
+        var publisher = Substitute.For<IAttachmentUploadPublisher>();
+        publisher.PublishAsync(Arg.Any<AttachmentUploadSession>(), Arg.Any<CancellationToken>())
+            .Returns(Attachment.CreateForUpload(24, 900, 42, "photo.png", "image/png", length, "private/file"));
+        var metadata = Substitute.For<IAttachmentNativeMetadataStore>();
+        metadata.GetNativeMetadataAsync(Arg.Any<AttachmentNativeMetadataQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<long, AttachmentNativeMetadata>());
+        return (store, publisher, metadata);
     }
 
     [UnitTest]
