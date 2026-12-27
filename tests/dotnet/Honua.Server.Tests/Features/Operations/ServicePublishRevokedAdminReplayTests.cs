@@ -82,6 +82,31 @@ public sealed class ServicePublishRevokedAdminReplayTests
     }
 
     [UnitTest]
+    public async Task PrepareAsync_ApprovedReplayForAdminAgentApiKey_AcceptsScopedAdminKeyAndRejectsNonAdminKey()
+    {
+        var executor = BuildExecutor("alice", "tenant-a");
+        var agentAdminKey = new OperationPolicyContext
+        {
+            PrincipalId = "apikey:api-key:11111111-1111-1111-1111-111111111111",
+            TenantId = "tenant-a",
+            Roles = ["admin", "agent"],
+        };
+        var prepared = await executor.PrepareAsync(BuildPublishRequest(), agentAdminKey);
+        var replayRequest = RoundTripApprovalRequest(prepared, agentAdminKey);
+
+        var replay = await executor.PrepareAsync(
+            replayRequest,
+            agentAdminKey with { Roles = ["scoped-admin-key", "agent"], ApprovedProposalId = "approved-agent-1" });
+        replay.VerifiedCommittedSinkPublication.Should().NotBeNull();
+        replay.VerifiedCommittedSinkPublication!.PublisherWasAdministrator.Should().BeTrue();
+        replay.VerifiedCommittedSinkPublication.SourceOwnerActorId.Should().Be("alice");
+
+        var downgraded = agentAdminKey with { Roles = ["scoped-key", "agent"], ApprovedProposalId = "approved-agent-2" };
+        await FluentActions.Invoking(() => executor.PrepareAsync(replayRequest, downgraded))
+            .Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [UnitTest]
     public async Task PrepareAsync_ApprovedReplayForNonAdminOwner_SucceedsWithoutWideningOnPromotion()
     {
         var executor = BuildExecutor("alice", "tenant-a");
