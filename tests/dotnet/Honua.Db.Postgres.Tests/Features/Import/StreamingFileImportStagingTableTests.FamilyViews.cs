@@ -120,6 +120,59 @@ public sealed partial class StreamingFileImportStagingTableTests
         }
     }
 
+    [IntegrationTest]
+    public async Task NameTakenByOtherAsync_HandlesUncommentedAndOtherViewsWithoutThreeValuedNullBypass()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("family_view_owner_guard");
+        try
+        {
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            var ownView = GeometryFamilyViews.ViewName("roads", "Point");
+            var uncommentedView = GeometryFamilyViews.ViewName("roads", "LineString");
+            var otherCommentView = GeometryFamilyViews.ViewName("roads", "Polygon");
+            await SeedOwnerGuardRelationsAsync(connection, schema);
+
+            var scope = new GeometryFamilyViews.TableScope
+            {
+                Connection = connection,
+                Schema = schema,
+                Table = "roads"
+            };
+
+            (await GeometryFamilyViews.NameTakenByOtherAsync(scope, "missing_view", CancellationToken.None)).Should().BeFalse();
+            (await GeometryFamilyViews.NameTakenByOtherAsync(scope, ownView, CancellationToken.None)).Should().BeFalse();
+            (await GeometryFamilyViews.NameTakenByOtherAsync(scope, uncommentedView, CancellationToken.None)).Should().BeTrue();
+            (await GeometryFamilyViews.NameTakenByOtherAsync(scope, otherCommentView, CancellationToken.None)).Should().BeTrue();
+            (await GeometryFamilyViews.NameTakenByOtherAsync(scope, "foreign_marked_view", CancellationToken.None)).Should().BeTrue();
+            (await GeometryFamilyViews.NameTakenByOtherAsync(scope, "colliding_table", CancellationToken.None)).Should().BeTrue();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static async Task SeedOwnerGuardRelationsAsync(NpgsqlConnection connection, string schema)
+    {
+        var uncommentedView = GeometryFamilyViews.ViewName("roads", "LineString");
+        var otherCommentView = GeometryFamilyViews.ViewName("roads", "Polygon");
+        await using var setup = new NpgsqlCommand($"""
+            CREATE TABLE "{schema}".roads (id integer PRIMARY KEY, geom geometry(Geometry, 4326));
+            CREATE TABLE "{schema}".other_roads (id integer PRIMARY KEY, geom geometry(Geometry, 4326));
+            {GeometryFamilyViews.CreateSql(schema, "roads", new GeometryFamilyViews.FamilyFilter("Point", "geom"))}
+            CREATE VIEW "{schema}"."{uncommentedView}" AS
+                SELECT * FROM "{schema}".roads;
+            CREATE VIEW "{schema}"."{otherCommentView}" AS
+                SELECT * FROM "{schema}".roads;
+            COMMENT ON VIEW "{schema}"."{otherCommentView}" IS 'customer-owned view';
+            CREATE VIEW "{schema}".foreign_marked_view AS
+                SELECT * FROM "{schema}".other_roads;
+            COMMENT ON VIEW "{schema}".foreign_marked_view IS '{GeometryFamilyViews.MarkerPrefix}geom';
+            CREATE TABLE "{schema}".colliding_table (id integer PRIMARY KEY);
+            """, connection);
+        await setup.ExecuteNonQueryAsync();
+    }
+
     private static async Task CreateLegacyPointViewAsync(NpgsqlConnection connection, string schema, string viewName)
     {
         await using var setup = new NpgsqlCommand($"""

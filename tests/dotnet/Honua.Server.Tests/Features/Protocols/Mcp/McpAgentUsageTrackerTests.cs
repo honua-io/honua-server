@@ -116,6 +116,16 @@ public sealed class McpAgentUsageTrackerTests
     }
 
     [UnitTest]
+    public void ExtractLayerKeyAndIntent_WithUnpairedSurrogate_ReturnsSafeFallback()
+    {
+        using var layerDoc = JsonDocument.Parse("{\"layerId\":\"\\ud800\"}");
+        using var intentDoc = JsonDocument.Parse("{\"intent\":\"\\ud800\"}");
+
+        McpAgentUsageTracker.ExtractLayerKey(layerDoc.RootElement).Should().Be(McpAgentUsageTracker.UnscopedLayerKey);
+        McpAgentUsageTracker.ExtractIntentHint(intentDoc.RootElement).Should().BeNull();
+    }
+
+    [UnitTest]
     public void Record_MoreThan512EventsInWindow_PreservesExactTotals()
     {
         var tracker = new McpAgentUsageTracker();

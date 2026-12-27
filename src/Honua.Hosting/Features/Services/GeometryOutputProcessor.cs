@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Configuration;
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Implementation;
 using NetTopologySuite.Simplify;
@@ -11,6 +12,8 @@ namespace Honua.Infrastructure.Services;
 // Simplification tolerance is meters for WGS84 and Web Mercator and is skipped for any other unit.
 internal static class GeometryOutputProcessor
 {
+    internal const int MaxTopologyPreservingSimplifySequenceVertices = 2_000;
+    internal const long MaxLineSimplifyDistanceChecks = 2_000_000;
     private const double EarthRadiusMeters = 6_378_137d;
     private static readonly CoordinatePrecisionFilter[] PrecisionFilters =
         Enumerable.Range(0, 16).Select(static digits => new CoordinatePrecisionFilter(digits)).ToArray();
@@ -53,8 +56,7 @@ internal static class GeometryOutputProcessor
                 processed.NumPoints > limits.MaxVerticesPerGeometry;
             if (shouldSimplify)
             {
-                processed = TopologyPreservingSimplifier.Simplify(processed, simplifyTolerance.Value)
-                    ?? processed;
+                processed = SimplifySafely(processed, simplifyTolerance.Value);
             }
         }
 
@@ -137,6 +139,74 @@ internal static class GeometryOutputProcessor
         owned.Apply(new CoordinateDimensionFilter(includeZ, includeM));
         owned.GeometryChanged();
         return owned;
+    }
+
+    // TopologyPreservingSimplifier recurses per kept vertex; fall back to iterative simplification
+    // for long lines and skip long rings so one geometry cannot overflow the stack.
+    private static Geometry SimplifySafely(Geometry geometry, double tolerance)
+    {
+        if (!ExceedsSequenceVertexLimit(geometry, MaxTopologyPreservingSimplifySequenceVertices))
+        {
+            return TopologyPreservingSimplifier.Simplify(geometry, tolerance) ?? geometry;
+        }
+
+        if (geometry is not (LineString or MultiLineString))
+        {
+            return geometry;
+        }
+
+        try
+        {
+            var budget = new LineSimplificationBudget(MaxLineSimplifyDistanceChecks, CancellationToken.None);
+            return LineSimplification.Simplify(geometry, tolerance, budget);
+        }
+        catch (LineSimplificationLimitException)
+        {
+            return geometry;
+        }
+    }
+
+    private static bool ExceedsSequenceVertexLimit(Geometry root, int maxVertices)
+    {
+        var pending = new Stack<Geometry>();
+        pending.Push(root);
+        while (pending.TryPop(out var current))
+        {
+            switch (current)
+            {
+                case LineString line when line.NumPoints > maxVertices:
+                    return true;
+                case Polygon polygon when PolygonExceedsVertexLimit(polygon, maxVertices):
+                    return true;
+                case GeometryCollection collection:
+                    for (var i = 0; i < collection.NumGeometries; i++)
+                    {
+                        pending.Push(collection.GetGeometryN(i));
+                    }
+
+                    break;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool PolygonExceedsVertexLimit(Polygon polygon, int maxVertices)
+    {
+        if (polygon.ExteriorRing.NumPoints > maxVertices)
+        {
+            return true;
+        }
+
+        for (var i = 0; i < polygon.NumInteriorRings; i++)
+        {
+            if (polygon.GetInteriorRingN(i).NumPoints > maxVertices)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static double? ResolveSimplifyTolerance(Geometry geometry, GeometryLimits limits)

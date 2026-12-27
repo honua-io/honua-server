@@ -29,11 +29,15 @@ internal sealed class PostgresStyleCatalog : IStyleCatalog
     private readonly string _refsTable;
     private readonly string _layersTable;
 
-    public PostgresStyleCatalog(IAdoNetDatabaseConnectionProvider connectionProvider, string? schemaName = null)
+    public PostgresStyleCatalog(
+        IAdoNetDatabaseConnectionProvider connectionProvider,
+        string? schemaName = null,
+        string? residentSchemaName = null)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
-        _stylesTable = Infrastructure.SchemaSearchPath.QualifyTable("styles", schemaName);
-        _refsTable = Infrastructure.SchemaSearchPath.QualifyTable("layer_style_refs", schemaName);
+        var residentSchema = residentSchemaName ?? schemaName;
+        _stylesTable = Infrastructure.SchemaSearchPath.QualifyTable("styles", residentSchema);
+        _refsTable = Infrastructure.SchemaSearchPath.QualifyTable("layer_style_refs", residentSchema);
         _layersTable = Infrastructure.SchemaSearchPath.QualifyTable("layers", schemaName);
     }
 

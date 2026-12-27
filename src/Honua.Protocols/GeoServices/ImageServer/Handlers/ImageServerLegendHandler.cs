@@ -20,6 +20,7 @@ namespace Honua.Protocols.GeoServices.ImageServer.Handlers;
 
 internal sealed class ImageServerLegendHandler
 {
+    internal const int MaxColormapLegendEntries = 256;
     private const int DefaultClassCount = 5;
 
     private static readonly (string Channel, SKColor Color)[] DisplayChannels =
@@ -90,6 +91,13 @@ internal sealed class ImageServerLegendHandler
             string legendType;
             if (TryGetColormap(renderingRuleValue, out var colormap))
             {
+                if (colormap.Entries.Count > MaxColormapLegendEntries)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(
+                        context,
+                        $"Colormap legends support at most {MaxColormapLegendEntries} entries.");
+                }
+
                 legendType = "Colormap";
                 swatches = BuildColormapSwatches(colormap);
             }

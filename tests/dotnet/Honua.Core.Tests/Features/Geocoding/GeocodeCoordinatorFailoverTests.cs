@@ -402,6 +402,23 @@ public sealed class GeocodeCoordinatorFailoverTests
         Assert.Equal(0, nominatim.ForwardCallCount);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task BatchGeocodeAsync_LongUnregisteredProviderName_TruncatesEchoedName()
+    {
+        var coordinator = CreateCoordinator(providers: [], defaultProvider: "nominatim", maxFailoverAttempts: 1);
+        var longProvider = new string('p', 10_000);
+        var request = new BatchGeocodeRequest(["1 Main St"]);
+
+        var result = await coordinator.BatchGeocodeAsync(
+            request, providerName: longProvider, allowFailover: false, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(64, result.ProviderName.Length);
+        Assert.EndsWith("...", result.ProviderName, StringComparison.Ordinal);
+        Assert.DoesNotContain(longProvider, result.ErrorMessage, StringComparison.Ordinal);
+    }
+
     private static GeocodeCoordinatorService CreateCoordinator(
         IReadOnlyList<IGeocodeProvider> providers,
         string defaultProvider,

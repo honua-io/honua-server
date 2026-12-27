@@ -105,7 +105,10 @@ internal sealed class ProposalStatusResource : IMcpResource
                 .GetAsync(operationInstanceId, cancellationToken).ConfigureAwait(false)
             : null;
         var execution = OperationProposalExecutionView.From(proposal, operation);
-        var shown = ProposalContentAccess.ForCaller(httpContext, proposal);
+        var reviewView = httpContext.RequestServices.GetService<IProposalReviewView>()
+            ?? throw new InvalidOperationException("The proposal review view service is unavailable.");
+        var reviewed = reviewView.ForProposal(ProposalContentAccess.ForCaller(httpContext, proposal));
+        var executionPayload = isProposer ? BoundedExecutionPayload(reviewed.ExecutionPayload) : null;
         var resource = new McpProposalResource
         {
             ProposalId = proposal.ProposalId,
@@ -114,13 +117,13 @@ internal sealed class ProposalStatusResource : IMcpResource
             CorrelationId = proposal.Audit.CorrelationId,
             Kind = proposal.Kind.ToString(),
             Status = execution.Status,
-            Summary = proposal.Plan.Summary,
+            Summary = reviewed.Summary,
             RiskLevel = proposal.Plan.RiskLevel.ToString(),
-            Diff = shown.Plan.Diff,
-            ExecutionPayload = isProposer ? BoundedExecutionPayload(shown.Plan.ExecutionPayload) : null,
-            DryRun = proposal.Plan.DryRun,
-            BlockingReasons = proposal.Plan.BlockingReasons,
-            Warnings = proposal.Plan.Warnings,
+            Diff = executionPayload is null ? reviewed.DiffWithoutExecutionPayload ?? reviewed.Diff : reviewed.Diff,
+            ExecutionPayload = executionPayload,
+            DryRun = reviewed.DryRun,
+            BlockingReasons = reviewed.BlockingReasons,
+            Warnings = reviewed.Warnings,
             ResolvedBy = proposal.ResolvedBy,
             ResolutionReason = ProposalContentAccess.ForCaller(httpContext, proposal, execution).ResolutionReason,
             RequiresReproposal = RequiresReproposal(execution),

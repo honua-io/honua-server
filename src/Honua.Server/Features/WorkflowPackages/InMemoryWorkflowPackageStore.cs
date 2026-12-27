@@ -62,6 +62,31 @@ internal sealed class InMemoryWorkflowPackageStore : IWorkflowPackageStore
         }
     }
 
+    public Task<WorkflowPackage?> TryUpdatePackageAsync(
+        WorkflowPackageUpdateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Package);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (!_packages.TryGetValue(request.Package.PackageId, out var existing)
+                || existing.UpdatedAt != request.ExpectedUpdatedAt)
+            {
+                return Task.FromResult<WorkflowPackage?>(null);
+            }
+
+            var latest = _versions.TryGetValue(request.Package.PackageId, out var versions) && versions.Count > 0
+                ? versions.Max(version => version.Version)
+                : request.Package.LatestVersion;
+            var stored = request.Package with { LatestVersion = latest };
+            _packages[request.Package.PackageId] = stored;
+            return Task.FromResult<WorkflowPackage?>(stored);
+        }
+    }
+
     public Task<WorkflowPackageVersion> CreateVersionAsync(
         string packageId,
         string packageHash,

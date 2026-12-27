@@ -255,6 +255,50 @@ public sealed class Wps20ExceptionMappingTests
         (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(100_000);
     }
 
+    [UnitTheory]
+    [InlineData("<UnknownOp/>", "wfs.unsupported")]
+    [InlineData("<wfs:DescribeFeatureType xmlns:wfs=\"http://www.opengis.net/wfs/2.0\"/>", "wfs.describefeaturetype")]
+    public async Task WfsPostXml_SetsBoundedTelemetryOperationTag(string xml, string expectedOperation)
+    {
+        var context = await DispatchWfsPostXmlAsync(xml);
+
+        context.Items[Honua.Infrastructure.Middleware.RequestTelemetryClassifier.OperationItemKey]
+            .Should().Be(expectedOperation);
+    }
+
+    [UnitTest]
+    public async Task WfsPostXml_OversizedUnknownOperationName_MapsTelemetryTagToUnsupported()
+    {
+        var oversizedOperation = new string('a', 1_000);
+
+        var context = await DispatchWfsPostXmlAsync($"<{oversizedOperation}/>");
+
+        context.Items[Honua.Infrastructure.Middleware.RequestTelemetryClassifier.OperationItemKey]
+            .Should().Be("wfs.unsupported");
+    }
+
+    [UnitTest]
+    public async Task WfsGet_OversizedUnknownOperationName_MapsTelemetryTagToUnsupported()
+    {
+        var oversizedOperation = new string('a', 10_000);
+        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = "/wfs";
+        context.Request.QueryString = new QueryString($"?service=WFS&version=2.0.0&request={oversizedOperation}");
+        context.Response.Body = new MemoryStream();
+
+        var result = await Honua.Protocols.Ogc.Classic.Wfs20.Wfs20DispatcherEndpoint.HandleWfsRequest(
+            context,
+            null!,
+            NullLogger<Honua.Protocols.Ogc.Classic.Wfs20.Wfs20Endpoints.Wfs20EndpointsLog>.Instance);
+        await result.ExecuteAsync(context);
+
+        context.Items[Honua.Infrastructure.Middleware.RequestTelemetryClassifier.OperationItemKey]
+            .Should().Be("wfs.unsupported");
+    }
+
     private static async Task<DefaultHttpContext> DispatchWfsPostXmlAsync(string xml)
     {
         var bytes = Encoding.UTF8.GetBytes(xml);
@@ -381,6 +425,41 @@ public sealed class Wps20ExceptionMappingTests
         context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         var body = await ReadBodyAsync(context);
         body.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+    }
+
+    [UnitTest]
+    public async Task DescribeProcess_RepeatedIdentifier_EmitsSingleOffering()
+    {
+        var repeated = string.Join(',', Enumerable.Repeat("honua:conformance:echo", 100));
+        var xml = $"""
+            <wps:DescribeProcess xmlns:wps="http://www.opengis.net/wps/2.0" xmlns:ows="http://www.opengis.net/ows/2.0"
+                                 service="WPS" version="2.0.0">
+              <ows:Identifier>{repeated}</ows:Identifier>
+            </wps:DescribeProcess>
+            """;
+
+        var context = await DispatchEchoPostXmlAsync(xml);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        var body = await ReadBodyAsync(context);
+        body.Split("<wps:ProcessOffering ").Length.Should().Be(2);
+    }
+
+    [UnitTest]
+    public async Task DescribeProcess_MoreUniqueIdentifiersThanCatalog_ReturnsBadRequest()
+    {
+        var ids = string.Join(',', Enumerable.Range(0, 200).Select(static i => $"missing.process.{i}"));
+        var xml = $"""
+            <wps:DescribeProcess xmlns:wps="http://www.opengis.net/wps/2.0" xmlns:ows="http://www.opengis.net/ows/2.0"
+                                 service="WPS" version="2.0.0">
+              <ows:Identifier>{ids}</ows:Identifier>
+            </wps:DescribeProcess>
+            """;
+
+        var context = await DispatchEchoPostXmlAsync(xml);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        (await ReadBodyAsync(context)).Should().Contain("unique process identifiers");
     }
 
     private static async Task<DefaultHttpContext> DispatchEchoPostXmlAsync(string xml)

@@ -683,6 +683,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         query = query.HasValue
             ? await ApplyPermanentFilterAsync(layerId, query.Value, cancellationToken).ConfigureAwait(false)
             : await ApplyPermanentFilterAsync(layerId, new FeatureQuery(), cancellationToken).ConfigureAwait(false);
+        FeatureQuerySecurity.Validate(query.Value);
         var geometryStorageType = await _cacheManager.GetGeometryStorageTypeAsync(cancellationToken).ConfigureAwait(false);
         if (_queryBuilder is FeatureQueryBuilder postgresBuilder)
         {
@@ -797,6 +798,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         query = query.HasValue
             ? await ApplyPermanentFilterAsync(layerId, query.Value, cancellationToken).ConfigureAwait(false)
             : await ApplyPermanentFilterAsync(layerId, new FeatureQuery(), cancellationToken).ConfigureAwait(false);
+        FeatureQuerySecurity.Validate(query.Value);
         var geometryStorageType = await _cacheManager.GetGeometryStorageTypeAsync(cancellationToken).ConfigureAwait(false);
         var tileQuery = _queryBuilder.BuildH3TileQuery(layerId, x, y, z, resolution, query, tileOptions, tileLimits, geometryStorageType);
         return await _dataAccess.GetMvtTileAsync(layerId, tileQuery, tileLimits.MaxTileSize, cancellationToken);

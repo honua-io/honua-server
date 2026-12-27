@@ -353,6 +353,13 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 continue;
             }
 
+            var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
+                context, resource, op, service, cancellationToken).ConfigureAwait(false);
+            if (accessError is not null)
+            {
+                return accessError;
+            }
+
             var error = await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
                 context, resource, service, op, cancellationToken).ConfigureAwait(false);
             if (error is not null)

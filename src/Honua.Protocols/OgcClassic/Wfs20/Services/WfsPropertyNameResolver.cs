@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Runtime.CompilerServices;
 using System.Xml;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
@@ -18,6 +19,39 @@ internal sealed record WfsPropertyNameRequest(MetadataV2Object Resource, string 
 
 internal static class WfsPropertyNameResolver
 {
+    private static readonly ConditionalWeakTable<MetadataV2Object, SchemaFieldLookup> _schemaLookups = new();
+
+    private sealed class SchemaFieldLookup(MetadataV2Object resource)
+    {
+        public Dictionary<string, string> EncodedByLocalName { get; } = BuildEncodedLookup(resource);
+
+        public Dictionary<string, string> ExactByName { get; } = BuildExactLookup(resource);
+
+        private static Dictionary<string, string> BuildEncodedLookup(MetadataV2Object resource)
+        {
+            var map = new Dictionary<string, string>(resource.SchemaFields.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var field in resource.SchemaFields)
+            {
+                map.TryAdd(XmlConvert.EncodeLocalName(field.Name), field.Name);
+            }
+
+            return map;
+        }
+
+        private static Dictionary<string, string> BuildExactLookup(MetadataV2Object resource)
+        {
+            var map = new Dictionary<string, string>(resource.SchemaFields.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var field in resource.SchemaFields)
+            {
+                map.TryAdd(field.Name, field.Name);
+            }
+
+            return map;
+        }
+    }
+
+    private static SchemaFieldLookup GetLookup(MetadataV2Object resource)
+        => _schemaLookups.GetValue(resource, static obj => new SchemaFieldLookup(obj));
     internal static FilterExpression ResolveFilterProperties(
         FilterExpression expression, OgcClassicFilterFields fields, OgcClassicFilterSyntax syntax)
     {
@@ -68,17 +102,15 @@ internal static class WfsPropertyNameResolver
         // Prefer the schema-advertised spelling. A canonical field can itself look like an
         // XML escape, but EncodeLocalName escapes its underscore and therefore advertises a
         // different name from a colon-bearing field.
-        var encodedField = resource.SchemaFields.FirstOrDefault(field =>
-            XmlConvert.EncodeLocalName(field.Name).Equals(localName, StringComparison.OrdinalIgnoreCase));
-        if (encodedField is not null)
+        var lookup = GetLookup(resource);
+        if (lookup.EncodedByLocalName.TryGetValue(localName, out var encodedFieldName))
         {
-            return encodedField.Name;
+            return encodedFieldName;
         }
 
         // Try the canonical spelling before treating ':' as an XML namespace separator, so
         // a STAC-style field such as eo:cloud_cover remains addressable directly too.
-        var exactField = FindExactField(resource, requested);
-        if (exactField is not null)
+        if (lookup.ExactByName.TryGetValue(requested, out var exactField))
         {
             return exactField;
         }
@@ -90,7 +122,7 @@ internal static class WfsPropertyNameResolver
         }
 
         var decodedName = XmlConvert.DecodeName(localName);
-        return FindExactField(resource, decodedName);
+        return lookup.ExactByName.GetValueOrDefault(decodedName);
     }
 
     private static MetadataV2Field? ResolveExposedField(OgcExposedFieldMapping exposed, string localName)
@@ -141,6 +173,5 @@ internal static class WfsPropertyNameResolver
     }
 
     private static string? FindExactField(MetadataV2Object resource, string requestedName)
-        => resource.SchemaFields.FirstOrDefault(field =>
-            field.Name.Equals(requestedName, StringComparison.OrdinalIgnoreCase))?.Name;
+        => GetLookup(resource).ExactByName.GetValueOrDefault(requestedName);
 }

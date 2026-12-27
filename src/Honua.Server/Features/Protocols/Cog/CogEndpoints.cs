@@ -11,6 +11,7 @@ using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Server.Features.Protocols.Cog.Models;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
@@ -229,18 +230,24 @@ internal static class CogEndpoints
 
     private static async Task<IResult> HandleDelete(
         long id,
-        [FromServices] ICogStore store,
-        IMemoryCache cache,
-        ILogger<CogEndpointsLog> logger,
+        HttpContext context,
         CancellationToken cancellationToken)
     {
+        var store = context.RequestServices.GetRequiredService<ICogStore>();
+        var cache = context.RequestServices.GetRequiredService<IMemoryCache>();
+        var logger = context.RequestServices.GetRequiredService<ILogger<CogEndpointsLog>>();
+        var existing = await store.GetAsync(id, cancellationToken);
         var deleted = await store.UnregisterAsync(id, cancellationToken);
         if (!deleted)
         {
             return TypedResults.NotFound();
         }
 
-        cache.Remove(CogTileResolver.MetadataCacheKey(id));
+        if (existing is not null)
+        {
+            RemoveCachedMetadata(cache, existing, context);
+        }
+
         CogLog.CogUnregistered(logger, id);
         return TypedResults.NoContent();
     }
@@ -298,7 +305,7 @@ internal static class CogEndpoints
 
             // Evict stale tile-resolver metadata cache so the next tile request
             // picks up the freshly-scanned IFD offsets and extent.
-            cache.Remove(CogTileResolver.MetadataCacheKey(id));
+            RemoveCachedMetadata(cache, registration, context);
 
             CogLog.MetadataScanCompleted(logger, id, metadata.Width, metadata.Height, metadata.BandCount, metadata.OverviewLevels.Length);
 
@@ -317,6 +324,12 @@ internal static class CogEndpoints
             return StandardErrorHelpers.CreateInternalServerError(context, "Metadata scan failed for the specified COG.");
         }
     }
+
+    private static void RemoveCachedMetadata(IMemoryCache cache, CogRegistration registration, HttpContext context)
+        => cache.Remove(CogTileResolver.MetadataCacheKey(
+            registration,
+            TenantScopeHelpers.ResolveRequestTenantId(context),
+            context.RequestServices?.GetService<ISchemaContext>()?.CurrentSchema ?? SchemaContext.AmbientCurrentSchema));
 
     private static async Task<IResult?> FindLayerProblemAsync(
         IMetadataV2GraphProvider graphProvider,

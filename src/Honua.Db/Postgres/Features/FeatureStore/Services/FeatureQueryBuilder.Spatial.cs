@@ -309,6 +309,7 @@ internal sealed partial class FeatureQueryBuilder
             throw new ArgumentOutOfRangeException(nameof(distanceInMeters), distanceInMeters, "Distance overflows after conversion to meters.");
         }
 
+        const int maxPrefilterSegments = 4096;
         var reach = Sql(scaledReach);
         var segment = Sql(Math.Max(distanceInMeters, MinFilterSegmentMeters));
         var metresPerLatitudeDegree = Sql(MinMetersPerLatitudeDegree);
@@ -321,8 +322,9 @@ internal sealed partial class FeatureQueryBuilder
             "FROM (SELECT v.vertices, v.reach, " +
             $"v.reach / {metresPerLatitudeDegree} AS dlat, " +
             $"GREATEST(abs(ST_YMin(v.vertices)), abs(ST_YMax(v.vertices))) + v.reach / {metresPerLatitudeDegree} AS lat_reach " +
-            $"FROM (SELECT g.vertices, {reach} + CASE WHEN ST_Dimension(g.vertices) = 0 THEN 0 ELSE {segment} / 2.0 END AS reach " +
-            $"FROM (SELECT ST_Segmentize({geographyFilter}, {segment})::geometry AS vertices) g) v) n";
+            $"FROM (SELECT g.vertices, {reach} + CASE WHEN ST_Dimension(g.vertices) = 0 THEN 0 ELSE g.seg_len / 2.0 END AS reach " +
+            $"FROM (SELECT s.seg_len, ST_Segmentize({geographyFilter}, s.seg_len)::geometry AS vertices " +
+            $"FROM (SELECT GREATEST({segment}, GREATEST(COALESCE(ST_Length({geographyFilter}), 0), COALESCE(ST_Perimeter({geographyFilter}), 0)) / {maxPrefilterSegments}.0) AS seg_len) s) g) v) n";
         var box = $"SELECT b.lat_reach, b.dlat, b.dlon, ST_Expand(b.vertices, b.dlon, b.dlat) AS box FROM ({neighbourhood}) b";
 
         if (storageSrid == SpatialReference.WGS84.Wkid)

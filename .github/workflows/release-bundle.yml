@@ -387,7 +387,10 @@ jobs:
 
   realtime-preview-qualification:
     name: Realtime Preview exact-candidate gate
-    needs: rc-image
+    needs: [release-context, rc-image]
+    # Off-trunk runs have no candidate dispatch token; skip the cross-repo
+    # receipt gate so RELEASE_BUNDLE_TOKEN is only exposed on trunk candidates.
+    if: ${{ needs.release-context.outputs.candidate == 'true' }}
     permissions:
       actions: read
       contents: read

@@ -52,8 +52,9 @@ public static class OperationScopeMapping
             "admin.connections.list" or "admin.connections.tables.discover" or
                 "admin.connections.layers.list" or "admin.connections.objects.list" or
                 "admin.exports.list" or "admin.exports.get" => OperatorOperation.Read,
-            "admin.connections.create" or "admin.exports.create" or "admin.import.upload" or "admin.import.upload-url" or
-                "admin.import.upload-object" or "dataset.stage.import" => OperatorOperation.Create,
+            "admin.connections.create" or "admin.exports.create" or "dataset.stage.import" => OperatorOperation.Create,
+            "admin.import.upload" or "admin.import.upload-url" or "admin.import.upload-object"
+                => ResolveImportUploadOperation(request),
             // Every tool whose call can be approved changes data. Before it replays, each operation the tool
             // runs is also held to the proposer's own scope for it.
             "agent.tool-call" => ResolveAgentToolCallOperation(request),
@@ -206,6 +207,20 @@ public static class OperationScopeMapping
         }
 
         return OperatorOperation.Create;
+    }
+
+    private static OperatorOperation ResolveImportUploadOperation(OperationRequest request)
+    {
+        var rawLoadMode = request.Parameters
+            .FirstOrDefault(static pair => string.Equals(pair.Key, "loadMode", StringComparison.OrdinalIgnoreCase))
+            .Value;
+        return rawLoadMode?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "createonly" or "createvalidated" => OperatorOperation.Create,
+            "append" => OperatorOperation.Update,
+            "replace" => OperatorOperation.Delete,
+            _ => default,
+        };
     }
 
     private static OperatorOperation? FolderOperation(string operationId) => operationId switch

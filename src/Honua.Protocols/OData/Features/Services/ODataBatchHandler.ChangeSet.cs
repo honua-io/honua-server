@@ -721,7 +721,9 @@ internal sealed partial class ODataBatchHandler
                                     PersistedObjectId = persistedObjectId,
                                     Layer = layer,
                                     AxisOrder = axisOrder,
-                                    BaseUrl = baseUrl
+                                    BaseUrl = baseUrl,
+                                    ReadbackMode = await ResolveUpdateReadbackModeAsync(
+                                        context, layer, cancellationToken).ConfigureAwait(false)
                                 },
                                 cancellationToken).ConfigureAwait(false));
                         }

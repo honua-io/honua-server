@@ -28,7 +28,7 @@ public static class CapabilityKeyCatalog
     public static IReadOnlyList<CapabilityKeyDefinition> RoutedExperimentalKeys { get; } =
     [
         new("serve.i3s-scene", "I3S Scene Serving", Categories.Serve,
-            HonuaEdition.Enterprise, "Serve I3S metadata previews through Enterprise-gated SceneServer handlers. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.i3s-scene:Enabled=true; once enabled, unlicensed requests return HTTP 402.", Status: ExperimentalStatus),
+            HonuaEdition.Enterprise, "Serve I3S SceneServer descriptors, node pages, statistics, and transcoded .b3dm/.glb node geometry, attribute, and texture resources through Enterprise-gated SceneServer handlers. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.i3s-scene:Enabled=true; once enabled, unlicensed requests return HTTP 402.", Status: ExperimentalStatus),
     ];
 
     public static IReadOnlyList<CapabilityKeyDefinition> RoutedPreviewKeys { get; } =
@@ -118,7 +118,7 @@ public static class CapabilityKeyCatalog
         new("serve.stac", "STAC API", Categories.Serve,
             HonuaEdition.Community, "Search and browse spatiotemporal asset catalogs through the STAC API."),
         new("serve.3d-tiles-scene", "3D Tiles Scene Serving", Categories.Serve,
-            HonuaEdition.Community, "Serve published 3D Tiles scene layers through the SceneServer surface. Scene ingest (CityGML/point cloud) is Enterprise-gated separately.", Status: ExperimentalStatus),
+            HonuaEdition.Community, "Serve published 3D Tiles scene layers at /scenes/{sceneId}/tileset.json and its asset routes (plus archive and model import). Scene ingest (CityGML/point cloud) is Enterprise-gated separately.", Status: ExperimentalStatus),
         new("serve.3d-geovolumes", "OGC API - 3D GeoVolumes", Categories.Serve,
             HonuaEdition.Community, "Discover published 3D scenes as OGC API - 3D GeoVolumes containers with three-dimensional extents and links to their 3D Tiles and, where entitled, I3S content. Follows a candidate draft, not an OGC Standard. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.3d-geovolumes:Enabled is true.", Status: ExperimentalStatus),
         new("serve.elevation", "Elevation Query", Categories.Serve,
