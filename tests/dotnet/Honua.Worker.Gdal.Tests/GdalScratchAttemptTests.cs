@@ -8,7 +8,7 @@ using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
-using Honua.Core.Features.ObjectStorage;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -113,15 +113,21 @@ public sealed class GdalScratchAttemptTests
         {
             ArtifactReference = "job-1:artifact:1",
             Provider = CloudStorageProvider.Local,
-            StoreReference = "local://gp-outputs",
+            StoreReference = "gp-outputs",
             ObjectKey = ObjectKey,
-            Version = "v1",
-            Content = new RasterContentDescriptor(
-                "image/tiff",
-                bytes.Length,
-                null,
-                new RasterChecksum("sha256", checksum)),
-            DeclaredDimensions = new RasterDeclaredDimensions(4, 4, 1, 1),
+            Version = "sha256:" + checksum,
+            Content = new RasterContentIdentity
+            {
+                SizeBytes = bytes.Length,
+                MediaType = "image/tiff",
+                Checksum = new RasterChecksum("sha256", checksum),
+            },
+            SecurityContext = new RasterSecurityContextReference
+            {
+                TenantId = "tenant:test",
+                AuthorizationSnapshotReference = "workflow:test:submitter",
+            },
+            DeclaredDimensions = new RasterSourceDimensions(4, 4, 1, 8),
         };
         var original = GdalJobFactory.Job(ProcessId);
         var parameters = original.Spec.Parameters.ToDictionary(pair => pair.Key, pair => pair.Value);
