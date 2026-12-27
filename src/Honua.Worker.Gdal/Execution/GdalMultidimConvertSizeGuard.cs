@@ -7,15 +7,17 @@ namespace Honua.Worker.Gdal.Execution;
 
 internal static class GdalMultidimConvertSizeGuard
 {
-    public static bool TryValidate(
-        string mdimJson,
-        GdalWorkerOptions opts,
-        out string error)
+    private readonly record struct ArrayElementCount(long? Count, string? Error);
+
+    private readonly record struct ProductResult(long Value, string? Error);
+
+    private readonly record struct ArraySpec(string Name, JsonElement Element);
+
+    public static string? Validate(string mdimJson, GdalWorkerOptions opts)
     {
-        error = string.Empty;
         if (string.IsNullOrWhiteSpace(mdimJson))
         {
-            return true;
+            return null;
         }
 
         try
@@ -23,21 +25,17 @@ internal static class GdalMultidimConvertSizeGuard
             using var document = JsonDocument.Parse(mdimJson);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return true;
+                return null;
             }
 
             var state = new SizeGuardState(opts);
-            if (!TryAccumulateGroupArrays(document.RootElement, depth: 0, state))
-            {
-                error = state.Error;
-                return false;
-            }
-
-            return true;
+            return TryAccumulateGroupArrays(document.RootElement, depth: 0, state)
+                ? null
+                : state.Error;
         }
         catch (JsonException)
         {
-            return true;
+            return null;
         }
     }
 
@@ -66,7 +64,7 @@ internal static class GdalMultidimConvertSizeGuard
             foreach (var arrayProp in arrays.EnumerateObject())
             {
                 if (arrayProp.Value.ValueKind == JsonValueKind.Object &&
-                    !TryAccumulateSingleArray(arrayProp.Name, arrayProp.Value, dimSizes, state))
+                    !TryAccumulateSingleArray(new ArraySpec(arrayProp.Name, arrayProp.Value), dimSizes, state))
                 {
                     return false;
                 }
@@ -121,27 +119,35 @@ internal static class GdalMultidimConvertSizeGuard
     }
 
     private static bool TryAccumulateSingleArray(
-        string arrayName,
-        JsonElement array,
+        ArraySpec spec,
         Dictionary<string, long> groupDimSizes,
         SizeGuardState state)
     {
-        if (!TryReadArrayElementCount(array, groupDimSizes, out var elementCount, out var error))
+        var count = ReadArrayElementCount(spec.Element, groupDimSizes);
+        if (count.Error is not null)
         {
-            state.Error = error;
+            state.Error = count.Error;
             return false;
         }
 
-        if (!elementCount.HasValue)
+        if (!count.Count.HasValue)
         {
             return true;
         }
 
-        var elementBytes = ResolveDatatypeBytes(array);
+        return TryAddArrayTotals(spec.Name, count.Count.Value, ResolveDatatypeBytes(spec.Element), state);
+    }
+
+    private static bool TryAddArrayTotals(
+        string arrayName,
+        long elementCount,
+        long elementBytes,
+        SizeGuardState state)
+    {
         try
         {
-            var arrayBytes = checked(elementCount.Value * elementBytes);
-            state.TotalElements = checked(state.TotalElements + elementCount.Value);
+            var arrayBytes = checked(elementCount * elementBytes);
+            state.TotalElements = checked(state.TotalElements + elementCount);
             state.TotalDecodedBytes = checked(state.TotalDecodedBytes + arrayBytes);
         }
         catch (OverflowException)
@@ -150,6 +156,11 @@ internal static class GdalMultidimConvertSizeGuard
             return false;
         }
 
+        return CheckLimits(state);
+    }
+
+    private static bool CheckLimits(SizeGuardState state)
+    {
         if (state.TotalElements > state.Options.MaxRasterPixels)
         {
             state.Error = $"multidimensional coverage cell count {state.TotalElements} exceeds configured MaxRasterPixels={state.Options.MaxRasterPixels}";
@@ -165,41 +176,31 @@ internal static class GdalMultidimConvertSizeGuard
         return true;
     }
 
-    private static bool TryReadArrayElementCount(
+    private static ArrayElementCount ReadArrayElementCount(
         JsonElement array,
-        Dictionary<string, long> groupDimSizes,
-        out long? elementCount,
-        out string error)
+        Dictionary<string, long> groupDimSizes)
     {
-        error = string.Empty;
-        elementCount = null;
-
-        if (TryGetShapeArray(array, "dimension_size", out var shapeEl) ||
-            TryGetShapeArray(array, "shape", out shapeEl))
+        var shape = FindShapeArray(array, "dimension_size") ?? FindShapeArray(array, "shape");
+        if (shape is { } shapeEl)
         {
-            return TryMultiplyExplicitShape(shapeEl, out elementCount, out error);
+            return MultiplyExplicitShape(shapeEl);
         }
 
         if (array.TryGetProperty("dimensions", out var dims) &&
             dims.ValueKind == JsonValueKind.Array &&
             dims.GetArrayLength() > 0)
         {
-            return TryMultiplyDimensionRefs(dims, groupDimSizes, out elementCount, out error);
+            return MultiplyDimensionRefs(dims, groupDimSizes);
         }
 
-        return true;
+        return default;
     }
 
-    private static bool TryMultiplyExplicitShape(
-        JsonElement shapeEl,
-        out long? elementCount,
-        out string error)
+    private static ArrayElementCount MultiplyExplicitShape(JsonElement shapeEl)
     {
-        error = string.Empty;
-        elementCount = null;
         if (shapeEl.GetArrayLength() == 0)
         {
-            return true;
+            return default;
         }
 
         long count = 1;
@@ -207,92 +208,84 @@ internal static class GdalMultidimConvertSizeGuard
         {
             if (!dimEl.TryGetInt64(out var dimSize) || dimSize < 0)
             {
-                error = "multidimensional array declares an invalid dimension size";
-                return false;
+                return new(null, "multidimensional array declares an invalid dimension size");
             }
 
-            if (!TryCheckedMultiply(ref count, dimSize, out error))
+            var product = CheckedMultiply(count, dimSize);
+            if (product.Error is not null)
             {
-                return false;
+                return new(null, product.Error);
             }
+
+            count = product.Value;
         }
 
-        elementCount = count;
-        return true;
+        return new(count, null);
     }
 
-    private static bool TryMultiplyDimensionRefs(
+    private static ArrayElementCount MultiplyDimensionRefs(
         JsonElement dims,
-        Dictionary<string, long> groupDimSizes,
-        out long? elementCount,
-        out string error)
+        Dictionary<string, long> groupDimSizes)
     {
-        error = string.Empty;
-        elementCount = null;
         long count = 1;
         foreach (var dimRef in dims.EnumerateArray())
         {
-            if (!TryResolveDimensionSize(dimRef, groupDimSizes, out var dimSize))
+            var dimSize = ResolveDimensionSize(dimRef, groupDimSizes);
+            if (!dimSize.HasValue)
             {
-                elementCount = null;
-                return true;
+                return default;
             }
 
-            if (!TryCheckedMultiply(ref count, dimSize, out error))
+            var product = CheckedMultiply(count, dimSize.Value);
+            if (product.Error is not null)
             {
-                return false;
+                return new(null, product.Error);
             }
+
+            count = product.Value;
         }
 
-        elementCount = count;
-        return true;
+        return new(count, null);
     }
 
-    private static bool TryResolveDimensionSize(
+    private static long? ResolveDimensionSize(
         JsonElement dimRef,
-        Dictionary<string, long> groupDimSizes,
-        out long dimSize)
+        Dictionary<string, long> groupDimSizes)
     {
         if (dimRef.ValueKind == JsonValueKind.String &&
             dimRef.GetString() is { Length: > 0 } dimName &&
-            groupDimSizes.TryGetValue(dimName, out dimSize))
+            groupDimSizes.TryGetValue(dimName, out var namedSize))
         {
-            return true;
+            return namedSize;
         }
 
         if (dimRef.ValueKind == JsonValueKind.Object &&
             dimRef.TryGetProperty("size", out var sizeEl) &&
-            sizeEl.TryGetInt64(out dimSize) &&
-            dimSize >= 0)
+            sizeEl.TryGetInt64(out var size) &&
+            size >= 0)
         {
-            return true;
+            return size;
         }
 
-        dimSize = 0;
-        return false;
+        return null;
     }
 
-    private static bool TryCheckedMultiply(ref long count, long factor, out string error)
+    private static ProductResult CheckedMultiply(long count, long factor)
     {
-        error = string.Empty;
         try
         {
-            count = checked(count * factor);
-            return true;
+            return new(checked(count * factor), null);
         }
         catch (OverflowException)
         {
-            error = "multidimensional array dimensions overflow element count";
-            return false;
+            return new(0, "multidimensional array dimensions overflow element count");
         }
     }
 
-    private static bool TryGetShapeArray(
-        JsonElement array,
-        string propertyName,
-        out JsonElement element)
-        => array.TryGetProperty(propertyName, out element)
-            && element.ValueKind == JsonValueKind.Array;
+    private static JsonElement? FindShapeArray(JsonElement array, string propertyName)
+        => array.TryGetProperty(propertyName, out var element) && element.ValueKind == JsonValueKind.Array
+            ? element
+            : null;
 
     private static long ResolveDatatypeBytes(JsonElement array)
     {

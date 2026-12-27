@@ -5,31 +5,32 @@ namespace Honua.Geoprocessing;
 
 internal static partial class ProcessPlanValidator
 {
-    private static bool TryUpdateParenDepth(char paren, int position, ref int parenDepth, out string error)
-    {
-        error = "";
-        parenDepth += paren == '(' ? 1 : -1;
-        if (parenDepth < 0)
-        {
-            error = $"contains an unmatched ')' near position {position}";
-            return false;
-        }
+    private readonly record struct ParenUpdate(int Depth, string? Error);
 
-        return true;
+    private readonly record struct IdentifierScan(bool? IsBandVariable, int NextIndex, string? Error);
+
+    private static ParenUpdate UpdateParenDepth(char paren, int position, int parenDepth)
+    {
+        var nextDepth = parenDepth + (paren == '(' ? 1 : -1);
+        return nextDepth < 0
+            ? new(nextDepth, $"contains an unmatched ')' near position {position}")
+            : new(nextDepth, null);
     }
 
-    private static void SkipMapAlgebraNumber(string expr, ref int index)
+    private static int SkipMapAlgebraNumber(string expr, int start)
     {
+        var index = start;
         while (index < expr.Length && (char.IsAsciiDigit(expr[index]) || expr[index] is '.' or 'e' or 'E'))
         {
             index++;
         }
+
+        return index;
     }
 
-    private static bool? ConsumeMapAlgebraIdentifier(string expr, int bandCount, ref int index, out string error)
+    private static IdentifierScan ConsumeMapAlgebraIdentifier(string expr, int bandCount, int start)
     {
-        error = "";
-        var start = index;
+        var index = start;
         while (index < expr.Length && char.IsAsciiLetterOrDigit(expr[index]))
         {
             index++;
@@ -38,21 +39,13 @@ internal static partial class ProcessPlanValidator
         var identifier = expr[start..index];
         if (identifier.Length == 1 && identifier[0] is >= 'A' and <= 'Z')
         {
-            if (identifier[0] - 'A' >= bandCount)
-            {
-                error = $"references band variable '{identifier}' but only {bandCount} source raster(s) were supplied";
-                return null;
-            }
-
-            return true;
+            return identifier[0] - 'A' >= bandCount
+                ? new(null, index, $"references band variable '{identifier}' but only {bandCount} source raster(s) were supplied")
+                : new(true, index, null);
         }
 
-        if (MapAlgebraFunctions.Contains(identifier))
-        {
-            return false;
-        }
-
-        error = $"contains a disallowed identifier '{identifier}'";
-        return null;
+        return MapAlgebraFunctions.Contains(identifier)
+            ? new(false, index, null)
+            : new(null, index, $"contains a disallowed identifier '{identifier}'");
     }
 }

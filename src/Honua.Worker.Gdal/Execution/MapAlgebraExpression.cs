@@ -81,23 +81,28 @@ internal static class MapAlgebraExpression
 
             if (char.IsAsciiDigit(c) || c == '.')
             {
-                if (!TryConsumeNumericLiteral(expr, ref i, out error))
+                var literal = ConsumeNumericLiteral(expr, i);
+                if (literal.Error is not null)
                 {
+                    error = literal.Error;
                     return false;
                 }
 
+                i = literal.NextIndex;
                 continue;
             }
 
             if (char.IsAsciiLetter(c))
             {
-                var identifierKind = ConsumeIdentifier(expr, bandCount, ref i, out error);
-                if (identifierKind is null)
+                var identifier = ConsumeIdentifier(expr, bandCount, i);
+                if (identifier.Error is not null || identifier.IsBandVariable is null)
                 {
+                    error = identifier.Error ?? "'expression' contains a disallowed identifier";
                     return false;
                 }
 
-                referencedAny |= identifierKind.Value;
+                i = identifier.NextIndex;
+                referencedAny |= identifier.IsBandVariable.Value;
                 continue;
             }
 
@@ -120,9 +125,13 @@ internal static class MapAlgebraExpression
         return true;
     }
 
-    private static bool TryConsumeNumericLiteral(string expr, ref int index, out string error)
+    private readonly record struct LiteralScan(int NextIndex, string? Error);
+
+    private readonly record struct IdentifierScan(bool? IsBandVariable, int NextIndex, string? Error);
+
+    private static LiteralScan ConsumeNumericLiteral(string expr, int start)
     {
-        error = "";
+        var index = start;
         while (index < expr.Length && (char.IsAsciiDigit(expr[index]) || expr[index] == '.'))
         {
             index++;
@@ -139,8 +148,7 @@ internal static class MapAlgebraExpression
 
             if (index >= expr.Length || !char.IsAsciiDigit(expr[index]))
             {
-                error = $"'expression' contains an incomplete numeric exponent near position {exponentStart}";
-                return false;
+                return new(index, $"'expression' contains an incomplete numeric exponent near position {exponentStart}");
             }
 
             while (index < expr.Length && char.IsAsciiDigit(expr[index]))
@@ -149,13 +157,12 @@ internal static class MapAlgebraExpression
             }
         }
 
-        return true;
+        return new(index, null);
     }
 
-    private static bool? ConsumeIdentifier(string expr, int bandCount, ref int index, out string error)
+    private static IdentifierScan ConsumeIdentifier(string expr, int bandCount, int start)
     {
-        error = "";
-        var start = index;
+        var index = start;
         while (index < expr.Length && (char.IsAsciiLetterOrDigit(expr[index]) || expr[index] == '_'))
         {
             index++;
@@ -164,22 +171,14 @@ internal static class MapAlgebraExpression
         var identifier = expr[start..index];
         if (identifier.Length == 1 && identifier[0] is >= 'A' and <= 'Z')
         {
-            if (identifier[0] - 'A' >= bandCount)
-            {
-                error = $"'expression' references band variable '{identifier}' but only {bandCount} source raster(s) were supplied";
-                return null;
-            }
-
-            return true;
+            return identifier[0] - 'A' >= bandCount
+                ? new(null, index, $"'expression' references band variable '{identifier}' but only {bandCount} source raster(s) were supplied")
+                : new(true, index, null);
         }
 
-        if (AllowedFunctions.Contains(identifier))
-        {
-            return false;
-        }
-
-        error = $"'expression' contains a disallowed identifier '{identifier}'";
-        return null;
+        return AllowedFunctions.Contains(identifier)
+            ? new(false, index, null)
+            : new(null, index, $"'expression' contains a disallowed identifier '{identifier}'");
     }
 
     private static bool IsAllowedSymbol(char c) => c switch

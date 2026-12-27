@@ -642,11 +642,14 @@ internal static partial class ProcessPlanValidator
             var c = expr[i];
             if (c is '(' or ')')
             {
-                if (!TryUpdateParenDepth(c, i, ref parenDepth, out error))
+                var parenUpdate = UpdateParenDepth(c, i, parenDepth);
+                if (parenUpdate.Error is not null)
                 {
+                    error = parenUpdate.Error;
                     return false;
                 }
 
+                parenDepth = parenUpdate.Depth;
                 i++;
                 continue;
             }
@@ -659,19 +662,21 @@ internal static partial class ProcessPlanValidator
 
             if (char.IsAsciiDigit(c) || c == '.')
             {
-                SkipMapAlgebraNumber(expr, ref i);
+                i = SkipMapAlgebraNumber(expr, i);
                 continue;
             }
 
             if (char.IsAsciiLetter(c))
             {
-                var identifierKind = ConsumeMapAlgebraIdentifier(expr, bandCount, ref i, out error);
-                if (identifierKind is null)
+                var scan = ConsumeMapAlgebraIdentifier(expr, bandCount, i);
+                if (scan.Error is not null || scan.IsBandVariable is null)
                 {
+                    error = scan.Error ?? "contains a disallowed identifier";
                     return false;
                 }
 
-                referencedAny |= identifierKind.Value;
+                i = scan.NextIndex;
+                referencedAny |= scan.IsBandVariable.Value;
                 continue;
             }
 

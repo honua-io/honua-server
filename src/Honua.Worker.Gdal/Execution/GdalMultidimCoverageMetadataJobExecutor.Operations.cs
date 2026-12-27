@@ -99,7 +99,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         }
 
         var opts = options.CurrentValue;
-        if (!TryValidateZarrConvertSize(stage.MdimJson, opts, out var sizeError))
+        if (ValidateZarrConvertSize(stage.MdimJson, opts) is { } sizeError)
         {
             Log.ZarrConvertFailed(logger, stage.OperationId, sizeError);
             return (null, string.Empty);
@@ -114,27 +114,32 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         }
 
         using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
-        var convertResult = await RunConvertAsync(
-            new ConvertRequest
-            {
-                Runner = runner,
-                Context = stage.Context,
-                VsiIn = stage.VsiPath,
-                VsiOut = vsiOut,
-                Workspace = stage.Workspace,
-                JobCancellation = stage.JobCancellation,
-            },
-            toolCancellation).ConfigureAwait(false);
+        var convertResult = await RunConvertAsync(CreateConvertRequest(stage, vsiOut), toolCancellation).ConfigureAwait(false);
         if (convertResult is not { Succeeded: true })
         {
-            var error = convertResult is null
-                ? "gdalmdimtranslate timed out"
-                : $"exit {convertResult.ExitCode}: {GdalErrorSanitizer.Sanitize(convertResult.StandardError, stage.Workspace)}";
-            Log.ZarrConvertFailed(logger, stage.OperationId, error);
+            LogZarrConvertFailure(stage, convertResult);
             zarrRootPath = null;
         }
 
         return (zarrRootPath, vsiOut);
+    }
+
+    private ConvertRequest CreateConvertRequest(ConvertStageRequest stage, string vsiOut) => new()
+    {
+        Runner = runner,
+        Context = stage.Context,
+        VsiIn = stage.VsiPath,
+        VsiOut = vsiOut,
+        Workspace = stage.Workspace,
+        JobCancellation = stage.JobCancellation,
+    };
+
+    private void LogZarrConvertFailure(ConvertStageRequest stage, GdalCommandResult? convertResult)
+    {
+        var error = convertResult is null
+            ? "gdalmdimtranslate timed out"
+            : $"exit {convertResult.ExitCode}: {GdalErrorSanitizer.Sanitize(convertResult.StandardError, stage.Workspace)}";
+        Log.ZarrConvertFailed(logger, stage.OperationId, error);
     }
 
     private static bool PathsOverlapOrMatch(string sourcePath, string targetPath)
@@ -150,11 +155,8 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
             || normalizedSource.StartsWith(normalizedTarget + "/", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool TryValidateZarrConvertSize(
-        string mdimJson,
-        GdalWorkerOptions opts,
-        out string error)
-        => GdalMultidimConvertSizeGuard.TryValidate(mdimJson, opts, out error);
+    internal static string? ValidateZarrConvertSize(string mdimJson, GdalWorkerOptions opts)
+        => GdalMultidimConvertSizeGuard.Validate(mdimJson, opts);
 
     private static async Task<bool?> ReadYAxisAscendingAsync(
         YAxisReadRequest request,

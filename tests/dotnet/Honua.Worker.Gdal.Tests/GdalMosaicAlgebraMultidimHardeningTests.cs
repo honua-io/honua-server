@@ -47,9 +47,9 @@ public sealed class GdalMosaicAlgebraMultidimHardeningTests
             }
             """;
 
-        var ok = GdalMultidimConvertSizeGuard.TryValidate(json, opts, out var error);
+        var error = GdalMultidimConvertSizeGuard.Validate(json, opts);
 
-        ok.Should().BeFalse();
+        error.Should().NotBeNull();
         error.Should().Contain("MaxRasterPixels");
     }
 
@@ -73,9 +73,9 @@ public sealed class GdalMosaicAlgebraMultidimHardeningTests
             }
             """;
 
-        var ok = GdalMultidimConvertSizeGuard.TryValidate(json, opts, out var error);
+        var error = GdalMultidimConvertSizeGuard.Validate(json, opts);
 
-        ok.Should().BeFalse();
+        error.Should().NotBeNull();
         error.Should().Contain("MaxDecodedRasterBytes");
     }
 
@@ -95,8 +95,8 @@ public sealed class GdalMosaicAlgebraMultidimHardeningTests
             }
             """;
 
-        var ok = GdalMultidimConvertSizeGuard.TryValidate(json, opts, out var error);
+        var error = GdalMultidimConvertSizeGuard.Validate(json, opts);
 
-        ok.Should().BeTrue(error);
+        error.Should().BeNull();
     }
 }
