@@ -409,15 +409,33 @@ internal static partial class SamlEndpoints
             null, string.IsNullOrEmpty(callerSessionId) ? indexed.Status : SamlLogoutStatus.Success);
     }
 
-    // The IdP's logout request arrives cross-site without the session cookie, so the sessions it names
-    // by NameID and SessionIndex are found through the index and ended too.
+    // The IdP's logout request arrives cross-site without the SameSite=Lax session cookie, so the
+    // sessions it names by NameID and SessionIndex are found through the index and ended. When
+    // SessionIndex is omitted for a named subject, SAML 2.0 Core section 3.7.1 requires ending all
+    // sessions for that principal via a revocation marker checked on every authenticated request.
     private static async Task<SamlLogoutAttempt> TerminateIndexedSessionsAsync(
         HttpContext context, XElement logoutRequest, AdminAuthSessionStore sessionStore)
     {
         try
         {
+            var nameId = logoutRequest.Element(XName.Get("NameID", SamlAssertionNs))?.Value?.Trim();
+            var references = ReadSessionReferences(logoutRequest, nameId).ToList();
+            if (references.Count == 0)
+            {
+                if (string.IsNullOrEmpty(nameId))
+                {
+                    return new SamlLogoutAttempt(null, SamlLogoutStatus.PartialLogout);
+                }
+
+                var opts = context.RequestServices.GetRequiredService<IOptions<SamlAuthenticationOptions>>().Value;
+                var oauthStore = context.RequestServices.GetRequiredService<PortalOAuthStore>();
+                await oauthStore.RevokePrincipalAsync(
+                    opts.SessionIssuer + "|" + nameId, context.RequestAborted).ConfigureAwait(false);
+                return new SamlLogoutAttempt(null, SamlLogoutStatus.Success);
+            }
+
             var ended = 0;
-            foreach (var reference in ReadSessionReferences(logoutRequest))
+            foreach (var reference in references)
             {
                 ended += await EndIndexedSessionsAsync(context, reference, sessionStore).ConfigureAwait(false);
             }
@@ -457,16 +475,13 @@ internal static partial class SamlEndpoints
         return live ? 1 : 0;
     }
 
-    private static IEnumerable<SamlSessionReference> ReadSessionReferences(XElement logoutRequest)
-    {
-        var nameId = logoutRequest.Element(XName.Get("NameID", SamlAssertionNs))?.Value?.Trim();
-        return string.IsNullOrEmpty(nameId)
+    private static IEnumerable<SamlSessionReference> ReadSessionReferences(XElement logoutRequest, string? nameId)
+        => string.IsNullOrEmpty(nameId)
             ? []
             : logoutRequest.Elements(XName.Get("SessionIndex", SamlProtocolNs))
                 .Select(element => element.Value.Trim())
                 .Where(sessionIndex => sessionIndex.Length > 0)
                 .Select(sessionIndex => new SamlSessionReference(nameId, sessionIndex));
-    }
 
     private static async Task<IResult?> TerminateLocalSessionAsync(HttpContext context, AdminAuthSessionStore sessionStore)
     {
@@ -617,7 +632,7 @@ internal static partial class SamlEndpoints
             {
                 HttpOnly = true,
                 IsEssential = true,
-                SameSite = SameSiteMode.Lax, // Lax: the IdP POSTs cross-site to the ACS.
+                SameSite = SameSiteMode.Lax, // Lax lets the IdP ACS POST set the cookie without sending it on cross-site requests; SLO revokes via SessionIndex or principal marker.
                 Secure = AdminAuthEndpoints.UseSecureSessionCookie(context),
                 MaxAge = lifetime,
                 Path = "/",
