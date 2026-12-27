@@ -4,8 +4,9 @@
 The manifest docker/client-compat/lanes.json names every Docker client lane.
 Commands:
   matrix        print the nightly lane matrix (every lane) as JSON
-  pull-request  print the lanes a pull request runs as JSON: the routed protocol shards'
-                client lanes plus every lane whose own or shared sources the change touches
+  pull-request  print the lanes a pull request runs as JSON, joined by commas per job: the routed
+                protocol shards' client lanes, unless the change cannot reach the server image,
+                plus every lane whose own or shared sources the change touches
   client-lanes  print the comma-separated client_lane values of the named lanes
   shard-results write each protocol shard's client-lane outcomes from staged evidence
   check         fail when compose.yml, the manifest and .github/ci-shards.json disagree:
@@ -25,6 +26,7 @@ MANIFEST = ROOT / "docker/client-compat/lanes.json"
 COMPOSE = ROOT / "docker/client-compat/compose.yml"
 SHARDS = ROOT / ".github/ci-shards.json"
 MATRIX_PROFILE = "matrix"
+LANES_PER_JOB = 6
 SERVICE = re.compile(r"^  (?P<name>[a-z0-9-]+):\n(?P<body>(?:    .*\n|\n)*)", re.MULTILINE)
 PROFILES = re.compile(r"^    profiles: \[(?P<profiles>[^\]]*)\]", re.MULTILINE)
 
@@ -92,8 +94,19 @@ def lanes_touched(manifest: dict, changed_files: list[str]) -> list[str]:
 
 
 def pull_request_lanes(manifest: dict, routed: list[str], changed_files: list[str]) -> list[str]:
-    selected = list(dict.fromkeys(routed + lanes_touched(manifest, changed_files)))
+    if not reaches_server_image(manifest, changed_files):
+        routed = []
+    selected = set(routed + lanes_touched(manifest, changed_files))
     return [lane for lane in manifest["lanes"] if lane in selected]
+
+
+def reaches_server_image(manifest: dict, changed_files: list[str]) -> bool:
+    outside = tuple(manifest["paths_outside_server_image"])
+    return not changed_files or any(not path.startswith(outside) for path in changed_files)
+
+
+def lanes_by_job(lanes: list[str]) -> list[str]:
+    return [",".join(lanes[start:start + LANES_PER_JOB]) for start in range(0, len(lanes), LANES_PER_JOB)]
 
 
 def lane_outcome(lane_dir: Path) -> dict:
@@ -151,7 +164,8 @@ def print_matrix(args: argparse.Namespace, lanes: dict[str, dict]) -> int:
 
 def print_pull_request_lanes(args: argparse.Namespace, lanes: dict[str, dict]) -> int:
     changed = [line.strip() for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line.strip()]
-    print(json.dumps(pull_request_lanes(load_manifest(), json.loads(args.routed), changed), separators=(",", ":")))
+    selected = pull_request_lanes(load_manifest(), json.loads(args.routed), changed)
+    print(json.dumps(lanes_by_job(selected), separators=(",", ":")))
     return 0
 
 
