@@ -15,10 +15,9 @@ public sealed partial class SingleTransactionLayerPublishingTests
     [IntegrationTest]
     public async Task DeleteOrphanedFeatureRowsBatchAsync_WithForeignConnectionString_DeletesOnlyServerRows()
     {
-        var foreignDbName = $"honua_b1_foreign_{Guid.NewGuid():N}";
         var layerId = Random.Shared.Next(500_000, 900_000);
-        var foreignConnectionString = BuildDatabaseConnectionString(foreignDbName);
-        await CreateTempDatabaseAsync(foreignDbName);
+        await using var foreignDb = await fixture.LeaseMigratedDatabaseAsync("honua_b1_foreign");
+        var foreignConnectionString = foreignDb.ConnectionString;
         try
         {
             await SeedForeignFeaturesTableAsync(foreignConnectionString, layerId);
@@ -37,7 +36,6 @@ public sealed partial class SingleTransactionLayerPublishingTests
         finally
         {
             await CleanupServerFeaturesAsync(layerId);
-            await DropTempDatabaseAsync(foreignDbName);
         }
     }
 
@@ -169,12 +167,8 @@ public sealed partial class SingleTransactionLayerPublishingTests
         await using var connection = new NpgsqlConnection(foreignConnectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand("""
-            CREATE SCHEMA IF NOT EXISTS honua;
-            CREATE TABLE honua.features (
-                objectid bigint PRIMARY KEY,
-                layer_id integer NOT NULL
-            );
-            INSERT INTO honua.features (objectid, layer_id) VALUES (1, @layerId);
+            INSERT INTO honua.features (layer_id, geometry, attributes)
+            VALUES (@layerId, ST_SetSRID(ST_MakePoint(-157.8, 21.3), 4326), '{}'::jsonb);
             """, connection);
         command.Parameters.AddWithValue("layerId", layerId);
         await command.ExecuteNonQueryAsync();
