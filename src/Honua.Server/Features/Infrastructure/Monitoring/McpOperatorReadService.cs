@@ -236,7 +236,7 @@ internal sealed class McpOperatorReadService(
         RequestedBy = proposal.RequestedBy,
         RequestedByAgent = proposal.RequestedByAgent,
         FindingId = proposal.AutonomyMetadata?.FindingId,
-        Summary = proposal.Plan.Summary,
+        Summary = ProposalContentView.SummaryOf(proposal),
         ResolutionReason = proposal.ResolutionReason,
         RiskLevel = proposal.Plan.RiskLevel.ToString(),
         CreatedAt = proposal.CreatedAt,

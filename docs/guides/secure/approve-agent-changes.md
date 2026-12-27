@@ -25,8 +25,11 @@ proposal instead of making the change, and the agent receives `RequiresApproval`
 reference. Holding an administrator key does not exempt an agent, and operator
 policy rules cannot remove this requirement. A direct admin API call from an
 agent for any of these changes is refused with an approval-required error that says
-how to submit it for approval. Some changes are refused for agents outright:
-enabling or refreshing a layer, role permissions,
+how to submit it for approval. Enabling or disabling a layer over direct admin
+REST is also refused for an agent; use `honua_admin_layer_set_enabled` or
+`POST /api/v1/operations/admin.layer.set-enabled/submit` to file a proposal for
+one human approval in Console. Some changes are refused for agents outright:
+refreshing a layer, role permissions,
 OAuth scopes and OAuth client registration, scene generation, ingestion, registration and access settings, form package publication,
 Console content publications and their sharing, row and field policies, and the
 owner of Console content. Make those changes yourself in Console.

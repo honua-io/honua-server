@@ -137,7 +137,7 @@
     },
     {
       "key": "analytics.slice",
-      "displayName": "Slice/Volumetric Analysis",
+      "displayName": "Slice / Cross-Section Analysis",
       "category": "Analytics",
       "edition": "Pro",
       "description": "Intersect a vertical slice plane with the elevation surface and return cross-section metadata."
@@ -610,7 +610,7 @@
       "displayName": "3D Tiles Scene Serving",
       "category": "Serve",
       "edition": "Community",
-      "description": "Serve published 3D Tiles scene layers through the SceneServer surface. Scene ingest (CityGML/point cloud) is Enterprise-gated separately.",
+      "description": "Serve published 3D Tiles scene layers at /scenes/{sceneId}/tileset.json and its asset routes (plus archive and model import). Scene ingest (CityGML/point cloud) is Enterprise-gated separately.",
       "status": "experimental"
     },
     {
@@ -681,7 +681,7 @@
       "displayName": "I3S Scene Serving",
       "category": "Serve",
       "edition": "Enterprise",
-      "description": "Serve I3S metadata previews through Enterprise-gated SceneServer handlers. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.i3s-scene:Enabled=true; once enabled, unlicensed requests return HTTP 402.",
+      "description": "Serve I3S SceneServer descriptors, node pages, statistics, and transcoded .b3dm/.glb node geometry, attribute, and texture resources through Enterprise-gated SceneServer handlers. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.i3s-scene:Enabled=true; once enabled, unlicensed requests return HTTP 402.",
       "status": "experimental"
     },
     {
@@ -983,6 +983,11 @@
         "clientLane": "js",
         "protocol": "wmts",
         "capability": "serve.wmts"
+      },
+      {
+        "clientLane": "js",
+        "protocol": "terrain-rgb",
+        "capability": "raster.terrain-rgb"
       },
       {
         "clientLane": "js-cesium",

@@ -148,6 +148,56 @@ public sealed class OperationScopeMappingTests
             .Should().BeTrue();
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("admin.import.upload-url", null, OperatorOperation.Create)]
+    [InlineData("admin.import.upload-url", "CreateOnly", OperatorOperation.Create)]
+    [InlineData("admin.import.upload-url", "CreateValidated", OperatorOperation.Create)]
+    [InlineData("admin.import.upload-url", "Append", OperatorOperation.Update)]
+    [InlineData("admin.import.upload-url", "Replace", OperatorOperation.Delete)]
+    [InlineData("admin.import.upload-object", "Append", OperatorOperation.Update)]
+    [InlineData("admin.import.upload-object", "Replace", OperatorOperation.Delete)]
+    [InlineData("admin.import.upload", "Replace", OperatorOperation.Delete)]
+    public void ImportUpload_LoadMode_MapsToMatchingOperatorOperation(
+        string operationId,
+        string? loadMode,
+        OperatorOperation expected)
+    {
+        var parameters = loadMode is null
+            ? new Dictionary<string, string?>(StringComparer.Ordinal)
+            : new Dictionary<string, string?>(StringComparer.Ordinal) { ["loadMode"] = loadMode };
+
+        var resolved = OperationScopeMapping.TryResolve(
+            new OperationRequest { OperationId = operationId, Parameters = parameters },
+            out var operation);
+
+        resolved.Should().BeTrue();
+        operation.Should().Be(expected);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("admin.import.upload-url", "Append", OperatorScopeCatalog.Create)]
+    [InlineData("admin.import.upload-url", "Replace", OperatorScopeCatalog.Create)]
+    [InlineData("admin.import.upload-url", "Replace", OperatorScopeCatalog.Update)]
+    [InlineData("admin.import.upload-object", "Append", OperatorScopeCatalog.Create)]
+    [InlineData("admin.import.upload-object", "Replace", OperatorScopeCatalog.Create)]
+    [InlineData("admin.import.upload-url", "UnknownMode", OperatorScopeCatalog.Delete)]
+    public void ImportUpload_LoadMode_ExceedsInsufficientOrUnknownScope(
+        string operationId,
+        string loadMode,
+        string grantedScope)
+    {
+        OperationScopeMapping.ExceedsScopeAuthority(
+                new OperationRequest
+                {
+                    OperationId = operationId,
+                    Parameters = new Dictionary<string, string?>(StringComparer.Ordinal) { ["loadMode"] = loadMode },
+                },
+                new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [grantedScope] })
+            .Should().BeTrue();
+    }
+
     private static OperationRequest BuildIngestToolCallRequest(string loadMode) => new()
     {
         OperationId = "agent.tool-call",

@@ -26,6 +26,8 @@ public sealed class VisibilityAnalysisService
 
     public const int MaxSamplesPerRay = 512;
 
+    public const int MaxConcurrentRayQueries = 8;
+
     public const double MeanEarthRadiusMeters = 6_371_008.8;
 
     public const double DefaultRefractionCoefficient = 0.13;
@@ -150,36 +152,133 @@ public sealed class VisibilityAnalysisService
 
         var rayCount = Math.Clamp(options.RayCount ?? DefaultRayCount, MinRayCount, MaxRayCount);
         var samplesPerRay = Math.Clamp(options.SamplesPerRay ?? DefaultSamplesPerRay, 2, MaxSamplesPerRay);
+        var rayTargets = BuildRayTargets(observer, options.RadiusMeters, rayCount);
+        var profiles = await SampleViewshedRaysAsync(
+            new ViewshedQuery
+            {
+                LayerId = layerId,
+                Observer = observer,
+                SampleCount = samplesPerRay + 1,
+                MergeStrategy = mergeStrategy
+            },
+            rayTargets,
+            cancellationToken).ConfigureAwait(false);
 
-        // Sample the observer ground elevation once via a degenerate-but-valid
-        // short profile starting at the observer. Reuse the first sample of the
-        // first ray instead of a separate point query so the merge strategy and
-        // no-data handling stay identical across the whole analysis.
-        double? observerGround = null;
-        var observerHeight = 0.0;
-        var observerNoData = true;
-        var samples = new List<ViewshedSample>(rayCount * samplesPerRay);
-        var visibleCount = 0;
+        return AssembleViewshedResult(
+            new ViewshedAssemblyInput
+            {
+                LayerId = layerId,
+                Observer = observer,
+                Options = options,
+                RayCount = rayCount,
+                SamplesPerRay = samplesPerRay
+            },
+            rayTargets,
+            profiles);
+    }
 
+    private readonly record struct RayTarget(double Azimuth, double EndLon, double EndLat);
+
+    private sealed class ViewshedQuery
+    {
+        public required int LayerId { get; init; }
+        public required VisibilityPoint Observer { get; init; }
+        public required int SampleCount { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+    }
+
+    private sealed class ViewshedAssemblyInput
+    {
+        public required int LayerId { get; init; }
+        public required VisibilityPoint Observer { get; init; }
+        public required ViewshedOptions Options { get; init; }
+        public required int RayCount { get; init; }
+        public required int SamplesPerRay { get; init; }
+    }
+
+    private sealed class RayAssemblyContext
+    {
+        public required ViewshedAssemblyInput Input { get; init; }
+        public required RayTarget Target { get; init; }
+        public required ElevationProfileResult Profile { get; init; }
+        public required double ObserverHeight { get; init; }
+    }
+
+    private readonly record struct RadialState(double ObserverHeight, double MaxAngle);
+
+    private static RayTarget[] BuildRayTargets(VisibilityPoint observer, double radiusMeters, int rayCount)
+    {
+        var rayTargets = new RayTarget[rayCount];
         for (var ray = 0; ray < rayCount; ray++)
         {
             var azimuth = ray * 360.0 / rayCount;
             var (endLon, endLat) = RasterAnalysisGeometry.DestinationPoint(
                 (observer.Longitude, observer.Latitude),
                 azimuth,
-                options.RadiusMeters);
+                radiusMeters);
+            rayTargets[ray] = new RayTarget(azimuth, endLon, endLat);
+        }
 
-            var profile = await SampleLineAsync(
-                layerId,
-                observer.Longitude,
-                observer.Latitude,
-                endLon,
-                endLat,
-                samplesPerRay + 1,
-                mergeStrategy,
-                cancellationToken).ConfigureAwait(false);
+        return rayTargets;
+    }
 
-            var raySamples = profile.Samples;
+    // Probe ray 0 first so dataset/CRS failures abort before fanning out, then
+    // sample remaining rays with bounded concurrency to keep DB pool pressure flat.
+    private async Task<ElevationProfileResult[]> SampleViewshedRaysAsync(
+        ViewshedQuery query,
+        RayTarget[] rayTargets,
+        CancellationToken cancellationToken)
+    {
+        var profiles = new ElevationProfileResult[rayTargets.Length];
+        profiles[0] = await SampleLineAsync(
+            query.LayerId,
+            query.Observer.Longitude,
+            query.Observer.Latitude,
+            rayTargets[0].EndLon,
+            rayTargets[0].EndLat,
+            query.SampleCount,
+            query.MergeStrategy,
+            cancellationToken).ConfigureAwait(false);
+
+        if (rayTargets.Length <= 1)
+        {
+            return profiles;
+        }
+
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = MaxConcurrentRayQueries,
+            CancellationToken = cancellationToken
+        };
+        await Parallel.ForEachAsync(Enumerable.Range(1, rayTargets.Length - 1), parallelOptions, async (ray, ct) =>
+        {
+            profiles[ray] = await SampleLineAsync(
+                query.LayerId,
+                query.Observer.Longitude,
+                query.Observer.Latitude,
+                rayTargets[ray].EndLon,
+                rayTargets[ray].EndLat,
+                query.SampleCount,
+                query.MergeStrategy,
+                ct).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        return profiles;
+    }
+
+    private static ViewshedResult AssembleViewshedResult(
+        ViewshedAssemblyInput input,
+        RayTarget[] rayTargets,
+        ElevationProfileResult[] profiles)
+    {
+        double? observerGround = null;
+        var observerHeight = 0.0;
+        var observerNoData = true;
+        var samples = new List<ViewshedSample>(input.RayCount * input.SamplesPerRay);
+        var visibleCount = 0;
+
+        for (var ray = 0; ray < input.RayCount; ray++)
+        {
+            var raySamples = profiles[ray].Samples;
             if (raySamples.Length == 0)
             {
                 continue;
@@ -189,84 +288,102 @@ public sealed class VisibilityAnalysisService
             {
                 observerGround = raySamples[0].Elevation;
                 observerNoData = !raySamples[0].Elevation.HasValue;
-                observerHeight = (observerGround ?? 0.0) + options.ObserverHeightOffsetMeters;
+                observerHeight = (observerGround ?? 0.0) + input.Options.ObserverHeightOffsetMeters;
             }
 
-            // Cumulative max vertical angle along the ray. A sample is visible
-            // when its own vertical angle (from the observer eye to the target,
-            // including the target height offset) meets or exceeds the maximum
-            // vertical angle of all closer terrain along the ray.
-            var maxAngle = double.NegativeInfinity;
-            for (var i = 1; i < raySamples.Length; i++)
+            var context = new RayAssemblyContext
             {
-                var sample = raySamples[i];
-                var distance = sample.DistanceMeters;
-                if (distance <= 0)
-                {
-                    continue;
-                }
-
-                var fraction = profile.LineLengthMeters > 0
-                    ? distance / profile.LineLengthMeters
-                    : 0.0;
-                var (lon, lat) = SceneAnalysisService.InterpolateGeodesic(
-                    observer.Longitude,
-                    observer.Latitude,
-                    endLon,
-                    endLat,
-                    fraction);
-
-                bool visible;
-                if (!sample.Elevation.HasValue)
-                {
-                    // No-data terrain does not occlude and is not itself a
-                    // visible surface target.
-                    visible = false;
-                }
-                else
-                {
-                    var curvatureDrop = ComputeCurvatureAndRefractionDropMeters(distance);
-                    var adjustedElevation = sample.Elevation.Value + curvatureDrop;
-                    var terrainAngle = Math.Atan2(adjustedElevation - observerHeight, distance);
-                    var targetAngle = Math.Atan2(
-                        adjustedElevation + options.TargetHeightOffsetMeters - observerHeight,
-                        distance);
-                    visible = targetAngle >= maxAngle;
-                    if (terrainAngle > maxAngle)
-                    {
-                        maxAngle = terrainAngle;
-                    }
-                }
-
-                if (visible)
-                {
-                    visibleCount++;
-                }
-
-                samples.Add(new ViewshedSample
-                {
-                    Longitude = lon,
-                    Latitude = lat,
-                    AzimuthDegrees = azimuth,
-                    DistanceMeters = distance,
-                    Elevation = sample.Elevation,
-                    Visible = visible
-                });
-            }
+                Input = input,
+                Target = rayTargets[ray],
+                Profile = profiles[ray],
+                ObserverHeight = observerHeight
+            };
+            visibleCount += AppendRaySamples(context, samples);
         }
 
         return new ViewshedResult
         {
-            LayerId = layerId,
+            LayerId = input.LayerId,
             ObserverGroundElevation = observerGround ?? 0.0,
             ObserverElevation = observerHeight,
-            RadiusMeters = options.RadiusMeters,
-            RayCount = rayCount,
-            SamplesPerRay = samplesPerRay,
+            RadiusMeters = input.Options.RadiusMeters,
+            RayCount = input.RayCount,
+            SamplesPerRay = input.SamplesPerRay,
             Samples = samples.ToArray(),
             VisibleSampleCount = visibleCount,
             ObserverNoData = observerNoData
         };
+    }
+
+    private static int AppendRaySamples(RayAssemblyContext context, List<ViewshedSample> samples)
+    {
+        var maxAngle = double.NegativeInfinity;
+        var visibleCount = 0;
+        for (var i = 1; i < context.Profile.Samples.Length; i++)
+        {
+            var sample = context.Profile.Samples[i];
+            if (sample.DistanceMeters <= 0)
+            {
+                continue;
+            }
+
+            var (visible, updatedMax) = EvaluateRadialSample(
+                sample,
+                new RadialState(context.ObserverHeight, maxAngle),
+                context.Input.Options.TargetHeightOffsetMeters);
+            maxAngle = updatedMax;
+            if (visible)
+            {
+                visibleCount++;
+            }
+
+            samples.Add(CreateViewshedSample(context, sample, visible));
+        }
+
+        return visibleCount;
+    }
+
+    private static ViewshedSample CreateViewshedSample(
+        RayAssemblyContext context,
+        ElevationSample sample,
+        bool visible)
+    {
+        var fraction = context.Profile.LineLengthMeters > 0
+            ? sample.DistanceMeters / context.Profile.LineLengthMeters
+            : 0.0;
+        var (lon, lat) = SceneAnalysisService.InterpolateGeodesic(
+            context.Input.Observer.Longitude,
+            context.Input.Observer.Latitude,
+            context.Target.EndLon,
+            context.Target.EndLat,
+            fraction);
+        return new ViewshedSample
+        {
+            Longitude = lon,
+            Latitude = lat,
+            AzimuthDegrees = context.Target.Azimuth,
+            DistanceMeters = sample.DistanceMeters,
+            Elevation = sample.Elevation,
+            Visible = visible
+        };
+    }
+
+    private static (bool Visible, double MaxAngle) EvaluateRadialSample(
+        ElevationSample sample,
+        RadialState state,
+        double targetHeightOffsetMeters)
+    {
+        if (!sample.Elevation.HasValue)
+        {
+            return (false, state.MaxAngle);
+        }
+
+        var distance = sample.DistanceMeters;
+        var adjustedElevation = sample.Elevation.Value + ComputeCurvatureAndRefractionDropMeters(distance);
+        var terrainAngle = Math.Atan2(adjustedElevation - state.ObserverHeight, distance);
+        var targetAngle = Math.Atan2(adjustedElevation + targetHeightOffsetMeters - state.ObserverHeight, distance);
+        var visible = targetAngle >= state.MaxAngle;
+        return (visible, Math.Max(state.MaxAngle, terrainAngle));
     }
 
     internal static (bool Visible, int ObstructionIndex, bool HasNoData) EvaluateSightLine(

@@ -152,15 +152,13 @@ internal sealed class ImageServerCoordinateMetadataHandler
                 ReadRequestSpatialReference(values),
                 raster.Value.Srid,
                 cancellationToken).ConfigureAwait(false);
-            if (mapPoints is null)
+            if (mapPoints.Error is not null)
             {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "Input geometries could not be transformed into the raster spatial reference.");
+                return StandardErrorHelpers.CreateBadRequest(context, mapPoints.Error);
             }
 
-            var pixelPoints = new List<PixelLocationPoint>(mapPoints.Length);
-            foreach (var mapPoint in mapPoints)
+            var pixelPoints = new List<PixelLocationPoint>(mapPoints.Points!.Length);
+            foreach (var mapPoint in mapPoints.Points!)
             {
                 if (!TryMapToPixel(raster.Value, mapPoint.X, mapPoint.Y, out var column, out var row))
                 {
@@ -270,8 +268,10 @@ internal sealed class ImageServerCoordinateMetadataHandler
         return page.AggregateExtent;
     }
 
+    private const int MaxDistinctSourceSrids = 8;
+
     // Points are transformed in one batch per source spatial reference, not one round trip each.
-    private async ValueTask<MapPoint[]?> TransformToRasterSridAsync(
+    private async ValueTask<(MapPoint[]? Points, string? Error)> TransformToRasterSridAsync(
         IReadOnlyList<MapPoint> points,
         int? requestSrid,
         int? rasterSrid,
@@ -280,36 +280,55 @@ internal sealed class ImageServerCoordinateMetadataHandler
         var result = points.ToArray();
         if (!rasterSrid.HasValue)
         {
-            return result;
+            return (result, null);
         }
 
-        foreach (var group in Enumerable.Range(0, result.Length).GroupBy(index => result[index].Srid ?? requestSrid))
+        var groups = Enumerable.Range(0, result.Length)
+            .GroupBy(index => result[index].Srid ?? requestSrid)
+            .Where(group => group.Key is { } key && key != rasterSrid.Value)
+            .ToArray();
+        if (groups.Length > MaxDistinctSourceSrids)
         {
-            if (group.Key is not { } sourceSrid || sourceSrid == rasterSrid.Value)
-            {
-                continue;
-            }
+            return (null, $"At most {MaxDistinctSourceSrids} distinct source spatial references are supported per request.");
+        }
 
-            if (_transformService is null)
+        foreach (var group in groups)
+        {
+            var request = new PointGroupTransform { Result = result, Group = group, RasterSrid = rasterSrid.Value };
+            if (_transformService is null || !await TransformPointGroupAsync(request, cancellationToken).ConfigureAwait(false))
             {
-                return null;
-            }
-
-            var indexes = group.ToArray();
-            var xs = indexes.Select(index => result[index].X).ToArray();
-            var ys = indexes.Select(index => result[index].Y).ToArray();
-            if (!await _transformService.TransformPointsAsync(xs, ys, sourceSrid, rasterSrid.Value, cancellationToken).ConfigureAwait(false))
-            {
-                return null;
-            }
-
-            for (var k = 0; k < indexes.Length; k++)
-            {
-                result[indexes[k]] = new MapPoint(xs[k], ys[k], rasterSrid);
+                return (null, "Input geometries could not be transformed into the raster spatial reference.");
             }
         }
 
-        return result;
+        return (result, null);
+    }
+
+    private readonly record struct PointGroupTransform
+    {
+        public required MapPoint[] Result { get; init; }
+        public required IGrouping<int?, int> Group { get; init; }
+        public required int RasterSrid { get; init; }
+    }
+
+    private async ValueTask<bool> TransformPointGroupAsync(
+        PointGroupTransform transform,
+        CancellationToken cancellationToken)
+    {
+        var indexes = transform.Group.ToArray();
+        var xs = indexes.Select(index => transform.Result[index].X).ToArray();
+        var ys = indexes.Select(index => transform.Result[index].Y).ToArray();
+        if (!await _transformService!.TransformPointsAsync(xs, ys, transform.Group.Key!.Value, transform.RasterSrid, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        for (var k = 0; k < indexes.Length; k++)
+        {
+            transform.Result[indexes[k]] = new MapPoint(xs[k], ys[k], transform.RasterSrid);
+        }
+
+        return true;
     }
 
     private static bool TryReadInputPoints(

@@ -11462,6 +11462,14 @@
                   "$ref": "#/components/schemas/ApiResponseLayerRelationshipResponse"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "description": "Current catalog metadata snapshot ETag; pass as If-Match when replacing relationships.",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "400": {
@@ -11491,6 +11499,15 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional ETag returned by GET. When supplied and stale, the server returns 412 Precondition Failed without modifying state."
           }
         ],
         "requestBody": {
@@ -11531,6 +11548,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "412": {
+            "description": "If-Match ETag did not match the current catalog metadata snapshot."
           }
         }
       }
@@ -17097,8 +17117,23 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "409": {
+            "description": "Idempotency-Key was already used with a different request."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "description": "Optional client-generated idempotency key. Replaying the same key with the same request returns the original resource; reusing it with a different request returns 409 Conflict."
+          }
+        ]
       }
     },
     "/forms/import": {
@@ -17128,6 +17163,16 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "description": "Optional client-generated idempotency key. Replaying the same key with the same request returns the original resource; reusing it with a different request returns 409 Conflict."
           }
         ],
         "requestBody": {
@@ -17197,6 +17242,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Idempotency-Key was already used with a different request."
           }
         }
       }
@@ -17589,6 +17637,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional ETag returned by GET. When supplied and stale, the server returns 412 Precondition Failed without modifying state."
           }
         ],
         "responses": {
@@ -17634,6 +17691,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "412": {
+            "description": "If-Match ETag did not match the current form draft."
           }
         }
       }
@@ -17664,6 +17724,16 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "description": "Optional client-generated idempotency key. Replaying the same key with the same request returns the original resource; reusing it with a different request returns 409 Conflict."
           }
         ],
         "responses": {
@@ -17696,6 +17766,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "409": {
+            "description": "Idempotency-Key was already used with a different request."
           }
         }
       }
@@ -24728,8 +24801,22 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "412": {
+            "description": "If-Match ETag did not match the current catalog metadata snapshot."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional ETag returned by GET. When supplied and stale, the server returns 412 Precondition Failed without modifying state."
+          }
+        ]
       }
     },
     "/raster-artifacts/cog": {

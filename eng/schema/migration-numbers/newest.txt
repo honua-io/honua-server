@@ -1,1 +1,1 @@
-src/Honua.Server/Migrations/301_AddSceneDatasetSourceLayerAndJobs.sql
+src/Honua.Server/Migrations/302_AddSceneDatasetSourceLayerAndJobs.sql

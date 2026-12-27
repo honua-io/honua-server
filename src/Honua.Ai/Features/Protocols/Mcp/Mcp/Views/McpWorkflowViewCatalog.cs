@@ -324,7 +324,7 @@ internal static class McpWorkflowViewCatalog
             {
                 Id = "edit",
                 Title = "Edit metadata",
-                Description = "Set discovery metadata, field schema, display, popup and time info.",
+                Description = "Set discovery metadata, field schema, display, popup, time info, and layer enabled state.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_admin_services_layer_metadata_set"),
@@ -333,6 +333,7 @@ internal static class McpWorkflowViewCatalog
                     McpWorkflowViewMemberRule.Exact("honua_admin_layer_fields_set"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_layer_display_set"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_layer_popup_info_set"),
+                    McpWorkflowViewMemberRule.Exact("honua_admin_layer_set_enabled"),
                 ],
             },
         ],

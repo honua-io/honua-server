@@ -704,6 +704,9 @@ internal static partial class SearchEndpoints
                         throw new InvalidOperationException("A cross-collection STAC sort requires a valid sort order.");
                     }
 
+                    var codePointOrder = crossCollectionOrder
+                        .Select(static clause => clause with { ByCodePoint = true })
+                        .ToImmutableArray();
                     var sortedPage = await StacPageReader.ReadAsync(
                         targetReader,
                         storageLayerId,
@@ -711,7 +714,7 @@ internal static partial class SearchEndpoints
                         {
                             Offset = null,
                             Limit = crossCollectionWindow,
-                            OrderBy = [.. crossCollectionOrder.Select(static clause => clause with { ByCodePoint = true })]
+                            OrderBy = codePointOrder
                         },
                         omitCount,
                         cancellationToken).ConfigureAwait(false);
@@ -721,7 +724,7 @@ internal static partial class SearchEndpoints
                     }
 
                     crossCollectionOrdered.AddRange(sortedPage.Items.Select(feature =>
-                        new GlobalSearchCandidate(feature, target, projection, resolvedOrder)));
+                        new GlobalSearchCandidate(feature, target, projection, codePointOrder)));
                     // Only the first window rows of the merged order can reach this page,
                     // so retain at most one window across all collections.
                     if (crossCollectionOrdered.Count > crossCollectionWindow)

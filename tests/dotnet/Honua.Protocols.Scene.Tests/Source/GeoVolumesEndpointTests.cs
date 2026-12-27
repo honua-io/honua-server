@@ -57,8 +57,40 @@ public sealed class GeoVolumesEndpointTests(GeoVolumesSceneHosts hosts)
 
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/geovolumes/openapi.json")]
+    public async Task ApiDefinition_SchemasAndParameters_MatchContract()
+    {
+        using var document = await GetJsonAsync(hosts.Community, "/ogc/geovolumes/openapi.json");
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+
+        foreach (var name in new[] { "link", "landingPage", "conformance", "spatialExtent", "extent", "collection", "collections", "exception" })
+        {
+            schemas.TryGetProperty(name, out _).Should().BeTrue("OpenAPI must define schema {0}", name);
+        }
+
+        var collectionParams = document.RootElement
+            .GetProperty("paths")
+            .GetProperty("/collections/{collectionId}")
+            .GetProperty("get")
+            .GetProperty("parameters")
+            .EnumerateArray()
+            .Select(parameter => parameter.GetProperty("name").GetString());
+        collectionParams.Should().NotContain("bbox");
+
+        var collectionsParams = document.RootElement
+            .GetProperty("paths")
+            .GetProperty("/collections")
+            .GetProperty("get")
+            .GetProperty("parameters")
+            .EnumerateArray()
+            .Select(parameter => parameter.GetProperty("name").GetString());
+        collectionsParams.Should().Contain("bbox-crs");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
     [Endpoint("GET /ogc/geovolumes/conformance")]
-    public async Task Conformance_ClaimsCoreAndThreeDTilesOnly()
+    public async Task Conformance_ClaimsCoreOas30AndThreeDTilesOnly()
     {
         using var document = await GetJsonAsync(hosts.Enterprise, "/ogc/geovolumes/conformance");
 
@@ -68,6 +100,7 @@ public sealed class GeoVolumesEndpointTests(GeoVolumesSceneHosts hosts)
                 "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/landing-page",
                 "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/json",
                 "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/html",
+                "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/oas30",
                 "http://www.opengis.net/spec/ogcapi-common-2/1.0/conf/collections",
                 ConformanceClassPrefix + "core",
                 ConformanceClassPrefix + "3d-tiles");
@@ -186,15 +219,52 @@ public sealed class GeoVolumesEndpointTests(GeoVolumesSceneHosts hosts)
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /ogc/geovolumes/collections/{collectionId}")]
-    public async Task Collection_BboxParameter_IsValidatedWithoutHidingTheContainer()
+    public async Task Collection_UnsupportedQueryParameters_ReturnBadRequest()
     {
-        using var elsewhere = await hosts.Community.GetAsync($"/ogc/geovolumes/collections/{Tower}?f=json&bbox=100,0,0,101,1,10");
+        using var bbox = await hosts.Community.GetAsync($"{Collections}/{Tower}?f=json&bbox=100,0,0,101,1,10");
         using var malformed = await hosts.Community.GetAsync($"{Collections}/{Tower}?bbox=1,2");
         using var unknown = await hosts.Community.GetAsync($"{Collections}/{Tower}?limit=1");
 
-        elsewhere.StatusCode.Should().Be(HttpStatusCode.OK);
+        bbox.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         malformed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         unknown.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/geovolumes/collections")]
+    [InlineData("?bbox=10,50,11,51&bbox-crs=http://www.opengis.net/def/crs/OGC/1.3/CRS84", HttpStatusCode.OK)]
+    [InlineData("?bbox=10,50,0,11,51,100&bbox-crs=http://www.opengis.net/def/crs/OGC/0/CRS84h", HttpStatusCode.OK)]
+    [InlineData("?bbox=10,50,0,11,51,100&bbox-crs=http://www.opengis.net/def/crs/OGC/1.3/CRS84", HttpStatusCode.BadRequest)]
+    [InlineData("?bbox=10,50,11,51&bbox-crs=http://www.opengis.net/def/crs/EPSG/0/3857", HttpStatusCode.BadRequest)]
+    public async Task ListCollections_BboxCrs_ValidatesSupportedCrs(string query, HttpStatusCode expected)
+    {
+        using var response = await hosts.Community.GetAsync(Collections + query);
+
+        response.StatusCode.Should().Be(expected);
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/geovolumes")]
+    [Endpoint("GET /ogc/geovolumes/openapi.json")]
+    [Endpoint("GET /ogc/geovolumes/conformance")]
+    [Endpoint("GET /ogc/geovolumes/collections")]
+    [Endpoint("GET /ogc/geovolumes/collections/{collectionId}")]
+    [InlineData("/ogc/geovolumes", "text/xml")]
+    [InlineData("/ogc/geovolumes/openapi.json", "text/xml")]
+    [InlineData("/ogc/geovolumes/openapi.json", "image/png")]
+    [InlineData("/ogc/geovolumes/conformance", "text/xml")]
+    [InlineData(Collections, "text/xml")]
+    [InlineData(Collections + "/" + Tower, "text/xml")]
+    public async Task Endpoints_UnsupportedAcceptHeader_ReturnNotAcceptable(string path, string mediaType)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Accept.ParseAdd(mediaType);
+
+        using var response = await hosts.Community.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable);
     }
 
     [IntegrationTest]

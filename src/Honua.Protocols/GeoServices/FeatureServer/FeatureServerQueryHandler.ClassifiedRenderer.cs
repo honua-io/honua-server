@@ -279,11 +279,10 @@ internal sealed partial class FeatureServerQueryHandler
                 ["uniqueValueFields must contain between 1 and 3 fields."]);
         }
 
-        var delimiter = ",";
-        if (TryGetStringProperty(classificationDef, "fieldDelimiter", out var parsedDelimiter)
-            && parsedDelimiter.Length > 0)
+        var (delimiter, delimiterError) = ResolveFieldDelimiter(classificationDef);
+        if (delimiterError is not null)
         {
-            delimiter = parsedDelimiter;
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid fieldDelimiter", [delimiterError]);
         }
 
         ImmutableArray<ImmutableArray<string?>> distinctRows;
@@ -322,6 +321,20 @@ internal sealed partial class FeatureServerQueryHandler
 
         FeatureServerLog.QueryExecuted(_logger, "generateRenderer.uniqueValue", serviceId, layerId, 0);
         return Results.Json(renderer, FeatureServerJsonContext.Default.DictionaryStringObject, contentType: "application/json");
+    }
+
+    internal const int MaxFieldDelimiterLength = 16;
+
+    internal static (string Delimiter, string? Error) ResolveFieldDelimiter(JsonElement classificationDef)
+    {
+        if (!TryGetStringProperty(classificationDef, "fieldDelimiter", out var parsed) || parsed.Length == 0)
+        {
+            return (",", null);
+        }
+
+        return parsed.Length <= MaxFieldDelimiterLength
+            ? (parsed, null)
+            : (string.Empty, $"fieldDelimiter must be at most {MaxFieldDelimiterLength} characters.");
     }
 
     [RequiresPublishedLayerScope]
