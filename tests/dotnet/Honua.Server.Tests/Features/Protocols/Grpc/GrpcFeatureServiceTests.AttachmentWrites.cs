@@ -355,7 +355,7 @@ public sealed partial class GrpcFeatureServiceTests
         await store.Received(1).BeginAsync(Arg.Is<AttachmentUploadRequest>(r => r.Filename == "photo.png"), Arg.Any<CancellationToken>());
     }
 
-    private static Proto.AttachmentUploadMetadata BuildValidPngUpload(byte[] pngBytes)
+    private static Proto.AttachmentUpload BuildValidPngUpload(byte[] pngBytes)
     {
         var upload = ValidAttachmentUpload();
         upload.Name = "photo.png";
