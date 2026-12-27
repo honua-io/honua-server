@@ -76,6 +76,37 @@ public sealed class SamlManagedUserSessionTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("PUT /scim/v2/Users/{id}")]
+    [Endpoint("POST /saml/acs")]
+    public async Task ReplaceUserWithoutActive_AfterDeactivation_KeepsUserInactiveAndRefusesSignIn()
+    {
+        var nameId = Guid.NewGuid().ToString("N");
+        var userName = $"{nameId}@example.com";
+        await ProvisionAsync(userName, nameId);
+        Assert.True((await ReadSessionAsync(await SignInAsync(nameId))).IsAuthenticated);
+
+        using var deactivateBody = new StringContent(
+            """{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"active","value":false}]}""",
+            Encoding.UTF8,
+            "application/scim+json");
+        using var deactivated = await _scim.PatchAsync($"/scim/v2/Users/{userName}", deactivateBody);
+        Assert.Equal(HttpStatusCode.OK, deactivated.StatusCode);
+
+        using var replaceBody = new StringContent(
+            $$"""{"userName":"{{userName}}","externalId":"{{nameId}}","displayName":"Renamed Inactive"}""",
+            Encoding.UTF8,
+            "application/scim+json");
+        using var replaced = await _scim.PutAsync($"/scim/v2/Users/{userName}", replaceBody);
+
+        Assert.Equal(HttpStatusCode.OK, replaced.StatusCode);
+        using var replacedJson = JsonDocument.Parse(await replaced.Content.ReadAsStringAsync());
+        Assert.Equal(JsonValueKind.False, replacedJson.RootElement.GetProperty("active").ValueKind);
+        var user = await _fixture.Services.GetRequiredService<IUserStore>().GetUserAsync(userName);
+        Assert.False(user!.IsActive);
+        Assert.False((await ReadSessionAsync(await SignInAsync(nameId))).IsAuthenticated);
+    }
+
+    [IntegrationTest]
     [Endpoint("DELETE /scim/v2/Users/{id}")]
     [Endpoint("POST /saml/acs")]
     public async Task Deletion_EndsTheSamlSession()
