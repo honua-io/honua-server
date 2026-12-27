@@ -38,6 +38,7 @@ internal sealed record PromotionScenario
     public string[]? MaskedFields { get; init; }
     public string? FailOnPublicKeyOnce { get; init; }
     public PublicExportCanaryResult? CanaryResult { get; init; }
+    public Func<InMemoryPublicExportStateStore, Task>? OnCanaryCheck { get; init; }
     public MetadataV2GraphSnapshot[]? CurrentSnapshots { get; init; }
     public CdnInvalidationResult InvalidationResult { get; init; } = new(CdnInvalidationOutcome.Submitted, "INV-LATE");
 }
@@ -59,7 +60,7 @@ internal sealed class PromotionHarness
         var (privateStorage, descriptor) = CreatePrivateFixture();
         var publicStorage = new FakePublicStorage(opts.FailOnPublicKeyOnce);
         var stateStore = new InMemoryPublicExportStateStore();
-        var (canary, notifier, canaryNotices) = CreateCanaryAndNotifier(opts);
+        var (canary, notifier, canaryNotices) = CreateCanaryAndNotifier(opts, stateStore);
 
         IPublicPublicationDestination? destination = opts.DestinationConfigured
             ? new PublicPublicationDestination(publicStorage.Storage.Object, new Uri("https://cdn.example.test/"))
@@ -94,12 +95,19 @@ internal sealed class PromotionHarness
     }
 
     private static (IPublicExportCanary Canary, IPublicExportOpsNotifier Notifier, List<PublicExportCanaryFailure> Notices)
-        CreateCanaryAndNotifier(PromotionScenario opts)
+        CreateCanaryAndNotifier(PromotionScenario opts, InMemoryPublicExportStateStore stateStore)
     {
         var notices = new List<PublicExportCanaryFailure>();
         var canary = new Mock<IPublicExportCanary>();
         canary.Setup(c => c.CheckAsync(It.IsAny<Uri>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(opts.CanaryResult ?? PublicExportCanaryResult.Readable);
+            .Returns(async (Uri _, CancellationToken _) =>
+            {
+                if (opts.OnCanaryCheck is not null)
+                {
+                    await opts.OnCanaryCheck(stateStore).ConfigureAwait(false);
+                }
+                return opts.CanaryResult ?? PublicExportCanaryResult.Readable;
+            });
         var notifier = new Mock<IPublicExportOpsNotifier>();
         notifier.Setup(n => n.NotifyCanaryFailedAsync(It.IsAny<PublicExportCanaryFailure>(), It.IsAny<CancellationToken>()))
             .Callback<PublicExportCanaryFailure, CancellationToken>((failure, _) => notices.Add(failure))

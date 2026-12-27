@@ -109,16 +109,17 @@ internal sealed partial class PublicExportRevocationService(
             return CreateRevocationRecord(request, PublicExportRevocationState.Completed);
         }
 
+        using var turn = await PublicExportPublicationTurn.EnterAsync(request.PublicationId, cancellationToken).ConfigureAwait(false);
         var existing = await FindPendingAsync(request.PublicationId, cancellationToken).ConfigureAwait(false);
         if (existing is not null)
         {
             var current = await ReopenIfPromotedAgainAsync(existing, cancellationToken).ConfigureAwait(false);
-            return await AdvanceAsync(current, cancellationToken).ConfigureAwait(false);
+            return await AdvanceInTurnAsync(current, cancellationToken).ConfigureAwait(false);
         }
 
         var record = CreateRevocationRecord(request, PublicExportRevocationState.Requested);
         await deps.StateStore.SaveRevocationAsync(record, cancellationToken).ConfigureAwait(false);
-        return await AdvanceAsync(record, cancellationToken).ConfigureAwait(false);
+        return await AdvanceInTurnAsync(record, cancellationToken).ConfigureAwait(false);
     }
 
     // A promoted record exists again only if the export was promoted after this revocation deleted the
@@ -164,6 +165,10 @@ internal sealed partial class PublicExportRevocationService(
         return !IsBackingOff(pending, _timeProvider.GetUtcNow())
             && (await AdvanceInTurnAsync(pending, cancellationToken).ConfigureAwait(false)).State == PublicExportRevocationState.Completed;
     }
+
+    internal async Task<bool> HasPendingAsync(string publicationId, CancellationToken cancellationToken)
+        => deps.Destination is not null
+            && await FindPendingAsync(publicationId, cancellationToken).ConfigureAwait(false) is not null;
 
     private async Task<PublicExportRevocationRecord?> FindPendingAsync(string publicationId, CancellationToken cancellationToken)
     {

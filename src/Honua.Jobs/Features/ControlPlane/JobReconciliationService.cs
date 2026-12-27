@@ -28,8 +28,7 @@ internal sealed partial class JobReconciliationService(
 {
     private readonly IJobStoreClock _storeClock = context?.StoreClock ?? jobStore as IJobStoreClock ?? NodeJobStoreClock.Instance;
     private readonly IReconcilableJobSource _reconcilableJobs = context?.ReconcilableJobs ?? jobStore as IReconcilableJobSource ?? new ActiveJobsReconcilableJobSource(jobStore);
-    private readonly Dictionary<string, IBatchComputeBackend> _backends =
-        (context?.Backends ?? []).GroupBy(b => b.BackendName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+    private readonly IReadOnlyList<IBatchComputeBackend> _backends = (context?.Backends ?? []).ToArray();
     private long? _lastStoreInterruptionTimestamp;
 
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(30);
@@ -194,7 +193,7 @@ internal sealed partial class JobReconciliationService(
             return false;
         }
 
-        var startedAt = job.ClaimedAt;
+        var startedAt = job.ClaimedAt ?? (IsProviderOwned(job) ? job.CreatedAt : null);
         if (!startedAt.HasValue)
         {
             return false;
@@ -526,9 +525,10 @@ internal sealed partial class JobReconciliationService(
 
     private async Task<bool> TryCancelRemoteProviderAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
     {
-        if (!_backends.TryGetValue(job.Spec.Backend, out var backend))
+        var backend = _backends.Resolve(job.Spec.Backend, job.Spec.TargetKind);
+        if (backend is null)
         {
-            return true;
+            return false;
         }
 
         try

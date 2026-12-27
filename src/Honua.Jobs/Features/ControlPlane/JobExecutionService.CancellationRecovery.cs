@@ -10,6 +10,7 @@ namespace Honua.ControlPlane;
 internal sealed partial class JobExecutionService
 {
     internal const string OutcomeRecoveryPhase = "Recovering committed import outcome";
+    internal const int MaxOutcomeRecoveryRetries = 5;
 
     private async Task<bool> TryRecoverPendingOutcomeAsync(
         ExecutionJobRecord job, string workerId, CancellationToken cancellationToken)
@@ -18,6 +19,13 @@ internal sealed partial class JobExecutionService
             ResolveExecutor(job.Spec.Kind, job.Spec.RuntimeProfile) is not IJobOutcomeRecoveryExecutor)
         {
             return false;
+        }
+
+        if (ParseOutcomeRecoveryRetryCount(job.CurrentPhase) > MaxOutcomeRecoveryRetries)
+        {
+            await TerminateUncommittedJobAsync(new(job.OperationId, workerId, ExecutionJobStatus.Failed,
+                $"Committed outcome recovery exceeded {MaxOutcomeRecoveryRetries} retry attempts."), cancellationToken).ConfigureAwait(false);
+            return true;
         }
 
         if (await TryRecoverOutcomeAsync(job, workerId, cancellationToken).ConfigureAwait(false))
@@ -48,6 +56,13 @@ internal sealed partial class JobExecutionService
         if (ResolveExecutor(attempt.Job.Spec.Kind, attempt.Job.Spec.RuntimeProfile) is not IJobOutcomeRecoveryExecutor recovery)
         {
             return false;
+        }
+
+        if (ParseOutcomeRecoveryRetryCount(attempt.Job.CurrentPhase) > MaxOutcomeRecoveryRetries)
+        {
+            await TerminateUncommittedJobAsync(new(attempt.Job.OperationId, attempt.WorkerId, ExecutionJobStatus.Failed,
+                $"Committed outcome recovery exceeded {MaxOutcomeRecoveryRetries} retry attempts."), cancellationToken).ConfigureAwait(false);
+            return true;
         }
 
         var licenseCancellation = licensePolicy?.OperationCancellation ?? CancellationToken.None;
@@ -121,6 +136,28 @@ internal sealed partial class JobExecutionService
         ReceiptOnly
     }
 
+    private static int ParseOutcomeRecoveryRetryCount(string? phase)
+    {
+        if (string.IsNullOrEmpty(phase) || !phase.StartsWith(OutcomeRecoveryPhase, StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        var marker = " (attempt ";
+        var start = phase.IndexOf(marker, OutcomeRecoveryPhase.Length, StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return 1;
+        }
+
+        start += marker.Length;
+        var slash = phase.IndexOf('/', start);
+        var span = slash > start ? phase.AsSpan(start, slash - start) : phase.AsSpan(start);
+        return int.TryParse(span, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 1;
+    }
+
     private async Task RequeueOutcomeRecoveryAsync(OutcomeRecoveryAttempt attempt)
     {
         var original = attempt.Job;
@@ -132,22 +169,16 @@ internal sealed partial class JobExecutionService
             return;
         }
 
-        var delay = TimeSpan.FromSeconds(5);
-        var now = DateTimeOffset.UtcNow;
-        var queued = current with
+        var nextRetry = ParseOutcomeRecoveryRetryCount(current.CurrentPhase) + 1;
+        if (nextRetry > MaxOutcomeRecoveryRetries)
         {
-            Status = ExecutionJobStatus.Queued,
-            ClaimedBy = null,
-            ClaimedAt = null,
-            LastHeartbeatAt = null,
-            UpdatedAt = now,
-            CompletedAt = null,
-            NextRetryAt = now.Add(delay),
-            RetryPolicy = attempt.Mode == OutcomeRecoveryMode.ReceiptOnly
-                ? (current.RetryPolicy ?? JobRetryPolicy.Default) with { MaxAttempts = current.AttemptCount }
-                : current.RetryPolicy,
-            CurrentPhase = OutcomeRecoveryPhase
-        };
+            await TerminateUncommittedJobAsync(new(current.OperationId, workerId, ExecutionJobStatus.Failed,
+                $"Committed outcome recovery exceeded {MaxOutcomeRecoveryRetries} retry attempts."), cleanup.Token).ConfigureAwait(false);
+            return;
+        }
+
+        var delay = TimeSpan.FromSeconds(5);
+        var queued = BuildOutcomeRecoveryRetryRecord(current, attempt.Mode, (nextRetry, delay));
         if (!await jobStore.TrySetAsync(queued, cancellationToken: cleanup.Token).ConfigureAwait(false))
         {
             return;
@@ -156,5 +187,27 @@ internal sealed partial class JobExecutionService
         ControlPlaneTelemetry.RecordExecutionTransition(current, queued);
         cancellationTokens.Remove(current.OperationId, workerId);
         await jobQueue.RequeueAsync(current.OperationId, current.Priority, delay, cleanup.Token).ConfigureAwait(false);
+    }
+
+    private static ExecutionJobRecord BuildOutcomeRecoveryRetryRecord(
+        ExecutionJobRecord current,
+        OutcomeRecoveryMode mode,
+        (int NextRetry, TimeSpan Delay) retry)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return current with
+        {
+            Status = ExecutionJobStatus.Queued,
+            ClaimedBy = null,
+            ClaimedAt = null,
+            LastHeartbeatAt = null,
+            UpdatedAt = now,
+            CompletedAt = null,
+            NextRetryAt = now.Add(retry.Delay),
+            RetryPolicy = mode == OutcomeRecoveryMode.ReceiptOnly
+                ? (current.RetryPolicy ?? JobRetryPolicy.Default) with { MaxAttempts = current.AttemptCount }
+                : current.RetryPolicy,
+            CurrentPhase = $"{OutcomeRecoveryPhase} (attempt {retry.NextRetry}/{MaxOutcomeRecoveryRetries})"
+        };
     }
 }

@@ -11,19 +11,51 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 public sealed class ArgoRolloutsPatchSerializerTests
 {
     [Fact]
-    public void SerializeSetImage_KeysByContainerName()
+    public void SerializeSetImageJsonPatch_TestsContainerNameAndReplacesImage()
     {
-        var patch = ArgoRolloutsPatchSerializer.SerializeSetImage("honua", "ghcr.io/honua/server:sha-42");
+        var patch = ArgoRolloutsPatchSerializer.SerializeSetImageJsonPatch(1, "honua", "ghcr.io/honua/server:sha-42");
 
         using var document = JsonDocument.Parse(patch);
-        var container = document.RootElement
-            .GetProperty("spec")
-            .GetProperty("template")
-            .GetProperty("spec")
-            .GetProperty("containers")[0];
+        document.RootElement.ValueKind.Should().Be(JsonValueKind.Array);
+        document.RootElement.GetArrayLength().Should().Be(2);
 
-        container.GetProperty("name").GetString().Should().Be("honua");
-        container.GetProperty("image").GetString().Should().Be("ghcr.io/honua/server:sha-42");
+        var testOp = document.RootElement[0];
+        testOp.GetProperty("op").GetString().Should().Be("test");
+        testOp.GetProperty("path").GetString().Should().Be("/spec/template/spec/containers/1/name");
+        testOp.GetProperty("value").GetString().Should().Be("honua");
+
+        var replaceOp = document.RootElement[1];
+        replaceOp.GetProperty("op").GetString().Should().Be("replace");
+        replaceOp.GetProperty("path").GetString().Should().Be("/spec/template/spec/containers/1/image");
+        replaceOp.GetProperty("value").GetString().Should().Be("ghcr.io/honua/server:sha-42");
+    }
+
+    [Fact]
+    public void ParseRollout_MultiContainer_ResolvesTargetContainerImageByName()
+    {
+        const string json = """
+        {
+          "metadata": { "name": "honua-server" },
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": [
+                  { "image": "ignored-nameless:v0" },
+                  { "name": "envoy-sidecar", "image": "envoyproxy/envoy:v1.30" },
+                  { "name": "honua", "image": "ghcr.io/honua/server:sha-42" }
+                ]
+              }
+            }
+          }
+        }
+        """;
+        using var document = JsonDocument.Parse(json);
+
+        var state = ArgoRolloutsPatchSerializer.ParseRollout(document.RootElement, "fallback");
+
+        state.FindContainerIndex("honua").Should().Be(2);
+        state.ResolveContainerImage("honua").Should().Be("ghcr.io/honua/server:sha-42");
+        state.ResolveContainerImage("missing").Should().BeNull();
     }
 
     [Fact]
@@ -157,7 +189,7 @@ public sealed class ArgoRolloutsPatchSerializerTests
     {
         foreach (var patch in new[]
         {
-            ArgoRolloutsPatchSerializer.SerializeSetImage("honua", "image:tag"),
+            ArgoRolloutsPatchSerializer.SerializeSetImageJsonPatch(0, "honua", "image:tag"),
             ArgoRolloutsPatchSerializer.SerializeClearPauseStatus(),
             ArgoRolloutsPatchSerializer.SerializeUnpauseSpec(),
             ArgoRolloutsPatchSerializer.SerializeAbortStatus()

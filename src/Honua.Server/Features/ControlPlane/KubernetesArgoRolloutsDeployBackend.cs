@@ -128,7 +128,15 @@ internal sealed partial class KubernetesArgoRolloutsDeployBackend(
                 };
             }
 
-            var observedImage = existing.PodTemplateImage;
+            var observedImage = existing.ResolveContainerImage(target.ContainerName!);
+            if (existing.Containers.Count > 0 && observedImage is null)
+            {
+                return new DeploySubmissionResult
+                {
+                    Status = WorkflowOperationStatus.Failed,
+                    Message = $"Container '{target.ContainerName}' was not found in Argo Rollout '{target.RolloutName}'."
+                };
+            }
 
             // Setting the image triggers the Argo Rollouts controller to begin the
             // configured canary steps. The controller owns the stepped ramp; Honua
@@ -193,7 +201,7 @@ internal sealed partial class KubernetesArgoRolloutsDeployBackend(
             }
 
             Log.StateObserved(logger, target.RolloutName!, rollout.Phase.ToString(), rollout.CanaryWeight ?? -1, rollout.IsPaused);
-            var observedImage = rollout.PodTemplateImage;
+            var observedImage = rollout.ResolveContainerImage(target.ContainerName!);
 
             if (operation.Status == WorkflowOperationStatus.RollbackRequested)
             {
@@ -298,13 +306,14 @@ internal sealed partial class KubernetesArgoRolloutsDeployBackend(
             // step). The terminal Succeeded transition is recognised by a later ObserveAsync
             // once the controller reports Healthy with the desired pod hash stable, so a
             // promote that has not yet fully converged stays Reconciling.
+            var promotedImage = rollout.ResolveContainerImage(target.ContainerName!);
             if (rollout.Phase == ArgoRolloutPhase.Healthy && IsFullyPromoted(rollout))
             {
                 return new DeployObservation
                 {
                     Status = WorkflowOperationStatus.Succeeded,
                     ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = rollout.PodTemplateImage ?? spec.DesiredRevision,
+                    ObservedRevision = promotedImage ?? spec.DesiredRevision,
                     Message = $"Argo Rollout '{target.RolloutName}' promoted and is healthy on image '{spec.DesiredRevision}'."
                 };
             }
@@ -313,7 +322,7 @@ internal sealed partial class KubernetesArgoRolloutsDeployBackend(
             {
                 Status = WorkflowOperationStatus.Reconciling,
                 ProviderOperationId = operation.ProviderOperationId,
-                ObservedRevision = rollout.PodTemplateImage ?? operation.ObservedState,
+                ObservedRevision = promotedImage ?? operation.ObservedState,
                 Message = $"Argo Rollout '{target.RolloutName}' promotion requested; controller is advancing to the next step."
             };
         }

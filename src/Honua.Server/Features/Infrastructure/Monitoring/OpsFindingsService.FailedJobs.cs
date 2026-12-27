@@ -5,6 +5,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Geoprocessing.Diagnostics;
 using Honua.Server.Features.Admin.Jobs;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -89,7 +90,9 @@ internal sealed partial class OpsFindingsService
     {
         if (!ImportJobMessages.ImportsAFile(job))
         {
-            return string.IsNullOrWhiteSpace(job.ErrorMessage) ? "" : $" The latest failure: {job.ErrorMessage}";
+            return string.IsNullOrWhiteSpace(job.ErrorMessage)
+                ? ""
+                : $" The latest failure: {GpDiagnosticRedactor.RedactProse(job.ErrorMessage, GpDiagnosticRedactor.ListedMessageLength)}";
         }
 
         var import = _jobProgress is null

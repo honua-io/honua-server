@@ -3,6 +3,9 @@
 
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
@@ -29,6 +32,8 @@ internal sealed partial class AzureBatchComputeBackend(
     private const string ParamOutputContainerUrl = "azure.storage.output_container_url";
     private const string EnvPrefix = "azure.batch.env.";
     private const string GenericEnvPrefix = "env.";
+    private const int MaxAllowedTaskRetryCount = 10;
+    private const int MaxAllowedTaskTimeoutMinutes = 7 * 24 * 60;
 
     internal AzureBatchComputeBackend(
         IAzureBatchClient batchClient,
@@ -69,26 +74,21 @@ internal sealed partial class AzureBatchComputeBackend(
         var parameters = job.Spec.Parameters;
         var accountUrl = RequireParameter(parameters, ParamAccountUrl);
         var poolId = RequireParameter(parameters, ParamPoolId);
-        var commandLine = GetParameter(parameters, ParamCommandLine) ?? DefaultCommandLine;
         var containerImage = GetParameter(parameters, ParamContainerImage) ?? job.Spec.Artifact?.Trim();
         if (RejectSubmission(job, accountUrl, containerImage) is { } rejected)
         {
             return rejected;
         }
 
-        var submission = new AzureBatchJobSubmission
+        var submission = BuildSubmission(job, (accountUrl, poolId, containerImage));
+        if (ValidateSubmissionParameters(submission) is { } paramRejection)
         {
-            AccountUrl = accountUrl,
-            JobId = BuildJobId(job.OperationId),
-            PoolId = poolId,
-            CommandLine = commandLine,
-            ContainerImage = containerImage,
-            ContainerRunOptions = GetParameter(parameters, ParamContainerRunOptions),
-            MaxTaskRetryCount = ParseIntOrDefault(parameters, ParamMaxTaskRetryCount, 2),
-            TaskTimeout = ParseTimeoutMinutes(parameters, ParamTaskTimeoutMinutes, defaultMinutes: 120),
-            OutputContainerUrl = GetParameter(parameters, ParamOutputContainerUrl),
-            EnvironmentSettings = CollectEnvironmentSettings(job, parameters)
-        };
+            return new BatchComputeSubmissionResult
+            {
+                Status = ExecutionJobStatus.Failed,
+                Message = paramRejection
+            };
+        }
 
         // Validate the pool up front: empty/non-resizing pools would otherwise cause the
         // task to queue indefinitely in `preparing` with no operator signal. Design brief
@@ -458,13 +458,30 @@ internal sealed partial class AzureBatchComputeBackend(
         return null;
     }
 
-    private static string BuildJobId(string operationId)
+    internal static string BuildJobId(string operationId)
     {
-        // Azure Batch job ids are limited to 64 chars of URL-safe chars. Canonical
-        // operation ids are already URL-safe (guids/slugs); prefix to keep deployments
-        // from different environments from colliding within an account.
-        var id = $"honua-{operationId}";
-        return id.Length <= 64 ? id : id[..64];
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
+
+        // Azure Batch job ids are limited to 64 chars of [A-Za-z0-9_-]. Sanitize and
+        // preserve a deterministic SHA-256 suffix when truncating so distinct long ids
+        // sharing a prefix never collide on HTTP 409.
+        var sanitized = new char[operationId.Length];
+        for (var i = 0; i < operationId.Length; i++)
+        {
+            var ch = operationId[i];
+            sanitized[i] = char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' ? ch : '-';
+        }
+
+        var candidate = $"honua-{new string(sanitized)}";
+        if (candidate.Length <= 64)
+        {
+            return candidate;
+        }
+
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(operationId)))[..12];
+        var headLength = 64 - 1 - hash.Length;
+        var head = candidate[..headLength].TrimEnd('-');
+        return $"{(head.Length == 0 ? "honua" : head)}-{hash}";
     }
 
     // The default command line resolves workload/job identity from the task environment
@@ -474,39 +491,58 @@ internal sealed partial class AzureBatchComputeBackend(
     private const string DefaultCommandLine =
         "/bin/bash -c 'exec /app/run-workload --workload \"$HONUA_WORKLOAD_NAME\" --job \"$HONUA_JOB_ID\"'";
 
+    private static AzureBatchJobSubmission BuildSubmission(
+        ExecutionJobRecord job,
+        (string AccountUrl, string PoolId, string? ContainerImage) target)
+    {
+        var parameters = job.Spec.Parameters;
+        return new AzureBatchJobSubmission
+        {
+            AccountUrl = target.AccountUrl,
+            JobId = BuildJobId(job.OperationId),
+            PoolId = target.PoolId,
+            CommandLine = GetParameter(parameters, ParamCommandLine) ?? DefaultCommandLine,
+            ContainerImage = target.ContainerImage,
+            ContainerRunOptions = GetParameter(parameters, ParamContainerRunOptions),
+            MaxTaskRetryCount = Math.Clamp(ParseIntOrDefault(parameters, ParamMaxTaskRetryCount, 2), 0, MaxAllowedTaskRetryCount),
+            TaskTimeout = ParseTimeoutMinutes(parameters, ParamTaskTimeoutMinutes, defaultMinutes: 120),
+            OutputContainerUrl = GetParameter(parameters, ParamOutputContainerUrl),
+            EnvironmentSettings = CollectEnvironmentSettings(job, parameters)
+        };
+    }
+
     private static Dictionary<string, string> CollectEnvironmentSettings(
         ExecutionJobRecord job,
         IReadOnlyDictionary<string, string> parameters)
     {
-        var settings = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["HONUA_JOB_ID"] = job.OperationId,
-            ["HONUA_WORKLOAD_ID"] = job.Spec.WorkloadId ?? string.Empty,
-            ["HONUA_WORKLOAD_NAME"] = job.Spec.WorkloadName,
-            ["HONUA_WORKLOAD_KIND"] = job.Spec.Kind.ToString()
-        };
-
-        if (!string.IsNullOrWhiteSpace(job.Spec.RuntimeProfile))
-        {
-            settings["HONUA_RUNTIME_PROFILE"] = job.Spec.RuntimeProfile;
-        }
-
+        var settings = new Dictionary<string, string>(StringComparer.Ordinal);
         ApplyEnvironmentSettings(settings, parameters, GenericEnvPrefix);
         ApplyEnvironmentSettings(settings, parameters, EnvPrefix);
 
-        // Stamp after pass-through settings so a workload cannot override the identity the default
-        // command line reads, nor the launch contract shared by every batch backend
-        // (HONUA_OPERATION_ID, kind, attempt, contract version) that a generic server image reads to
-        // start as a single-job execution worker. StartAsync receives the record before the
-        // submission is counted, so this launch runs attempt AttemptCount + 1.
-        settings["HONUA_JOB_ID"] = job.OperationId;
-        settings["HONUA_WORKLOAD_KIND"] = job.Spec.Kind.ToString();
+        // Stamp after pass-through settings so a workload cannot override identity or launch vars.
+        StampWorkloadIdentity(settings, job);
         foreach (var variable in ExecutionWorkerLaunchEnvironment.Build(job, job.AttemptCount + 1))
         {
             settings[variable.Key] = variable.Value;
         }
 
         return settings;
+    }
+
+    private static void StampWorkloadIdentity(Dictionary<string, string> settings, ExecutionJobRecord job)
+    {
+        settings["HONUA_JOB_ID"] = job.OperationId;
+        settings["HONUA_WORKLOAD_ID"] = job.Spec.WorkloadId ?? string.Empty;
+        settings["HONUA_WORKLOAD_NAME"] = job.Spec.WorkloadName;
+        settings["HONUA_WORKLOAD_KIND"] = job.Spec.Kind.ToString();
+        if (!string.IsNullOrWhiteSpace(job.Spec.RuntimeProfile))
+        {
+            settings["HONUA_RUNTIME_PROFILE"] = job.Spec.RuntimeProfile;
+        }
+        else
+        {
+            settings.Remove("HONUA_RUNTIME_PROFILE");
+        }
     }
 
     private BatchComputeSubmissionResult? RejectSubmission(ExecutionJobRecord job, string accountUrl, string? containerImage)
@@ -558,7 +594,7 @@ internal sealed partial class AzureBatchComputeBackend(
             }
 
             var name = key[prefix.Length..];
-            if (!string.IsNullOrWhiteSpace(name))
+            if (!string.IsNullOrWhiteSpace(name) && !ExecutionWorkerLaunchEnvironment.IsReserved(name))
             {
                 settings[name] = value;
             }
@@ -597,6 +633,53 @@ internal sealed partial class AzureBatchComputeBackend(
             : defaultValue;
     }
 
+    private static string? ValidateSubmissionParameters(AzureBatchJobSubmission submission)
+    {
+        if (!string.Equals(submission.CommandLine, DefaultCommandLine, StringComparison.Ordinal))
+        {
+            return $"Azure Batch parameter '{ParamCommandLine}' is not permitted.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(submission.ContainerRunOptions))
+        {
+            return $"Azure Batch parameter '{ParamContainerRunOptions}' is not permitted.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(submission.ContainerImage)
+            && submission.ContainerImage.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
+        {
+            return $"Azure Batch parameter '{ParamContainerImage}' contains invalid characters.";
+        }
+
+        return ValidateOutputContainerUrl(submission.OutputContainerUrl);
+    }
+
+    private static string? ValidateOutputContainerUrl(string? outputContainerUrl)
+    {
+        if (string.IsNullOrWhiteSpace(outputContainerUrl))
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(outputContainerUrl, UriKind.Absolute, out var uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return $"Azure Batch parameter '{ParamOutputContainerUrl}' must be an absolute HTTPS URL without userinfo.";
+        }
+
+        var host = uri.DnsSafeHost;
+        if (OutboundHttpUrlValidator.IsLocalhostHostName(host)
+            || string.Equals(host.TrimEnd('.'), "metadata.google.internal", StringComparison.OrdinalIgnoreCase)
+            || (IPAddress.TryParse(host, out var ip) && OutboundHttpUrlValidator.IsPrivateOrReservedAddress(ip)))
+        {
+            return $"Azure Batch parameter '{ParamOutputContainerUrl}' must not target a private, loopback, or link-local address.";
+        }
+
+        return null;
+    }
+
     private static TimeSpan? ParseTimeoutMinutes(
         IReadOnlyDictionary<string, string> parameters,
         string key,
@@ -605,15 +688,15 @@ internal sealed partial class AzureBatchComputeBackend(
         var raw = GetParameter(parameters, key);
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return defaultMinutes > 0 ? TimeSpan.FromMinutes(defaultMinutes) : null;
+            return defaultMinutes > 0 ? TimeSpan.FromMinutes(Math.Min(defaultMinutes, MaxAllowedTaskTimeoutMinutes)) : null;
         }
 
         if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes) && minutes > 0)
         {
-            return TimeSpan.FromMinutes(minutes);
+            return TimeSpan.FromMinutes(Math.Min(minutes, MaxAllowedTaskTimeoutMinutes));
         }
 
-        return defaultMinutes > 0 ? TimeSpan.FromMinutes(defaultMinutes) : null;
+        return defaultMinutes > 0 ? TimeSpan.FromMinutes(Math.Min(defaultMinutes, MaxAllowedTaskTimeoutMinutes)) : null;
     }
 
     private static partial class Log

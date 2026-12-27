@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Globalization;
 using Honua.Core.Features.Console.Domain;
 using Honua.Server.Features.Console.Models;
@@ -416,17 +417,32 @@ internal static class ConsoleOpenDataMapper
         return $"{start}/{end}";
     }
 
+    private const int MaxStackAllocKeyLength = 256;
+
     private static string SanitizeAssetKey(string format, int index)
     {
-        Span<char> buffer = stackalloc char[format.Length];
-        var length = 0;
-        foreach (var ch in format)
+        char[]? rented = format.Length > MaxStackAllocKeyLength
+            ? ArrayPool<char>.Shared.Rent(format.Length)
+            : null;
+        try
         {
-            buffer[length++] = char.IsLetterOrDigit(ch) ? char.ToLowerInvariant(ch) : '-';
-        }
+            Span<char> buffer = rented is null ? stackalloc char[format.Length] : rented.AsSpan(0, format.Length);
+            var length = 0;
+            foreach (var ch in format)
+            {
+                buffer[length++] = char.IsLetterOrDigit(ch) ? char.ToLowerInvariant(ch) : '-';
+            }
 
-        var key = new string(buffer[..length]).Trim('-');
-        return string.IsNullOrEmpty(key) ? $"data-{index}" : key;
+            var key = new string(buffer[..length]).Trim('-');
+            return string.IsNullOrEmpty(key) ? $"data-{index}" : key;
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
     }
 
     private static bool IsValidExtent(ConsoleSpatialExtent e)

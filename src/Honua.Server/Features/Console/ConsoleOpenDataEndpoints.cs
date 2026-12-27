@@ -113,6 +113,12 @@ internal static class ConsoleOpenDataEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure("Each distribution must have a non-empty accessUrl."));
             }
 
+            if (request.Distributions is { } boundedDistributions &&
+                boundedDistributions.Any(distribution => distribution.Format is { Length: > 128 }))
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure("Distribution format must be at most 128 characters."));
+            }
+
             var principalId = ConsolePrincipal.ResolveActorId(context.User);
             var page = new ConsoleOpenDataPage
             {

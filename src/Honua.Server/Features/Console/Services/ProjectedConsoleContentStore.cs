@@ -68,14 +68,60 @@ internal sealed class ProjectedConsoleContentStore(
     public async Task<IReadOnlyList<ConsoleContentItem>> GetProvenanceChainAsync(
         string id, int maxDepth, CancellationToken cancellationToken = default)
     {
+        var all = await LoadMergedItemsAsync(cancellationToken).ConfigureAwait(false);
+        return all.TryGetValue(id, out var root) ? WalkProvenance(all, root, Math.Max(0, maxDepth)) : [];
+    }
+
+    private async Task<Dictionary<string, ConsoleContentItem>> LoadMergedItemsAsync(CancellationToken cancellationToken)
+    {
         var published = await publishedContent.ReadAsync(cancellationToken).ConfigureAwait(false);
-        if (published.OwnedIds.Contains(id))
+        var authored = await authoredContent.SnapshotItemsAsync(cancellationToken).ConfigureAwait(false);
+        var all = new Dictionary<string, ConsoleContentItem>(StringComparer.Ordinal);
+        foreach (var item in authored)
         {
-            return published.Items.TryGetValue(id, out var item) ? [item] : [];
+            all[item.Id] = item;
         }
-        var chain = await authoredContent.GetProvenanceChainAsync(id, maxDepth, cancellationToken).ConfigureAwait(false);
-        return chain.Select(item => published.OwnedIds.Contains(item.Id)
-                ? published.Items.GetValueOrDefault(item.Id) : item)
-            .OfType<ConsoleContentItem>().ToArray();
+        foreach (var pair in published.Items)
+        {
+            all[pair.Key] = pair.Value;
+        }
+
+        return all;
+    }
+
+    private static List<ConsoleContentItem> WalkProvenance(
+        Dictionary<string, ConsoleContentItem> all,
+        ConsoleContentItem root,
+        int maxDepth)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal) { root.Id };
+        var chain = new List<ConsoleContentItem> { root };
+        var frontier = new Queue<(ConsoleContentItem Item, int Depth)>();
+        frontier.Enqueue((root, 0));
+
+        while (frontier.Count > 0)
+        {
+            var (current, depth) = frontier.Dequeue();
+            if (depth >= maxDepth)
+            {
+                continue;
+            }
+
+            foreach (var reference in current.Provenance)
+            {
+                if (reference is null || string.IsNullOrWhiteSpace(reference.ItemId) || !visited.Add(reference.ItemId))
+                {
+                    continue;
+                }
+
+                if (all.TryGetValue(reference.ItemId, out var dependency))
+                {
+                    chain.Add(dependency);
+                    frontier.Enqueue((dependency, depth + 1));
+                }
+            }
+        }
+
+        return chain;
     }
 }

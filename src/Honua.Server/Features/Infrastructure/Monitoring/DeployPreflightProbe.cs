@@ -103,6 +103,10 @@ internal sealed class DeployPreflightProbe(
                 connectionString,
                 maxMigrationPlanAge,
                 cancellationToken).ConfigureAwait(false);
+            if (!plan.Successful)
+            {
+                DeployPreflightProbeLog.MigrationPlanUnsuccessful(logger, plan.ErrorMessage ?? "unspecified");
+            }
             var backupHook = plan.Successful
                 ? MigrationBackupHookStatusMapper.Build(
                     plan,
@@ -124,7 +128,7 @@ internal sealed class DeployPreflightProbe(
                 ScriptBindings = plan.ScriptBindings,
                 ContractApprovalNonce = plan.ContractApprovalNonce,
                 ExecutedButNotDiscoveredScripts = plan.ExecutedButNotDiscoveredScripts,
-                PlanError = plan.Successful ? null : plan.ErrorMessage ?? MigrationPlanUnavailableMessage,
+                PlanError = plan.Successful ? null : MigrationPlanUnavailableMessage,
                 BackupHook = backupHook
             };
         }
@@ -256,6 +260,11 @@ internal static partial class DeployPreflightProbeLog
         Level = LogLevel.Warning,
         Message = "Deploy preflight migration planning failed; reporting degraded migration snapshot")]
     public static partial void MigrationPlanningFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Deploy preflight migration planning returned unsuccessful plan: {PlanError}")]
+    public static partial void MigrationPlanUnsuccessful(ILogger logger, string planError);
 }
 
 internal sealed class DeployPreflightSnapshot

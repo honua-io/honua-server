@@ -224,7 +224,11 @@ internal sealed class PublicExportPromoter(
             CanaryState = canaryResult.IsReadable ? PublicExportCanaryState.Readable : PublicExportCanaryState.Unreadable,
             CanaryDetail = canaryResult.Detail
         };
-        await deps.StateStore.SavePromotedAsync(verified, cancellationToken).ConfigureAwait(false);
+
+        if (!await TrySaveVerifiedCanaryAsync(verified, cancellationToken).ConfigureAwait(false))
+        {
+            return StaysSignedIn("Public export was revoked or superseded during canary verification.");
+        }
 
         if (!canaryResult.IsReadable)
         {
@@ -240,6 +244,24 @@ internal sealed class PublicExportPromoter(
         }
 
         return DeliveryOf(verified);
+    }
+
+    private async Task<bool> TrySaveVerifiedCanaryAsync(
+        PromotedExportRecord verified,
+        CancellationToken cancellationToken)
+    {
+        using var turn = await PublicExportPublicationTurn.EnterAsync(verified.PublicationId, cancellationToken).ConfigureAwait(false);
+        var current = await deps!.StateStore.GetPromotedAsync(verified.PublicationId, cancellationToken).ConfigureAwait(false);
+        if (current is null
+            || current.IsPendingCopy
+            || current.Version != verified.Version
+            || await deps.Revocation.HasPendingAsync(verified.PublicationId, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        await deps.StateStore.SavePromotedAsync(verified, cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     internal static PublicExportDeliveryStatus DeliveryOf(PromotedExportRecord record)

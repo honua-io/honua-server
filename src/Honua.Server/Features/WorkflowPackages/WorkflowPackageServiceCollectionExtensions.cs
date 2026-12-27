@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.WorkflowPackages.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Orchestration.Abstractions;
@@ -33,13 +34,12 @@ internal static class WorkflowPackageServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkflowNodeProvider, AuthoringWorkflowNodeProvider>());
         services.TryAddSingleton<IWorkflowNodeRegistry, WorkflowNodeRegistry>();
 
-        // The author-security-context capture (RBAC options + tenant context + managed-membership
-        // source) is composed behind one collaborator so the publish service stays within its
-        // dependency-fan-out budget. Wired here to mirror the previous inline capture exactly: the
-        // membership source stays unbound in this path (as it was before), so behavior is unchanged.
+        // The author-security-context capture composes RBAC options, tenant context, and
+        // managed-membership source so deleted managed authors fail closed on deferred runs.
         services.TryAddScoped(sp => new WorkflowAuthorSecurityContextCapturer(
             sp.GetService<IOptions<RbacOptions>>(),
-            sp.GetService<ITenantContext>()));
+            sp.GetService<ITenantContext>(),
+            sp.GetService<IPrincipalMembershipSource>()));
         services.TryAddScoped(sp => new WorkflowPackageService(
             sp.GetRequiredService<IWorkflowPackageStore>(),
             sp.GetRequiredService<IWorkflowNodeRegistry>(),
