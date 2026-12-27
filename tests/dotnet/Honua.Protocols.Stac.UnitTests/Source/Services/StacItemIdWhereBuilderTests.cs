@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Federation.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Filtering;
@@ -256,6 +257,98 @@ public sealed class StacItemIdWhereBuilderTests
         Assert.True(StacContinuationTokens.IsCursor("offset:10"));
         Assert.False(StacContinuationTokens.IsCursor("offset:-1"));
         Assert.False(StacContinuationTokens.IsCursor("portal-token"));
+    }
+
+    [UnitTheory]
+    [InlineData(BinaryOperator.Equal, "item-alpha", 0L)]
+    [InlineData(BinaryOperator.NotEqual, "item-alpha", 1L)]
+    [InlineData(BinaryOperator.Equal, "1.5", 0L)]
+    public void RewriteStacCoreQueryables_TextIdAgainstIntegerKey_FoldsToConstantPredicate(
+        BinaryOperator op, string rawId, long expectedRhs)
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] }]
+        };
+        var expr = new BinaryExpression(new PropertyReference("id"), op, new Literal(rawId, LiteralType.Text));
+
+        var rewritten = Assert.IsType<BinaryExpression>(Cql2FilterProcessor.RewriteStacCoreQueryables(expr, resource, "places"));
+
+        Assert.Equal(1L, Assert.IsType<Literal>(rewritten.Left).Value);
+        Assert.Equal(expectedRhs, Assert.IsType<Literal>(rewritten.Right).Value);
+    }
+
+    [UnitTest]
+    public void RewriteStacCoreQueryables_IdMembershipWithTextValues_FiltersNonIntegersAndFoldsEmpty()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] }]
+        };
+        var allText = new BinaryExpression(new PropertyReference("id"), BinaryOperator.In,
+            new ValueList([new Literal("a", LiteralType.Text), new Literal("b", LiteralType.Text)]));
+        var folded = Assert.IsType<BinaryExpression>(Cql2FilterProcessor.RewriteStacCoreQueryables(allText, resource, "places"));
+        Assert.Equal(0L, Assert.IsType<Literal>(folded.Right).Value);
+
+        var mixed = new BinaryExpression(new PropertyReference("id"), BinaryOperator.In,
+            new ValueList([new Literal("a", LiteralType.Text), new Literal("42", LiteralType.Text)]));
+        var rewritten = Assert.IsType<BinaryExpression>(Cql2FilterProcessor.RewriteStacCoreQueryables(mixed, resource, "places"));
+        Assert.Equal("objectid", Assert.IsType<PropertyReference>(rewritten.Left).PropertyName);
+        var value = Assert.Single(Assert.IsType<ValueList>(rewritten.Right).Values);
+        Assert.Equal(42L, Assert.IsType<Literal>(value).Value);
+    }
+
+    [UnitTheory]
+    [InlineData("datetime")]
+    [InlineData("properties.datetime")]
+    public void RewriteStacCoreQueryables_PropertiesDatetime_MapsToTemporalField(string propertyName)
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "acq_time", Type = MetadataV2FieldType.DateTime }],
+            Temporal = new MetadataV2ObjectTemporal { StartTimeField = "acq_time" }
+        };
+        var expr = new PropertyReference(propertyName);
+
+        var rewritten = Assert.IsType<PropertyReference>(Cql2FilterProcessor.RewriteStacCoreQueryables(expr, resource, "places"));
+
+        Assert.Equal("acq_time", rewritten.PropertyName);
+    }
+
+    [UnitTheory]
+    [InlineData(BinaryOperator.In, "b", 1L)]
+    [InlineData(BinaryOperator.In, "c", 0L)]
+    [InlineData(BinaryOperator.NotIn, "b", 0L)]
+    [InlineData(BinaryOperator.NotIn, "c", 1L)]
+    public void RewriteStacCoreQueryables_CollectionMembership_FoldsToConstantPredicate(
+        BinaryOperator op, string collectionId, long expectedRhs)
+    {
+        var expr = new BinaryExpression(
+            new PropertyReference("collection"),
+            op,
+            new ValueList([new Literal("a", LiteralType.Text), new Literal("b", LiteralType.Text)]));
+
+        var rewritten = Assert.IsType<BinaryExpression>(
+            Cql2FilterProcessor.RewriteStacCoreQueryables(expr, CreateResource(), collectionId));
+
+        Assert.Equal(1L, Assert.IsType<Literal>(rewritten.Left).Value);
+        Assert.Equal(expectedRhs, Assert.IsType<Literal>(rewritten.Right).Value);
+    }
+
+    [UnitTest]
+    public void FeatureOrdering_CompareResolved_TextByCodePoint_OrdersDigitStringsOrdinally()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String }]
+        };
+        var left = new Feature { Id = 1, Geometry = null, Attributes = ImmutableDictionary<string, object?>.Empty.Add("label", "10") };
+        var right = new Feature { Id = 2, Geometry = null, Attributes = ImmutableDictionary<string, object?>.Empty.Add("label", "2") };
+        var codePoint = ImmutableArray.Create(new OrderByClause("label", true, MetadataV2FieldType.String) { ByCodePoint = true });
+
+        var comparison = FeatureOrdering.CompareResolved(left, resource, codePoint, right, resource, codePoint);
+
+        Assert.True(comparison < 0);
     }
 
     private static MetadataV2Object CreateResource() => new()

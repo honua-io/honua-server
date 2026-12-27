@@ -59,26 +59,52 @@ internal static partial class WktCrsScope
         => wkt.Contains($"\"{name}\"", StringComparison.OrdinalIgnoreCase);
 
     // The positions of the member's keyword and of its closing bracket.
+    // Scans once outside quoted strings so keywords inside a quoted name cannot trigger quadratic rescans.
     public static (int Start, int End)? FindMember(string wkt, string keyword)
     {
-        for (var start = wkt.IndexOf(keyword, StringComparison.OrdinalIgnoreCase);
-            start >= 0;
-            start = wkt.IndexOf(keyword, start + keyword.Length, StringComparison.OrdinalIgnoreCase))
+        var isInQuote = false;
+        for (var i = 0; i <= wkt.Length - keyword.Length; i++)
         {
-            var open = start + keyword.Length;
-            while (open < wkt.Length && char.IsWhiteSpace(wkt[open]))
+            var character = wkt[i];
+            if (character == '"')
             {
-                open++;
+                isInQuote = !isInQuote;
+                continue;
             }
 
-            var end = open < wkt.Length && wkt[open] == '[' ? FindMatchingBracket(wkt, open) : -1;
-            if (end > open)
+            if (isInQuote || !MatchesKeywordAt(wkt, i, keyword))
             {
-                return (start, end);
+                continue;
+            }
+
+            var open = SkipWhitespace(wkt, i + keyword.Length);
+            if (open < wkt.Length && wkt[open] == '[' && FindMatchingBracket(wkt, open) is var end && end > open)
+            {
+                return (i, end);
             }
         }
 
         return null;
+    }
+
+    private static bool MatchesKeywordAt(string wkt, int index, string keyword)
+    {
+        if (index > 0 && (char.IsLetterOrDigit(wkt[index - 1]) || wkt[index - 1] == '_'))
+        {
+            return false;
+        }
+
+        return wkt.AsSpan(index, keyword.Length).Equals(keyword.AsSpan(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int SkipWhitespace(string wkt, int index)
+    {
+        while (index < wkt.Length && char.IsWhiteSpace(wkt[index]))
+        {
+            index++;
+        }
+
+        return index;
     }
 
     private static string? ExtractFirstMember(string wkt, string keyword)

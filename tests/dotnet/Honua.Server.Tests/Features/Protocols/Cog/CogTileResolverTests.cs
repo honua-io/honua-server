@@ -59,7 +59,7 @@ public class CogTileResolverTests
 
     [UnitTest]
     [Operation(Operations.GetTile)]
-    public async Task GetTileAsync_JpegTileRequestedAsPng_ReturnsNull()
+    public async Task GetTileAsync_JpegTileRequestedAsPng_ThrowsUnsupportedSampleType()
     {
         var tileData = EncodeStandaloneJpeg();
         var rangeReader = CreateRangeReader(tileData);
@@ -76,16 +76,54 @@ public class CogTileResolverTests
             cache,
             NullLogger<CogTileResolver>.Instance);
 
-        var result = await resolver.GetTileAsync(
+        var read = async () => await resolver.GetTileAsync(
             CreateRegistration(CreateJpegMetadata(tileData.Length)),
             level: 0,
             row: 0,
             col: 0,
             RasterFormat.PNG);
 
-        result.Should().BeNull();
+        var refused = (await read.Should().ThrowAsync<CogTileRefusedException>()).Which;
+        refused.Lookup.Failure.Should().NotBeNull();
+        refused.Lookup.Failure!.Reason.Should().Be(CogTileFailureReason.UnsupportedSampleType);
         await metadataReader.Received(1).ReadMetadataAsync(
             Arg.Any<ICloudRangeReader>(), "bucket", "cog.tif", Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
+    public async Task GetTileAsync_WebMercatorCogWithUnsupportedSamples_ThrowsUnsupportedSampleType()
+    {
+        var metadata = CreateMetadata("DEFLATE", tileLength: 16) with
+        {
+            BandCount = 1,
+            PixelType = "float32",
+            PhotometricInterpretation = 1,
+        };
+        var rangeReader = CreateRangeReader([0x00]);
+        var metadataReader = Substitute.For<ICogMetadataReader>();
+        metadataReader.ReadMetadataAsync(
+                Arg.Any<ICloudRangeReader>(), "bucket", "cog.tif", Arg.Any<CancellationToken>())
+            .Returns(metadata);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var resolver = new CogTileResolver(
+            [rangeReader],
+            metadataReader,
+            Substitute.For<ICogStore>(),
+            cache,
+            NullLogger<CogTileResolver>.Instance);
+
+        var read = async () => await resolver.GetTileAsync(
+            CreateRegistration(metadata),
+            level: 0,
+            row: 0,
+            col: 0,
+            RasterFormat.PNG);
+
+        var refused = (await read.Should().ThrowAsync<CogTileRefusedException>()).Which;
+        refused.Lookup.Failure.Should().NotBeNull();
+        refused.Lookup.Failure!.Reason.Should().Be(CogTileFailureReason.UnsupportedSampleType);
+        await rangeReader.DidNotReceiveWithAnyArgs().ReadRangeAsync(default!, default!, default, default, default!, default);
     }
 
     [Theory]
@@ -328,9 +366,9 @@ public class CogTileResolverTests
             new MemoryCache(new MemoryCacheOptions()),
             NullLogger<CogTileResolver>.Instance);
 
-        var result = await resolver.GetTileAsync(CreateRegistration(metadata), 0, 0, 0, RasterFormat.PNG);
+        var read = async () => await resolver.GetTileAsync(CreateRegistration(metadata), 0, 0, 0, RasterFormat.PNG);
 
-        result.Should().BeNull();
+        (await read.Should().ThrowAsync<CogTileRefusedException>()).Which.Lookup.ReadFailed.Should().BeTrue();
         await rangeReader.DidNotReceiveWithAnyArgs().ReadRangeAsync(
             default!, default!, default, default, default!, default);
         await rangeReader.DidNotReceiveWithAnyArgs().ReadRangeAsync(
@@ -396,9 +434,9 @@ public class CogTileResolverTests
         var resolver = new CogTileResolver([rangeReader], metadataReader, Substitute.For<ICogStore>(),
             cache, NullLogger<CogTileResolver>.Instance);
 
-        var result = await resolver.GetTileAsync(CreateRegistration(metadata), 0, 0, 0, RasterFormat.JPEG);
+        var read = async () => await resolver.GetTileAsync(CreateRegistration(metadata), 0, 0, 0, RasterFormat.JPEG);
 
-        result.Should().BeNull();
+        (await read.Should().ThrowAsync<CogTileRefusedException>()).Which.Lookup.ReadFailed.Should().BeTrue();
     }
 
     [Theory]
@@ -424,7 +462,9 @@ public class CogTileResolverTests
         var resolver = new CogTileResolver([rangeReader], metadataReader, Substitute.For<ICogStore>(),
             cache, NullLogger<CogTileResolver>.Instance);
 
-        (await resolver.GetTileAsync(CreateRegistration(metadata), 0, 0, 0, RasterFormat.JPEG)).Should().BeNull();
+        var read = async () => await resolver.GetTileAsync(CreateRegistration(metadata), 0, 0, 0, RasterFormat.JPEG);
+
+        (await read.Should().ThrowAsync<CogTileRefusedException>()).Which.Lookup.ReadFailed.Should().BeTrue();
 
         await rangeReader.DidNotReceiveWithAnyArgs().ReadRangeAsync(default!, default!, default, default, default!, default);
         await rangeReader.DidNotReceiveWithAnyArgs().ReadRangeAsync(default!, default!, default, default, default);
@@ -605,7 +645,8 @@ public class CogTileResolverTests
                 TileOffsets: [16],
                 TileByteCounts: [tileLength])
         ],
-        Extent: extent ?? CreateWorldExtent());
+        Extent: extent ?? CreateWorldExtent(),
+        PhotometricInterpretation: 2);
 
     private static RasterExtent CreateWorldExtent() => new()
     {

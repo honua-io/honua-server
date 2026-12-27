@@ -377,6 +377,46 @@ public sealed class SceneAnalysisServiceTests
         await act.Should().ThrowAsync<ElevationQueryException>();
     }
 
+    [UnitTest]
+    public async Task ComputeSunShadowAsync_MaxShadowLengthExceedsCap_ThrowsInvalidGeometry()
+    {
+        var service = new SceneAnalysisService(new FlatTerrainElevationService(elevation: 0));
+
+        var act = async () => await service.ComputeSunShadowAsync(
+            LayerId,
+            new ShadowObserver { Longitude = 0, Latitude = 0, HeightMeters = 10 },
+            new SunShadowOptions
+            {
+                InstantUtc = new DateTimeOffset(2026, 3, 20, 12, 0, 0, TimeSpan.Zero),
+                MaxShadowLengthMeters = SceneAnalysisService.MaxShadowLengthMeters + 1.0
+            },
+            RasterMergeStrategy.Newest);
+
+        var exception = await act.Should().ThrowAsync<ElevationQueryException>();
+        exception.Which.FailureKind.Should().Be(ElevationFailureKind.InvalidGeometry);
+    }
+
+    [UnitTest]
+    public async Task ComputeSliceAsync_LengthExceedsCap_ThrowsInvalidGeometry()
+    {
+        var service = new SceneAnalysisService(new FlatTerrainElevationService(elevation: 0));
+
+        var act = async () => await service.ComputeSliceAsync(
+            LayerId,
+            new SlicePlane
+            {
+                StartLongitude = 0,
+                StartLatitude = 0,
+                EndLongitude = 2.0,
+                EndLatitude = 0
+            },
+            sampleCount: 10,
+            RasterMergeStrategy.Newest);
+
+        var exception = await act.Should().ThrowAsync<ElevationQueryException>();
+        exception.Which.FailureKind.Should().Be(ElevationFailureKind.InvalidGeometry);
+    }
+
     // ---- Test elevation service stubs ---------------------------------------
 
     private abstract class TerrainElevationServiceBase : IElevationService

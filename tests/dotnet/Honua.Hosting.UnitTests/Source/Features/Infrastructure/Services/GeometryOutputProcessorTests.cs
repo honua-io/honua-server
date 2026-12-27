@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Infrastructure.Services;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Services;
@@ -280,6 +281,74 @@ public sealed class GeometryOutputProcessorTests
         var typeCode = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(outputWkb.AsSpan(1, 4));
         typeCode.Should().Be(1001u);
     }
+
+    [UnitTest]
+    public void ApplyLimits_LongZigzagLine_DoesNotOverflowStackAndReturnsBoundedResult()
+    {
+        var line = CreateZigzagLine(110_000, srid: 3857);
+
+        var result = GeometryOutputProcessor.ApplyLimits(line, _simplifyLimits);
+
+        result.Should().NotBeNull();
+        result!.NumPoints.Should().Be(110_000);
+    }
+
+    [UnitTest]
+    public void ApplyLimits_ZigzagLineOnSmallStack_DoesNotRecursePerVertex()
+    {
+        var line = CreateZigzagLine(10_000, srid: 3857);
+
+        var result = SmallStackThread.Run(() => GeometryOutputProcessor.ApplyLimits(line, _simplifyLimits));
+
+        result.Should().NotBeNull();
+        result!.NumPoints.Should().Be(10_000);
+    }
+
+    [UnitTest]
+    public void ApplyLimits_LongSmoothLine_StillSimplifiesIteratively()
+    {
+        var coordinates = Enumerable.Range(0, 5_000)
+            .Select(static i => new Coordinate(i * 10d, 0d))
+            .ToArray();
+        var line = new GeometryFactory(new PrecisionModel(), 3857).CreateLineString(coordinates);
+
+        var result = GeometryOutputProcessor.ApplyLimits(line, _simplifyLimits);
+
+        result.Should().NotBeNull();
+        result!.NumPoints.Should().Be(2);
+    }
+
+    [UnitTest]
+    public void ApplyLimits_LongPolygonRing_SkipsTopologySimplifyAndStillRoundsCoordinates()
+    {
+        var ringCoordinates = Enumerable.Range(0, 4_000)
+            .Select(static i =>
+            {
+                var angle = 2 * Math.PI * i / 4_000;
+                return new Coordinate(100.1234 + (50 * Math.Cos(angle)), 100.5678 + (50 * Math.Sin(angle)));
+            })
+            .ToList();
+        ringCoordinates.Add(ringCoordinates[0].Copy());
+        var polygon = new GeometryFactory(new PrecisionModel(), 3857).CreatePolygon([.. ringCoordinates]);
+        var limits = new GeometryLimits
+        {
+            MaxVerticesPerGeometry = 0,
+            MaxCoordinatePrecision = 2,
+            SimplifyTolerance = 1d,
+        };
+
+        var result = GeometryOutputProcessor.ApplyLimits(polygon, limits);
+
+        result.Should().NotBeNull();
+        result!.NumPoints.Should().Be(ringCoordinates.Count);
+        result.Coordinate.X.Should().Be(Math.Round(ringCoordinates[0].X, 2, MidpointRounding.AwayFromZero));
+    }
+
+    private static LineString CreateZigzagLine(int vertexCount, int srid)
+        => new GeometryFactory(new PrecisionModel(), srid).CreateLineString(
+            Enumerable.Range(0, vertexCount)
+                .Select(static i => new Coordinate(i * 10d, (i % 2) * 100d))
+                .ToArray());
 
     private static Point CreatePrecisePointZ()
         => new GeometryFactory().CreatePoint(new CoordinateZ(1.123456, 2.987654, 7.5));

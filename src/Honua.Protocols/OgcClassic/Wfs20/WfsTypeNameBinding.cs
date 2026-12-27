@@ -21,6 +21,9 @@ internal static partial class WfsTypeNameBinding
 
     private const string NamespacesParameter = "NAMESPACES";
     private const string LegacyNamespaceParameter = "NAMESPACE";
+    private const int MaxServicePrefixLength = 256;
+    private const int MaxTypeNameTokens = 256;
+    private const int MaxBoundTypeNameListLength = 16_384;
 
     public static bool HasNamespaceParameters(IQueryCollection query)
         => query.ContainsKey(NamespacesParameter) || query.ContainsKey(LegacyNamespaceParameter);
@@ -68,9 +71,25 @@ internal static partial class WfsTypeNameBinding
             return localName;
         }
 
-        var servicePrefix = namespaceUri.StartsWith(ServiceNamespaceUriPrefix, StringComparison.Ordinal)
-            ? Uri.UnescapeDataString(namespaceUri[ServiceNamespaceUriPrefix.Length..])
-            : string.Empty;
+        if (!namespaceUri.StartsWith(ServiceNamespaceUriPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var rawPrefix = namespaceUri[ServiceNamespaceUriPrefix.Length..];
+        if (rawPrefix.Length > MaxServicePrefixLength * 3)
+        {
+            throw new ArgumentException(
+                $"WFS service namespace prefix exceeds the maximum allowed length of {MaxServicePrefixLength} characters.");
+        }
+
+        var servicePrefix = Uri.UnescapeDataString(rawPrefix);
+        if (servicePrefix.Length > MaxServicePrefixLength)
+        {
+            throw new ArgumentException(
+                $"WFS service namespace prefix exceeds the maximum allowed length of {MaxServicePrefixLength} characters.");
+        }
+
         return servicePrefix.Length > 0 && !string.Equals(servicePrefix, FeatureNamespacePrefix, StringComparison.Ordinal)
             ? $"{servicePrefix}:{localName}"
             : null;
@@ -78,9 +97,42 @@ internal static partial class WfsTypeNameBinding
 
     // Separators and join parentheses are kept as written.
     public static string? BindList(string? typeNames, Func<string, string?> namespaceOfPrefix)
-        => string.IsNullOrWhiteSpace(typeNames)
-            ? typeNames
-            : TypeNameToken().Replace(typeNames, match => Bind(match.Value, namespaceOfPrefix));
+    {
+        if (string.IsNullOrWhiteSpace(typeNames))
+        {
+            return typeNames;
+        }
+
+        var builder = new System.Text.StringBuilder(Math.Min(typeNames.Length, MaxBoundTypeNameListLength));
+        var position = 0;
+        var tokenCount = 0;
+        foreach (var match in TypeNameToken().EnumerateMatches(typeNames))
+        {
+            if (++tokenCount > MaxTypeNameTokens)
+            {
+                throw new ArgumentException(
+                    $"WFS typeNames list exceeds the maximum allowed count of {MaxTypeNameTokens} entries.");
+            }
+
+            AppendBounded(builder, typeNames.AsSpan(position, match.Index - position));
+            AppendBounded(builder, Bind(typeNames.Substring(match.Index, match.Length), namespaceOfPrefix));
+            position = match.Index + match.Length;
+        }
+
+        AppendBounded(builder, typeNames.AsSpan(position));
+        return builder.ToString();
+    }
+
+    private static void AppendBounded(System.Text.StringBuilder builder, ReadOnlySpan<char> value)
+    {
+        if (builder.Length + value.Length > MaxBoundTypeNameListLength)
+        {
+            throw new ArgumentException(
+                $"Bound WFS typeNames list exceeds the maximum allowed length of {MaxBoundTypeNameListLength} characters.");
+        }
+
+        builder.Append(value);
+    }
 
     [GeneratedRegex(@"[^\s,()]+")]
     private static partial Regex TypeNameToken();

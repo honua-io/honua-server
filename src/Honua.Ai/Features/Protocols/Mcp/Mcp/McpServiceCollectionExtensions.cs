@@ -252,7 +252,8 @@ internal static class McpServiceCollectionExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, RouteTool>());
         }
 
-        if (services.Any(d => d.ServiceType == typeof(Honua.Core.Features.Scene.Abstractions.ISceneCatalogReader)))
+        if (services.Any(d => d.ServiceType == typeof(Honua.Core.Features.Scene.Abstractions.ISceneCatalogReader))
+            && CapabilityFlagOptions.IsExperimentalEnabled(configuration, "scene.catalog"))
         {
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SceneTools.SceneListTool>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SceneTools.SceneGetTool>());

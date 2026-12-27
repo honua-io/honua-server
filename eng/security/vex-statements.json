@@ -53,6 +53,85 @@
       "impactStatement": "The flaw is a NULL pointer dereference in KRB-CRED parsing (make_cred_list in rd_cred.c), reached when a GSS-API acceptor accepts a security context carrying forwarded credentials from an authenticated Kerberos client. Honua never acts as a GSS-API acceptor: it offers no Negotiate or Kerberos inbound authentication, so no process in the image calls gss_accept_sec_context. Any GSS-API use is as an initiator (an operator-configured outbound database connection or a Kafka SASL/GSSAPI connection), which does not parse KRB-CRED from a peer.",
       "evidence": "No source under src/ registers the ASP.NET Core Negotiate handler (AddNegotiate, Microsoft.AspNetCore.Authentication.Negotiate) or uses NegotiateStream or server-side NegotiateAuthentication; the inbound schemes registered under src/Honua.Hosting/Features/Authentication (API keys, scoped job tokens, client certificates, operator and portal bearer tokens, JWT bearer, OpenID Connect, admin session cookies) include no Negotiate or Kerberos scheme. The executor image runs the same server plus the static docker CLI and Compose plugin, Go binaries (the Compose plugin is built with CGO_ENABLED=0); neither accepts GSS-API contexts.",
       "reviewedAt": "2026-11-23"
+    },
+    {
+      "vulnerability": "CVE-2026-131917",
+      "packages": [
+        "pkg:deb/ubuntu/libgssapi-krb5-2@1.22.1-2ubuntu4.4",
+        "pkg:deb/ubuntu/libk5crypto3@1.22.1-2ubuntu4.4",
+        "pkg:deb/ubuntu/libkrb5-3@1.22.1-2ubuntu4.4",
+        "pkg:deb/ubuntu/libkrb5support0@1.22.1-2ubuntu4.4"
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impactStatement": "The flaw is an asymmetric resource-consumption (ping-pong) denial of service against the MIT Kerberos administration daemon (kadmind) via its password-change service. Honua images ship only the Kerberos client shared libraries that the .NET runtime loads for GSS-API; no KDC or kadmind daemon, krb5-admin-server package, or password-change service is installed, so the vulnerable code is not present in the image.",
+      "evidence": "docker/runtime/stage-runtime.sh copies only libgssapi_krb5.so.2 and its ldd dependencies (libkrb5-3, libk5crypto3, libkrb5support0) into the runtime root. Neither Dockerfile, docker/Dockerfile.aot, nor docker/Dockerfile.compose-executor installs krb5-admin-server, krb5-kdc, kadmind, or krb5kdc; the compose executor adds only the docker CLI and a CGO_ENABLED=0 Compose plugin Go binary.",
+      "reviewedAt": "2026-12-26"
+    },
+    {
+      "vulnerability": "CVE-2026-35190",
+      "packages": [
+        "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impactStatement": "The flaw is an out-of-bounds read in TLS 1.3 key-share processing when a server is explicitly configured with the non-default Suite B certificate flag via SSL_CTX_set_cert_flags(). Default OpenSSL configurations are unaffected. Honua never sets Suite B certificate flags on Kestrel or any outbound TLS client, so the vulnerable branch is not reachable.",
+      "evidence": "No source under src/ calls SSL_CTX_set_cert_flags or enables Suite B TLS modes (matches for HybridTls in ComplianceOptions/InMemoryEncryptionPostureProvider/PdfComplianceReportRenderer are compliance-posture metadata only). src/Honua.Hosting/Features/Authentication/ClientCertificates/ClientCertificateTlsObservation.cs only wraps ClientCertificateValidation on HttpsConnectionAdapterOptions, and Dockerfile and docker/Dockerfile.aot bind Kestrel to Http1 (8080) and Http2 (8081).",
+      "reviewedAt": "2026-12-26"
+    },
+    {
+      "vulnerability": "CVE-2026-84785",
+      "packages": [
+        "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impactStatement": "The flaw is unbounded out-of-order STREAM fragment buffering in OpenSSL's QUIC receive path, affecting only applications explicitly configured to accept peer-initiated OpenSSL QUIC streams. Honua never uses OpenSSL's QUIC stack: serving endpoints are HTTP/1.1 and HTTP/2 (gRPC) over TCP, and .NET's System.Net.Quic uses libmsquic rather than libssl3t64, so this code path cannot execute.",
+      "evidence": "Dockerfile and docker/Dockerfile.aot set Kestrel__Endpoints__Http__Protocols=Http1 and Kestrel__Endpoints__Grpc__Protocols=Http2. No source under src/ configures QuicListener, QuicConnection, or HttpProtocols.Http3 (System.Net.Quic appears only in ShippedAssemblies.cs as a bundled runtime assembly, which targets msquic, not OpenSSL QUIC). docker/Dockerfile.compose-executor adds only Go binaries (docker CLI and CGO_ENABLED=0 Compose plugin).",
+      "reviewedAt": "2026-12-26"
+    },
+    {
+      "vulnerability": "CVE-2026-88822",
+      "packages": [
+        "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impactStatement": "The flaw is an uninitialized-memory disclosure in OpenSSL's QUIC automated peer-address detection during an SSL handshake on an already-connected socket. Honua never uses OpenSSL's QUIC stack: serving endpoints are HTTP/1.1 and HTTP/2 (gRPC) over TCP, and .NET's System.Net.Quic uses libmsquic rather than libssl3t64, so this code path cannot execute.",
+      "evidence": "Dockerfile and docker/Dockerfile.aot set Kestrel__Endpoints__Http__Protocols=Http1 and Kestrel__Endpoints__Grpc__Protocols=Http2. No source under src/ configures QuicListener, QuicConnection, or HttpProtocols.Http3 (System.Net.Quic appears only in ShippedAssemblies.cs as a bundled runtime assembly, which targets msquic, not OpenSSL QUIC). docker/Dockerfile.compose-executor adds only Go binaries (docker CLI and CGO_ENABLED=0 Compose plugin).",
+      "reviewedAt": "2026-12-26"
+    },
+    {
+      "vulnerability": "CVE-2026-95690",
+      "packages": [
+        "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impactStatement": "The flaw is excessive memory allocation in OpenSSL's DTLS handshake message reassembly; upstream notes only DTLS endpoints are affected and TLS, QUIC, and non-DTLS applications are unaffected. Honua exposes no DTLS listeners and initiates no DTLS connections, so the vulnerable code path is not reachable.",
+      "evidence": "No source under src/ or container definition under docker/ configures DTLS. Dockerfile and docker/Dockerfile.aot expose only TCP ports 8080 (HTTP/1.1) and 8081 (HTTP/2 gRPC), and outbound database, messaging, and HTTP clients use TCP TLS.",
+      "reviewedAt": "2026-12-26"
+    },
+    {
+      "vulnerability": "CVE-2026-120666",
+      "packages": [
+        "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impactStatement": "The flaw causes AES-SIV in OpenSSL's default provider to silently omit additional authenticated data (AAD) when an application passes AAD to EVP_EncryptUpdate() or EVP_DecryptUpdate() after plaintext. Standard TLS, QUIC, and CMS do not use AES-SIV in this sequence, and Honua does not call OpenSSL AES-SIV or EVP_* APIs directly, so the vulnerable path is unreachable.",
+      "evidence": "No source under src/ references AES-SIV, SivMode, EVP_EncryptUpdate, or EVP_DecryptUpdate; Honua uses managed .NET cryptography and BouncyCastle.Cryptography for application crypto, and OpenSSL is exercised only indirectly for standard TLS transport.",
+      "reviewedAt": "2026-12-26"
     }
   ]
 }
