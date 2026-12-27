@@ -29,9 +29,4 @@ internal static class FeatureServerJsonMembers
            value.TryGetInt32(out var number)
             ? number
             : null;
-
-    public static bool HasMemberOfOtherKind(JsonElement parent, string member, JsonValueKind expected)
-        => parent.TryGetProperty(member, out var value) &&
-           value.ValueKind != JsonValueKind.Null &&
-           value.ValueKind != expected;
 }
