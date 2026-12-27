@@ -75,6 +75,12 @@ internal sealed class InMemoryContentHashArtifactCache : IContentHashArtifactCac
         // Cache keys are spec-derived; the executor declares the key via
         // payload.ContentHash and we trust it without re-hashing the body.
         var bytes = payload.Bytes.ToArray();
+        if (bytes.LongLength > MaxTotalBytes)
+        {
+            throw new InvalidOperationException(
+                $"Artifact payload size ({bytes.LongLength:N0} bytes) exceeds the cache budget ({MaxTotalBytes:N0} bytes).");
+        }
+
         var producedAt = _timeProvider.GetUtcNow();
         DateTimeOffset? expiresAt = payload.Ttl is TimeSpan ttl ? producedAt + ttl : null;
 
@@ -89,16 +95,8 @@ internal sealed class InMemoryContentHashArtifactCache : IContentHashArtifactCac
         };
 
         var entry = new CacheEntry(reference, bytes);
-        var previousBytes = 0L;
-        _entries.AddOrUpdate(
-            payload.ContentHash,
-            entry,
-            (_, existing) =>
-            {
-                previousBytes = existing.Bytes.LongLength;
-                return entry;
-            });
-        Interlocked.Add(ref _totalBytes, bytes.LongLength - previousBytes);
+        var byteDelta = UpsertEntry(payload.ContentHash, entry);
+        Interlocked.Add(ref _totalBytes, byteDelta);
 
         // Opportunistically reclaim TTL-expired entries on write. Without this
         // sweep, a workload that keeps producing unique mutable-source hashes
@@ -118,6 +116,27 @@ internal sealed class InMemoryContentHashArtifactCache : IContentHashArtifactCac
         EnforceBudget();
 
         return Task.FromResult(reference);
+    }
+
+    private long UpsertEntry(string contentHash, CacheEntry entry)
+    {
+        while (true)
+        {
+            if (_entries.TryGetValue(contentHash, out var existing))
+            {
+                if (_entries.TryUpdate(contentHash, entry, existing))
+                {
+                    return entry.Bytes.LongLength - existing.Bytes.LongLength;
+                }
+
+                continue;
+            }
+
+            if (_entries.TryAdd(contentHash, entry))
+            {
+                return entry.Bytes.LongLength;
+            }
+        }
     }
 
     private bool IsExpired(CacheEntry entry)

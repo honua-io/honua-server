@@ -277,8 +277,7 @@ public static class FilterPlanCompiler
             throw new FilterPlanCompilationException("Property name cannot be empty.");
         }
 
-        var field = resource.SchemaFields.FirstOrDefault(
-            f => string.Equals(f.Name, propertyName, StringComparison.OrdinalIgnoreCase));
+        var field = resource.FindVisibleSchemaField(propertyName);
         if (field != null)
         {
             return field;

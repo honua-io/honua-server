@@ -12,9 +12,15 @@ public interface ISqlDialect
 
     string QuoteIdentifier(string identifier);
 
+    // Dialects that treat backslash as an escape character inside single-quoted literals must override this method.
     string QuoteLiteral(string literal)
     {
         ArgumentNullException.ThrowIfNull(literal);
+        if (literal.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new ArgumentException("String literal must not contain NUL characters.", nameof(literal));
+        }
+
         return "'" + literal.Replace("'", "''", StringComparison.Ordinal) + "'";
     }
 }

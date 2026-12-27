@@ -23,4 +23,18 @@ internal sealed class SnowflakeSqlDialect : ISqlDialect
 
         return SnowflakeIdentifier.Quote(identifier);
     }
+
+    public string QuoteLiteral(string literal)
+    {
+        ArgumentNullException.ThrowIfNull(literal);
+        if (literal.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new ArgumentException("String literal must not contain NUL characters.", nameof(literal));
+        }
+
+        var escaped = literal
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("'", "''", StringComparison.Ordinal);
+        return "'" + escaped + "'";
+    }
 }

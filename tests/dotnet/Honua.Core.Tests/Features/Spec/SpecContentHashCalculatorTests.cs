@@ -261,6 +261,32 @@ public class SpecContentHashCalculatorTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void ParametersContainingDelimiters_DoNotCollide()
+    {
+        var nodeA = MakeComputeNode("n1") with
+        {
+            Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["a"] = "1\x1Fb\x1E2"
+            }
+        };
+        var nodeB = MakeComputeNode("n1") with
+        {
+            Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["a"] = "1",
+                ["b"] = "2"
+            }
+        };
+
+        var hashA = SpecContentHashCalculator.Compute(GrammarV1, FamilyV1, nodeA, new Dictionary<string, string>());
+        var hashB = SpecContentHashCalculator.Compute(GrammarV1, FamilyV1, nodeB, new Dictionary<string, string>());
+
+        Assert.NotEqual(hashA, hashB);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void HashBytes_ReturnsLowercaseHex()
     {
         var bytes = "hello"u8;
