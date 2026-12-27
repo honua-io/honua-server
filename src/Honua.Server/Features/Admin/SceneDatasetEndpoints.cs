@@ -287,6 +287,12 @@ internal static partial class SceneDatasetEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict,
                 "Another scene dataset with this name already exists.");
         }
+        catch (SceneDatasetConcurrencyException ex)
+        {
+            SceneDatasetEndpointsLog.SceneUpdateConflict(logger, existing.Id, ex.Message);
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict,
+                "Scene dataset was modified by another request. Reload and retry with the latest revision.");
+        }
         catch (SceneStorageReclaimedException ex)
         {
             SceneDatasetEndpointsLog.SceneUpdateConflict(logger, existing.Id, ex.Message);
@@ -480,6 +486,7 @@ internal static partial class SceneDatasetEndpoints
         TilesetFileName = record.TilesetFileName,
         Extent = SceneIngestRequestHelpers.ToExtentDto(record.Extent),
         Crs = record.Crs,
+        SourceLayerId = record.SourceLayerId,
         CachePolicy = ToDto(record.CachePolicy),
         EditionGate = record.EditionGate,
         RequiresAuth = record.RequiresAuth,

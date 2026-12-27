@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Data;
+using System.Diagnostics;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
@@ -19,6 +20,34 @@ internal sealed partial class PostgresVersionManager
     public async Task<VersionDifferencesResult> GetDifferencesAsync(
         VersionDifferencesRequest request,
         CancellationToken cancellationToken = default)
+    {
+        var started = Stopwatch.GetTimestamp();
+        using var activity = PostgresVersionManagerTelemetry.StartActivity("Version.Differences", request.VersionId, _lockScope);
+
+        try
+        {
+            var (result, outcome) = await GetDifferencesCoreAsync(request, cancellationToken).ConfigureAwait(false);
+            TagAndRecordDifferences(activity, request.VersionId, (result, outcome, started));
+            return result;
+        }
+        catch (Exception ex)
+        {
+            activity?.SetTag("honua.version.outcome", "error");
+            activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
+            PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+            {
+                Operation = "differences",
+                Outcome = "error",
+                Duration = Stopwatch.GetElapsedTime(started),
+            });
+            throw;
+        }
+    }
+
+    [RequiresPublishedLayerScope]
+    private async Task<(VersionDifferencesResult Result, string Outcome)> GetDifferencesCoreAsync(
+        VersionDifferencesRequest request,
+        CancellationToken cancellationToken)
     {
         ValidateDifferencesRequest(request);
 
@@ -37,7 +66,7 @@ internal sealed partial class PostgresVersionManager
         var operations = ExpandDifferenceOperations(request.DifferenceTypes);
         if (operations.Length == 0 || request.LayerIds is { Count: 0 })
         {
-            return EmptyDifferences(fromMoment, toMoment);
+            return (EmptyDifferences(fromMoment, toMoment), "empty");
         }
 
         var filter = new DifferencesQueryFilter
@@ -49,8 +78,31 @@ internal sealed partial class PostgresVersionManager
             Offset = request.Offset,
             Limit = request.Limit,
         };
-        var page = new DifferencesPageContext(filter, fromMoment, toMoment);
-        return await QueryDifferencesPageAsync(transaction, page, cancellationToken).ConfigureAwait(false);
+        var result = await QueryDifferencesPageAsync(transaction, new DifferencesPageContext(filter, fromMoment, toMoment), cancellationToken)
+            .ConfigureAwait(false);
+        return (result, "ok");
+    }
+
+    private void TagAndRecordDifferences(
+        Activity? activity,
+        Guid versionId,
+        (VersionDifferencesResult Result, string Outcome, long Started) info)
+    {
+        activity?.SetTag("honua.version.from_moment", info.Result.FromMoment);
+        activity?.SetTag("honua.version.to_moment", info.Result.ToMoment);
+        activity?.SetTag("honua.version.returned_count", info.Result.Differences.Length);
+        activity?.SetTag("honua.version.total_count", info.Result.TotalCount);
+        activity?.SetTag("honua.version.exceeded_transfer_limit", info.Result.ExceededTransferLimit);
+        activity?.SetTag("honua.version.outcome", info.Outcome);
+        activity?.SetStatus(ActivityStatusCode.Ok);
+        PostgresVersionManagerTelemetry.RecordOperation(new PostgresVersionManagerTelemetry.OperationMetric
+        {
+            Operation = "differences",
+            Outcome = info.Outcome,
+            Duration = Stopwatch.GetElapsedTime(info.Started),
+        });
+        PostgresVersionManagerTelemetry.RecordDifferencesReturned(info.Result.Differences.Length);
+        PostgresVersionManagerTelemetry.LogDifferencesQueried(_logger, versionId, info.Result);
     }
 
     private static async Task<NpgsqlTransaction> BeginReadOnlySnapshotAsync(

@@ -3,13 +3,11 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Security.Claims;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
@@ -714,28 +712,8 @@ internal sealed class ImageServerTileHandler
     // cache key partitions by style even though a non-default style cannot currently be requested.
     private const string DefaultStyleId = "default";
 
-    // Derives the tenant/auth discriminator folded into the tile cache key. Tenant context must
-    // vary the key even for anonymous requests because a configured default tenant can still scope
-    // catalog and raster access. The value is hashed by ImageServerTileCacheKey and is never exposed
-    // in the object path.
+    // Derives the tenant, schema, and caller-identity discriminator folded into the tile cache key.
     internal static string ResolveTenantAuthKey(HttpContext context)
-    {
-        var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId ?? string.Empty;
-        var principal = context.User;
-        var identity = principal.Identity;
-        var principalId = identity?.IsAuthenticated == true
-            ? principal.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? principal.FindFirstValue("sub")
-                ?? identity.Name
-                ?? string.Empty
-            : string.Empty;
-        var authenticationType = identity?.IsAuthenticated == true
-            ? identity.AuthenticationType ?? string.Empty
-            : string.Empty;
-
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"tenant:{tenantId.Length}:{tenantId}|auth:{authenticationType.Length}:{authenticationType}|principal:{principalId.Length}:{principalId}");
-    }
+        => ImageServerTileCacheKey.ResolveTenantAuthKey(context);
 
 }

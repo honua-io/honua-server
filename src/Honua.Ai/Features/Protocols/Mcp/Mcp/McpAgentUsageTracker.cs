@@ -107,8 +107,7 @@ internal sealed partial class McpAgentUsageTracker
     internal static string? ExtractIntentHint(JsonElement? arguments)
         => arguments is { ValueKind: JsonValueKind.Object } obj
             && obj.TryGetProperty("intent", out var value)
-            && value.ValueKind == JsonValueKind.String
-                ? value.GetString()
+                ? McpModernProtocol.TryGetString(value)
                 : null;
 
     internal static long EstimateReturnedBytes(McpToolsCallResult result)
@@ -224,13 +223,17 @@ internal sealed partial class McpAgentUsageTracker
 
     private static string? TryReadBoundedToken(JsonElement obj, string key)
     {
-        if (!obj.TryGetProperty(key, out var value)
-            || value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
+        if (!obj.TryGetProperty(key, out var value))
         {
             return null;
         }
 
-        var raw = value.ToString().Trim();
+        var raw = value.ValueKind switch
+        {
+            JsonValueKind.String => McpModernProtocol.TryGetString(value)?.Trim(),
+            JsonValueKind.Number => value.ToString().Trim(),
+            _ => null,
+        };
         return !string.IsNullOrEmpty(raw) && raw.Length <= 128 ? raw : null;
     }
 

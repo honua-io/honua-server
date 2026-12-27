@@ -22,8 +22,10 @@ public sealed partial class ODataBatchHandlerTests
     public async Task ProcessBatchAsync_PatchOmittingTheSubtypeField_IsJudgedByTheStoredSubtypesDomain(string name, int expectedStatus)
     {
         var (reader, writer, _, _, _) = CreateTrackedStores();
-        reader.GetAsync(1, 42, Arg.Any<CancellationToken>()).Returns(Task.FromResult<Feature?>(
-            Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("name", "Before").Add("kind", 2L))));
+        var stored = Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("name", "Before").Add("kind", 2L));
+        reader.GetAsync(1, 42, Arg.Any<CancellationToken>()).Returns(Task.FromResult<Feature?>(stored));
+        reader.QueryAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(QueryResult<Feature>.Create(1, ImmutableArray.Create(stored))));
         var context = CreateContext(reader, writer, SubtypedCities(), "alice", EditorRoles, ["editor"]);
 
         var response = await CreateSut(reader, writer).ProcessBatchAsync(

@@ -91,6 +91,22 @@ public sealed class LayerOpenApiContractTests
         Assert.Null(withoutIndex?.ServiceLayerIndex);
     }
 
+    [UnitTest]
+    public void UpdateAccessPolicyRequest_OpenApiSpec_DeclaresExpectedMetadataEtagAndConflict()
+    {
+        using var spec = LoadSpec();
+        var root = spec.RootElement;
+        var props = root.GetProperty("components").GetProperty("schemas")
+            .GetProperty("UpdateAccessPolicyRequest").GetProperty("properties");
+
+        Assert.True(props.TryGetProperty("expectedMetadataEtag", out var etag));
+        Assert.Equal("string", etag.GetProperty("type").GetString());
+        Assert.True(etag.GetProperty("nullable").GetBoolean());
+        Assert.Contains("GET /services/{serviceName}/settings", etag.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.True(root.GetProperty("paths").GetProperty("/services/{serviceName}/access-policy")
+            .GetProperty("put").GetProperty("responses").TryGetProperty("409", out _));
+    }
+
     private static PublishedLayerSummary CreateSummary(int? serviceLayerIndex, long? metadataRevision) => new()
     {
         StorageLayerId = 1,
