@@ -1,13 +1,16 @@
 ---
 type: reference
 title: "SQL Server provider"
-description: "Serve SQL Server geometry and geography tables as read-only feature layers in place, including Azure SQL and managed instances."
+description: "Serve SQL Server geometry and geography tables as feature layers in place (read-only by default, opt-in transactional editing for external AWS RDS connections)."
 ---
 # SQL Server provider
 
-Honua exposes SQL Server (`geometry` and `geography`) tables as read-only feature layers
-through the shared `IFeatureDataProvider` seam. SQL Server is the Tier 1 enterprise backend
-for organizations standardized on Microsoft data platforms.
+Honua exposes SQL Server (`geometry` and `geography`) tables as feature layers
+through the shared `IFeatureDataProvider` seam. Layers are read-only by default; opt-in
+transactional editing for bound external AWS RDS SQL Server connections is gated by
+`SqlServer:EnableTransactionalEditing` (default `false`) and a non-empty
+`HONUA_AWS_SECRETS_VPCE_DNS` environment variable. SQL Server is the Tier 1 enterprise
+backend for organizations standardized on Microsoft data platforms.
 
 The default Honua image includes only the PostGIS store. To serve from this provider, use the JIT
 full variant (`nightly-jit-full`, `nightly-jit-<sha7>-full` or a release's `-ecs-jit-full` tag) or
@@ -15,17 +18,20 @@ build with `HONUA_STORE_PROFILE=full`. The default image refuses this provider's
 connections and names the full variant; see
 [data-store variants](../../../guides/operate/nightly-images.md#data-store-variants).
 
-This page describes the **read/query slice**. Edits, native MVT, native
-FlatGeobuf/Geobuf/GML, statistics aggregates, and admin UI integration are deliberately
-out of scope.
+This page describes the **read/query slice** and the gated **transactional editing** path for
+bound AWS Secrets Manager connections. Native MVT, native FlatGeobuf/Geobuf/GML, statistics
+aggregates, and admin UI integration are deliberately out of scope.
 
 ## Protocol routing
 
 OData collection queries, counts, and streaming responses resolve this provider per layer from the
 Metadata v2 storage binding. Providers without native streaming use the same routed reader through
 a bounded, materialized page; Honua never falls back to the primary provider for that layer.
-This provider is read-only, so OData create/update/delete requests (including `$batch` mutations)
-return `501 ProviderWriteNotSupported` instead of dispatching to the primary provider.
+By default this provider is read-only (`IFeatureDataProvider.Writer` is `null`), so OData
+create/update/delete requests (including `$batch` mutations) return `501 ProviderWriteNotSupported`
+instead of dispatching to the primary provider. When `SqlServer:EnableTransactionalEditing=true`
+is set for an eligible bound AWS RDS connection, edits execute through the per-binding writer;
+see [Configuration](#configuration) and [Testing](#testing).
 
 OGC API Tiles raster (`f=png`) tile requests resolve this provider per collection the same way,
 through the provider router; Honua never falls back to the primary provider for a routed
@@ -53,7 +59,7 @@ default spatial features that ship with SQL Server.
 
 The provider is **not** suitable for:
 
-- Editable feature layers (use the PostgreSQL provider).
+- Unbound editable feature layers or deployments without `SqlServer:EnableTransactionalEditing=true` and an eligible AWS Secrets Manager connection binding (use the PostgreSQL provider).
 - Native MVT, FlatGeobuf, Geobuf, or GML emission (the in-process formatter handles these).
 - Statistics, top-features, date bins, value bins, H3 aggregations, temporal extents,
   spatial analytics, or KNN/distance filters — these throw `NotSupportedException` and are
@@ -80,6 +86,8 @@ DuckDB) and is selected per-layer based on the layer's `DataConnection` provider
 |---|---|---|
 | `SqlServer:Enabled` | `true` | Set to `false` to skip provider registration even if the assembly is referenced. |
 | `SqlServer:ConnectionString` | _none_ | Default connection string used when a layer's secure connection is unavailable. Prefer secret-store references in production. |
+| `SqlServer:EnableTransactionalEditing` | `false` | Opt-in gate enabling per-binding transactional edits (`CreateWriterForBinding`) for active `sqlserver` connections backed by `aws:secretsmanager:` references (with `ConnectionStringEncrypted` unset). Also requires `HONUA_AWS_SECRETS_VPCE_DNS` to be set. Top-level `IFeatureDataProvider.Writer` remains `null`. |
+| `HONUA_AWS_SECRETS_VPCE_DNS` (env var) | _none_ | Required private Secrets Manager VPC endpoint DNS name for transactional editing. `EditingEnabled` stays `false` (and `CreateWriterForBinding` returns `null`) when this variable is unset or whitespace. |
 | `SqlServer:CommandTimeoutSeconds` | `60` | Per-command timeout in seconds. Must be positive. |
 
 Connection pooling is handled by `Microsoft.Data.SqlClient` internally; the provider opens
@@ -126,7 +134,7 @@ through the shared exception pipeline.
 | `IFeatureReader.GetTemporalExtentAsync` | Not supported | Throws `NotSupportedException`. |
 | `IFeatureReader.QueryTopFeaturesAsync` | Not supported | Throws `NotSupportedException`. |
 | `IFeatureReader.QueryDateBinsAsync` / `QueryBinsAsync` / `QueryH3Async` | Not supported | Throws `NotSupportedException`. |
-| Edits (Create/Update/Delete) | Not supported | `IFeatureDataProvider.Writer` is `null`. |
+| Edits (Create/Update/Delete) | Opt-in (gated) | Top-level `IFeatureDataProvider.Writer` is `null`. `CreateWriterForBinding` returns a transactional writer only when `SqlServer:EnableTransactionalEditing=true`, `HONUA_AWS_SECRETS_VPCE_DNS` is set to a non-whitespace value, and the layer uses an active `sqlserver` connection with `SecretType=aws`, an `aws:secretsmanager:` `SecretRef`, and no inline `ConnectionStringEncrypted`. |
 
 ### Spatial Filters
 
@@ -199,7 +207,7 @@ protected ARM64 Native AOT qualification gate; see the
 
 ## Limitations and Known Gaps
 
-- **Read-only.** Edits, transactions, and applyEdits are not implemented.
+- **Read-only by default.** Top-level `IFeatureDataProvider.Writer` is `null`. Transactional editing is opt-in via `SqlServer:EnableTransactionalEditing=true` plus a non-whitespace `HONUA_AWS_SECRETS_VPCE_DNS`, and is restricted to active `sqlserver` connections using `aws:secretsmanager:` secret references (with `ConnectionStringEncrypted` unset); see [Testing](#testing) for the ARM64 Native AOT qualification gate.
 - **No native output formats.** MVT/FlatGeobuf/Geobuf/GML are produced by the shared
   in-process formatters using the WKB returned by SELECT.
 - **No reprojection on output.** `OutputSrid` is ignored; results are returned in the

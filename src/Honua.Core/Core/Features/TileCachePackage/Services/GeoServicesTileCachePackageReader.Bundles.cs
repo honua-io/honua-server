@@ -13,6 +13,39 @@ public sealed partial class GeoServicesTileCachePackageReader
     // The decompressed limit leaves about 200 bytes for each of this many tiles, less than a usual tile needs.
     private const int MaxTiles = 10_000_000;
 
+    internal const long MaxCompressionRatio = 200;
+
+    // Sparse Compact Cache V2 bundles carry a 128 KiB index that compresses heavily when mostly empty.
+    internal const long CompressionRatioCheckMinBytes = 1024 * 1024;
+
+    private sealed class BoundedEntrySpec
+    {
+        public required string Name { get; init; }
+        public required long DeclaredLength { get; init; }
+        public required long CompressedLength { get; init; }
+        public required int MaxEntryBytes { get; init; }
+    }
+
+    private static void EnsureCompressionRatio(
+        BoundedEntrySpec spec,
+        long uncompressedBytes,
+        long archiveLength)
+    {
+        if (spec.CompressedLength < 0 || uncompressedBytes <= CompressionRatioCheckMinBytes)
+        {
+            return;
+        }
+
+        var effectiveCompressed = Math.Min(spec.CompressedLength, archiveLength);
+        if (effectiveCompressed <= 0 ||
+            (effectiveCompressed <= long.MaxValue / MaxCompressionRatio &&
+             uncompressedBytes > effectiveCompressed * MaxCompressionRatio))
+        {
+            throw new InvalidDataException(
+                $"Tile-cache entry '{spec.Name}' exceeds the maximum compression ratio of {MaxCompressionRatio}:1.");
+        }
+    }
+
     private sealed record BundleSelection(ZipArchive Archive, TileCachePackageDescriptor Descriptor, (int Min, int Max) Zoom);
 
     private readonly record struct BundleOrigin(int Level, int Row, int Column);

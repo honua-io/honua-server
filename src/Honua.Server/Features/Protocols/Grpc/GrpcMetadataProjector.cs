@@ -50,6 +50,17 @@ internal static class GrpcMetadataProjector
     }
 
     private static Proto.AttributeValue ExactValue(JsonElement value, MetadataV2FieldType fieldType)
+        => TryExactValue(value, fieldType)
+            ?? throw new RpcException(new Status(StatusCode.FailedPrecondition,
+                "Exact metadata value does not match its declared type."));
+
+    private static Proto.AttributeValue DomainValue(JsonElement value, MetadataV2FieldType? fieldType)
+        => value.ValueKind != JsonValueKind.Null &&
+           fieldType is MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset
+            ? TryExactValue(value, fieldType.Value) ?? Value(value)
+            : Value(value, fieldType);
+
+    private static Proto.AttributeValue? TryExactValue(JsonElement value, MetadataV2FieldType fieldType)
     {
         try
         {
@@ -57,8 +68,12 @@ internal static class GrpcMetadataProjector
             {
                 JsonValueKind.String => value.GetString()!,
                 JsonValueKind.Number when fieldType == MetadataV2FieldType.Decimal => value.GetRawText(),
-                _ => throw new ArgumentException("Exact metadata values must match their declared type.")
+                _ => null
             };
+            if (text is null)
+            {
+                return null;
+            }
             if (fieldType == MetadataV2FieldType.Decimal)
             {
                 _ = ExactAttributeValues.ParseDecimal(text);
@@ -69,8 +84,7 @@ internal static class GrpcMetadataProjector
         }
         catch (Exception exception) when (exception is ArgumentException or ExactValueRangeException)
         {
-            throw new RpcException(new Status(StatusCode.FailedPrecondition,
-                "Exact metadata value does not match its declared type."));
+            return null;
         }
     }
 
@@ -84,7 +98,7 @@ internal static class GrpcMetadataProjector
         };
         if (domain.Type.Equals("range", StringComparison.OrdinalIgnoreCase) && domain.Range is { Count: 2 } range)
         {
-            result.Range = new() { Minimum = Value(range[0], fieldType), Maximum = Value(range[1], fieldType) };
+            result.Range = new() { Minimum = DomainValue(range[0], fieldType), Maximum = DomainValue(range[1], fieldType) };
         }
         else if (domain.Type.Equals("codedValue", StringComparison.OrdinalIgnoreCase) ||
                  domain.Type.Equals("codedValues", StringComparison.OrdinalIgnoreCase))
@@ -92,7 +106,7 @@ internal static class GrpcMetadataProjector
             result.CodedValues = new();
             result.CodedValues.Values.AddRange(domain.CodedValues.Select(value => new Proto.DomainCodedValue
             {
-                Code = Value(value.Code, fieldType),
+                Code = DomainValue(value.Code, fieldType),
                 Name = value.Name
             }));
         }

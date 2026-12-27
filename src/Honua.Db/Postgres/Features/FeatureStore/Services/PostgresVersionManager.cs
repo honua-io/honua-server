@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -17,6 +18,7 @@ internal sealed record PostgresVersionManagerOptions
     public string? SchemaName { get; init; }
     public IVersionLock? VersionLock { get; init; }
     public LayerReadSecurityResolver? ReadSecurity { get; init; }
+    public ILogger? Logger { get; init; }
 }
 
 internal sealed partial class PostgresVersionManager : IVersionManager
@@ -33,6 +35,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
     private readonly IVersionLock _versionLock;
     private readonly string _lockScope;
     private readonly LayerReadSecurityResolver? _readSecurity;
+    private readonly ILogger? _logger;
 
     public PostgresVersionManager(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -51,6 +54,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         _schemaName = options.SchemaName;
         _versionLock = options.VersionLock ?? new InProcessVersionLock();
         _readSecurity = options.ReadSecurity;
+        _logger = options.Logger;
         // The version registry is scoped to the schema, so the schema name is the natural lock service
         // scope; the version id makes the key globally unique within it.
         _lockScope = string.IsNullOrWhiteSpace(options.SchemaName) ? "honua.versioning" : options.SchemaName!;

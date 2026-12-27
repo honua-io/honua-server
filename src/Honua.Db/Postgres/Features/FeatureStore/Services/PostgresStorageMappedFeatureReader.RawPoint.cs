@@ -201,7 +201,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         // A direct page preserves the physical column types. Branch and deep seek
         // pages can involve a UNION. Whole-row and system columns are not fields
         // of the relation's composite type, and decimals use an explicit cast.
-        if (!_mapping.IsSourceBacked || string.IsNullOrWhiteSpace(_mapping.SchemaName) ||
+        if (!_mapping.IsSourceBacked || _mapping.IsSqlQuery || string.IsNullOrWhiteSpace(_mapping.SchemaName) ||
             query.VersionContext is { IsDefault: false } || query.Limit is not > 0 ||
             query.Offset is >= MinKeySeekOffset)
         {

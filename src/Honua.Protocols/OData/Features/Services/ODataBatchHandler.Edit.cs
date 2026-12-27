@@ -158,9 +158,9 @@ internal sealed partial class ODataBatchHandler
             geometry = null;
         }
 
-        var attributes = existing.HasValue
-            ? new Dictionary<string, object?>(existing.Value.Attributes, StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        // Send only validated submitted attributes; PATCH sets PreserveOmittedMaskedAttributes
+        // so untouched stored values (including numbers outside Int64/double) stay verbatim.
+        var attributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
         var exactAttributes = ODataExactNumbers.Read(payload.Attributes, layer.Resource);
         var submittedAttributes = existing.HasValue

@@ -130,6 +130,7 @@ internal sealed partial class FileBackedLicenseService :
     {
         LicenseAlertEvent? transitionAlert = null;
         List<LicenseAlertEvent>? warningAlerts = null;
+        CancellationTokenSource? cancellationToCancel = null;
         LicenseSnapshot snapshot;
         lock (_runtimeLock)
         {
@@ -144,14 +145,14 @@ internal sealed partial class FileBackedLicenseService :
                 snapshot.ValidationState == LicenseValidationState.Valid &&
                 snapshot.ExpiresAt <= now)
             {
-                (snapshot, transitionAlert) = ExpireSignedSnapshotLocked(snapshot, now);
+                (snapshot, transitionAlert, cancellationToCancel) = ExpireSignedSnapshotLocked(snapshot, now);
             }
             else if (snapshot.InGracePeriod &&
                 snapshot.GraceDeadline is { } graceDeadline &&
                 graceDeadline <= now)
             {
                 var reason = snapshot.GraceReason ?? "transient-revalidation-fault";
-                (snapshot, transitionAlert) = TransitionToGraceExpiredLocked(new GraceTransition(reason, graceDeadline, now));
+                (snapshot, transitionAlert, cancellationToCancel) = TransitionToGraceExpiredLocked(new GraceTransition(reason, graceDeadline, now));
             }
             else
             {
@@ -159,6 +160,7 @@ internal sealed partial class FileBackedLicenseService :
             }
         }
 
+        CancelOperations(cancellationToCancel);
         DispatchAlertIfPresent(transitionAlert);
         DispatchAlerts(warningAlerts);
         return snapshot;
@@ -377,7 +379,7 @@ internal sealed partial class FileBackedLicenseService :
         var result = ValidateLicenseData(licenseData, options, trust.Keys);
         var rejection = result.Snapshot.ValidationState != LicenseValidationState.Valid
             ? $"License validation failed: {result.Snapshot.ValidationState} ({result.Reason})."
-            : OlderThanLicenseInForce(result.Snapshot);
+            : ConfiguredEditionMismatch(result.Snapshot, options) ?? OlderThanLicenseInForce(result.Snapshot);
         if (rejection is not null)
         {
             LicenseRuntimeLog.LicenseUploadRejected(_logger, rejection);
@@ -419,6 +421,11 @@ internal sealed partial class FileBackedLicenseService :
                 "License applied to the persisted upload override; the LicensePath mirror could not be updated. See server logs for details.");
         }
     }
+
+    private static string? ConfiguredEditionMismatch(LicenseSnapshot uploaded, LicenseOptions options)
+        => options.Edition is { } requiredEdition && uploaded.Edition < requiredEdition
+            ? $"License validation failed: uploaded license edition {uploaded.Edition} is lower than configured edition {requiredEdition}."
+            : null;
 
     // An upload may not roll back to a license issued before the one in force; the persisted upload keeps that across
     // restarts. An expired or revoked license in force still counts: its signature verified, so its issue time is trusted.
@@ -749,6 +756,7 @@ internal sealed partial class FileBackedLicenseService :
     {
         LicenseAlertEvent? recoveryAlert = null;
         List<LicenseAlertEvent>? warningAlerts = null;
+        CancellationTokenSource? cancellationToCancel = null;
         lock (_runtimeLock)
         {
             if (_disposed)
@@ -765,18 +773,20 @@ internal sealed partial class FileBackedLicenseService :
             var blocked = snapshot.Edition > HonuaEdition.Community && !snapshot.IsValid;
             if (blocked)
             {
-                CancelOperations();
+                cancellationToCancel = ScheduleOperationCancellationLocked();
             }
-            else if (_operationCancellation.IsCancellationRequested)
+            else if (_operationCancellation.IsCancellationRequested || _operationCancellationScheduled)
             {
                 _retiredCancellations.Add(_operationCancellation);
                 _operationCancellation = new CancellationTokenSource();
+                _operationCancellationScheduled = false;
             }
 
             UpdateExpiryTimerLocked(snapshot, now);
             warningAlerts = EvaluateExpiryWarningsLocked(snapshot, now);
         }
 
+        CancelOperations(cancellationToCancel);
         DispatchAlertIfPresent(recoveryAlert);
         DispatchAlerts(warningAlerts);
     }

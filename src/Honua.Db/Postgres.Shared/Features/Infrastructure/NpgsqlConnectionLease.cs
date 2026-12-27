@@ -12,11 +12,13 @@ namespace Honua.Db.Postgres.Features.Infrastructure;
 internal readonly struct NpgsqlConnectionLease : IAsyncDisposable
 {
     private readonly DbConnection? _owner;
+    private readonly bool _ownsTransaction;
 
     public NpgsqlConnectionLease(DbConnection owner, NpgsqlConnection connection)
     {
         _owner = owner ?? throw new ArgumentNullException(nameof(owner));
         Connection = connection ?? throw new ArgumentNullException(nameof(connection));
+        _ownsTransaction = false;
     }
 
     internal NpgsqlConnectionLease(NpgsqlConnection connection, NpgsqlTransaction transaction)
@@ -24,6 +26,23 @@ internal readonly struct NpgsqlConnectionLease : IAsyncDisposable
         _owner = null;
         Connection = connection;
         Transaction = transaction;
+        _ownsTransaction = false;
+    }
+
+    private NpgsqlConnectionLease(DbConnection? owner, NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        _owner = owner;
+        Connection = connection;
+        Transaction = transaction;
+        _ownsTransaction = true;
+    }
+
+    internal static NpgsqlConnectionLease WithOwnedTransaction(
+        NpgsqlConnectionLease owner,
+        NpgsqlTransaction transaction)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        return new NpgsqlConnectionLease(owner._owner, owner.Connection, transaction);
     }
 
     internal NpgsqlTransaction? Transaction { get; }
@@ -40,5 +59,21 @@ internal readonly struct NpgsqlConnectionLease : IAsyncDisposable
         CancellationToken cancellationToken = default)
         => Connection.BeginTransactionAsync(isolationLevel, cancellationToken);
 
-    public ValueTask DisposeAsync() => _owner?.DisposeAsync() ?? ValueTask.CompletedTask;
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_ownsTransaction && Transaction is not null)
+            {
+                await Transaction.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (_owner is not null)
+            {
+                await _owner.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
 }

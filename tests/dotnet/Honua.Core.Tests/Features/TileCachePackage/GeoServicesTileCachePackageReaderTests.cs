@@ -189,6 +189,7 @@ public sealed class GeoServicesTileCachePackageReaderTests
         // Combined with a typical offset, bit 63 of the Int64 index entry is set,
         // making it negative — the arithmetic-shift bug produces a negative size.
         var tileContent = new byte[8_388_608];
+        new Random(42).NextBytes(tileContent);
         tileContent[0] = 0xAB;
         tileContent[^1] = 0xCD;
 

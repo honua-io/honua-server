@@ -7,7 +7,7 @@ description: "Establishes OGC 3D Tiles 1.1 as the canonical hosted scene format,
 
 ## Status
 
-Accepted (2026-08-22); amended 2026-12-21. Tracked by
+Accepted (2026-08-22); amended 2026-12-21, 2026-12-26. Tracked by
 [#3278](https://github.com/honua-io/honua-server/issues/3278) and the 3D epic
 [#3249](https://github.com/honua-io/honua-server/issues/3249). This ADR is the
 architecture input to the 2026.1 capability truth pass in
@@ -25,6 +25,21 @@ any deferred capability to implemented.
 >   Studio per [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).
 > - Competitor prose flagged by `scripts/ci/competitor-terms.v1.json` has been
 >   neutralized.
+
+> **Amendment (2026-12-26):** Verified against `origin/trunk`.
+> - Corrects the stale 2026-12-21 note on I3S geometry: `II3sSceneResourceProvider`
+>   has a production implementation, `HostedI3sSceneResourceProvider`
+>   (`src/Honua.Scene/Assets/HostedI3sSceneResourceProvider.cs`), registered as a
+>   singleton in `src/Honua.Protocols/Scene/SceneServiceCollectionExtensions.cs`.
+>   It decodes hosted `.b3dm`/`.glb` tilesets into I3S node geometry, attributes,
+>   materials, PNG/JPEG textures, and statistics under both
+>   `/rest/services/{sceneId}/SceneServer/...` and `/scenes/{sceneId}/SceneServer/...`
+>   within the documented I3S scene limits.
+> - `ISceneNodeGeometryProvider` remains an optional unregistered extension hook;
+>   when absent, `I3sSceneServerEndpoints` uses `II3sSceneResourceProvider` for
+>   hosted scenes. `serve.i3s-scene` remains Enterprise-gated (`402` when
+>   unlicensed) and Experimental (off by default until
+>   `Capabilities:Experimental:serve.i3s-scene:Enabled=true`).
 
 ## Context
 
