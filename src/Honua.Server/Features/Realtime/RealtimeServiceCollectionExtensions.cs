@@ -6,7 +6,7 @@ using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Infrastructure.Authentication;
 using Honua.Core.Features.Realtime;
 using Honua.Infrastructure.Abstractions;
-using Honua.Server.Features.Streaming;
+using Honua.Infrastructure.Realtime;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;

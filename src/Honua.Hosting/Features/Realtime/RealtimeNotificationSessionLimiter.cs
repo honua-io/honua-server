@@ -4,11 +4,12 @@
 using System.Globalization;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
-using Honua.Infrastructure.Realtime;
 using Honua.Infrastructure.Security;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
-namespace Honua.Server.Features.Streaming;
+namespace Honua.Infrastructure.Realtime;
 
 internal readonly record struct RealtimeNotificationSessionLimits(
     int MaxPerPrincipal,
