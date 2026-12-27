@@ -10,12 +10,26 @@ namespace Honua.Core.Queries.Filters.OData;
 
 public sealed class ODataFilterParser
 {
+    public const int MaxQueryFilterLength = FilterParserGuard.MaxFilterTextLength;
+    public const int MaxDirectInputLength = FilterParserGuard.MaxDirectFilterInputLength;
+
     private IReadOnlyList<ODataFilterToken> _tokens = [];
     private int _position;
     private int _expressionDepth;
     private readonly HashSet<BinaryExpression> _stringPredicates = new(ReferenceEqualityComparer.Instance);
 
     public FilterExpression Parse(string filter) => ParseCore(filter, requireBooleanPredicate: true);
+
+    public FilterExpression ParseQueryFilter(string filter)
+    {
+        if (string.IsNullOrWhiteSpace(filter))
+        {
+            throw new ArgumentException("OData filter cannot be null or empty.", nameof(filter));
+        }
+
+        EnsureWithinGuard(() => FilterParserGuard.EnsureFilterTextLength(filter), position: 0);
+        return ParseCore(filter, requireBooleanPredicate: true);
+    }
 
     public FilterExpression ParseOrderExpression(string expression) =>
         ParseCore(expression, requireBooleanPredicate: false);
@@ -26,6 +40,8 @@ public sealed class ODataFilterParser
         {
             throw new ArgumentException("OData filter cannot be null or empty.", nameof(filter));
         }
+
+        EnsureWithinGuard(() => FilterParserGuard.EnsureDirectFilterInputLength(filter), position: 0);
 
         var lexer = new ODataFilterLexer(filter);
         _tokens = lexer.Tokenize();
@@ -39,26 +55,25 @@ public sealed class ODataFilterParser
             throw new ODataFilterParseException("Unexpected token after end of expression", Current().Position);
         }
 
-        // The OData spec requires $filter to be a boolean expression. A bare literal
-        // or a bare property reference (e.g. "$filter=invalid_syntax") is not a valid
-        // filter — the translator would otherwise silently coerce it into an unbounded
-        // attribute lookup and return 200 with all features instead of rejecting the
-        // request as malformed. Reject up-front for a clearer 400.
-        // $orderby sorts by the value itself, so a bare property stays valid there.
-        if (requireBooleanPredicate && expression is PropertyReference or Literal)
+        if (requireBooleanPredicate)
+        {
+            EnsureBooleanFilterPredicate(expression);
+        }
+
+        EnsureWithinGuard(() => FilterParserGuard.EnsureExpressionTree(expression), position: 0);
+        return expression;
+    }
+
+    private static void EnsureBooleanFilterPredicate(FilterExpression expression)
+    {
+        if (expression is PropertyReference or Literal)
         {
             throw new ODataFilterParseException(
                 "$filter must be a boolean expression (e.g. 'field op value'); a bare property reference or literal is not valid.",
                 position: 0);
         }
 
-        if (requireBooleanPredicate)
-        {
-            EnsureBooleanOperand(expression, "$filter", position: 0);
-        }
-
-        EnsureWithinGuard(() => FilterParserGuard.EnsureExpressionTree(expression), position: 0);
-        return expression;
+        EnsureBooleanOperand(expression, "$filter", position: 0);
     }
 
     // Surfaces shared guard failures as the parser's own exception type so every

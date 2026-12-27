@@ -50,14 +50,17 @@ internal sealed partial class ODataBatchHandler
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    private sealed record ODataBatchLayerContext(
-        int PublicLayerId,
-        int StorageLayerId,
-        int Srid,
-        MetadataV2Layer? Publication,
-        MetadataV2Object Resource,
-        MetadataV2Service? Service,
-        IFeatureReader Reader);
+    private sealed record ODataBatchLayerContext
+    {
+        public required int PublicLayerId { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required int Srid { get; init; }
+        public MetadataV2Layer? Publication { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public MetadataV2Service? Service { get; init; }
+        public required IFeatureReader Reader { get; init; }
+        public MetadataV2Object? CallerSchema { get; init; }
+    }
 
     internal readonly record struct BatchExecutionResult(
         ODataBatchResponse Response,
