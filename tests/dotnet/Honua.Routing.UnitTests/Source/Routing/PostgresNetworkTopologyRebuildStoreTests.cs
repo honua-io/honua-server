@@ -72,7 +72,7 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
     [Fact]
     public async Task ListExpiredLeasesAsync_DistinctSourceRevisionAndRowVersion_MapsColumnsWithoutSwapping()
     {
-        var session = new ColumnNamedAttemptSession(BuildAttemptColumnValues());
+        var session = AttemptSessionProxy.Create(BuildAttemptColumnValues());
         var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
 
         var expired = await store.ListExpiredLeasesAsync(Now);
@@ -88,7 +88,7 @@ public sealed class PostgresNetworkTopologyRebuildStoreTests
         var values = BuildAttemptColumnValues();
         values["owner_id"] = "worker-a";
         values["fencing_token"] = 1L;
-        var session = new ColumnNamedAttemptSession(values);
+        var session = AttemptSessionProxy.Create(values);
         var store = new PostgresNetworkTopologyRebuildStore(new SingleSessionFactory(session));
 
         var leased = await store.TryAcquireOrTakeoverLeaseAsync(
