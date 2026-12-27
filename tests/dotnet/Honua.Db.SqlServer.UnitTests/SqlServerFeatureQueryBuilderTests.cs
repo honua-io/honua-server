@@ -728,8 +728,9 @@ public class SqlServerFeatureQueryBuilderTests
         var result = SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, query: null);
 
         Assert.Contains("geometry::EnvelopeAggregate([shape])", result.Sql, StringComparison.Ordinal);
-        Assert.Contains("envelope.STPointN(1).STX AS [min_x]", result.Sql, StringComparison.Ordinal);
-        Assert.Contains("envelope.STPointN(3).STY AS [max_y]", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("CASE envelope.STNumPoints() WHEN 1 THEN envelope.STPointN(1).STX", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ELSE envelope.STPointN(1).STX END AS [min_x]", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ELSE envelope.STPointN(3).STY END AS [max_y]", result.Sql, StringComparison.Ordinal);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
@@ -741,10 +742,10 @@ public class SqlServerFeatureQueryBuilderTests
         var result = SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, query: null);
 
         Assert.Contains("geometry::EnvelopeAggregate(geometry::STGeomFromWKB([shape].STAsBinary(), 4326))", result.Sql, StringComparison.Ordinal);
-        Assert.Contains("envelope.STPointN(1).STX AS [min_x]", result.Sql, StringComparison.Ordinal);
-        Assert.Contains("envelope.STPointN(1).STY AS [min_y]", result.Sql, StringComparison.Ordinal);
-        Assert.Contains("envelope.STPointN(3).STX AS [max_x]", result.Sql, StringComparison.Ordinal);
-        Assert.Contains("envelope.STPointN(3).STY AS [max_y]", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ELSE envelope.STPointN(1).STX END AS [min_x]", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ELSE envelope.STPointN(1).STY END AS [min_y]", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ELSE envelope.STPointN(3).STX END AS [max_x]", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ELSE envelope.STPointN(3).STY END AS [max_y]", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("geography::EnvelopeAggregate", result.Sql, StringComparison.Ordinal);
     }
 
