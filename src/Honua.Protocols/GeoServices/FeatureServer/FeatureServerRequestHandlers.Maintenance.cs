@@ -1454,6 +1454,9 @@ internal static partial class FeatureServerEndpoints
     private sealed partial class CalcSqlExpressionParser
     {
         internal const int MaxNestingDepth = 64;
+        internal const int MaxExpressionLength = 64 * 1024;
+        internal const int MaxFunctionArguments = 256;
+        internal const int MaxOutputStringLength = 64 * 1024;
 
         private readonly string _expression;
         private readonly IReadOnlyDictionary<string, object?> _attributes;
@@ -1473,13 +1476,19 @@ internal static partial class FeatureServerEndpoints
             _expression = expression;
             _attributes = attributes;
             _validationOnly = validationOnly;
-            _current = NextToken();
+            _current = _expression.Length > MaxExpressionLength ? new(TokenKind.End, null) : NextToken();
         }
 
         public bool TryParse(out object? value, out string? error)
         {
             value = null;
             error = null;
+            if (_expression.Length > MaxExpressionLength)
+            {
+                error = $"Expression exceeds the maximum length of {MaxExpressionLength} characters.";
+                return false;
+            }
+
             if (!TryParseConcat(out value, out error) || _current.Kind != TokenKind.End)
             {
                 error ??= $"Expression '{_expression.Trim()}' is not a valid SQL scalar expression.";
@@ -1503,13 +1512,11 @@ internal static partial class FeatureServerEndpoints
             try
             {
                 if (!TryParseAdditive(out value, out error)) return false;
-                while (_current.Kind == TokenKind.Concat)
-                {
-                    Advance();
-                    if (!TryParseAdditive(out var right, out error)) return false;
-                    value = $"{value ?? string.Empty}{right ?? string.Empty}";
-                }
-                return true;
+                if (_current.Kind != TokenKind.Concat) return true;
+                var result = ConsumeConcatChain(value);
+                value = result.Value;
+                error = result.Error;
+                return result.Succeeded;
             }
             finally
             {
@@ -1606,6 +1613,12 @@ internal static partial class FeatureServerEndpoints
                 {
                     do
                     {
+                        if (arguments.Count >= MaxFunctionArguments)
+                        {
+                            error = $"Function '{name}' exceeds the maximum of {MaxFunctionArguments} arguments.";
+                            return false;
+                        }
+
                         if (!TryParseConcat(out var argument, out error)) return false;
                         arguments.Add(argument);
                         if (_current.Kind != TokenKind.Comma) break;
@@ -1701,8 +1714,10 @@ internal static partial class FeatureServerEndpoints
 
             if (isConcatFunction)
             {
-                value = string.Concat(arguments.Select(static argument => argument?.ToString() ?? string.Empty));
-                return true;
+                var result = ApplyConcatFunction(arguments);
+                value = result.Value;
+                error = result.Error;
+                return result.Succeeded;
             }
 
             error = $"Function '{name}' is not supported by calculate.";
