@@ -5,6 +5,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Db.Databricks.Features.Security;
 using Honua.Db.MySql.Features.Security;
 using Honua.Db.Oracle.Features.Security;
 using Honua.Db.Postgres.Features.Security;
@@ -155,12 +156,22 @@ public sealed class ResolvedConnectionPolicyTests
         await Assert.ThrowsAsync<DataConnectionUnusableException>(() => resolver.ResolveConnectionStringAsync("policy-test"));
     }
 
+    private static (string Host, int Port) DeclaredEndpointForCase(string provider) => provider switch
+    {
+        "mysql" => ("db.example.com", 3306),
+        "sqlserver" => ("db.example.com", 1433),
+        "oracle" => ("db.example.com", 1521),
+        "snowflake" => ("acme", 443),
+        _ => ("db.example.com", 5432),
+    };
+
     private static SecureConnectionResolver CreateResolver(string provider, string connectionString, bool secretReference, string allowedHost)
     {
+        var (declaredHost, declaredPort) = DeclaredEndpointForCase(provider);
         var connection = secretReference
             ? DataConnection.CreateWithSecretReference("policy-test", DataConnection.SecretReferenceMetadataPlaceholder, 0,
                 "analytics", "app", "env:POLICY_CONNECTION", "EnvironmentVariable", "test")
-            : DataConnection.CreateWithEncryptedCredentials("policy-test", "db.example.com", 5432,
+            : DataConnection.CreateWithEncryptedCredentials("policy-test", declaredHost, declaredPort,
                 "analytics", "app", [1], 1, "test");
         connection.Provider = provider;
         var registry = Substitute.For<ISecureConnectionRegistry>();
@@ -178,7 +189,8 @@ public sealed class ResolvedConnectionPolicyTests
             new MySqlConnectionDriver(NullLogger<MySqlConnectionDriver>.Instance),
             new SqlServerConnectionDriver(NullLogger<SqlServerConnectionDriver>.Instance),
             new OracleConnectionDriver(NullLogger<OracleConnectionDriver>.Instance),
-            new SnowflakeConnectionDriver(NullLogger<SnowflakeConnectionDriver>.Instance)
+            new SnowflakeConnectionDriver(NullLogger<SnowflakeConnectionDriver>.Instance),
+            new DatabricksConnectionDriver(NullLogger<DatabricksConnectionDriver>.Instance)
         ];
         return new(registry, encryption, secrets, NullLogger<SecureConnectionResolver>.Instance,
             new ConnectionDriverRegistry(drivers), hosts);

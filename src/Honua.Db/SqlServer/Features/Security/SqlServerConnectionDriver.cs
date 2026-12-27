@@ -36,7 +36,15 @@ internal sealed partial class SqlServerConnectionDriver : IConnectionDriver, ISe
         {
             throw new ArgumentException("Disabling server certificate validation is not permitted.");
         }
-        var source = builder.DataSource.Trim();
+        var (hosts, port) = ParseDataSourceEndpoint(builder.DataSource);
+        var requiresTls = builder.Encrypt != SqlConnectionEncryptOption.Optional;
+        var effectiveSslMode = requiresTls ? CoreSslMode.VerifyFull : CoreSslMode.Disable;
+        return new(hosts, requiresTls) { Port = port, EffectiveSslMode = effectiveSslMode };
+    }
+
+    private static (IReadOnlyList<string> Hosts, int? Port) ParseDataSourceEndpoint(string dataSource)
+    {
+        var source = dataSource.Trim();
         if (source.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase))
         {
             source = source[4..].Trim();
@@ -49,13 +57,46 @@ internal sealed partial class SqlServerConnectionDriver : IConnectionDriver, ISe
         {
             throw new ArgumentException("LocalDB is not a permitted network destination.");
         }
-        var host = source.Split(',')[0].Split('\\')[0].Trim();
+        var parts = source.Split(',');
+        if (parts.Length > 2)
+        {
+            throw new ArgumentException("SQL Server data source must specify at most one port.");
+        }
+        var hostAndInstance = parts[0].Trim();
+        var port = ParseDataSourcePort(parts, hostAndInstance);
+        var host = hostAndInstance.Split('\\')[0].Trim();
         if (Uri.CheckHostName(host.Trim('[', ']')) == UriHostNameType.Unknown)
         {
             throw new ArgumentException("SQL Server connections must name a network host.");
         }
-        return new(ConnectionStringKeywordPolicy.SplitHosts(host),
-            builder.Encrypt != SqlConnectionEncryptOption.Optional);
+        return (ConnectionStringKeywordPolicy.SplitHosts(host), port);
+    }
+
+    private static int? ParseDataSourcePort(string[] parts, string hostAndInstance)
+    {
+        if (parts.Length == 2)
+        {
+            if (!int.TryParse(parts[1].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedPort)
+                || parsedPort is < 1 or > 65535)
+            {
+                throw new ArgumentException("SQL Server port must be an integer between 1 and 65535.");
+            }
+            return parsedPort;
+        }
+        return hostAndInstance.Contains('\\', StringComparison.Ordinal) ? null : 1433;
+    }
+
+    public bool MatchesDeclaredHost(string declaredHost, string resolvedHost)
+    {
+        var normalizedDeclared = declaredHost.Trim();
+        if (normalizedDeclared.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase))
+        {
+            normalizedDeclared = normalizedDeclared[4..].Trim();
+        }
+        return string.Equals(
+            normalizedDeclared.Trim('[', ']'),
+            resolvedHost.Trim().Trim('[', ']'),
+            StringComparison.OrdinalIgnoreCase);
     }
 
     public string BuildConnectionString(ConnectionTarget target)

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data.Common;
+using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Security.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Snowflake.Data.Client;
 using ConnectionHealthStatus = Honua.Core.Features.Security.Domain.ConnectionHealthStatus;
+using CoreSslMode = Honua.Core.Features.Security.Domain.SslMode;
 
 namespace Honua.Db.Snowflake.Features.Security;
 
@@ -42,26 +44,68 @@ internal sealed partial class SnowflakeConnectionDriver : IConnectionDriver, ISe
         {
             throw new ArgumentException("Snowflake authenticator must not invoke an external endpoint or local credential file.");
         }
-        string host;
+        var host = ResolveDestinationHost(builder);
+        var port = ParsePort(builder);
+        return new(ConnectionStringKeywordPolicy.SplitHosts(host), true)
+        {
+            Port = port,
+            EffectiveSslMode = CoreSslMode.VerifyFull,
+        };
+    }
+
+    private static string ResolveDestinationHost(DbConnectionStringBuilder builder)
+    {
         if (builder.TryGetValue("host", out var configuredHost))
         {
-            host = configuredHost.ToString() ?? string.Empty;
+            return configuredHost.ToString() ?? string.Empty;
         }
-        else if (builder.TryGetValue("account", out var account) &&
-                 !string.IsNullOrWhiteSpace(account.ToString()) &&
-                 account.ToString()!.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.'))
+        if (builder.TryGetValue("account", out var account) && IsValidAccountIdentifier(account.ToString()))
         {
             // Snowflake.Data 6.1 defaults allowUnderscoresInHost=false and folds
             // account underscores to hyphens before composing its destination.
             // https://github.com/snowflakedb/snowflake-connector-net/blob/v6.1.0/Snowflake.Data/Core/Session/SFSessionProperty.cs
-            host = account.ToString()!.Replace('_', '-') + ".snowflakecomputing.com";
+            return account.ToString()!.Replace('_', '-') + ".snowflakecomputing.com";
         }
-        else
-        {
-            throw new ArgumentException("Snowflake connection must name an explicit account or host.");
-        }
-        return new(ConnectionStringKeywordPolicy.SplitHosts(host), true);
+        throw new ArgumentException("Snowflake connection must name an explicit account or host.");
     }
+
+    private static int ParsePort(DbConnectionStringBuilder builder)
+    {
+        if (!builder.TryGetValue("port", out var configuredPort) ||
+            string.IsNullOrWhiteSpace(configuredPort?.ToString()))
+        {
+            return 443;
+        }
+        if (!int.TryParse(configuredPort.ToString()!.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var port)
+            || port is < 1 or > 65535)
+        {
+            throw new ArgumentException("Snowflake connection port must be an integer between 1 and 65535.");
+        }
+        return port;
+    }
+
+    public bool MatchesDeclaredHost(string declaredHost, string resolvedHost)
+    {
+        var normalizedDeclared = declaredHost.Trim().Trim('[', ']');
+        var normalizedResolved = resolvedHost.Trim().Trim('[', ']');
+        if (string.Equals(normalizedDeclared, normalizedResolved, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!normalizedDeclared.EndsWith(".snowflakecomputing.com", StringComparison.OrdinalIgnoreCase)
+            && IsValidAccountIdentifier(normalizedDeclared))
+        {
+            var accountHost = normalizedDeclared.Replace('_', '-') + ".snowflakecomputing.com";
+            return string.Equals(accountHost, normalizedResolved, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static bool IsValidAccountIdentifier(string? value)
+        => !string.IsNullOrWhiteSpace(value)
+            && value.All(static character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
 
     public string BuildConnectionString(ConnectionTarget target)
     {

@@ -74,14 +74,14 @@ internal sealed partial class FeatureDataAccess
         };
         batch.BatchCommands.Add(new NpgsqlBatchCommand(CustomPagePlanSettings));
         batch.BatchCommands.Add(CreateCustomPageQueryCommand(request));
+        NpgsqlDataReader? reader = null;
         try
         {
             // Strip SingleResult so NextResultAsync can advance past set_config to the SELECT result set.
             var behavior = request.Behavior & ~CommandBehavior.SingleResult;
-            var reader = await batch.ExecuteReaderAsync(behavior, cancellationToken).ConfigureAwait(false);
+            reader = await batch.ExecuteReaderAsync(behavior, cancellationToken).ConfigureAwait(false);
             if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
             {
-                await reader.DisposeAsync().ConfigureAwait(false);
                 throw new InvalidOperationException("Custom page plan batch did not return a query result set.");
             }
 
@@ -89,8 +89,23 @@ internal sealed partial class FeatureDataAccess
         }
         catch
         {
-            await batch.DisposeAsync().ConfigureAwait(false);
+            await DisposeCustomPageFailureAsync(batch, reader).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    private static async Task DisposeCustomPageFailureAsync(NpgsqlBatch batch, NpgsqlDataReader? reader)
+    {
+        try
+        {
+            if (reader is not null)
+            {
+                await reader.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await batch.DisposeAsync().ConfigureAwait(false);
         }
     }
 
