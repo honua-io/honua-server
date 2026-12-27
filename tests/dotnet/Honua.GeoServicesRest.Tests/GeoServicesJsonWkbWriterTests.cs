@@ -335,6 +335,7 @@ public class GeoServicesJsonWkbWriterTests
         return doc.RootElement.Clone();
     }
 
+    [Trait("Tier", "Fast")]
     [Fact]
     public void Write_DisjointShellsAndHoles_BboxPrefilterStaysWithinCandidateBudget()
     {
@@ -355,6 +356,7 @@ public class GeoServicesJsonWkbWriterTests
         Assert.All(polygons, static p => Assert.Equal(2, p.Count));
     }
 
+    [Trait("Tier", "Fast")]
     [Fact]
     public void Write_NestedShellsAndHolesOverCandidateBudget_ThrowsInvalidOperationException()
     {
