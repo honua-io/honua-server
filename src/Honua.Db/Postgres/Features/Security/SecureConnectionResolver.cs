@@ -15,6 +15,7 @@ using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using CoreSslMode = Honua.Core.Features.Security.Domain.SslMode;
 
 namespace Honua.Db.Postgres.Features.Security;
 
@@ -402,91 +403,180 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
 
         if (isPostgresFamily)
         {
-            try
-            {
-                var builder = new NpgsqlConnectionStringBuilder(connectionString);
-                if (!_schemaConfiguration.IsAllowedSearchPath(builder.SearchPath))
-                {
-                    throw new InvalidOperationException("Connection search path must contain only configured operational schemas.");
-                }
-
-                // Only the endpoint, credential, TLS-mode and tuning keywords are honoured; a
-                // keyword that loads files, relaxes certificate checks or passes startup options
-                // is refused whichever storage path supplied the string.
-                var disallowedKeyword = PostgresConnectionKeywordPolicy.FindDisallowedKeyword(builder);
-                if (disallowedKeyword is not null)
-                {
-                    throw new InvalidOperationException(
-                        $"Connection '{connection.Name}' uses connection string keyword '{disallowedKeyword}', which is not permitted.");
-                }
-
-                // Verify SSL requirements are met
-                if (!DataConnection.IsSslModeCompatibleWithRequirement(MapSslMode(builder.SslMode), connection.SslRequired))
-                {
-                    throw new InvalidOperationException(
-                        $"Connection '{connection.Name}' requires SSL but the resolved connection string allows plaintext fallback");
-                }
-
-                // Host/port match is a tamper check: when the connection owner declared a host/port,
-                // the resolved connection string must agree with it. This applies uniformly to managed
-                // (encrypted) and secret-reference connections. For secret-reference connections the
-                // declared host/port are optional display metadata (see
-                // SecureConnectionEndpoints.CreateConnection, which substitutes the neutral
-                // DataConnection.SecretReferenceMetadataPlaceholder when the caller omits them): when
-                // the caller leaves them blank — persisted as that same placeholder, not an empty
-                // string — no host/port assertion was made, so the resolved secret is the uncontested
-                // source of truth and the check is skipped for that field. Comparing the placeholder
-                // itself against the resolved secret's real host would reject every secret-reference
-                // connection created without a declared host. When the caller DOES
-                // declare a real host/port, that declaration is a security assertion, and a disagreeing
-                // secret is tamper — same as for managed connections, where the check always applies
-                // because Host/Port are required fields.
-                var hasDeclaredHost =
-                    !string.IsNullOrWhiteSpace(connection.Host) &&
-                    !string.Equals(connection.Host, DataConnection.SecretReferenceMetadataPlaceholder, StringComparison.Ordinal);
-
-                if (hasDeclaredHost &&
-                    !string.IsNullOrWhiteSpace(builder.Host) &&
-                    !string.Equals(builder.Host, connection.Host, StringComparison.OrdinalIgnoreCase))
-                {
-                    _logConnectionHostMismatch(_logger, builder.Host, connection.Host, connection.Name, null);
-                    throw new InvalidOperationException(
-                        $"Connection '{connection.Name}' resolved host does not match configured host.");
-                }
-
-                if (connection.Port != 0 && builder.Port != 0 && builder.Port != connection.Port)
-                {
-                    _logConnectionPortMismatch(_logger, builder.Port, connection.Port, connection.Name, null);
-                    throw new InvalidOperationException(
-                        $"Connection '{connection.Name}' resolved port does not match configured port.");
-                }
-
-                await EnsureResolvedHostsPermittedAsync(builder.Host, connection.Name, cancellationToken);
-            }
-            catch (ArgumentException ex)
-            {
-                throw new InvalidOperationException(
-                    $"Invalid connection string format for '{connection.Name}'.",
-                    ex);
-            }
+            await ValidatePostgresConnectionStringAsync(connection, connectionString, cancellationToken)
+                .ConfigureAwait(false);
         }
         else
         {
-            var policy = _connectionDriverRegistry?.Find(connection.Provider) as ISecureConnectionStringPolicy
-                ?? throw new InvalidOperationException("The connection provider has no secure connection string policy.");
-            var security = policy.InspectConnectionString(connectionString);
-            if (connection.SslRequired && !security.RequiresTls)
+            await ValidateProviderConnectionStringAsync(connection, connectionString, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private async Task ValidatePostgresConnectionStringAsync(
+        DataConnection connection,
+        string connectionString,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var builder = new NpgsqlConnectionStringBuilder(connectionString);
+            ValidatePostgresBuilderSettings(connection, builder);
+            EnsurePostgresHostMatches(connection, builder.Host);
+            EnsureDeclaredPortMatches(connection, builder.Port);
+
+            await EnsureResolvedHostsPermittedAsync(builder.Host, connection.Name, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException(
+                $"Invalid connection string format for '{connection.Name}'.",
+                ex);
+        }
+    }
+
+    private void ValidatePostgresBuilderSettings(DataConnection connection, NpgsqlConnectionStringBuilder builder)
+    {
+        if (!_schemaConfiguration.IsAllowedSearchPath(builder.SearchPath))
+        {
+            throw new InvalidOperationException("Connection search path must contain only configured operational schemas.");
+        }
+
+        // Only the endpoint, credential, TLS-mode and tuning keywords are honoured; a
+        // keyword that loads files, relaxes certificate checks or passes startup options
+        // is refused whichever storage path supplied the string.
+        var disallowedKeyword = PostgresConnectionKeywordPolicy.FindDisallowedKeyword(builder);
+        if (disallowedKeyword is not null)
+        {
+            throw new InvalidOperationException(
+                $"Connection '{connection.Name}' uses connection string keyword '{disallowedKeyword}', which is not permitted.");
+        }
+
+        var resolvedSslMode = MapSslMode(builder.SslMode);
+        if (!DataConnection.IsSslModeCompatibleWithRequirement(resolvedSslMode, connection.SslRequired))
+        {
+            throw new InvalidOperationException(
+                $"Connection '{connection.Name}' requires SSL but the resolved connection string allows plaintext fallback");
+        }
+
+        EnsureSslModeStrength(connection, resolvedSslMode);
+    }
+
+    private void EnsurePostgresHostMatches(DataConnection connection, string? resolvedHost)
+    {
+        var hasDeclaredHost = HasDeclaredHost(connection);
+        var resolvedHosts = PostgresConnectionKeywordPolicy.SplitHosts(resolvedHost);
+        if (resolvedHosts.Count == 0)
+        {
+            if (hasDeclaredHost)
             {
-                throw new InvalidOperationException("The resolved connection string allows plaintext fallback.");
+                _logConnectionHostMismatch(_logger, resolvedHost ?? string.Empty, connection.Host, connection.Name, null);
+                throw new InvalidOperationException(
+                    $"Connection '{connection.Name}' resolved host does not match configured host.");
             }
-            foreach (var host in security.Hosts)
+
+            throw new InvalidOperationException("The resolved connection string names no network host.");
+        }
+
+        if (hasDeclaredHost && !string.Equals(resolvedHost, connection.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            _logConnectionHostMismatch(_logger, resolvedHost!, connection.Host, connection.Name, null);
+            throw new InvalidOperationException(
+                $"Connection '{connection.Name}' resolved host does not match configured host.");
+        }
+    }
+
+    private async Task ValidateProviderConnectionStringAsync(
+        DataConnection connection,
+        string connectionString,
+        CancellationToken cancellationToken)
+    {
+        var policy = _connectionDriverRegistry?.Find(connection.Provider) as ISecureConnectionStringPolicy
+            ?? throw new InvalidOperationException("The connection provider has no secure connection string policy.");
+        var security = InspectProviderConnectionString(policy, connection.Name, connectionString);
+
+        if (connection.SslRequired && !security.RequiresTls)
+        {
+            throw new InvalidOperationException("The resolved connection string allows plaintext fallback.");
+        }
+
+        EnsureSslModeStrength(connection, security.ResolvedSslMode);
+
+        if (security.Hosts.Count == 0)
+        {
+            throw new InvalidOperationException("The resolved connection string names no network host.");
+        }
+
+        EnsureProviderHostsMatch(connection, policy, security.Hosts);
+        EnsureDeclaredPortMatches(connection, security.Port);
+
+        foreach (var host in security.Hosts)
+        {
+            await EnsureResolvedHostsPermittedAsync(host, connection.Name, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static ConnectionStringSecurity InspectProviderConnectionString(
+        ISecureConnectionStringPolicy policy,
+        string connectionName,
+        string connectionString)
+    {
+        try
+        {
+            return policy.InspectConnectionString(connectionString);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException(
+                $"Invalid connection string format for '{connectionName}'.",
+                ex);
+        }
+    }
+
+    private void EnsureProviderHostsMatch(
+        DataConnection connection,
+        ISecureConnectionStringPolicy policy,
+        IReadOnlyList<string> resolvedHosts)
+    {
+        if (!HasDeclaredHost(connection))
+        {
+            return;
+        }
+
+        foreach (var resolvedHost in resolvedHosts)
+        {
+            if (!policy.MatchesDeclaredHost(connection.Host, resolvedHost))
             {
-                await EnsureResolvedHostsPermittedAsync(host, connection.Name, cancellationToken).ConfigureAwait(false);
+                _logConnectionHostMismatch(_logger, resolvedHost, connection.Host, connection.Name, null);
+                throw new InvalidOperationException(
+                    $"Connection '{connection.Name}' resolved host does not match configured host.");
             }
-            if (security.Hosts.Count == 0)
-            {
-                throw new InvalidOperationException("The resolved connection string names no network host.");
-            }
+        }
+    }
+
+    // Host/port match is a tamper check: when the connection owner declared a host/port,
+    // the resolved connection string must agree with it. For secret-reference connections
+    // where the caller omitted host, the neutral placeholder means no host was declared.
+    private static bool HasDeclaredHost(DataConnection connection)
+        => !string.IsNullOrWhiteSpace(connection.Host)
+            && !string.Equals(connection.Host, DataConnection.SecretReferenceMetadataPlaceholder, StringComparison.Ordinal);
+
+    private static void EnsureSslModeStrength(DataConnection connection, CoreSslMode resolvedSslMode)
+    {
+        if (connection.SslMode >= CoreSslMode.Require && resolvedSslMode < connection.SslMode)
+        {
+            throw new InvalidOperationException(
+                $"Connection '{connection.Name}' requires SSL mode '{connection.SslMode}' but the resolved connection string specifies '{resolvedSslMode}'.");
+        }
+    }
+
+    private void EnsureDeclaredPortMatches(DataConnection connection, int? resolvedPort)
+    {
+        if (connection.Port != 0 && resolvedPort != connection.Port)
+        {
+            _logConnectionPortMismatch(_logger, resolvedPort ?? 0, connection.Port, connection.Name, null);
+            throw new InvalidOperationException(
+                $"Connection '{connection.Name}' resolved port does not match configured port.");
         }
     }
 
