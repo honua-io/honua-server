@@ -68,12 +68,16 @@ internal sealed class GeoJsonSourceExecutor(IOptionsMonitor<GeoprocessingExecuto
         // large sources spill to an NDJSON stream so downstream transforms read incrementally
         // and the 50 MiB inline cap does not fail a large source feed.
         var published = await FeatureStreamPublisher.PublishAsync(
-            FeatureStreamArtifact.ToAsync(collection, cancellationToken),
-            HandledProcessId,
-            inputCount: collection.Count,
-            _options.CurrentValue.OutputRootDirectory,
-            job.OperationId,
-            cancellationToken, executionContext: context).ConfigureAwait(false);
+            new FeatureStreamPublishRequest
+            {
+                Features = FeatureStreamArtifact.ToAsync(collection, cancellationToken),
+                ProcessId = HandledProcessId,
+                InputCount = collection.Count,
+                OutputRootDirectory = _options.CurrentValue.OutputRootDirectory,
+                OperationId = job.OperationId,
+                ExecutionContext = context,
+            },
+            cancellationToken).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
         await context.PublishArtifactAsync(published.ArtifactReference, cancellationToken).ConfigureAwait(false);

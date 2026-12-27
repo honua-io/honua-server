@@ -8,16 +8,12 @@ using System.Text;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Security;
 using NetTopologySuite.Features;
-using NetTopologySuite.IO;
 
 namespace Honua.Geoprocessing.Execution;
 
 internal static class FeatureStreamArtifact
 {
     public const string StreamReferencePrefix = "honua-feature-stream:v1;";
-
-    // GeoJSON has no SRID, and the NetTopologySuite reader resets it to the factory default on round-trip, so the SRID travels in this reserved member.
-    private const string SridMemberKey = "__honua_srid";
 
     public const long DefaultInlineThresholdBytes = 1L * 1024L * 1024L;
 
@@ -45,60 +41,18 @@ internal static class FeatureStreamArtifact
 
         if (reference.StartsWith(DurableFeatureStream.Prefix, StringComparison.Ordinal))
         {
-            if (executionContext is not ManagedFeatureStreamContext { Store: not null, Jobs: not null } durable
-                || !DurableFeatureStream.TryParse(reference, out _))
-            {
-                error = "shared feature stream storage and trusted execution identity are required";
-                return false;
-            }
-
-            stream = DurableFeatureStream.ReadAsync(reference, durable.Job, durable.Jobs, durable.Store, durable.Options, workspaceScopes: durable.WorkspaceScopes);
-            return true;
+            var opened = OpenDurableStream(reference, executionContext);
+            stream = opened.Stream ?? ToAsync([]);
+            error = opened.Error;
+            return opened.Stream is not null;
         }
 
         if (IsStreamReference(reference))
         {
-            if (executionContext is ManagedFeatureStreamContext)
-            {
-                error = "node-local feature stream references are not accepted by managed job execution";
-                return false;
-            }
-
-            if (!TryParseStreamReference(reference, out var descriptor, out error))
-            {
-                return false;
-            }
-
-            // Guard against path-traversal: reject any stream reference whose backing
-            // file path falls outside the configured output root directory. Legitimate
-            // spilled streams are always written under OutputRootDirectory/streams/ by
-            // AllocateSpillPath, so a path outside the root is always an injection attempt.
-            if (outputRootDirectory is not null)
-            {
-                var comparison = OperatingSystem.IsWindows()
-                    ? StringComparison.OrdinalIgnoreCase
-                    : StringComparison.Ordinal;
-                var root = Path.GetFullPath(outputRootDirectory);
-                var candidate = Path.GetFullPath(descriptor.Path);
-                var rootPrefix = root.EndsWith(Path.DirectorySeparatorChar)
-                    ? root
-                    : root + Path.DirectorySeparatorChar;
-
-                if (!candidate.StartsWith(rootPrefix, comparison))
-                {
-                    error = "stream reference path is outside the output root";
-                    return false;
-                }
-            }
-
-            if (!File.Exists(descriptor.Path))
-            {
-                error = "feature stream backing file no longer exists";
-                return false;
-            }
-
-            stream = ReadNdjsonFileAsync(descriptor.Path);
-            return true;
+            var opened = OpenLocalStream(reference, outputRootDirectory, executionContext);
+            stream = opened.Stream ?? ToAsync([]);
+            error = opened.Error;
+            return opened.Stream is not null;
         }
 
         // Inline back-compat path: decode the whole FeatureCollection up front (it is
@@ -111,6 +65,66 @@ internal static class FeatureStreamArtifact
 
         stream = ToAsync(collection);
         return true;
+    }
+
+    private readonly record struct OpenStreamResult(IAsyncEnumerable<IFeature>? Stream, string Error);
+
+    private static OpenStreamResult OpenDurableStream(string reference, IJobExecutionContext? executionContext)
+    {
+        if (executionContext is not ManagedFeatureStreamContext { Store: not null, Jobs: not null } durable
+            || !DurableFeatureStream.TryParse(reference, out _))
+        {
+            return new OpenStreamResult(null, "shared feature stream storage and trusted execution identity are required");
+        }
+
+        var stream = DurableFeatureStream.ReadWithBudgetAsync(
+            new DurableFeatureStreamReadRequest
+            {
+                Reference = reference,
+                AuthorizedJob = durable.Job,
+                Jobs = durable.Jobs,
+                Store = durable.Store,
+                Options = durable.Options,
+                MaximumBytes = durable.StreamingLimits.MaxStreamBytes,
+                MaximumLineBytes = durable.StreamingLimits.MaxStreamRowBytes,
+                WorkspaceScopes = durable.WorkspaceScopes,
+                ScratchBudget = durable.ScratchBudget,
+            });
+        return new OpenStreamResult(stream, "");
+    }
+
+    private static OpenStreamResult OpenLocalStream(
+        string reference,
+        string? outputRootDirectory,
+        IJobExecutionContext? executionContext)
+    {
+        if (executionContext is ManagedFeatureStreamContext)
+        {
+            return new OpenStreamResult(null, "node-local feature stream references are not accepted by managed job execution");
+        }
+
+        if (!TryParseStreamReference(reference, out var descriptor, out var error))
+        {
+            return new OpenStreamResult(null, error);
+        }
+
+        if (outputRootDirectory is not null && !IsWithinOutputRoot(descriptor.Path, outputRootDirectory))
+        {
+            return new OpenStreamResult(null, "stream reference path is outside the output root");
+        }
+
+        return File.Exists(descriptor.Path)
+            ? new OpenStreamResult(ReadNdjsonFileAsync(descriptor.Path), "")
+            : new OpenStreamResult(null, "feature stream backing file no longer exists");
+    }
+
+    private static bool IsWithinOutputRoot(string candidatePath, string outputRootDirectory)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var root = Path.GetFullPath(outputRootDirectory);
+        var candidate = Path.GetFullPath(candidatePath);
+        var rootPrefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        return candidate.StartsWith(rootPrefix, comparison);
     }
 
     public static bool TryParseStreamReference(
@@ -258,72 +272,10 @@ internal static class FeatureStreamArtifact
     }
 
     public static string SerializeLine(GeoJsonArtifactWriter writer, IFeature feature)
-    {
-        ArgumentNullException.ThrowIfNull(writer);
-        ArgumentNullException.ThrowIfNull(feature);
+        => FeatureStreamFidelityCodec.SerializeLine(writer, feature);
 
-        var srid = feature.Geometry?.SRID ?? 0;
-        if (srid == 0)
-        {
-            return writer.Write(feature);
-        }
-
-        // Carry the SRID on a copy of the attributes so the source feature is not mutated.
-        var attributes = new AttributesTable();
-        if (feature.Attributes is { } source)
-        {
-            foreach (var name in source.GetNames())
-            {
-                attributes.Add(name, source.GetOptionalValue(name));
-            }
-        }
-
-        attributes.Add(SridMemberKey, srid);
-        return writer.Write(new Feature(feature.Geometry, attributes));
-    }
-
-    // The reserved SRID member is stripped after the geometry is restored so it does not leak downstream.
     public static IFeature? DeserializeLine(GeoJsonArtifactReader reader, string line)
-        => DeserializeLine(reader, line, out _);
-
-    internal static IFeature? DeserializeLine(GeoJsonArtifactReader reader, string line, out bool hasProducerSpatialReference)
-    {
-        hasProducerSpatialReference = false;
-        ArgumentNullException.ThrowIfNull(reader);
-
-        var feature = reader.Read<Feature>(line);
-        if (feature is null)
-        {
-            return null;
-        }
-
-        var attributes = feature.Attributes;
-        if (attributes is null || !attributes.Exists(SridMemberKey))
-        {
-            return feature;
-        }
-
-        var rawSrid = attributes.GetOptionalValue(SridMemberKey);
-        if (feature.Geometry is not null
-            && rawSrid is not null
-            && int.TryParse(
-                Convert.ToString(rawSrid, CultureInfo.InvariantCulture),
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var srid))
-        {
-            feature.Geometry.SRID = srid;
-            hasProducerSpatialReference = srid > 0 && rawSrid is int or long;
-        }
-
-        var rebuilt = new AttributesTable();
-        foreach (var name in attributes.GetNames().Where(name => !string.Equals(name, SridMemberKey, StringComparison.Ordinal)))
-        {
-            rebuilt.Add(name, attributes.GetOptionalValue(name));
-        }
-
-        return new Feature(feature.Geometry, rebuilt);
-    }
+        => FeatureStreamFidelityCodec.DecodeLine(reader, line)?.Feature;
 
     public static async IAsyncEnumerable<IFeature> ReadNdjsonFileAsync(
         string path,
