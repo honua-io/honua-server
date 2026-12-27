@@ -20,10 +20,12 @@ internal static class GdalUntrustedInputGuard
 
     private static readonly string[] DangerousVsiPrefixes =
     [
+        "/vsicurl_streaming",
         "/vsicurl",
         "/vsis3",
         "/vsigs",
         "/vsiaz",
+        "/vsiadls",
         "/vsioss",
         "/vsiswift",
         "/vsihdfs",
@@ -31,12 +33,18 @@ internal static class GdalUntrustedInputGuard
         "/vsihttp",
         "/vsizip",
         "/vsitar",
+        "/vsitgz",
         "/vsigzip",
+        "/vsizstd",
+        "/vsilz4",
         "/vsi7z",
         "/vsirar",
         "/vsimem",
         "/vsistdin",
+        "/vsistdout",
         "/vsisubfile",
+        "/vsisparse",
+        "/vsicached",
         "/vsicrypt",
     ];
 
@@ -44,7 +52,7 @@ internal static class GdalUntrustedInputGuard
     {
         reason = "";
 
-        if (ContainsIndirectionXmlMarker(decoded, out var marker))
+        if (ContainsAnyNeedle(decoded, IndirectionXmlMarkers, out var marker))
         {
             reason =
                 $"input content is a GDAL indirection / service XML format ('{marker}') — "
@@ -54,7 +62,7 @@ internal static class GdalUntrustedInputGuard
             return false;
         }
 
-        if (ContainsVsiReference(decoded, out var matched))
+        if (ContainsAnyNeedle(decoded, DangerousVsiPrefixes, out var matched))
         {
             reason =
                 $"input content references the GDAL virtual filesystem ('{matched}') — "
@@ -65,76 +73,41 @@ internal static class GdalUntrustedInputGuard
         return true;
     }
 
-    private static bool ContainsIndirectionXmlMarker(ReadOnlySpan<byte> decoded, out string marker)
+    private static bool ContainsAnyNeedle(
+        ReadOnlySpan<byte> decoded,
+        string[] needles,
+        out string matched)
     {
-        // Not a .Where(...)/.FirstOrDefault(...) candidate: decoded is a ReadOnlySpan<byte>
-        // (a ref struct), which cannot be captured in a LINQ lambda closure.
-        foreach (var candidate in IndirectionXmlMarkers)
+        var leadByte = (byte)needles[0][0];
+        var offset = 0;
+        while (offset < decoded.Length)
         {
-            switch (IndexOfAsciiIgnoreCase(decoded, candidate))
+            var hit = decoded[offset..].IndexOf(leadByte);
+            if (hit < 0)
             {
-                case >= 0:
-                    marker = candidate;
-                    return true;
+                break;
             }
-        }
 
-        marker = "";
-        return false;
-    }
-
-    private static bool ContainsVsiReference(ReadOnlySpan<byte> decoded, out string matched)
-    {
-        // Not a .Where(...)/.FirstOrDefault(...) candidate: decoded is a ReadOnlySpan<byte>
-        // (a ref struct), which cannot be captured in a LINQ lambda closure.
-        foreach (var prefix in DangerousVsiPrefixes)
-        {
-            switch (IndexOfAsciiIgnoreCase(decoded, prefix))
+            var position = offset + hit;
+            var candidate = MatchAnyAt(decoded, position, needles);
+            if (candidate is not null)
             {
-                case >= 0:
-                    matched = prefix;
-                    return true;
+                matched = candidate;
+                return true;
             }
+
+            offset = position + 1;
         }
 
         matched = "";
         return false;
     }
 
-    private static int IndexOfAsciiIgnoreCase(ReadOnlySpan<byte> haystack, string needle)
-    {
-        if (needle.Length == 0 || haystack.Length < needle.Length)
-        {
-            return -1;
-        }
-
-        var last = haystack.Length - needle.Length;
-        for (var i = 0; i <= last; i++)
-        {
-            var match = true;
-            for (var j = 0; j < needle.Length; j++)
-            {
-                if (ToLowerAscii(haystack[i + j]) != ToLowerAscii((byte)needle[j]))
-                {
-                    match = false;
-                    break;
-                }
-            }
-
-            if (match)
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
     private static byte ToLowerAscii(byte b)
         => b is >= (byte)'A' and <= (byte)'Z' ? (byte)(b + 32) : b;
 
-    // Every marker begins with '<' and every prefix with '/', so only those bytes are compared, which keeps
-    // a scan of a large extracted file linear. Returns the refusal reason, or null when the window is clean.
+    // Every marker begins with '<' and every prefix with '/', so scanning only those lead bytes keeps
+    // linear-time matching across ASCII/UTF-8, UTF-16LE, and UTF-16BE inputs.
     internal static string? FindRefused(ReadOnlySpan<byte> window)
     {
         var offset = 0;
@@ -146,14 +119,15 @@ internal static class GdalUntrustedInputGuard
                 return null;
             }
 
-            var candidate = window[(offset + hit)..];
-            var marker = MatchAny(candidate, candidate[0] == (byte)'<' ? IndirectionXmlMarkers : DangerousVsiPrefixes);
+            var position = offset + hit;
+            var needles = window[position] == (byte)'<' ? IndirectionXmlMarkers : DangerousVsiPrefixes;
+            var marker = MatchAnyAt(window, position, needles);
             if (marker is not null)
             {
                 return $"it references '{marker}', which is refused on the untrusted-input path";
             }
 
-            offset += hit + 1;
+            offset = position + 1;
         }
 
         return null;
@@ -162,17 +136,80 @@ internal static class GdalUntrustedInputGuard
     internal static int LongestRefusedLength { get; } =
         Math.Max(IndirectionXmlMarkers.Max(m => m.Length), DangerousVsiPrefixes.Max(p => p.Length));
 
-    private static string? MatchAny(ReadOnlySpan<byte> candidate, string[] needles)
+    // Doubled to cover 2-byte UTF-16LE/BE code units straddling chunk boundaries.
+    internal static int LongestRefusedByteLength { get; } = LongestRefusedLength * 2;
+
+    private static string? MatchAnyAt(ReadOnlySpan<byte> window, int position, string[] needles)
     {
+        var tail = window[position..];
+        var hasUtf16BeLead = position > 0 && window[position - 1] == 0;
+        var utf16BeTail = hasUtf16BeLead ? window[(position - 1)..] : ReadOnlySpan<byte>.Empty;
+
         foreach (var needle in needles)
         {
-            if (candidate.Length >= needle.Length && IndexOfAsciiIgnoreCase(candidate[..needle.Length], needle) == 0)
+            if (MatchesAsciiPrefix(tail, needle)
+                || MatchesUtf16LePrefix(tail, needle)
+                || (hasUtf16BeLead && MatchesUtf16BePrefix(utf16BeTail, needle)))
             {
                 return needle;
             }
         }
 
         return null;
+    }
+
+    private static bool MatchesAsciiPrefix(ReadOnlySpan<byte> candidate, string needle)
+    {
+        if (candidate.Length < needle.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < needle.Length; i++)
+        {
+            if (ToLowerAscii(candidate[i]) != ToLowerAscii((byte)needle[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool MatchesUtf16LePrefix(ReadOnlySpan<byte> candidate, string needle)
+    {
+        if (candidate.Length < needle.Length * 2)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < needle.Length; i++)
+        {
+            if (ToLowerAscii(candidate[i * 2]) != ToLowerAscii((byte)needle[i]) || candidate[(i * 2) + 1] != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool MatchesUtf16BePrefix(ReadOnlySpan<byte> candidate, string needle)
+    {
+        if (candidate.Length < needle.Length * 2)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < needle.Length; i++)
+        {
+            if (candidate[i * 2] != 0 || ToLowerAscii(candidate[(i * 2) + 1]) != ToLowerAscii((byte)needle[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
 
@@ -181,7 +218,7 @@ internal static class GdalUntrustedInputGuard
 internal sealed class GdalUntrustedFileScanner
 {
     private const int ChunkSize = 64 * 1024;
-    private readonly int _carryLength = GdalUntrustedInputGuard.LongestRefusedLength - 1;
+    private readonly int _carryLength = GdalUntrustedInputGuard.LongestRefusedByteLength - 1;
     private readonly byte[] _window;
     private readonly int _chunkSize;
     private int _carried;
@@ -189,7 +226,7 @@ internal sealed class GdalUntrustedFileScanner
     public GdalUntrustedFileScanner(int chunkSize)
     {
         _chunkSize = chunkSize;
-        _window = new byte[chunkSize + GdalUntrustedInputGuard.LongestRefusedLength];
+        _window = new byte[chunkSize + GdalUntrustedInputGuard.LongestRefusedByteLength];
     }
 
     public static async Task<string?> ScanFileAsync(string path, CancellationToken cancellationToken)
