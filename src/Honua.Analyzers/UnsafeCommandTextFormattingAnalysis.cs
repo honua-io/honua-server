@@ -11,7 +11,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Honua.Analyzers;
 
-public sealed partial class UnsafeCommandTextInterpolationAnalyzer
+internal static class UnsafeCommandTextFormattingAnalysis
 {
     private static readonly ImmutableHashSet<string> StringBuilderMutationMethods =
         ImmutableHashSet.Create(
@@ -39,7 +39,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
         public FormattingCall(
             InvocationExpressionSyntax invocation,
             IMethodSymbol method,
-            FormattingInvocationKind kind)
+            UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind kind)
         {
             Invocation = invocation;
             Method = method;
@@ -48,13 +48,13 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
 
         public InvocationExpressionSyntax Invocation { get; }
         public IMethodSymbol Method { get; }
-        public FormattingInvocationKind Kind { get; }
+        public UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind Kind { get; }
     }
 
-    private static void InspectInvocationSql(
+    internal static void InspectInvocationSql(
         InvocationExpressionSyntax invocation,
-        SqlInspectionState state,
-        OperandPolicy policy)
+        UnsafeCommandTextInterpolationAnalyzer.SqlInspectionState state,
+        UnsafeCommandTextInterpolationAnalyzer.OperandPolicy policy)
     {
         if (state.Context.SemanticModel.GetSymbolInfo(invocation, state.Context.CancellationToken).Symbol is IMethodSymbol method)
         {
@@ -66,20 +66,20 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
             }
 
             var kind = ClassifyFormattingInvocation(method);
-            if (kind != FormattingInvocationKind.None)
+            if (kind != UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.None)
             {
                 InspectFormattingArguments(new FormattingCall(invocation, method, kind), state);
                 return;
             }
         }
 
-        FlagIfUnsafeOperand(invocation, state, policy);
+        UnsafeCommandTextInterpolationAnalyzer.FlagIfUnsafeOperand(invocation, state, policy);
     }
 
-    private static void InspectFormattingArguments(FormattingCall call, SqlInspectionState state)
+    private static void InspectFormattingArguments(FormattingCall call, UnsafeCommandTextInterpolationAnalyzer.SqlInspectionState state)
     {
-        var skipFormatProvider = call.Kind is FormattingInvocationKind.Format or FormattingInvocationKind.FormatWithInitialBuffer;
-        var hasCharSpan = call.Kind == FormattingInvocationKind.FormatWithInitialBuffer && IsCharSpanParameter(call.Method);
+        var skipFormatProvider = call.Kind is UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.Format or UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.FormatWithInitialBuffer;
+        var hasCharSpan = call.Kind == UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.FormatWithInitialBuffer && IsCharSpanParameter(call.Method);
         for (var i = 0; i < call.Invocation.ArgumentList.Arguments.Count; i++)
         {
             var arg = call.Invocation.ArgumentList.Arguments[i];
@@ -94,11 +94,11 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
                 continue;
             }
 
-            InspectSqlExpression(arg.Expression, state, OperandPolicy.FlagNonConstant);
+            UnsafeCommandTextInterpolationAnalyzer.InspectSqlExpression(arg.Expression, state, UnsafeCommandTextInterpolationAnalyzer.OperandPolicy.FlagNonConstant);
         }
     }
 
-    private static IParameterSymbol? ResolveParameter(ArgumentSyntax argument, int index, IMethodSymbol method)
+    internal static IParameterSymbol? ResolveParameter(ArgumentSyntax argument, int index, IMethodSymbol method)
     {
         if (argument.NameColon is not null)
         {
@@ -111,9 +111,9 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
 
     private static bool IsStringBuilderToString(IMethodSymbol method)
         => string.Equals(method.Name, "ToString", StringComparison.Ordinal)
-            && string.Equals(GetFullTypeName(method.ContainingType), "System.Text.StringBuilder", StringComparison.Ordinal);
+            && string.Equals(UnsafeCommandTextInterpolationAnalyzer.GetFullTypeName(method.ContainingType), "System.Text.StringBuilder", StringComparison.Ordinal);
 
-    private static void InspectStringBuilderExpression(ExpressionSyntax expression, SqlInspectionState state)
+    private static void InspectStringBuilderExpression(ExpressionSyntax expression, UnsafeCommandTextInterpolationAnalyzer.SqlInspectionState state)
     {
         expression = UnwrapSqlWrappers(expression);
         switch (expression)
@@ -146,15 +146,15 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
                 InspectStringBuilderExpression(binary.Right, state);
                 break;
             default:
-                FlagIfUnsafeOperand(expression, state, OperandPolicy.FlagNonConstant);
+                UnsafeCommandTextInterpolationAnalyzer.FlagIfUnsafeOperand(expression, state, UnsafeCommandTextInterpolationAnalyzer.OperandPolicy.FlagNonConstant);
                 break;
         }
     }
 
-    private static void InspectStringBuilderInvocation(InvocationExpressionSyntax invocation, SqlInspectionState state)
+    private static void InspectStringBuilderInvocation(InvocationExpressionSyntax invocation, UnsafeCommandTextInterpolationAnalyzer.SqlInspectionState state)
     {
         if (state.Context.SemanticModel.GetSymbolInfo(invocation, state.Context.CancellationToken).Symbol is IMethodSymbol method
-            && string.Equals(GetFullTypeName(method.ContainingType), "System.Text.StringBuilder", StringComparison.Ordinal)
+            && string.Equals(UnsafeCommandTextInterpolationAnalyzer.GetFullTypeName(method.ContainingType), "System.Text.StringBuilder", StringComparison.Ordinal)
             && StringBuilderMutationMethods.Contains(method.Name))
         {
             InspectStringBuilderArguments(invocation.ArgumentList, method, state);
@@ -166,12 +166,12 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
             return;
         }
 
-        FlagIfUnsafeOperand(invocation, state, OperandPolicy.FlagNonConstant);
+        UnsafeCommandTextInterpolationAnalyzer.FlagIfUnsafeOperand(invocation, state, UnsafeCommandTextInterpolationAnalyzer.OperandPolicy.FlagNonConstant);
     }
 
-    private static void InspectStringBuilderLocal(ILocalSymbol local, IdentifierNameSyntax usage, SqlInspectionState state)
+    private static void InspectStringBuilderLocal(ILocalSymbol local, IdentifierNameSyntax usage, UnsafeCommandTextInterpolationAnalyzer.SqlInspectionState state)
     {
-        if (!state.TryVisit(local, OperandPolicy.FlagNonConstant))
+        if (!state.TryVisit(local, UnsafeCommandTextInterpolationAnalyzer.OperandPolicy.FlagNonConstant))
         {
             return;
         }
@@ -185,7 +185,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
             }
         }
 
-        var scope = FindEnclosingFunctionBody(usage);
+        var scope = UnsafeCommandTextInterpolationAnalyzer.FindEnclosingFunctionBody(usage);
         if (scope is null)
         {
             return;
@@ -194,7 +194,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
         InspectStringBuilderBody(scope, local, state);
     }
 
-    private static void InspectStringBuilderBody(SyntaxNode scope, ILocalSymbol local, SqlInspectionState state)
+    private static void InspectStringBuilderBody(SyntaxNode scope, ILocalSymbol local, UnsafeCommandTextInterpolationAnalyzer.SqlInspectionState state)
     {
         foreach (var node in scope.DescendantNodes(RefusedLayerSyntaxHelpers.IsSameFunctionBody))
         {
@@ -212,7 +212,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
                 && StringBuilderMutationMethods.Contains(memberAccess.Name.Identifier.Text)
                 && RootReceiverMatchesLocal(memberAccess.Expression, local, state.Context)
                 && state.Context.SemanticModel.GetSymbolInfo(invocation, state.Context.CancellationToken).Symbol is IMethodSymbol method
-                && string.Equals(GetFullTypeName(method.ContainingType), "System.Text.StringBuilder", StringComparison.Ordinal))
+                && string.Equals(UnsafeCommandTextInterpolationAnalyzer.GetFullTypeName(method.ContainingType), "System.Text.StringBuilder", StringComparison.Ordinal))
             {
                 InspectStringBuilderArguments(invocation.ArgumentList, method, state);
             }
@@ -233,7 +233,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
                 local);
     }
 
-    private static void InspectStringBuilderArguments(ArgumentListSyntax argumentList, IMethodSymbol method, SqlInspectionState state)
+    private static void InspectStringBuilderArguments(ArgumentListSyntax argumentList, IMethodSymbol method, UnsafeCommandTextInterpolationAnalyzer.SqlInspectionState state)
     {
         for (var i = 0; i < argumentList.Arguments.Count; i++)
         {
@@ -244,7 +244,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
                 continue;
             }
 
-            InspectSqlExpression(arg.Expression, state, OperandPolicy.FlagNonConstant);
+            UnsafeCommandTextInterpolationAnalyzer.InspectSqlExpression(arg.Expression, state, UnsafeCommandTextInterpolationAnalyzer.OperandPolicy.FlagNonConstant);
         }
     }
 
@@ -264,11 +264,11 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
             && StructuralIntParameterNames.Contains(parameter.Name);
     }
 
-    private static ExpressionSyntax UnwrapSqlWrappers(ExpressionSyntax expression)
+    internal static ExpressionSyntax UnwrapSqlWrappers(ExpressionSyntax expression)
     {
         while (true)
         {
-            expression = UnwrapParentheses(expression);
+            expression = UnsafeCommandTextInterpolationAnalyzer.UnwrapParentheses(expression);
             if (expression is CastExpressionSyntax cast)
             {
                 expression = cast.Expression;
@@ -285,38 +285,38 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
         }
     }
 
-    private static FormattingInvocationKind ClassifyFormattingInvocation(IMethodSymbol method)
+    private static UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind ClassifyFormattingInvocation(IMethodSymbol method)
     {
         if (method.ContainingType?.SpecialType == SpecialType.System_String)
         {
             if (string.Equals(method.Name, "Format", StringComparison.Ordinal))
             {
-                return FormattingInvocationKind.Format;
+                return UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.Format;
             }
 
             if (string.Equals(method.Name, "Create", StringComparison.Ordinal))
             {
                 if (method.Parameters.Length == 0 || !IsFormatProviderType(method.Parameters[0].Type))
                 {
-                    return FormattingInvocationKind.None;
+                    return UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.None;
                 }
 
                 return IsCharSpanParameter(method)
-                    ? FormattingInvocationKind.FormatWithInitialBuffer
-                    : FormattingInvocationKind.Format;
+                    ? UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.FormatWithInitialBuffer
+                    : UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.Format;
             }
 
             return string.Equals(method.Name, "Concat", StringComparison.Ordinal)
                 || string.Equals(method.Name, "Join", StringComparison.Ordinal)
-                ? FormattingInvocationKind.Concat
-                : FormattingInvocationKind.None;
+                ? UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.Concat
+                : UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.None;
         }
 
         var isFormattableFactory =
-            string.Equals(GetFullTypeName(method.ContainingType), "System.FormattableString", StringComparison.Ordinal)
+            string.Equals(UnsafeCommandTextInterpolationAnalyzer.GetFullTypeName(method.ContainingType), "System.FormattableString", StringComparison.Ordinal)
             && (string.Equals(method.Name, "Invariant", StringComparison.Ordinal)
                 || string.Equals(method.Name, "CurrentCulture", StringComparison.Ordinal));
-        return isFormattableFactory ? FormattingInvocationKind.Concat : FormattingInvocationKind.None;
+        return isFormattableFactory ? UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.Concat : UnsafeCommandTextInterpolationAnalyzer.FormattingInvocationKind.None;
     }
 
     private static bool IsCharSpanParameter(IMethodSymbol method)
@@ -326,7 +326,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
             && spanType.TypeArguments.Length == 1
             && spanType.TypeArguments[0].SpecialType == SpecialType.System_Char
             && spanType.ContainingNamespace is { } ns
-            && string.Equals(ns.ToDisplayString(FullTypeNameFormat), "System", StringComparison.Ordinal);
+            && string.Equals(ns.ToDisplayString(UnsafeCommandTextInterpolationAnalyzer.FullTypeNameFormat), "System", StringComparison.Ordinal);
 
     private static bool IsFormatProviderType(ITypeSymbol? type)
     {
@@ -335,12 +335,12 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer
             return false;
         }
 
-        if (string.Equals(GetFullTypeName(type), "System.IFormatProvider", StringComparison.Ordinal))
+        if (string.Equals(UnsafeCommandTextInterpolationAnalyzer.GetFullTypeName(type), "System.IFormatProvider", StringComparison.Ordinal))
         {
             return true;
         }
 
         return type.AllInterfaces.Any(
-            iface => string.Equals(GetFullTypeName(iface), "System.IFormatProvider", StringComparison.Ordinal));
+            iface => string.Equals(UnsafeCommandTextInterpolationAnalyzer.GetFullTypeName(iface), "System.IFormatProvider", StringComparison.Ordinal));
     }
 }

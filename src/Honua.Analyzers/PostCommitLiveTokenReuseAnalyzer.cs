@@ -199,7 +199,7 @@ public sealed class PostCommitLiveTokenReuseAnalyzer : DiagnosticAnalyzer
         for (var i = 0; i < argumentList.Arguments.Count; i++)
         {
             var argument = argumentList.Arguments[i];
-            var parameter = ResolveParameter(argument, i, method);
+            var parameter = UnsafeCommandTextFormattingAnalysis.ResolveParameter(argument, i, method);
             var type = parameter?.Type ?? lookup.SemanticModel.GetTypeInfo(argument.Expression, lookup.CancellationToken).Type;
             if (IsCancellationTokenType(type))
             {
@@ -208,17 +208,6 @@ public sealed class PostCommitLiveTokenReuseAnalyzer : DiagnosticAnalyzer
         }
 
         return null;
-    }
-
-    private static IParameterSymbol? ResolveParameter(ArgumentSyntax argument, int index, IMethodSymbol method)
-    {
-        if (argument.NameColon is not null)
-        {
-            var name = argument.NameColon.Name.Identifier.Text;
-            return method.Parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
-        }
-
-        return index < method.Parameters.Length ? method.Parameters[index] : null;
     }
 
     private static bool IsLiveTokenSymbol(ISymbol? symbol)

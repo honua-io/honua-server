@@ -14,11 +14,11 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Honua.Analyzers;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed partial class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
+public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "HN0002";
 
-    private static readonly SymbolDisplayFormat FullTypeNameFormat = new(
+    internal static readonly SymbolDisplayFormat FullTypeNameFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
         typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
 
@@ -205,13 +205,13 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer : DiagnosticA
                 || string.Equals(parameter.Name, "sql", StringComparison.OrdinalIgnoreCase));
 
     // Ordered from the most lenient to the strictest.
-    private enum OperandPolicy
+    internal enum OperandPolicy
     {
         InterpolatedOnly,
         FlagNonConstant,
     }
 
-    private enum FormattingInvocationKind
+    internal enum FormattingInvocationKind
     {
         None,
         Concat,
@@ -219,7 +219,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer : DiagnosticA
         FormatWithInitialBuffer,
     }
 
-    private sealed class SqlInspectionState
+    internal sealed class SqlInspectionState
     {
         public SqlInspectionState(
             SyntaxNodeAnalysisContext context,
@@ -247,12 +247,12 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer : DiagnosticA
         }
     }
 
-    private static void InspectSqlExpression(
+    internal static void InspectSqlExpression(
         ExpressionSyntax expression,
         SqlInspectionState state,
         OperandPolicy policy)
     {
-        expression = UnwrapSqlWrappers(expression);
+        expression = UnsafeCommandTextFormattingAnalysis.UnwrapSqlWrappers(expression);
         switch (expression)
         {
             case InterpolatedStringExpressionSyntax interpolated:
@@ -274,7 +274,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer : DiagnosticA
                 InspectSqlExpression(binary.Right, state, policy);
                 break;
             case InvocationExpressionSyntax invocation:
-                InspectInvocationSql(invocation, state, policy);
+                UnsafeCommandTextFormattingAnalysis.InspectInvocationSql(invocation, state, policy);
                 break;
             case IdentifierNameSyntax identifier:
                 InspectIdentifierSql(identifier, state, policy);
@@ -296,7 +296,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer : DiagnosticA
         }
     }
 
-    private static void FlagIfUnsafeOperand(
+    internal static void FlagIfUnsafeOperand(
         ExpressionSyntax expression,
         SqlInspectionState state,
         OperandPolicy policy)
@@ -450,7 +450,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer : DiagnosticA
             or IdentifierNameSyntax;
     }
 
-    private static SyntaxNode? FindEnclosingFunctionBody(SyntaxNode node)
+    internal static SyntaxNode? FindEnclosingFunctionBody(SyntaxNode node)
     {
         var current = node.Parent;
         while (current is not null)
@@ -514,7 +514,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer : DiagnosticA
             _ => false,
         };
 
-    private static ExpressionSyntax UnwrapParentheses(ExpressionSyntax expression)
+    internal static ExpressionSyntax UnwrapParentheses(ExpressionSyntax expression)
     {
         while (expression is ParenthesizedExpressionSyntax parenthesized)
         {
@@ -621,7 +621,7 @@ public sealed partial class UnsafeCommandTextInterpolationAnalyzer : DiagnosticA
             && AllArgumentsAreConstant(invocation, semanticModel, cancellationToken);
     }
 
-    private static string GetFullTypeName(ITypeSymbol? type)
+    internal static string GetFullTypeName(ITypeSymbol? type)
         => type is null ? string.Empty : type.ToDisplayString(FullTypeNameFormat);
 
     private static bool AllArgumentsAreConstant(
