@@ -50,6 +50,16 @@ public interface IFormPackageStore
         string actor,
         CancellationToken cancellationToken = default);
 
+    async Task<FormIdempotentCreateResult> SaveDraftIdempotentAsync(
+        FormDraftCreateRequest request,
+        CancellationToken cancellationToken = default)
+        => new(await SaveDraftAsync(request.Package, request.Actor, cancellationToken).ConfigureAwait(false));
+
+    async Task<FormIdempotentCreateResult> ReopenIdempotentAsync(
+        FormReopenRequest request,
+        CancellationToken cancellationToken = default)
+        => new(await ReopenAsync(request.FormId, request.PublishedVersion, request.Actor, cancellationToken).ConfigureAwait(false));
+
     Task<FormSubmissionRecord?> GetSubmissionByIdempotencyAsync(
         string formId,
         int formVersion,
@@ -99,4 +109,40 @@ public sealed record FormPackagePublishRequest
 
     // ETag observed when the draft was read and validated.
     public required string ExpectedETag { get; init; }
+}
+
+public sealed record FormCreateIdempotency
+{
+    public required string Scope { get; init; }
+
+    public required string ActorHash { get; init; }
+
+    public required string Key { get; init; }
+
+    public required string RequestHash { get; init; }
+}
+
+public sealed record FormDraftCreateRequest
+{
+    public required FormPackageDocument Package { get; init; }
+
+    public required string Actor { get; init; }
+
+    public FormCreateIdempotency? Idempotency { get; init; }
+}
+
+public sealed record FormReopenRequest
+{
+    public required string FormId { get; init; }
+
+    public required int PublishedVersion { get; init; }
+
+    public required string Actor { get; init; }
+
+    public FormCreateIdempotency? Idempotency { get; init; }
+}
+
+public sealed record FormIdempotentCreateResult(FormPackageVersion? Version)
+{
+    public bool IsConflict { get; init; }
 }

@@ -58,7 +58,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string serviceName,
         LayerStorageScope? storageScope)
     {
-        var service = ResolveUniqueFeatureServiceForAdminRead(graph, serviceName, layerId: null);
+        var service = ResolveConnectionListingFeatureService(graph, serviceName);
         if (service is null)
         {
             return new Dictionary<int, bool>();
@@ -88,7 +88,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string serviceName,
         LayerStorageScope? storageScope)
     {
-        var service = ResolveUniqueFeatureServiceForAdminRead(graph, serviceName, layerId: null);
+        var service = ResolveConnectionListingFeatureService(graph, serviceName);
         if (service is null)
         {
             return new Dictionary<int, int?>();
@@ -115,7 +115,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         MetadataV2Graph graph,
         string serviceName, LayerStorageScope? storageScope = null)
     {
-        var service = ResolveUniqueFeatureServiceForAdminRead(graph, serviceName, layerId: null);
+        var service = ResolveConnectionListingFeatureService(graph, serviceName);
         if (service is null)
         {
             return new Dictionary<int, MetadataV2ObjectMetadata>();

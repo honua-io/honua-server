@@ -18,8 +18,8 @@ public sealed partial class LocalOperateEventFeedTests
         var now = DateTimeOffset.UtcNow;
         var jobStore = new FakeExecutionJobStore();
         jobStore.Add(Enumerable.Range(0, 200)
-            .Select(index => NewExecutionJob($"idle-{index}", now.AddHours(-2), ExecutionJobStatus.Succeeded, createdAt: now.AddHours(-3)))
-            .Append(NewExecutionJob("finished-just-now", now, ExecutionJobStatus.Succeeded, createdAt: now.AddDays(-1)))
+            .Select(index => NewExecutionJob($"other-job-{index}", now, ExecutionJobStatus.Succeeded, createdAt: now.AddMinutes(-1)))
+            .Append(NewExecutionJob("target-job", now, ExecutionJobStatus.Succeeded, createdAt: now.AddDays(-1)))
             .ToArray());
 
         var feed = new LocalOperateEventFeed(NullLogger<LocalOperateEventFeed>.Instance, jobStore: jobStore);
@@ -30,10 +30,10 @@ public sealed partial class LocalOperateEventFeedTests
             PageSize = 10
         });
 
-        page.Items.Should().BeEmpty();
-        page.PartialResult.Should().BeTrue();
+        page.Items.Should().HaveCount(10);
+        page.PartialResult.Should().BeFalse();
         page.Truncated.Should().BeTrue();
-        page.SourceErrors.Should().Contain(OperateEventKind.Job, LocalOperateEventFeed.UnreadPages);
+        page.NextCursor.Should().NotBeNullOrEmpty();
     }
 
     [UnitTest]

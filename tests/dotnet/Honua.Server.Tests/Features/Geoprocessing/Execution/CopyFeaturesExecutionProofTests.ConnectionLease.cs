@@ -46,9 +46,14 @@ public sealed partial class CopyFeaturesExecutionProofTests
                 throw;
             }
         });
-        var service = new PostgresFeatureLayerCopyService(_fixture.GetService<FeatureProviderQueryRouter>(),
-            provider, _fixture.GetService<IMetadataV2GraphStore>(),
-            _fixture.GetService<ILayerPublishingService>(), _masks);
+        var service = new PostgresFeatureLayerCopyService(new FeatureLayerCopyServices
+        {
+            Router = _fixture.GetService<FeatureProviderQueryRouter>(),
+            Connections = provider,
+            Metadata = _fixture.GetService<IMetadataV2GraphStore>(),
+            Publisher = _fixture.GetService<ILayerPublishingService>(),
+            FieldMasks = _masks,
+        });
         var copy = () => service.CopyAsync(_sourceId, "Wrapped connection copy", new FeatureQuery(),
             Guid.NewGuid().ToString("N"), failCopy ? 1 : 1_000_000, CancellationToken.None);
 

@@ -14,11 +14,12 @@ internal static class FormXlsFormEndpoints
     {
         admin.MapPost("/import", HandleImport)
             .WithName("ImportFormXlsForm")
-            .WithSummary("Import an XLSForm workbook as a new Form Draft.")
+            .WithSummary("Import an XLSForm workbook as a new Form Draft (supports Idempotency-Key).")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
             .Accepts<IFormFile>("multipart/form-data")
             .Produces<FormPackageVersion>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .RequireAdminAuthorization()
             .DisableAntiforgery();

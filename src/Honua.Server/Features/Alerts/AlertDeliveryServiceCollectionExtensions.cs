@@ -11,6 +11,8 @@ namespace Honua.Alerts;
 
 internal static class AlertDeliveryServiceCollectionExtensions
 {
+    internal static readonly TimeSpan DeliveryHttpTimeout = TimeSpan.FromSeconds(15);
+
     public static IServiceCollection AddAlertDeliveryChannels(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -20,21 +22,25 @@ internal static class AlertDeliveryServiceCollectionExtensions
             "alerts-webhook",
             "alerts-webhook",
             HttpResiliencePolicies.FastApiDefaults,
+            configureClient: static client => client.Timeout = DeliveryHttpTimeout,
             configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(Honua.Infrastructure.Events.WebhookDeliveryHelper.PinnedDnsOptions));
         services.AddResilientHttpClient(
             "alerts-digest",
             "alerts-digest",
             HttpResiliencePolicies.FastApiDefaults,
+            configureClient: static client => client.Timeout = DeliveryHttpTimeout,
             configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(Honua.Infrastructure.Events.WebhookDeliveryHelper.PinnedDnsOptions));
         services.AddResilientHttpClient(
             "alerts-slack",
             "alerts-slack",
             HttpResiliencePolicies.FastApiDefaults,
+            configureClient: static client => client.Timeout = DeliveryHttpTimeout,
             configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(Honua.Infrastructure.Events.WebhookDeliveryHelper.PinnedDnsOptions));
         services.AddResilientHttpClient(
             "alerts-teams",
             "alerts-teams",
             HttpResiliencePolicies.FastApiDefaults,
+            configureClient: static client => client.Timeout = DeliveryHttpTimeout,
             configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(Honua.Infrastructure.Events.WebhookDeliveryHelper.PinnedDnsOptions));
 
         // Single outbound-destination guard shared by every HTTP alert sink, so the SSRF check and

@@ -45,9 +45,13 @@ internal static class CoverageJsonWriter
         writer.WriteStartObject("domain");
         writer.WriteString("type", "Domain");
         var hasSpatialAxes = axes.Any(static axis => axis.Name == "x") && axes.Any(static axis => axis.Name == "y");
+        CrsDefinition? definition = hasSpatialAxes && SpatialReferenceHelpers.TryParseCrsDefinition(crs, out var parsed)
+            ? parsed
+            : null;
 
-        // A Grid may add only z and t, with referenced heights and times; other axes here are grid indices.
-        if (hasSpatialAxes && axes.Count == 2)
+        // A Grid domain requires referencing for its horizontal axes, and may add only z and t
+        // with referenced heights and times; other axes or unreferenced stores omit domainType.
+        if (definition is not null && axes.Count == 2)
         {
             writer.WriteString("domainType", "Grid");
         }
@@ -63,9 +67,9 @@ internal static class CoverageJsonWriter
         }
         writer.WriteEndObject();
 
-        if (hasSpatialAxes && SpatialReferenceHelpers.TryParseCrsDefinition(crs, out var definition))
+        if (definition is { } resolved)
         {
-            WriteReferencing(writer, definition);
+            WriteReferencing(writer, resolved);
         }
 
         writer.WriteEndObject();

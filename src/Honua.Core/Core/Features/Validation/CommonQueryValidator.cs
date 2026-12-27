@@ -7,12 +7,15 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Queries.Filters;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Core.Features.Validation;
 
 public sealed class CommonQueryValidator : ICommonQueryValidator
 {
+    internal const int MaxWhereClauseLength = FilterParserGuard.MaxFilterTextLength;
+
     private readonly EffectiveLimits _limits;
 
     public CommonQueryValidator(IOptions<LimitsOptions> limitsOptions, IRuntimeServerSettingsStore? runtimeSettings = null)
@@ -171,9 +174,10 @@ public sealed class CommonQueryValidator : ICommonQueryValidator
             }
         }
 
-        if (whereClause.Length > 4000)
+        if (whereClause.Length > MaxWhereClauseLength)
         {
-            return ValidationResult.Failure("WHERE clause is too long (maximum 4000 characters)");
+            return ValidationResult.Failure(
+                $"WHERE clause is too long (maximum {MaxWhereClauseLength} characters)");
         }
 
         // Mask the content of balanced single-quoted string literals before the
@@ -190,7 +194,7 @@ public sealed class CommonQueryValidator : ICommonQueryValidator
             : ValidationResult.Success();
     }
 
-    // The non-backtracking engine is linear in the input, which is capped at 4000 characters, so a
+    // The non-backtracking engine is linear in the input, which is capped at MaxWhereClauseLength, so a
     // wall-clock limit cannot stop a runaway match; it could only fail a first match on a busy host,
     // where the engine builds its automaton lazily inside the timed call.
     private static readonly TimeSpan WhereClauseRegexTimeout = System.Text.RegularExpressions.Regex.InfiniteMatchTimeout;

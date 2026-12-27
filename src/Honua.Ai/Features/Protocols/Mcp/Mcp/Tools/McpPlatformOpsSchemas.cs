@@ -113,6 +113,11 @@ internal static class McpPlatformOpsSchemas
         {"type":"object","required":["findingId","candidateId"],"properties":{"findingId":{"type":"string","minLength":1,"maxLength":256,"description":"Finding id from honua_ops_findings."},"candidateId":{"type":"string","minLength":1,"maxLength":256,"description":"subject.targetId from honua_ops_findings (e.g. compose-local). Findings without a target (alert redrive, channel pause, DB admission) don't bind it to an action target."}},"additionalProperties":false}
         """);
 
+    public static readonly JsonElement DeployPlanInputSchema = Parse(
+        """
+        {"type":"object","required":["targetId","desiredRevision"],"properties":{"targetId":{"type":"string","description":"Deployment target id from honua_platform_release_status or honua_deploy_operations.","minLength":1,"maxLength":256},"desiredRevision":{"type":"string","description":"Caller-selected immutable image or revision to deploy, from the approved release manifest; not inferred from a target id.","minLength":1,"maxLength":2048},"currentRevision":{"type":"string","maxLength":2048}},"additionalProperties":false}
+        """);
+
     public static readonly JsonElement DeployMutationInputSchema = Parse(
         """
         {"type":"object","required":["targetId","desiredRevision"],"properties":{"targetId":{"type":"string","description":"Deployment target id from honua_platform_release_status or honua_deploy_operations.","minLength":1,"maxLength":256},"desiredRevision":{"type":"string","description":"Caller-selected immutable image or revision to deploy, from the approved release manifest; not inferred from a target id.","minLength":1,"maxLength":2048},"currentRevision":{"type":"string","maxLength":2048},"reason":{"type":"string","maxLength":2048},"idempotencyKey":{"type":"string","maxLength":256}},"additionalProperties":false}

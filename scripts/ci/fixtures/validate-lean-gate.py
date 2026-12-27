@@ -425,7 +425,7 @@ def require_required_gate_contract(text: str) -> None:
         text=block[0],
     )
     require(
-        r"^    needs: \[pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility\]$",
+        r"^    needs: \[pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility\]$",
         "keep the fail-closed aggregator dependencies over build/tests, format, "
         "CI router validation, affected shards, the server-test producer, the protocol proofs, the path-gated lanes and the previous-image proof",
         text=block[0],
@@ -436,18 +436,20 @@ require_required_gate_contract(PR_GATE_TEXT)
 for old, new in (
     ("name: ${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}", "name: PR Gate"),
     ("'PR Gate (draft)' || 'PR Gate'", "'PR Gate' || 'PR Gate (draft)'"),
-    ("needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility]",
-     "needs: [pr-gate, fast-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility]"),
-    ("protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility]",
-     "protocol-client-tests, postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility]"),
-    ("serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility]",
-     "serving-smoke-verdict, aot-publish-smoke, protocol-profiles, previous-image-compatibility]"),
-    ("postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility]",
-     "postgres-compat, protocol-profiles, previous-image-compatibility]"),
-    ("aot-publish-smoke, protocol-profiles, previous-image-compatibility]",
-     "aot-publish-smoke, previous-image-compatibility]"),
-    ("protocol-profiles, previous-image-compatibility]",
-     "protocol-profiles]"),
+    ("needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]",
+     "needs: [pr-gate, fast-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]"),
+    ("protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]",
+     "protocol-client-tests, postgres-compat, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]"),
+    ("serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]",
+     "serving-smoke-verdict, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]"),
+    ("postgres-compat, aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]",
+     "postgres-compat, protocol-profiles, js-typecheck, previous-image-compatibility]"),
+    ("aot-publish-smoke, protocol-profiles, js-typecheck, previous-image-compatibility]",
+     "aot-publish-smoke, js-typecheck, previous-image-compatibility]"),
+    ("protocol-profiles, js-typecheck, previous-image-compatibility]",
+     "protocol-profiles, previous-image-compatibility]"),
+    ("js-typecheck, previous-image-compatibility]",
+     "js-typecheck]"),
 ):
     if old not in PR_GATE_TEXT:
         raise AssertionError("required aggregator mutation must change the workflow")

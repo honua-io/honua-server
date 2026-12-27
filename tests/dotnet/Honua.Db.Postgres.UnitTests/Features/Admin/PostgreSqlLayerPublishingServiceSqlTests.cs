@@ -1111,7 +1111,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var exception = action.Should().Throw<LayerPublishingException>().Which;
         exception.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
-        exception.Message.Should().Contain("does not resolve to one unique GeoServices REST FeatureServer service");
+        AssertGeoServicesFeatureServerConflict(exception.Message);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
@@ -2059,7 +2059,21 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         var exception = action.Should().Throw<LayerPublishingException>().Which;
         exception.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
-        exception.Message.Should().Contain("does not resolve to one unique GeoServices REST FeatureServer service");
+        AssertGeoServicesFeatureServerConflict(exception.Message);
+    }
+
+    private static MetadataV2Service CreateImageServerService(string id, string name)
+        => new()
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = id, Name = name },
+            ServiceType = MetadataV2ServiceType.EsriImageService,
+            Protocols = [ServiceProtocols.ImageServer],
+        };
+
+    private static void AssertGeoServicesFeatureServerConflict(string message)
+    {
+        message.Should().Contain("does not resolve to one unique GeoServices REST FeatureServer service");
+        message.Should().NotContain("Esri");
     }
 
     private static MetadataV2Layer CreatePublication(

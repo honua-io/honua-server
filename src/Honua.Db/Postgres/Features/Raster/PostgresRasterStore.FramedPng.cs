@@ -40,6 +40,79 @@ internal sealed partial class PostgresRasterStore
             """;
     }
 
+    private readonly record struct DisplayExportPlan
+    {
+        public required bool IsUnrenderedPicture { get; init; }
+
+        public required RasterStatistics[] DisplayStats { get; init; }
+
+        public required bool FramedGray { get; init; }
+
+        public required StretchBounds GrayRange { get; init; }
+
+        public required string SourceRasterExpression { get; init; }
+    }
+
+    private readonly record struct DisplayExportRequest
+    {
+        public required System.Data.Common.DbConnection Connection { get; init; }
+
+        public required RasterQuery Query { get; init; }
+
+        public required int LayerId { get; init; }
+
+        public required long[] RasterIds { get; init; }
+
+        public required bool FrameClipExtent { get; init; }
+
+        public required string SourcePixels { get; init; }
+    }
+
+    private static DisplayExportRequest BuildMosaicDisplayRequest(
+        (System.Data.Common.DbConnection Connection, RasterQuery Query) context,
+        (int LayerId, long[] RasterIds, bool FrameClipExtent) target)
+        => new()
+        {
+            Connection = context.Connection,
+            Query = context.Query,
+            LayerId = target.LayerId,
+            RasterIds = target.RasterIds,
+            FrameClipExtent = target.FrameClipExtent,
+            SourcePixels = MosaicSourcePixels
+        };
+
+    private async Task<DisplayExportPlan> PrepareDisplayExportAsync(
+        DisplayExportRequest request,
+        CancellationToken cancellationToken)
+    {
+        var isUnrenderedPicture = IsUnrenderedPicture(request.Query);
+        var displayStats = isUnrenderedPicture
+            ? await ReadDisplayStatisticsAsync(
+                new SourceRangeRequest
+                {
+                    Connection = request.Connection,
+                    LayerId = request.LayerId,
+                    RasterIds = request.RasterIds,
+                    Bands = request.Query.Bands
+                },
+                cancellationToken).ConfigureAwait(false)
+            : [];
+        var displayBounds = DefaultDisplayStretch.Resolve(displayStats);
+        var grayRange = displayBounds?[0] ?? StretchBounds.Byte;
+        var framedGray = request.FrameClipExtent && CanFrameGrayPng(request.Query, displayStats, grayRange);
+        var sourceExpr = framedGray
+            ? PrepareGraySource(request.SourcePixels, grayRange, request.Query.ResamplingAlgorithm)
+            : request.SourcePixels;
+        return new DisplayExportPlan
+        {
+            IsUnrenderedPicture = isUnrenderedPicture,
+            DisplayStats = displayStats,
+            FramedGray = framedGray,
+            GrayRange = grayRange,
+            SourceRasterExpression = sourceExpr
+        };
+    }
+
     // Quantize once, after resampling. The source NoData mask still distinguishes
     // a valid minimum (opaque black) from missing data and out-of-bounds padding.
     private static string BuildFramedGrayPng(StretchBounds range)

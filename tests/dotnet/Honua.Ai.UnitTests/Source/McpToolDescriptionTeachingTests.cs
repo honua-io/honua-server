@@ -3,15 +3,20 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Grounding.Abstractions;
 using Honua.Geoprocessing;
+using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Discovery;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using System.Security.Claims;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
@@ -192,6 +197,57 @@ public sealed class McpToolDescriptionTeachingTests
         var inputsDescription = inputs.GetProperty("description").GetString();
         inputsDescription.Should().Contain("string-encoded");
         inputsDescription.Should().Contain("honua://catalog/processes");
+    }
+
+    [UnitTest]
+    public async Task ValidatePlan_UsesSameApprovalDecisionAsExecutePlan()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.ValidatePlan(Arg.Any<AnalysisPlan>(), Arg.Any<ClaimsPrincipal>())
+            .Returns(new PlanValidationResult { IsExecutable = true, RequiresApproval = false });
+        var tool = new ValidatePlanTool(jobService, NullLogger<ValidatePlanTool>.Instance);
+        using var doc = JsonDocument.Parse("""{"plan":{"planId":"p1","intentId":"i1","steps":[]}}""");
+
+        var agentContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.Name, "agent"), new Claim(ClaimTypes.Role, AgentPrincipal.AgentGrant)],
+                "ApiKey")),
+        };
+        var agentResult = await tool.InvokeAsync(agentContext, doc.RootElement.Clone(), CancellationToken.None);
+        agentResult.StructuredContent!.Value.GetProperty("requiresApproval").GetBoolean()
+            .Should().Be(McpCentralApprovalGate.RequiresHumanApproval(agentContext, McpToolSideEffectClass.MutatesState))
+            .And.BeTrue();
+
+        var humanContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin")], "Console")),
+        };
+        var humanResult = await tool.InvokeAsync(humanContext, doc.RootElement.Clone(), CancellationToken.None);
+        humanResult.StructuredContent!.Value.GetProperty("requiresApproval").GetBoolean().Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void EveryProposingLifecycleTool_NamesTheApprovalStep()
+    {
+        var catalog = Substitute.For<IProcessCatalog>();
+        IMcpTool[] tools =
+        [
+            new ExecutePlanTool(JobService, NullLogger<ExecutePlanTool>.Instance),
+            new StartProcessTool(JobService, catalog, NullLogger<StartProcessTool>.Instance),
+            new CancelJobTool(JobService, NullLogger<CancelJobTool>.Instance),
+            new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance),
+            new IngestJobArtifactTool(NullLogger<IngestJobArtifactTool>.Instance),
+            new PublishResultTool(JobService, NullLogger<PublishResultTool>.Instance),
+            new PublishServiceTool(NullLogger<PublishServiceTool>.Instance),
+            new PublishMapTool(NullLogger<PublishMapTool>.Instance),
+        ];
+
+        foreach (var tool in tools)
+        {
+            tool.Describe().Description.Should().Contain("proposal", $"{tool.Name} must explain that it files a proposal")
+                .And.Contain("approve", $"{tool.Name} must name the human approval step");
+        }
     }
 
     private static string?[] ExtractProcessIdExamples(JsonElement planSchema)

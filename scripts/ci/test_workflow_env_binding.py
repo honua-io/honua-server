@@ -24,21 +24,28 @@ def step_by_name(job: dict, name: str) -> dict:
 
 
 class WorkflowEnvBindingTests(unittest.TestCase):
+    def _assert_no_raw_context_expressions(self, jobs: dict) -> None:
+        forbidden = (
+            "${{ github.event.inputs.",
+            "${{ needs.",
+            "${{ steps.",
+            "${{ github.ref_name",
+            "${{ github.repository",
+            "${{ github.sha",
+        )
+        for job_name, job in jobs.items():
+            for step in job.get("steps", []):
+                run = step.get("run") or ""
+                with self.subTest(job=job_name, step=step.get("name")):
+                    for token in forbidden:
+                        self.assertNotIn(token, run)
+
     def test_release_bundle_binds_inputs_outputs_and_scopes_token(self) -> None:
         wf = load_workflow("release-bundle.yml")
         self.assertNotIn("GH_TOKEN", wf.get("env") or {})
 
         jobs = wf["jobs"]
-        for job_name, job in jobs.items():
-            for step in job.get("steps", []):
-                run = step.get("run") or ""
-                with self.subTest(job=job_name, step=step.get("name")):
-                    self.assertNotIn("${{ github.event.inputs.", run)
-                    self.assertNotIn("${{ needs.", run)
-                    self.assertNotIn("${{ steps.", run)
-                    self.assertNotIn("${{ github.ref_name", run)
-                    self.assertNotIn("${{ github.repository", run)
-                    self.assertNotIn("${{ github.sha", run)
+        self._assert_no_raw_context_expressions(jobs)
 
         classify = step_by_name(jobs["release-context"], "Separate trunk candidates from off-trunk test builds")
         classify_env = classify.get("env") or {}
@@ -51,8 +58,10 @@ class WorkflowEnvBindingTests(unittest.TestCase):
         # rather than touching RELEASE_BUNDLE_TOKEN or falling back to read-only github.token.
         self.assertIn("release-context", jobs["integration"]["needs"])
         self.assertIn("release-context", jobs["sdk-cut"]["needs"])
+        self.assertIn("release-context", jobs["realtime-preview-qualification"]["needs"])
         self.assertIn("needs.release-context.outputs.candidate == 'true'", str(jobs["integration"].get("if", "")))
         self.assertIn("needs.release-context.outputs.candidate == 'true'", str(jobs["sdk-cut"].get("if", "")))
+        self.assertIn("needs.release-context.outputs.candidate == 'true'", str(jobs["realtime-preview-qualification"].get("if", "")))
 
         integ_step = step_by_name(jobs["integration"], "Run integration lanes against the RC image")
         integ_token = str((integ_step.get("env") or {}).get("GH_TOKEN", ""))

@@ -142,6 +142,25 @@ public sealed partial class Wfs20CqlFilterTests
 
     [UnitTest]
     [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetCapabilities")]
+    [Endpoint("GET /wfs")]
+    public async Task GetCapabilities_AdvertisesCqlFilterOnGetFeatureAndMaxFilterLength()
+    {
+        var (handler, _) = CreateHandler(_ => { });
+        await using var services = CreateWfsHttpServices();
+        var context = CreateWfsHttpContext(services, cqlFilter: null);
+
+        var capabilities = await handler.HandleGetCapabilitiesAsync(
+            context, acceptVersions: null, requestedSections: null, baseUrl: "https://example.test/wfs");
+
+        var getFeature = capabilities.OperationsMetadata!.Operations!.Single(operation => operation.Name == "GetFeature");
+        getFeature.Parameters!.Select(parameter => parameter.Name).Should().Contain("cql_filter");
+        capabilities.OperationsMetadata.Constraints!.Single(constraint => constraint.Name == "MaxFilterLength")
+            .DefaultValue.Should().Be("262144");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     [Endpoint("GET /wfs")]
     public async Task LegacyGetFeature_ValidCqlFilter_PassesSqlFilter()

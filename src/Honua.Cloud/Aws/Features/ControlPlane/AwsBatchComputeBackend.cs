@@ -1122,12 +1122,26 @@ internal sealed partial class AwsBatchComputeBackend(
 
     private static string BuildObservationMessage(AwsBatchJobState state)
     {
-        if (!string.IsNullOrWhiteSpace(state.StatusReason))
+        var baseMessage = $"AWS Batch job '{state.JobId}' status={state.Status ?? "UNKNOWN"}";
+        var hasStatusReason = !string.IsNullOrWhiteSpace(state.StatusReason);
+        var hasContainerReason = !string.IsNullOrWhiteSpace(state.ContainerReason)
+            && (!hasStatusReason || !string.Equals(state.ContainerReason, state.StatusReason, StringComparison.Ordinal));
+        if (hasStatusReason && hasContainerReason)
         {
-            return $"AWS Batch job '{state.JobId}' status={state.Status ?? "UNKNOWN"}: {state.StatusReason}";
+            return $"{baseMessage}: {state.StatusReason} (container: {state.ContainerReason})";
         }
 
-        return $"AWS Batch job '{state.JobId}' status={state.Status ?? "UNKNOWN"}";
+        if (hasStatusReason)
+        {
+            return $"{baseMessage}: {state.StatusReason}";
+        }
+
+        if (hasContainerReason)
+        {
+            return $"{baseMessage} (container: {state.ContainerReason})";
+        }
+
+        return baseMessage;
     }
 
     private static string GetRequiredParameter(IReadOnlyDictionary<string, string> parameters, string key)

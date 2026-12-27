@@ -609,6 +609,29 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
         codes.Should().Contain("publication.panels.invalid");
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/console/publications/{publicationId}/versions/{versionSelector}/document")]
+    public async Task GetVersionDocument_ReadOnlyAdminKey_EnforcesVisibilityAndActiveVersion()
+    {
+        var store = _fixture.GetService<Honua.Infrastructure.Authentication.IAdminApiKeyStore>();
+        var issued = await store.CreateAsync("readonly-pub-doc", ["admin:read"], DateTimeOffset.UtcNow.AddHours(1), "admin", CancellationToken.None);
+        using var readOnly = _fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", issued.Key));
+        var detail = await PublishAsync("Doc Guard Map", ContentPublicationKind.Map, payload: """{"version":8}""");
+        var id = detail.Route.PublicationId;
+
+        (await readOnly.GetAsync($"/api/v1/console/publications/{id}/versions/1/document")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await _client.GetAsync($"/api/v1/console/publications/{id}/versions/1/document")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await readOnly.GetAsync($"/api/v1/console/publications/{id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await _client.PatchAsync($"/api/v1/console/publications/{id}/policy", JsonContent("""{"visibility":"public"}"""));
+        (await readOnly.GetAsync($"/api/v1/console/publications/{id}/versions/1/document")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var repub = JsonSerializer.Serialize(new RepublishContentRequest { ContentPayload = """{"version":8,"v":2}""" }, ContentPublicationJsonContext.Default.RepublishContentRequest);
+        (await _client.PostAsync($"/api/v1/console/publications/{id}/republish", JsonContent(repub))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await readOnly.GetAsync($"/api/v1/console/publications/{id}/versions/1/document")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await readOnly.GetAsync($"/api/v1/console/publications/{id}/versions/2/document")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private async Task<ContentPublicationDetail> PublishAsync(string title, ContentPublicationKind kind, string? payload = null)
     {
         var body = SerializePublish(new PublishContentRequest { Kind = kind, Title = title, ContentPayload = payload });

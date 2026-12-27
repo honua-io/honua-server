@@ -116,52 +116,23 @@ internal sealed class ImageServerComputeClassStatisticsHandler
                 return editionError;
             }
 
-            var rawMosaicRule = ImageServerRequestValues.GetString(values, "mosaicRule");
-            _ = ImageServerMosaicRule.TryParse(rawMosaicRule, out var parsedMosaicRule, out _, out _);
-            if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
-                    context,
-                    resolved.Resource,
-                    (timestamp, timeStart, parsedMosaicRule),
-                    "Class statistics query references a masked catalog field.",
-                    cancellationToken).ConfigureAwait(false) is { } maskError)
-            {
-                return maskError;
-            }
-
-            // Resolve the rasters analysed. Explicit rasterIds select catalog objects; otherwise the
-            // whole layer mosaic at the requested instant is used. The AOI clip is applied per class
-            // inside the store, so raster selection stays layer-scoped here.
-            long[] rasterIds;
-            if (requestedRasterIds is { Length: > 0 })
-            {
-                foreach (var id in requestedRasterIds)
+            var selection = await ResolveMosaicSelectionAsync(
+                context,
+                new MosaicSelectionRequest
                 {
-                    switch (await _rasterStore.GetRasterInfoAsync(layerId, id, cancellationToken).ConfigureAwait(false))
-                    {
-                        case null:
-                            ImageServerLog.InvalidClassStatisticsParameters(_logger, layerId, $"rasterId {id} not found");
-                            return StandardErrorHelpers.CreateBadRequest(context, $"rasterId '{id}' not found in layer.");
-                    }
-                }
-
-                rasterIds = requestedRasterIds;
-            }
-            else
+                    LayerId = layerId,
+                    Resource = resolved.Resource,
+                    Values = values,
+                    Window = (timestamp, timeStart, requestedRasterIds),
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (selection.Error is not null)
             {
-                var selected = await _rasterStore.QueryRastersAsync(
-                    layerId,
-                    new RasterSelectionQuery { Timestamp = timestamp, TimeStart = timeStart },
-                    cancellationToken).ConfigureAwait(false);
-                if (selected.Length == 0)
-                {
-                    ImageServerLog.NoRastersFound(_logger, layerId);
-                    return StandardErrorHelpers.CreateNotFound(context, "No rasters found for layer.");
-                }
-
-                rasterIds = selected.Select(r => r.Id).ToArray();
+                return selection.Error;
             }
 
-            var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, ImageServerRequestValues.GetString(values, "mosaicRule"));
+            var rasterIds = selection.RasterIds;
+            var mergeStrategy = selection.MergeStrategy;
 
             var request = new RasterClassStatisticsRequest
             {
@@ -216,6 +187,90 @@ internal sealed class ImageServerComputeClassStatisticsHandler
                 context,
                 "An error occurred while computing class statistics.");
         }
+    }
+
+    private readonly record struct MosaicSelectionRequest
+    {
+        public required int LayerId { get; init; }
+        public required Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object? Resource { get; init; }
+        public required IReadOnlyDictionary<string, StringValues> Values { get; init; }
+        public required (DateTimeOffset? Timestamp, DateTimeOffset? TimeStart, long[]? RequestedRasterIds) Window { get; init; }
+    }
+
+    private readonly record struct MosaicSelectionResult(
+        long[] RasterIds,
+        RasterMergeStrategy MergeStrategy,
+        IResult? Error);
+
+    private async Task<MosaicSelectionResult> ResolveMosaicSelectionAsync(
+        HttpContext context,
+        MosaicSelectionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (timestamp, timeStart, _) = request.Window;
+        var rawMosaicRule = ImageServerRequestValues.GetString(request.Values, "mosaicRule");
+        if (!ImageServerMosaicRule.TryParse(rawMosaicRule, out var parsedRule, out var ruleError, out var ruleNotImplemented))
+        {
+            ImageServerLog.InvalidClassStatisticsParameters(_logger, request.LayerId, ruleError);
+            return new MosaicSelectionResult([], default, ruleNotImplemented
+                ? StandardErrorHelpers.CreateNotImplemented(context, ruleError)
+                : StandardErrorHelpers.CreateBadRequest(context, ruleError));
+        }
+        if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+                context, request.Resource, (timestamp, timeStart, parsedRule),
+                "Class statistics query references a masked catalog field.", cancellationToken).ConfigureAwait(false) is { } maskError)
+            return new MosaicSelectionResult([], default, maskError);
+        var ids = await SelectRasterIdsAsync(context, (request, parsedRule), cancellationToken).ConfigureAwait(false);
+        if (ids.Error is not null)
+            return new MosaicSelectionResult([], default, ids.Error);
+        if (ids.RasterIds.Length == 0)
+        {
+            ImageServerLog.NoRastersFound(_logger, request.LayerId);
+            return new MosaicSelectionResult([], default, StandardErrorHelpers.CreateNotFound(context, "No rasters found for layer."));
+        }
+        if (parsedRule.Method == MosaicMethod.Unsupported && ids.RasterIds.Length > 1)
+        {
+            const string msg = "mosaicRule mosaicMethod is not implemented on this service.";
+            ImageServerLog.InvalidClassStatisticsParameters(_logger, request.LayerId, msg);
+            return new MosaicSelectionResult([], default, StandardErrorHelpers.CreateNotImplemented(context, msg));
+        }
+        return new MosaicSelectionResult(ids.RasterIds,
+            parsedRule.Operation ?? ImageServerV2Lookups.ResolveMergeStrategy(request.Resource, mosaicRule: null), null);
+    }
+
+    private async Task<(long[] RasterIds, IResult? Error)> SelectRasterIdsAsync(
+        HttpContext context,
+        (MosaicSelectionRequest Request, ImageServerMosaicRule ParsedRule) input,
+        CancellationToken cancellationToken)
+    {
+        var (request, parsedRule) = input;
+        var (timestamp, timeStart, requestedRasterIds) = request.Window;
+        if (requestedRasterIds is { Length: > 0 })
+        {
+            foreach (var id in requestedRasterIds)
+            {
+                if (await _rasterStore.GetRasterInfoAsync(request.LayerId, id, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    ImageServerLog.InvalidClassStatisticsParameters(_logger, request.LayerId, $"rasterId {id} not found");
+                    return ([], StandardErrorHelpers.CreateBadRequest(context, $"rasterId '{id}' not found in layer."));
+                }
+            }
+
+            return (parsedRule.RestrictedRasterIds is { } lockedIds
+                ? requestedRasterIds.Intersect(lockedIds).ToArray()
+                : requestedRasterIds, null);
+        }
+
+        var isLockRaster = parsedRule.Method == MosaicMethod.LockRaster;
+        var selected = await _rasterStore.QueryRastersAsync(
+            request.LayerId,
+            new RasterSelectionQuery
+            {
+                Timestamp = isLockRaster ? null : timestamp,
+                TimeStart = isLockRaster ? null : timeStart,
+            },
+            cancellationToken).ConfigureAwait(false);
+        return (parsedRule.RestrictToLockedRasters(selected).Select(r => r.Id).ToArray(), null);
     }
 
     private static ClassStatisticEntry ToEntry(RasterClassSignature signature)

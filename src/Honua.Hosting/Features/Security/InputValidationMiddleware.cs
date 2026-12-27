@@ -511,7 +511,8 @@ internal sealed class InputValidationMiddleware
             return CheckGeometrySize(parameter.Name, value) ?? InputValidationResult.Valid();
         }
 
-        if (InputValidationRules.IsGeoServicesProtocolPayloadField(parameter))
+        if (InputValidationRules.IsGeoServicesProtocolPayloadField(parameter)
+            || InputValidationRules.IsWfsFilterParameter(parameter))
         {
             return value.Length > _maxProtocolPayloadLength
                 ? InputValidationResult.Invalid(

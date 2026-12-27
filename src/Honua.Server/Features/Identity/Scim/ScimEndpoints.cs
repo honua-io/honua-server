@@ -240,7 +240,9 @@ internal static partial class ScimEndpoints
                     ExternalIssuer = options.Value.OidcIssuer,
                     DisplayName = input.DisplayName,
                     Email = email,
-                    Active = ReadActive(input) is true,
+                    Active = input.Active.ValueKind == JsonValueKind.Undefined
+                        ? existing?.IsActive ?? false
+                        : ReadActive(input) is true,
                     // Roles are owned by group membership sync; PUT preserves the current set.
                     Roles = existing?.Roles ?? [],
                 },
@@ -644,8 +646,8 @@ internal static partial class ScimEndpoints
             return null;
         }
 
-        var primary = emails.FirstOrDefault(e => e.Primary == true && !string.IsNullOrWhiteSpace(e.Value));
-        return (primary ?? emails.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Value)))?.Value;
+        var primary = emails.FirstOrDefault(e => e is not null && e.Primary == true && !string.IsNullOrWhiteSpace(e.Value));
+        return (primary ?? emails.FirstOrDefault(e => e is not null && !string.IsNullOrWhiteSpace(e.Value)))?.Value;
     }
 
     private static IResult? ValidateUserInput(ScimUser input, string? email)
@@ -673,6 +675,11 @@ internal static partial class ScimEndpoints
         {
             return ScimErrorResult(StatusCodes.Status400BadRequest,
                 $"displayName must be at most {MaxDisplayNameLength} characters.", "invalidValue");
+        }
+
+        if (input.Emails?.Any(static entry => entry is null) == true)
+        {
+            return ScimErrorResult(StatusCodes.Status400BadRequest, "Each email entry must be an object.", "invalidValue");
         }
 
         if (email is { Length: > MaxEmailLength })
@@ -715,6 +722,11 @@ internal static partial class ScimEndpoints
         bool? active = null;
         foreach (var op in operations)
         {
+            if (op is null)
+            {
+                return null;
+            }
+
             active = ReadActiveOperation(op);
             if (active is null)
             {
@@ -757,7 +769,7 @@ internal static partial class ScimEndpoints
 
         foreach (var op in operations)
         {
-            if (ReadMemberOperation(op) is not { } operation)
+            if (op is null || ReadMemberOperation(op) is not { } operation)
             {
                 return null;
             }

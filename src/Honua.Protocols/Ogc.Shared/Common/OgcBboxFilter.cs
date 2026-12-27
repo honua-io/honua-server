@@ -23,39 +23,78 @@ internal sealed record OgcBboxFilter
         "bbox must contain four (minx,miny,maxx,maxy) or six (minx,miny,minz,maxx,maxy,maxz) comma-separated finite numbers.";
     private const string OutOfRangeError =
         "bbox values must be within CRS84 bounds (-180,-90,180,90) and ordered as minx,miny,maxx,maxy or minx,miny,minz,maxx,maxy,maxz.";
+    private const string UnsupportedCrsError =
+        "bbox-crs must be CRS84 (http://www.opengis.net/def/crs/OGC/1.3/CRS84) or CRS84h (http://www.opengis.net/def/crs/OGC/0/CRS84h).";
+    private const string TwoDimensionalBboxError =
+        "bbox must contain four ordinates when bbox-crs is 2D CRS84; use CRS84h for six-ordinate bounding volumes.";
 
-    internal static bool TryParse(string? value, out OgcBboxFilter? filter, out string? error)
+    private const string Crs84Http = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
+    private const string Crs84Https = "https://www.opengis.net/def/crs/OGC/1.3/CRS84";
+    private const string Crs84hHttp = "http://www.opengis.net/def/crs/OGC/0/CRS84h";
+    private const string Crs84hHttps = "https://www.opengis.net/def/crs/OGC/0/CRS84h";
+
+    internal readonly record struct ParseResult(OgcBboxFilter? Filter, string? Error);
+
+    internal static ParseResult Parse(string? value, string? bboxCrs = null)
     {
-        filter = null;
-        error = null;
+        var crsResult = ResolveBboxCrs(bboxCrs);
+        if (crsResult.Error is not null)
+        {
+            return new ParseResult(null, crsResult.Error);
+        }
+
         if (string.IsNullOrWhiteSpace(value))
         {
-            return true;
+            return new ParseResult(null, null);
         }
 
         var parsed = BoundingBoxOrdinates.Parse(value);
         if (!parsed.Succeeded)
         {
-            error = MalformedError;
-            return false;
+            return new ParseResult(null, MalformedError);
         }
 
-        var (minX, minY, maxX, maxY) = BoundingBoxOrdinates.Horizontal(parsed.Ordinates);
-        var candidate = parsed.Ordinates.Length == 6
-            ? new OgcBboxFilter { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY, MinZ = parsed.Ordinates[2], MaxZ = parsed.Ordinates[5] }
-            : new OgcBboxFilter { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY };
-        if (!candidate.IsWithinCrs84Bounds)
+        if (crsResult.IsTwoDimensional && parsed.Ordinates.Length == 6)
         {
-            error = OutOfRangeError;
-            return false;
+            return new ParseResult(null, TwoDimensionalBboxError);
         }
 
-        filter = candidate;
-        return true;
+        var candidate = FromOrdinates(parsed.Ordinates);
+        return candidate.IsWithinCrs84Bounds
+            ? new ParseResult(candidate, null)
+            : new ParseResult(null, OutOfRangeError);
     }
 
-    // MinX > MaxX means the box crosses the antimeridian (RFC 7946 section 5.2)
-    // and represents the union of [MinX, 180] and [-180, MaxX].
+    private static (bool IsTwoDimensional, string? Error) ResolveBboxCrs(string? bboxCrs)
+    {
+        if (string.IsNullOrWhiteSpace(bboxCrs))
+        {
+            return (false, null);
+        }
+
+        var normalizedCrs = bboxCrs.Trim();
+        if (string.Equals(normalizedCrs, Crs84Http, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalizedCrs, Crs84Https, StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, null);
+        }
+
+        return string.Equals(normalizedCrs, Crs84hHttp, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalizedCrs, Crs84hHttps, StringComparison.OrdinalIgnoreCase)
+            ? (false, null)
+            : (false, UnsupportedCrsError);
+    }
+
+    private static OgcBboxFilter FromOrdinates(double[] ordinates)
+    {
+        var (minX, minY, maxX, maxY) = BoundingBoxOrdinates.Horizontal(ordinates);
+        return ordinates.Length == 6
+            ? new OgcBboxFilter { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY, MinZ = ordinates[2], MaxZ = ordinates[5] }
+            : new OgcBboxFilter { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY };
+    }
+
+    // MinX > MaxX (or west > east) means the box crosses the antimeridian (RFC 7946 section 5.2)
+    // and represents the union of [min, 180] and [-180, max].
     internal bool IntersectsHorizontally(double west, double south, double east, double north)
     {
         if (south > MaxY || north < MinY)
@@ -63,8 +102,20 @@ internal sealed record OgcBboxFilter
             return false;
         }
 
-        return MinX > MaxX
-            ? east >= MinX || west <= MaxX
+        var queryWraps = MinX > MaxX;
+        var extentWraps = west > east;
+        if (queryWraps && extentWraps)
+        {
+            return true;
+        }
+
+        if (queryWraps)
+        {
+            return east >= MinX || west <= MaxX;
+        }
+
+        return extentWraps
+            ? MaxX >= west || MinX <= east
             : west <= MaxX && east >= MinX;
     }
 

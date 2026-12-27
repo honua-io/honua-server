@@ -197,6 +197,7 @@ internal sealed partial class Wfs20Handler
                 context,
                 requestedTypes.Length == 0 ? await WithoutRefusedTypesAsync(context, describedTypes, cancellationToken).ConfigureAwait(false) : describedTypes,
                 cancellationToken).ConfigureAwait(false);
+            RecordWfsLayerUsage(context, Wfs20Utilities.Operations.DescribeFeatureType, selectedTypes);
             var schema = GenerateFeatureSchema(selectedTypes, context, "2.0.0");
 
             Wfs20Log.DescribeFeatureTypeReturned(_logger, selectedTypes.Length == 0 ? requestedTypes.Length : selectedTypes.Length);
@@ -730,6 +731,7 @@ internal sealed partial class Wfs20Handler
                     CreateParameter("startIndex", allowAnyValue: true),
                     CreateParameter("sortBy", allowAnyValue: true),
                     CreateParameter("filter", allowAnyValue: true),
+                    CreateParameter("cql_filter", allowAnyValue: true),
                     CreateParameter("bbox", allowAnyValue: true),
                     CreateParameter("resourceId", allowAnyValue: true),
                     CreateParameter("propertyName", allowAnyValue: true),
@@ -795,7 +797,8 @@ internal sealed partial class Wfs20Handler
                 CreateBooleanConstraint("SOAPEncoding", false),
                 CreateOpenConstraint("DefaultMaxFeatures", countLimits.DefaultCount.ToString(CultureInfo.InvariantCulture)),
                 CreateOpenConstraint("CountDefault", countLimits.DefaultCount.ToString(CultureInfo.InvariantCulture)),
-                CreateOpenConstraint("CountMax", countLimits.MaxCount.ToString(CultureInfo.InvariantCulture))
+                CreateOpenConstraint("CountMax", countLimits.MaxCount.ToString(CultureInfo.InvariantCulture)),
+                CreateOpenConstraint("MaxFilterLength", Honua.Core.Queries.Filters.FilterParserGuard.MaxFilterTextLength.ToString(CultureInfo.InvariantCulture))
             ]
         };
     }

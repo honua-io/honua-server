@@ -285,20 +285,49 @@ internal static class CloudTileCache
         }
 
         // Length-prefix SQL and parameters so delimiters inside claim values cannot collide.
-        var encodedParams = string.Concat(fragment.Parameters.Select(static p =>
-        {
-            if (p is null)
-            {
-                return "n;";
-            }
-
-            var formatted = Convert.ToString(p, CultureInfo.InvariantCulture) ?? string.Empty;
-            return $"v:{formatted.Length.ToString(CultureInfo.InvariantCulture)}:{formatted};";
-        }));
+        var encodedParams = string.Concat(fragment.Parameters.Select(EncodeRlsParameter));
         var sql = fragment.Sql ?? string.Empty;
         return string.Create(
             CultureInfo.InvariantCulture,
             $"{storageLayerId}:sql:{sql.Length}:{sql}:p:{fragment.Parameters.Count}:{encodedParams}");
+    }
+
+    private static string EncodeRlsParameter(object? parameter) => parameter switch
+    {
+        null => "n;",
+        string text => string.Create(CultureInfo.InvariantCulture, $"s:{text.Length}:{text};"),
+        byte[] bytes => string.Create(CultureInfo.InvariantCulture, $"b:{bytes.Length}:{Convert.ToHexStringLower(bytes)};"),
+        bool flag => flag ? "bool:1;" : "bool:0;",
+        DateTime dt => string.Create(CultureInfo.InvariantCulture, $"dt:{dt.Kind}:{dt.Ticks};"),
+        DateTimeOffset dto => string.Create(CultureInfo.InvariantCulture, $"dto:{dto.UtcTicks}:{dto.Offset.Ticks};"),
+        DateOnly d => string.Create(CultureInfo.InvariantCulture, $"d:{d.DayNumber};"),
+        TimeOnly t => string.Create(CultureInfo.InvariantCulture, $"t:{t.Ticks};"),
+        TimeSpan ts => string.Create(CultureInfo.InvariantCulture, $"ts:{ts.Ticks};"),
+        Guid g => string.Create(CultureInfo.InvariantCulture, $"g:{g:D};"),
+        float f => $"f:{f.ToString("R", CultureInfo.InvariantCulture)};",
+        double d => $"dbl:{d.ToString("R", CultureInfo.InvariantCulture)};",
+        decimal m => $"dec:{m.ToString(CultureInfo.InvariantCulture)};",
+        sbyte or byte or short or ushort or int or uint or long or ulong or char
+            => FormatScalarParameter(parameter),
+        Array items => EncodeArrayParameter(items),
+        _ => throw new NotSupportedException(
+            $"Cannot build an exact tile cache RLS fingerprint for parameter type '{parameter.GetType().FullName}'."),
+    };
+
+    private static string FormatScalarParameter(object parameter)
+    {
+        var typeName = parameter.GetType().Name;
+        var text = Convert.ToString(parameter, CultureInfo.InvariantCulture) ?? string.Empty;
+        return string.Create(CultureInfo.InvariantCulture, $"{typeName}:{text.Length}:{text};");
+    }
+
+    private static string EncodeArrayParameter(Array items)
+    {
+        var elementType = items.GetType().GetElementType()?.FullName ?? string.Empty;
+        var encoded = string.Concat(items.Cast<object?>().Select(EncodeRlsParameter));
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"arr:{elementType.Length}:{elementType}:{items.Length}:{encoded};");
     }
 
     private static string EncodeFieldMaskEntry(int storageLayerId, ImmutableArray<string> fields)

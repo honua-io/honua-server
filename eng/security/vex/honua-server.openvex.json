@@ -1,8 +1,8 @@
 {
   "@context": "https://openvex.dev/ns/v0.2.0",
-  "@id": "https://github.com/honua-io/honua-server/vex/honua-server/e7f159cc72acaaf1",
+  "@id": "https://github.com/honua-io/honua-server/vex/honua-server/05d3053b02d26f4a",
   "author": "Honua security maintainers",
-  "timestamp": "2026-11-23T00:00:00Z",
+  "timestamp": "2026-12-26T00:00:00Z",
   "version": 1,
   "tooling": "honua-server scripts/security/release_images.py",
   "statements": [
@@ -82,6 +82,129 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The flaw is a NULL pointer dereference in KRB-CRED parsing (make_cred_list in rd_cred.c), reached when a GSS-API acceptor accepts a security context carrying forwarded credentials from an authenticated Kerberos client. Honua never acts as a GSS-API acceptor: it offers no Negotiate or Kerberos inbound authentication, so no process in the image calls gss_accept_sec_context. Any GSS-API use is as an initiator (an operator-configured outbound database connection or a Kafka SASL/GSSAPI connection), which does not parse KRB-CRED from a peer."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-131917"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:deb/ubuntu/libgssapi-krb5-2@1.22.1-2ubuntu4.4"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/libk5crypto3@1.22.1-2ubuntu4.4"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/libkrb5-3@1.22.1-2ubuntu4.4"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/libkrb5support0@1.22.1-2ubuntu4.4"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is an asymmetric resource-consumption (ping-pong) denial of service against the MIT Kerberos administration daemon (kadmind) via its password-change service. Honua images ship only the Kerberos client shared libraries that the .NET runtime loads for GSS-API; no KDC or kadmind daemon, krb5-admin-server package, or password-change service is installed, so the vulnerable code is not present in the image."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-35190"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is an out-of-bounds read in TLS 1.3 key-share processing when a server is explicitly configured with the non-default Suite B certificate flag via SSL_CTX_set_cert_flags(). Default OpenSSL configurations are unaffected. Honua never sets Suite B certificate flags on Kestrel or any outbound TLS client, so the vulnerable branch is not reachable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-84785"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is unbounded out-of-order STREAM fragment buffering in OpenSSL's QUIC receive path, affecting only applications explicitly configured to accept peer-initiated OpenSSL QUIC streams. Honua never uses OpenSSL's QUIC stack: serving endpoints are HTTP/1.1 and HTTP/2 (gRPC) over TCP, and .NET's System.Net.Quic uses libmsquic rather than libssl3t64, so this code path cannot execute."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-88822"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is an uninitialized-memory disclosure in OpenSSL's QUIC automated peer-address detection during an SSL handshake on an already-connected socket. Honua never uses OpenSSL's QUIC stack: serving endpoints are HTTP/1.1 and HTTP/2 (gRPC) over TCP, and .NET's System.Net.Quic uses libmsquic rather than libssl3t64, so this code path cannot execute."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-95690"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is excessive memory allocation in OpenSSL's DTLS handshake message reassembly; upstream notes only DTLS endpoints are affected and TLS, QUIC, and non-DTLS applications are unaffected. Honua exposes no DTLS listeners and initiates no DTLS connections, so the vulnerable code path is not reachable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-120666"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw causes AES-SIV in OpenSSL's default provider to silently omit additional authenticated data (AAD) when an application passes AAD to EVP_EncryptUpdate() or EVP_DecryptUpdate() after plaintext. Standard TLS, QUIC, and CMS do not use AES-SIV in this sequence, and Honua does not call OpenSSL AES-SIV or EVP_* APIs directly, so the vulnerable path is unreachable."
     }
   ]
 }

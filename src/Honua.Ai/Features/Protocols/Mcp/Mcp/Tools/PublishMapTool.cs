@@ -61,7 +61,7 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
         Name = ToolName,
         Title = "Publish map",
         Description = "Publish a hosted map document to a versioned route through the canonical content publication registry. "
-            + "An agent's call files a proposal; read honua://proposals/{proposalId} until Succeeded.",
+            + "An agent's call files a proposal; nothing is published until one person approves it. Read honua://proposals/{proposalId} until Succeeded.",
         InputSchema = McpToolSchemas.PublishMapArgumentSchema,
         OutputSchema = McpToolOutputSchemas.PublishMapOutputSchema,
         Annotations = McpToolAnnotationSets.Write("Publish map", destructive: false, idempotent: false)

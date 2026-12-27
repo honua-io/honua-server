@@ -247,6 +247,26 @@ public sealed class DeterministicGroundingEngineTests
     }
 
     [UnitTest]
+    public void ScoreLayers_CarriesTitleServiceIdAndServiceLayerIndex()
+    {
+        var request = new GroundingRequest { Goal = "Tax parcels" };
+        var layers = new List<LayerCandidate>
+        {
+            new(42, "parcels_v2", "County land parcels")
+            {
+                Title = "Tax Parcels",
+                ServiceId = "svc-parcels",
+                ServiceLayerIndex = 0
+            }
+        };
+
+        var candidate = _engine.ScoreLayers(request, layers).Should().ContainSingle().Subject;
+        candidate.DisplayName.Should().Be("Tax Parcels");
+        candidate.ServiceId.Should().Be("svc-parcels");
+        candidate.ServiceLayerIndex.Should().Be(0);
+    }
+
+    [UnitTest]
     public void ScoreServices_RanksServicesByNameOverlap()
     {
         var request = new GroundingRequest { Goal = "Show parcels service" };
@@ -314,5 +334,26 @@ public sealed class DeterministicGroundingEngineTests
 
         forward.Select(c => c.Id).Should().Equal("water-a", "water-b", "water-c");
         forward.Select(c => c.Id).Should().Equal(reversed.Select(c => c.Id));
+    }
+
+    [UnitTest]
+    public void ScoreLayers_MapFindsMaps_AndBuildingStaysDistinctFromBuild()
+    {
+        var layers = new List<LayerCandidate> { new(1, "Maps", null), new(2, "Buildings", null) };
+
+        _engine.ScoreLayers(new GroundingRequest { Goal = "Show the map" }, layers)
+            .Select(c => c.DisplayName).Should().Equal("Maps");
+        _engine.ScoreLayers(new GroundingRequest { Goal = "build a plan" }, layers)
+            .Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData("List approved parcels")]
+    [InlineData("Review environmental constraints")]
+    public void Classify_WholeWordsOnly_ApprovedAndEnvironmentalDoNotTriggerWrongFamilies(string goal)
+    {
+        var classification = _engine.Classify(new GroundingRequest { Goal = goal });
+
+        classification.Evidence.Should().Contain("fallback:analyze");
     }
 }
