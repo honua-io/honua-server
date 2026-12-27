@@ -343,16 +343,6 @@
     },
     {
       "sdk": "js",
-      "scenario": "R09",
-      "transport": "grpc",
-      "observations": ["deletedCount", "remainingIdsSha256"],
-      "cause": "sdk",
-      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "js",
       "scenario": "R10",
       "transport": "ogc-features",
       "observations": ["polygonCount", "polygonIdsSha256"],

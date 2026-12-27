@@ -79,6 +79,7 @@ internal static class VectorTileStyleComposer
     {
         var style = TryParseStoredStyle(layer.StoredMapLibreJson);
         var ownSources = OwnSources(style).Select(source => source.Key).ToHashSet(StringComparer.Ordinal);
+        var foreignSources = ForeignSources(style).Select(source => source.Key).ToHashSet(StringComparer.Ordinal);
         var stored = style?["layers"] as JsonArray;
         var source = stored is { Count: > 0 } ? stored : BuildDefaultLayers(sourceId, layer.GeometryType);
         foreach (var styleLayer in source.OfType<JsonObject>())
@@ -90,6 +91,10 @@ internal static class VectorTileStyleComposer
                 {
                     continue;
                 }
+            }
+            else if (copy["source"] is JsonValue refSource && refSource.TryGetValue(out string? refName) && foreignSources.Contains(refName))
+            {
+                continue;
             }
             else if (copy["source"] is JsonValue own && own.TryGetValue(out string? name) && ownSources.Contains(name))
             {
@@ -106,9 +111,18 @@ internal static class VectorTileStyleComposer
         }
     }
 
-    // A source that carries its own data, such as GeoJSON, is not this service's tiles and keeps its data.
+    // Inline GeoJSON data belongs to the stored style itself; non-vector sources pointing elsewhere are dropped.
     private static IEnumerable<KeyValuePair<string, JsonNode?>> OwnSources(JsonObject? style)
-        => (style?["sources"] as JsonObject ?? []).Where(entry => entry.Value is JsonObject source && !IsVectorSource(source));
+        => (style?["sources"] as JsonObject ?? []).Where(entry => entry.Value is JsonObject source && IsInlineGeoJsonSource(source));
+
+    private static IEnumerable<KeyValuePair<string, JsonNode?>> ForeignSources(JsonObject? style)
+        => (style?["sources"] as JsonObject ?? []).Where(entry => entry.Value is JsonObject source && !IsVectorSource(source) && !IsInlineGeoJsonSource(source));
+
+    private static bool IsInlineGeoJsonSource(JsonObject source)
+        => source["type"] is JsonValue type
+            && type.TryGetValue(out string? name)
+            && string.Equals(name, "geojson", StringComparison.OrdinalIgnoreCase)
+            && source["data"] is JsonObject;
 
     private static bool IsVectorSource(JsonObject source)
         => source["type"] is not JsonValue type || !type.TryGetValue(out string? name) || string.Equals(name, "vector", StringComparison.OrdinalIgnoreCase);
@@ -166,6 +180,8 @@ internal static class VectorTileStyleComposer
             root["sources"] = sources;
         }
 
+        RemoveForeignSources(root, sources);
+
         // Rewrite any existing vector source in place so layer source-bindings stay valid.
         foreach (var source in sources.ToArray().Select(entry => entry.Value).OfType<JsonObject>().Where(IsVectorSource))
         {
@@ -179,6 +195,37 @@ internal static class VectorTileStyleComposer
         }
 
         RewriteVectorSource(configured, options);
+    }
+
+    // Drop external non-vector sources and any style layers targeting them; keep inline GeoJSON.
+    private static void RemoveForeignSources(JsonObject root, JsonObject sources)
+    {
+        var foreignSources = ForeignSources(root).Select(static entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+        if (foreignSources.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var foreign in foreignSources)
+        {
+            sources.Remove(foreign);
+        }
+
+        if (root["layers"] is not JsonArray layers)
+        {
+            return;
+        }
+
+        for (var i = layers.Count - 1; i >= 0; i--)
+        {
+            if (layers[i] is JsonObject layerObj
+                && layerObj["source"] is JsonValue src
+                && src.TryGetValue(out string? srcName)
+                && foreignSources.Contains(srcName))
+            {
+                layers.RemoveAt(i);
+            }
+        }
     }
 
     private static void RewriteVectorSource(JsonObject source, VectorTileStyleOptions options)

@@ -2,14 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization;
-using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Geoprocessing.Abstractions;
-using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -108,8 +105,8 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
                 ? SinkFeatureEncoder.Identifier(requestedGeometryColumn!)
                 : null;
             targetSrid = inputs.OptionalSrid("targetSrid");
-            loadMode = ParseLoadMode(inputs.GetOrDefault("loadMode", "append"));
-            keyFields = ParseKeyFields(inputs.GetOrDefault("keyFields", string.Empty));
+            loadMode = HonuaLayerSinkAccess.ParseLoadMode(inputs.GetOrDefault("loadMode", "append"));
+            keyFields = HonuaLayerSinkAccess.ParseKeyFields(inputs.GetOrDefault("keyFields", string.Empty));
 
             if (loadMode == HonuaLayerLoadMode.Upsert && keyFields.Count == 0)
             {
@@ -129,7 +126,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         string? denial;
         try
         {
-            denial = await AuthorizeDestinationAsync(new SinkDestination(schema, table, loadMode), cancellationToken).ConfigureAwait(false);
+            denial = await AuthorizeDestinationAsync(new HonuaLayerSinkDestination(schema, table, loadMode), cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -270,7 +267,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
 
     // Process.Execute does not authorize this table, so the resolved destination is checked before any DDL or DML.
     private async Task<string?> AuthorizeDestinationAsync(
-        SinkDestination destination, CancellationToken cancellationToken)
+        HonuaLayerSinkDestination destination, CancellationToken cancellationToken)
     {
         if (_serviceScopeFactory is null)
         {
@@ -287,90 +284,15 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         }
 
         using var scope = _serviceScopeFactory.CreateScopeForTenant(submitter.TenantId);
-        var services = scope.ServiceProvider;
-        var metadataProvider = services.GetService<IMetadataV2GraphProvider>();
-        if (metadataProvider is null)
-        {
-            return $"{HandledProcessId} requires the catalog metadata provider, which is not configured in this deployment.";
-        }
-
         var principal = JobSecurityContextCapture.Restore(submitter);
-        var snapshot = await metadataProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-
-        // Resolve existing destinations to stable catalog resources and authorize against all of them,
-        // rather than trusting the caller-supplied text: two different (schema, table) pairs can
-        // never be treated as the same target, and the same pair always resolves to the same bound
-        // catalog layers for the lifetime of this check.
-        var existingLayers = CatalogLayerWriteAccess.FindExistingLayers(snapshot, destination.Schema, destination.Table);
-        if (existingLayers.Count > 0)
-        {
-            var requiredOperations = RequiredOperations(destination.LoadMode);
-            foreach (var existingLayer in existingLayers)
+        return await HonuaLayerSinkAccess.FindDenialAsync(
+            new HonuaLayerSinkAccessRequest
             {
-                var denied = await CatalogLayerWriteAccess.FindDeniedOperationAsync(
-                    new LayerWriteRequest
-                    {
-                        Services = services,
-                        Principal = principal,
-                        Layer = existingLayer,
-                        Operations = requiredOperations
-                    },
-                    cancellationToken).ConfigureAwait(false);
-                if (denied is { } operation)
-                {
-                    return $"loadMode '{destination.LoadMode.ToString().ToLowerInvariant()}' needs " +
-                           $"{operation.ToString().ToLowerInvariant()} permission on every catalog layer bound to this destination.";
-                }
-            }
-
-            return null;
-        }
-
-        // No existing catalog layer resolves to this destination: this is a request to CREATE a
-        // brand-new table. Ordinary per-layer write grants say nothing about that authority — an
-        // editor of layer A must not be able to conjure layer B into existence in any schema the
-        // Postgres role can reach — so creation is governed separately and requires an
-        // administrative role.
-        var rbacOptions = services.GetService<IOptions<RbacOptions>>()?.Value ?? new RbacOptions();
-        return RbacRoleClaims.IsAdmin(principal, rbacOptions, services)
-            ? null
-            : $"creating a new {HandledProcessId} destination requires an administrative role; target an " +
-              "existing authorized catalog layer instead, or have an administrator create it first.";
-    }
-
-    private sealed record SinkDestination(string Schema, string Table, HonuaLayerLoadMode LoadMode);
-
-    private static AuthorizationOperation[] RequiredOperations(HonuaLayerLoadMode loadMode) => loadMode switch
-    {
-        HonuaLayerLoadMode.Append => [AuthorizationOperation.Insert],
-        HonuaLayerLoadMode.Replace => [AuthorizationOperation.Insert, AuthorizationOperation.Delete],
-        _ => [AuthorizationOperation.Insert, AuthorizationOperation.Update],
-    };
-
-    private static HonuaLayerLoadMode ParseLoadMode(string raw) => raw.Trim().ToLowerInvariant() switch
-    {
-        "append" => HonuaLayerLoadMode.Append,
-        "replace" => HonuaLayerLoadMode.Replace,
-        "upsert" => HonuaLayerLoadMode.Upsert,
-        _ => throw new TransformInputException($"loadMode '{raw}' is invalid; expected append, replace, or upsert.")
-    };
-
-    private static List<string> ParseKeyFields(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return [];
-        }
-
-        var parts = raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var keys = new List<string>(parts.Length);
-        foreach (var part in parts)
-        {
-            // Key fields are interpolated into JSONB accessors in the sink; validate them.
-            keys.Add(SinkFeatureEncoder.Identifier(part));
-        }
-
-        return keys;
+                Services = scope.ServiceProvider,
+                Principal = principal,
+                Destination = destination
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static partial class Log

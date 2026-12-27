@@ -408,17 +408,17 @@ internal sealed class PostgresReplicaConflictRepository : IReplicaConflictReposi
         new() { NpgsqlDbType = NpgsqlDbType.Jsonb, Value = (object?)value ?? DBNull.Value };
 
     private static NpgsqlParameter NullableSmallint(short? value) =>
-        new() { NpgsqlDbType = NpgsqlDbType.Smallint, Value = (object?)value ?? DBNull.Value };
+        new() { NpgsqlDbType = NpgsqlDbType.Smallint, Value = value is { } resolved ? resolved : DBNull.Value };
 
     private static NpgsqlParameter NullableBigint(long? value) =>
-        new() { NpgsqlDbType = NpgsqlDbType.Bigint, Value = (object?)value ?? DBNull.Value };
+        new() { NpgsqlDbType = NpgsqlDbType.Bigint, Value = value is { } resolved ? resolved : DBNull.Value };
 
     private static NpgsqlParameter NullableInteger(int? value) =>
-        new() { NpgsqlDbType = NpgsqlDbType.Integer, Value = (object?)value ?? DBNull.Value };
+        new() { NpgsqlDbType = NpgsqlDbType.Integer, Value = value is { } resolved ? resolved : DBNull.Value };
 
     private static NpgsqlParameter NullableBoolean(bool? value) =>
-        new() { NpgsqlDbType = NpgsqlDbType.Boolean, Value = (object?)value ?? DBNull.Value };
+        new() { NpgsqlDbType = NpgsqlDbType.Boolean, Value = value is { } resolved ? resolved : DBNull.Value };
 
     private static NpgsqlParameter NullableTimestampTz(DateTimeOffset? value) =>
-        new() { NpgsqlDbType = NpgsqlDbType.TimestampTz, Value = (object?)value ?? DBNull.Value };
+        new() { NpgsqlDbType = NpgsqlDbType.TimestampTz, Value = value is { } resolved ? resolved : DBNull.Value };
 }

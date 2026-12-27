@@ -27,29 +27,28 @@ public sealed class QuantizedMeshTerrainEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /terrain/{datasetId}/{z}/{x}/{y}.terrain")]
-    public async Task GetTerrainQuantizedMeshTile_OutsideCoverage_ReturnsFlatEllipsoidMesh()
+    public async Task GetTerrainQuantizedMeshTile_OutsideCoverage_ReturnsNoContent()
     {
         await using var heldRasters = await TerrainTestRasters.HoldSouthEastQuadrantAsync(_fixture, 50);
 
         // Geographic TMS z1 x0 y1 spans lon -180..-90, lat 0..90; the seed covers only lon 0..180, lat below 0.
-        var tile = await ReadMeshAsync("/terrain/0/1/0/1.terrain");
+        var response = await _fixture.Client.GetAsync("/terrain/0/1/0/1.terrain");
 
-        tile.Header.MinimumHeight.Should().Be(0f);
-        tile.Header.MaximumHeight.Should().Be(0f);
-        tile.U.Length.Should().Be(TerrainTmsGrid.DefaultGridSize * TerrainTmsGrid.DefaultGridSize);
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await response.Content.ReadAsByteArrayAsync()).Should().BeEmpty();
     }
 
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /terrain/{datasetId}/{z}/{x}/{y}.terrain")]
-    public async Task GetTerrainQuantizedMeshTile_WithSourceNoData_DoesNotEncodeNoDataAsHeight()
+    public async Task GetTerrainQuantizedMeshTile_WithSourceNoData_ReturnsNoContent()
     {
         await using var heldRasters = await TerrainTestRasters.HoldAllSourceNoDataAsync(_fixture);
 
-        var tile = await ReadMeshAsync("/terrain/0/0/0/0.terrain");
+        var response = await _fixture.Client.GetAsync("/terrain/0/0/0/0.terrain");
 
-        tile.Header.MinimumHeight.Should().Be(0f, "a source NoData cell must not become a -9999 m pit");
-        tile.Header.MaximumHeight.Should().Be(0f);
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await response.Content.ReadAsByteArrayAsync()).Should().BeEmpty();
     }
 
     [IntegrationTest]

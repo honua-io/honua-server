@@ -153,7 +153,7 @@ GeoServices REST spec: Feature Service.
 `adds`/`updates`/`deletes` and `rollbackOnFailure` are implemented (object-ID-keyed and `useGlobalIds=true` when the target layer has a configured `globalIdField`; requests with `useGlobalIds=true` against a layer without a `globalIdField` return 400).
 `rollbackOnFailure` defaults to `true`. On a service-level applyEdits it spans every layer in the
 request: all layers write in one transaction, so a failed edit in any layer leaves no layer changed.
-The failing layer reports its own errors and every other edit reports code `1008` (rolled back).
+The failing layer reports its own errors and every other edit reports code `1003` (rolled back).
 Edits to a named `gdbVersion` across several layers need `rollbackOnFailure=false`.
 `returnEditMoment=true` adds `editMoment` (server clock, epoch milliseconds, taken when the
 edits were applied; an `Idempotency-Key` replay returns the original moment) to the layer
@@ -282,18 +282,20 @@ codes are the contract; once published, a code does not change meaning.
 | `error.code` | Class | Meaning |
 | ---: | --- | --- |
 | `1000` | Generic | Unclassified / fallback failure (unexpected provider error). |
-| `1001` | Invalid object id | Update/delete object id missing, non-numeric, or the object-id field could not be resolved (request-shape error). |
-| `1002` | Not found | The `update` target feature does not exist (or is hidden by row-level security). |
-| `1003` | Delete conflict (delete-delete) | The `delete` target was already removed, typically by another writer. |
-| `1004` | Update conflict (update-update) | Optimistic-concurrency / version mismatch: the row changed since the caller read it. Clients may re-read and retry. |
-| `1005` | Locked | The feature is locked by another editor/session (HTTP 423 semantics). Reserved for lock-aware providers; the default edit path produces no locks yet. |
-| `1006` | Validation failed | Invalid attributes/geometry, attribute-rule violation, or invalid contingent-value combination (request-shape error). |
+| `1003` | Rolled back | The operation was otherwise applicable but the transaction rolled back because a sibling operation failed under `rollbackOnFailure=true`. |
 | `1007` | Not permitted | Denied by an owner-based edit policy (non-owning/non-admin or anonymous caller). |
-| `1008` | Rolled back | The operation was otherwise applicable but the transaction rolled back because a sibling operation failed under `rollbackOnFailure=true`. |
+| `1011` | Object is missing | The `update` or `delete` target feature does not exist (already removed or hidden by row-level security). |
+| `3001` | Invalid object id | Update/delete object id missing, non-numeric, or the object-id field could not be resolved (request-shape error). |
+| `3002` | Update conflict (update-update) | Optimistic-concurrency / version mismatch: the row changed since the caller read it. Clients may re-read and retry. |
+| `3003` | Locked | The feature is locked by another editor/session (HTTP 423 semantics). Reserved for lock-aware providers; the default edit path produces no locks yet. |
+| `3004` | Validation failed | Invalid attributes/geometry, attribute-rule violation, or invalid contingent-value combination (request-shape error). |
+| `3005` | Commit outcome unknown | Commit acknowledgement was lost; the row may have been written, so callers must not blindly retry. |
 
 The classification is deterministic: it is derived from the edit pipeline's typed outcome
-(e.g. a writer precondition failure → `1004`), never from the error message. The codes are
-stable across releases.
+(e.g. a writer precondition failure → `3002`), never from the error message. Codes `1003` and
+`1011` align with the published feature service error table; `3001`–`3005` are Honua-specific
+codes for failures without an entry in that table. See the
+[2026.1-rc.3 release note](../release-notes/2026.1-rc.3.md) for the old-to-new mapping.
 
 ## MapServer + WMS / WMTS
 

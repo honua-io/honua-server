@@ -193,6 +193,15 @@ internal static partial class RlsPolicyEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(unknownTarget));
             }
 
+            if (await enforceability.FindNonFilterableNamedTargetAsync(
+                    target.Service,
+                    target.Layer,
+                    context.RequestAborted) is { } nonFilterable)
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(
+                    $"This policy targets '{nonFilterable.Metadata.Name}' ({nonFilterable.Type}), which does not enforce row-level security policies. Scope the policy to feature layers or tables."));
+            }
+
             var policy = new RlsPolicy
             {
                 Role = request.Role.Trim(),

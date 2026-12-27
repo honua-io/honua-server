@@ -15,6 +15,7 @@ internal static partial class GeoServicesLabelingConverter
     private const double MinZoom = 0d;
     private const double MaxZoom = 24d;
     private const double OffsetEpsilon = 0.001d;
+    private const double DefaultTextSizePx = 16d;
 
     public static string AppendLabelLayers(
         string mapLibreStyleJson,
@@ -268,7 +269,16 @@ internal static partial class GeoServicesLabelingConverter
         var yOffset = TryGetFiniteNumber(symbol, "yoffset") ?? 0d;
         if (Math.Abs(xOffset) > OffsetEpsilon || Math.Abs(yOffset) > OffsetEpsilon)
         {
-            layout["text-offset"] = new[] { xOffset, yOffset };
+            var textSizePx = layout.TryGetValue("text-size", out var sizeObj) && sizeObj is double size && size > 0d
+                ? size
+                : DefaultTextSizePx;
+            var xOffsetEm = StyleUnitConversions.PointsToPixels(xOffset) / textSizePx;
+            var yOffsetEm = -StyleUnitConversions.PointsToPixels(yOffset) / textSizePx;
+            layout["text-offset"] = new[]
+            {
+                Math.Round(xOffsetEm, 4, MidpointRounding.AwayFromZero),
+                Math.Round(yOffsetEm, 4, MidpointRounding.AwayFromZero)
+            };
         }
 
         if (TryGetFiniteNumber(symbol, "angle") is { } angle && Math.Abs(angle) > OffsetEpsilon)
