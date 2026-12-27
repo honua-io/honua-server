@@ -66,7 +66,7 @@ internal static class DatabaseSchema
             [LayerIdColumnAlt] = LayerIdColumn,
             [GeometryColumn] = GeometryColumn
         }
-        .ToFrozenDictionary();
+        .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     public static string MapFieldName(string fieldName)
     {

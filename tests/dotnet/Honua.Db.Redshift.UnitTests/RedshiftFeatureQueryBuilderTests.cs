@@ -84,12 +84,13 @@ public class RedshiftFeatureQueryBuilderTests
     }
 
     [Fact]
-    public void BuildSelectQuery_GeographyColumn_RoundTripsThroughWkb()
+    public void BuildSelectQuery_GeographyColumn_EmitsDirectStAsBinary()
     {
         var result = RedshiftFeatureQueryBuilder.BuildSelectQuery(
             Mapping(geometryType: RedshiftGeometryColumnType.Geography), new FeatureQuery(), _attributes);
 
-        Assert.Contains("ST_AsBinary(ST_GeomFromWKB(ST_AsBinary(\"geom\"))) AS \"__geometry\"", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ST_AsBinary(\"geom\") AS \"__geometry\"", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ST_GeomFromWKB", result.Sql, StringComparison.Ordinal);
     }
 
     [Fact]

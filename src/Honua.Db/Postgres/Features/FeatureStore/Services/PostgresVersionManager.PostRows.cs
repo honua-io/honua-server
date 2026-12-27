@@ -60,14 +60,17 @@ internal sealed partial class PostgresVersionManager
     }
 
     // Public object ids are matched to branch rows inside the post transaction; a named row without a branch edit is skipped.
-    private static async Task<PostedRows> ResolvePostedRowsAsync(
+    private async Task<PostedRows> ResolvePostedRowsAsync(
         SessionTx ctx,
         PostScope scope,
         CancellationToken cancellationToken)
     {
         if (scope.Rows is not { } request)
         {
-            return new PostedRows(scope.VersionId, LayerIds: null, ObjectIds: null);
+            var fullPost = new PostedRows(scope.VersionId, LayerIds: null, ObjectIds: null);
+            var writeFilters = await ResolveFullPostWriteFiltersAsync(ctx, cancellationToken).ConfigureAwait(false);
+            await EnsurePostedRowsWritableAsync(ctx, new PostedRowsCheck(fullPost, writeFilters), cancellationToken).ConfigureAwait(false);
+            return fullPost;
         }
 
         var layerIds = new List<int>(request.Rows.Count);
@@ -88,6 +91,31 @@ internal sealed partial class PostgresVersionManager
         return postedRows;
     }
 
+    private async Task<IReadOnlyDictionary<int, SqlFragment>> ResolveFullPostWriteFiltersAsync(
+        SessionTx ctx,
+        CancellationToken cancellationToken)
+    {
+        if (_readSecurity is null)
+        {
+            return new Dictionary<int, SqlFragment>();
+        }
+
+        var layerIds = await LoadOverlayLayerIdsAsync(ctx.Transaction, ctx.VersionId, cancellationToken).ConfigureAwait(false);
+        var filters = new Dictionary<int, SqlFragment>(layerIds.Length);
+        foreach (var layerId in layerIds)
+        {
+            var filter = await _readSecurity
+                .ResolveEnforcedSqlFilterForOnlyLayerAsync(layerId, cancellationToken)
+                .ConfigureAwait(false);
+            if (filter is not null)
+            {
+                filters[layerId] = filter;
+            }
+        }
+
+        return filters;
+    }
+
     // A post writes the branch row over the DEFAULT row, so the caller must be allowed both.
     private static async Task EnsurePostedRowsWritableAsync(
         SessionTx ctx,
@@ -100,15 +128,22 @@ internal sealed partial class PostgresVersionManager
             return;
         }
 
-        var parameters = new List<object> { rows.VersionId, rows.LayerIds!, rows.ObjectIds! };
+        var parameters = rows.LayerIds is null
+            ? new List<object> { rows.VersionId }
+            : new List<object> { rows.VersionId, rows.LayerIds, rows.ObjectIds! };
+        var postedJoin = rows.LayerIds is null
+            ? string.Empty
+            : """
+              JOIN unnest($2, $3) AS posted(layer_id, objectid)
+                ON posted.layer_id = ve.layer_id AND posted.objectid = ve.objectid
+              """;
         var writable = writeFilters.Select(entry => string.Create(
             CultureInfo.InvariantCulture, $"WHEN {entry.Key} THEN {BuildPostedRowWritableSql(entry.Value, parameters)}"));
         var sql = $"""
             SELECT EXISTS (
                 SELECT 1
                 FROM honua.version_edits ve
-                JOIN unnest($2, $3) AS posted(layer_id, objectid)
-                  ON posted.layer_id = ve.layer_id AND posted.objectid = ve.objectid
+                {postedJoin}
                 WHERE ve.version_id = $1 AND NOT (CASE ve.layer_id {string.Join(' ', writable)} ELSE TRUE END))
             """;
         await using var command = new NpgsqlCommand(sql, ctx.Connection, ctx.Transaction);

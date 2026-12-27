@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Figures;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
@@ -23,7 +24,13 @@ internal sealed partial class OgcFeaturesQueryHandler
 {
     private sealed record RequestedFigure(string Name, string? Kind, AggregateFigureParse Parse);
 
-    private sealed record AggregateTarget(LayerValidationHelpers.MetadataV2ValidationResult Collection, int LayerId, FeatureFigureLimits Limits);
+    private sealed record AggregateTarget
+    {
+        public required LayerValidationHelpers.MetadataV2ValidationResult Collection { get; init; }
+        public required int LayerId { get; init; }
+        public required MetadataV2Object CallerSchema { get; init; }
+        public required FeatureFigureLimits Limits { get; init; }
+    }
 
     private sealed record AggregatePlan(AggregateTarget Target, FeatureQuery Query, IReadOnlyList<RequestedFigure> Figures);
 
@@ -41,8 +48,7 @@ internal sealed partial class OgcFeaturesQueryHandler
             return bodyError;
         }
 
-        var resource = target.Collection.Resource!;
-        var (query, queryError) = await BuildAggregateQueryAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        var (query, queryError) = await BuildAggregateQueryAsync(context, target, cancellationToken).ConfigureAwait(false);
         if (queryError is not null)
         {
             return queryError;
@@ -86,9 +92,39 @@ internal sealed partial class OgcFeaturesQueryHandler
 
         var callerSchema = await CallerVisibleSchema.HideMaskedFieldsAsync(context, collection.Resource!, cancellationToken)
             .ConfigureAwait(false);
-        return OgcFeaturesUtilities.ValidateAggregateQueryParameters(context.Request, callerSchema) is { } parameterError
-            ? (null, StandardErrorHelpers.CreateBadRequest(context, parameterError.Value ?? "Invalid query parameters."))
-            : (new AggregateTarget(collection, layerId, FigureLimits(context)), null);
+        var exposedFields = OgcExposedFieldMapping.For(callerSchema, collection.Publication?.FieldAliases);
+        if (ValidateAggregateQueryParameters(context.Request, callerSchema, exposedFields) is { } parameterError)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, parameterError));
+        }
+
+        return (new AggregateTarget
+        {
+            Collection = collection,
+            LayerId = layerId,
+            CallerSchema = callerSchema,
+            Limits = FigureLimits(context),
+        }, null);
+    }
+
+    private static string? ValidateAggregateQueryParameters(
+        HttpRequest request,
+        MetadataV2Object callerSchema,
+        OgcExposedFieldMapping exposedFields)
+    {
+        var allowed = new HashSet<string>(
+            OgcFeaturesUtilities.AllowedQueryParameters.Aggregate,
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var field in callerSchema.SchemaFields)
+        {
+            if (OgcFeaturesUtilities.IsSimpleQueryableField(field) && !OgcExposedFieldMapping.IsComputed(field))
+            {
+                allowed.Add(exposedFields.ExposedNameOf(field));
+            }
+        }
+
+        var validator = request.HttpContext.RequestServices.GetRequiredService<ICommonQueryValidator>();
+        return QueryParameterValidationHelpers.GetValidationError(validator, request.Query.Keys.ToArray(), allowed);
     }
 
     private async Task<IReadOnlyList<FeatureFigureOutcome>> RunFiguresAsync(
@@ -96,15 +132,16 @@ internal sealed partial class OgcFeaturesQueryHandler
         AggregatePlan plan,
         CancellationToken cancellationToken)
     {
-        var (collection, layerId, limits) = plan.Target;
+        var collection = plan.Target.Collection;
         using var layerScope = LayerDefinitionFilterScope.Push(collection.Publication);
         var reader = await ResolveReaderAsync(
-            collection.Snapshot!, collection.Service, collection.Resource!, collection.Publication!, layerId,
+            collection.Snapshot!, collection.Service, collection.Resource!, collection.Publication!, plan.Target.LayerId,
             FeatureProviderReadOperation.Statistics, cancellationToken).ConfigureAwait(false);
-        var callerSchema = await CallerVisibleSchema.HideMaskedFieldsAsync(context, collection.Resource!, cancellationToken)
-            .ConfigureAwait(false);
         var requests = plan.Figures.Select(figure => figure.Parse.Request).OfType<FeatureFigureRequest>().ToArray();
-        return await new FeatureFigureBatch(new FeatureFigureSource(reader, layerId, plan.Query), callerSchema, limits)
+        return await new FeatureFigureBatch(
+                new FeatureFigureSource(reader, plan.Target.LayerId, plan.Query),
+                plan.Target.CallerSchema,
+                plan.Target.Limits)
             .RunAsync(requests, cancellationToken).ConfigureAwait(false);
     }
 
@@ -168,30 +205,40 @@ internal sealed partial class OgcFeaturesQueryHandler
 
     private async Task<(FeatureQuery? Query, IResult? Error)> BuildAggregateQueryAsync(
         HttpContext context,
-        MetadataV2Object resource,
+        AggregateTarget target,
         CancellationToken cancellationToken)
     {
+        var visibleSchema = StripHiddenFields(target.CallerSchema);
         var converted = await _queryParameterAdapter.ConvertAsync(
             new OgcFeaturesQueryParameters
             {
                 Request = context.Request,
+                FieldAliases = target.Collection.Publication?.FieldAliases,
                 Filter = QueryValue(context, "filter"),
                 Bbox = QueryValue(context, "bbox"),
                 Datetime = QueryValue(context, "datetime"),
             },
-            resource,
+            visibleSchema,
             cancellationToken).ConfigureAwait(false);
         if (!converted.IsSuccess || converted.Query is not { } unified)
         {
             return (null, StandardErrorHelpers.CreateBadRequest(context, converted.ErrorMessage ?? "Invalid query parameters."));
         }
 
-        var optimized = _queryProcessor.OptimizeQuery(unified, resource);
-        var validation = _queryProcessor.ValidateQuery(optimized, resource);
-        return validation.IsValid
-            ? (WithoutUndatedRows(_queryProcessor.ToFeatureQuery(optimized, resource)), null)
-            : (null, StandardErrorHelpers.CreateBadRequest(context, validation.ErrorMessage ?? "Invalid query parameters."));
+        var validation = _queryProcessor.ValidateQuery(unified, visibleSchema);
+        if (!validation.IsValid)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, validation.ErrorMessage ?? "Invalid query parameters."));
+        }
+
+        var optimized = _queryProcessor.OptimizeQuery(unified, target.CallerSchema);
+        return (WithoutUndatedRows(_queryProcessor.ToFeatureQuery(optimized, visibleSchema)), null);
     }
+
+    private static MetadataV2Object StripHiddenFields(MetadataV2Object resource)
+        => resource.SchemaFields.Any(static field => field.Hidden)
+            ? resource with { SchemaFields = resource.SchemaFields.Where(static field => !field.Hidden).ToArray() }
+            : resource;
 
     // Items must include features without a date; figures describe the selected time only.
     private static FeatureQuery WithoutUndatedRows(FeatureQuery query)

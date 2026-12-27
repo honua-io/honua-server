@@ -92,4 +92,26 @@ public sealed class ExternalPostgisDagSourceSafetyTests
         var exception = await act.Should().ThrowAsync<InvalidOperationException>();
         exception.Which.Message.Should().Contain("resolved secure connection");
     }
+
+    [UnitTest]
+    public async Task ReadAsync_WhereExceedsMaxFilterLength_IsRejectedBeforeExecution()
+    {
+        var source = new ExternalPostgisDagSource();
+        var request = new DagSourceRequest
+        {
+            PostgisTable = "features",
+            Where = "name = '" + new string('a', Honua.Core.Queries.Filters.FilterParserGuard.MaxFilterTextLength) + "'"
+        };
+
+        var act = async () =>
+        {
+            await foreach (var _ in source.ReadAsync(request))
+            {
+                Assert.Fail("An oversized predicate must be refused before a feature is yielded.");
+            }
+        };
+
+        var exception = await act.Should().ThrowAsync<ArgumentException>();
+        exception.Which.Message.Should().Contain("maximum length");
+    }
 }

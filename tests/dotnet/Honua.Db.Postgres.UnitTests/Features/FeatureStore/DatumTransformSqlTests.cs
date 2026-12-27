@@ -36,6 +36,43 @@ public sealed class DatumTransformSqlTests
         => DatumTransformSql.CachedTransformExpressionForRuntimeSrid(operand, toSrid)
             .Should().Be(DatumTransformSql.BuildTransformExpressionForRuntimeSrid(operand, toSrid));
 
+    [UnitTest]
+    public void CachedTransformExpressionForRuntimeSrid_WhenCacheIsFull_StopsGrowing()
+    {
+        const string operand = "__b7_runtime_srid_test_geom";
+        const int overflowSrid = 9_999_001;
+        var addedKeys = new List<(string Operand, int ToSrid)>();
+        try
+        {
+            var nextSrid = 9_000_000;
+            while (DatumTransformSql.RuntimeSridTransforms.Count < DatumTransformSql.MaxCachedTransforms)
+            {
+                var key = (operand, nextSrid++);
+                if (DatumTransformSql.RuntimeSridTransforms.TryAdd(key, "cached"))
+                {
+                    addedKeys.Add(key);
+                }
+            }
+
+            var expected = DatumTransformSql.BuildTransformExpressionForRuntimeSrid(operand, overflowSrid);
+            var first = DatumTransformSql.CachedTransformExpressionForRuntimeSrid(operand, overflowSrid);
+            var second = DatumTransformSql.CachedTransformExpressionForRuntimeSrid(operand, overflowSrid);
+
+            first.Should().Be(expected);
+            second.Should().Be(expected);
+            first.Should().NotBeSameAs(second);
+            DatumTransformSql.RuntimeSridTransforms.Count.Should().Be(DatumTransformSql.MaxCachedTransforms);
+            DatumTransformSql.RuntimeSridTransforms.ContainsKey((operand, overflowSrid)).Should().BeFalse();
+        }
+        finally
+        {
+            foreach (var key in addedKeys)
+            {
+                DatumTransformSql.RuntimeSridTransforms.TryRemove(key, out _);
+            }
+        }
+    }
+
     [UnitTheory]
     [InlineData(4326, 2264)]
     [InlineData(4269, 4326)]

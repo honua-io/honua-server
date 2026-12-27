@@ -480,15 +480,13 @@ internal static partial class OgcRecordsEndpoints
         }
 
 
-        // Service-level records: one public record per service name. The V2 graph can
-        // contain multiple protocol-specific service rows with the same public name
-        // (for example FeatureServer/MapServer/STAC views), but Records should expose
-        // the public service once with merged protocol links.
-        // codeql[cs/linq/missed-select]: skips service groups with no visible publication before merging protocol links
-        foreach (var services in (snapshot.Graph.Services
-                     .GroupBy(s => s.Metadata.Name, StringComparer.OrdinalIgnoreCase)
-                     .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)).Select(serviceGroup => serviceGroup.ToArray()))
+        // Service-level records: one public record per (tenant, folder, service name) scope.
+        // Multiple protocol-specific rows in the same scope (for example FeatureServer/MapServer views)
+        // merge into one service record, while distinct tenants or folders stay separate.
+        var serviceGroups = new List<VisibleServiceGroup>();
+        foreach (var group in GroupServicesByScope(snapshot.Graph))
         {
+            var services = group.ToArray();
             var visiblePublicationList = new List<(MetadataV2Service Service, MetadataV2Layer Publication, MetadataV2Object? Resource)>();
             foreach (var candidate in services
                 .SelectMany(service => TenantScopeHelpers.FilterVisiblePublications(
@@ -524,35 +522,39 @@ internal static partial class OgcRecordsEndpoints
                 await GetBboxAsync(publication.Resource!).ConfigureAwait(false);
             }
 
-            records.Add(CreateServiceRecord(
+            serviceGroups.Add(new VisibleServiceGroup(
+                group.Key,
                 representative,
                 visiblePublications
                     .Where(item => recordPublications.ContainsKey(item.Resource!.Metadata.Id))
-                    .Select(item => (recordPublications[item.Resource!.Metadata.Id], item.Resource)).ToArray()!,
-                snapshot,
-                baseUrl,
-                OgcRecordTime.Union(visiblePublications.Select(publication => DescriptiveMetadataResolver.VisibleTemporalExtent(publication.Resource!))),
-                CombineBboxes(visiblePublications.Select(p => resourceBboxes[p.Resource!.Metadata.Id]))));
+                    .Select(item => (recordPublications[item.Resource!.Metadata.Id], item.Resource)).ToArray()!)
+            {
+                Time = OgcRecordTime.Union(visiblePublications.Select(publication => DescriptiveMetadataResolver.VisibleTemporalExtent(publication.Resource!))),
+                Bbox = CombineBboxes(visiblePublications.Select(p => resourceBboxes[p.Resource!.Metadata.Id])),
+            });
         }
 
-
+        AppendServiceRecords(records, serviceGroups, new ServiceRecordScope(snapshot, baseUrl));
         records.AddRange(resourceCatalogRecords);
         return records;
     }
 
     private static CatalogRecord CreateServiceRecord(
-        MetadataV2Service service,
-        (MetadataV2Layer Publication, MetadataV2Object? Resource)[] visiblePublications,
-        MetadataV2GraphSnapshot snapshot,
-        string baseUrl,
-        MetadataV2TimeRange? time,
-        ImmutableArray<double>? bbox)
+        VisibleServiceGroup group,
+        string recordId,
+        ServiceRecordScope scope)
     {
+        var snapshot = scope.Snapshot;
+        var baseUrl = scope.BaseUrl;
+        var service = group.Service;
+        var visiblePublications = group.VisiblePublications;
+        var time = group.Time;
+        var bbox = group.Bbox;
         var serviceMetadata = service.Metadata
             ?? throw new InvalidOperationException("Metadata v2 service metadata is required.");
         var servicePath = baseUrl + GeoServicesServiceUrls.CanonicalPath(snapshot.Graph, service);
         var links = ImmutableArray.CreateBuilder<Link>();
-        var selfHref = $"{baseUrl}/ogc/records/collections/{CatalogCollectionId}/items/{Uri.EscapeDataString($"service:{serviceMetadata.Name}")}";
+        var selfHref = $"{baseUrl}/ogc/records/collections/{CatalogCollectionId}/items/{Uri.EscapeDataString(recordId)}";
         links.Add(Link.Create(selfHref, RelationTypes.Self, MediaTypes.GeoJson, serviceMetadata.Title ?? service.EffectivePublicName));
         links.AddRange(OgcRecordMetadataFormats.AlternateLinks(selfHref, DescribedItemKind.Service));
         var accessPoints = new List<OgcRecordAccessPoint>();
@@ -582,7 +584,7 @@ internal static partial class OgcRecordsEndpoints
         return new CatalogRecord(
             new OgcRecordFeature
             {
-                Id = $"service:{serviceMetadata.Name}",
+                Id = recordId,
                 Time = OgcRecordTime.ToRecordTime(time),
                 Geometry = CreateExtentGeometry(bbox),
                 Bbox = bbox,
@@ -594,7 +596,7 @@ internal static partial class OgcRecordsEndpoints
             ExternalIds: [serviceMetadata.Name],
             SearchText: BuildSearchText(
                 [
-                    $"service:{serviceMetadata.Name}",
+                    recordId,
                     serviceMetadata.Name,
                     serviceMetadata.Title,
                     serviceMetadata.Description,

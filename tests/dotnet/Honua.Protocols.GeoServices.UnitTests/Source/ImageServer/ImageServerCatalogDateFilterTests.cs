@@ -66,6 +66,18 @@ public sealed class ImageServerCatalogDateFilterTests
             .Select(item => item.ObjectId).Should().Equal(2);
     }
 
+    [UnitTest]
+    public void Apply_WhereExceedingMaxFilterTextLength_ThrowsFilterException()
+    {
+        var evaluator = new ImageServerCatalogFilterEvaluator();
+        var oversizedWhere = "Name = '" + new string('a', 256 * 1024) + "'";
+
+        var act = () => evaluator.Apply(Items(), oversizedWhere);
+
+        act.Should().Throw<ImageServerCatalogFilterException>()
+            .WithMessage("*maximum length*");
+    }
+
     private static ImageServerCatalogItem[] Items() =>
     [
         new()

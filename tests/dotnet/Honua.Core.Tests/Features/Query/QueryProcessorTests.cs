@@ -282,4 +282,106 @@ public sealed class QueryProcessorTests
             .Which.Field.Should().Be(FieldNames.ObjectId);
         orderBy[0].Ascending.Should().BeTrue();
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void OptimizeQuery_OutStatisticsWithoutOrdering_DoesNotInjectObjectIdOrder()
+    {
+        var query = new UnifiedQuery
+        {
+            Aggregation = new QueryAggregation
+            {
+                Statistics = ImmutableArray.Create(new StatisticDefinition
+                {
+                    StatisticType = StatisticType.Count,
+                    OnStatisticField = "name",
+                    OutStatisticFieldName = "name_count"
+                })
+            }
+        };
+
+        var optimized = _processor.OptimizeQuery(query, _resource);
+
+        optimized.OrderBy.Should().BeNull();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void OptimizeQuery_GroupByWithoutOrdering_DoesNotInjectObjectIdOrder()
+    {
+        var query = new UnifiedQuery
+        {
+            Aggregation = new QueryAggregation
+            {
+                GroupByFields = ImmutableArray.Create("name")
+            }
+        };
+
+        var optimized = _processor.OptimizeQuery(query, _resource);
+
+        optimized.OrderBy.Should().BeNull();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void OptimizeQuery_DistinctWithoutOrdering_DoesNotInjectObjectIdOrder()
+    {
+        var query = new UnifiedQuery
+        {
+            OutFields = ImmutableArray.Create("name"),
+            Aggregation = new QueryAggregation { Distinct = true }
+        };
+
+        var optimized = _processor.OptimizeQuery(query, _resource);
+
+        optimized.OrderBy.Should().BeNull();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void OptimizeQuery_DistinctWithExplicitOrdering_PreservesCallerOrdering()
+    {
+        var explicitOrder = ImmutableArray.Create(new OrderByClause("name", ascending: false, MetadataV2FieldType.String));
+        var query = new UnifiedQuery
+        {
+            OutFields = ImmutableArray.Create("name"),
+            OrderBy = explicitOrder,
+            Aggregation = new QueryAggregation { Distinct = true }
+        };
+
+        var optimized = _processor.OptimizeQuery(query, _resource);
+
+        optimized.OrderBy.Should().NotBeNull();
+        optimized.OrderBy!.Value.Should().Equal(explicitOrder);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void OptimizeQuery_HiddenNonStandardPrimaryId_FallsBackToObjectIdAndPassesValidation()
+    {
+        var resource = _resource with
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field
+                {
+                    Name = "parcel_pk",
+                    Type = MetadataV2FieldType.Integer,
+                    Nullable = false,
+                    Hidden = true,
+                    SemanticRoles = ["id.primary"]
+                },
+                new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry, Nullable = false },
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }
+            ]
+        };
+
+        var optimized = _processor.OptimizeQuery(new UnifiedQuery { Limit = 2 }, resource);
+        var validation = _processor.ValidateQuery(optimized, resource);
+
+        validation.IsValid.Should().BeTrue(validation.ErrorMessage);
+        optimized.OrderBy.Should().NotBeNull();
+        optimized.OrderBy!.Value.Should().ContainSingle()
+            .Which.Should().Be(new OrderByClause(FieldNames.ObjectId, ascending: true, MetadataV2FieldType.BigInteger));
+    }
 }

@@ -46,7 +46,7 @@ internal static class AlertOutboxCommands
 
         command.Parameters.AddWithValue("dedupe_key", NpgsqlDbType.Text, alertEvent.DedupeKey);
         command.Parameters.AddWithValue("rule_id", NpgsqlDbType.Bigint, ruleIdValue);
-        command.Parameters.AddWithValue("zone_id", NpgsqlDbType.Bigint, (object?)alertEvent.ZoneId ?? DBNull.Value);
+        command.Parameters.AddWithValue("zone_id", NpgsqlDbType.Bigint, alertEvent.ZoneId is { } zoneId ? zoneId : DBNull.Value);
         command.Parameters.AddWithValue("service_id", NpgsqlDbType.Text, alertEvent.ServiceId);
         command.Parameters.AddWithValue("layer_id", NpgsqlDbType.Integer, alertEvent.LayerId);
         command.Parameters.AddWithValue("objectid", NpgsqlDbType.Bigint, alertEvent.ObjectId);

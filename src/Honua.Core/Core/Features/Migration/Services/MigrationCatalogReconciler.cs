@@ -320,7 +320,8 @@ public static class MigrationCatalogReconciler
             return;
         }
 
-        var normalizedSourceBbox = MigrationBoundingBoxes.Normalize(sourceBbox);
+        var comparisonSrid = sourceSrid ?? publishedSrid;
+        var normalizedSourceBbox = MigrationBoundingBoxes.Normalize(sourceBbox, comparisonSrid);
         if (normalizedSourceBbox is not null && targetSrid is not null && sourceSrid != targetSrid)
         {
             // Do not compare meter-valued inventory bounds with degree-valued catalog bounds.
@@ -339,7 +340,8 @@ public static class MigrationCatalogReconciler
                 return;
             }
 
-            normalizedSourceBbox = MigrationBoundingBoxes.Normalize([observed.MinX, observed.MinY, observed.MaxX, observed.MaxY]);
+            comparisonSrid = targetSrid;
+            normalizedSourceBbox = MigrationBoundingBoxes.Normalize([observed.MinX, observed.MinY, observed.MaxX, observed.MaxY], comparisonSrid);
         }
         if (normalizedSourceBbox is not null)
         {
@@ -357,8 +359,8 @@ public static class MigrationCatalogReconciler
             }
             else
             {
-                var publishedAsArray = MigrationBoundingBoxes.Normalize(new[] { publishedBbox.West, publishedBbox.South, publishedBbox.East, publishedBbox.North })!;
-                if (!MigrationBoundingBoxes.Overlap(normalizedSourceBbox, publishedAsArray))
+                var publishedAsArray = MigrationBoundingBoxes.Normalize(new[] { publishedBbox.West, publishedBbox.South, publishedBbox.East, publishedBbox.North }, comparisonSrid)!;
+                if (!MigrationBoundingBoxes.Overlap(normalizedSourceBbox, publishedAsArray, comparisonSrid))
                 {
                     findings.Add(new MigrationCatalogReconciliationFinding
                     {

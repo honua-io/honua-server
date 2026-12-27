@@ -948,8 +948,8 @@ public class PostgresSqlFilterTranslatorTests
         // Act
         var result = _translator.Translate(predicate, _resource);
 
-        // Assert
-        result.Sql.Should().Be("\"attributes\" -> 'tags' @> @p0::jsonb");
+        // Assert — default translator uses physical column mode (useJsonAttributes: false).
+        result.Sql.Should().Be("\"tags\"::jsonb @> @p0::jsonb");
     }
 
     [Fact]
