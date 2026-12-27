@@ -9,36 +9,66 @@ internal static class ODataContextSelection
 {
     internal static string? BuildContextSelection(string? select, string? expand)
     {
-        var selections = new List<string>();
-
+        var accumulator = new SelectionAccumulator();
         if (!string.IsNullOrWhiteSpace(select))
         {
-            selections.AddRange(select.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(item => !item.Equals("*", StringComparison.OrdinalIgnoreCase)));
+            accumulator.AddSelected(select);
         }
 
         if (!string.IsNullOrWhiteSpace(expand))
+        {
+            accumulator.AddExpanded(expand);
+        }
+
+        return accumulator.Build();
+    }
+
+    private sealed class SelectionAccumulator
+    {
+        private readonly List<string> _entries = [];
+        private readonly Dictionary<string, int> _indexByName = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _expandedNames = new(StringComparer.OrdinalIgnoreCase);
+
+        public void AddSelected(string select)
+        {
+            foreach (var item in select.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!item.Equals("*", StringComparison.OrdinalIgnoreCase) && _indexByName.TryAdd(item, _entries.Count))
+                {
+                    _entries.Add(item);
+                }
+            }
+        }
+
+        public void AddExpanded(string expand)
         {
             foreach (var segment in SplitTopLevel(expand))
             {
                 var expansion = segment.Trim();
                 var optionIndex = expansion.IndexOf('(');
                 var name = optionIndex < 0 ? expansion : expansion[..optionIndex].Trim();
-                if (name.Length == 0)
+                if (name.Length == 0 || !_expandedNames.Add(name))
                 {
                     continue;
                 }
 
-                var expandedSelect = GetExpandedSelect(expansion, optionIndex);
-
                 // Parentheses distinguish expanded navigation properties from selected
                 // structural properties in an OData context URL.
-                selections.RemoveAll(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
-                selections.Add($"{name}({BuildContextSelection(expandedSelect, null)})");
+                if (_indexByName.TryGetValue(name, out var existingIndex))
+                {
+                    _entries[existingIndex] = string.Empty;
+                }
+
+                _indexByName[name] = _entries.Count;
+                _entries.Add($"{name}({BuildContextSelection(GetExpandedSelect(expansion, optionIndex), null)})");
             }
         }
 
-        return selections.Count == 0 ? null : string.Join(",", selections.Distinct(StringComparer.OrdinalIgnoreCase));
+        public string? Build()
+        {
+            var result = string.Join(",", _entries.Where(static entry => entry.Length > 0));
+            return result.Length == 0 ? null : result;
+        }
     }
 
     private static string? GetExpandedSelect(string expansion, int optionIndex)

@@ -422,6 +422,14 @@ internal sealed partial class ODataCrudService
                 return ODataCrudResult<Dictionary<string, object?>>.Success(CommittedWriteAcknowledgement(layerId, objectId));
             }
 
+            // A caller without Query authority still reloads the committed row for internal
+            // mutation events, but receives only the identity acknowledgement.
+            if (request.ReadbackMode == ODataReadbackMode.AcknowledgementOnly)
+            {
+                return ODataCrudResult<Dictionary<string, object?>>.Success(
+                    CommittedWriteAcknowledgement(layerId, objectId), etag: null, result.Value);
+            }
+
             var responseGeometry = ODataGeometryConverter.ConvertWkbToGeometry(
                 _geometryService,
                 result.Value.Geometry,
