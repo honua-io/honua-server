@@ -15,7 +15,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private SmallintComparison? TryGetSmallintComparison(FeatureQuery query)
     {
-        if (!_mapping.IsSourceBacked || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn) ||
+        if (!_mapping.IsSourceBacked || _mapping.IsSqlQuery || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn) ||
             string.IsNullOrWhiteSpace(_mapping.SchemaName) || query.Distinct ||
             query.VersionContext is { IsDefault: false } ||
             query.SqlFilter is not { Parameters.Count: 1 } filter ||

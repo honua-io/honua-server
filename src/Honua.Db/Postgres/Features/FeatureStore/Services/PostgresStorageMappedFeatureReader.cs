@@ -117,7 +117,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _logger = logger ?? NullLogger.Instance;
         _planHealContext = new CachedPlanHealContext(StatementCache: null, _logger);
-        _qualifiedTableName = QuoteQualifiedTableName(_mapping);
+        _compiledSqlQuery = _mapping.SqlQuery is { } sqlQuery
+            ? SqlQueryTemplateCompiler.Compile(sqlQuery)
+            : null;
+        _qualifiedTableName = _compiledSqlQuery is not null
+            ? ValidateAndQuoteIdentifier(FeatureStorageMapping.LogicalSqlQueryTableName)
+            : QuoteQualifiedTableName(_mapping);
         _primaryKeyColumn = ValidateAndQuoteIdentifier(_mapping.PrimaryKeyColumn);
         (_primaryIdFieldName, _injectObjectId, _encodedPrimaryIdName) = ResolvePrimaryIdNames();
         _documentStorePrimaryIdName = ResolveDocumentStorePrimaryIdField()?.Name;
@@ -1561,7 +1566,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return predicate;
         }
 
-        if (query.VersionContext is { IsDefault: false } || string.IsNullOrEmpty(_primaryKeyColumn))
+        if (query.VersionContext is { IsDefault: false } || string.IsNullOrEmpty(_primaryKeyColumn) || _mapping.IsSqlQuery)
         {
             return $"({predicate} OR {_geometryColumn} IS NULL)";
         }
@@ -2020,6 +2025,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private async Task<NpgsqlConnectionLease> OpenConnectionAsync(CancellationToken cancellationToken)
     {
+        var lease = await OpenRawConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return _compiledSqlQuery is not null
+            ? await WrapSqlQueryReadOnlyLeaseAsync(lease, statementBudget: null, cancellationToken).ConfigureAwait(false)
+            : lease;
+    }
+
+    private async Task<NpgsqlConnectionLease> OpenRawConnectionAsync(CancellationToken cancellationToken)
+    {
         if (await TryOpenRecentlyUnwrappedAsync(cancellationToken).ConfigureAwait(false) is { } reused)
         {
             return reused;
@@ -2263,14 +2276,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
     }
 
-    private static NpgsqlCommand CreateReadCommand(NpgsqlConnection connection, SqlBuilder sql)
+    private static NpgsqlCommand CreateReadCommand(NpgsqlConnectionLease lease, SqlBuilder sql)
     {
         if (sql.SmallintComparison is not null)
         {
             throw new InvalidOperationException("A smallint query requires its type-verification batch.");
         }
 
-        var command = PostgresSqlSafety.CreateReadCommand(connection, sql.ToString());
+        var command = PostgresSqlSafety.CreateReadCommand(lease.Connection, sql.ToString());
+        command.Transaction = lease.Transaction;
         sql.BindTo(command.Parameters);
 
         return command;

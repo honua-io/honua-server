@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Linq;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -235,7 +236,40 @@ internal static class OgcFeaturesUtilities
         => ValidateCollectionQueryParameters(
             request,
             resource,
-            new CollectionQueryValidation(AllowedQueryParameters.Items, exposedFields));
+            new CollectionQueryValidation(AllowedQueryParameters.Items, exposedFields, null));
+
+    internal readonly record struct ItemsQueryValidationContext(
+        OgcExposedFieldMapping ExposedFields,
+        MetadataV2StorageBinding? StorageBinding);
+
+    public static BadRequest<string>? ValidateItemsQueryParameters(
+        HttpRequest request,
+        MetadataV2Object resource,
+        ItemsQueryValidationContext validation)
+        => ValidateCollectionQueryParameters(
+            request,
+            resource,
+            new CollectionQueryValidation(AllowedQueryParameters.Items, validation.ExposedFields, validation.StorageBinding));
+
+    public static BadRequest<string>? ValidateItemQueryParameters(
+        HttpRequest request,
+        MetadataV2StorageBinding? storageBinding = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var allowed = new HashSet<string>(AllowedQueryParameters.Item, StringComparer.OrdinalIgnoreCase);
+        foreach (var extra in SqlQueryRequestParameters.AllowedOgcQueryParameters(storageBinding, allowed))
+        {
+            allowed.Add(extra);
+        }
+
+        var validator = request.HttpContext.RequestServices.GetRequiredService<ICommonQueryValidator>();
+        var error = QueryParameterValidationHelpers.GetValidationError(
+            validator,
+            request.Query.Keys.ToArray(),
+            allowed);
+        return error == null ? null : TypedResults.BadRequest(error);
+    }
 
     public static BadRequest<string>? ValidateAggregateQueryParameters(
         HttpRequest request,
@@ -243,11 +277,12 @@ internal static class OgcFeaturesUtilities
         => ValidateCollectionQueryParameters(
             request,
             resource,
-            new CollectionQueryValidation(AllowedQueryParameters.Aggregate, OgcExposedFieldMapping.For(resource)));
+            new CollectionQueryValidation(AllowedQueryParameters.Aggregate, OgcExposedFieldMapping.For(resource), null));
 
     private readonly record struct CollectionQueryValidation(
         FrozenSet<string> OperationParameters,
-        OgcExposedFieldMapping ExposedFields);
+        OgcExposedFieldMapping ExposedFields,
+        MetadataV2StorageBinding? StorageBinding);
 
     private static BadRequest<string>? ValidateCollectionQueryParameters(
         HttpRequest request,
@@ -264,6 +299,11 @@ internal static class OgcFeaturesUtilities
             {
                 allowed.Add(validation.ExposedFields.ExposedNameOf(field));
             }
+        }
+
+        foreach (var extra in SqlQueryRequestParameters.AllowedOgcQueryParameters(validation.StorageBinding, allowed))
+        {
+            allowed.Add(extra);
         }
 
         var validator = request.HttpContext.RequestServices.GetRequiredService<ICommonQueryValidator>();
