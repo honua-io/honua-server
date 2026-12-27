@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.SharedCaching;
@@ -294,8 +295,19 @@ internal sealed partial class OutputCacheInvalidationService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var storageLayerIds = publications
-            .Select(publication => snapshot.ResolveStorageLayerId(publication, snapshot.ResolveResource(publication)))
-            .OfType<int>()
+            .SelectMany(publication =>
+            {
+                var resource = snapshot.ResolveResource(publication);
+                if (snapshot.ResolveStorageLayerId(publication, resource) is not int storageLayerId)
+                {
+                    return [];
+                }
+
+                var publicNumber = publication.LayerIndex is { } layerIndex
+                    ? SharedLayerName.PublicNumber(snapshot, publication, layerIndex)
+                    : storageLayerId;
+                return publicNumber == storageLayerId ? new[] { storageLayerId } : [storageLayerId, publicNumber];
+            })
             .Distinct()
             .ToArray();
         var servicePaths = services

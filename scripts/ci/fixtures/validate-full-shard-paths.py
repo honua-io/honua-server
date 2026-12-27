@@ -117,10 +117,52 @@ def expect_check_rejects_a_map_without_full_shard_paths() -> None:
     raise FixtureError("the full-shard check accepted a shard map with no full_shard_paths")
 
 
+def pr_gate_outputs(changed_files: list[str], config_path: Path = CONFIG_PATH) -> dict[str, str]:
+    with tempfile.TemporaryDirectory() as directory:
+        output_path = Path(directory) / "github-output"
+        completed = subprocess.run(
+            [sys.executable, str(SELECTOR), "--changed-files", "-", "--cap", str(PR_GATE_CAP),
+             "--time-budget", "--annotate-resources", "--github-output", "--config", str(config_path)],
+            input="\n".join(changed_files) + "\n", capture_output=True, text=True,
+            cwd=str(REPO_ROOT), env={**os.environ, "GITHUB_OUTPUT": str(output_path)})
+        if completed.returncode != 0:
+            raise FixtureError(f"selector exited {completed.returncode}: {completed.stderr[-800:]}")
+        outputs: dict[str, str] = {}
+        for line in output_path.read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            outputs[key] = value
+        return outputs
+
+
+def check_full_selection_caps_max_parallel_and_capped_keeps_full_width() -> None:
+    full = pr_gate_outputs(CROSS_CUTTING_CHANGES[0])
+    if (int(full.get("max_parallel_server", "0")) != selector.FULL_SELECTION_SERVER_MAX_PARALLEL
+            or int(full.get("max_parallel_other", "0")) != selector.FULL_SELECTION_OTHER_MAX_PARALLEL):
+        raise FixtureError(
+            f"full selection emitted max_parallel_server={full.get('max_parallel_server')!r}, "
+            f"max_parallel_other={full.get('max_parallel_other')!r}"
+        )
+    capped = pr_gate_outputs([CAPPED_CHANGES[0]])
+    server_count = len(json.loads(capped["matrix_server"]))
+    other_count = len(json.loads(capped["matrix_other"]))
+    if (int(capped.get("max_parallel_server", "0")) != max(server_count, 1)
+            or int(capped.get("max_parallel_other", "0")) != max(other_count, 1)):
+        raise FixtureError(
+            f"capped selection did not keep full width: server={capped.get('max_parallel_server')!r} "
+            f"(count={server_count}), other={capped.get('max_parallel_other')!r} (count={other_count})"
+        )
+    workflow_text = (REPO_ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8")
+    for key in ("max_parallel_server", "max_parallel_other"):
+        expected = f"max-parallel: ${{{{ fromJson(needs.affected-shards-select.outputs.{key} || '256') }}}}"
+        if expected not in workflow_text:
+            raise FixtureError(f"pr-gate.yml missing {expected!r}")
+
+
 def main() -> int:
     check_cross_cutting_changes_run_every_shard()
     check_full_selection_fits_the_job_output_limit()
     check_other_changes_stay_capped()
+    check_full_selection_caps_max_parallel_and_capped_keeps_full_width()
     expect_check_rejects_a_map_without_full_shard_paths()
     print(f"full-shard-paths=ok ({len(CROSS_CUTTING_CHANGES)} cross-cutting changes run every shard, "
           f"{len(CAPPED_CHANGES)} other changes stay capped)")

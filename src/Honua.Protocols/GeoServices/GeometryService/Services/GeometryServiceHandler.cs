@@ -1772,7 +1772,8 @@ internal sealed partial class GeometryServiceHandler(
 
         if (!polyline.Intersects(trimLine) || trimLine.Coordinates.Length < 2)
         {
-            var extended = MapPaths(polyline, path => PathExtender.Extend(path, trimLine, extendableEnds));
+            var trimIndex = PathExtender.Index(trimLine);
+            var extended = MapPaths(polyline, path => PathExtender.Extend(path, trimIndex, extendableEnds));
             return extended.NumPoints > polyline.NumPoints ? extended : polyline.Factory.CreateLineString();
         }
 
@@ -2095,6 +2096,8 @@ internal sealed partial class GeometryServiceHandler(
         return target is LineString line ? ReshapeLineString(line, reshaper) : target;
     }
 
+    private const int MaxReshapeCrossings = 2_000;
+
     private static LineString ReshapeLineString(LineString line, Geometry reshaper)
     {
         if (line.NumPoints < 2 || !line.Intersects(reshaper))
@@ -2104,48 +2107,64 @@ internal sealed partial class GeometryServiceHandler(
 
         var lineIndexed = new LengthIndexedLine(line);
         var reshaperIndexed = new LengthIndexedLine(reshaper);
-        var points = new List<Coordinate>();
-        AppendCoordinates(line.Intersection(reshaper), points);
-        var crossings = new List<(double LineIndex, double ReshaperIndex)>();
         var lineEpsilon = RingIndexEpsilon(line.Length);
-        var reshaperEpsilon = RingIndexEpsilon(reshaper.Length);
-        foreach (var point in points)
+        var crossings = BuildSortedReshapeCrossings(new ReshapeCrossingRequest
         {
-            var lineIndex = lineIndexed.Project(point);
-            var reshaperIndex = reshaperIndexed.Project(point);
-            var duplicate = false;
-            foreach (var existing in crossings)
-            {
-                if (NumericTolerance.NearlyEqual(existing.LineIndex, lineIndex, lineEpsilon))
-                {
-                    duplicate = true;
-                    break;
-                }
-            }
-
-            if (!duplicate)
-            {
-                crossings.Add((lineIndex, reshaperIndex));
-            }
-        }
-
-        if (crossings.Count < 2)
+            Line = line,
+            Reshaper = reshaper,
+            LineIndexed = lineIndexed,
+            ReshaperIndexed = reshaperIndexed,
+            LineEpsilon = lineEpsilon
+        });
+        if (crossings.Count < 2 || NumericTolerance.NearlyEqual(crossings[0].LineIndex, crossings[^1].LineIndex, lineEpsilon))
         {
             return line;
         }
 
-        crossings.Sort(static (left, right) => left.LineIndex.CompareTo(right.LineIndex));
-        var first = crossings[0];
-        var last = crossings[^1];
-        if (NumericTolerance.NearlyEqual(first.LineIndex, last.LineIndex, lineEpsilon))
+        var head = LineCoordinates(lineIndexed.ExtractLine(lineIndexed.StartIndex, crossings[0].LineIndex));
+        var splice = LineCoordinates(reshaperIndexed.ExtractLine(crossings[0].ReshaperIndex, crossings[^1].ReshaperIndex));
+        var tail = LineCoordinates(lineIndexed.ExtractLine(crossings[^1].LineIndex, lineIndexed.EndIndex));
+        var coordinates = CollapseAdjacentPoints(AppendChain(AppendChain(head, splice), tail));
+        return coordinates.Count < 2 ? line : line.Factory.CreateLineString(coordinates.ToArray());
+    }
+
+    private readonly record struct ReshapeCrossingRequest
+    {
+        public required LineString Line { get; init; }
+        public required Geometry Reshaper { get; init; }
+        public required LengthIndexedLine LineIndexed { get; init; }
+        public required LengthIndexedLine ReshaperIndexed { get; init; }
+        public required double LineEpsilon { get; init; }
+    }
+
+    private static List<(double LineIndex, double ReshaperIndex)> BuildSortedReshapeCrossings(ReshapeCrossingRequest request)
+    {
+        var points = new List<Coordinate>();
+        AppendCoordinates(request.Line.Intersection(request.Reshaper), points);
+        if (points.Count > MaxReshapeCrossings)
         {
-            return line;
+            throw new GeometryServiceLimitException(
+                $"The reshaper crosses this line in more than {MaxReshapeCrossings} places. Send a simpler reshaper or target geometry.");
         }
 
-        var head = LineCoordinates(lineIndexed.ExtractLine(lineIndexed.StartIndex, first.LineIndex));
-        var splice = LineCoordinates(reshaperIndexed.ExtractLine(first.ReshaperIndex, last.ReshaperIndex));
-        var tail = LineCoordinates(lineIndexed.ExtractLine(last.LineIndex, lineIndexed.EndIndex));
-        var combined = AppendChain(AppendChain(head, splice), tail);
+        var raw = points.ConvertAll(point => (
+            LineIndex: request.LineIndexed.Project(point),
+            ReshaperIndex: request.ReshaperIndexed.Project(point)));
+        raw.Sort(static (left, right) => left.LineIndex.CompareTo(right.LineIndex));
+        var unique = new List<(double LineIndex, double ReshaperIndex)>(raw.Count);
+        foreach (var crossing in raw)
+        {
+            if (unique.Count == 0 || !NumericTolerance.NearlyEqual(unique[^1].LineIndex, crossing.LineIndex, request.LineEpsilon))
+            {
+                unique.Add(crossing);
+            }
+        }
+
+        return unique;
+    }
+
+    private static List<Coordinate> CollapseAdjacentPoints(List<Coordinate> combined)
+    {
         var coordinates = new List<Coordinate>(combined.Count);
         foreach (var coordinate in combined)
         {
@@ -2155,12 +2174,7 @@ internal sealed partial class GeometryServiceHandler(
             }
         }
 
-        if (coordinates.Count < 2)
-        {
-            return line;
-        }
-
-        return line.Factory.CreateLineString(coordinates.ToArray());
+        return coordinates;
     }
 
     // GSR preserves the longest portion of the original ring between the reshaper's
@@ -3449,10 +3463,9 @@ internal sealed partial class GeometryServiceHandler(
             return new GeometryWkbWriter().Write(geometry);
         }
 
-        // Sampling inserts vertices from a length and a spacing, as densify does. Sampled
-        // geometries are held one size-bounded batch at a time, so only the per-geometry limit
-        // applies, checked before this geometry is sampled.
-        if (!vertexBudget.FitsOneGeometry(EstimateDensifiedVertices(geometry.Length, spacingNative, 1d)))
+        // Sampling inserts vertices from a length and a spacing, as densify does.
+        // Charge the running request-wide budget so repeated geometries cannot exceed it.
+        if (!vertexBudget.TryReserve(EstimateDensifiedVertices(geometry.Length, spacingNative, 1d)))
         {
             throw new GeometryServiceLimitException(
                 "A geometry is too long for calculationType=preserveShape: its samples would pass the vertex limit. Use calculationType=geodesic or split the geometry.");

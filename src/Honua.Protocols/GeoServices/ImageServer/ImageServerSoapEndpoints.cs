@@ -753,7 +753,7 @@ internal static partial class ImageServerSoapEndpoints
                     requestContext.SoapNamespace);
             }
 
-            request = CopyWithResponseFormat(request, "image", MapPixelType(raster.PixelType));
+            request = CopyWithResponseFormat(request, "image", MapPixelType(raster.PixelType), "png");
             var uncompressed = await exportHandler.ExportImageAsync(
                 requestContext.HttpContext,
                 current.PublicationLayerIndex ?? current.LayerId,

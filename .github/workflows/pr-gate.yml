@@ -890,7 +890,7 @@ jobs:
     # same reasoning scopes scripts/ci/compute-lean-gate-build-scope.sh.
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       # A docs-only diff skips selection and publishes `skip`, which the
       # aggregate below already reports as a green `skipped` verdict.
@@ -899,6 +899,8 @@ jobs:
       selected_count: ${{ steps.select.outputs.selected_count }}
       matrix_server: ${{ steps.select.outputs.matrix_server }}
       matrix_other: ${{ steps.select.outputs.matrix_other }}
+      max_parallel_server: ${{ steps.select.outputs.max_parallel_server }}
+      max_parallel_other: ${{ steps.select.outputs.max_parallel_other }}
       receipt_matrix: ${{ steps.select.outputs.receipt_matrix }}
       deferred_to_trunk: ${{ steps.select.outputs.deferred_to_trunk }}
       # Path-gated compatibility lanes (scripts/ci/affected-ci-lanes.py PR_GATE_LANES).
@@ -1035,6 +1037,7 @@ jobs:
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: true
+      max-parallel: ${{ fromJson(needs.affected-shards-select.outputs.max_parallel_server || '256') }}
       matrix:
         include: ${{ fromJson(needs.affected-shards-select.outputs.matrix_server) }}
     env:
@@ -1244,6 +1247,7 @@ jobs:
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: true
+      max-parallel: ${{ fromJson(needs.affected-shards-select.outputs.max_parallel_other || '256') }}
       matrix:
         include: ${{ fromJson(needs.affected-shards-select.outputs.matrix_other) }}
     env:
@@ -1494,7 +1498,7 @@ jobs:
     # scripts here, gated on the diff so every other PR pays nothing.
     name: PR Gate / CI Router Validation
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - *job-temp
       - name: Await exact-head review

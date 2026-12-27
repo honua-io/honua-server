@@ -217,6 +217,106 @@ public sealed class GeometryServiceOverlayBudgetTests
             .Which.Should().BeAssignableTo<ArgumentException>("handlers answer it as a 400");
     }
 
+    [UnitTest]
+    [Operation(Operations.Offset)]
+    public void Buffer_MultiPolygonExceedingPartPairBudget_RefusesBeforeBuffering()
+    {
+        var triangles = Enumerable.Range(0, 100)
+            .Select(i => _factory.CreatePolygon(
+            [
+                new Coordinate(i * 10, 0),
+                new Coordinate((i * 10) + 1, 0),
+                new Coordinate(i * 10, 1),
+                new Coordinate(i * 10, 0)
+            ]))
+            .ToArray();
+        var multi = _factory.CreateMultiPolygon(triangles);
+        var budget = new GeometryServiceOverlayBudget(1_000);
+
+        var act = () => budget.Buffer(multi, 0.1, new BufferParameters());
+
+        act.Should().Throw<GeometryServiceLimitException>()
+            .WithMessage(GeometryServiceOverlayBudget.RefusalMessage);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Buffer)]
+    public void Buffer_MultiPointExceedingCurveVertexEstimate_RefusesBeforeCurveBuild()
+    {
+        var count = (int)(GeometryServiceOverlayBudget.MaxBufferCurveVertices / 33) + 1;
+        var points = Enumerable.Range(0, count)
+            .Select(i => _factory.CreatePoint(new Coordinate(i, 0)))
+            .ToArray();
+        var budget = new GeometryServiceOverlayBudget(GeometryServiceOverlayBudget.PerOperationCeiling);
+
+        var act = () => budget.Buffer(_factory.CreateMultiPoint(points), 1, new BufferParameters());
+
+        act.Should().Throw<GeometryServiceLimitException>()
+            .WithMessage("*offset curve vertices*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void PathExtender_IndexAndExtend_FindsNearestIntersection()
+    {
+        var trim = _factory.CreateLineString([new Coordinate(10, -5), new Coordinate(10, 5)]);
+        var path = _factory.CreateLineString([new Coordinate(0, 0), new Coordinate(5, 0)]);
+        var index = PathExtender.Index(trim);
+
+        var extended = PathExtender.Extend(path, index, PathEnds.To);
+
+        extended.Coordinates.Last().X.Should().BeApproximately(10d, 1e-9);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Offset)]
+    public void Buffer_CancelledBudget_ThrowsOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var budget = new GeometryServiceOverlayBudget(500_000, cts.Token);
+
+        var act = () => budget.Buffer(Circle(0, 16), 1, new BufferParameters());
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Offset)]
+    public void Buffer_RepeatedCallsExhaustRunningRequestPairBudget()
+    {
+        var comb = Comb(20);
+        var bufferParams = new BufferParameters();
+        var curves = new NetTopologySuite.Operation.Buffer.BufferCurveSetBuilder(
+            comb, 60, comb.PrecisionModel, new NetTopologySuite.Algorithm.ElevationModel(), bufferParams).GetCurves();
+        var perCall = OverlayCandidatePairs.CountLines(curves.Select(static curve => curve.Coordinates), long.MaxValue);
+        var budget = new GeometryServiceOverlayBudget(perCall);
+        for (var i = 0; i < GeometryServiceOverlayBudget.OperationsPerRequest; i++)
+        {
+            budget.Buffer(comb, 60, bufferParams);
+        }
+
+        var act = () => budget.Buffer(comb, 60, bufferParams);
+
+        act.Should().Throw<GeometryServiceLimitException>()
+            .WithMessage("*pairs of segments*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Reshape)]
+    public void ReshapeGeometry_TooManyCrossings_ThrowsGeometryServiceLimitException()
+    {
+        var zigzag = _factory.CreateLineString(Enumerable.Range(0, 2_100)
+            .Select(i => new Coordinate(i, i % 2 == 0 ? 0 : 10))
+            .ToArray());
+        var reshaper = _factory.CreateLineString([new Coordinate(0, 5), new Coordinate(2_100, 5)]);
+
+        var act = () => GeometryServiceHandler.ReshapeGeometry(zigzag, reshaper);
+
+        act.Should().Throw<GeometryServiceLimitException>()
+            .WithMessage("*crosses this line in more than*");
+    }
+
     private static MultiLineString Rows(int count)
         => _factory.CreateMultiLineString(Enumerable.Range(0, count)
             .Select(i => _factory.CreateLineString([new Coordinate(-1, i), new Coordinate(count, i)]))

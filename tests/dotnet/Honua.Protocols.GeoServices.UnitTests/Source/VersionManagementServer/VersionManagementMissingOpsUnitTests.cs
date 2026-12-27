@@ -98,7 +98,7 @@ public sealed partial class VersionManagementMissingOpsUnitTests
         manager.PostAsync(versionId, Arg.Any<CancellationToken>())
             .Returns(new VersionPostResult(Posted: false, AppliedChanges: 0, ServerGeneration: 0, BlockedByConflicts: true));
 
-        var context = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "withPost=true" });
+        var context = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "withPost=true", IncludeCustomLayer = true });
         var method = typeof(VersionManagementServerEndpoints).GetMethod("HandleReconcile", PrivateStatic)!;
         var result = await (Task<IResult>)method.Invoke(
             null, ["svc", versionId.ToString(), context, manager, Substitute.For<IVersionJobRunner>(), CancellationToken.None])!;
@@ -161,7 +161,7 @@ public sealed partial class VersionManagementMissingOpsUnitTests
             },
         ]);
 
-        var context = CreateFormContext(new TestRequest { User = "alice", Manager = manager });
+        var context = CreateFormContext(new TestRequest { User = "alice", Manager = manager, IncludeCustomLayer = true });
         var method = typeof(VersionManagementServerEndpoints).GetMethod("HandleReconcile", PrivateStatic)!;
         var result = await (Task<IResult>)method.Invoke(
             null, ["svc", versionId.ToString(), context, manager, Substitute.For<IVersionJobRunner>(), CancellationToken.None])!;
@@ -197,7 +197,7 @@ public sealed partial class VersionManagementMissingOpsUnitTests
         manager.ListAsync(Arg.Any<CancellationToken>())
             .Returns(_ => captured.Select(r => MakeVersion(versionId, "alice", VersionAccess.Public) with { ServiceId = r.ServiceId }).ToArray());
 
-        var createCtx = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "versionName=b1", ServiceId = "svc-id-1", ServiceName = "Parcels" });
+        var createCtx = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "versionName=b1", ServiceId = "svc-id-1", ServiceName = "Parcels", IncludeCustomLayer = true });
         var create = typeof(VersionManagementServerEndpoints).GetMethod("HandleCreate", PrivateStatic)!;
         var createRes = await (Task<IResult>)create.Invoke(null, ["Parcels", createCtx, manager, CancellationToken.None])!;
         _ = await ExecuteResultAsync(createCtx, createRes);
@@ -209,6 +209,42 @@ public sealed partial class VersionManagementMissingOpsUnitTests
         var listRes = await (Task<IResult>)list.Invoke(null, ["svc-id-1", listCtx, validator, manager, CancellationToken.None])!;
         using var doc = JsonDocument.Parse(await ExecuteResultAsync(listCtx, listRes));
         doc.RootElement.GetProperty("versions").GetArrayLength().Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task HandleCreate_ServiceWithoutLayers_IsRefused()
+    {
+        var manager = Substitute.For<IVersionManager>();
+        manager.SupportsVersioning.Returns(true);
+        var context = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "versionName=b1" });
+        context.Request.Path = "/rest/services/svc/VersionManagementServer/create";
+        var method = typeof(VersionManagementServerEndpoints).GetMethod("HandleCreate", PrivateStatic)!;
+
+        var result = await (Task<IResult>)method.Invoke(null, ["svc", context, manager, CancellationToken.None])!;
+
+        using var doc = JsonDocument.Parse(await ExecuteResultAsync(context, result));
+        var error = doc.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(400);
+        error.GetRawText().Should().Contain("no feature layers");
+        await manager.DidNotReceiveWithAnyArgs().CreateAsync(default!, default);
+    }
+
+    [UnitTest]
+    public async Task HandleDelete_ServiceWithoutLayers_DeletesTheVersion()
+    {
+        var versionId = Guid.NewGuid();
+        var manager = Substitute.For<IVersionManager>();
+        manager.SupportsVersioning.Returns(true);
+        manager.ListAsync(Arg.Any<CancellationToken>()).Returns([MakeVersion(versionId, "alice", VersionAccess.Private)]);
+        manager.DeleteAsync(versionId, Arg.Any<CancellationToken>()).Returns(true);
+        var context = CreateFormContext(new TestRequest { User = "alice", Manager = manager });
+        var method = typeof(VersionManagementServerEndpoints).GetMethod("HandleDelete", PrivateStatic)!;
+
+        var result = await (Task<IResult>)method.Invoke(null, ["svc", versionId.ToString(), context, manager, CancellationToken.None])!;
+
+        using var doc = JsonDocument.Parse(await ExecuteResultAsync(context, result));
+        doc.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
+        await manager.Received(1).DeleteAsync(versionId, Arg.Any<CancellationToken>());
     }
 
     [UnitTest]

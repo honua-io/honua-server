@@ -49,6 +49,7 @@ internal static class QuantizedMeshTerrainEndpoints
             .CacheOutput("TerrainQuantizedMeshTile")
             .WithSharedCacheClass(ResponseCacheClass.Tile)
             .Produces(StatusCodes.Status200OK, contentType: QuantizedMeshTileWriter.MediaType)
+            .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
@@ -139,20 +140,27 @@ internal static class QuantizedMeshTerrainEndpoints
                 },
                 cancellationToken);
 
-            var payload = QuantizedMeshTileWriter.WriteGzipped(new QuantizedMeshTileInput
-            {
-                Bounds = grid.Bounds,
-                GridSize = grid.GridSize,
-                Elevations = grid.Elevations,
-                IncludeVertexNormals = includeNormals
-            });
+            var payload = grid.IsAllNoData
+                ? null
+                : QuantizedMeshTileWriter.WriteGzippedIfHasData(new QuantizedMeshTileInput
+                {
+                    Bounds = grid.Bounds,
+                    GridSize = grid.GridSize,
+                    Elevations = grid.Elevations,
+                    IncludeVertexNormals = includeNormals
+                });
 
             activity?.SetTag("honua.raster.selected_count", grid.SelectedRasterCount);
-            activity?.SetTag("honua.output.bytes", payload.Length);
-            activity?.SetTag("honua.terrain.all_nodata", grid.IsAllNoData);
-
-            context.Response.Headers.ContentEncoding = GzipEncoding;
+            activity?.SetTag("honua.terrain.all_nodata", payload is null);
             context.Response.Headers.Append(HeaderNames.Vary, HeaderNames.Accept);
+
+            if (payload is null)
+            {
+                return Results.NoContent();
+            }
+
+            activity?.SetTag("honua.output.bytes", payload.Length);
+            context.Response.Headers.ContentEncoding = GzipEncoding;
             var contentType = includeNormals ? NormalsContentType : QuantizedMeshTileWriter.MediaType;
             return Results.Bytes(payload, contentType);
         }

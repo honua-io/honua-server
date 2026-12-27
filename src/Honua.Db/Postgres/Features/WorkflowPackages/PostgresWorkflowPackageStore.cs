@@ -85,6 +85,37 @@ internal sealed class PostgresWorkflowPackageStore : IWorkflowPackageStore
             cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Workflow package '{package.PackageId}' was not saved.");
 
+    public async Task<WorkflowPackage?> TryUpdatePackageAsync(
+        WorkflowPackageUpdateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Package);
+        var sql = $"""
+            UPDATE {_packagesTable}
+            SET name = @name,
+                description = @description,
+                namespace = @namespace,
+                graph_json = @graph_json::jsonb,
+                latest_version = COALESCE(
+                    (SELECT MAX(version) FROM {_versionsTable} WHERE package_id = @package_id),
+                    @latest_version),
+                updated_at = @updated_at,
+                updated_by = @updated_by,
+                metadata_json = @metadata_json::jsonb
+            WHERE package_id = @package_id
+              AND updated_at = @expected_updated_at
+            RETURNING package_id, name, description, namespace, graph_json::text, latest_version,
+                      created_at, updated_at, created_by, updated_by, metadata_json::text
+            """;
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection);
+        BindPackage(command, request.Package);
+        command.Parameters.AddWithValue("expected_updated_at", request.ExpectedUpdatedAt.ToUniversalTime());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadPackage(reader) : null;
+    }
+
     private async Task<WorkflowPackage?> WritePackageAsync(
         WorkflowPackage package, string conflictClause, CancellationToken cancellationToken)
     {

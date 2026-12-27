@@ -27,6 +27,38 @@ public class SkiaPointBatchTests
         AssertStreamPages((batch, canvas, count) => batch.DrawDefaults(canvas, count, fill));
     }
 
+    [UnitTest]
+    public void AddGeometry_MultiPoint_DrawsEveryMember()
+    {
+        // WKB MultiPoint (little-endian) with two points: (20, 30) and (100, 90).
+        var wkb = new byte[5 + 4 + 2 * 21];
+        wkb[0] = 1;
+        BitConverter.TryWriteBytes(wkb.AsSpan(1, 4), 4u);
+        BitConverter.TryWriteBytes(wkb.AsSpan(5, 4), 2u);
+        WriteWkbPoint(wkb.AsSpan(9, 21), 20d, 30d);
+        WriteWkbPoint(wkb.AsSpan(30, 21), 100d, 90d);
+
+        using var bitmap = new SKBitmap(128, 128);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+        using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(SKColors.Red, 6);
+        using var batch = new PointDrawBatch(4, Transform);
+
+        batch.AddGeometry(wkb);
+        batch.DrawDefaults(canvas, 1, fill);
+
+        bitmap.GetPixel(20, 30).Alpha.Should().Be(255);
+        bitmap.GetPixel(100, 90).Alpha.Should().Be(255);
+    }
+
+    private static void WriteWkbPoint(Span<byte> dest, double x, double y)
+    {
+        dest[0] = 1;
+        BitConverter.TryWriteBytes(dest.Slice(1, 4), 1u);
+        BitConverter.TryWriteBytes(dest.Slice(5, 8), x);
+        BitConverter.TryWriteBytes(dest.Slice(13, 8), y);
+    }
+
     private static void AssertStreamPages(Action<PointDrawBatch, SKCanvas, int> draw)
     {
         const int pageSize = 10_000;

@@ -268,7 +268,7 @@ Not covered:
 - **HTTP/2 with TLS, and streams from the client.** The proxy sends a call on when the client has finished it.
 - **Path prefixes on the server.** The proxy adds `/gis` to links itself, so R14 tests the SDK and not how the server
   builds links when `Public__BaseUrl` has a path.
-- **WebSocket.** An upgrade is answered with 501. W10 runs over server-sent events.
+- **WebSocket.** HTTP/1.1 `Upgrade` requests are tunneled to the upstream server; faults that answer before forwarding (`refuse`, `respond`, `redirect`) still apply. W10 runs over server-sent events.
 - **A closed port.** `refuse` accepts the connection and resets it.
 
 ## Results and known gaps
