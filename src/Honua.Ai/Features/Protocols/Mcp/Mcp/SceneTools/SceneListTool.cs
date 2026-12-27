@@ -83,7 +83,13 @@ internal sealed class SceneListTool : IMcpTool
                 continue;
             }
 
-            var resolution = catalogReader.ResolveEndpoints(entry, baseUrl);
+            var resolution = await SceneToolDeliveryPolicy.ApplyAsync(new SceneDeliveryRequest
+            {
+                Services = httpContext.RequestServices,
+                SceneId = entry.Id,
+                Resolution = catalogReader.ResolveEndpoints(entry, baseUrl),
+                CancellationToken = cancellationToken
+            }).ConfigureAwait(false);
             matched.Add(SceneToolProjection.ToSummary(entry, resolution));
         }
 

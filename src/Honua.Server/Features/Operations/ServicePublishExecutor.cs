@@ -128,9 +128,7 @@ internal sealed class ServicePublishExecutor
         if (claimedAdministrator is not null)
         {
             if (!bool.TryParse(claimedAdministrator, out var wasAdministrator) ||
-                (!isAdministrator &&
-                 !(wasAdministrator && context.ApprovedProposalId is not null &&
-                   string.Equals(claimedPublisher, context.PrincipalId, StringComparison.Ordinal))))
+                (wasAdministrator && !isAdministrator))
             {
                 throw new InvalidOperationException("The committed sink publisher cannot be verified.");
             }
