@@ -143,7 +143,53 @@ public sealed class QuantizedMeshTileWriterTests
     }
 
     [UnitTest]
-    public void Write_LevelZeroHemispheres_AreVisibleToCesiumAboveTheirSurface()
+    public void WriteIfHasData_AllNoDataOrNonFinite_ReturnsNull()
+    {
+        const int gridSize = 3;
+        var allNull = new double?[gridSize * gridSize];
+        var nonFinite = new double?[gridSize * gridSize];
+        nonFinite[0] = double.NaN;
+        nonFinite[1] = double.PositiveInfinity;
+        nonFinite[2] = double.NegativeInfinity;
+
+        QuantizedMeshTileWriter.WriteIfHasData(new QuantizedMeshTileInput
+        {
+            Bounds = MauiTileBounds,
+            GridSize = gridSize,
+            Elevations = allNull
+        }).Should().BeNull();
+
+        QuantizedMeshTileWriter.WriteGzippedIfHasData(new QuantizedMeshTileInput
+        {
+            Bounds = MauiTileBounds,
+            GridSize = gridSize,
+            Elevations = nonFinite
+        }).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void Write_PartialNoDataInlandPlateau_FillsFromValidNeighborsWithoutZeroMeterCliff()
+    {
+        const int gridSize = 5;
+        var elevations = BuildSlopedElevations(gridSize, baseHeight: 1500.0, eastSlope: 100.0, northSlope: 50.0);
+        elevations[12] = null;
+        elevations[6] = double.NaN;
+
+        var bytes = QuantizedMeshTileWriter.WriteIfHasData(new QuantizedMeshTileInput
+        {
+            Bounds = MauiTileBounds,
+            GridSize = gridSize,
+            Elevations = elevations
+        });
+
+        bytes.Should().NotBeNull();
+        var decoded = QuantizedMeshTileReader.Read(bytes!);
+        decoded.Header.MinimumHeight.Should().BeApproximately(1500.0f, 0.01f);
+        decoded.Header.MaximumHeight.Should().BeApproximately(1650.0f, 0.01f);
+    }
+
+    [UnitTest]
+    public void Write_LevelZeroHemispheres_EmitFiniteHorizonOcclusionPointsVisibleToCesium()
     {
         const int gridSize = 5;
         foreach (var west in new[] { -180.0, 0.0 })
@@ -155,10 +201,13 @@ public sealed class QuantizedMeshTileWriterTests
                 Elevations = BuildSlopedElevations(gridSize, baseHeight: 100.0, eastSlope: 0.0, northSlope: 0.0)
             });
             var header = QuantizedMeshTileReader.Read(bytes).Header;
+            double.IsFinite(header.HorizonOcclusionPointX).Should().BeTrue();
+            double.IsFinite(header.HorizonOcclusionPointY).Should().BeTrue();
+            double.IsFinite(header.HorizonOcclusionPointZ).Should().BeTrue();
             var point = (header.HorizonOcclusionPointX, header.HorizonOcclusionPointY, header.HorizonOcclusionPointZ);
 
             // Cameras above the equator and outside the unit ellipsoid, in scaled coordinates.
-            foreach (var offset in new[] { 1.0, 90.0, 179.0 })
+            foreach (var offset in new[] { 0.0, 1.0, 90.0, 179.0, 180.0 })
             {
                 var angle = (west + offset) * Math.PI / 180.0;
                 var camera = (X: 1.1 * Math.Cos(angle), Y: 1.1 * Math.Sin(angle), Z: 0.0);

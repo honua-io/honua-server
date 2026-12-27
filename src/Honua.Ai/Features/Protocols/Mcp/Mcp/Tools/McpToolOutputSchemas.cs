@@ -538,7 +538,27 @@ internal static class McpToolOutputSchemas
           "properties": {
             "workflowFamily": { "type": "object" },
             "draftIntent": { "type": "object" },
-            "candidates": { "type": "object" },
+            "candidates": {
+              "type": "object",
+              "properties": {
+                "datasets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string" },
+                      "kind": { "type": "string" },
+                      "displayName": { "type": ["string", "null"] },
+                      "serviceId": { "type": ["string", "null"] },
+                      "serviceLayerIndex": { "type": ["integer", "null"] },
+                      "score": { "type": "number" },
+                      "confidenceBand": { "type": "string" },
+                      "evidence": { "type": "array", "items": { "type": "string" } }
+                    }
+                  }
+                }
+              }
+            },
             "clarification": { "type": ["object", "null"] },
             "elicitation": { "type": ["object", "null"] },
             "engine": { "type": "string" }
@@ -833,6 +853,12 @@ internal static class McpToolOutputSchemas
               "items": { "type": "number" }
             },
             "bboxSrid": { "type": "integer" },
+            "isBlank": { "type": "boolean" },
+            "warnings": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Non-fatal advisories such as blank output or likely bbox/CRS mismatch."
+            },
             "layers": {
               "type": "array",
               "items": {
@@ -841,6 +867,7 @@ internal static class McpToolOutputSchemas
                 "properties": {
                   "serviceId": { "type": "string" },
                   "serviceLayerIndex": { "type": "integer" },
+                  "featureCount": { "type": ["integer", "null"] },
                   "styleId": { "type": ["string", "null"], "description": "Applied primary style id, or null for default." },
                   "styleRendering": {
                     "type": "string",

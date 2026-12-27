@@ -15,6 +15,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin.Services;
+using Honua.Server.Features.Operations;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -109,6 +110,7 @@ public sealed class ProposalTenantOwnershipTests
         var tenant = Substitute.For<ITenantContext>();
         tenant.TenantId.Returns(tenantId);
         using var services = new ServiceCollection().AddSingleton(store).AddSingleton(tenant)
+            .AddSingleton<IProposalReviewView, ProposalContentReviewView>()
             .AddSingleton(Options.Create(new TenantContextOptions())).BuildServiceProvider();
         var context = new DefaultHttpContext { User = principal, RequestServices = services };
         var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
@@ -165,6 +167,7 @@ public sealed class ProposalTenantOwnershipTests
         services.AddSingleton<IRoleStore, InMemoryRoleStore>();
         services.AddSingleton(store);
         services.AddSingleton(tenant);
+        services.AddSingleton<IProposalReviewView, ProposalContentReviewView>();
         services.AddSingleton(Options.Create(new TenantContextOptions()));
         services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
         return services.BuildServiceProvider();

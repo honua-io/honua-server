@@ -12,8 +12,7 @@
     "authorization": "The job runs only when select-candidate sets publish (job-level if), which select-candidate's shell allows only for refs/heads/trunk or the nightly-candidate tag of a certified commit, compared exactly."
   },
   "nightly-container-build.yml:build-lambda-aot": {
-    "authorization": "Runs on other refs as a proof and pushes untagged candidate digests; tags are assigned only when select-candidate sets publish. Proof pushes move to a proof-scoped repository with the nightly environment change.",
-    "environment": "Added with the nightly proof-scope change, so that proof runs do not need the publish environment."
+    "authorization": "Runs on other refs as a proof and pushes untagged candidate digests; tags are assigned only when select-candidate sets publish. Proof pushes move to a proof-scoped repository with the nightly environment change."
   },
   "nightly-container-build.yml:compose-executor": {
     "authorization": "The job runs only when select-candidate sets publish (job-level if), which select-candidate's shell allows only for refs/heads/trunk or the nightly-candidate tag of a certified commit, compared exactly."

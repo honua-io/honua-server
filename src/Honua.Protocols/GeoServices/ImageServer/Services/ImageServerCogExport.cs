@@ -8,6 +8,7 @@ using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Microsoft.AspNetCore.Http;
@@ -32,6 +33,8 @@ internal sealed record ImageServerCogExportResult(RasterResult? Image, IResult? 
 // ImageryLayer draws a COG-only layer. Only EPSG:3857 COGs aligned to the GoogleMapsCompatible
 // grid take part; each COG is read at its overview whose zoom is closest to (and not
 // coarser than) the requested resolution, over the part of the canvas it covers, and resampled.
+// Failed, refused, or undecodable tiles fail the export request rather than returning a silently
+// partial image; tiles the resolver returns as null (outside the COG footprint) remain transparent.
 internal static class ImageServerCogExport
 {
     internal const int MaxTiles = 64;
@@ -74,11 +77,56 @@ internal static class ImageServerCogExport
                 $"The export needs more than {MaxTiles} COG tile reads; request a smaller extent or size."));
         }
 
+        return await RenderCanvasAsync(context, (resolver!, canvas, request.Query), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<ImageServerCogExportResult> RenderCanvasAsync(
+        HttpContext context,
+        (ICogTileResolver Resolver, CogCanvas Canvas, RasterQuery Query) plan,
+        CancellationToken cancellationToken)
+    {
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(ImageServerCogExport).FullName!)
             ?? NullLogger.Instance;
-        var tiles = await new CogTileSource(resolver!, logger).ReadAllAsync(canvas.Reads, cancellationToken).ConfigureAwait(false);
-        return new ImageServerCogExportResult(Compose(canvas, tiles, request.Query), null);
+        var batch = await new CogTileSource(plan.Resolver, logger).ReadBatchAsync(plan.Canvas.Reads, cancellationToken).ConfigureAwait(false);
+        if (DescribeReadFailure(context, batch) is { } readError)
+        {
+            return new ImageServerCogExportResult(null, readError);
+        }
+
+        var image = Compose(plan.Canvas, batch.Tiles, plan.Query);
+        return image is null
+            ? new ImageServerCogExportResult(null, CreateUnavailable(context))
+            : new ImageServerCogExportResult(image, null);
     }
+
+    private static IResult? DescribeReadFailure(HttpContext context, CogTileReadBatch batch)
+    {
+        if (batch.Refusal is { } refused)
+        {
+            if (refused.Lookup.AdmissionDenial is { } denial)
+            {
+                return RasterAdmissionHttpResults.ToHttpResult(context, denial);
+            }
+
+            if (refused.Lookup.Failure is { } failure)
+            {
+                var error = failure.IsUnsupportedMedia
+                    ? new StandardErrorResponse(StatusCodes.Status415UnsupportedMediaType, "Unsupported Media Type", failure.Message)
+                    : StandardErrorResponse.BadRequest(failure.Message);
+                return StandardErrorResponseFormatter.FormatError(
+                    context,
+                    error,
+                    new ErrorResponseFormatterOptions { MachineCode = failure.Code });
+            }
+
+            return CreateUnavailable(context);
+        }
+
+        return batch.ReadFailed ? CreateUnavailable(context) : null;
+    }
+
+    private static IResult CreateUnavailable(HttpContext context)
+        => StandardErrorHelpers.CreateServiceUnavailable(context, "The layer's COG imagery could not be read.");
 
     private static CogRegistration[] ApplyLockFilter(CogRegistration[] registrations, long[]? lockIds)
     {
@@ -136,7 +184,7 @@ internal static class ImageServerCogExport
 
     // Later registrations are drawn first so the first registration holding a pixel wins, as in
     // the tile route's layer lookup; transparent (NoData) pixels let the next COG show through.
-    private static RasterResult Compose(CogCanvas canvas, ConcurrentDictionary<TileRead, TilePixels> tiles, RasterQuery query)
+    private static RasterResult? Compose(CogCanvas canvas, ConcurrentDictionary<TileRead, TilePixels> tiles, RasterQuery query)
     {
         var imageInfo = new SKImageInfo(canvas.Width, canvas.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         using var surface = SKSurface.Create(imageInfo);
@@ -148,13 +196,25 @@ internal static class ImageServerCogExport
 
         foreach (var read in canvas.Reads.Reverse())
         {
-            using var image = tiles.TryGetValue(read, out var pixels) ? DecodeTileImage(pixels, read.Registration.Metadata!) : null;
-            if (image is not null)
+            if (!tiles.TryGetValue(read, out var pixels))
             {
-                surface.Canvas.DrawImage(image, canvas.Destination(read.Tile), sampling);
+                continue;
             }
+
+            using var image = DecodeTileImage(pixels, read.Registration.Metadata!);
+            if (image is null)
+            {
+                return null;
+            }
+
+            surface.Canvas.DrawImage(image, canvas.Destination(read.Tile), sampling);
         }
 
+        return EncodeComposedSurface(surface, canvas, query);
+    }
+
+    private static RasterResult EncodeComposedSurface(SKSurface surface, CogCanvas canvas, RasterQuery query)
+    {
         var jpeg = query.OutputFormat == RasterFormat.JPEG;
         using var snapshot = surface.Snapshot();
         EnsureAllocated(snapshot, "Failed to snapshot composed COG export surface.");
@@ -205,6 +265,13 @@ internal static class ImageServerCogExport
 
     internal sealed record TilePixels(byte[] Data, RasterFormat Format);
 
+    internal sealed record CogTileReadBatch(ConcurrentDictionary<TileRead, TilePixels> Tiles)
+    {
+        public CogTileRefusedException? Refusal { get; init; }
+
+        public bool ReadFailed { get; init; }
+    }
+
     // Reads tiles through the tile route's resolver. Each COG's first tile is read alone so its
     // metadata scan is cached before the rest are read in parallel. Format overrides the rendered
     // tile format (statistics read raw samples).
@@ -213,33 +280,36 @@ internal static class ImageServerCogExport
         public RasterFormat? Format { get; init; }
 
         public async Task<ConcurrentDictionary<TileRead, TilePixels>> ReadAllAsync(IReadOnlyList<TileRead> reads, CancellationToken cancellationToken)
+            => (await ReadBatchAsync(reads, cancellationToken).ConfigureAwait(false)).Tiles;
+
+        public async Task<CogTileReadBatch> ReadBatchAsync(IReadOnlyList<TileRead> reads, CancellationToken cancellationToken)
         {
-            var tiles = new ConcurrentDictionary<TileRead, TilePixels>();
+            var collector = new TileBatchCollector();
             var firsts = reads.GroupBy(read => read.Order).Select(group => group.First()).ToArray();
             foreach (var first in firsts)
             {
-                await ReadIntoAsync(tiles, first, cancellationToken).ConfigureAwait(false);
+                await ReadIntoAsync(collector, first, cancellationToken).ConfigureAwait(false);
             }
 
             await Parallel.ForEachAsync(
                 reads.Except(firsts),
                 new ParallelOptions { MaxDegreeOfParallelism = MaxParallelReads, CancellationToken = cancellationToken },
-                (read, token) => new ValueTask(ReadIntoAsync(tiles, read, token))).ConfigureAwait(false);
-            return tiles;
+                (read, token) => new ValueTask(ReadIntoAsync(collector, read, token))).ConfigureAwait(false);
+            return collector.ToBatch();
         }
 
-        private async Task ReadIntoAsync(ConcurrentDictionary<TileRead, TilePixels> tiles, TileRead read, CancellationToken cancellationToken)
+        private async Task ReadIntoAsync(TileBatchCollector collector, TileRead read, CancellationToken cancellationToken)
         {
-            var data = await TryReadAsync(read, cancellationToken).ConfigureAwait(false);
+            var data = await TryReadAsync(collector, read, cancellationToken).ConfigureAwait(false);
             if (data is not null)
             {
-                tiles[read] = data;
+                collector.Tiles[read] = data;
             }
         }
 
         // JPEG COGs leave the tile route as image/jpeg only; raw-decodable COGs request Raw to avoid
         // redundant PNG encode+decode cycles; any other codec falls back to PNG.
-        private async Task<TilePixels?> TryReadAsync(TileRead read, CancellationToken cancellationToken)
+        private async Task<TilePixels?> TryReadAsync(TileBatchCollector collector, TileRead read, CancellationToken cancellationToken)
         {
             var metadata = read.Registration.Metadata!;
             var format = Format ?? (metadata.Compression == "JPEG"
@@ -261,9 +331,35 @@ internal static class ImageServerCogExport
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
             {
+                collector.RecordFailure(ex);
                 ImageServerLog.CogTileReadSkipped(Logger, ex, read.Registration.Id, read.Tile.Z, read.Tile.Y, read.Tile.X);
                 return null;
             }
+        }
+
+        private sealed class TileBatchCollector
+        {
+            private CogTileRefusedException? _refusal;
+            private volatile bool _readFailed;
+
+            public ConcurrentDictionary<TileRead, TilePixels> Tiles { get; } = new();
+
+            public void RecordFailure(Exception exception)
+            {
+                if (exception is CogTileRefusedException refused && refused.Lookup.IsRefused)
+                {
+                    Interlocked.CompareExchange(ref _refusal, refused, null);
+                    return;
+                }
+
+                _readFailed = true;
+            }
+
+            public CogTileReadBatch ToBatch() => new(Tiles)
+            {
+                Refusal = Volatile.Read(ref _refusal),
+                ReadFailed = _readFailed,
+            };
         }
     }
 

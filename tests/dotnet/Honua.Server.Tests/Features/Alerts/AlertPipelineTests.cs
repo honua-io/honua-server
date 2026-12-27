@@ -18,7 +18,7 @@ using Honua.Server.Tests.Infrastructure.Telemetry;
 
 namespace Honua.Server.Tests.Features.Alerts;
 
-public sealed class AlertPipelineTests
+public sealed partial class AlertPipelineTests
 {
     private static readonly AlertEvaluationScope EveryRule = AlertEvaluationScopes.EveryRule;
 

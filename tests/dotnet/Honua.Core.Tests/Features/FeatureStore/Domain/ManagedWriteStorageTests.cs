@@ -107,10 +107,31 @@ public sealed class ManagedWriteStorageTests
             .Capabilities.Should().Equal("Query");
     }
 
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public void Raster_IsNeverWrittenAsFeatures()
+    {
+        var node = JsonNode.Parse(Graph)!;
+        node["resources"]!.AsArray().Add(JsonNode.Parse("""{"metadata":{"id":"ras","name":"ras"},"type":"raster-dataset","storageBindingIds":["b-ras"]}"""));
+        node["storageBindings"]!.AsArray().Add(JsonNode.Parse("""
+            {"metadata":{"id":"b-ras"},"resourceId":"ras","storageType":"relational-table","locator":"honua.raster_data","storageLayerId":9}
+            """));
+        node["publications"]!.AsArray().Add(JsonNode.Parse("""{"metadata":{"id":"p-ras"},"resourceId":"ras","serviceId":"svc"}"""));
+        var snapshot = Snapshot(node);
+        var publication = Publication(snapshot, "p-ras");
+
+        ManagedWriteStorage.SourceTableOf(snapshot, publication).Should().Be("honua.raster_data");
+        ManagedWriteStorage.WithoutUnservableEdits(snapshot, snapshot.Graph.Services.Single(), publication)
+            .Capabilities.Should().Equal("Query");
+        ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-man")).Should().BeNull();
+    }
+
     private static MetadataV2Layer Publication(MetadataV2GraphSnapshot snapshot, string id)
         => snapshot.Graph.Publications.Single(publication => publication.Metadata.Id == id);
 
-    private static MetadataV2GraphSnapshot Snapshot()
-        => new(JsonSerializer.Deserialize(JsonNode.Parse(Graph)!.ToJsonString(), MetadataV2JsonContext.Default.MetadataV2Graph)!,
+    private static MetadataV2GraphSnapshot Snapshot() => Snapshot(JsonNode.Parse(Graph)!);
+
+    private static MetadataV2GraphSnapshot Snapshot(JsonNode graph)
+        => new(JsonSerializer.Deserialize(graph.ToJsonString(), MetadataV2JsonContext.Default.MetadataV2Graph)!,
             "etag", DateTimeOffset.UnixEpoch);
 }

@@ -569,7 +569,9 @@
             "tests/dotnet/Shared/SceneUnitSupport/CityGmlSceneFixtures.cs",
             "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
             "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
-            "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
+            "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
+            "src/Honua.Hosting/Features/Validation/LayerValidationHelpers.DataEditor.cs",
+            "src/Honua.Hosting/Features/Caching/MvtTileCache.cs"
           ],
           "_comment": "Capacity split of Security and Authorization sized from measured per-test durations; the last child is the complement and owns new tests."
         },
@@ -636,7 +638,9 @@
             "tests/dotnet/Shared/SceneUnitSupport/CityGmlSceneFixtures.cs",
             "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
             "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
-            "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
+            "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
+            "src/Honua.Hosting/Features/Validation/LayerValidationHelpers.DataEditor.cs",
+            "src/Honua.Hosting/Features/Caching/MvtTileCache.cs"
           ],
           "_comment": "Capacity split of Security and Authorization sized from measured per-test durations; the last child is the complement and owns new tests."
         },

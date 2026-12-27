@@ -95,6 +95,40 @@ public sealed class ReadPolicyEnforceabilityCheckerTests
     }
 
     [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task FindNonFilterableNamedTargetAsync_RasterTarget_ReturnsResourceAndIgnoresFeatureOrWildcard()
+    {
+        var service = new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-maps", Name = "maps" } };
+        var graph = new MetadataV2Graph
+        {
+            Resources =
+            [
+                CreateResource("res-parcels", "parcels", "binding-parcels"),
+                CreateResource("res-imagery", "imagery", "binding-imagery") with { Type = MetadataV2ObjectType.RasterDataset }
+            ],
+            StorageBindings =
+            [
+                CreateBinding("binding-parcels", "res-parcels", connectionId: null, storageLayerId: 1),
+                CreateBinding("binding-imagery", "res-imagery", connectionId: null, storageLayerId: 2)
+            ],
+            Services = [service],
+            Publications =
+            [
+                CreatePublication("pub-parcels", "res-parcels", "binding-parcels", "1"),
+                CreatePublication("pub-imagery", "res-imagery", "binding-imagery", "2")
+            ]
+        };
+        var checker = new ReadPolicyEnforceabilityChecker(
+            new StubGraphProvider(new MetadataV2GraphSnapshot(graph, "test", DateTimeOffset.UtcNow)),
+            router: null,
+            providerRegistry: null);
+
+        (await checker.FindNonFilterableNamedTargetAsync("maps", "imagery"))?.Metadata.Name.Should().Be("imagery");
+        (await checker.FindNonFilterableNamedTargetAsync("maps", "parcels")).Should().BeNull();
+        (await checker.FindNonFilterableNamedTargetAsync("maps", "*")).Should().BeNull();
+    }
+
+    [Trait("Tier", "Fast")]
     [Theory]
     [InlineData("*", "parcels", "PARCELS_OWNER")]
     [InlineData("maps", "parcels", "parcels_owner")]
