@@ -321,6 +321,12 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         {
             throw;
         }
+        // An absent object is a missing tile (404), not a storage outage (503).
+        catch (FileNotFoundException ex)
+        {
+            CogLog.MetadataScanFailed(_logger, ex, request.Registration.Id);
+            return new CogStandaloneTileOutcome();
+        }
         // Intentional catch-all: scanning a mosaic for a tile must not abort remaining COGs when one fails.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

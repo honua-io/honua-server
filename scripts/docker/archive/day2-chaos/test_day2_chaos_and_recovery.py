@@ -1,4 +1,4 @@
-"""Unit tests for scripts/docker/test-day2-chaos-and-recovery.py."""
+"""Unit tests for scripts/docker/archive/day2-chaos/test-day2-chaos-and-recovery.py."""
 
 from __future__ import annotations
 

@@ -9,7 +9,7 @@
     "path": "docs/gis/data/client-certification-fixture.v1.json",
     "manifestId": "honua.client-certification-fixture/v1",
     "status": "frozen",
-    "fixtureRevision": "sha256:4cad9960b4eaff9e83776d82b53c7515737add047db17e79ec4b829b9fd4302a",
+    "fixtureRevision": "sha256:1e21cd82ea68adabdafe665118c75ac1b9f6782ce061d63286eea56760cc6100",
     "serverConfigRevision": "sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf",
     "authPolicyRevision": "sha256:362402bd79acee4491ed20df719137acfb23aeabf82de2ca508b60de8d523212"
   },
