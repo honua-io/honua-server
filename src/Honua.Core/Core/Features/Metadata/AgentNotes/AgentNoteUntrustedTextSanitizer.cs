@@ -107,29 +107,6 @@ public static class AgentNoteUntrustedTextSanitizer
         return result.Length == 0 ? "layer" : result;
     }
 
-    public static string EscapeMarkdownInline(string? raw, int maxLength)
-    {
-        var cleaned = SanitizeSingleLine(raw, maxLength);
-        if (cleaned.Length == 0)
-        {
-            return string.Empty;
-        }
-
-        var builder = new StringBuilder(cleaned.Length + 8);
-        for (var i = 0; i < cleaned.Length; i++)
-        {
-            var ch = cleaned[i];
-            if (ch is '\\' or '`' or '*' or '_' or '[' or ']' or '<' or '>' or '#' or '|')
-            {
-                builder.Append('\\');
-            }
-
-            builder.Append(ch);
-        }
-
-        return builder.ToString();
-    }
-
     private static bool IsDisallowedFormatOrControl(char ch)
     {
         if (ch < 0x20 || (ch >= 0x7F && ch <= 0x9F))

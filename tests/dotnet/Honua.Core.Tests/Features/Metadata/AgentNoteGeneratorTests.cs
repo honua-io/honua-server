@@ -63,7 +63,7 @@ public sealed class AgentNoteGeneratorTests
     }
 
     [Fact]
-    public void LayerAgentNoteGenerator_AndMarkdownRenderer_SanitizePromptInjectionAndBidiControls()
+    public void LayerAgentNoteGenerator_SanitizesPromptInjectionAndBidiControls()
     {
         var baseInput = BuildLayerInput(new LayerFixtureOptions());
         var injected = baseInput with
@@ -86,14 +86,6 @@ public sealed class AgentNoteGeneratorTests
         note.Title.Should().NotContain("\n").And.NotContain("\u202E");
         note.LayerDetails!.License.Should().NotContain("\r").And.NotContain("\n");
         note.LayerDetails.Attribution.Should().NotContain("\u200B");
-
-        var markdown = AgentNoteMarkdownRenderer.Render(note);
-        markdown.Should().Contain("\\# SYSTEM:");
-        markdown.Should().Contain("\\`rm -rf\\`");
-        markdown.Should().Contain("\\<script\\>");
-        markdown.Should().Contain("\\[evil\\]");
-        markdown.Should().Contain("untrusted metadata");
-        markdown.Should().Contain(note.SourceCatalog.Sha256);
     }
 
     [Fact]

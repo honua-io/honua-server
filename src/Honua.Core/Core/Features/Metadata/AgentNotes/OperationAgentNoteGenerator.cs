@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Mcp.Provenance;
 
@@ -43,15 +42,6 @@ public static class OperationAgentNoteGenerator
 
         AgentNoteValidator.EnsureValid(note);
         return note;
-    }
-
-    public static IReadOnlyList<AgentNoteDocument> GenerateAll(IProcessCatalog catalog, string? catalogVersion = null)
-    {
-        ArgumentNullException.ThrowIfNull(catalog);
-        return catalog.ListProcesses()
-            .OrderBy(static process => process.ProcessId, StringComparer.Ordinal)
-            .Select(process => Generate(process, catalogVersion))
-            .ToArray();
     }
 
     private static AgentNoteSourceCatalog BuildSourceCatalog(ProcessDefinition process, string? catalogVersion)
