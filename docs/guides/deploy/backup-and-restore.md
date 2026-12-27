@@ -105,7 +105,7 @@ psql -h db.example.com -U honua -d honua -c "SHOW archive_mode;"
 3. If you use local file storage, snapshot the volume alongside the database dump so attachments and uploads stay consistent with metadata.
 
 ```bash
-STORAGE_VOLUME="${HONUA_STORAGE_VOLUME_NAME:-honua_storage}"
+STORAGE_VOLUME="${HONUA_STORAGE_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-honua}_honua_storage}"
 ARCHIVE="honua-files-$(date +%Y%m%d).tar.gz"
 
 # Fail rather than letting `docker run -v` silently create a new empty volume.
@@ -122,7 +122,9 @@ test "$SOURCE_FILE_COUNT" -eq "$ARCHIVE_FILE_COUNT"
 ```
 
 The repo Compose file mounts this named volume at `/var/lib/honua/storage` and
-sets its engine-level name from `HONUA_STORAGE_VOLUME_NAME`. A zero file count is
+sets its engine-level name from `HONUA_STORAGE_VOLUME_NAME`, defaulting to
+`<project>_honua_storage` (from `COMPOSE_PROJECT_NAME`) so separate Compose
+projects on one host do not share a volume. A zero file count is
 valid only when the deployment intentionally has no uploads or attachments; record
 that fact with the backup evidence rather than assuming an empty archive is correct.
 
@@ -140,7 +142,7 @@ PGPASSWORD=replace-with-db-password pg_restore \
    repo Compose path, keep Honua stopped and restore into the existing declared volume:
 
 ```bash
-STORAGE_VOLUME="${HONUA_STORAGE_VOLUME_NAME:-honua_storage}"
+STORAGE_VOLUME="${HONUA_STORAGE_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-honua}_honua_storage}"
 ARCHIVE=honua-files-20260609.tar.gz
 docker volume inspect "$STORAGE_VOLUME" >/dev/null
 docker run --rm -v "$STORAGE_VOLUME":/data -v "$PWD":/backup:ro alpine \
@@ -292,7 +294,7 @@ After updating the Compose file, create the new named volume and copy the files
 into it before starting Honua:
 
 ```bash
-STORAGE_VOLUME="${HONUA_STORAGE_VOLUME_NAME:-honua_storage}"
+STORAGE_VOLUME="${HONUA_STORAGE_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-honua}_honua_storage}"
 docker volume create "$STORAGE_VOLUME" >/dev/null
 docker run --rm -v "$STORAGE_VOLUME":/data -v "$PWD/honua-storage-migration":/source:ro alpine \
   sh -c 'cp -a /source/. /data/ && chown -R 1001:1001 /data'

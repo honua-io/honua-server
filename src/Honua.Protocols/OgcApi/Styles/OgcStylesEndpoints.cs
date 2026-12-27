@@ -39,6 +39,9 @@ public static partial class OgcStylesEndpoints
     private static readonly ImmutableHashSet<string> MetadataQueryParameters =
         ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "f");
 
+    private static readonly ImmutableHashSet<string> StylesheetQueryParameters =
+        ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "f", "stored");
+
     private static readonly ImmutableHashSet<string> OpenApiQueryParameters =
         ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "f");
 
@@ -264,17 +267,10 @@ public static partial class OgcStylesEndpoints
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken = default)
     {
-        var validationError = OgcCommonUtilities.ValidateQueryParameters(context.Request, MetadataQueryParameters);
-        if (validationError is not null)
+        var options = ParseStylesheetRequest(context);
+        if (options.Error is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
-        }
-
-        if (!TryNegotiateEncoding(context, out var encoding))
-        {
-            return StandardErrorHelpers.CreateNotAcceptable(
-                context,
-                "Supported stylesheet media types are application/vnd.mapbox.style+json, application/vnd.ogc.sld+xml;version=1.0, application/vnd.ogc.sld+xml;version=1.1, and application/vnd.esri.drawinginfo+json.");
+            return options.Error;
         }
 
         var accessError = await AuthorizeStyleAsync(context, styleId, graphProvider, cancellationToken).ConfigureAwait(false);
@@ -283,7 +279,7 @@ public static partial class OgcStylesEndpoints
             return accessError;
         }
 
-        var stylesheet = await projection.GetPublishedStylesheetAsync(styleId, encoding, cancellationToken).ConfigureAwait(false);
+        var stylesheet = await projection.GetPublishedStylesheetAsync(styleId, options.Encoding, cancellationToken).ConfigureAwait(false);
         if (stylesheet is null)
         {
             var logger = loggerFactory.CreateLogger("Honua.Protocols.Ogc.Api.Styles.OgcStylesEndpoints");
@@ -296,7 +292,8 @@ public static partial class OgcStylesEndpoints
 
         // MapLibre sources/sprite/glyphs must be absolute (TileJSON 3.0.0 §3.2);
         // the derived SLD and drawingInfo encodings carry no endpoint URLs.
-        var content = stylesheet.Encoding == OgcStyleEncoding.GlStyle
+        // ?stored=true returns the stored document before address rewriting, glyphs injection, or zoom narrowing.
+        var content = stylesheet.Encoding == OgcStyleEncoding.GlStyle && options.View == StylesheetView.Published
             ? StyleEndpointUrlResolver.Resolve(stylesheet.Content, StyleUrlContext.From(context))
             : stylesheet.Content;
 
@@ -310,6 +307,54 @@ public static partial class OgcStylesEndpoints
             ? ServedStyleEntityTag.Of(stylesheet.StoredVersion, canonical)
             : null;
         return new VersionedTextResult(content, stylesheet.MediaType, entityTag);
+    }
+
+    private enum StylesheetView
+    {
+        Published,
+        Stored
+    }
+
+    private sealed record StylesheetRequestOptions(OgcStyleEncoding Encoding, StylesheetView View, IResult? Error);
+
+    private static StylesheetRequestOptions ParseStylesheetRequest(HttpContext context)
+    {
+        var validationError = OgcCommonUtilities.ValidateQueryParameters(context.Request, StylesheetQueryParameters);
+        if (validationError is not null)
+        {
+            return new(OgcStyleEncoding.GlStyle, StylesheetView.Published, StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters."));
+        }
+
+        var (view, storedError) = ReadStylesheetView(context.Request);
+        if (storedError is not null)
+        {
+            return new(OgcStyleEncoding.GlStyle, StylesheetView.Published, StandardErrorHelpers.CreateBadRequest(context, storedError));
+        }
+
+        if (!TryNegotiateEncoding(context, out var encoding))
+        {
+            return new(OgcStyleEncoding.GlStyle, StylesheetView.Published, StandardErrorHelpers.CreateNotAcceptable(
+                context,
+                "Supported stylesheet media types are application/vnd.mapbox.style+json, application/vnd.ogc.sld+xml;version=1.0, application/vnd.ogc.sld+xml;version=1.1, and application/vnd.esri.drawinginfo+json."));
+        }
+
+        return view == StylesheetView.Stored && encoding != OgcStyleEncoding.GlStyle
+            ? new(encoding, view, StandardErrorHelpers.CreateBadRequest(
+                context,
+                "Query parameter 'stored=true' is only supported for MapLibre JSON stylesheets."))
+            : new(encoding, view, null);
+    }
+
+    private static (StylesheetView View, string? Error) ReadStylesheetView(HttpRequest request)
+    {
+        if (!request.Query.TryGetValue("stored", out var values))
+        {
+            return (StylesheetView.Published, null);
+        }
+
+        return values.Count == 1 && bool.TryParse(values[0], out var parsed)
+            ? (parsed ? StylesheetView.Stored : StylesheetView.Published, null)
+            : (StylesheetView.Published, "Query parameter 'stored' must be 'true' or 'false'.");
     }
 
     internal static string FormatDiagnosticHeader(IReadOnlyList<string> diagnostics)
