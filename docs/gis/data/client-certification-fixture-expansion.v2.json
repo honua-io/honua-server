@@ -17,7 +17,7 @@
     "id": "honua.canonical-json-digest/v1",
     "description": "SHA-256 over the canonical compact sorted-key UTF-8 JSON serialization of spec."
   },
-  "specRevision": "sha256:7cd375e848e8492772bbf2d265e5fe1bd56aabcb4219a7b31c9259a493834086",
+  "specRevision": "sha256:7583b88467dad6531ea91c0f37da87947629381fbaa32a251462951ee5ddf5c6",
   "spec": {
     "scenarioFamilies": [
       {
@@ -44,6 +44,26 @@
         "id": "recovery",
         "scenarioFacetId": "SF-RECOVERY-RESILIENCE",
         "description": "Idempotent replay consistency, failed mutation rollback/state preservation, and stale-revision retry convergence."
+      },
+      {
+        "id": "geometry-topology",
+        "scenarioFacetId": "SF-GEOMETRY-TOPOLOGY",
+        "description": "Multipart, polygon holes and islands, invalid geometry rejection, Z/M dimensionality, GeometryCollection, and numerical coordinate tolerances."
+      },
+      {
+        "id": "schema-edit-sync",
+        "scenarioFacetId": "SF-SCHEMA-EDIT-SYNC",
+        "description": "Attribute type and nullability matrix, coded-value and range domains, relationship traversal, binary attachments, transactional edits, and offline sync deltas."
+      },
+      {
+        "id": "raster-dem-multidim",
+        "scenarioFacetId": "SF-RASTER-DEM-MULTIDIM",
+        "description": "COG tiled/windowed export, DEM elevation sampling, quantized-mesh terrain tiles, multidimensional Zarr/EDR cube slices, and WCS/ImageServer resampling fidelity."
+      },
+      {
+        "id": "scene-3d",
+        "scenarioFacetId": "SF-SCENE-3D-FACETS",
+        "description": "Generated and imported 3D Tiles/I3S trees, public and protected Local/S3 delivery, servingFormat/contentKind matrix, HTTP range/conditional/revision semantics, archive negatives, access-session negatives, and byte/object accounting."
       }
     ],
     "notApplicableReasons": [
@@ -74,6 +94,14 @@
       {
         "id": "deferred-capability",
         "reason": "Owning capability is deferred or experimental and excluded from the required release denominator."
+      },
+      {
+        "id": "no-geometry-mutation-surface",
+        "reason": "Protocol surface is read-only or renders raster output without vector geometry editing."
+      },
+      {
+        "id": "no-raster-or-3d-surface",
+        "reason": "Protocol surface serves tabular or 2D vector features without raster, terrain, or 3D scene delivery."
       }
     ],
     "promotionGuard": {
@@ -762,7 +790,783 @@
         "notApplicableProtocols": {
           "wms-1-3": "no-recovery-transaction-surface"
         }
+      },
+      {
+        "id": "FIX2-GEOM-01",
+        "family": "geometry-topology",
+        "scenarioFacetId": "SF-GEOMETRY-TOPOLOGY",
+        "description": "Multipart points, polylines, and polygons round-trip across protocols without collapsing parts.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "part counts and vertex ordering match canonical multipart geometry seed",
+          "tolerance": {
+            "value": 1e-06,
+            "unit": "degrees"
+          }
+        },
+        "owningCapabilityKey": "serve.ogc-api-features",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "wfs-2-0",
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-geometry-mutation-surface"
+        }
+      },
+      {
+        "id": "FIX2-GEOM-02",
+        "family": "geometry-topology",
+        "scenarioFacetId": "SF-GEOMETRY-TOPOLOGY",
+        "description": "Polygon exterior and interior hole rings preserve winding orientation and disjoint islands.",
+        "deterministicGenerator": "tests/seed/browser-compat.yaml#browser_compat/2002",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "interior ring counts, island counts, and ring closure match canonical polygon fixture",
+          "tolerance": {
+            "value": 1e-06,
+            "unit": "degrees"
+          }
+        },
+        "owningCapabilityKey": "serve.wfs",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "wfs-2-0",
+          "ogc-api-features",
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-tiles": "no-geometry-mutation-surface"
+        }
+      },
+      {
+        "id": "FIX2-GEOM-03",
+        "family": "geometry-topology",
+        "scenarioFacetId": "SF-GEOMETRY-TOPOLOGY",
+        "description": "Invalid geometries (self-intersecting rings, unclosed rings, non-finite coordinates) fail closed with 4xx.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/10-12",
+        "expectedResult": {
+          "statusCodes": [
+            400,
+            422
+          ],
+          "invariant": "malformed geometry payloads return structured client errors without partial persistence"
+        },
+        "owningCapabilityKey": "serve.geoservices-geometry-service",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-geometry-service",
+          "geoservices-featureserver",
+          "wfs-2-0"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-geometry-mutation-surface"
+        }
+      },
+      {
+        "id": "FIX2-GEOM-04",
+        "family": "geometry-topology",
+        "scenarioFacetId": "SF-GEOMETRY-TOPOLOGY",
+        "description": "3D Z elevation and M measure coordinates preserve dimensionality and numeric precision.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "hasZ/hasM metadata and vertex Z/M values match canonical seed without silent dropping",
+          "tolerance": {
+            "value": 0.001,
+            "unit": "meters"
+          }
+        },
+        "owningCapabilityKey": "serve.geoservices-featureserver",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver",
+          "ogc-api-features",
+          "wfs-2-0"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-geometry-mutation-surface"
+        }
+      },
+      {
+        "id": "FIX2-GEOM-05",
+        "family": "geometry-topology",
+        "scenarioFacetId": "SF-GEOMETRY-TOPOLOGY",
+        "description": "Heterogeneous GeometryCollection payloads retain member geometry types and coordinate counts.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "GeometryCollection member types and coordinates match canonical seed verbatim",
+          "tolerance": {
+            "value": 1e-06,
+            "unit": "degrees"
+          }
+        },
+        "owningCapabilityKey": "serve.ogc-api-features",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "wfs-2-0"
+        ],
+        "notApplicableProtocols": {
+          "geoservices-featureserver": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-GEOM-06",
+        "family": "geometry-topology",
+        "scenarioFacetId": "SF-GEOMETRY-TOPOLOGY",
+        "description": "Numerical precision and snap tolerances remain deterministic across geometry operations and reprojection.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "area, length, and projected vertex deltas remain within documented tolerance",
+          "tolerance": {
+            "value": 0.01,
+            "unit": "meters"
+          }
+        },
+        "owningCapabilityKey": "serve.geoservices-geometry-service",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-geometry-service",
+          "ogc-api-features"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-geometry-mutation-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCHM-01",
+        "family": "schema-edit-sync",
+        "scenarioFacetId": "SF-SCHEMA-EDIT-SYNC",
+        "description": "Full attribute type and nullability matrix (int32, int64, double, bool, UTF-8 string, timestamp, UUID) preserves wire fidelity.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "all typed columns, null attributes, and Int64 identifiers round-trip without coercion loss"
+        },
+        "owningCapabilityKey": "serve.geoservices-featureserver",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver",
+          "ogc-api-features",
+          "wfs-2-0",
+          "odata-v4"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-SCHM-02",
+        "family": "schema-edit-sync",
+        "scenarioFacetId": "SF-SCHEMA-EDIT-SYNC",
+        "description": "Coded-value and range domains are advertised in layer metadata and enforced on feature edits.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/10-12",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            400
+          ],
+          "invariant": "valid domain values persist while out-of-domain edits are rejected cleanly"
+        },
+        "owningCapabilityKey": "serve.geoservices-featureserver",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "protocol-lacks-operation",
+          "ogc-api-tiles": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-SCHM-03",
+        "family": "schema-edit-sync",
+        "scenarioFacetId": "SF-SCHEMA-EDIT-SYNC",
+        "description": "Foreign-key relationship queries return deterministic linked parent and child records.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "queryRelatedRecords returns exact related keys with zero orphaned or cross-layer leakage"
+        },
+        "owningCapabilityKey": "serve.geoservices-featureserver",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver",
+          "odata-v4"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-SCHM-04",
+        "family": "schema-edit-sync",
+        "scenarioFacetId": "SF-SCHEMA-EDIT-SYNC",
+        "description": "Binary feature attachment upload, metadata listing, SHA-256 download readback, and delete complete cleanly.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-attachments.py#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            201,
+            204
+          ],
+          "invariant": "downloaded attachment bytes match uploaded SHA-256 and return 404 after deletion"
+        },
+        "owningCapabilityKey": "editing.featureserver-edits",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "protocol-lacks-operation",
+          "wms-1-3": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-SCHM-05",
+        "family": "schema-edit-sync",
+        "scenarioFacetId": "SF-SCHEMA-EDIT-SYNC",
+        "description": "Combined create, update, and delete edit permutations reconcile exact feature counts and revisions.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/10-12",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            201,
+            204
+          ],
+          "invariant": "applyEdits and WFS-T mutations produce identical post-commit readback across protocols"
+        },
+        "owningCapabilityKey": "editing.featureserver-edits",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver",
+          "wfs-2-0",
+          "ogc-api-features"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-geometry-mutation-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCHM-06",
+        "family": "schema-edit-sync",
+        "scenarioFacetId": "SF-SCHEMA-EDIT-SYNC",
+        "description": "Offline replica sync delta download and upload preserve committed edits without duplicate replay.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/10-12",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            202
+          ],
+          "invariant": "replica generation advances monotonically and replayed sync batches stay idempotent"
+        },
+        "owningCapabilityKey": "fieldops.offline-sync",
+        "owningCapabilityMaturity": [
+          "preview"
+        ],
+        "owningCapabilityStatus": "preview",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-features": "protocol-lacks-operation",
+          "wms-1-3": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-RAST-01",
+        "family": "raster-dem-multidim",
+        "scenarioFacetId": "SF-RASTER-DEM-MULTIDIM",
+        "description": "Cloud-Optimized GeoTIFF tiled and byte-range reads preserve GeoKey metadata and pixel integrity.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-cog.py#canonical-cog",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            206
+          ],
+          "invariant": "COG byte-range and tile responses decode with exact CRS GeoKeys and band statistics",
+          "tolerance": {
+            "value": 0.01,
+            "unit": "pixel-value"
+          }
+        },
+        "owningCapabilityKey": "raster.cloud-cog-serving",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "cloud-raster-cog",
+          "geoservices-imageserver",
+          "wcs-2-0"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-features": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-RAST-02",
+        "family": "raster-dem-multidim",
+        "scenarioFacetId": "SF-RASTER-DEM-MULTIDIM",
+        "description": "DEM topography point and profile elevation queries return deterministic elevations within vertical tolerance.",
+        "deterministicGenerator": "certification/bounded-roster/fixture/roster-raster-fixture.sql#dem-gradient",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "sampled elevation heights match deterministic gradient DEM seed within vertical tolerance",
+          "tolerance": {
+            "value": 0.5,
+            "unit": "meters"
+          }
+        },
+        "owningCapabilityKey": "serve.elevation",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "elevation-api",
+          "wcs-2-0"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-features": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-RAST-03",
+        "family": "raster-dem-multidim",
+        "scenarioFacetId": "SF-RASTER-DEM-MULTIDIM",
+        "description": "Quantized-mesh terrain tiles serve valid header, vertex mesh, and NoData bounds over canonical DEM.",
+        "deterministicGenerator": "certification/bounded-roster/fixture/roster-raster-fixture.sql#dem-gradient",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "quantized-mesh tile payload parses with valid bounding sphere and height bounds",
+          "tolerance": {
+            "value": 0.5,
+            "unit": "meters"
+          }
+        },
+        "owningCapabilityKey": "serve.terrain-quantized-mesh",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "quantized-mesh"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-features": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-RAST-04",
+        "family": "raster-dem-multidim",
+        "scenarioFacetId": "SF-RASTER-DEM-MULTIDIM",
+        "description": "Multidimensional Zarr and OGC API EDR cube and temporal slice queries preserve parameter axes and values.",
+        "deterministicGenerator": "docker/client-compat/multidim-fixture/seed.py#sea-surface-temperature",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "CoverageJSON and Zarr subset arrays preserve dimension shapes, timestamps, and values",
+          "tolerance": {
+            "value": 0.001,
+            "unit": "parameter-units"
+          }
+        },
+        "owningCapabilityKey": "raster.multidim-coverage",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-edr",
+          "ogc-api-coverages",
+          "geoservices-imageserver"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-RAST-05",
+        "family": "raster-dem-multidim",
+        "scenarioFacetId": "SF-RASTER-DEM-MULTIDIM",
+        "description": "WCS and ImageServer raster export with CRS reprojection, resampling, and NoData masking stays consistent.",
+        "deterministicGenerator": "docker/client-compat/seed/init-raster.sql#browser_compat/2000",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "exported GeoTIFF dimensions, CRS tags, and NoData masks match request bounds",
+          "tolerance": {
+            "value": 1.0,
+            "unit": "pixel-value"
+          }
+        },
+        "owningCapabilityKey": "serve.wcs",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "wcs-2-0",
+          "geoservices-imageserver"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-features": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCEN-01",
+        "family": "scene-3d",
+        "scenarioFacetId": "SF-SCENE-3D-FACETS",
+        "description": "Generated and imported 3D Tiles trees serve valid root and nested tileset.json hierarchies.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-scene.py#cert-browser-polygons",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "both generated and imported trees resolve root and nested tileset JSON with finite boundingVolume"
+        },
+        "owningCapabilityKey": "serve.3d-tiles-scene",
+        "owningCapabilityMaturity": [
+          "experimental"
+        ],
+        "owningCapabilityStatus": "experimental",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "3d-tiles",
+          "ogc-api-3d-geovolumes"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCEN-02",
+        "family": "scene-3d",
+        "scenarioFacetId": "SF-SCENE-3D-FACETS",
+        "description": "Public and protected scene delivery works identically across Local and S3 storage origins (Azure excluded via #3456).",
+        "deterministicGenerator": "docker/client-compat/seed/publish-scene.py#cert-browser-polygons",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            401,
+            403
+          ],
+          "invariant": "Local and S3 backed scenes return identical asset digests under public and protected access policies"
+        },
+        "owningCapabilityKey": "serve.3d-tiles-scene",
+        "owningCapabilityMaturity": [
+          "experimental"
+        ],
+        "owningCapabilityStatus": "experimental",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "3d-tiles",
+          "i3s-sceneserver"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCEN-03",
+        "family": "scene-3d",
+        "scenarioFacetId": "SF-SCENE-3D-FACETS",
+        "description": "Scene servingFormat and contentKind metadata explicitly classify 3d-tiles, i3s, glb, textures, pnts, and unclassified assets.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-scene.py#cert-browser-polygons",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "scene catalog and I3S/3D Tiles responses declare exact servingFormat and contentKind including unclassified"
+        },
+        "owningCapabilityKey": "serve.i3s-scene",
+        "owningCapabilityMaturity": [
+          "experimental"
+        ],
+        "owningCapabilityStatus": "experimental",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "i3s-sceneserver",
+          "3d-tiles"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCEN-04",
+        "family": "scene-3d",
+        "scenarioFacetId": "SF-SCENE-3D-FACETS",
+        "description": "Quantized-mesh terrain aligns with scene root and nested tileset GLB/texture/PNTS bounding volumes.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-scene.py#cert-browser-polygons",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "terrain mesh tile bounds and 3D scene tileset bounding volumes share consistent CRS and vertical datum",
+          "tolerance": {
+            "value": 0.5,
+            "unit": "meters"
+          }
+        },
+        "owningCapabilityKey": "serve.terrain-quantized-mesh",
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "quantized-mesh",
+          "3d-tiles"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCEN-05",
+        "family": "scene-3d",
+        "scenarioFacetId": "SF-SCENE-3D-FACETS",
+        "description": "Scene assets honor HTTP Range (206), HEAD parity, conditional ETag/304, cache policy, and atomic revision replacement.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-scene.py#cert-browser-polygons",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            206,
+            304,
+            416
+          ],
+          "invariant": "range/HEAD/ETag/Cache-Control stay coherent and revision replacement updates ETag atomically"
+        },
+        "owningCapabilityKey": "serve.3d-tiles-scene",
+        "owningCapabilityMaturity": [
+          "experimental"
+        ],
+        "owningCapabilityStatus": "experimental",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "3d-tiles",
+          "i3s-sceneserver"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-range-delivery-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCEN-06",
+        "family": "scene-3d",
+        "scenarioFacetId": "SF-SCENE-3D-FACETS",
+        "description": "Malformed, path-traversal, and oversized 3D/BIM/point-cloud archives fail closed without registering partial scenes.",
+        "deterministicGenerator": "tests/dotnet/Honua.Server.Tests#SceneArchiveNegativeFixture",
+        "expectedResult": {
+          "statusCodes": [
+            400,
+            413,
+            422
+          ],
+          "invariant": "unsafe or corrupted archives are rejected before asset staging with zero catalog side effects"
+        },
+        "owningCapabilityKey": "scene.bim-ingest",
+        "owningCapabilityMaturity": [
+          "experimental"
+        ],
+        "owningCapabilityStatus": "experimental",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "admin-api",
+          "3d-tiles"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCEN-07",
+        "family": "scene-3d",
+        "scenarioFacetId": "SF-SCENE-3D-FACETS",
+        "description": "Protected scene access sessions enforce scene scope, token refresh, safe redirects, and zero secret or cross-scene leaks.",
+        "deterministicGenerator": "tests/seed/client-compat-auth-wave1.yaml#protected-scene-session",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            401,
+            403
+          ],
+          "invariant": "session tokens never leak across scenes, expired tokens require refresh, and redirects strip credentials"
+        },
+        "owningCapabilityKey": "serve.3d-tiles-scene",
+        "owningCapabilityMaturity": [
+          "experimental"
+        ],
+        "owningCapabilityStatus": "experimental",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "3d-tiles",
+          "i3s-sceneserver"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-raster-or-3d-surface"
+        }
+      },
+      {
+        "id": "FIX2-SCEN-08",
+        "family": "scene-3d",
+        "scenarioFacetId": "SF-SCENE-3D-FACETS",
+        "description": "Scene ingest and generation jobs record exact source and output byte counts and object counts.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-scene.py#cert-browser-polygons",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            201,
+            202
+          ],
+          "invariant": "sourceBytes, outputBytes, and objectCount summaries match staged asset inventory exactly"
+        },
+        "owningCapabilityKey": "scene.pointcloud-ingest",
+        "owningCapabilityMaturity": [
+          "experimental"
+        ],
+        "owningCapabilityStatus": "experimental",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "admin-api",
+          "3d-tiles"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-raster-or-3d-surface"
+        }
       }
-    ]
+    ],
+    "scene3dFacetMatrix": {
+      "profilePresencePromotesMaturity": false,
+      "treeOrigins": [
+        "generated",
+        "imported"
+      ],
+      "deliveryModes": [
+        "public",
+        "protected"
+      ],
+      "storageBackends": [
+        "local",
+        "s3"
+      ],
+      "excludedStorageBackends": {
+        "azure": {
+          "ownerIssue": "https://github.com/honua-io/honua-server/issues/3456",
+          "reason": "Azure scene storage fixtures are owned by Later/2027 #3456 and stay outside the 2027.1 denominator."
+        }
+      },
+      "servingFormats": [
+        "3d-tiles",
+        "i3s",
+        "quantized-mesh",
+        "unclassified"
+      ],
+      "contentKinds": [
+        "root-tileset",
+        "nested-tileset",
+        "glb",
+        "textures",
+        "pnts",
+        "unclassified"
+      ],
+      "httpDeliveryChecks": [
+        "range",
+        "head",
+        "conditional",
+        "cache",
+        "revision-replacement"
+      ],
+      "negativeChecks": [
+        "malformed-archives",
+        "unsafe-archives",
+        "access-session-scope",
+        "access-session-refresh",
+        "access-session-redirect",
+        "access-session-leak"
+      ],
+      "accountingSummaries": [
+        "source-bytes",
+        "output-bytes",
+        "object-count"
+      ]
+    }
   }
 }

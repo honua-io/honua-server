@@ -194,6 +194,20 @@ class VerifyFixtureExpansionV2Tests(unittest.TestCase):
             self.assertEqual(1, bad.returncode)
             self.assertIn("specRevision drift", bad.stderr)
 
+    def test_scene3d_facet_matrix_enforces_required_facets_and_azure_exclusion(self) -> None:
+        manifest = _load_manifest()
+        self.assertEqual(len(manifest["spec"]["cases"]), 49)
+        matrix = manifest["spec"]["scene3dFacetMatrix"]
+        matrix["storageBackends"].append("azure")
+        matrix["servingFormats"].remove("unclassified")
+        matrix["profilePresencePromotesMaturity"] = True
+        matrix["excludedStorageBackends"]["azure"]["ownerIssue"] = "https://example.invalid/wrong"
+        problems = verifier.verify(_restamp(manifest), REPO_ROOT)
+        self.assertTrue(any("must not include azure" in p for p in problems), problems)
+        self.assertTrue(any("servingFormats missing required facets" in p for p in problems), problems)
+        self.assertTrue(any("profilePresencePromotesMaturity must be false" in p for p in problems), problems)
+        self.assertTrue(any("issues/3456" in p for p in problems), problems)
+
 
 if __name__ == "__main__":
     unittest.main()
