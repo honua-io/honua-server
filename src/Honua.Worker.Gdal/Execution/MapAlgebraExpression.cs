@@ -35,6 +35,7 @@ internal static class MapAlgebraExpression
         }
 
         var i = 0;
+        var parenDepth = 0;
         var referencedAny = false;
         while (i < expr.Length)
         {
@@ -52,38 +53,37 @@ internal static class MapAlgebraExpression
                 return false;
             }
 
+            if (c == '(')
+            {
+                parenDepth++;
+                i++;
+                continue;
+            }
+
+            if (c == ')')
+            {
+                parenDepth--;
+                if (parenDepth < 0)
+                {
+                    error = $"'expression' contains an unmatched ')' near position {i}";
+                    return false;
+                }
+
+                i++;
+                continue;
+            }
+
             if (char.IsWhiteSpace(c) || IsAllowedSymbol(c))
             {
                 i++;
                 continue;
             }
 
-            if (char.IsDigit(c) || c == '.')
+            if (char.IsAsciiDigit(c) || c == '.')
             {
-                // Skip a numeric literal (digits, decimal point, optional signed exponent).
-                while (i < expr.Length && (char.IsDigit(expr[i]) || expr[i] == '.'))
+                if (!TryConsumeNumericLiteral(expr, ref i, out error))
                 {
-                    i++;
-                }
-
-                // Consume an optional exponent ('e' or 'E') with optional sign followed by digits.
-                if (i < expr.Length && (expr[i] == 'e' || expr[i] == 'E'))
-                {
-                    var exponentStart = i;
-                    i++;
-                    if (i < expr.Length && (expr[i] == '+' || expr[i] == '-'))
-                    {
-                        i++;
-                    }
-                    if (i >= expr.Length || !char.IsDigit(expr[i]))
-                    {
-                        error = $"'expression' contains an incomplete numeric exponent near position {exponentStart}";
-                        return false;
-                    }
-                    while (i < expr.Length && char.IsDigit(expr[i]))
-                    {
-                        i++;
-                    }
+                    return false;
                 }
 
                 continue;
@@ -91,35 +91,23 @@ internal static class MapAlgebraExpression
 
             if (char.IsAsciiLetter(c))
             {
-                var start = i;
-                while (i < expr.Length && (char.IsAsciiLetterOrDigit(expr[i]) || expr[i] == '_'))
+                var identifierKind = ConsumeIdentifier(expr, bandCount, ref i, out error);
+                if (identifierKind is null)
                 {
-                    i++;
+                    return false;
                 }
 
-                var identifier = expr[start..i];
-                if (identifier.Length == 1 && identifier[0] is >= 'A' and <= 'Z')
-                {
-                    var bandIndex = identifier[0] - 'A';
-                    if (bandIndex >= bandCount)
-                    {
-                        error = $"'expression' references band variable '{identifier}' but only {bandCount} source raster(s) were supplied";
-                        return false;
-                    }
-                    referencedAny = true;
-                    continue;
-                }
-
-                if (AllowedFunctions.Contains(identifier))
-                {
-                    continue;
-                }
-
-                error = $"'expression' contains a disallowed identifier '{identifier}'";
-                return false;
+                referencedAny |= identifierKind.Value;
+                continue;
             }
 
             error = $"'expression' contains a disallowed character '{c}'";
+            return false;
+        }
+
+        if (parenDepth != 0)
+        {
+            error = "'expression' contains an unclosed '('";
             return false;
         }
 
@@ -130,6 +118,68 @@ internal static class MapAlgebraExpression
         }
 
         return true;
+    }
+
+    private static bool TryConsumeNumericLiteral(string expr, ref int index, out string error)
+    {
+        error = "";
+        while (index < expr.Length && (char.IsAsciiDigit(expr[index]) || expr[index] == '.'))
+        {
+            index++;
+        }
+
+        if (index < expr.Length && (expr[index] == 'e' || expr[index] == 'E'))
+        {
+            var exponentStart = index;
+            index++;
+            if (index < expr.Length && (expr[index] == '+' || expr[index] == '-'))
+            {
+                index++;
+            }
+
+            if (index >= expr.Length || !char.IsAsciiDigit(expr[index]))
+            {
+                error = $"'expression' contains an incomplete numeric exponent near position {exponentStart}";
+                return false;
+            }
+
+            while (index < expr.Length && char.IsAsciiDigit(expr[index]))
+            {
+                index++;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool? ConsumeIdentifier(string expr, int bandCount, ref int index, out string error)
+    {
+        error = "";
+        var start = index;
+        while (index < expr.Length && (char.IsAsciiLetterOrDigit(expr[index]) || expr[index] == '_'))
+        {
+            index++;
+        }
+
+        var identifier = expr[start..index];
+        if (identifier.Length == 1 && identifier[0] is >= 'A' and <= 'Z')
+        {
+            if (identifier[0] - 'A' >= bandCount)
+            {
+                error = $"'expression' references band variable '{identifier}' but only {bandCount} source raster(s) were supplied";
+                return null;
+            }
+
+            return true;
+        }
+
+        if (AllowedFunctions.Contains(identifier))
+        {
+            return false;
+        }
+
+        error = $"'expression' contains a disallowed identifier '{identifier}'";
+        return null;
     }
 
     private static bool IsAllowedSymbol(char c) => c switch

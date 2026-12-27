@@ -218,8 +218,11 @@ internal sealed class PostgresNetworkTopologyPromotionStore : INetworkTopologyPr
         await ExecuteGenerationUpdateAsync(transaction, datasetId, retiredActive, active.RowVersion, cancellationToken).ConfigureAwait(false);
         await ExecuteGenerationUpdateAsync(transaction, datasetId, activatedTarget, target.RowVersion, cancellationToken).ConfigureAwait(false);
 
+        // Signal the legacy-mapping trigger via a transaction-local GUC instead of
+        // ALTER TABLE DISABLE/ENABLE TRIGGER so promotion does not take an
+        // ACCESS EXCLUSIVE lock or require table-owner DDL privileges.
         await transaction.ExecuteAsync(
-                "ALTER TABLE honua.network_datasets DISABLE TRIGGER network_datasets_track_legacy_mapping_update;",
+                "SELECT set_config('honua.skip_legacy_topology_trigger', 'on', true);",
                 parameters: null,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -246,7 +249,7 @@ internal sealed class PostgresNetworkTopologyPromotionStore : INetworkTopologyPr
                 cancellationToken)
             .ConfigureAwait(false);
         await transaction.ExecuteAsync(
-                "ALTER TABLE honua.network_datasets ENABLE TRIGGER network_datasets_track_legacy_mapping_update;",
+                "SELECT set_config('honua.skip_legacy_topology_trigger', '', true);",
                 parameters: null,
                 cancellationToken)
             .ConfigureAwait(false);
