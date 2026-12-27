@@ -741,4 +741,49 @@ public class GeoServicesSqlParserTests
 
         literal.Value.Should().BeOfType<decimal>().Which.Should().Be(9223372036854775808m);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_FilterTextExceedingMaxLength_ThrowsArgumentException()
+    {
+        var filter = "name = '" + new string('a', FilterParserGuard.MaxFilterTextLength) + "'";
+
+        var act = () => _parser.Parse(filter);
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage($"*maximum length of {FilterParserGuard.MaxFilterTextLength}*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_DateLiteralExceedingMaxStringLiteralLength_ThrowsArgumentException()
+    {
+        var oversized = "d = #" + new string('1', FilterParserGuard.MaxStringLiteralLength + 1) + "#";
+        var atLimit = "d = #" + new string('1', FilterParserGuard.MaxStringLiteralLength) + "#";
+
+        var oversizedAct = () => _parser.Parse(oversized);
+        oversizedAct.Should().Throw<ArgumentException>()
+            .WithMessage($"*maximum string literal length of {FilterParserGuard.MaxStringLiteralLength}*");
+
+        var atLimitAct = () => _parser.Parse(atLimit);
+        atLimitAct.Should().Throw<ArgumentException>()
+            .Which.Message.Should().NotContain("maximum string literal length");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_DotChainedIdentifierExceedingMaxIdentifierLength_ThrowsArgumentException()
+    {
+        var segment = new string('a', 60);
+        var oversized = string.Join('.', Enumerable.Repeat(segment, 5)) + " = 1";
+        var withinLimit = string.Join('.', Enumerable.Repeat(segment, 4)) + " = 1";
+
+        var oversizedAct = () => _parser.Parse(oversized);
+        oversizedAct.Should().Throw<ArgumentException>()
+            .WithMessage($"*maximum identifier length of {FilterParserGuard.MaxIdentifierLength}*");
+
+        var expression = _parser.Parse(withinLimit).Should().BeOfType<BinaryExpression>().Subject;
+        expression.Left.Should().BeOfType<PropertyReference>()
+            .Which.PropertyName.Length.Should().Be(243);
+    }
 }

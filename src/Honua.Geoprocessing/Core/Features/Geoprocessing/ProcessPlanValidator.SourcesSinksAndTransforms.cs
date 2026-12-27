@@ -104,8 +104,8 @@ internal static partial class ProcessPlanValidator
         var sql = "SELECT 1 FROM \"t\" WHERE (" + where + ")";
         try
         {
-            ReadOnlyDynamicSql.ValidateReadOnlySingleStatement(sql);
             _ = new GeoServicesSqlParser().Parse(where);
+            ReadOnlyDynamicSql.ValidateReadOnlySingleStatement(sql);
         }
         catch (ArgumentException)
         {
