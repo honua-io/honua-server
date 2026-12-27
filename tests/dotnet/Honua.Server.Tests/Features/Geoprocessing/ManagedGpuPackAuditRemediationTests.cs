@@ -444,14 +444,14 @@ public sealed class ManagedGpuPackAuditRemediationTests
         {
             Headers = { Location = new Uri("https://169.254.169.254/") },
         };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => tool.InvokeAsync(httpContext, args, CancellationToken.None));
+        await Assert.ThrowsAsync<StacCatalogRequestException>(() => tool.InvokeAsync(httpContext, args, CancellationToken.None));
 
         // > 4 MiB response body is refused
         responder = _ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new ByteArrayContent(new byte[SearchStacCatalogTool.MaxResponseBytes + 1024]),
         };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => tool.InvokeAsync(httpContext, args, CancellationToken.None));
+        await Assert.ThrowsAsync<StacCatalogRequestException>(() => tool.InvokeAsync(httpContext, args, CancellationToken.None));
 
         // Disabled GpuPacksOptions fails with precondition failed
         gpuOptions.CurrentValue.Returns(new GpuPacksOptions { Enabled = false });
