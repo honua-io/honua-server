@@ -103,13 +103,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
             return true;
         }
 
+        // DrawStreamedPointsAsync runs only on Point layers; skip larger non-point EWKB rows without allocating.
         if (length < buffer.Length)
         {
             batch.AddGeometry(buffer.AsSpan(0, length));
-        }
-        else
-        {
-            batch.AddGeometry(reader.GetFieldValue<byte[]>(1));
         }
 
         return false;

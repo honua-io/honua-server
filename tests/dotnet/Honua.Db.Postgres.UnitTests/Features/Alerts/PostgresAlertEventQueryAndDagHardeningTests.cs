@@ -58,22 +58,23 @@ public sealed class PostgresAlertEventQueryAndDagHardeningTests
     }
 
     [UnitTest]
-    public void ReadRasterGeometryColumn_GeometryAtOrAboveBufferSize_ReadsFullPayloadInsteadOfDropping()
+    public void ReadRasterGeometryColumn_GeometryAtOrAboveBufferSize_SkipsNonPointWithoutAllocating()
     {
-        var multiPointWkb = new byte[51];
-        for (var i = 0; i < multiPointWkb.Length; i++)
+        var nonPointWkb = new byte[51];
+        for (var i = 0; i < nonPointWkb.Length; i++)
         {
-            multiPointWkb[i] = (byte)(i + 1);
+            nonPointWkb[i] = (byte)(i + 1);
         }
 
         var received = new List<byte[]>();
         var batch = new RasterPointBatch(8, span => received.Add(span.ToArray()), (_, _) => { });
-        using var reader = CreateGeometryBytesReader(multiPointWkb);
+        using var reader = CreateGeometryBytesReader(nonPointWkb);
 
         var omitted = PostgresStorageMappedFeatureReader.ReadRasterGeometryColumn(reader, new byte[42], batch);
 
         omitted.Should().BeFalse();
-        received.Should().ContainSingle().Which.Should().Equal(multiPointWkb);
+        received.Should().BeEmpty();
+        reader.DidNotReceive().GetFieldValue<byte[]>(1);
     }
 
     [UnitTest]
