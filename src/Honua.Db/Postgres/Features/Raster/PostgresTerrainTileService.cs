@@ -185,17 +185,12 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
             WITH tile_bounds AS (
                 SELECT ST_TileEnvelope(@z, @x, @y) AS geom
             )
-            SELECT id
-            FROM {_rasterDataTable}, tile_bounds tb
-            WHERE layer_id = @layerId
-              AND srid > 0
-              AND ST_Intersects(
-                  CASE
-                      WHEN srid = 3857 THEN convex_hull
-                      ELSE ST_Transform(convex_hull, 3857)
-                  END,
-                  tb.geom)
-            ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
+            SELECT r.id
+            FROM {_rasterDataTable} r, tile_bounds tb
+            WHERE r.layer_id = @layerId
+              AND r.srid > 0
+              AND {RasterBlockSql.MeetsWindow("r", "tb.geom")}
+            ORDER BY COALESCE(r.acquisition_date, r.created_at) DESC, r.created_at DESC, r.id DESC
             """;
         AddParameter(command, "@layerId", layerId);
         AddParameter(command, "@z", z);
@@ -327,7 +322,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                 ["px", "py"],
                 "CASE WHEN r.srid = 3857 THEN p.geom WHEN ST_Intersects(r.hull_env, p.geom) THEN ST_Transform(p.geom, r.srid) ELSE NULL END")
         {
-            HullEnvelopeExpression = "CASE WHEN r.srid = 3857 THEN NULL ELSE ST_Envelope(ST_Transform(r.convex_hull, 3857)) END"
+            HullEnvelopeExpression = $"CASE WHEN r.srid = 3857 THEN NULL ELSE ST_Envelope({RasterGridFrameSql.FootprintInCrs("r.convex_hull", "3857")}) END"
         })}
             SELECT p.px,
                    p.py,

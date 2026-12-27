@@ -152,9 +152,9 @@ internal sealed partial class SceneTilesetArchiveImporter
             var extracted = await ExtractArchiveSafelyAsync(extraction, cancellationToken).ConfigureAwait(false);
 
             var inspection = ValidateExtractedTileset(
-                stagingDirectory,
-                tilesetFileName,
-                extracted.ExtractedFiles);
+                (stagingDirectory, tilesetFileName),
+                extracted.ExtractedFiles,
+                cancellationToken);
 
             ScenePublishHelper.ValidateCommonOptions(
                 displayName,
@@ -508,20 +508,21 @@ internal sealed partial class SceneTilesetArchiveImporter
             : normalizedPath;
 
     private static TilesetInspectionResult ValidateExtractedTileset(
-        string stagingDirectory,
-        string tilesetFileName,
-        HashSet<string> extractedFiles)
+        (string StagingDirectory, string TilesetFileName) target,
+        HashSet<string> extractedFiles,
+        CancellationToken cancellationToken)
     {
         var exactPaths = extractedFiles.ToHashSet(StringComparer.Ordinal);
-        if (!exactPaths.Contains(tilesetFileName))
+        if (!exactPaths.Contains(target.TilesetFileName))
         {
             throw new ValidationException(
-                $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive does not contain a root '{tilesetFileName}'.");
+                $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive does not contain a root '{target.TilesetFileName}'.");
         }
 
+        var jsonBudget = new SceneJsonBudget(cancellationToken);
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var active = new HashSet<string>(StringComparer.Ordinal);
-        return Visit(tilesetFileName, 0);
+        return Visit(target.TilesetFileName, 0);
 
         TilesetInspectionResult Visit(string path, int depth)
         {
@@ -531,7 +532,7 @@ internal sealed partial class SceneTilesetArchiveImporter
                     $"{SceneGenerationErrorCodes.OptionsInvalid}: External tileset references contain a cycle or exceed the supported depth.");
             }
 
-            var (inspection, contentUris) = InspectTileset(stagingDirectory, path);
+            var (inspection, contentUris) = InspectTileset(target.StagingDirectory, path, jsonBudget);
             foreach (var uri in contentUris)
             {
                 var target = ResolveContentPath(path, uri);
@@ -555,7 +556,8 @@ internal sealed partial class SceneTilesetArchiveImporter
 
     private static (TilesetInspectionResult Inspection, List<string> ContentUris) InspectTileset(
         string stagingDirectory,
-        string tilesetFileName)
+        string tilesetFileName,
+        SceneJsonBudget jsonBudget)
     {
         var tilesetPath = Path.Join(stagingDirectory, tilesetFileName);
         if (!File.Exists(tilesetPath))
@@ -574,8 +576,13 @@ internal sealed partial class SceneTilesetArchiveImporter
         JsonDocument document;
         try
         {
-            using var stream = File.OpenRead(tilesetPath);
-            document = JsonDocument.Parse(stream);
+            document = jsonBudget.Parse(SceneJsonBudget.ReadFile(tilesetPath));
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.OptionsInvalid}: Root '{tilesetFileName}' exceeds the JSON budget.",
+                ex);
         }
         catch (JsonException ex)
         {

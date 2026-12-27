@@ -135,7 +135,9 @@ public sealed class PostgresTerrainPngTests
 
         result.IsAllNoData.Should().BeTrue();
         executedSql.Should().ContainSingle();
-        executedSql[0].Should().Contain("ST_Transform(convex_hull, 3857)");
+        executedSql[0].Should().Contain("ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326)");
+        executedSql[0].Should().Contain("ST_WrapX");
+        executedSql[0].Should().NotContain("ST_Transform(convex_hull, 3857)");
         executedSql[0].Should().NotContain("ST_Transform(tb.geom, srid)");
     }
 

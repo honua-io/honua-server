@@ -120,13 +120,13 @@ internal readonly record struct GeoTiffGeoreferencing
         georeferencing = default;
 
         var ifdOffset = ReadUInt32(bytes, 4, littleEndian);
-        if (ifdOffset + 2 > (ulong)bytes.Length)
+        if (!TryResolveOffset(ifdOffset, 2, bytes.Length, out var ifdStart))
         {
             return false;
         }
 
-        var entryCount = ReadUInt16(bytes, (int)ifdOffset, littleEndian);
-        var entriesStart = (long)ifdOffset + 2;
+        var entryCount = ReadUInt16(bytes, ifdStart, littleEndian);
+        var entriesStart = (long)ifdStart + 2;
         if (entriesStart + ((long)entryCount * 12) > bytes.Length)
         {
             return false;
@@ -156,12 +156,10 @@ internal readonly record struct GeoTiffGeoreferencing
             else
             {
                 var pointer = ReadUInt32(bytes, valueFieldOffset, littleEndian);
-                if (pointer + payloadBytes > (ulong)bytes.Length)
+                if (!TryResolveOffset(pointer, payloadBytes, bytes.Length, out dataOffset))
                 {
                     continue;
                 }
-
-                dataOffset = (int)pointer;
             }
 
             builder.Accept(bytes, tag, type, count, dataOffset, littleEndian);

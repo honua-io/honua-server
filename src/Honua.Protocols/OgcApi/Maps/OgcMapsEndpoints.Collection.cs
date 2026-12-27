@@ -51,7 +51,7 @@ public static partial class OgcMapsEndpoints
         }
 
         var collection = await BuildCollectionInfoAsync(
-            context, resolution.Resource!, resolution.Publication!, BuildMapCollectionIds(snapshot)[resolution.Publication!.Metadata.Id], outputFormat,
+            context, resolution.Resource!, resolution.Publication!, BuildMapCollectionIds(context, snapshot)[resolution.Publication!.Metadata.Id], outputFormat,
             coordinateTransformService, true, cancellationToken).ConfigureAwait(false);
         return OgcCommon.OgcCommonUtilities.FormatMetadataResponse(
             collection,
@@ -76,7 +76,7 @@ public static partial class OgcMapsEndpoints
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var collections = ImmutableArray.CreateBuilder<OgcCommon.CollectionInfo>();
         var seenResources = new HashSet<string>(StringComparer.Ordinal);
-        var collectionIds = BuildMapCollectionIds(snapshot);
+        var collectionIds = BuildMapCollectionIds(context, snapshot);
         foreach (var publication in snapshot.Graph.Publications
                      .OrderByDescending(publication => ServiceProtocols.IsPreferredPublicationType(
                          ServiceProtocols.OgcApiMaps, publication.PublicationType))
@@ -183,12 +183,13 @@ public static partial class OgcMapsEndpoints
 
     }
 
-    private static Dictionary<string, string> BuildMapCollectionIds(MetadataV2GraphSnapshot snapshot)
+    private static Dictionary<string, string> BuildMapCollectionIds(HttpContext context, MetadataV2GraphSnapshot snapshot)
     {
         var publications = snapshot.Graph.Publications.Where(candidate =>
             snapshot.IsRoutable(candidate) &&
             snapshot.Index.ServicesById.TryGetValue(candidate.ServiceId, out var service) &&
-            ServiceProtocols.IsProtocolEnabled(service, candidate, ServiceProtocols.OgcApiMaps)).ToArray();
+            ServiceProtocols.IsProtocolEnabled(service, candidate, ServiceProtocols.OgcApiMaps) &&
+            TenantScopeHelpers.IsPublicationVisible(context, candidate, snapshot.ResolveResource(candidate), service)).ToArray();
         var aliases = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var publication in publications)
         {
@@ -214,10 +215,14 @@ public static partial class OgcMapsEndpoints
             }
         }
 
-        // Exact publication IDs take precedence across the entire graph, including
-        // other protocols and retired publications. Never emit another publication's
-        // ID as this collection's alias.
-        var publicationIds = snapshot.Graph.Publications.Select(publication => publication.Metadata.Id)
+        // Exact publication IDs take precedence across the caller's visible graph,
+        // including other protocols and retired publications. Never emit another
+        // visible publication's ID as this collection's alias.
+        var publicationIds = snapshot.Graph.Publications
+            .Where(candidate =>
+                snapshot.Index.ServicesById.TryGetValue(candidate.ServiceId, out var service) &&
+                TenantScopeHelpers.IsPublicationVisible(context, candidate, snapshot.ResolveResource(candidate), service))
+            .Select(publication => publication.Metadata.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return publications.ToDictionary(publication => publication.Metadata.Id, publication =>
         {

@@ -207,6 +207,12 @@ internal sealed class ManagedClusterExecutor(
             return labels;
         }
 
+        var budget = new SpatialCandidateBudget(HandledProcessId);
+        if ((long)points.Count * k > SpatialJoinSupport.MatchBudget.DefaultCandidateEvaluations)
+        {
+            budget.ChargeCandidates((long)points.Count * k);
+        }
+
         var centroids = new (double X, double Y)[k];
         var step = (double)points.Count / k;
         for (var c = 0; c < k; c++)
@@ -222,6 +228,8 @@ internal sealed class ManagedClusterExecutor(
             var changed = false;
             for (var i = 0; i < points.Count; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                budget.ChargeCandidates(k);
                 var bestCluster = 0;
                 var bestDistance = new ScaledDistance(double.PositiveInfinity, 1.0);
                 for (var c = 0; c < k; c++)

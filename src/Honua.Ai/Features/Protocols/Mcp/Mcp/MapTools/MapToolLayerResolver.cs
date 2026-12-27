@@ -45,37 +45,21 @@ internal static class MapToolLayerResolver
 
     private static MapToolLayerContext Resolve(
         MetadataV2GraphSnapshot snapshot,
-        string? serviceId,
-        int? serviceLayerIndex)
+        MetadataV2Service service,
+        int serviceLayerIndex)
     {
-        if (string.IsNullOrWhiteSpace(serviceId))
-        {
-            throw new GeoprocessingValidationException("'serviceId' is required.");
-        }
-
-        if (serviceLayerIndex is not { } resolvedServiceLayerIndex || resolvedServiceLayerIndex < 0)
-        {
-            throw new GeoprocessingValidationException("'serviceLayerIndex' is required and must be a non-negative integer.");
-        }
-
-        var service = ResolveService(snapshot, serviceId.Trim());
-        if (service is null)
-        {
-            throw new GeoprocessingNotFoundException($"Service '{serviceId}' was not found in the published catalog.");
-        }
-
-        var publication = snapshot.FindPublicationByLayerIndex(service.Metadata.Id, resolvedServiceLayerIndex);
+        var publication = snapshot.FindPublicationByLayerIndex(service.Metadata.Id, serviceLayerIndex);
         if (publication is null)
         {
             throw new GeoprocessingNotFoundException(
-                $"Layer {resolvedServiceLayerIndex} was not found on service '{service.Metadata.Name}'.");
+                $"Layer {serviceLayerIndex} was not found on service '{service.Metadata.Name}'.");
         }
 
         var resource = snapshot.ResolveResource(publication);
         if (!snapshot.IsRoutable(publication))
         {
             throw new GeoprocessingNotFoundException(
-                $"Layer {resolvedServiceLayerIndex} on service '{service.Metadata.Name}' has no backing resource.");
+                $"Layer {serviceLayerIndex} on service '{service.Metadata.Name}' has no backing resource.");
         }
 
         var storageLayerId = snapshot.ResolveStorageLayerId(publication)
@@ -83,7 +67,7 @@ internal static class MapToolLayerResolver
         if (storageLayerId is not { } resolvedStorageLayerId)
         {
             throw new GeoprocessingNotFoundException(
-                $"Layer {resolvedServiceLayerIndex} on service '{service.Metadata.Name}' is not backed by queryable storage.");
+                $"Layer {serviceLayerIndex} on service '{service.Metadata.Name}' is not backed by queryable storage.");
         }
 
         return new MapToolLayerContext(service, publication, resource!, resolvedStorageLayerId);
@@ -97,7 +81,30 @@ internal static class MapToolLayerResolver
         AuthorizationOperation operation,
         CancellationToken cancellationToken)
     {
-        var layer = Resolve(snapshot, serviceId, serviceLayerIndex);
+        if (string.IsNullOrWhiteSpace(serviceId))
+        {
+            throw new GeoprocessingValidationException("'serviceId' is required.");
+        }
+
+        if (serviceLayerIndex is not { } resolvedServiceLayerIndex || resolvedServiceLayerIndex < 0)
+        {
+            throw new GeoprocessingValidationException("'serviceLayerIndex' is required and must be a non-negative integer.");
+        }
+
+        var service = ResolveService(snapshot, serviceId.Trim());
+        if (service is null || !TenantScopeHelpers.IsTenantVisible(httpContext, resource: null, service))
+        {
+            throw new GeoprocessingNotFoundException("Layer was not found in the published catalog.");
+        }
+
+        var publication = snapshot.FindPublicationByLayerIndex(service.Metadata.Id, resolvedServiceLayerIndex);
+        if (publication is not null
+            && !TenantScopeHelpers.IsPublicationVisible(httpContext, publication, snapshot.ResolveResource(publication), service))
+        {
+            throw new GeoprocessingNotFoundException("Layer was not found in the published catalog.");
+        }
+
+        var layer = Resolve(snapshot, service, resolvedServiceLayerIndex);
         await EnsureAccessAsync(httpContext, layer, operation, cancellationToken).ConfigureAwait(false);
         return layer;
     }

@@ -173,6 +173,50 @@ public sealed class SpatialJoinSupportBudgetTests
         nearest.Should().BeSameAs(candidate);
     }
 
+    [UnitTest]
+    public void NearestOnGround_CandidateBudgetExceeded_Throws()
+    {
+        var source = Factory.CreatePoint(new Coordinate(0, 0));
+        source.SRID = 4326;
+        var candidates = new List<IFeature>();
+        for (var i = 0; i < 20; i++)
+        {
+            var angle = i * (2 * Math.PI / 20);
+            var pt = Factory.CreatePoint(new Coordinate(Math.Cos(angle) * 0.01, Math.Sin(angle) * 0.01));
+            pt.SRID = 4326;
+            candidates.Add(new Feature(pt, new AttributesTable()));
+        }
+
+        var index = SpatialJoinSupport.BuildIndex(candidates, CancellationToken.None);
+        var budget = new SpatialJoinSupport.MatchBudget(limit: 100, candidateLimit: 1);
+
+        var act = () => SpatialJoinSupport.NearestOnGround(
+            index,
+            source,
+            new SpatialJoinSupport.NearestGroundSearchOptions(Budget: budget));
+
+        act.Should().Throw<Exception>().WithMessage("*candidate budget*");
+    }
+
+    [UnitTest]
+    public void NearestOnGround_CancelledToken_Throws()
+    {
+        var source = Factory.CreatePoint(new Coordinate(0, 0));
+        source.SRID = 4326;
+        var pt = Factory.CreatePoint(new Coordinate(0.01, 0.01));
+        pt.SRID = 4326;
+        var index = SpatialJoinSupport.BuildIndex([new Feature(pt, new AttributesTable())], CancellationToken.None);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var act = () => SpatialJoinSupport.NearestOnGround(
+            index,
+            source,
+            new SpatialJoinSupport.NearestGroundSearchOptions(CancellationToken: cts.Token));
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
     private static (IFeature Target, NetTopologySuite.Index.Strtree.STRtree<IFeature> Index) BuildOffDiagonalCase(
         int candidateCount)
     {

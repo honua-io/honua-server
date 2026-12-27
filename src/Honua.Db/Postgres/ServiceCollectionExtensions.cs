@@ -420,7 +420,8 @@ internal static partial class ServiceCollectionExtensions
         // The analysis content tables are created in honua whatever Database:Schema names.
         services.AddScoped<IAnalysisContentStore>(serviceProvider =>
             new PostgresAnalysisContentStore(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>()));
+                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                tenantContext: serviceProvider.GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>()));
 
         // Durable workflow package drafts, versions, and publications.
         // Replaces the in-memory store when PostGIS is composed, including the test host
