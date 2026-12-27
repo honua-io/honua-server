@@ -313,6 +313,117 @@ public sealed class BackpressureContractMatrixTests
         response.GetProperty("id").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
+    [UnitTest]
+    [Operation(Operations.Infrastructure)]
+    [Endpoint("POST /mcp")]
+    public async Task McpBatchBackpressure_AnonymousOversizedScalarBatch_CapsErrorsAndAddsSummary()
+    {
+        const int itemCount = 8_000;
+        var payload = Encoding.UTF8.GetBytes("[" + string.Join(',', Enumerable.Repeat("1", itemCount)) + "]");
+        var context = CreateMcpContext(HttpMethods.Post, "/mcp");
+        context.Request.Body = new MemoryStream(payload);
+
+        await BackpressureResponseWriter.WriteAsync(context, SaturatedResponse);
+
+        await context.Response.CompleteAsync();
+        var bodyBytes = ((MemoryStream)context.Response.Body).ToArray();
+        bodyBytes.Length.Should().BeLessThan(payload.Length);
+        using var document = JsonDocument.Parse(bodyBytes);
+        var responses = document.RootElement;
+        responses.GetArrayLength().Should().Be(BackpressureResponseWriter.MaxAnonymousMcpBatchErrors + 1);
+        var summary = responses[responses.GetArrayLength() - 1];
+        summary.GetProperty("id").ValueKind.Should().Be(JsonValueKind.Null);
+        var expectedOmitted = itemCount - BackpressureResponseWriter.MaxAnonymousMcpBatchErrors;
+        summary.GetProperty("error").GetProperty("message").GetString()
+            .Should().Contain($"{expectedOmitted} additional batch items were refused");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Infrastructure)]
+    [Endpoint("POST /mcp")]
+    public async Task McpBatchBackpressure_AuthenticatedOversizedScalarBatch_CapsErrorsAndAddsSummary()
+    {
+        const int itemCount = 8_000;
+        var payload = Encoding.UTF8.GetBytes("[" + string.Join(',', Enumerable.Repeat("1", itemCount)) + "]");
+        var context = CreateMcpContext(HttpMethods.Post, "/mcp");
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "caller-1")], "Test"));
+        context.Request.Body = new MemoryStream(payload);
+
+        await BackpressureResponseWriter.WriteAsync(context, SaturatedResponse);
+
+        await context.Response.CompleteAsync();
+        var bodyBytes = ((MemoryStream)context.Response.Body).ToArray();
+        bodyBytes.Length.Should().BeLessThan(payload.Length * 2);
+        using var document = JsonDocument.Parse(bodyBytes);
+        var responses = document.RootElement;
+        responses.GetArrayLength().Should().Be(BackpressureResponseWriter.MaxAuthenticatedMcpBatchErrors + 1);
+        var summary = responses[responses.GetArrayLength() - 1];
+        summary.GetProperty("id").ValueKind.Should().Be(JsonValueKind.Null);
+        var expectedOmitted = itemCount - BackpressureResponseWriter.MaxAuthenticatedMcpBatchErrors;
+        summary.GetProperty("error").GetProperty("message").GetString()
+            .Should().Contain($"{expectedOmitted} additional batch items were refused");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Infrastructure)]
+    [Endpoint("POST /mcp")]
+    public async Task McpBatchBackpressure_TruncatedCallsBatchWithEventStream_CapsErrorsAndBoundsResponse()
+    {
+        var items = Enumerable.Range(1, 600)
+            .Select(static i => $"{{\"jsonrpc\":\"2.0\",\"id\":{i},\"method\":\"a\"}}");
+        var payload = Encoding.UTF8.GetBytes("[" + string.Join(',', items) + "]");
+        payload.Length.Should().BeGreaterThan(16 * 1024);
+        var context = CreateMcpContext(HttpMethods.Post, "/mcp");
+        context.Request.Headers.Accept = "text/event-stream";
+        context.Request.Body = new MemoryStream(payload);
+
+        await BackpressureResponseWriter.WriteAsync(context, SaturatedResponse);
+
+        await context.Response.CompleteAsync();
+        var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        body.Should().StartWith("event: message\ndata: [");
+        body.Should().EndWith("\n\n");
+        body.Length.Should().BeLessThan(4 * 1024);
+        var json = body["event: message\ndata: ".Length..^2];
+        using var document = JsonDocument.Parse(json);
+        var responses = document.RootElement;
+        responses.GetArrayLength().Should().Be(BackpressureResponseWriter.MaxAnonymousMcpBatchErrors + 1);
+        for (var i = 0; i < BackpressureResponseWriter.MaxAnonymousMcpBatchErrors; i++)
+        {
+            responses[i].GetProperty("id").GetInt32().Should().Be(i + 1);
+        }
+
+        var summary = responses[responses.GetArrayLength() - 1];
+        summary.GetProperty("id").ValueKind.Should().Be(JsonValueKind.Null);
+        summary.GetProperty("error").GetProperty("message").GetString()
+            .Should().Contain("or more additional batch items were refused");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Infrastructure)]
+    [Endpoint("POST /mcp")]
+    public async Task McpBatchBackpressure_SmallAuthenticatedBatch_PreservesEveryIdWithoutSummary()
+    {
+        var items = Enumerable.Range(1, 10)
+            .Select(static i => $"{{\"jsonrpc\":\"2.0\",\"id\":{i},\"method\":\"tools/list\"}}");
+        var payload = Encoding.UTF8.GetBytes("[" + string.Join(',', items) + "]");
+        var context = CreateMcpContext(HttpMethods.Post, "/mcp");
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "caller-1")], "Test"));
+        context.Request.Body = new MemoryStream(payload);
+
+        await BackpressureResponseWriter.WriteAsync(context, SaturatedResponse);
+
+        await context.Response.CompleteAsync();
+        context.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        var responses = document.RootElement;
+        responses.GetArrayLength().Should().Be(10);
+        for (var i = 0; i < 10; i++)
+        {
+            responses[i].GetProperty("id").GetInt32().Should().Be(i + 1);
+        }
+    }
+
     private static DefaultHttpContext CreateMcpContext(string method, string path)
     {
         var context = new DefaultHttpContext();

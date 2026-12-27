@@ -11,6 +11,8 @@ namespace Honua.Infrastructure.Models;
 internal static class BackpressureResponseWriter
 {
     private const int JsonRpcServerError = -32000;
+    internal const int MaxAnonymousMcpBatchErrors = 5;
+    internal const int MaxAuthenticatedMcpBatchErrors = 50;
     private const int MaxMcpInspectionBytes = 16 * 1024;
     private const string EventStreamMimeType = "text/event-stream";
     private static readonly byte[] SsePrefix = "event: message\ndata: "u8.ToArray();
@@ -63,7 +65,10 @@ internal static class BackpressureResponseWriter
         CancellationToken cancellationToken)
     {
         var frame = new McpErrorFrame(response, context.TraceIdentifier);
-        var request = await InspectMcpRequestAsync(context.Request, cancellationToken).ConfigureAwait(false);
+        var maxBatchErrors = context.User?.Identity?.IsAuthenticated == true
+            ? MaxAuthenticatedMcpBatchErrors
+            : MaxAnonymousMcpBatchErrors;
+        var request = await InspectMcpRequestAsync(context.Request, maxBatchErrors, cancellationToken).ConfigureAwait(false);
         context.Response.StatusCode = StatusCodes.Status200OK;
         var eventStream = AcceptsEventStream(context);
         ArrayBufferWriter<byte>? buffered = eventStream ? new ArrayBufferWriter<byte>() : null;
@@ -80,21 +85,7 @@ internal static class BackpressureResponseWriter
         }
 
         await using var writer = new Utf8JsonWriter(output);
-        if (request.IsBatch)
-        {
-            writer.WriteStartArray();
-            foreach (var id in request.Ids.Count == 0 ? new JsonElement?[] { null } : request.Ids)
-            {
-                WriteMcpError(writer, id, frame);
-            }
-
-            writer.WriteEndArray();
-        }
-        else
-        {
-            WriteMcpError(writer, request.Ids.Count == 0 ? null : request.Ids[0], frame);
-        }
-
+        WriteMcpPayload(writer, request, frame);
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
         if (buffered is not null)
         {
@@ -104,6 +95,46 @@ internal static class BackpressureResponseWriter
             await context.Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
     }
+
+    private static void WriteMcpPayload(Utf8JsonWriter writer, McpRequestInspection request, McpErrorFrame frame)
+    {
+        if (!request.IsBatch)
+        {
+            WriteMcpError(writer, request.Ids.Count == 0 ? null : request.Ids[0], frame);
+            return;
+        }
+
+        writer.WriteStartArray();
+        var ids = request.Ids.Count == 0 && request.Omission.Count == 0
+            ? new JsonElement?[] { null }
+            : request.Ids;
+        foreach (var id in ids)
+        {
+            WriteMcpError(writer, id, frame);
+        }
+
+        if (request.Omission.Count > 0)
+        {
+            WriteMcpError(writer, id: null, BuildOmittedSummaryFrame(frame, request.Omission));
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static McpErrorFrame BuildOmittedSummaryFrame(McpErrorFrame frame, McpBatchOmission omission)
+    {
+        var countText = omission.Count.ToString(CultureInfo.InvariantCulture);
+        var noun = omission.Count == 1 ? "item was" : "items were";
+        var qualifier = omission.State == McpScanState.Truncated ? " or more" : string.Empty;
+        var baseMessage = GetMcpErrorMessage(frame.Response);
+        var summary = $"{countText}{qualifier} additional batch {noun} refused. {baseMessage}";
+        return frame with { Response = frame.Response with { Detail = summary } };
+    }
+
+    private static string GetMcpErrorMessage(BackpressureResponse response)
+        => response.Detail ?? (response.Kind == BackpressureKind.Throttled
+            ? "Request rate limit exceeded. Retry after the advised delay."
+            : "The service is temporarily unavailable. Retry after the advised delay.");
 
     private static void WriteMcpError(Utf8JsonWriter writer, JsonElement? id, McpErrorFrame frame)
     {
@@ -122,11 +153,7 @@ internal static class BackpressureResponseWriter
 
         writer.WriteStartObject("error");
         writer.WriteNumber("code", JsonRpcServerError);
-        writer.WriteString(
-            "message",
-            frame.Response.Detail ?? (kind == BackpressureKind.Throttled
-                ? "Request rate limit exceeded. Retry after the advised delay."
-                : "The service is temporarily unavailable. Retry after the advised delay."));
+        writer.WriteString("message", GetMcpErrorMessage(frame.Response));
         writer.WriteStartObject("data");
         writer.WriteString("code", kind == BackpressureKind.Throttled ? "resource_exhausted" : "unavailable");
         writer.WriteBoolean("retryable", true);
@@ -163,6 +190,7 @@ internal static class BackpressureResponseWriter
 
     private static async Task<McpRequestInspection> InspectMcpRequestAsync(
         HttpRequest request,
+        int maxBatchErrors,
         CancellationToken cancellationToken)
     {
         request.EnableBuffering();
@@ -178,31 +206,39 @@ internal static class BackpressureResponseWriter
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             isBatch = IsJsonArray(buffer.AsSpan(0, bytesRead));
-            var ids = new List<JsonElement?>();
+            var collector = new McpBatchIdCollector(maxBatchErrors);
             try
             {
                 using var document = JsonDocument.Parse(buffer.AsMemory(0, bytesRead));
                 if (isBatch && document.RootElement.ValueKind == JsonValueKind.Array)
-                    ids.AddRange(document.RootElement.EnumerateArray().Select(ReadRequestId));
+                {
+                    foreach (var element in document.RootElement.EnumerateArray())
+                    {
+                        collector.Add(collector.HasCapacity ? ReadRequestId(element) : null);
+                    }
+                }
                 else if (!isBatch && document.RootElement.ValueKind == JsonValueKind.Object)
-                    ids.Add(ReadRequestId(document.RootElement));
+                {
+                    collector.Add(ReadRequestId(document.RootElement));
+                }
 
-                return new McpRequestInspection(isBatch, ids);
+                return new McpRequestInspection(isBatch, collector.Ids, new McpBatchOmission(collector.OmittedCount, McpScanState.Complete));
             }
             catch (JsonException)
             {
-                List<JsonElement?> prefixIds = bytesRead == MaxMcpInspectionBytes
-                    ? ReadRequestIdsFromPrefix(buffer.AsSpan(0, bytesRead), isBatch)
-                    : [];
-                return new McpRequestInspection(
-                    isBatch,
-                    prefixIds);
+                if (bytesRead != MaxMcpInspectionBytes)
+                {
+                    return new McpRequestInspection(isBatch, [], default);
+                }
+
+                ReadRequestIdsFromPrefix(buffer.AsSpan(0, bytesRead), isBatch, collector);
+                return new McpRequestInspection(isBatch, collector.Ids, new McpBatchOmission(collector.OmittedCount, McpScanState.Truncated));
             }
         }
         catch (JsonException)
         {
             // The backpressure contract still uses a valid JSON-RPC response with a null id.
-            return new McpRequestInspection(isBatch, []);
+            return new McpRequestInspection(isBatch, [], default);
         }
         finally
         {
@@ -216,25 +252,25 @@ internal static class BackpressureResponseWriter
             ? id.Clone()
             : null;
 
-    private static List<JsonElement?> ReadRequestIdsFromPrefix(
+    private static void ReadRequestIdsFromPrefix(
         ReadOnlySpan<byte> payload,
-        bool isBatch)
+        bool isBatch,
+        McpBatchIdCollector collector)
     {
-        var ids = new List<JsonElement?>();
         var reader = new Utf8JsonReader(payload, isFinalBlock: false, state: default);
 
         try
         {
             if (!reader.Read())
             {
-                return ids;
+                return;
             }
 
             if (!isBatch)
             {
                 if (reader.TokenType != JsonTokenType.StartObject)
                 {
-                    return ids;
+                    return;
                 }
 
                 var hasId = false;
@@ -259,15 +295,15 @@ internal static class BackpressureResponseWriter
 
                 if (hasId)
                 {
-                    ids.Add(id);
+                    collector.Add(id);
                 }
 
-                return ids;
+                return;
             }
 
             if (reader.TokenType != JsonTokenType.StartArray)
             {
-                return ids;
+                return;
             }
 
             var activeItem = false;
@@ -285,13 +321,14 @@ internal static class BackpressureResponseWriter
                     }
                     else if (reader.TokenType is not JsonTokenType.EndArray)
                     {
-                        ids.Add(null);
+                        collector.Add(null);
                     }
 
                     continue;
                 }
 
                 if (activeItem
+                    && collector.HasCapacity
                     && reader.CurrentDepth == 2
                     && reader.TokenType == JsonTokenType.PropertyName
                     && reader.ValueTextEquals("id"u8))
@@ -310,24 +347,22 @@ internal static class BackpressureResponseWriter
                     && reader.CurrentDepth == 1
                     && reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray)
                 {
-                    ids.Add(activeItemHasId ? activeItemId : null);
+                    collector.Add(activeItemHasId ? activeItemId : null);
                     activeItem = false;
                 }
             }
 
             // A bounded prefix may end inside the final item. A complete id property
             // is still enough to correlate that visible request in the denial envelope.
-            if (activeItem && activeItemHasId)
+            if (activeItem && (activeItemHasId || !collector.HasCapacity))
             {
-                ids.Add(activeItemId);
+                collector.Add(activeItemHasId ? activeItemId : null);
             }
         }
         catch (JsonException)
         {
             // Keep IDs already observed before malformed or incomplete input.
         }
-
-        return ids;
     }
 
     private static bool TryReadJsonValue(ref Utf8JsonReader reader, out JsonElement value)
@@ -399,7 +434,39 @@ internal static class BackpressureResponseWriter
             || context.Request.Path.StartsWithSegments("/honua.v1", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.StartsWithSegments("/geospatial.v1", StringComparison.OrdinalIgnoreCase);
 
-    private sealed record McpRequestInspection(bool IsBatch, IReadOnlyList<JsonElement?> Ids);
+    private enum McpScanState
+    {
+        Complete,
+        Truncated,
+    }
+
+    private readonly record struct McpBatchOmission(int Count, McpScanState State);
+
+    private sealed record McpRequestInspection(
+        bool IsBatch,
+        IReadOnlyList<JsonElement?> Ids,
+        McpBatchOmission Omission);
+
+    private sealed class McpBatchIdCollector(int maxIds)
+    {
+        public List<JsonElement?> Ids { get; } = [];
+
+        public int OmittedCount { get; private set; }
+
+        public bool HasCapacity => Ids.Count < maxIds;
+
+        public void Add(JsonElement? id)
+        {
+            if (HasCapacity)
+            {
+                Ids.Add(id);
+            }
+            else
+            {
+                OmittedCount++;
+            }
+        }
+    }
 
     private sealed record McpErrorFrame(BackpressureResponse Response, string CorrelationId);
 }
