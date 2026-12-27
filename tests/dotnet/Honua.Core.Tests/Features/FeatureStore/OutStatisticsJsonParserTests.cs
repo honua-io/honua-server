@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -96,5 +97,19 @@ public sealed class OutStatisticsJsonParserTests
 
         parsed.Succeeded.Should().BeFalse();
         parsed.Error.Should().Be("Each outStatistics field name must be a valid identifier.");
+    }
+
+    [UnitTest]
+    public void Parse_OverMaxOutStatisticsEntries_ReturnsError()
+    {
+        var count = OutStatisticsJsonParser.MaxOutStatistics + 1;
+        var entries = Enumerable.Range(0, count)
+            .Select(i => $$"""{"statisticType":"count","onStatisticField":"*","outStatisticFieldName":"a{{i}}"}""");
+        var json = "[" + string.Join(',', entries) + "]";
+
+        var parsed = OutStatisticsJsonParser.Parse(json);
+
+        parsed.Succeeded.Should().BeFalse();
+        parsed.Error.Should().Contain(OutStatisticsJsonParser.MaxOutStatistics.ToString(CultureInfo.InvariantCulture));
     }
 }

@@ -77,27 +77,5 @@ public sealed partial class FeatureServerReplicationTests
     }
 
     private static void MarkTestLayerSourceBacked(WebAppFixture fixture)
-    {
-        var snapshot = fixture.GetCurrentV2GraphSnapshot();
-        var resourceIds = snapshot.Graph.Publications
-            .Where(publication => publication.LayerIndex == WebAppFixture.TestLayerId)
-            .Select(publication => publication.ResourceId)
-            .ToHashSet(StringComparer.Ordinal);
-        resourceIds.Should().NotBeEmpty();
-        var sourceBacked = JsonElement.Parse("true");
-        var provider = (TestMetadataV2GraphProvider)fixture.GetService<IMetadataV2GraphProvider>();
-        provider.SetGraph(snapshot.Graph with
-        {
-            Revision = snapshot.Graph.Revision + 1,
-            StorageBindings = snapshot.Graph.StorageBindings.Select(binding => resourceIds.Contains(binding.ResourceId)
-                ? binding with
-                {
-                    Options = new Dictionary<string, JsonElement>(binding.Options, StringComparer.Ordinal)
-                    {
-                        [FeatureStorageMapping.SourceBackedOption] = sourceBacked
-                    }
-                }
-                : binding).ToArray()
-        }, schema: fixture.CurrentSchema);
-    }
+        => SourceBackedLayerTestHelper.MarkLayerSourceBacked(fixture, WebAppFixture.TestLayerId);
 }

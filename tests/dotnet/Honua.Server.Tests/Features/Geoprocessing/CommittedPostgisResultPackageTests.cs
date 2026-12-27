@@ -244,7 +244,11 @@ public sealed class CommittedPostgisResultPackageTests
             ServicePublishApprovalJsonContext.Default.ServicePublishApprovalPayload)!;
         var replayRequest = restored.ToOperationRequest();
         replayRequest.VerifiedCommittedSinkPublication.Should().BeNull();
-        var replayContext = admin with { Roles = [], ApprovedProposalId = "approved-1" };
+        var revokedAdminReplay = admin with { Roles = [], ApprovedProposalId = "approved-1" };
+        await FluentActions.Invoking(() => executor.PrepareAsync(replayRequest, revokedAdminReplay))
+            .Should().ThrowAsync<InvalidOperationException>();
+
+        var replayContext = admin with { ApprovedProposalId = "approved-1" };
         var replayPrepared = await executor.PrepareAsync(replayRequest, replayContext);
         replayPrepared.VerifiedCommittedSinkPublication!.PublisherWasAdministrator.Should().BeTrue();
 

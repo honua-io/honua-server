@@ -112,4 +112,24 @@ public class AwsSecretsManagerResolverEndpointValidationTests
 
         Assert.False(isAllowed);
     }
+
+    [Fact]
+    public void ParseCredentials_NonStringExpiration_DoesNotThrowAndFallsBack()
+    {
+        var creds = AwsSecretsManagerResolver.ParseCredentials(
+            """{"AccessKeyId":"AKIAEXAMPLE","SecretAccessKey":"secret-example","Expiration":1735689600}""");
+
+        Assert.NotNull(creds);
+        Assert.True(creds.ExpiresAt > DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public void ParseCredentials_StringExpirationWithoutOffset_ParsesAsUtc()
+    {
+        var creds = AwsSecretsManagerResolver.ParseCredentials(
+            """{"AccessKeyId":"AKIAEXAMPLE","SecretAccessKey":"secret-example","Expiration":"2026-06-01T12:00:00"}""");
+
+        Assert.NotNull(creds);
+        Assert.Equal(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero), creds.ExpiresAt);
+    }
 }

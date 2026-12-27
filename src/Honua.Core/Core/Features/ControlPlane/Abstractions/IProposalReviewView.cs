@@ -12,6 +12,8 @@ public sealed record ProposalReviewContent
 
     public IReadOnlyList<string> Diff { get; init; } = [];
 
+    public IReadOnlyList<string>? DiffWithoutExecutionPayload { get; init; }
+
     public IReadOnlyList<string> DryRun { get; init; } = [];
 
     public string? ExecutionPayload { get; init; }

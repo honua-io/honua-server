@@ -485,6 +485,22 @@ public sealed class AuditWaveHostingRenderAndCacheTests
         bodyB.Should().NotContain("2020-01-01");
     }
 
+    [UnitTest]
+    public void SkiaFeatureDrawing_ShouldApplyDash_RejectsExcessivePathLengthAndInvalidPatterns()
+    {
+        using var longPath = new SKPath();
+        longPath.MoveTo(0f, 0f);
+        longPath.LineTo(2_900_000f, 0f);
+        using var shortPath = new SKPath();
+        shortPath.MoveTo(0f, 0f);
+        shortPath.LineTo(400f, 0f);
+
+        SkiaFeatureDrawing.ShouldApplyDash(longPath, [1f, 2f]).Should().BeFalse();
+        SkiaFeatureDrawing.ShouldApplyDash(shortPath, [1f, 2f]).Should().BeTrue();
+        SkiaFeatureDrawing.ShouldApplyDash(shortPath, [0f, 0f]).Should().BeFalse();
+        SkiaFeatureDrawing.ShouldApplyDash(shortPath, [float.NaN, 2f]).Should().BeFalse();
+    }
+
     private sealed class StaticGraphProvider(MetadataV2GraphSnapshot snapshot) : IMetadataV2GraphProvider
     {
         public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)

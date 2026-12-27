@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -423,6 +424,12 @@ internal static partial class FeatureServerEndpoints
         var service = layerValidation.Service!;
         var serviceName = service.Metadata.Name;
 
+        var (callerResource, maskError) = await TryHideH3MaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        if (callerResource is null)
+        {
+            return maskError!;
+        }
+
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var storageLayerId = snapshot.ResolveStorageLayerId(publication)
@@ -456,24 +463,17 @@ internal static partial class FeatureServerEndpoints
             return h3Error;
         }
 
-        var where = GetValueString(queryValues, "where");
-        var (sqlFilter, whereError) = TranslateCallerWhere(context, resource, where);
-        if (whereError != null)
+        var (tileQuery, tileQueryError) = await TryBuildH3TileQueryAsync(
+            context, TileLayerSource.For(snapshot, publication, callerResource), GetValueString(queryValues, "where")).ConfigureAwait(false);
+        if (tileQuery is null)
         {
-            return whereError;
+            return tileQueryError!;
         }
-
-        var query = new FeatureQuery
-        {
-            Where = where,
-            SqlFilter = sqlFilter,
-            SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Srid
-        };
 
         var fallbackProvider = context.RequestServices.GetRequiredService<ITileProvider>();
         var providerResolution = await new TileFeatureProviderResolver(
             context.RequestServices.GetService<FeatureProviderQueryRouter>()).ResolveTileProviderAsync(
-                new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = storageLayerId.Value },
+                new MetadataV2ServiceLayerTriple(service, publication, callerResource) { Snapshot = snapshot, StorageLayerId = storageLayerId.Value },
                 fallbackProvider,
                 cancellationToken).ConfigureAwait(false);
         if (providerResolution.Provider is null)
@@ -497,10 +497,14 @@ internal static partial class FeatureServerEndpoints
                 y,
                 z,
                 resolution,
-                query,
+                tileQuery.Value,
                 tileOptions,
                 tileLimits,
                 cancellationToken);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateH3ForbiddenResult(context);
         }
         catch (Honua.Core.Exceptions.TileSizeLimitExceededException)
         {
@@ -646,5 +650,57 @@ internal static partial class FeatureServerEndpoints
         {
             return null;
         }
+    }
+
+    private static IResult CreateH3ForbiddenResult(HttpContext context)
+        => ProblemDetailsHelpers.CreateProblem(
+            context,
+            "about:blank",
+            StatusCodes.Status403Forbidden,
+            "Forbidden",
+            AccessPolicyHelpers.AccessForbiddenMessage);
+
+    private static async Task<(MetadataV2Object? Resource, IResult? Error)> TryHideH3MaskedFieldsAsync(
+        HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return (null, CreateH3ForbiddenResult(context));
+        }
+    }
+
+    private static async Task<(VectorTileQuery? Query, IResult? Error)> TryBuildH3TileQueryAsync(
+        HttpContext context, TileLayerSource source, string? where)
+    {
+        var (sqlFilter, whereError) = TranslateCallerWhere(context, source.Resource, where);
+        if (whereError is not null)
+        {
+            return (null, whereError);
+        }
+
+        var rawQuery = new FeatureQuery
+        {
+            Where = where,
+            SqlFilter = sqlFilter,
+            SpatialReferenceSrid = source.Resource.ReadSrid() ?? SpatialReference.WGS84.Srid
+        };
+        VectorTileQuery tileQuery;
+        try
+        {
+            tileQuery = await VectorTileQuery.ForLayerAsync(context, source, rawQuery).ConfigureAwait(false);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return (null, CreateH3ForbiddenResult(context));
+        }
+
+        return tileQuery.IsRefused
+            ? (null, StandardErrorHelpers.CreateBadRequest(
+                context, "Invalid query parameters", ["The request references a field that is not available."]))
+            : (tileQuery, null);
     }
 }

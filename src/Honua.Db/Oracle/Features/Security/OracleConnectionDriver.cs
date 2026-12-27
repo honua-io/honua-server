@@ -35,16 +35,7 @@ internal sealed partial class OracleConnectionDriver : IConnectionDriver, ISecur
         var source = builder.DataSource.Trim();
         if (source.StartsWith('('))
         {
-            // Deliberately accept the explicit single-address descriptor we generate,
-            // not TNS aliases or arbitrary descriptors with wallets/startup options.
-            var match = SafeDescriptorPattern().Match(source);
-            if (!match.Success ||
-                (match.Groups["protocol"].Value.Equals("TCPS", StringComparison.OrdinalIgnoreCase) && !match.Groups["security"].Success))
-            {
-                throw new ArgumentException("Oracle data source must be an explicit safe network address.");
-            }
-            return new(ConnectionStringKeywordPolicy.SplitHosts(match.Groups["host"].Value),
-                match.Groups["protocol"].Value.Equals("TCPS", StringComparison.OrdinalIgnoreCase));
+            return InspectDescriptor(source);
         }
 
         var tls = source.StartsWith("tcps://", StringComparison.OrdinalIgnoreCase);
@@ -63,10 +54,38 @@ internal sealed partial class OracleConnectionDriver : IConnectionDriver, ISecur
         {
             throw new ArgumentException("Oracle data source must be an explicit host and service name.");
         }
-        return new([endpoint.IdnHost.Trim('[', ']')], tls);
+        var easyConnectPort = endpoint.Port > 0 ? endpoint.Port : 1521;
+        return new([endpoint.IdnHost.Trim('[', ']')], tls)
+        {
+            Port = easyConnectPort,
+            EffectiveSslMode = CoreSslMode.Disable,
+        };
     }
 
-    [GeneratedRegex(@"^\s*\(DESCRIPTION\s*=\s*\(ADDRESS\s*=\s*\(PROTOCOL\s*=\s*(?<protocol>TCPS|TCP)\s*\)\s*\(HOST\s*=\s*(?<host>[^\s();=]+)\s*\)\s*\(PORT\s*=\s*[0-9]+\s*\)\s*\)\s*\(CONNECT_DATA\s*=\s*\(SERVICE_NAME\s*=\s*[^\s();=]+\s*\)\s*\)\s*(?<security>\(SECURITY\s*=\s*\(SSL_SERVER_DN_MATCH\s*=\s*YES\s*\)\s*\))?\s*\)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static ConnectionStringSecurity InspectDescriptor(string source)
+    {
+        // Deliberately accept the explicit single-address descriptor we generate,
+        // not TNS aliases or arbitrary descriptors with wallets/startup options.
+        var match = SafeDescriptorPattern().Match(source);
+        if (!match.Success ||
+            (match.Groups["protocol"].Value.Equals("TCPS", StringComparison.OrdinalIgnoreCase) && !match.Groups["security"].Success))
+        {
+            throw new ArgumentException("Oracle data source must be an explicit safe network address.");
+        }
+        if (!int.TryParse(match.Groups["port"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var descriptorPort)
+            || descriptorPort is < 1 or > 65535)
+        {
+            throw new ArgumentException("Oracle port must be between 1 and 65535.");
+        }
+        var requiresTls = match.Groups["protocol"].Value.Equals("TCPS", StringComparison.OrdinalIgnoreCase);
+        return new(ConnectionStringKeywordPolicy.SplitHosts(match.Groups["host"].Value), requiresTls)
+        {
+            Port = descriptorPort,
+            EffectiveSslMode = requiresTls ? CoreSslMode.VerifyFull : CoreSslMode.Disable,
+        };
+    }
+
+    [GeneratedRegex(@"^\s*\(DESCRIPTION\s*=\s*\(ADDRESS\s*=\s*\(PROTOCOL\s*=\s*(?<protocol>TCPS|TCP)\s*\)\s*\(HOST\s*=\s*(?<host>[^\s();=]+)\s*\)\s*\(PORT\s*=\s*(?<port>[0-9]+)\s*\)\s*\)\s*\(CONNECT_DATA\s*=\s*\(SERVICE_NAME\s*=\s*[^\s();=]+\s*\)\s*\)\s*(?<security>\(SECURITY\s*=\s*\(SSL_SERVER_DN_MATCH\s*=\s*YES\s*\)\s*\))?\s*\)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex SafeDescriptorPattern();
 
     public string BuildConnectionString(ConnectionTarget target)

@@ -188,6 +188,22 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
         return finalProgress;
     }
 
+    private TileOperationExecutionCore CreateCore(TileCacheRun run, IServiceProvider services)
+        => new(
+            _progressStore,
+            services.GetRequiredService<OutputCacheInvalidationService>(),
+            _tileOptions,
+            _limitsOptions,
+            _logger,
+            MaxTilesFor(run.Job),
+            services.GetService<ITileCacheGenerationCheckpointStore>())
+        {
+            ProgressWriter = run.Progress.WriteAsync,
+            JobCreatedAt = run.Job.CreatedAt,
+            TenantId = run.Job.Audit.TenantId,
+            SchemaName = run.SchemaName
+        };
+
     private async Task<TileOperationProgress> RunCoreAsync(
         TileCacheRun run,
         TileOperationProgress started,
@@ -205,18 +221,7 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
                 schemaContext.CurrentSchema = run.SchemaName;
             }
 
-            var core = new TileOperationExecutionCore(
-                _progressStore,
-                scope.ServiceProvider.GetRequiredService<OutputCacheInvalidationService>(),
-                _tileOptions,
-                _limitsOptions,
-                _logger,
-                MaxTilesFor(run.Job),
-                scope.ServiceProvider.GetService<ITileCacheGenerationCheckpointStore>())
-            {
-                ProgressWriter = run.Progress.WriteAsync,
-                JobCreatedAt = run.Job.CreatedAt
-            };
+            var core = CreateCore(run, scope.ServiceProvider);
             return await core.ExecuteAsync(started, run.Request, scope.ServiceProvider, cancellationToken)
                 .ConfigureAwait(false);
         }

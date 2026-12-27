@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
+using Honua.Server.Features.Admin;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Operations.Status;
@@ -11,10 +13,12 @@ internal static class OperateStatusEndpoints
     public static void MapOperateStatusEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/operate")
+            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Operate")
-            .RequireOpsReadAuthorization();
+            .RequireOpsReadAuthorization()
+            .RequirePlatformAdminAuthority();
 
         group.MapGet("/status", HandleGetStatus)
             .WithName("GetOperateStatus")
@@ -32,6 +36,7 @@ internal static class OperateStatusEndpoints
         [FromServices] OperateStatusService service,
         HttpContext context)
     {
+        context.Response.Headers.CacheControl = "no-store";
         var status = await service.GetAsync(context.RequestAborted).ConfigureAwait(false);
         return Results.Json(status, OperateStatusJsonContext.Default.OperateStatusResponse);
     }

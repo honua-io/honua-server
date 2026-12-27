@@ -609,8 +609,11 @@ internal static partial class LayerValidationHelpers
                 StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' not found."));
         }
 
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource!, resolvedOperation, service, cancellationToken).ConfigureAwait(false);
+        var accessError = scope == AccessScope.Write && operation is null
+            ? await AccessPolicyHelpers.RequireAnyMutatingOperationAccessAsync(
+                context, resource!, service, cancellationToken).ConfigureAwait(false)
+            : await AccessPolicyHelpers.RequireResourceAccessAsync(
+                context, resource!, resolvedOperation, service, cancellationToken).ConfigureAwait(false);
         if (accessError != null)
         {
             return new MetadataV2ValidationResult(false, publication, resource, service, accessError);

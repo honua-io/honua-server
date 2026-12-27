@@ -92,9 +92,9 @@ internal static class GeometryFamilyViews
         CancellationToken cancellationToken)
     {
         await using var command = scope.Command($"""
-            SELECT NOT (c.relkind = 'v'
-                        AND starts_with(obj_description(c.oid, 'pg_class'), @marker)
-                        AND {DependsOnTableSql})
+            SELECT (c.relkind = 'v'
+                    AND COALESCE(starts_with(obj_description(c.oid, 'pg_class'), @marker), FALSE)
+                    AND {DependsOnTableSql}) IS NOT TRUE
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = @schema AND c.relname = @view

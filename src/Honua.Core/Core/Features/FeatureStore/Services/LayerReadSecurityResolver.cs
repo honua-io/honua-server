@@ -106,10 +106,10 @@ public sealed class LayerReadSecurityResolver
                 query = query with { EnforcedSqlFilter = filter };
             }
 
-            var maskedFields = UnionHiddenSchemaFields(resource, combined.MaskedFields, query.PublicIdAttributeName);
-            if (!maskedFields.IsDefaultOrEmpty)
+            var combinedMaskedFields = UnionHiddenSchemaFields(resource, combined.MaskedFields, query.PublicIdAttributeName);
+            if (!combinedMaskedFields.IsDefaultOrEmpty)
             {
-                query = query with { EnforcedMaskedFields = maskedFields };
+                query = query with { EnforcedMaskedFields = combinedMaskedFields };
             }
 
             FeatureQuerySecurity.Validate(query);
@@ -125,13 +125,12 @@ public sealed class LayerReadSecurityResolver
             }
         }
 
-        if (query.EnforcedMaskedFields is null)
+        var maskedFields = query.EnforcedMaskedFields is { } existingMaskedFields
+            ? MergeHiddenSchemaFields(resource, existingMaskedFields, query.PublicIdAttributeName)
+            : await ResolveQueryMaskedFieldsAsync(resource, query.PublicIdAttributeName, cancellationToken).ConfigureAwait(false);
+        if (!maskedFields.IsDefaultOrEmpty)
         {
-            var maskedFields = await ResolveQueryMaskedFieldsAsync(resource, query.PublicIdAttributeName, cancellationToken).ConfigureAwait(false);
-            if (!maskedFields.IsDefaultOrEmpty)
-            {
-                query = query with { EnforcedMaskedFields = maskedFields };
-            }
+            query = query with { EnforcedMaskedFields = maskedFields };
         }
 
         FeatureQuerySecurity.Validate(query);
@@ -163,6 +162,17 @@ public sealed class LayerReadSecurityResolver
         }
 
         return null;
+    }
+
+    public async Task<SqlFragment?> ResolveEnforcedSqlFilterForOnlyLayerAsync(
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = _v2Provider is null
+            ? null
+            : await _v2Provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.PushOnlyLayerOf(snapshot, layerId);
+        return await ResolveEnforcedSqlFilterAsync(layerId, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<SqlFragment?> ResolveRowLevelSecurityFilterAsync(
@@ -267,11 +277,36 @@ public sealed class LayerReadSecurityResolver
             : await _fieldMaskSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
     }
 
-    private static ImmutableArray<string> UnionHiddenSchemaFields(
+    // Caller-supplied EnforcedMaskedFields may intentionally mask only a specific logical alias
+    // (for example when another visible field shares the physical column name), so merge hidden
+    // schema fields and their source columns without re-expanding caller-supplied masks.
+    private static ImmutableArray<string> MergeHiddenSchemaFields(
         MetadataV2Object resource,
-        ImmutableArray<string> policyMasks,
+        ImmutableArray<string> existingMasks,
         string? publicIdAttributeName)
     {
+        var hiddenMasks = UnionHiddenSchemaFields(resource, ImmutableArray<string>.Empty, publicIdAttributeName);
+        if (hiddenMasks.IsDefaultOrEmpty)
+        {
+            return existingMasks;
+        }
+
+        if (existingMasks.IsDefaultOrEmpty)
+        {
+            return hiddenMasks;
+        }
+
+        var combined = new HashSet<string>(existingMasks, StringComparer.OrdinalIgnoreCase);
+        combined.UnionWith(hiddenMasks);
+        return combined.ToImmutableArray();
+    }
+
+    public static ImmutableArray<string> UnionHiddenSchemaFields(
+        MetadataV2Object resource,
+        ImmutableArray<string> policyMasks,
+        string? publicIdAttributeName = null)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
         var hidden = resource.HiddenSchemaFieldNames();
         var hasPolicyMasks = !policyMasks.IsDefaultOrEmpty;
         if (hidden.Count == 0 && !hasPolicyMasks)

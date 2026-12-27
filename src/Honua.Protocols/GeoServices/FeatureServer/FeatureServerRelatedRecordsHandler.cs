@@ -549,14 +549,15 @@ internal sealed class FeatureServerRelatedRecordsHandler(
         SourceGlobalIdLookup lookup,
         CancellationToken cancellationToken)
     {
+        var uniqueObjectIds = lookup.QueryParams.ObjectIds.Distinct().ToArray();
         var storageIds = await GeoServicesFeatureObjectIdResolver.ResolveStorageIdsAsync(
             reader,
             _filterExpressionService,
             lookup.Layer.Resource,
             lookup.Layer.StorageLayerId!.Value,
-            lookup.QueryParams.ObjectIds,
+            uniqueObjectIds,
             cancellationToken).ConfigureAwait(false);
-        return [.. lookup.QueryParams.ObjectIds
+        return [.. uniqueObjectIds
             .Select(objectId => new SourceFeature(
                 objectId,
                 storageIds.TryGetValue(objectId, out var storageId) ? storageId : null))];
@@ -577,7 +578,8 @@ internal sealed class FeatureServerRelatedRecordsHandler(
             .Select(globalId => matched[globalId])
             .Select(feature => new SourceFeature(
                 FeatureServerGlobalIds.ResolvePublicObjectId(feature, lookupContext.Resource),
-                feature.Id));
+                feature.Id))
+            .DistinctBy(static source => source.ObjectId);
     }
 
     private static RelatedRecordGroup[] CountRelatedRecordsBySource(

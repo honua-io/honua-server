@@ -15,6 +15,7 @@ internal sealed class ProposalContentReviewView : IProposalReviewView
         {
             Summary = view.Summary,
             Diff = view.Diff,
+            DiffWithoutExecutionPayload = view.DiffWithoutExecutionPayload,
             DryRun = view.DryRun,
             ExecutionPayload = view.ExecutionPayload,
             Warnings = view.Warnings,

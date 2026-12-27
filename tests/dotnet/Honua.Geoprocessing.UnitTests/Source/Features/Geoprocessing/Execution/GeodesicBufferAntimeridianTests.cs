@@ -124,6 +124,22 @@ public sealed class GeodesicBufferAntimeridianTests
         buffered.EnvelopeInternal.MaxX.Should().BeLessThanOrEqualTo(180.0);
     }
 
+    [UnitTest]
+    public void BufferGeodesic_NearPolarPointWith600KmDistance_ReturnsPolarCapInsteadOfThrowing()
+    {
+        var nearPolar = Wgs84.CreatePoint(new Coordinate(0.0, 89.9));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        var buffered = GeodesicGeometryOperations.BufferGeodesic(nearPolar, 600_000.0, cts.Token);
+
+        buffered.IsEmpty.Should().BeFalse();
+        buffered.SRID.Should().Be(4326);
+        buffered.EnvelopeInternal.MinX.Should().BeApproximately(-180.0, 1e-9);
+        buffered.EnvelopeInternal.MaxX.Should().BeApproximately(180.0, 1e-9);
+        buffered.EnvelopeInternal.MaxY.Should().BeApproximately(90.0, 1e-9);
+        buffered.EnvelopeInternal.MinY.Should().BeLessThan(89.9);
+    }
+
     // 0..10N all the way around WGS 84 is ~4.409e13 m^2, a cap beyond 80 degrees ~3.91e12 m^2.
     [UnitTheory]
     [InlineData("POLYGON((-180 0, 180 0, 180 10, -180 10, -180 0))", 4.4089e13)]

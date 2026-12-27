@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.TestKit;
@@ -48,7 +49,7 @@ public sealed class PlatformAdminAuthorityEndpointTests : IClassFixture<Platform
     {
         public PlatformAuthorityHost()
         {
-            Keys.ListAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<AdminApiKeyRecord>());
+            ConfigureDefaultStoreStubs();
             Fixture = new WebAppFixture()
                 .UseSeed("tests/seed/server.yaml")
                 .ConfigureWebHost(builder =>
@@ -57,27 +58,47 @@ public sealed class PlatformAdminAuthorityEndpointTests : IClassFixture<Platform
                     builder.UseSetting("HONUA_DEV_AUTH", "false");
                     builder.UseSetting("HONUA_ADMIN_PASSWORD", "platform-authority-test-bootstrap");
                 })
-                .ConfigureServices(services =>
+                .ConfigureServices(ConfigureHostServices);
+        }
+
+        private void ConfigureDefaultStoreStubs()
+        {
+            Keys.ListAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<AdminApiKeyRecord>());
+            Workflows.ListActiveAsync(Arg.Any<WorkflowOperationKind?>(), Arg.Any<CancellationToken>())
+                .Returns(Array.Empty<WorkflowOperationRecord>());
+            Workflows.QueryAsync(Arg.Any<WorkflowOperationQuery>(), Arg.Any<CancellationToken>())
+                .Returns(new WorkflowOperationPage
                 {
-                    services.RemoveAll<IAdminApiKeyStore>();
-                    services.AddSingleton(Keys);
-                    services.RemoveAll<IWorkflowOperationStore>();
-                    services.AddSingleton(Workflows);
-                    services.RemoveAll<MetadataReleaseControlService>();
-                    services.AddSingleton<MetadataReleaseControlService>();
-                    services.Configure<TenantContextOptions>(options => options.Enabled = true);
-                    services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, PlatformAdminTestAuthentication>(
-                        PlatformAdminTestAuthentication.SchemeName, _ => { });
-                    services.PostConfigure<AuthorizationOptions>(options =>
-                    {
-                        var policy = new AuthorizationPolicyBuilder(PlatformAdminTestAuthentication.SchemeName)
-                            .RequireAuthenticatedUser().RequireRole("admin").Build();
-                        options.AddPolicy(AuthenticationExtensions.AdminPolicy, policy);
-                        options.AddPolicy(AuthenticationExtensions.AdminPolicyAlias, policy);
-                        options.AddPolicy(AuthenticationExtensions.AdminCredentialManagementPolicy, policy);
-                        options.AddPolicy(AuthenticationExtensions.OpsReadPolicy, policy);
-                    });
+                    Items = Array.Empty<WorkflowOperationRecord>(),
+                    Page = 1,
+                    PageSize = 200,
+                    TotalCount = 0,
+                    HasMore = false,
                 });
+        }
+
+        private void ConfigureHostServices(IServiceCollection services)
+        {
+            services.RemoveAll<IAdminApiKeyStore>();
+            services.AddSingleton(Keys);
+            services.RemoveAll<IWorkflowOperationStore>();
+            services.AddSingleton(Workflows);
+            services.RemoveAll<MetadataReleaseControlService>();
+            services.AddSingleton<MetadataReleaseControlService>();
+            services.Configure<TenantContextOptions>(options => options.Enabled = true);
+            services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, PlatformAdminTestAuthentication>(
+                PlatformAdminTestAuthentication.SchemeName, _ => { });
+            services.PostConfigure<AuthorizationOptions>(options =>
+            {
+                var policy = new AuthorizationPolicyBuilder(PlatformAdminTestAuthentication.SchemeName)
+                    .RequireAuthenticatedUser().RequireRole("admin").Build();
+                var opsReadPolicy = new AuthorizationPolicyBuilder(PlatformAdminTestAuthentication.SchemeName)
+                    .RequireAuthenticatedUser().RequireRole("admin", "ops_reader").Build();
+                options.AddPolicy(AuthenticationExtensions.AdminPolicy, policy);
+                options.AddPolicy(AuthenticationExtensions.AdminPolicyAlias, policy);
+                options.AddPolicy(AuthenticationExtensions.AdminCredentialManagementPolicy, policy);
+                options.AddPolicy(AuthenticationExtensions.OpsReadPolicy, opsReadPolicy);
+            });
         }
 
         internal IAdminApiKeyStore Keys { get; } = Substitute.For<IAdminApiKeyStore>();
@@ -260,6 +281,40 @@ public sealed class PlatformAdminAuthorityEndpointTests : IClassFixture<Platform
         await _keys.Received().ListAsync(Arg.Any<CancellationToken>());
     }
 
+    [IntegrationTheory]
+    [InlineData("tenant-admin")]
+    [InlineData("tenant-ops-reader")]
+    [Endpoint("GET /api/v1/operate/status")]
+    public async Task OperateStatus_TenantBoundPrincipal_RequiresPlatformAuthority(string identity)
+    {
+        using var client = CreateClient(identity);
+        _workflows.ClearReceivedCalls();
+
+        using var response = await client.GetAsync("/api/v1/operate/status");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("platform_admin_required", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"domains\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"agentUsage\"", body, StringComparison.Ordinal);
+        Assert.Empty(_workflows.ReceivedCalls());
+    }
+
+    [IntegrationTheory]
+    [InlineData("platform-admin")]
+    [InlineData("unbound-admin")]
+    [InlineData("unbound-ops-reader")]
+    [Endpoint("GET /api/v1/operate/status")]
+    public async Task OperateStatus_PlatformAuthority_AllowsAccessWithNoStore(string identity)
+    {
+        using var client = CreateClient(identity);
+
+        using var response = await client.GetAsync("/api/v1/operate/status");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+    }
+
     private HttpClient CreateClient(string identity) => _fixture.CreateClient(client =>
         client.DefaultRequestHeaders.Add(PlatformAdminTestAuthentication.IdentityHeader, identity));
 }
@@ -280,8 +335,9 @@ internal sealed class PlatformAdminTestAuthentication(
             return Task.FromResult(AuthenticateResult.NoResult());
         }
 
-        var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, identity), new(ClaimTypes.Role, "admin") };
-        if (identity != "unbound-admin")
+        var role = identity is "tenant-ops-reader" or "unbound-ops-reader" ? "ops_reader" : "admin";
+        var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, identity), new(ClaimTypes.Role, role) };
+        if (identity is not ("unbound-admin" or "unbound-ops-reader"))
         {
             claims.Add(new Claim("tid", "test-tenant"));
         }

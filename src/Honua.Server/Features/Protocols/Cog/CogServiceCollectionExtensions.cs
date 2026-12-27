@@ -8,6 +8,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
@@ -106,7 +107,9 @@ internal static class CogServiceCollectionExtensions
             NativeWorkers = sp.GetRequiredService<NativeGeoprocessingWorkers>(),
             WarpedReader = sp.GetRequiredService<ICogWarpedReader>(),
             TileMatrixSets = sp.GetRequiredService<ITileMatrixSetRegistry>(),
-            Footprints = sp.GetRequiredService<ICogFootprintTransformer>()
+            Footprints = sp.GetRequiredService<ICogFootprintTransformer>(),
+            TenantContext = sp.GetService<ITenantContext>(),
+            SchemaContext = sp.GetService<ISchemaContext>()
         }));
         services.AddScoped<ICogTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
         services.AddScoped(sp => new CogTileEndpointService(new CogTileEndpointDependencies

@@ -305,6 +305,12 @@ public readonly record struct BoundingBox
         var normalized = new List<(double Min, double Max)>(ranges.Count * 2);
         foreach (var range in ranges)
         {
+            if (range.Max - range.Min >= 360d - 1e-9)
+            {
+                normalized.Add((0d, 360d));
+                continue;
+            }
+
             var start = NormalizeLongitudeTo360(range.Min);
             var end = NormalizeLongitudeTo360(range.Max);
 
