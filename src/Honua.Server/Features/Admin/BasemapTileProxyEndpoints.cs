@@ -18,6 +18,17 @@ internal static class BasemapTileProxyEndpoints
     internal const string TileRouteTemplate = "/api/v1/admin/server/basemap/tiles/{z}/{x}/{y}";
     internal const int MaxTileBytes = 4 * 1024 * 1024;
     private const int MaxZoom = 24;
+    private const string TileSandboxCsp = "default-src 'none'; sandbox";
+
+    private static readonly HashSet<string> AllowedTileMediaTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/avif",
+        "image/gif",
+        "image/tiff",
+    };
 
     internal static PinnedDnsHandlerOptions PinnedDnsOptions { get; } = new()
     {
@@ -74,7 +85,7 @@ internal static class BasemapTileProxyEndpoints
             var contentType = response.Content.Headers.ContentType?.MediaType;
             if (!response.IsSuccessStatusCode
                 || contentType is null
-                || !contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                || !AllowedTileMediaTypes.Contains(contentType)
                 || response.Content.Headers.ContentLength > MaxTileBytes)
             {
                 return UpstreamFailed();
@@ -87,6 +98,8 @@ internal static class BasemapTileProxyEndpoints
             }
 
             context.Response.Headers.CacheControl = "private, max-age=300";
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            context.Response.Headers.ContentSecurityPolicy = TileSandboxCsp;
             return TypedResults.File(tile, contentType);
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException

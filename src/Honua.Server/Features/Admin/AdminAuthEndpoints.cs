@@ -317,6 +317,14 @@ internal static partial class AdminAuthEndpoints
     private static async Task<(string? SessionId, AdminAuthAuthenticatedSession? Session, IResult? Unauthorized)>
         ResolveAuthenticatedAdminSessionAsync(HttpContext context, AdminAuthSessionStore sessionStore)
     {
+        if (context.Request.Headers.ContainsKey("X-API-Key")
+            || context.Request.Headers.ContainsKey("Authorization"))
+        {
+            return (null, null, StandardErrorHelpers.CreateUnauthorized(
+                context,
+                "An authenticated interactive admin session is required to issue an operator bearer."));
+        }
+
         AdminSessionVerificationOutage.ThrowIfMarked(context);
         var sessionId = context.Request.Cookies[AdminAuthSessionStore.AuthSessionCookieName];
         var session = await sessionStore.GetAuthenticatedSessionAsync(sessionId, context.RequestAborted).ConfigureAwait(false);
@@ -328,7 +336,7 @@ internal static partial class AdminAuthEndpoints
                 "An authenticated admin session is required to issue an operator bearer."));
         }
 
-        if (context.User.Identity?.IsAuthenticated != true)
+        if (context.User.Identity is not { IsAuthenticated: true, AuthenticationType: OidcAuthenticationExtensions.AdminSessionScheme })
         {
             await sessionStore.RemoveAuthenticatedSessionAsync(sessionId, context.RequestAborted).ConfigureAwait(false);
             DeleteCookie(context.Response, AdminAuthSessionStore.AuthSessionCookieName);

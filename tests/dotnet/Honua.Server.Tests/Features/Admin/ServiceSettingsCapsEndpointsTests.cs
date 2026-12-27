@@ -118,6 +118,28 @@ public sealed partial class ServiceSettingsEndpointsTests
     }
 
     [IntegrationTest]
+    [Endpoint(SettingsCapsPutEndpoint)]
+    public async Task UpdateSettingsCaps_AboveServerCeilings_ReturnsBadRequest()
+    {
+        var requests = new[]
+        {
+            new UpdateServiceSettingsCapsRequest { MaxFeaturesPerLayer = int.MaxValue },
+            new UpdateServiceSettingsCapsRequest { MaxRecordCount = 1_000_000 },
+            new UpdateServiceSettingsCapsRequest { DefaultRecordCount = 1_000_000 },
+            new UpdateServiceSettingsCapsRequest { QueryTimeoutMs = int.MaxValue },
+            new UpdateServiceSettingsCapsRequest { MaxEditsPerTransaction = 1_000_000 },
+            new UpdateServiceSettingsCapsRequest { MaxPayloadBytes = long.MaxValue },
+            new UpdateServiceSettingsCapsRequest { MaxAttachmentSizeBytes = long.MaxValue },
+        };
+
+        foreach (var request in requests)
+        {
+            var response = await PutSettingsCapsAsync("test", request);
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+    }
+
+    [IntegrationTest]
     [Endpoint(SettingsCapsGetEndpoint)]
     [Endpoint(SettingsCapsPutEndpoint)]
     public async Task SettingsCaps_UnauthenticatedOrReadOnlyKey_IsDenied()
