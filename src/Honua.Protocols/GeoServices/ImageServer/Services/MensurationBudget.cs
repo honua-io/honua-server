@@ -23,6 +23,9 @@ internal sealed class MensurationBudget(
     private long _remainingSteps = geodesicSteps;
     private long _remainingRingChecks = MaxRingVertexChecks;
 
+    public void CheckCancellation()
+        => cancellationToken.ThrowIfCancellationRequested();
+
     public void TakeGeodesicSteps(long steps)
     {
         _remainingSteps -= steps;
