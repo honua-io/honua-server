@@ -281,53 +281,6 @@ internal static partial class FeatureServerEndpoints
             return false;
         }
 
-        private bool TryApplyNumeric(TokenKind operation, object? left, object? right, out object? value, out string? error)
-        {
-            value = null;
-            error = null;
-            if (_validationOnly)
-            {
-                value = null;
-                return true;
-            }
-
-            decimal leftNumber = 0;
-            decimal rightNumber = 0;
-            if ((left is not null && !TryGetDecimal(left, out leftNumber)) ||
-                (right is not null && !TryGetDecimal(right, out rightNumber)))
-            {
-                error = "Arithmetic operators require numeric values.";
-                return false;
-            }
-
-            if (left is null || right is null)
-            {
-                return true;
-            }
-
-            if ((operation == TokenKind.Slash || operation == TokenKind.Percent) && rightNumber == 0)
-            {
-                error = "Division by zero is not allowed.";
-                return false;
-            }
-
-            var result = ComputeWithinRange(operation, leftNumber, rightNumber);
-            if (!result.HasValue)
-            {
-                error = "Arithmetic result is outside the supported numeric range.";
-                return false;
-            }
-
-            value = result.Value;
-            return true;
-        }
-
-        private static bool TryGetDecimal(object? value, out decimal number)
-        {
-            number = 0;
-            return value is not null && decimal.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out number);
-        }
-
         private bool Expect(TokenKind kind, out string? error)
         {
             if (_current.Kind == kind)
