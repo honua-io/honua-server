@@ -93,21 +93,34 @@ public sealed class GeoServicesWave4HardeningTests
     }
 
     [UnitTest]
-    public void GPServerValidateJobBinding_CrossProtocolAccess_IsRejected()
+    public void GPServerValidateJobBinding_CrossProtocolAccess_IsRejectedExceptRoutingAlias()
     {
-        var naJob = CreateNaServerJob();
+        var ogcJob = CreateJob("OgcProcesses", "FindClosestFacilities");
         var gpContext = new DefaultHttpContext();
         GPServerEndpoints.ValidateJobBinding(
-            gpContext, NullLogger.Instance, naJob, "routing", "FindClosestFacilities")
+            gpContext, NullLogger.Instance, ogcJob, "routing", "FindClosestFacilities")
             .Should().NotBeNull();
+
+        var nonRoutingNaJob = CreateJob("NAServer", "Buffer");
+        GPServerEndpoints.ValidateJobBinding(
+            gpContext, NullLogger.Instance, nonRoutingNaJob, "routing", "Buffer")
+            .Should().NotBeNull();
+
+        var naRoutingJob = CreateJob("NAServer", "FindClosestFacilities");
+        GPServerEndpoints.ValidateJobBinding(
+            gpContext, NullLogger.Instance, naRoutingJob, "routing", "FindClosestFacilities")
+            .Should().BeNull();
 
         var naContext = new DefaultHttpContext();
         var previous = GPServerEndpoints.SetRequiredProtocol(naContext, "NAServer");
         try
         {
             GPServerEndpoints.ValidateJobBinding(
-                naContext, NullLogger.Instance, naJob, "routing", "FindClosestFacilities")
+                naContext, NullLogger.Instance, naRoutingJob, "routing", "FindClosestFacilities")
                 .Should().BeNull();
+            GPServerEndpoints.ValidateJobBinding(
+                naContext, NullLogger.Instance, ogcJob, "routing", "FindClosestFacilities")
+                .Should().NotBeNull();
         }
         finally
         {
@@ -115,7 +128,7 @@ public sealed class GeoServicesWave4HardeningTests
         }
     }
 
-    private static ExecutionJobRecord CreateNaServerJob()
+    private static ExecutionJobRecord CreateJob(string submittedVia, string taskName)
         => new()
         {
             OperationId = "job-na-1",
@@ -124,12 +137,12 @@ public sealed class GeoServicesWave4HardeningTests
                 TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "in-process",
                 Kind = ExecutionJobKind.Geoprocessing,
-                WorkloadName = "FindClosestFacilities",
+                WorkloadName = taskName,
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
-                    ["submittedVia"] = "NAServer",
+                    ["submittedVia"] = submittedVia,
                     [GeoprocessingProtocolMetadataKeys.GPServerServiceId] = "routing",
-                    [GeoprocessingProtocolMetadataKeys.GPServerTaskName] = "FindClosestFacilities"
+                    [GeoprocessingProtocolMetadataKeys.GPServerTaskName] = taskName
                 }
             },
             Status = ExecutionJobStatus.Running,

@@ -373,6 +373,20 @@ internal static partial class GPServerEndpoints
     {
         var storedProtocol = job.Spec.Parameters.GetValueOrDefault("submittedVia");
         var effectiveProtocol = string.IsNullOrWhiteSpace(storedProtocol) ? ProtocolName : storedProtocol;
-        return string.Equals(effectiveProtocol, requiredProtocol, StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(effectiveProtocol, requiredProtocol, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Async routing web tools expose /NAServer/{taskName}/... as an alias over the same
+        // durable GPServer job runtime; ValidateServiceAsync enforces the requested protocol gate.
+        var storedTask = job.Spec.Parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerTaskName);
+        return RoutingAsyncWebTools.IsTask(storedTask)
+            && IsGeoServicesJobProtocol(effectiveProtocol)
+            && IsGeoServicesJobProtocol(requiredProtocol);
     }
+
+    private static bool IsGeoServicesJobProtocol(string protocol)
+        => string.Equals(protocol, ProtocolName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(protocol, "NAServer", StringComparison.OrdinalIgnoreCase);
 }
