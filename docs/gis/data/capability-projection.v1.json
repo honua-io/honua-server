@@ -1,0 +1,2980 @@
+{
+  "schemaVersion": "1.0.0",
+  "generator": "scripts/ci/generate-capability-projection.py",
+  "description": "Shared canonical capability projection unifying definition, effective availability policy, release maturity, and certification contracts for the runtime capability manifest, generated capability docs, and release evidence matrix.",
+  "sources": [
+    "docs/gis/data/capability-keys.v1.json",
+    "docs/gis/data/capability-maturity-overrides.v1.json",
+    "docs/gis/data/capability-no-surface-allowlist.v1.json",
+    "docs/gis/data/capability-manifest-crosswalk.v1.json",
+    "src/Honua.Core/Core/Features/Capabilities/CapabilityRegistry.cs",
+    "tests/baselines/client-compat/expected-pairs.json"
+  ],
+  "summary": {
+    "capabilityCount": 121,
+    "manifestIdCount": 51,
+    "gaCapabilityCount": 85,
+    "certificationRequiredCount": 61,
+    "byReleaseMaturity": {
+      "deferred": 1,
+      "experimental": 13,
+      "ga": 85,
+      "internal": 1,
+      "live": 2,
+      "preview": 19
+    }
+  },
+  "capabilities": [
+    {
+      "key": "admin.control-plane",
+      "category": "ControlPlane",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "gitops.release-manifest",
+          "category": "gitops",
+          "kind": "Feature",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        },
+        {
+          "manifestId": "operate.status",
+          "category": "operate",
+          "kind": "Feature",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        },
+        {
+          "manifestId": "publication.metadata-release",
+          "category": "publication",
+          "kind": "Feature",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "admin.multi-tenancy",
+      "category": "Internal",
+      "edition": "Enterprise",
+      "releaseMaturity": "internal",
+      "manifestBindings": [
+        {
+          "manifestId": "admin.multi-tenancy",
+          "category": "control-plane",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "internal",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "ai.agent-operations",
+      "category": "AI",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "cross-cutting-gate"
+    },
+    {
+      "key": "ai.approval-workflows",
+      "category": "AI",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "cross-cutting-gate"
+    },
+    {
+      "key": "ai.mcp-discovery",
+      "category": "AI",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "transport.mcp",
+          "category": "transports",
+          "kind": "ProtocolOperation",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "ai.spec-apply",
+      "category": "AI",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "ai.spec-apply",
+          "category": "ai",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "ai.spec-artifacts",
+      "category": "AI",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "alerts.dwell",
+      "category": "Alerts",
+      "edition": "Enterprise",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "alerts.enter-exit",
+      "category": "Alerts",
+      "edition": "Pro",
+      "releaseMaturity": "preview",
+      "manifestBindings": [
+        {
+          "manifestId": "alerts.geofence",
+          "category": "alerts",
+          "kind": "Feature",
+          "resolution": "entitlement",
+          "registryMaturity": "preview",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "alerts.evaluation",
+      "category": "Alerts",
+      "edition": "Pro",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "alerts.threshold",
+      "category": "Alerts",
+      "edition": "Enterprise",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "analytics.buffer-aggregate",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.clustering",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "analysis.spatial",
+          "category": "analysis",
+          "kind": "Feature",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.content",
+      "category": "Analytics",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.density",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.h3",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.line-of-sight",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.reporting",
+      "category": "Analytics",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.slice",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.spatial-join",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.sun-shadow",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "analytics.viewshed",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "caching.output-cache",
+      "category": "Caching",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "channels.aws-sns",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "channels.azure-eventgrid",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "channels.digest",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "channels.email",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "channels.slack",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "channels.teams",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "channels.webhook",
+      "category": "Channels",
+      "edition": "Pro",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "collaboration.map-sessions",
+      "category": "Collaboration",
+      "edition": "Community",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "collaboration.feature-locks",
+          "category": "collaboration",
+          "kind": "Feature",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        },
+        {
+          "manifestId": "collaboration.feature-locks.cross-node",
+          "category": "collaboration",
+          "kind": "Feature",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "demo.showcase",
+      "category": "Demo",
+      "edition": "Community",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "discovery.capability-manifest",
+      "category": "Discovery",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "dr.backup-automation",
+      "category": "DisasterRecovery",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "infra-owned"
+    },
+    {
+      "key": "dr.cache-backup",
+      "category": "DisasterRecovery",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "infra-owned"
+    },
+    {
+      "key": "dr.failover",
+      "category": "DisasterRecovery",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "infra-owned"
+    },
+    {
+      "key": "dr.rto-rpo-reporting",
+      "category": "DisasterRecovery",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "infra-owned"
+    },
+    {
+      "key": "editing.branch-versioning",
+      "category": "Editing",
+      "edition": "Pro",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "versioning.branch",
+          "category": "versioning",
+          "kind": "Feature",
+          "resolution": "entitlement",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "version-management-server"
+        ],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "editing.featureserver-edits",
+      "category": "Editing",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "edit.features",
+          "category": "edit",
+          "kind": "Feature",
+          "resolution": "entitlement",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "enrichment.datasets",
+      "category": "Enrichment",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "fieldops.forms",
+      "category": "FieldOps",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "fieldops.offline-sync",
+      "category": "FieldOps",
+      "edition": "Pro",
+      "releaseMaturity": "preview",
+      "manifestBindings": [
+        {
+          "manifestId": "sync.offline",
+          "category": "sync",
+          "kind": "Feature",
+          "resolution": "entitlement",
+          "registryMaturity": "preview",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "format.geoarrow",
+      "category": "Format",
+      "edition": "Community",
+      "releaseMaturity": "live",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "content-negotiation"
+    },
+    {
+      "key": "format.geoparquet",
+      "category": "Format",
+      "edition": "Community",
+      "releaseMaturity": "live",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "content-negotiation"
+    },
+    {
+      "key": "geocoding.batch",
+      "category": "Geocoding",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "geocoding.failover",
+      "category": "Geocoding",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "geocoding.forward",
+      "category": "Geocoding",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "geocoding.reverse",
+      "category": "Geocoding",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "gp.gpu-packs",
+      "category": "Analytics",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "cross-cutting-gate"
+    },
+    {
+      "key": "identity.claims-mapping",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "identity.mtls-client-certificate",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "security.mtls",
+          "category": "security",
+          "kind": "Feature",
+          "resolution": "entitlement",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "identity.oidc",
+      "category": "Identity",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "identity.oidc-multi-provider",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "identity.portal-sharing",
+      "category": "Identity",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "identity.portal-sharing",
+          "category": "identity",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "portal-sharing"
+        ],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "identity.portal-token",
+      "category": "Identity",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "identity.saml",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "identity.scim",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "import.file",
+      "category": "Import",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "preview.file-import",
+          "category": "preview",
+          "kind": "Feature",
+          "resolution": "entitlement",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        },
+        {
+          "manifestId": "upload.file",
+          "category": "upload",
+          "kind": "Feature",
+          "resolution": "entitlement",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "import.geoserver",
+      "category": "Import",
+      "edition": "Enterprise",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "import.geoservices",
+      "category": "Import",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "jobs.durable-runtime",
+      "category": "Jobs",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "jobs.runner",
+          "category": "jobs",
+          "kind": "Feature",
+          "resolution": "registered",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "ops-background-job"
+    },
+    {
+      "key": "operations.proposals",
+      "category": "ControlPlane",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "cross-cutting-gate"
+    },
+    {
+      "key": "ops.health",
+      "category": "Ops",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "ops.observability",
+      "category": "Ops",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "plugin.sdk",
+      "category": "Extensibility",
+      "edition": "Enterprise",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "sdk-only"
+    },
+    {
+      "key": "printing.layout-templates",
+      "category": "Printing",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "printing.pdf-output",
+      "category": "Printing",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "process.geoprocessing",
+      "category": "Process",
+      "edition": "Community",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "gp-server"
+        ],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "process.ogc-api-processes",
+      "category": "Process",
+      "edition": "Community",
+      "releaseMaturity": "preview",
+      "manifestBindings": [
+        {
+          "manifestId": "process.ogc-api-processes",
+          "category": "process",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "preview",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "provider.databricks",
+      "category": "DataProviders",
+      "edition": "Enterprise",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "provider.databricks",
+          "category": "provider",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "provider-runtime-gate"
+    },
+    {
+      "key": "provider.redshift",
+      "category": "DataProviders",
+      "edition": "Enterprise",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "provider.redshift",
+          "category": "provider",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "provider-runtime-gate"
+    },
+    {
+      "key": "provider.snowflake",
+      "category": "DataProviders",
+      "edition": "Enterprise",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "provider.snowflake",
+          "category": "provider",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "provider-runtime-gate"
+    },
+    {
+      "key": "raster.cloud-cog-serving",
+      "category": "Raster",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "raster.cloud-storage-config",
+      "category": "Raster",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "raster.multidim-coverage",
+      "category": "Raster",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "raster.temporal-mosaic",
+      "category": "Raster",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "raster.terrain-rgb",
+      "category": "Raster",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "routing.solve",
+      "category": "Routing",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "na-server"
+        ],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "scene.bim-ingest",
+      "category": "Scene",
+      "edition": "Enterprise",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "scene.bim-ingest",
+          "category": "scene",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "scene.catalog",
+      "category": "Scene",
+      "edition": "Community",
+      "releaseMaturity": "deferred",
+      "manifestBindings": [
+        {
+          "manifestId": "scene.catalog",
+          "category": "scene",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "scene.pointcloud-ingest",
+      "category": "Scene",
+      "edition": "Enterprise",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "scene.pointcloud-ingest",
+          "category": "scene",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.3d-geovolumes",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "serve.3d-geovolumes",
+          "category": "scene",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.3d-tiles-scene",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "serve.3d-tiles-scene",
+          "category": "scene",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.elevation",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.geoservices-featureserver",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "feature-server"
+        ],
+        "requiredInteropPairs": [
+          "cli/featureserver",
+          "geoservices-rest-stub/featureserver"
+        ]
+      }
+    },
+    {
+      "key": "serve.geoservices-geocodeserver",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "geocode-server"
+        ],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.geoservices-geometry-service",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "geometry-service"
+        ],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.geoservices-imageserver",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "serve.geoservices-imageserver",
+          "category": "raster",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "image-server"
+        ],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.geoservices-mapserver",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "map-server"
+        ],
+        "requiredInteropPairs": [
+          "cli/mapserver",
+          "geoservices-rest-stub/mapserver"
+        ]
+      }
+    },
+    {
+      "key": "serve.geoservices-root",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "geoservices-catalog"
+        ],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.geoservices-vectortileserver",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [
+          "vector-tile-server"
+        ],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.grpc",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "transport.grpc",
+          "category": "transports",
+          "kind": "ProtocolOperation",
+          "resolution": "registered",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        },
+        {
+          "manifestId": "transport.grpc-web",
+          "category": "transports",
+          "kind": "ProtocolOperation",
+          "resolution": "registered",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        },
+        {
+          "manifestId": "transport.native-grpc",
+          "category": "transports",
+          "kind": "ProtocolOperation",
+          "resolution": "registered",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "non-http-transport"
+    },
+    {
+      "key": "serve.i3s-scene",
+      "category": "Serve",
+      "edition": "Enterprise",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "serve.i3s-scene",
+          "category": "scene",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.odata",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.ogc-api-coverages",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "preview",
+      "manifestBindings": [
+        {
+          "manifestId": "serve.ogc-api-coverages",
+          "category": "raster",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "preview",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.ogc-api-edr",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "preview",
+      "manifestBindings": [
+        {
+          "manifestId": "serve.ogc-api-edr",
+          "category": "serve",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "preview",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.ogc-api-features",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [
+          "OGC API Features 1.0"
+        ],
+        "expectedParityServices": [],
+        "requiredInteropPairs": [
+          "cli/ogc-features",
+          "desktop-qgis/ogc-features",
+          "js/ogc-features"
+        ]
+      }
+    },
+    {
+      "key": "serve.ogc-api-maps",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": [
+          "js-cesium/ogc-maps",
+          "js/ogc-maps"
+        ]
+      }
+    },
+    {
+      "key": "serve.ogc-api-records",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.ogc-api-tiles",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [
+          "OGC API Tiles 1.0"
+        ],
+        "expectedParityServices": [],
+        "requiredInteropPairs": [
+          "js-cesium/ogc-tiles"
+        ]
+      }
+    },
+    {
+      "key": "serve.sensorthings",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "serve.sensorthings",
+          "category": "realtime",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [
+          "SensorThings API 1.0"
+        ],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.stac",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": [
+          "py-pystac/stac"
+        ]
+      }
+    },
+    {
+      "key": "serve.terrain-quantized-mesh",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.vector-tiles",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": [
+          "js/mvt"
+        ]
+      }
+    },
+    {
+      "key": "serve.wcs",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [
+          "WCS 2.0"
+        ],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "serve.wfs",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [
+          "WFS 1.0",
+          "WFS 1.1",
+          "WFS 2.0"
+        ],
+        "expectedParityServices": [],
+        "requiredInteropPairs": [
+          "cli/wfs",
+          "desktop-qgis/wfs",
+          "js/wfs"
+        ]
+      }
+    },
+    {
+      "key": "serve.wms",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [
+          "WMS 1.3"
+        ],
+        "expectedParityServices": [],
+        "requiredInteropPairs": [
+          "js-cesium/wms",
+          "js/wms"
+        ]
+      }
+    },
+    {
+      "key": "serve.wmts",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "preview",
+      "manifestBindings": [
+        {
+          "manifestId": "serve.wmts",
+          "category": "raster",
+          "kind": "ProtocolOperation",
+          "resolution": "direct",
+          "registryMaturity": "preview",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [
+          "WMTS 1.0"
+        ],
+        "expectedParityServices": [],
+        "requiredInteropPairs": [
+          "js-cesium/wmts",
+          "js/wmts"
+        ]
+      }
+    },
+    {
+      "key": "serve.wps",
+      "category": "Serve",
+      "edition": "Community",
+      "releaseMaturity": "preview",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [
+          "WPS 2.0"
+        ],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "staticmap.high-dpi",
+      "category": "StaticMap",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "staticmap.large-dimensions",
+      "category": "StaticMap",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "staticmap.rich-overlays",
+      "category": "StaticMap",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    },
+    {
+      "key": "streaming.feature-subscriptions",
+      "category": "Streaming",
+      "edition": "Pro",
+      "releaseMaturity": "experimental",
+      "manifestBindings": [
+        {
+          "manifestId": "realtime.feature-streams",
+          "category": "realtime",
+          "kind": "Feature",
+          "resolution": "entitlement",
+          "registryMaturity": "experimental",
+          "optInRequired": true,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "styling.auto-suggest",
+      "category": "Styling",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "styling.defaults",
+      "category": "Styling",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "cross-cutting-default"
+    },
+    {
+      "key": "styling.ogc-api-styles",
+      "category": "Styling",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "temporal.animation-api",
+      "category": "Temporal",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "temporal.animation-api",
+          "category": "temporal",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "sdk-only"
+    },
+    {
+      "key": "temporal.extent-discovery",
+      "category": "Temporal",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "temporal.extent-discovery",
+          "category": "temporal",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "temporal.filtering",
+      "category": "Temporal",
+      "edition": "Community",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "temporal.filtering",
+          "category": "temporal",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "temporal.histogram",
+      "category": "Temporal",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "temporal.histogram",
+          "category": "temporal",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": true,
+        "minProvingTests": 5,
+        "minSecurityTests": 1,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      }
+    },
+    {
+      "key": "temporal.time-series-tiles",
+      "category": "Temporal",
+      "edition": "Pro",
+      "releaseMaturity": "ga",
+      "manifestBindings": [
+        {
+          "manifestId": "temporal.time-series-tiles",
+          "category": "temporal",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
+      "certificationPolicy": {
+        "required": false,
+        "minProvingTests": 0,
+        "minSecurityTests": 0,
+        "expectedCiteSuites": [],
+        "expectedParityServices": [],
+        "requiredInteropPairs": []
+      },
+      "noSurfaceReasonCode": "config-flag"
+    }
+  ],
+  "manifestProjection": [
+    {
+      "manifestId": "admin.multi-tenancy",
+      "capabilityKey": "admin.multi-tenancy",
+      "resolution": "direct",
+      "category": "control-plane",
+      "kind": "Feature",
+      "registryMaturity": "internal",
+      "releaseMaturity": "internal",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "ai.spec-apply",
+      "capabilityKey": "ai.spec-apply",
+      "resolution": "direct",
+      "category": "ai",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "alerts.geofence",
+      "capabilityKey": "alerts.enter-exit",
+      "resolution": "entitlement",
+      "category": "alerts",
+      "kind": "Feature",
+      "registryMaturity": "preview",
+      "releaseMaturity": "preview",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "analysis.spatial",
+      "capabilityKey": "analytics.clustering",
+      "resolution": "mapped",
+      "category": "analysis",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "collaboration.feature-locks",
+      "capabilityKey": "collaboration.map-sessions",
+      "resolution": "mapped",
+      "category": "collaboration",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "experimental",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "collaboration.feature-locks.cross-node",
+      "capabilityKey": "collaboration.map-sessions",
+      "resolution": "mapped",
+      "category": "collaboration",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "experimental",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "console.content.persistent",
+      "capabilityKey": null,
+      "resolution": "not-licensable",
+      "category": "console",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "edit.features",
+      "capabilityKey": "editing.featureserver-edits",
+      "resolution": "entitlement",
+      "category": "edit",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "edit.geoservices-version-tokens",
+      "capabilityKey": null,
+      "resolution": "declared-gap",
+      "category": "edit",
+      "kind": "Feature",
+      "registryMaturity": "planned",
+      "releaseMaturity": "planned",
+      "optInRequired": false,
+      "implementationStatus": "known-gap",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "gitops.release-manifest",
+      "capabilityKey": "admin.control-plane",
+      "resolution": "mapped",
+      "category": "gitops",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "identity.portal-sharing",
+      "capabilityKey": "identity.portal-sharing",
+      "resolution": "direct",
+      "category": "identity",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "jobs.runner",
+      "capabilityKey": "jobs.durable-runtime",
+      "resolution": "registered",
+      "category": "jobs",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "operate.status",
+      "capabilityKey": "admin.control-plane",
+      "resolution": "mapped",
+      "category": "operate",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "package.app",
+      "capabilityKey": null,
+      "resolution": "not-licensable",
+      "category": "packages",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "package.gitops-manifest",
+      "capabilityKey": null,
+      "resolution": "not-licensable",
+      "category": "packages",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "package.map",
+      "capabilityKey": null,
+      "resolution": "not-licensable",
+      "category": "packages",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "package.metadata-v2",
+      "capabilityKey": null,
+      "resolution": "not-licensable",
+      "category": "packages",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "package.release-package",
+      "capabilityKey": null,
+      "resolution": "not-licensable",
+      "category": "packages",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "preview.file-import",
+      "capabilityKey": "import.file",
+      "resolution": "entitlement",
+      "category": "preview",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "process.ogc-api-processes",
+      "capabilityKey": "process.ogc-api-processes",
+      "resolution": "direct",
+      "category": "process",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "preview",
+      "releaseMaturity": "preview",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "provider.databricks",
+      "capabilityKey": "provider.databricks",
+      "resolution": "direct",
+      "category": "provider",
+      "kind": "Feature",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "provider.redshift",
+      "capabilityKey": "provider.redshift",
+      "resolution": "direct",
+      "category": "provider",
+      "kind": "Feature",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "provider.snowflake",
+      "capabilityKey": "provider.snowflake",
+      "resolution": "direct",
+      "category": "provider",
+      "kind": "Feature",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "publication.metadata-release",
+      "capabilityKey": "admin.control-plane",
+      "resolution": "mapped",
+      "category": "publication",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "query.features",
+      "capabilityKey": null,
+      "resolution": "not-licensable",
+      "category": "query",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "realtime.feature-streams",
+      "capabilityKey": "streaming.feature-subscriptions",
+      "resolution": "entitlement",
+      "category": "realtime",
+      "kind": "Feature",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "scene.bim-ingest",
+      "capabilityKey": "scene.bim-ingest",
+      "resolution": "direct",
+      "category": "scene",
+      "kind": "Feature",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "scene.catalog",
+      "capabilityKey": "scene.catalog",
+      "resolution": "direct",
+      "category": "scene",
+      "kind": "Feature",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "deferred",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "scene.pointcloud-ingest",
+      "capabilityKey": "scene.pointcloud-ingest",
+      "resolution": "direct",
+      "category": "scene",
+      "kind": "Feature",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "security.mtls",
+      "capabilityKey": "identity.mtls-client-certificate",
+      "resolution": "entitlement",
+      "category": "security",
+      "kind": "Feature",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "serve.3d-geovolumes",
+      "capabilityKey": "serve.3d-geovolumes",
+      "resolution": "direct",
+      "category": "scene",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "serve.3d-tiles-scene",
+      "capabilityKey": "serve.3d-tiles-scene",
+      "resolution": "direct",
+      "category": "scene",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "serve.geoservices-imageserver",
+      "capabilityKey": "serve.geoservices-imageserver",
+      "resolution": "direct",
+      "category": "raster",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "serve.i3s-scene",
+      "capabilityKey": "serve.i3s-scene",
+      "resolution": "direct",
+      "category": "scene",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "serve.ogc-api-coverages",
+      "capabilityKey": "serve.ogc-api-coverages",
+      "resolution": "direct",
+      "category": "raster",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "preview",
+      "releaseMaturity": "preview",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "serve.ogc-api-edr",
+      "capabilityKey": "serve.ogc-api-edr",
+      "resolution": "direct",
+      "category": "serve",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "preview",
+      "releaseMaturity": "preview",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "serve.sensorthings",
+      "capabilityKey": "serve.sensorthings",
+      "resolution": "direct",
+      "category": "realtime",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "serve.wmts",
+      "capabilityKey": "serve.wmts",
+      "resolution": "direct",
+      "category": "raster",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "preview",
+      "releaseMaturity": "preview",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "sync.offline",
+      "capabilityKey": "fieldops.offline-sync",
+      "resolution": "entitlement",
+      "category": "sync",
+      "kind": "Feature",
+      "registryMaturity": "preview",
+      "releaseMaturity": "preview",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "temporal.animation-api",
+      "capabilityKey": "temporal.animation-api",
+      "resolution": "direct",
+      "category": "temporal",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "temporal.extent-discovery",
+      "capabilityKey": "temporal.extent-discovery",
+      "resolution": "direct",
+      "category": "temporal",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "temporal.filtering",
+      "capabilityKey": "temporal.filtering",
+      "resolution": "direct",
+      "category": "temporal",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "temporal.histogram",
+      "capabilityKey": "temporal.histogram",
+      "resolution": "direct",
+      "category": "temporal",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "temporal.time-series-tiles",
+      "capabilityKey": "temporal.time-series-tiles",
+      "resolution": "direct",
+      "category": "temporal",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "transport.grpc",
+      "capabilityKey": "serve.grpc",
+      "resolution": "registered",
+      "category": "transports",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "transport.grpc-web",
+      "capabilityKey": "serve.grpc",
+      "resolution": "registered",
+      "category": "transports",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "transport.mcp",
+      "capabilityKey": "ai.mcp-discovery",
+      "resolution": "mapped",
+      "category": "transports",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "transport.native-grpc",
+      "capabilityKey": "serve.grpc",
+      "resolution": "registered",
+      "category": "transports",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "transport.qgis",
+      "capabilityKey": null,
+      "resolution": "not-licensable",
+      "category": "transports",
+      "kind": "ProtocolOperation",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "upload.file",
+      "capabilityKey": "import.file",
+      "resolution": "entitlement",
+      "category": "upload",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "versioning.branch",
+      "capabilityKey": "editing.branch-versioning",
+      "resolution": "entitlement",
+      "category": "versioning",
+      "kind": "Feature",
+      "registryMaturity": "experimental",
+      "releaseMaturity": "experimental",
+      "optInRequired": true,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    }
+  ]
+}
