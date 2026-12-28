@@ -172,6 +172,11 @@ public class SceneDatasetEndpointsTests(SceneDatasetEndpointsTests.SceneHost hos
         using var response = await _client.PostAsJsonAsync("/api/v1/admin/scenes", request, _jsonOptions);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal((int)HttpStatusCode.BadRequest, doc.RootElement.GetProperty("status").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("detail").GetString()));
+        using var readBack = await _client.GetAsync($"/api/v1/admin/scenes/{request.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, readBack.StatusCode);
     }
 
     [IntegrationTest]
@@ -184,6 +189,9 @@ public class SceneDatasetEndpointsTests(SceneDatasetEndpointsTests.SceneHost hos
         using var response = await _client.PostAsJsonAsync("/api/v1/admin/scenes", request, _jsonOptions);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.NotEmpty(await response.Content.ReadAsStringAsync());
+        using var readBack = await _client.GetAsync($"/api/v1/admin/scenes/{request.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, readBack.StatusCode);
     }
 
     [IntegrationTest]
@@ -242,6 +250,10 @@ public class SceneDatasetEndpointsTests(SceneDatasetEndpointsTests.SceneHost hos
             _jsonOptions);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.NotEmpty(await response.Content.ReadAsStringAsync());
+        var persisted = await _client.GetFromJsonAsync<SceneDatasetDetail>(
+            $"/api/v1/admin/scenes/{initial.DatasetId}", _jsonOptions);
+        Assert.Equal(SharedAssetRoot, persisted!.AssetRoot);
     }
 
     [IntegrationTest]

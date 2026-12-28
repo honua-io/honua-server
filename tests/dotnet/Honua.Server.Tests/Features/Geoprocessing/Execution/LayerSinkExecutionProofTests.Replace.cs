@@ -21,9 +21,10 @@ public sealed partial class LayerSinkExecutionProofTests
         {"type":"FeatureCollection","features":[
         {"type":"Feature","geometry":null,"properties":{"key":"B","value":1}},
         {"type":"Feature","geometry":null,"properties":{"key":"C","value":2}}]}
-        """, "2 feature(s) without a geometry")]
-    [InlineData("""{"type":"FeatureCollection","features":[]}""", "no features")]
-    public async Task HonuaLayerSink_ReplaceWithNoFeatureToLoad_KeepsTheEarlierRows(string input, string reason)
+        """, "left unchanged", "all 2 input feature(s) had no geometry")]
+    [InlineData("""{"type":"FeatureCollection","features":[]}""", "rows were kept", "no features")]
+    public async Task HonuaLayerSink_ReplaceWithNoFeatureToLoad_KeepsTheEarlierRows(
+        string input, string expectedOutcome, string reason)
     {
         await LetTheSinkReplaceTheTableAsync();
 
@@ -31,7 +32,7 @@ public sealed partial class LayerSinkExecutionProofTests
 
         AssertRow(await Read(), "A", 5, -5, 6, null);
         replaced.Result.Status.Should().Be(ExecutionJobStatus.Failed);
-        replaced.Result.ErrorMessage.Should().Contain("rows were kept").And.Contain(reason);
+        replaced.Result.ErrorMessage.Should().Contain(expectedOutcome).And.Contain(reason);
         replaced.Artifacts.Should().BeEmpty();
     }
 
