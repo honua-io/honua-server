@@ -1429,7 +1429,7 @@ internal sealed partial class GeometryServiceHandler(
             },
             async points => (await ProjectItemsAsync(points, new ProjectionSrids(4326, parameters.SR), ct).ConfigureAwait(false))
                 .Select(static point => ReadPoint(point))
-                .Select(static point => new[] { point.X, point.Y })
+                .Select(static point => ValidateFiniteCoordinatePair(point.X, point.Y))
                 .ToArray()).ConfigureAwait(false);
 
         var response = new GeometryServiceFromGeoCoordinateStringResponse { Coordinates = coordinates };
@@ -1439,6 +1439,16 @@ internal sealed partial class GeometryServiceHandler(
             response,
             GeometryServiceJsonContext.Default.GeometryServiceFromGeoCoordinateStringResponse,
             contentType: "application/json");
+    }
+
+    private static double[] ValidateFiniteCoordinatePair(double x, double y)
+    {
+        if (!double.IsFinite(x) || !double.IsFinite(y))
+        {
+            throw new ArgumentException("Decoded coordinates are not finite.");
+        }
+
+        return [x, y];
     }
 
     private static string FormatGridReference(Point point, ToGeoCoordinateStringParameters parameters)
@@ -2598,6 +2608,11 @@ internal sealed partial class GeometryServiceHandler(
             distance = meters / GroundLengthUnitMeters(parameters.DistanceUnit, spatialContext);
         }
 
+        if (!double.IsFinite(distance))
+        {
+            throw new ArgumentException("Computed distance is not finite.");
+        }
+
         var response = new GeometryServiceDistanceResponse { Distance = distance };
         GeometryServiceLog.MeasurementOperationCompleted(_logger, "distance", 1);
         scope.SetSuccess(1);
@@ -2650,6 +2665,9 @@ internal sealed partial class GeometryServiceHandler(
             geometries2[j] = ReadGeometry(parameters.Geometries2Json[j]);
         }
 
+        parameters.OverlayBudget.CheckRequestVertices(geometries1);
+        parameters.OverlayBudget.CheckRequestVertices(geometries2);
+
         var matches = new List<GeometryServiceRelationPair>();
         for (var i = 0; i < geometries1.Length; i++)
         {
@@ -2659,7 +2677,8 @@ internal sealed partial class GeometryServiceHandler(
             ct.ThrowIfCancellationRequested();
             for (var j = 0; j < geometries2.Length; j++)
             {
-                parameters.OverlayBudget.Check(geometries1[i], geometries2[j]);
+                ct.ThrowIfCancellationRequested();
+                parameters.OverlayBudget.CheckCumulative(geometries1[i], geometries2[j]);
                 if (EvaluateRelation(parameters.Relation, parameters.RelationParam, geometries1[i], geometries2[j]))
                 {
                     matches.Add(new GeometryServiceRelationPair { Geometry1Index = i, Geometry2Index = j });
@@ -3166,6 +3185,11 @@ internal sealed partial class GeometryServiceHandler(
         var perimeter = string.IsNullOrWhiteSpace(parameters.LengthUnit)
             ? meters.Perimeter / defaultUnitMeters
             : ConvertLengthFromMeters(meters.Perimeter, parameters.LengthUnit);
+        if (!double.IsFinite(area) || !double.IsFinite(perimeter))
+        {
+            throw new ArgumentException("Computed area or length is not finite.");
+        }
+
         return new AreaMeasurement(area, perimeter);
     }
 
@@ -3199,13 +3223,30 @@ internal sealed partial class GeometryServiceHandler(
                 {
                     var projected = await ProjectItemsAsync(wkbs, new ProjectionSrids(parameters.SR, 4326), ct).ConfigureAwait(false);
                     var lengths = await _operationService.LengthManyAsync(projected, 4326, ct).ConfigureAwait(false);
-                    return lengths.Select(length => ConvertLengthFromMeters(length, parameters.LengthUnit)).ToArray();
+                    return lengths
+                        .Select(length => ConvertSpheroidLengthFromMeters(length, parameters, spatialContext))
+                        .ToArray();
                 }).ConfigureAwait(false);
 
         var response = new GeometryServiceLengthResponse { Lengths = values };
         GeometryServiceLog.MeasurementOperationCompleted(_logger, "length", values.Length);
         scope.SetSuccess(values.Length);
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceLengthResponse, contentType: "application/json");
+    }
+
+    private static double ConvertSpheroidLengthFromMeters(
+        double meters,
+        MeasurementParameters parameters,
+        MeasurementSpatialContext spatialContext)
+    {
+        var divisor = string.IsNullOrWhiteSpace(parameters.LengthUnit)
+            && parameters.CalculationType == MeasurementCalculationType.Ground
+            ? 1d
+            : GroundLengthUnitMeters(parameters.LengthUnit, spatialContext);
+        var converted = meters / divisor;
+        return double.IsFinite(converted)
+            ? converted
+            : throw new ArgumentException("Computed length is not finite.");
     }
 
     private double MeasurePlanarLength(

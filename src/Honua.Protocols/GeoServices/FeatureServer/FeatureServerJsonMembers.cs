@@ -16,7 +16,9 @@ internal static class FeatureServerJsonMembers
             : null;
 
     public static double? ReadNumber(JsonElement value)
-        => value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) ? number : null;
+        => value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && double.IsFinite(number)
+            ? number
+            : null;
 
     public static double? ReadNumber(JsonElement parent, string member)
         => parent.TryGetProperty(member, out var value) ? ReadNumber(value) : null;
@@ -27,9 +29,4 @@ internal static class FeatureServerJsonMembers
            value.TryGetInt32(out var number)
             ? number
             : null;
-
-    public static bool HasMemberOfOtherKind(JsonElement parent, string member, JsonValueKind expected)
-        => parent.TryGetProperty(member, out var value) &&
-           value.ValueKind != JsonValueKind.Null &&
-           value.ValueKind != expected;
 }
