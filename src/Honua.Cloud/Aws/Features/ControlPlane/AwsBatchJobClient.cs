@@ -216,24 +216,38 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
         JobDefinition definition, IReadOnlyList<AwsBatchEnvironmentOverride> overrides)
     {
         var container = definition.ContainerProperties;
+        var hasInvalidTmpfs = container?.LinuxParameters?.Tmpfs is { Count: > 0 } tmpfsEntries
+            && !AreTmpfsEntriesValid(tmpfsEntries, new HashSet<string>(StringComparer.Ordinal));
         if (definition.PlatformCapabilities is not { Count: 1 } ||
             !string.Equals(definition.PlatformCapabilities[0].ToString(), "FARGATE", StringComparison.Ordinal) ||
             definition.EcsProperties is not null || definition.EksProperties is not null || definition.NodeProperties is not null ||
             container is null || !string.IsNullOrWhiteSpace(container.JobRoleArn) ||
-            container.Privileged == true || container.User is not "1001" and not "1001:1001" ||
+            container.Privileged == true || container.ReadonlyRootFilesystem == false ||
+            container.User is not "1001" and not "1001:1001" ||
+            container.Command is { Count: > 0 } ||
             container.Secrets is { Count: > 0 } || container.Volumes is { Count: > 0 } ||
-            container.Environment?.Any(entry =>
-                IsCredentialEnvironmentName(entry.Name, entry.Value)
-                || IsDangerousGpuEnvironmentName(entry.Name)
-                || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)) == true ||
-            overrides.Any(entry =>
-                IsCredentialEnvironmentName(entry.Name, entry.Value)
-                || IsDangerousGpuEnvironmentName(entry.Name)
-                || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)))
+            container.MountPoints is { Count: > 0 } ||
+            container.LinuxParameters?.Devices is { Count: > 0 } || hasInvalidTmpfs ||
+            HasForbiddenCustomCodeEnvironment(container.Environment, overrides))
         {
-            throw new InvalidOperationException("Custom-code execution requires Fargate, the sanctioned non-root user, no task role, no mounted volumes or injected secrets, and no cloud credential, token, proxy, or loader environment.");
+            throw new InvalidOperationException(
+                "Custom-code execution requires Fargate, the sanctioned non-root user, no task role, "
+                + "no command overrides, no host devices, no mounted volumes or injected secrets, "
+                + "hardened tmpfs mount options, and no cloud credential, token, proxy, or loader environment.");
         }
     }
+
+    private static bool HasForbiddenCustomCodeEnvironment(
+        List<Amazon.Batch.Model.KeyValuePair>? definitionEnv,
+        IReadOnlyList<AwsBatchEnvironmentOverride> overrides)
+        => definitionEnv?.Any(entry =>
+                IsCredentialEnvironmentName(entry.Name, entry.Value)
+                || IsDangerousGpuEnvironmentName(entry.Name)
+                || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)) == true
+           || overrides.Any(entry =>
+                IsCredentialEnvironmentName(entry.Name, entry.Value)
+                || IsDangerousGpuEnvironmentName(entry.Name)
+                || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase));
 
     internal static void ValidateCredentialFreeGpuDefinition(
         JobDefinition definition,
@@ -296,80 +310,16 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
 
     private static bool HasValidEphemeralScratch(ContainerProperties? container)
     {
-        if (container is null)
+        if (container is null
+            || container.Volumes is { Count: > 0 }
+            || container.MountPoints is { Count: > 0 }
+            || container.LinuxParameters?.Tmpfs is not { Count: > 0 } tmpfsEntries)
         {
             return false;
         }
 
         var writablePaths = new HashSet<string>(StringComparer.Ordinal);
-        if (container.LinuxParameters?.Tmpfs is { Count: > 0 } tmpfsEntries)
-        {
-            foreach (var entry in tmpfsEntries)
-            {
-                if (entry is null || entry.Size is not (> 0 and <= 65_536))
-                {
-                    return false;
-                }
-
-                var path = NormalizeContainerPath(entry.ContainerPath);
-                if (!IsAllowedScratchMountPath(path))
-                {
-                    return false;
-                }
-
-                if (entry.MountOptions?.Any(static opt =>
-                    string.Equals(opt, "exec", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(opt, "suid", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(opt, "dev", StringComparison.OrdinalIgnoreCase)) == true)
-                {
-                    return false;
-                }
-
-                writablePaths.Add(path);
-            }
-        }
-
-        var ephemeralVolumes = new HashSet<string>(StringComparer.Ordinal);
-        if (container.Volumes is { Count: > 0 } volumes)
-        {
-            foreach (var volume in volumes)
-            {
-                if (volume is null
-                    || string.IsNullOrWhiteSpace(volume.Name)
-                    || !string.IsNullOrWhiteSpace(volume.Host?.SourcePath)
-                    || volume.EfsVolumeConfiguration is not null)
-                {
-                    return false;
-                }
-
-                ephemeralVolumes.Add(volume.Name);
-            }
-        }
-
-        if (container.MountPoints is { Count: > 0 } mounts)
-        {
-            foreach (var mount in mounts)
-            {
-                if (mount is null
-                    || string.IsNullOrWhiteSpace(mount.SourceVolume)
-                    || !ephemeralVolumes.Contains(mount.SourceVolume))
-                {
-                    return false;
-                }
-
-                var path = NormalizeContainerPath(mount.ContainerPath);
-                if (!IsAllowedScratchMountPath(path))
-                {
-                    return false;
-                }
-
-                if (mount.ReadOnly != true)
-                {
-                    writablePaths.Add(path);
-                }
-            }
-        }
-        else if (ephemeralVolumes.Count > 0)
+        if (!AreTmpfsEntriesValid(tmpfsEntries, writablePaths))
         {
             return false;
         }
@@ -378,11 +328,102 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             || (writablePaths.Contains("/work/out") && writablePaths.Contains("/work/models"));
     }
 
+    private static bool AreTmpfsEntriesValid(List<Tmpfs> tmpfsEntries, HashSet<string> writablePaths)
+    {
+        foreach (var entry in tmpfsEntries)
+        {
+            if (entry is null || entry.Size is not (> 0 and <= 65_536))
+            {
+                return false;
+            }
+
+            var path = NormalizeContainerPath(entry.ContainerPath);
+            if (!IsAllowedScratchMountPath(path) || !HasRequiredTmpfsMountOptions(entry.MountOptions))
+            {
+                return false;
+            }
+
+            writablePaths.Add(path);
+        }
+
+        return true;
+    }
+
+    private static bool HasRequiredTmpfsMountOptions(List<string>? mountOptions)
+    {
+        if (mountOptions is null || mountOptions.Count == 0)
+        {
+            return false;
+        }
+
+        var hasNoExec = false;
+        var hasNoSuid = false;
+        var hasNoDev = false;
+        foreach (var opt in mountOptions)
+        {
+            if (string.Equals(opt, "exec", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(opt, "suid", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(opt, "dev", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            hasNoExec |= string.Equals(opt, "noexec", StringComparison.OrdinalIgnoreCase);
+            hasNoSuid |= string.Equals(opt, "nosuid", StringComparison.OrdinalIgnoreCase);
+            hasNoDev |= string.Equals(opt, "nodev", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return hasNoExec && hasNoSuid && hasNoDev;
+    }
+
     private static string NormalizeContainerPath(string? path)
         => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Trim().TrimEnd('/');
 
     private static bool IsAllowedScratchMountPath(string normalizedPath)
         => normalizedPath is "/work" or "/work/out" or "/work/models" or "/work/src" or "/tmp";
+
+    private static readonly HashSet<string> DangerousBatchEnvironmentNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "LD_AUDIT",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONHOME",
+        "PYTHONUSERBASE",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "GDAL_HTTP_PROXY",
+        "GDAL_DRIVER_PATH",
+        "GDAL_CONFIG_FILE",
+        "CURL_CA_BUNDLE",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "NODE_OPTIONS",
+        "NODE_EXTRA_CA_CERTS",
+        "DOTNET_STARTUP_HOOKS",
+        "DOTNET_ADDITIONAL_DEPS",
+        "DOTNET_SHARED_STORE",
+        "BASH_ENV",
+        "ENV",
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "RUBYOPT",
+        "PERL5OPT",
+    };
+
+    private static readonly string[] DangerousBatchEnvironmentPrefixes =
+    [
+        "LD_",
+        "DYLD_",
+        "CORECLR_",
+        "COMPLUS_",
+        "PIP_",
+        "GIT_",
+    ];
 
     internal static bool IsCredentialEnvironmentName(string name, string? value = null)
         => (name.StartsWith("AWS_", StringComparison.OrdinalIgnoreCase) &&
@@ -394,14 +435,27 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             name is "CLOUDSDK_CONFIG";
 
     internal static bool IsDangerousGpuEnvironmentName(string name)
-        => name.Equals("LD_PRELOAD", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("LD_LIBRARY_PATH", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("PYTHONPATH", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("HTTPS_PROXY", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("HTTP_PROXY", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("ALL_PROXY", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("GDAL_HTTP_PROXY", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("CURL_CA_BUNDLE", StringComparison.OrdinalIgnoreCase);
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        if (DangerousBatchEnvironmentNames.Contains(name))
+        {
+            return true;
+        }
+
+        foreach (var prefix in DangerousBatchEnvironmentPrefixes)
+        {
+            if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public async Task<AwsBatchJobState?> DescribeJobAsync(
         string jobId,

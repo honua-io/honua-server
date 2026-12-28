@@ -13,7 +13,6 @@ using NSubstitute.ExceptionExtensions;
 
 namespace Honua.Server.Tests.Features.FileStorage;
 
-[Collection("Unit")]
 public sealed class LocalFileStorageDeleteErrorTests : IDisposable
 {
     private readonly string _testBasePath;

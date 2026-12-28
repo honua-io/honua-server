@@ -291,8 +291,11 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
                 return JsonValue.Create(Convert.ToInt64(value, CultureInfo.InvariantCulture));
             case ulong unsigned:
                 return JsonValue.Create(unsigned);
-            case float or double or decimal:
-                return JsonValue.Create(Convert.ToDouble(value, CultureInfo.InvariantCulture));
+            case float or double:
+                var number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                return double.IsFinite(number) ? JsonValue.Create(number) : null;
+            case decimal decimalValue:
+                return JsonValue.Create(decimalValue);
             default:
                 return JsonValue.Create(Convert.ToString(value, CultureInfo.InvariantCulture));
         }

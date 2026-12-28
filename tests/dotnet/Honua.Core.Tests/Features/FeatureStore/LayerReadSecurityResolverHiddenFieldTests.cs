@@ -110,6 +110,108 @@ public sealed class LayerReadSecurityResolverHiddenFieldTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ApplyAsync_PolicyMaskOnFieldWhoseSourceColumnShadowsVisiblePublishedField_DoesNotMaskVisibleField()
+    {
+        var resource = CreateShadowedSourceColumnResource();
+        var resolver = new LayerReadSecurityResolver(
+            new FixedGraphProvider(BuildSnapshot(resource, [])),
+            filterExpressionService: null,
+            rlsFilterSource: null,
+            fieldMaskSource: new FixedFieldMaskSource(["staff_priority", "secret_note"]));
+        var query = new FeatureQuery
+        {
+            OrderBy = [new OrderByClause("priority", ascending: true)],
+        };
+
+        var applied = await resolver.ApplyAsync(resource, query, CancellationToken.None);
+
+        applied.EnforcedMaskedFields.Should().NotBeNull();
+        applied.EnforcedMaskedFields!.Value.Should().BeEquivalentTo(
+            ["staff_priority", "secret_note", "raw_secret_note"]);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ApplyAsync_HiddenFieldWhoseSourceColumnShadowsVisiblePublishedField_DoesNotMaskVisibleField()
+    {
+        var baseResource = CreateShadowedSourceColumnResource();
+        var resource = baseResource with
+        {
+            SchemaFields =
+            [
+                .. baseResource.SchemaFields.Select(field =>
+                    field.Name == "staff_priority" ? field with { Hidden = true } : field)
+            ]
+        };
+        var resolver = new LayerReadSecurityResolver(
+            new FixedGraphProvider(BuildSnapshot(resource, [])),
+            filterExpressionService: null,
+            rlsFilterSource: null,
+            fieldMaskSource: null);
+        var query = new FeatureQuery
+        {
+            OrderBy = [new OrderByClause("priority", ascending: true)],
+        };
+
+        var applied = await resolver.ApplyAsync(resource, query, CancellationToken.None);
+
+        applied.EnforcedMaskedFields.Should().NotBeNull();
+        applied.EnforcedMaskedFields!.Value.Should().BeEquivalentTo(["staff_priority"]);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ApplyAsync_PolicyMaskOnShadowedPublishedField_WithholdsUnshadowedSourceColumn()
+    {
+        var resource = CreateShadowedSourceColumnResource();
+        var resolver = new LayerReadSecurityResolver(
+            new FixedGraphProvider(BuildSnapshot(resource, [])),
+            filterExpressionService: null,
+            rlsFilterSource: null,
+            fieldMaskSource: new FixedFieldMaskSource(["priority"]));
+
+        var applied = await resolver.ApplyAsync(
+            resource,
+            new FeatureQuery { OrderBy = [new OrderByClause("staff_priority", ascending: true)] },
+            CancellationToken.None);
+        applied.EnforcedMaskedFields.Should().NotBeNull();
+        applied.EnforcedMaskedFields!.Value.Should().BeEquivalentTo(["priority", "display_priority"]);
+
+        var rejectPublished = () => resolver.ApplyAsync(
+            resource,
+            new FeatureQuery { OrderBy = [new OrderByClause("priority", ascending: true)] },
+            CancellationToken.None);
+        var rejectPhysical = () => resolver.ApplyAsync(
+            resource,
+            new FeatureQuery { OrderBy = [new OrderByClause("display_priority", ascending: true)] },
+            CancellationToken.None);
+        await rejectPublished.Should().ThrowAsync<MaskedFieldReferenceException>();
+        await rejectPhysical.Should().ThrowAsync<MaskedFieldReferenceException>();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ApplyAsync_PolicyMaskOnUnshadowedPhysicalColumn_WithholdsLogicalFieldWithoutBlockingShadowedPublishedField()
+    {
+        var resource = CreateShadowedSourceColumnResource();
+        var resolver = new LayerReadSecurityResolver(
+            new FixedGraphProvider(BuildSnapshot(resource, [])),
+            filterExpressionService: null,
+            rlsFilterSource: null,
+            fieldMaskSource: new FixedFieldMaskSource(["staff_priority", "raw_secret_note"]));
+
+        var applied = await resolver.ApplyAsync(
+            resource,
+            new FeatureQuery { OrderBy = [new OrderByClause("priority", ascending: true)] },
+            CancellationToken.None);
+
+        applied.EnforcedMaskedFields.Should().NotBeNull();
+        applied.EnforcedMaskedFields!.Value.Should().BeEquivalentTo(
+            ["staff_priority", "raw_secret_note", "secret_note"]);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ResolveEnforcedSqlFilterForOnlyLayerAsync_AppliesSingleLayerAndFailsClosedWhenAmbiguous()
     {
         var resource = CreateHiddenFieldResource();
@@ -142,6 +244,19 @@ public sealed class LayerReadSecurityResolverHiddenFieldTests
         scopedFilter.Should().NotBeNull();
         scopedFilter!.Parameters.Should().Equal("region = 'south'", "alice");
     }
+
+    private static MetadataV2Object CreateShadowedSourceColumnResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res-shadow", Name = "shadowed_items" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        StorageBindingIds = ["binding-hidden"],
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "staff_priority", SourceColumn = "priority", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "priority", SourceColumn = "display_priority", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "secret_note", SourceColumn = "raw_secret_note", Type = MetadataV2FieldType.String },
+        ],
+    };
 
     private static MetadataV2Object CreateHiddenFieldResource() => new()
     {
@@ -207,6 +322,12 @@ public sealed class LayerReadSecurityResolverHiddenFieldTests
     {
         public Task<SqlFragment?> ResolveAsync(MetadataV2Object resource, CancellationToken cancellationToken)
             => Task.FromResult(fragment);
+    }
+
+    private sealed class FixedFieldMaskSource(ImmutableArray<string> fields) : IFieldMaskSource
+    {
+        public Task<ImmutableArray<string>> ResolveAsync(MetadataV2Object resource, CancellationToken cancellationToken)
+            => Task.FromResult(fields);
     }
 
     private sealed class ConstantFilterService : IFilterExpressionService

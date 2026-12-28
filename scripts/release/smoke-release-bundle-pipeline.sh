@@ -37,15 +37,32 @@ jq -r '.sdk[].id' "$REGISTRY" | while read -r id; do
 done
 
 echo
-echo "Validating: collect-evidence merges registry + results with consistent counts"
-"$COLLECT" --registry "$REGISTRY" --integration "$W/integration.ndjson" --sdk "$W/sdk.ndjson" --output "$W/evidence.json" >/dev/null
+echo "Validating: collect-evidence merges registry + results with consistent counts and validates GA capability evidence"
+python3 "$REPO_ROOT/scripts/ci/generate-capability-matrix.py" --output "$W/capability-matrix.v1.json" >/dev/null
+"$COLLECT" --registry "$REGISTRY" --integration "$W/integration.ndjson" --sdk "$W/sdk.ndjson" \
+  --capability-matrix "$W/capability-matrix.v1.json" --output "$W/evidence.json" >/dev/null
 exp_gates="$(jq -r '[.integration[] | select(.id|startswith("server-"))] | length' "$REGISTRY")"
 got_gates="$(jq -r '.releaseGates | length' "$W/evidence.json")"
 [[ "$exp_gates" == "$got_gates" ]] || { echo "[ERROR] releaseGates count $got_gates != registry server-* $exp_gates" >&2; exit 1; }
 exp_lanes="$(jq -r '(.sdk|length) + (.repositoryLanes|length) + ([.integration[]|select(.id|startswith("server-")|not)]|length)' "$REGISTRY")"
 got_lanes="$(jq -r '.repositoryLanes | length' "$W/evidence.json")"
 [[ "$exp_lanes" == "$got_lanes" ]] || { echo "[ERROR] repositoryLanes count $got_lanes != registry sdk+lanes $exp_lanes" >&2; exit 1; }
-echo "[OK] evidence merged (gates=$got_gates lanes=$got_lanes)"
+jq -e '.releaseLaneCriteria[] | select(.id=="capability-ga-evidence" and .conclusion=="success")' "$W/evidence.json" >/dev/null \
+  || { echo "[ERROR] capability-ga-evidence criterion missing or not success" >&2; exit 1; }
+echo "[OK] evidence merged (gates=$got_gates lanes=$got_lanes, capability-ga-evidence=success)"
+
+echo
+echo "Validating: collect-evidence fails closed when a GA capability has an unknown required interop cell"
+jq '(.capabilities[] | select(.key=="serve.wms") | .interop[0].freshness) = {"state":"unknown","ageDays":null,"runDate":null}' \
+  "$W/capability-matrix.v1.json" > "$W/broken-matrix.json"
+if "$COLLECT" --registry "$REGISTRY" --integration "$W/integration.ndjson" --sdk "$W/sdk.ndjson" \
+  --capability-matrix "$W/broken-matrix.json" --output "$W/broken-evidence.json" >"$W/broken-matrix.log" 2>&1; then
+  echo "[ERROR] collect-evidence accepted a capability matrix with an unknown required GA evidence cell" >&2
+  exit 1
+fi
+grep -q 'required interop cell' "$W/broken-matrix.log" \
+  || { echo "[ERROR] capability matrix rejection did not name the failing required interop cell" >&2; exit 1; }
+echo "[OK] unknown required GA evidence cell rejected fail-closed"
 
 
 echo

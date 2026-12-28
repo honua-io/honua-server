@@ -20,7 +20,8 @@ public static partial class RasterRenderSpecQueryBinder
         {
             return ParseValue<IReadOnlyList<RasterRescaleRange>?>.Fail(
                 RasterRenderErrorCodes.UnsupportedParameter,
-                $"Parameter 'rescale' supports at most {RasterRenderSpec.MaxRescaleEntries} entries.");
+                $"Parameter 'rescale' supports at most {RasterRenderSpec.MaxRescaleEntries} entries.",
+                ["rescale"]);
         }
 
         var list = new RasterRescaleRange[raw.Count];
@@ -32,7 +33,10 @@ public static partial class RasterRenderSpecQueryBinder
                 !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var max) ||
                 !double.IsFinite(min) || !double.IsFinite(max))
             {
-                return ParseValue<IReadOnlyList<RasterRescaleRange>?>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid rescale range '{raw[i]}'.");
+                return ParseValue<IReadOnlyList<RasterRescaleRange>?>.Fail(
+                    RasterRenderErrorCodes.InvalidParameter,
+                    $"Invalid rescale range '{raw[i]}'.",
+                    ["rescale"]);
             }
 
             list[i] = new RasterRescaleRange(min, max);
@@ -55,7 +59,7 @@ public static partial class RasterRenderSpecQueryBinder
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
         {
-            return ParseValue<ParsedColormap>.Fail(RasterRenderErrorCodes.InvalidParameter, "Invalid inline colormap JSON.");
+            return ParseValue<ParsedColormap>.Fail(RasterRenderErrorCodes.InvalidParameter, "Invalid inline colormap JSON.", ["colormap"]);
         }
     }
 
@@ -147,7 +151,7 @@ public static partial class RasterRenderSpecQueryBinder
 
         return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
             ? ParseValue<double?>.Ok(value)
-            : ParseValue<double?>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid nodata value '{raw}'.");
+            : ParseValue<double?>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid nodata value '{raw}'.", ["nodata"]);
     }
 
     private static ParseValue<RasterResampling> ParseResampling(string? raw)
@@ -161,7 +165,7 @@ public static partial class RasterRenderSpecQueryBinder
         {
             "nearest" => ParseValue<RasterResampling>.Ok(RasterResampling.Nearest),
             "bilinear" => ParseValue<RasterResampling>.Ok(RasterResampling.Bilinear),
-            _ => ParseValue<RasterResampling>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid resampling value '{raw}'."),
+            _ => ParseValue<RasterResampling>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid resampling value '{raw}'.", ["resampling"]),
         };
     }
 
@@ -174,7 +178,7 @@ public static partial class RasterRenderSpecQueryBinder
 
         return bool.TryParse(raw[0].Trim(), out var parsed)
             ? ParseValue<bool>.Ok(parsed)
-            : ParseValue<bool>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid returnMask value '{raw[0]}'.");
+            : ParseValue<bool>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid returnMask value '{raw[0]}'.", ["returnMask"]);
     }
 
     private static ParseValue<JsonElement?> ParseAlgorithmParams(IReadOnlyList<string> raw)
@@ -194,7 +198,7 @@ public static partial class RasterRenderSpecQueryBinder
         }
         catch (Exception unreadable) when (unreadable is JsonException or InvalidOperationException)
         {
-            return ParseValue<JsonElement?>.Fail(RasterRenderErrorCodes.InvalidParameter, "Invalid algorithmParams JSON.");
+            return ParseValue<JsonElement?>.Fail(RasterRenderErrorCodes.InvalidParameter, "Invalid algorithmParams JSON.", ["algorithmParams"]);
         }
     }
 
@@ -212,7 +216,7 @@ public static partial class RasterRenderSpecQueryBinder
             "webp" => ParseValue<RasterOutputFormat>.Ok(RasterOutputFormat.Webp),
             "tif" => ParseValue<RasterOutputFormat>.Ok(RasterOutputFormat.Tif),
             "npy" => ParseValue<RasterOutputFormat>.Ok(RasterOutputFormat.Npy),
-            _ => ParseValue<RasterOutputFormat>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid format value '{raw}'."),
+            _ => ParseValue<RasterOutputFormat>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid format value '{raw}'.", ["format"]),
         };
     }
 }

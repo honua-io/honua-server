@@ -27,6 +27,11 @@ public sealed class InMemoryOidcProviderProbeTests
         var result = await store.TestProviderAsync(created.ProviderId, CancellationToken.None);
 
         Assert.False(result.IsReachable);
+        var stored = await store.GetProviderAsync(created.ProviderId, CancellationToken.None);
+        Assert.NotNull(stored);
+        Assert.False(stored.IsHealthy);
+        Assert.Equal(result.TestedAt, stored.LastHealthCheck);
+        Assert.Equal(created.UpdatedAt, stored.UpdatedAt);
     }
 
     [UnitTest]
@@ -46,11 +51,19 @@ public sealed class InMemoryOidcProviderProbeTests
             Assert.Equal(1, handler.Calls);
             Assert.Contains("/.well-known/openid-configuration", handler.LastUri!.AbsolutePath, StringComparison.Ordinal);
             Assert.Contains(providers, provider => provider.ClientId == "client-1" && provider.Enabled);
+            var healthy = await store.GetProviderAsync(created.ProviderId, CancellationToken.None);
+            Assert.NotNull(healthy);
+            Assert.True(healthy.IsHealthy);
+            Assert.Equal(reachable.TestedAt, healthy.LastHealthCheck);
 
             handler.Status = HttpStatusCode.InternalServerError;
             var failed = await store.TestProviderAsync(created.ProviderId, CancellationToken.None);
             Assert.False(failed.IsReachable);
             Assert.Equal(2, handler.Calls);
+            var unhealthy = await store.GetProviderAsync(created.ProviderId, CancellationToken.None);
+            Assert.NotNull(unhealthy);
+            Assert.False(unhealthy.IsHealthy);
+            Assert.Equal(failed.TestedAt, unhealthy.LastHealthCheck);
         }
         finally
         {

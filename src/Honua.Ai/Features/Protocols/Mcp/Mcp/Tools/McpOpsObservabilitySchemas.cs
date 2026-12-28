@@ -120,6 +120,35 @@ internal static class McpOpsObservabilitySchemas
         }
         """);
 
+    public static readonly JsonElement OpsRecentErrorsInputSchema = Parse(
+        """
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": ["all", "errors", "slowQueries"],
+              "description": "Defaults to all; restrict to errors or slowQueries."
+            },
+            "service": {
+              "type": "string",
+              "description": "Optional service name filter."
+            },
+            "layerId": {
+              "type": "string",
+              "description": "Optional layer identifier filter."
+            },
+            "pageSize": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "Maximum number of rows returned per list (default 50, max 200)."
+            }
+          },
+          "additionalProperties": false
+        }
+        """);
+
     public static readonly JsonElement OpsHealthOutputSchema = Parse(
         """
         {
@@ -216,6 +245,44 @@ internal static class McpOpsObservabilitySchemas
                 "type": "object",
                 "additionalProperties": true,
                 "required": ["eventId", "kind", "severity", "occurredAt", "title"]
+              }
+            },
+            "partialResult": {
+              "type": "boolean"
+            },
+            "sourceErrors": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            }
+          }
+        }
+        """);
+
+    public static readonly JsonElement OpsRecentErrorsOutputSchema = Parse(
+        """
+        {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["generatedAt", "errors", "slowQueries"],
+          "properties": {
+            "generatedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "errors": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": ["recordedAt", "statusCode", "message", "errorType", "layerIds"]
+              }
+            },
+            "slowQueries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": ["recordedAt", "queryType", "durationMs", "layerIds"]
               }
             },
             "partialResult": {

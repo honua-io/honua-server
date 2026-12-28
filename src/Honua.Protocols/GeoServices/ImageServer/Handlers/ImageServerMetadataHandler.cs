@@ -54,6 +54,49 @@ internal sealed class ImageServerMetadataHandler
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    private readonly record struct ServiceStatisticsInput()
+    {
+        public required int LayerId { get; init; }
+        public required RasterInfo[] Rasters { get; init; }
+        public required RasterInfo ReferenceRaster { get; init; }
+        public required long[] RasterIds { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+    }
+
+    private Task<RasterStatistics[]> ResolveServiceStatisticsAsync(
+        HttpContext context,
+        ServiceStatisticsInput input,
+        CancellationToken cancellationToken)
+    {
+        var statisticsScope = ImageServerStatisticsBudget.CaptureScope(context);
+        return ImageServerStatisticsBudget.ResolveAsync(
+            new ImageServerStatisticsBudget.StatisticsBackfillRequest<RasterStatistics>
+            {
+                ScopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>(),
+                OperationKey = ImageServerStatisticsBudget.CreateStatisticsOperationKey(
+                    new ImageServerStatisticsBudget.StatisticsOperationKey
+                    {
+                        SchemaName = statisticsScope.SchemaName,
+                        LayerId = input.LayerId,
+                        RasterIds = input.RasterIds,
+                        MergeStrategy = input.MergeStrategy,
+                        TenantId = statisticsScope.TenantId,
+                    }),
+                Scope = statisticsScope,
+                Operation = (services, ct) =>
+                {
+                    var rasterStore = services.GetRequiredService<IRasterStore>();
+                    return input.Rasters.Length == 1
+                        ? rasterStore.GetStatisticsAsync(input.LayerId, input.ReferenceRaster.Id, cancellationToken: ct)
+                        : rasterStore.GetMosaicStatisticsAsync(
+                            input.LayerId, input.RasterIds, input.MergeStrategy, cancellationToken: ct);
+                },
+                OnBudgetExceeded = ImageServerStatisticsBudget.MarkResponseIncomplete(context.Response, _logger, input.LayerId),
+                Budget = ImageServerStatisticsBudget.Timeout,
+            },
+            cancellationToken);
+    }
+
     public async Task<IResult> GetServiceInfoAsync(
         HttpContext context,
         int layerId,
@@ -115,25 +158,19 @@ internal sealed class ImageServerMetadataHandler
             // than this request's own host-level deadline, which would otherwise hang
             // the whole metadata response instead of just omitting statistics.
             var rasterIds = rasters.Select(r => r.Id).ToArray();
-            var schemaName = context.RequestServices.GetService<ISchemaContext>()?.CurrentSchema;
-            RasterStatistics[] statistics = cogs.FromCogs ? [] : await ImageServerStatisticsBudget.ResolveAsync(
-                context.RequestServices.GetRequiredService<IServiceScopeFactory>(),
-                ImageServerStatisticsBudget.CreateStatisticsOperationKey(
-                    schemaName, layerId, rasterIds, mergeStrategy),
-                schemaName,
-                (services, ct) =>
-                {
-                    var rasterStore = services.GetRequiredService<IRasterStore>();
-                    return rasters.Length == 1
-                        ? rasterStore.GetStatisticsAsync(layerId, referenceRaster.Id, cancellationToken: ct)
-                        : rasterStore.GetMosaicStatisticsAsync(
-                            layerId,
-                            rasterIds,
-                            mergeStrategy,
-                            cancellationToken: ct);
-                },
-                onBudgetExceeded: ImageServerStatisticsBudget.MarkResponseIncomplete(context.Response, _logger, layerId),
-                cancellationToken);
+            RasterStatistics[] statistics = cogs.FromCogs
+                ? []
+                : await ResolveServiceStatisticsAsync(
+                    context,
+                    new ServiceStatisticsInput
+                    {
+                        LayerId = layerId,
+                        Rasters = rasters,
+                        ReferenceRaster = referenceRaster,
+                        RasterIds = rasterIds,
+                        MergeStrategy = mergeStrategy,
+                    },
+                    cancellationToken);
 
             // A registered multidimensional coverage is the raster the slices come from.
             // Describe that grid instead of a co-registered base raster.
@@ -182,7 +219,7 @@ internal sealed class ImageServerMetadataHandler
                 // (notably the GSR client SDKs, which calls
                 // fields.find(...) during ImageryLayer.load) get a non-null fields
                 // array with the OID field they expect.
-                Fields = ImageServerCatalogFields.Schema(),
+                Fields = ImageServerCatalogFields.Schema(maskedFields),
                 ObjectIdField = "OBJECTID",
                 Extent = BuildExtent(extent.Value),
                 // The native .NET ImageServiceRaster.LoadAsync reads fullExtent /

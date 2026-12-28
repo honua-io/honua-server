@@ -112,6 +112,95 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         gate.GetPressure().InFlight.Should().Be(0);
     }
 
+    [IntegrationTest]
+    public async Task CountAsync_BoundSourceCancelActiveQueuedCount_ReleasesSlotAndRestoresBoundBackend()
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.Polygon);
+        using var gate = CreateCountGate();
+        using var primary = CreateGatedProvider(gate);
+        using var cache = new SecureConnectionDataSourceCache(new ConfigurationBuilder().Build());
+        var baseline = await ConfigureSinglePoolBoundSourceAsync(cache, primary);
+        var query = OrderedViewport(49, 2) with { Limit = 201 };
+
+        await using var blocker = await fixture.DataSource.OpenConnectionAsync();
+        await CreateBlockingViewAsync(blocker);
+        await using var transaction = await blocker.BeginTransactionAsync();
+        await LockCountBackendAsync(blocker, transaction);
+
+        using var cancellation = new CancellationTokenSource();
+        var reader = CreateReader("blocking_shapes", Reads.OnePass);
+        var (count, next) = await StartQueuedCountAsync(gate, () => reader.CountAsync(1, query, cancellation.Token));
+        try
+        {
+            await WaitForBlockedCountAsync(transaction, baseline.Pid, count);
+        }
+        finally
+        {
+            await CancelAndAssertCountAsync(cancellation, count);
+        }
+
+        await AssertCountSlotReleasedAsync(gate, next);
+        await transaction.RollbackAsync();
+        (await ReadBoundBackendSettingsAsync()).Should().Be(baseline);
+        (await reader.CountAsync(1, query)).Should().Be(150);
+        gate.GetPressure().InFlight.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    public async Task CountAsync_BoundSourceFailedQueuedCount_ReleasesSlotAndRestoresBoundBackend()
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.Polygon);
+        await fixture.ExecuteAsync($"""
+            CREATE VIEW {_schema}.failing_shapes AS SELECT * FROM {_schema}.shapes
+            WHERE CASE WHEN name = 'force_custom_plan 0 off' THEN 1 / 0 > 0 ELSE true END;
+            """);
+        using var gate = CreateCountGate();
+        using var primary = CreateGatedProvider(gate);
+        using var cache = new SecureConnectionDataSourceCache(new ConfigurationBuilder().Build());
+        var baseline = await ConfigureSinglePoolBoundSourceAsync(cache, primary);
+        var query = OrderedViewport(49, 2) with { Limit = 201 };
+
+        var failingReader = CreateReader("failing_shapes", Reads.OnePass);
+        var (failedCount, failedNext) = await StartQueuedCountAsync(gate, () => failingReader.CountAsync(1, query));
+        Func<Task> failedAct = () => failedCount;
+        await failedAct.Should().ThrowAsync<PostgresException>();
+
+        await AssertCountSlotReleasedAsync(gate, failedNext);
+        (await ReadBoundBackendSettingsAsync()).Should().Be(baseline);
+        (await CreateReader("shapes", Reads.OnePass).CountAsync(1, query)).Should().Be(150);
+        gate.GetPressure().InFlight.Should().Be(0);
+    }
+
+    private async Task<(int Pid, string Settings)> ConfigureSinglePoolBoundSourceAsync(
+        SecureConnectionDataSourceCache cache, CachingDatabaseConnectionProvider primary)
+    {
+        var boundSettings = new NpgsqlConnectionStringBuilder(PlannerBaselineConnectionString())
+        {
+            MaxPoolSize = 1,
+            MinPoolSize = 0,
+            NoResetOnClose = true,
+            ApplicationName = _schema + "_bound"
+        };
+        _boundProvider = new PostgresBoundConnectionProvider(cache, primary);
+        _boundConnection = new DataConnection
+        {
+            Id = _schema + "_bound",
+            IsEncrypted = false,
+            ConnectionString = boundSettings.ConnectionString
+        };
+        var baseline = await ReadBoundBackendSettingsAsync();
+        baseline.Settings.Should().Be("auto 2 on");
+        return baseline;
+    }
+
+    private async Task<(int Pid, string Settings)> ReadBoundBackendSettingsAsync()
+    {
+        await using var lease = await _boundProvider!.OpenConnectionAsync(
+            _boundConnection!.Id, _boundConnection.ConnectionString);
+        await using var command = new NpgsqlCommand($"SELECT {PlannerSettingsSql}", lease.Connection);
+        return (lease.Connection.ProcessID, (string)(await command.ExecuteScalarAsync())!);
+    }
+
     public enum CountPath { Standalone, BeforeStream }
 
     [IntegrationTheory]

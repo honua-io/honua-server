@@ -277,6 +277,7 @@ internal sealed partial class FeatureServerQueryHandler(
             }
 
             QueryParameters validatedParams = queryValidationResult.ValidatedParameters!;
+            ApplyLimitHeader(context.Response, queryParams.ResultRecordCount, validatedParams.ResultRecordCount);
 
             if (!TryValidateUnsupportedParameters(validatedParams, out var unsupportedError))
             {
@@ -467,6 +468,7 @@ internal sealed partial class FeatureServerQueryHandler(
             }
 
             QueryParameters validatedParams = queryValidationResult.ValidatedParameters!;
+            ApplyLimitHeader(context.Response, queryParams.ResultRecordCount, validatedParams.ResultRecordCount);
 
             if (!TryValidateUnsupportedParameters(validatedParams, out var unsupportedError))
             {
@@ -2652,6 +2654,16 @@ internal sealed partial class FeatureServerQueryHandler(
     // silently ignoring would return output that differs from what the client asked for.
     //
     // Compatibility parameters that GSR clients routinely send by default
+    internal const string AppliedLimitHeader = "Honua-Applied-Limit";
+
+    private static void ApplyLimitHeader(HttpResponse response, int? requestedLimit, int? appliedLimit)
+    {
+        if (requestedLimit.HasValue && appliedLimit.HasValue && appliedLimit.Value < requestedLimit.Value)
+        {
+            response.Headers[AppliedLimitHeader] = appliedLimit.Value.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
     // (gdbVersion, quantizationParameters, datumTransformation, unknown resultType)
     // are silently accepted to preserve interop; a fail-closed response here would
     // break out-of-the-box connections from desktop and browser GSR clients.

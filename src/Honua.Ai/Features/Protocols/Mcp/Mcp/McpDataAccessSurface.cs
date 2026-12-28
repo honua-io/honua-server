@@ -588,8 +588,8 @@ internal sealed partial class McpDataAccessSurface
             AgentPrincipal.MarkRequestPrincipal(httpContext);
             await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, tool, cancellationToken).ConfigureAwait(false);
             McpDeclaredArgumentGuard.EnsureDeclared(tool, parameters.Arguments);
-            result = await McpCentralApprovalGate
-                .InvokeAsync(httpContext, new McpGatedToolCall(tool, parameters.Arguments), cancellationToken)
+            result = await InvokeWithProvenanceAsync(
+                    httpContext, new McpGatedToolCall(tool, parameters.Arguments), cancellationToken)
                 .ConfigureAwait(false);
             RecordToolCompletion(execution, result);
         }

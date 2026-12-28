@@ -3,6 +3,27 @@
   "suite": "ets-sta10",
   "suiteVersion": "1.5",
   "suiteImage": "ogccite/ets-sta10:1.5-teamengine-6.0.0-RC2",
+  "profileDisposition": {
+    "etsSpecVersion": "1.0",
+    "targetEndpointVersion": "1.1",
+    "targetEndpointPath": "/sta/v1.1",
+    "certifiesTargetVersion": false,
+    "provesCompatibilitySubset": true,
+    "provenCapabilities": [
+      "Level 1 Sensing Core entity discovery, collection reads, single-entity reads, and property navigation",
+      "Level 2 Create/Update/Delete operations including deep inserts and invalid payload rejection",
+      "Level 3 Filtering Extension query options ($count, $expand, $orderby, $select, $skip, $top)"
+    ],
+    "uncoveredTargetVersionDeltas": [
+      "SensorThings 1.1 properties bags on Location, Sensor, ObservedProperty, and FeatureOfInterest",
+      "MultiDatastream extension and SensorThings 1.1 conformance-class URI assertions",
+      "MQTT push transport (out of scope unless advertised)"
+    ],
+    "supplementalCoverage": [
+      "Honua.Server.Tests.Features.Protocols.SensorThings.*",
+      "docker/client-compat/frost (FROST-Client 0.46 external client lane)"
+    ]
+  },
   "requiredTests": [
     "org.opengis.cite.sta10.sensingCore.Capability1Tests#checkResourcePaths",
     "org.opengis.cite.sta10.sensingCore.Capability1Tests#checkServiceRootUri",

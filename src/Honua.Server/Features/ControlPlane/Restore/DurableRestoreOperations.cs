@@ -151,7 +151,7 @@ internal sealed partial class DurableRestoreWorker(
             }
             var proposal = string.IsNullOrWhiteSpace(record.Audit.ProposalId)
                 ? null : await proposals.GetAsync(record.Audit.ProposalId, lostLease.Token).ConfigureAwait(false);
-            if (context.Phase is "awaiting-local-deploy" or "awaiting-rds" or "awaiting-compatible-deploy" or "awaiting-deploy"
+            if (context.Phase is "awaiting-local-deploy" or "awaiting-rds" or "mirroring-restored" or "awaiting-compatible-deploy" or "awaiting-deploy"
                 && (proposal is null || !MatchesResumedApproval(proposal, record)))
             {
                 await FailAsync(record, new RestoreFailure(PreMigrationRestoreCodes.RestoreIncomplete,
@@ -163,7 +163,7 @@ internal sealed partial class DurableRestoreWorker(
                 await CompleteLocalAsync(record, lostLease.Token).ConfigureAwait(false);
                 return;
             }
-            if (context.Phase == "awaiting-rds")
+            if (context.Phase is "awaiting-rds" or "mirroring-restored")
             {
                 await ResumeRdsAsync(record, lostLease.Token).ConfigureAwait(false);
                 return;
@@ -254,7 +254,7 @@ internal sealed partial class DurableRestoreWorker(
                 await FailAsync(acting, PreMigrationRestoreCodes.AuditFailed, lostLease.Token).ConfigureAwait(false);
                 return;
             }
-            var starter = new CheckpointStarter(store, deploy, verifier, acting);
+            var starter = new CheckpointStarter(store, deploy, verifier, acting) { Proposals = proposals };
             var completion = await coordinator.ExecuteAsync(payload, request, starter, lostLease.Token).ConfigureAwait(false);
             var latest = await store.GetAsync(id, lostLease.Token).ConfigureAwait(false);
             if (latest?.PreMigrationRestore?.Phase is "awaiting-rds" or "awaiting-deploy" or "awaiting-compatible-deploy") return;
@@ -418,7 +418,7 @@ internal sealed partial class DurableRestoreWorker(
         }
         if (!await ClaimCellAsync(record.OperationId, cancellationToken).ConfigureAwait(false)) return;
         var request = ExecutionRequest(record);
-        var starter = new CheckpointStarter(store, deploy, verifier, record);
+        var starter = new CheckpointStarter(store, deploy, verifier, record) { Proposals = proposals };
         var completion = await coordinator.ResumeCloudAsync(payload, request, starter, checkpoint.RestoredInstanceId,
             checkpoint.RestoredResourceId, checkpoint.ExpectedSchema.Value, record.UpdatedAt, cancellationToken).ConfigureAwait(false);
         if (completion.Code == "restore-pending") return;
@@ -645,6 +645,7 @@ internal sealed partial class DurableRestoreWorker(
 
     internal sealed class CheckpointStarter(IWorkflowOperationStore store, DeployOperationExecutor deploy, DurableRestoreCompletionVerifier verifier, WorkflowOperationRecord record) : IPriorImageStarter
     {
+        public IOperationProposalStore? Proposals { get; init; }
         public async Task<bool> CheckpointRdsAsync(string phase, string instanceId, string? resourceId, int expectedSchema, CancellationToken cancellationToken)
         {
             var latest = await store.GetAsync(record.OperationId, cancellationToken).ConfigureAwait(false);
@@ -705,26 +706,25 @@ internal sealed partial class DurableRestoreWorker(
             return workflowId;
         }
 
-        public async Task<string?> StartRestoredAsync(OperationGatewayRequest request, string payload, int expectedSchema, string restoredHostHash, CancellationToken cancellationToken)
+        public async Task<string?> StartRestoredAsync(RestoredDeployStart start, CancellationToken cancellationToken)
         {
-            var workflowId = DeployWorkflowService.CreateOperationId(request.IdempotencyKey);
-            var checkpoint = record with
-            {
-                UpdatedAt = DateTimeOffset.UtcNow,
-                CurrentPhase = "Waiting for prior image and its protection window.",
-                PreMigrationRestore = record.PreMigrationRestore! with
-                {
-                    Phase = "awaiting-deploy",
-                    DeployOperationId = workflowId,
-                    ExpectedSchema = expectedSchema,
-                    RestoredHostHash = restoredHostHash
-                }
-            };
-            if (!await store.TrySetAsync(checkpoint, cancellationToken: cancellationToken).ConfigureAwait(false)) return null;
-            var actual = await deploy.ExecuteRestoreAsync(request, payload, record.OperationId, cancellationToken).ConfigureAwait(false);
+            var workflowId = DeployWorkflowService.CreateOperationId(start.Request.IdempotencyKey);
+            var mirror = verifier?.ControlPlaneMirror;
+            var phase = mirror is null ? "awaiting-deploy" : "mirroring-restored";
+            var checkpoint = await RestoredControlPlaneMirrorWorkflow.SaveCheckpointAsync(
+                store, record, (phase, workflowId, start.ExpectedSchema, start.RestoredHostHash)).ConfigureAwait(false);
+            if (checkpoint is null) return null;
+            if (mirror is not null && (!await MirrorRestoredAsync(mirror, workflowId, cancellationToken).ConfigureAwait(false)
+                || !await RestoredControlPlaneMirrorWorkflow.MarkAwaitingDeployAsync(store, checkpoint, cancellationToken).ConfigureAwait(false)))
+                return null;
+            var actual = await deploy.ExecuteRestoreAsync(start.Request, start.Payload, record.OperationId, cancellationToken).ConfigureAwait(false);
             if (!string.Equals(actual, workflowId, StringComparison.Ordinal)) throw new InvalidOperationException("Deploy operation did not match the saved checkpoint.");
+            if (mirror is not null) await MirrorRestoredAsync(mirror, workflowId, cancellationToken).ConfigureAwait(false);
             return workflowId;
         }
+
+        internal Task<bool> MirrorRestoredAsync(IRestoredControlPlaneMirror mirror, string deployOperationId, CancellationToken cancellationToken)
+            => RestoredControlPlaneMirrorWorkflow.MirrorStateAsync((store, Proposals, mirror), (record.OperationId, deployOperationId), cancellationToken);
     }
 }
 
@@ -736,6 +736,8 @@ internal sealed class DurableRestoreCompletionVerifier(
     IConnectionSecretRetarget secrets,
     IOptions<RestoreCellOptions> options)
 {
+    public IRestoredControlPlaneMirror? ControlPlaneMirror { get; init; }
+
     public RestoredConnectionReturn ConnectionReturn => new(secrets, options);
 
     public async Task<string?> VerifyAsync(WorkflowOperationRecord record, DeployExecutionPayload payload, int expectedSchema, CancellationToken cancellationToken)

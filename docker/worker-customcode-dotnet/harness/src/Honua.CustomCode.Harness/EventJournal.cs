@@ -76,7 +76,7 @@ public sealed class EventJournal : IProgressReporter, IGpLogger, IDisposable
         MaxBytes = maxBytes;
         _mirror = mirror;
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-        using (File.Open(Path, FileMode.Append, FileAccess.Write, FileShare.Read))
+        using (LaunchSandbox.OpenAppendNoFollow(Path))
         {
             // Create the file eagerly so readers see an empty journal before the first record.
         }
@@ -250,9 +250,8 @@ public sealed class EventJournal : IProgressReporter, IGpLogger, IDisposable
                 return false;
             }
 
-            // Open per record: the tool or a sibling process may append to the same file, and
-            // a long-lived handle would silently overwrite what they wrote.
-            using (var stream = File.Open(Path, FileMode.Append, FileAccess.Write, FileShare.Read))
+            // Open per record without following symlinks so a tool cannot redirect journal writes.
+            using (var stream = LaunchSandbox.OpenAppendNoFollow(Path))
             {
                 stream.Write(encoded);
             }

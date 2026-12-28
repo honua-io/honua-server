@@ -19,6 +19,9 @@ internal static class OverlayExecutorSupport
         CancellationToken cancellationToken = default)
     {
         var uri = inputs.Require(name);
+        var guardRequest = BuildLayerGuardRequest(executionContext as ManagedFeatureStreamContext, name, uri);
+        BoundedMaterializationGuard.EnsureReceiptWithinBounds(guardRequest);
+
         if (!FeatureStreamArtifact.TryOpenRead(
                 uri,
                 out var error,
@@ -30,14 +33,31 @@ internal static class OverlayExecutorSupport
             throw new TransformInputException($"'{name}' {error}");
         }
 
-        var features = new FeatureCollection();
-        await foreach (var feature in stream.WithCancellation(cancellationToken).ConfigureAwait(false))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            features.Add(feature);
-        }
+        return await BoundedMaterializationGuard.DrainAsync(stream, guardRequest, cancellationToken)
+            .ConfigureAwait(false);
+    }
 
-        return features;
+    private static BoundedMaterializationRequest BuildLayerGuardRequest(
+        ManagedFeatureStreamContext? managed,
+        string name,
+        string uri)
+    {
+        var processId = managed is not null
+            ? GeoprocessingDispatchHelper.ResolveProcessId(managed.Job.Spec.Parameters) ?? "overlay.layer"
+            : "overlay.layer";
+        var limits = managed?.StreamingLimits ?? GeoprocessingStreamingLimits.Default;
+        var guardOptions = new GeoprocessingExecutorOptions
+        {
+            MaxBoundedMaterializationFeatures = limits.MaxBoundedMaterializationFeatures,
+            MaxBoundedMaterializationBytes = limits.MaxBoundedMaterializationBytes,
+        };
+        return new BoundedMaterializationRequest
+        {
+            ProcessId = processId,
+            InputLabel = name,
+            InputReference = uri,
+            Options = guardOptions,
+        };
     }
 
     // A second layer read from another CRS (a layer stream in its storage CRS, inline GeoJSON in

@@ -1,0 +1,14 @@
+# NuGet packages whose own code reports trim (IL2104) or AOT (IL3053) warnings in the
+# full-profile Lambda Native AOT publish (docker/Dockerfile.lambda.aot).
+# The postgis-only server image keeps its stricter allow-list in aot-package-trim-warning-allowlist.txt.
+Asp.Versioning.Http
+Confluent.Kafka
+DuckDB.NET.Data
+Grpc.AspNetCore.Server.Reflection
+Microsoft.Data.SqlClient
+Microsoft.IO.RecyclableMemoryStream
+NetTopologySuite.IO.GeoJSON
+Newtonsoft.Json
+Parquet
+Serilog
+System.Configuration.ConfigurationManager

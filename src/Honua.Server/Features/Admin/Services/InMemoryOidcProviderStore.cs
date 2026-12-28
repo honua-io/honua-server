@@ -72,10 +72,25 @@ internal sealed class InMemoryOidcProviderStore : IOidcProviderStore
         return Task.FromResult(removed);
     }
 
-    public Task<OidcProviderTestResult> TestProviderAsync(Guid providerId, CancellationToken cancellationToken = default)
+    public async Task<OidcProviderTestResult> TestProviderAsync(Guid providerId, CancellationToken cancellationToken = default)
     {
         _providers.TryGetValue(providerId, out var provider);
-        return OidcProviderDiscoveryProbe.TestAsync(provider, _httpClientFactory, cancellationToken);
+        var result = await OidcProviderDiscoveryProbe.TestAsync(provider, _httpClientFactory, cancellationToken).ConfigureAwait(false);
+        RecordTestResult(providerId, result, cancellationToken);
+        return result;
+    }
+
+    private void RecordTestResult(Guid providerId, OidcProviderTestResult result, CancellationToken cancellationToken)
+    {
+        while (_providers.TryGetValue(providerId, out var current))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var updated = PostgresOidcProviderStore.WithTestResult(current, result);
+            if (_providers.TryUpdate(providerId, updated, current))
+            {
+                return;
+            }
+        }
     }
 
     private void Publish()

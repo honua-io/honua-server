@@ -95,6 +95,35 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         page.Items.Should().ContainSingle().Which.Id.Should().Be(1L);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    public async Task QueryPageAsync_ShadowedField_CallerFilterReadsVisibleColumnWithoutLeakingMaskedColumn()
+    {
+        var reader = await CreateShadowedSortReaderAsync();
+
+        var fromSqlFilter = await reader.QueryPageAsync(1, new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("\"priority\" = @p0", [1]),
+            EnforcedMaskedFields = ["staff_priority"]
+        });
+        var fromWhere = await reader.QueryPageAsync(1, new FeatureQuery
+        {
+            Where = "priority = 1",
+            EnforcedMaskedFields = ["staff_priority"]
+        });
+
+        fromSqlFilter.Items.Should().ContainSingle().Which.Id.Should().Be(2L);
+        fromWhere.Items.Should().ContainSingle().Which.Id.Should().Be(2L);
+        fromSqlFilter.Items[0].Attributes.Should().ContainKey("priority").And.NotContainKey("staff_priority");
+
+        var maskedFilter = () => reader.QueryPageAsync(1, new FeatureQuery
+        {
+            Where = "staff_priority = 1",
+            EnforcedMaskedFields = ["staff_priority"]
+        });
+        await maskedFilter.Should().ThrowAsync<MaskedFieldReferenceException>();
+    }
+
     private async Task<PostgresStorageMappedFeatureReader> CreateShadowedSortReaderAsync()
     {
         await _fixture.ExecuteAsync($"""

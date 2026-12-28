@@ -10,21 +10,55 @@ namespace Honua.Protocols.GeoServices.GPServer;
 
 internal static partial class GPServerEndpoints
 {
-    internal static Task<ServiceResourceValidationHelpers.ServiceValidationV2Result> ValidateServiceAsync(
+    private static readonly object RequiredProtocolItemKey = new();
+
+    internal static string? SetRequiredProtocol(HttpContext context, string? protocol)
+    {
+        var previous = context.Items.TryGetValue(RequiredProtocolItemKey, out var value)
+            ? value as string
+            : null;
+        if (string.IsNullOrWhiteSpace(protocol))
+        {
+            context.Items.Remove(RequiredProtocolItemKey);
+        }
+        else
+        {
+            context.Items[RequiredProtocolItemKey] = protocol;
+        }
+
+        return previous;
+    }
+
+    internal static string ResolveRequiredProtocol(HttpContext context)
+        => context.Items.TryGetValue(RequiredProtocolItemKey, out var value)
+           && value is string protocol
+           && !string.IsNullOrWhiteSpace(protocol)
+            ? protocol
+            : ProtocolName;
+
+    internal static async Task<ServiceResourceValidationHelpers.ServiceValidationV2Result> ValidateServiceAsync(
         HttpContext context,
         string serviceId,
         ILogger logger,
         CancellationToken cancellationToken)
     {
+        var requiredProtocol = ResolveRequiredProtocol(context);
+        if (string.Equals(requiredProtocol, "NAServer", StringComparison.OrdinalIgnoreCase)
+            && IsRoutingUtilityService(serviceId)
+            && !await HasRoutingCatalogServiceAsync(context, cancellationToken).ConfigureAwait(false))
+        {
+            return new ServiceResourceValidationHelpers.ServiceValidationV2Result(true, null, null);
+        }
+
         var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        return ServiceResourceValidationHelpers.ValidateServiceV2Async(
+        return await ServiceResourceValidationHelpers.ValidateServiceV2Async(
             resourceValidator,
             serviceId,
-            ProtocolName,
+            requiredProtocol,
             context,
             id => GPServerLog.ServiceNotFound(logger, id),
             requireServiceAccess: true,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static IResult? ValidateFormPostContentType(HttpContext context)
@@ -54,7 +88,14 @@ internal static partial class GPServerEndpoints
         if (HttpMethods.IsPost(context.Request.Method) &&
             context.Request.ContentLength is > 0)
         {
-            var parameters = await GPServerParameterTranslation.ReadRequestParametersAsync(context, cancellationToken);
+            var (parameters, readError) = await GPServerParameterTranslation
+                .TryReadRequestParametersAsync(context, cancellationToken)
+                .ConfigureAwait(false);
+            if (readError is not null)
+            {
+                return readError;
+            }
+
             return ValidateJsonFormat(context, parameters);
         }
 

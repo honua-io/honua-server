@@ -242,4 +242,46 @@ public sealed class ProximityExecutorTests
         Fid(feature, "NEAR_FID").Should().Be(0, "EPSG:6318 resolved via the CRS registry ranks by ground metres");
         Dist(feature).Should().BeApproximately(70_900, 709);
     }
+
+    [UnitTheory]
+    [InlineData("MISSING")]
+    [InlineData("NULL")]
+    [InlineData("TEXT")]
+    [InlineData("FLOAT")]
+    public async Task Near_InvalidNearIdField_FailsInsteadOfReturningRowOrdinal(string kind)
+    {
+        var input = Uri(Feature(Point(0, 0)));
+        var near = kind switch
+        {
+            "MISSING" => Uri(Feature(Point(1, 0), ("OTHER", 99L))),
+            "NULL" => Uri(new Feature(Point(1, 0), new AttributesTable { { "OID", null } })),
+            "TEXT" => Uri(Feature(Point(1, 0), ("OID", "abc"))),
+            _ => Uri(Feature(Point(1, 0), ("OID", 3.5))),
+        };
+
+        var (status, _) = await RunAsync(
+            new ProximityNearExecutor(Options()),
+            ProximityNearExecutor.HandledProcessId,
+            ("input", input),
+            ("near", near),
+            ("nearIdField", "OID"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
+    [UnitTest]
+    public async Task NearTable_MissingInputIdField_FailsInsteadOfReturningRowOrdinal()
+    {
+        var input = Uri(Feature(Point(0, 0), ("OTHER", 1L)));
+        var near = Uri(Feature(Point(1, 0)));
+
+        var (status, _) = await RunAsync(
+            new ProximityNearTableExecutor(Options()),
+            ProximityNearTableExecutor.HandledProcessId,
+            ("input", input),
+            ("near", near),
+            ("inputIdField", "MISSING_ID"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
 }

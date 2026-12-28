@@ -176,7 +176,7 @@ internal sealed partial class GeoServerRestClient
         }
     }
 
-    private static GeoServerSecurityRule[] ParseSecurityRuleDocument(JsonElement root)
+    internal static GeoServerSecurityRule[] ParseSecurityRuleDocument(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object)
         {
@@ -215,15 +215,16 @@ internal sealed partial class GeoServerRestClient
             };
         }
 
-        var parts = ruleKey.Split('.');
-        if (parts.Length == 3)
+        var lastDot = ruleKey.LastIndexOf('.');
+        if (lastDot > 0 && lastDot < ruleKey.Length - 1 &&
+            SplitWorkspaceAndLayer(ruleKey[..lastDot]) is { } target)
         {
             return new GeoServerSecurityRule
             {
                 RuleKey = ruleKey,
-                WorkspacePattern = parts[0],
-                LayerPattern = parts[1],
-                Mode = parts[2],
+                WorkspacePattern = target.Workspace,
+                LayerPattern = target.Layer,
+                Mode = ruleKey[(lastDot + 1)..],
                 Roles = roles
             };
         }
@@ -236,5 +237,26 @@ internal sealed partial class GeoServerRestClient
             Mode = "unknown",
             Roles = roles
         };
+    }
+
+    private static (string Workspace, string Layer)? SplitWorkspaceAndLayer(string target)
+    {
+        if (target.StartsWith("*.", StringComparison.Ordinal) && target.Length > 2)
+        {
+            return ("*", target[2..]);
+        }
+
+        if (target.EndsWith(".*", StringComparison.Ordinal) && target.Length > 2)
+        {
+            return (target[..^2], "*");
+        }
+
+        var firstDot = target.IndexOf('.');
+        if (firstDot > 0 && firstDot < target.Length - 1)
+        {
+            return (target[..firstDot], target[(firstDot + 1)..]);
+        }
+
+        return null;
     }
 }

@@ -258,8 +258,9 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
                 Arg.Any<CancellationToken>());
             _effects.Should().BeEmpty();
 
+            // Replace overwrites existing tables, so it requires the delete scope rather than create.
             _importService.ClearReceivedCalls();
-            using var createScoped = CreateBearerClient(roles: ["admin"], scope: OperatorScopeCatalog.Create);
+            using var deleteScoped = CreateBearerClient(roles: ["admin"], scope: OperatorScopeCatalog.Delete);
             using var allowedRequest = new HttpRequestMessage(HttpMethod.Post, path)
             {
                 Content = new StringContent(
@@ -267,7 +268,7 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
                     Encoding.UTF8,
                     "application/json"),
             };
-            using var allowed = await createScoped.SendAsync(allowedRequest);
+            using var allowed = await deleteScoped.SendAsync(allowedRequest);
             allowed.StatusCode.Should().NotBe(HttpStatusCode.Unauthorized);
             allowed.StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
         }

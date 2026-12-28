@@ -333,27 +333,7 @@ internal sealed partial class PostgresVersionManager
         }
 
         var conflictingKeys = new List<(int LayerId, long ObjectId)>();
-        await using (var driftCommand = new NpgsqlCommand(
-            $"""
-            SELECT ve.layer_id, ve.objectid
-            FROM honua.version_edits ve
-            LEFT JOIN {featuresTable} f
-              ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
-            WHERE ve.version_id = @version
-              AND {PostedRowsSql}
-              AND (
-                -- A promoted or branch insert whose target objectid already exists in DEFAULT
-                -- cannot be replayed without colliding; block the post as a conflict.
-                (ve.operation = 1 AND f.objectid IS NOT NULL)
-                -- A branch delete whose DEFAULT row is already gone is a convergent no-op (DEFAULT
-                -- reached the desired end state), not drift — exclude it so it does not spuriously
-                -- block the post. Every other update/delete target must still match its captured base.
-                OR (ve.operation IN (2, 3)
-                    AND NOT (ve.operation = 3 AND f.objectid IS NULL)
-                    AND NOT ({DefaultMatchesBaseSql}))
-              )
-            """,
-            connection)
+        await using (var driftCommand = new NpgsqlCommand(BuildReplayDriftCheckSql(featuresTable), connection)
         { Transaction = transaction })
         {
             postedRows.AddTo(driftCommand);
@@ -488,6 +468,29 @@ internal sealed partial class PostgresVersionManager
         long ServerGeneration,
         bool Conflicted,
         IReadOnlyList<(int LayerId, long ObjectId)> ConflictingKeys);
+
+    internal static string BuildReplayDriftCheckSql(string featuresTable) => $"""
+        SELECT ve.layer_id, ve.objectid
+        FROM honua.version_edits ve
+        LEFT JOIN {featuresTable} f
+          ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
+        WHERE ve.version_id = @version
+          AND {PostedRowsSql}
+          AND (
+            -- A promoted or branch insert whose target objectid already exists in DEFAULT
+            -- cannot be replayed without colliding; block the post as a conflict.
+            (ve.operation = 1 AND f.objectid IS NOT NULL)
+            -- A branch update whose DEFAULT row was deleted must block post even when the
+            -- captured base geometry and attributes were both NULL.
+            OR (ve.operation = 2 AND f.objectid IS NULL)
+            -- A branch delete whose DEFAULT row is already gone is a convergent no-op (DEFAULT
+            -- reached the desired end state), not drift — exclude it so it does not spuriously
+            -- block the post. Every remaining update/delete target must still match its captured base.
+            OR (ve.operation IN (2, 3)
+                AND f.objectid IS NOT NULL
+                AND NOT ({DefaultMatchesBaseSql}))
+          )
+        """;
 
     private readonly record struct VersionCommandScope(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
 

@@ -16,7 +16,6 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Admin;
 
-[Collection("Unit")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Metadata)]
 public sealed class LayerValidationPublishedFilterTests

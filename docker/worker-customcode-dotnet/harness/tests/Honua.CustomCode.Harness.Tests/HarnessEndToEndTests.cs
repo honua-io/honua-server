@@ -230,7 +230,7 @@ public sealed class HarnessEndToEndTests
         var events = EventJournal.Read(uploads[1].Path).ToList();
         events.Select(e => e["kind"]!.GetValue<string>()).Where(k => k == "phase").Should().HaveCount(6);
         events.Where(e => e["kind"]!.GetValue<string>() == "phase").Select(e => e["phase"]!.GetValue<string>())
-            .Should().Equal("inputs", "source", "build", "client", "execute", "upload");
+            .Should().Equal("inputs", "client", "source", "build", "execute", "upload");
         events.Should().Contain(e => e["kind"]!.GetValue<string>() == "progress" && e["percent"]!.GetValue<double>() == 100.0);
         events.Should().Contain(e => e["kind"]!.GetValue<string>() == "artifact" && e["artifact"]!["name"]!.GetValue<string>() == "out.geojson");
         events[^1]["kind"]!.GetValue<string>().Should().Be("terminal");

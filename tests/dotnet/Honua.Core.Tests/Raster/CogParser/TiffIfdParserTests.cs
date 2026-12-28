@@ -346,4 +346,65 @@ public class TiffIfdParserTests
         var act = () => TileDecompressor.Decompress(data, "PACKBITS");
         act.Should().Throw<UnsupportedTileCodecException>().WithMessage("*PACKBITS*");
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(TiffConstants.TypeSByte)]
+    [InlineData(TiffConstants.TypeUndefined)]
+    [InlineData(TiffConstants.TypeSShort)]
+    [InlineData((ushort)99)]
+    public void ReadLongArray_UnsupportedFieldType_ThrowsInvalidDataException(ushort fieldType)
+    {
+        byte[] header = [0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00];
+        var (parser, _) = TiffIfdParser.ParseHeader(header);
+        byte[] buffer = [0x01, 0x02, 0x03, 0x04];
+
+        var act = () => parser.ReadLongArray(buffer, count: 2, fieldType);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*Unsupported TIFF array field type*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(TiffConstants.TypeSByte)]
+    [InlineData(TiffConstants.TypeSShort)]
+    [InlineData((ushort)99)]
+    public void ReadIntArray_UnsupportedFieldType_ThrowsInvalidDataException(ushort fieldType)
+    {
+        byte[] header = [0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00];
+        var (parser, _) = TiffIfdParser.ParseHeader(header);
+        byte[] buffer = [0x01, 0x02, 0x03, 0x04];
+
+        var act = () => parser.ReadIntArray(buffer, count: 2, fieldType);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*Unsupported TIFF array field type*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ReadIntArray_TypeLongExceedingIntMax_ThrowsInvalidDataException()
+    {
+        byte[] header = [0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00];
+        var (parser, _) = TiffIfdParser.ParseHeader(header);
+        byte[] buffer = [0x00, 0x00, 0x00, 0x80]; // 0x8000_0000
+
+        var act = () => parser.ReadIntArray(buffer, count: 1, TiffConstants.TypeLong);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*32-bit signed integer*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ReadArrays_NegativeTypeLong8_ThrowsInvalidDataException()
+    {
+        byte[] header = [0x49, 0x49, 0x2B, 0x00, 0x08, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        var (parser, _) = TiffIfdParser.ParseHeader(header);
+        byte[] buffer = BitConverter.GetBytes(-1L);
+
+        var actInt = () => parser.ReadIntArray(buffer, count: 1, TiffConstants.TypeLong8);
+        var actLong = () => parser.ReadLongArray(buffer, count: 1, TiffConstants.TypeLong8);
+
+        actInt.Should().Throw<InvalidDataException>().WithMessage("*non-negative 32-bit integer*");
+        actLong.Should().Throw<InvalidDataException>().WithMessage("*negative*");
+    }
 }

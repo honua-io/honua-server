@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
@@ -13,6 +14,9 @@ namespace Honua.Core.Features.Migration.Services;
 // Scoped collaborators are resolved per call so a request handler and the long-lived batch service do not capture scoped lifetimes.
 public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestrator
 {
+
+    internal static readonly TimeSpan MissingProgressGraceWindow = TimeSpan.FromHours(1);
+    private static readonly ConcurrentDictionary<string, byte> ActiveRelationshipApplies = new(StringComparer.Ordinal);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<MigrationBatchOrchestrator> _logger;
@@ -37,6 +41,7 @@ public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestr
         }
 
         var batchId = Guid.NewGuid().ToString("N")[..16];
+        ValidateDependencies(request.Layers);
         var ordered = OrderLayers(request.Layers);
         var now = DateTimeOffset.UtcNow;
 
@@ -152,9 +157,16 @@ public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestr
 
             var progress = await jobManager.ProgressStore.GetProgressAsync(child.JobId!, cancellationToken).ConfigureAwait(false);
             var mapped = MapChildStatus(progress?.Status);
+            var statusNote = progress?.ErrorMessage;
             if (mapped is null)
             {
-                continue; // still in flight
+                if (progress is not null || DateTimeOffset.UtcNow - child.UpdatedAt < MissingProgressGraceWindow)
+                {
+                    continue; // still in flight or within missing-progress grace window
+                }
+
+                mapped = MigrationBatchChildStatus.Failed;
+                statusNote = "Import job progress expired or could not be found.";
             }
 
             // The child's per-layer fidelity verdict is copied onto the durable child row here,
@@ -166,7 +178,7 @@ public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestr
                 mapped.Value,
                 child.JobId,
                 progress?.PublishedLayerId,
-                progress?.ErrorMessage,
+                statusNote,
                 DateTimeOffset.UtcNow,
                 progress?.FidelityVerdict,
                 cancellationToken).ConfigureAwait(false);
@@ -228,115 +240,211 @@ public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestr
         }
 
         // 3. Roll up counts and batch status.
-        return await RollUpAsync(services, catalog, batch, children, cancellationToken).ConfigureAwait(false);
+        return await RollUpAsync(
+            new RollUpContext { Services = services, Catalog = catalog, Batch = batch, Children = children },
+            cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<MigrationBatchRunRecord?> RollUpAsync(
-        IServiceProvider services,
-        IMigrationBatchRunCatalog catalog,
-        MigrationBatchRunRecord batch,
-        List<MigrationBatchChildRecord> children,
-        CancellationToken cancellationToken)
+    private readonly record struct RollUpContext
     {
-        var succeeded = children.Count(static c => c.Status == MigrationBatchChildStatus.Succeeded);
-        var failed = children.Count(static c => c.Status == MigrationBatchChildStatus.Failed);
-        var cancelled = children.Count(static c => c.Status == MigrationBatchChildStatus.Cancelled);
-        var running = children.Count(static c => c.Status == MigrationBatchChildStatus.Running);
-        var pending = children.Count(static c => c.Status == MigrationBatchChildStatus.Pending);
-        var hasBlockingFailure = failed > 0 || cancelled > 0;
+        public required IServiceProvider Services { get; init; }
+        public required IMigrationBatchRunCatalog Catalog { get; init; }
+        public required MigrationBatchRunRecord Batch { get; init; }
+        public required List<MigrationBatchChildRecord> Children { get; init; }
+    }
 
-        // The batch is terminal when nothing can advance further: either every
-        // child reached a terminal state, or a blocking failure/cancellation has
-        // stranded the remaining pending children behind the sequential gate.
-        // Leaving the failed child + its pending successors in place keeps the
-        // batch resumable (restart re-runs the failed layer, skips succeeded).
-        var isTerminal = (running == 0 && pending == 0) || (hasBlockingFailure && running == 0);
+    private readonly record struct RollUpCounts
+    {
+        public required int Succeeded { get; init; }
+        public required int Failed { get; init; }
+        public required int Cancelled { get; init; }
+        public required int Running { get; init; }
+        public required int Pending { get; init; }
+        public bool HasBlockingFailure => Failed > 0 || Cancelled > 0;
+        public bool IsTerminal => (Running == 0 && Pending == 0) || (HasBlockingFailure && Running == 0);
+        public bool StrandedByDependencies => !IsTerminal && Running == 0 && Pending > 0 && !HasBlockingFailure;
+    }
 
-        var status = MigrationBatchRunStatus.Running;
-        DateTimeOffset? completedAt = null;
-        var relationshipsApplied = batch.RelationshipsApplied;
-        string? note = batch.StatusNote;
-        MigrationFidelityEvaluation? fidelity = null;
+    private readonly record struct RollUpOutcome
+    {
+        public required MigrationBatchRunStatus Status { get; init; }
+        public DateTimeOffset? CompletedAt { get; init; }
+        public required bool RelationshipsApplied { get; init; }
+        public string? Note { get; init; }
+        public MigrationFidelityEvaluation? Fidelity { get; init; }
+    }
 
-        if (isTerminal)
+    private async Task<MigrationBatchRunRecord?> RollUpAsync(RollUpContext context, CancellationToken cancellationToken)
+    {
+        var counts = ComputeCounts(context.Children);
+        var outcome = await ResolveRollUpOutcomeAsync(context, counts, cancellationToken).ConfigureAwait(false);
+        if (outcome is null)
         {
-            var relationshipApplyRequested = batch.ApplyRelationships && !batch.RelationshipsApplied;
-            var relationshipApply = RelationshipApplyResult.NotExecuted(null);
-            var manifestBody = await catalog.GetManifestBodyAsync(batch.BatchId, cancellationToken).ConfigureAwait(false);
-
-            // Apply relationships only when no child hard-failed and the batch asked
-            // for it. NeedsReview children still published data, so
-            // relationship-apply is eligible; hard failures are not.
-            //
-            // Note: `pending == 0` is not checked here separately because it is already
-            // implied — we are inside `isTerminal`, and `isTerminal` is only true without
-            // a blocking failure when `running == 0 && pending == 0` (see isTerminal above).
-            if (relationshipApplyRequested && hasBlockingFailure)
-            {
-                relationshipApply = RelationshipApplyResult.NotExecuted(
-                    "a layer import failed or was cancelled, so the batch stopped before relationship apply.");
-            }
-            else if (relationshipApplyRequested)
-            {
-                relationshipApply = await ApplyRelationshipsAsync(services, batch, manifestBody, children, cancellationToken).ConfigureAwait(false);
-                note = relationshipApply.Note ?? note;
-                relationshipsApplied = true;
-            }
-
-            // One service-level verdict. Every layer must have completed at full fidelity and
-            // every requested relationship must have reached the target; a deferred relationship or
-            // an apply that never ran is a blocking omission, not a footnote in the status note.
-            fidelity = MigrationBatchFidelityEvaluator.Evaluate(new MigrationBatchFidelityInput
-            {
-                Children = children,
-                RelationshipApplyRequested = relationshipApplyRequested,
-                RelationshipApplyExecuted = relationshipApply.Executed,
-                RelationshipApplyNotExecutedReason = relationshipApply.NotExecutedReason,
-                Relationships = relationshipApply.Outcomes,
-                // Replayed from the persisted manifest and child rows, so the verdict holds the same
-                // accounting the batch was started with.
-                ConstructAccounting = MigrationServiceConstructAccountant.Account(
-                    batch.SourceKind,
-                    manifestBody,
-                    ToConstructSelection(children))
-            });
-
-            if (failed > 0)
-            {
-                status = MigrationBatchRunStatus.Failed;
-            }
-            else if (cancelled > 0)
-            {
-                status = MigrationBatchRunStatus.Cancelled;
-            }
-            else if (fidelity.IsBlocking)
-            {
-                status = MigrationBatchRunStatus.NeedsReview;
-                note = string.IsNullOrWhiteSpace(note)
-                    ? fidelity.BlockingReason
-                    : $"{note} {fidelity.BlockingReason}";
-            }
-            else
-            {
-                status = MigrationBatchRunStatus.Succeeded;
-            }
-
-            completedAt = DateTimeOffset.UtcNow;
-            Log.BatchFidelityVerdict(_logger, batch.BatchId, status, fidelity.Verdict, fidelity.Differences.Length);
+            return context.Batch;
         }
 
-        return await catalog.UpdateBatchAsync(
-            batch.BatchId,
-            status,
-            succeeded,
-            failed,
-            cancelled,
-            completedAt,
-            relationshipsApplied != batch.RelationshipsApplied ? relationshipsApplied : null,
-            note,
-            fidelity?.Verdict,
-            fidelity?.Differences,
+        return await context.Catalog.UpdateBatchAsync(
+            context.Batch.BatchId,
+            outcome.Value.Status,
+            counts.Succeeded,
+            counts.Failed,
+            counts.Cancelled,
+            outcome.Value.CompletedAt,
+            outcome.Value.RelationshipsApplied != context.Batch.RelationshipsApplied ? outcome.Value.RelationshipsApplied : null,
+            outcome.Value.Note,
+            outcome.Value.Fidelity?.Verdict,
+            outcome.Value.Fidelity?.Differences,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task<RollUpOutcome?> ResolveRollUpOutcomeAsync(
+        RollUpContext context,
+        RollUpCounts counts,
+        CancellationToken cancellationToken)
+    {
+        if (counts.StrandedByDependencies)
+        {
+            return Task.FromResult<RollUpOutcome?>(new RollUpOutcome
+            {
+                Status = MigrationBatchRunStatus.Failed,
+                CompletedAt = DateTimeOffset.UtcNow,
+                RelationshipsApplied = context.Batch.RelationshipsApplied,
+                Note = "Batch stopped because remaining pending layers have unsatisfiable or cyclic dependencies."
+            });
+        }
+
+        if (counts.IsTerminal)
+        {
+            return RollUpTerminalAsync(context, counts, cancellationToken);
+        }
+
+        return Task.FromResult<RollUpOutcome?>(new RollUpOutcome
+        {
+            Status = MigrationBatchRunStatus.Running,
+            RelationshipsApplied = context.Batch.RelationshipsApplied,
+            Note = context.Batch.StatusNote
+        });
+    }
+
+    private static RollUpCounts ComputeCounts(List<MigrationBatchChildRecord> children)
+        => new()
+        {
+            Succeeded = children.Count(static c => c.Status == MigrationBatchChildStatus.Succeeded),
+            Failed = children.Count(static c => c.Status == MigrationBatchChildStatus.Failed),
+            Cancelled = children.Count(static c => c.Status == MigrationBatchChildStatus.Cancelled),
+            Running = children.Count(static c => c.Status == MigrationBatchChildStatus.Running),
+            Pending = children.Count(static c => c.Status == MigrationBatchChildStatus.Pending)
+        };
+
+    private async Task<RollUpOutcome?> RollUpTerminalAsync(
+        RollUpContext context,
+        RollUpCounts counts,
+        CancellationToken cancellationToken)
+    {
+        var batch = context.Batch;
+        var relationshipApplyRequested = batch.ApplyRelationships && !batch.RelationshipsApplied;
+        var manifestBody = await context.Catalog.GetManifestBodyAsync(batch.BatchId, cancellationToken).ConfigureAwait(false);
+        var applyState = await TryRunTerminalRelationshipApplyAsync(
+            context,
+            (relationshipApplyRequested, counts.HasBlockingFailure, manifestBody),
+            cancellationToken).ConfigureAwait(false);
+        if (applyState is null)
+        {
+            return null;
+        }
+
+        var (relationshipApply, relationshipsApplied, note) = applyState.Value;
+        var fidelity = EvaluateTerminalFidelity(batch, manifestBody, (context.Children, relationshipApplyRequested, relationshipApply));
+        var (status, finalNote) = ResolveTerminalStatus(counts, fidelity, note);
+        Log.BatchFidelityVerdict(_logger, batch.BatchId, status, fidelity.Verdict, fidelity.Differences.Length);
+        return new RollUpOutcome
+        {
+            Status = status,
+            CompletedAt = DateTimeOffset.UtcNow,
+            RelationshipsApplied = relationshipsApplied,
+            Note = finalNote,
+            Fidelity = fidelity
+        };
+    }
+
+    private async Task<(RelationshipApplyResult Result, bool Applied, string? Note)?> TryRunTerminalRelationshipApplyAsync(
+        RollUpContext context,
+        (bool Requested, bool HasBlockingFailure, string? ManifestBody) options,
+        CancellationToken cancellationToken)
+    {
+        var batch = context.Batch;
+        if (!options.Requested)
+        {
+            return (RelationshipApplyResult.NotExecuted(null), batch.RelationshipsApplied, batch.StatusNote);
+        }
+
+        if (options.HasBlockingFailure)
+        {
+            var reason = "a layer import failed or was cancelled, so the batch stopped before relationship apply.";
+            return (RelationshipApplyResult.NotExecuted(reason), batch.RelationshipsApplied, batch.StatusNote);
+        }
+
+        if (!ActiveRelationshipApplies.TryAdd(batch.BatchId, 0))
+        {
+            return null;
+        }
+
+        try
+        {
+            var latest = await context.Catalog.GetAsync(batch.BatchId, cancellationToken).ConfigureAwait(false);
+            if (latest is not null && (latest.RelationshipsApplied || IsTerminalStatus(latest.Status)))
+            {
+                return null;
+            }
+
+            var result = await ApplyRelationshipsAsync(
+                context.Services, batch, options.ManifestBody, context.Children, cancellationToken).ConfigureAwait(false);
+            return (result, result.Executed, result.Note ?? batch.StatusNote);
+        }
+        finally { ActiveRelationshipApplies.TryRemove(batch.BatchId, out _); }
+    }
+
+    private static MigrationFidelityEvaluation EvaluateTerminalFidelity(
+        MigrationBatchRunRecord batch,
+        string? manifestBody,
+        (List<MigrationBatchChildRecord> Children, bool Requested, RelationshipApplyResult Result) applyInfo)
+        => MigrationBatchFidelityEvaluator.Evaluate(new MigrationBatchFidelityInput
+        {
+            Children = applyInfo.Children,
+            RelationshipApplyRequested = applyInfo.Requested,
+            RelationshipApplyExecuted = applyInfo.Result.Executed,
+            RelationshipApplyNotExecutedReason = applyInfo.Result.NotExecutedReason,
+            Relationships = applyInfo.Result.Outcomes,
+            ConstructAccounting = MigrationServiceConstructAccountant.Account(
+                batch.SourceKind,
+                manifestBody,
+                ToConstructSelection(applyInfo.Children))
+        });
+
+    private static (MigrationBatchRunStatus Status, string? Note) ResolveTerminalStatus(
+        RollUpCounts counts,
+        MigrationFidelityEvaluation fidelity,
+        string? note)
+    {
+        if (counts.Failed > 0)
+        {
+            return (MigrationBatchRunStatus.Failed, note);
+        }
+
+        if (counts.Cancelled > 0)
+        {
+            return (MigrationBatchRunStatus.Cancelled, note);
+        }
+
+        if (fidelity.IsBlocking)
+        {
+            var blockingNote = string.IsNullOrWhiteSpace(note)
+                ? fidelity.BlockingReason
+                : $"{note} {fidelity.BlockingReason}";
+            return (MigrationBatchRunStatus.NeedsReview, blockingNote);
+        }
+
+        return (MigrationBatchRunStatus.Succeeded, note);
     }
 
     private async Task<RelationshipApplyResult> ApplyRelationshipsAsync(
@@ -473,6 +581,12 @@ public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestr
         return Convert.ToHexStringLower(hash.AsSpan(0, 6));
     }
 
+    private static bool IsTerminalStatus(MigrationBatchRunStatus status)
+        => status is MigrationBatchRunStatus.Succeeded
+            or MigrationBatchRunStatus.Failed
+            or MigrationBatchRunStatus.Cancelled
+            or MigrationBatchRunStatus.NeedsReview;
+
     private static MigrationBatchChildStatus? MapChildStatus(GeoservicesImportStatus? status) => status switch
     {
         null => null,
@@ -482,6 +596,60 @@ public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestr
         GeoservicesImportStatus.NeedsReview => MigrationBatchChildStatus.NeedsReview,
         _ => null // still in flight
     };
+
+    private static void ValidateDependencies(IReadOnlyList<MigrationBatchLayerSpec> layers)
+    {
+        var byId = new Dictionary<string, MigrationBatchLayerSpec>(StringComparer.Ordinal);
+        foreach (var layer in layers)
+        {
+            byId[layer.SourceResourceId] = layer;
+        }
+
+        foreach (var layer in byId.Values)
+        {
+            foreach (var dep in layer.DependsOn)
+            {
+                if (!byId.ContainsKey(dep))
+                {
+                    throw new ArgumentException(
+                        $"Layer '{layer.SourceResourceId}' depends on unknown layer '{dep}'.",
+                        nameof(layers));
+                }
+            }
+        }
+
+        var state = new CycleCheckState(byId, new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+        foreach (var id in byId.Keys)
+        {
+            EnsureAcyclic(id, state);
+        }
+    }
+
+    private readonly record struct CycleCheckState(
+        IReadOnlyDictionary<string, MigrationBatchLayerSpec> ById,
+        HashSet<string> Visited,
+        HashSet<string> OnStack);
+
+    private static void EnsureAcyclic(string id, CycleCheckState state)
+    {
+        if (state.Visited.Contains(id))
+        {
+            return;
+        }
+
+        if (!state.OnStack.Add(id))
+        {
+            throw new ArgumentException($"Layer dependencies contain a cycle involving '{id}'.");
+        }
+
+        foreach (var dep in state.ById[id].DependsOn)
+        {
+            EnsureAcyclic(dep, state);
+        }
+
+        state.OnStack.Remove(id);
+        state.Visited.Add(id);
+    }
 
     private static List<MigrationBatchLayerSpec> OrderLayers(IReadOnlyList<MigrationBatchLayerSpec> layers)
     {

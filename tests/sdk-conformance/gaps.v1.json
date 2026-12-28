@@ -464,15 +464,6 @@
       "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3134",
       "added": "2026-12-22",
       "expires": "2027-01-21"
-    },
-    {
-      "sdk": "js",
-      "scenario": "W09",
-      "transport": "geoservices-rest",
-      "cause": "sdk",
-      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3133",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
     }
   ]
 }

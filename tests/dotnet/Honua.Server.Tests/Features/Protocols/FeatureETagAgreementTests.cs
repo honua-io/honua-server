@@ -31,6 +31,9 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
     private string GetFeaturePath =>
         $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={_layer.ServiceName}:{LocalTypeName}";
 
+    private static string GetFeatureByIdPath(string resourceId) =>
+        $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString("urn:ogc:def:query:OGC-WFS::GetFeatureById")}&ID={Uri.EscapeDataString(resourceId)}";
+
     // protects=one stored feature carries one entity token on every HTTP protocol, starting with the response that created it, and a write through any of them changes it everywhere; fails_when=a protocol omits the ETag, hashes something else, or keeps the old one after a write; no_claim=the configuration generation OGC API Features appends to the token, the gRPC version token, projected attributes or output in another CRS
     [IntegrationTest]
     [Operation(Operations.Query, Operations.Update)]
@@ -42,35 +45,60 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
         var (featureId, createdETag) = await CreateTaggedFeatureAsync("created");
         var odataPath = $"/odata/Layers({await EditableLayerRoundTrip.FindODataLayerIdAsync(_client)})/Features({featureId})";
         var wfsResourceId = await FindWfsResourceIdAsync(featureId);
-        var seen = new List<string> { await ReadSharedETagAsync() };
+        var seen = new List<string> { await ReadSharedETagAsync(featureId, odataPath, wfsResourceId) };
         createdETag.Should().Be(seen[0], "the tag a client gets for the feature it created is the one it can edit with");
 
         await SendOkAsync(HttpMethod.Put, $"{ItemsPath}/{featureId}", GeoJson("through OGC API"));
-        seen.Add(await ReadSharedETagAsync());
+        seen.Add(await ReadSharedETagAsync(featureId, odataPath, wfsResourceId));
 
         await SendOkAsync(HttpMethod.Patch, odataPath, Json("""{"Attributes":{"name":"through OData"}}"""));
-        seen.Add(await ReadSharedETagAsync());
+        seen.Add(await ReadSharedETagAsync(featureId, odataPath, wfsResourceId));
 
         await SendOkAsync(HttpMethod.Post, "/wfs", RenameTransaction(wfsResourceId, "through WFS"));
-        seen.Add(await ReadSharedETagAsync());
+        seen.Add(await ReadSharedETagAsync(featureId, odataPath, wfsResourceId));
 
         seen.Should().OnlyHaveUniqueItems();
+    }
 
-        async Task<string> ReadSharedETagAsync()
+    // protects=WFS-T GML metadata attributes keep one ETag across OGC API Features, OData, WFS GetFeature and WFS GetFeatureById while round-tripping in GML; fails_when=reserved GML attributes diverge ETags between raw and projected readers or drop from GetFeatureById; no_claim=gRPC version token
+    [IntegrationTest]
+    [Operation(Operations.Query, Operations.Update)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("GET /odata/Layers({layerId})/Features({objectId})")]
+    [Endpoint("GET /wfs")]
+    [Endpoint("POST /wfs")]
+    public async Task GetFeature_WfsReplaceWithGmlMetadata_SharesOneETagAcrossProtocols()
+    {
+        var featureId = await CreateFeatureAsync("before gml replace");
+        var odataPath = $"/odata/Layers({await EditableLayerRoundTrip.FindODataLayerIdAsync(_client)})/Features({featureId})";
+        var wfsResourceId = await FindWfsResourceIdAsync(featureId);
+        var beforeTag = await ReadSharedETagAsync(featureId, odataPath, wfsResourceId);
+        const string codeSpace = "https://example.test/codespace";
+
+        await SendOkAsync(HttpMethod.Post, "/wfs", ReplaceWithGmlMetadataTransaction(wfsResourceId, "after gml replace", codeSpace));
+
+        var afterTag = await ReadSharedETagAsync(featureId, odataPath, wfsResourceId);
+        afterTag.Should().NotBe(beforeTag);
+        var gmlBody = await SendOkAsync(HttpMethod.Get, GetFeatureByIdPath(wfsResourceId));
+        gmlBody.Should().Contain("<gml:description>GML description</gml:description>");
+        gmlBody.Should().Contain($"<gml:identifier codeSpace=\"{codeSpace}\">ext-{featureId}</gml:identifier>");
+    }
+
+    private async Task<string> ReadSharedETagAsync(string featureId, string odataPath, string wfsResourceId)
+    {
+        var wfsItem = $"{GetFeaturePath}&RESOURCEID={Uri.EscapeDataString(wfsResourceId)}";
+        var tags = new Dictionary<string, string?>
         {
-            var wfsItem = $"{GetFeaturePath}&RESOURCEID={Uri.EscapeDataString(wfsResourceId)}";
-            var tags = new Dictionary<string, string?>
-            {
-                ["OGC API Features"] = WithoutConfigurationGeneration(await ReadETagAsync($"{ItemsPath}/{featureId}")),
-                ["OData"] = await ReadETagAsync(odataPath),
-                ["WFS GML"] = await ReadETagAsync(wfsItem),
-                ["WFS GML by filter"] = await ReadETagAsync($"{GetFeaturePath}&FILTER={Uri.EscapeDataString(ResourceIdFilter(wfsResourceId))}"),
-                ["WFS GeoJSON"] = await ReadETagAsync($"{wfsItem}&OUTPUTFORMAT=application/json"),
-            };
-            tags.Values.Should().NotContainNulls(Describe(tags));
-            tags.Values.Distinct().Should().ContainSingle(Describe(tags));
-            return tags["OData"]!;
-        }
+            ["OGC API Features"] = WithoutConfigurationGeneration(await ReadETagAsync($"{ItemsPath}/{featureId}")),
+            ["OData"] = await ReadETagAsync(odataPath),
+            ["WFS GML"] = await ReadETagAsync(wfsItem),
+            ["WFS GML by filter"] = await ReadETagAsync($"{GetFeaturePath}&FILTER={Uri.EscapeDataString(ResourceIdFilter(wfsResourceId))}"),
+            ["WFS GeoJSON"] = await ReadETagAsync($"{wfsItem}&OUTPUTFORMAT=application/json"),
+            ["WFS GetFeatureById"] = await ReadETagAsync(GetFeatureByIdPath(wfsResourceId)),
+        };
+        tags.Values.Should().NotContainNulls(Describe(tags));
+        tags.Values.Distinct().Should().ContainSingle(Describe(tags));
+        return tags["OData"]!;
     }
 
     // protects=reading one feature for its ETag returns the GeoJSON a page of the same features returns; fails_when=coordinates, rounding, id or properties differ between the two reads; no_claim=output in another CRS
@@ -233,4 +261,30 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
         """,
         Encoding.UTF8,
         "application/xml");
+
+    private StringContent ReplaceWithGmlMetadataTransaction(string resourceId, string name, string codeSpace)
+    {
+        var objectId = resourceId[(resourceId.LastIndexOf('.') + 1)..];
+        return new(
+            $"""
+            <wfs:Transaction service="WFS" version="2.0.0"
+                xmlns:wfs="http://www.opengis.net/wfs/2.0"
+                xmlns:fes="http://www.opengis.net/fes/2.0"
+                xmlns:gml="http://www.opengis.net/gml/3.2"
+                xmlns:rt="http://honua.io/wfs/{_layer.ServiceName}">
+              <wfs:Replace>
+                <rt:{LocalTypeName} gml:id="{resourceId}">
+                  <gml:description>GML description</gml:description>
+                  <gml:identifier codeSpace="{codeSpace}">ext-{objectId}</gml:identifier>
+                  <gml:name>{name}</gml:name>
+                  <rt:name>{name}</rt:name>
+                  <rt:geom><gml:Point srsName="urn:ogc:def:crs:OGC:1.3:CRS84"><gml:pos>-157.81234567891234 21.31</gml:pos></gml:Point></rt:geom>
+                </rt:{LocalTypeName}>
+                <fes:Filter><fes:ResourceId rid="{resourceId}" /></fes:Filter>
+              </wfs:Replace>
+            </wfs:Transaction>
+            """,
+            Encoding.UTF8,
+            "application/xml");
+    }
 }

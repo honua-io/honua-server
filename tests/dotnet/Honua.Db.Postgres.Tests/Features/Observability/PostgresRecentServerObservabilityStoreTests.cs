@@ -24,10 +24,16 @@ public sealed class PostgresRecentServerObservabilityStoreTests(PostgresFixture 
             var now = new DateTimeOffset(2026, 12, 26, 6, 0, 0, TimeSpan.Zero);
 
             await store.AppendErrorsAsync([BuildError("server-a", "corr-1", now.AddMinutes(-2)), BuildError("server-b", "corr-2", now.AddMinutes(-1))]);
-            await store.AppendSlowQueriesAsync([BuildSlowQuery(now)]);
+            await store.AppendSlowQueriesAsync([BuildSlowQuery(now.AddMinutes(-1)), BuildSlowQuery(now)]);
 
             var listed = await store.ListRecentErrorsAsync(10);
             AssertErrorFields(listed);
+            var slowListed = await store.ListSlowQueriesAsync(1);
+            slowListed.Should().ContainSingle();
+            slowListed[0].RecordedAt.Should().Be(now);
+            slowListed[0].QueryType.Should().Be("select_raw_geojson");
+            slowListed[0].Service.Should().Be("parcels");
+            slowListed[0].LayerIds.Should().Equal("7");
             await AssertSlowQueryRowAndSchemaAsync(schema);
 
             var removed = await store.PruneAsync(new RecentServerEventRetention { KeepSince = now.AddSeconds(-90), MaxRowsPerTable = 100 });

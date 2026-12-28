@@ -317,6 +317,70 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
 
     private const string RecordFourthBandAsAlphaSql = "UPDATE raster_data SET fourth_band_is_alpha = TRUE";
 
+    [IntegrationTest]
+    public async Task RenderCollectionMapAsync_SixteenBitWithStats_AppliesDefaultDisplayStretch()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
+        try
+        {
+            await SeedSixteenBitRasterWithStatsAsync(schemaName);
+            var map = await CreateRenderer(schemaName).RenderCollectionMapAsync(LayerId, new MapRenderRequest
+            {
+                BoundingBox = [0d, 0d, 1d, 1d],
+                BoundingBoxCrs = 4326,
+                Crs = 4326,
+                Width = 1,
+                Height = 1,
+                Format = RasterFormat.PNG
+            });
+
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var read = connection.CreateCommand();
+            read.CommandText = "SELECT ST_Value(ST_FromGDALRaster(@png), 1, 1, 1)";
+            read.Parameters.AddWithValue("png", map.Data);
+            var pixel = Convert.ToDouble(await read.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+            pixel.Should().BeApproximately(127.5, 1.5,
+                "16-bit value 1000 with layer range [0..2000] must stretch into 8-bit PNG instead of rendering near black");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task SeedSixteenBitRasterWithStatsAsync(string schemaName)
+    {
+        await CreateRasterTableAsync(schemaName);
+        await fixture.ExecuteAsync("""
+            CREATE TABLE IF NOT EXISTS raster_statistics (
+                raster_data_id BIGINT NOT NULL,
+                band_number INTEGER NOT NULL,
+                min_value DOUBLE PRECISION,
+                max_value DOUBLE PRECISION,
+                mean_value DOUBLE PRECISION,
+                std_dev DOUBLE PRECISION,
+                valid_pixel_count BIGINT,
+                nodata_pixel_count BIGINT,
+                computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
+            );
+            """, schemaName);
+        await using var conn = await fixture.GetConnectionAsync(schemaName);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            WITH ins AS (
+                SELECT insert_raster_data(@layerId, 'u16', ST_AddBand(
+                    ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326),
+                    '16BUI'::text, 1000, NULL)) AS id
+            )
+            INSERT INTO raster_statistics
+                (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
+            SELECT id, 1, 0, 2000, 1000, 0, 1, 0 FROM ins;
+            """;
+        cmd.Parameters.AddWithValue("layerId", LayerId);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     private async Task<int> CountFourBandCollectionMapBandsAsync(params string[] rasterUpdates)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));

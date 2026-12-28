@@ -119,6 +119,7 @@ public static class ObjectStorageBuiltInConnections
     [
         "imports/", "exports/", "publications/", "audit/", "gp/", "studio-deliverables/", "custom-code/", "pmtiles/",
         "mapserver/", "imageserver/", "temporary-files/", "attachments/", "cog/", "tile-exports/", "scenes/",
+        "staged-uploads/",
     ];
 
     public static IReadOnlyList<ObjectStorageConnection> From(CloudStorageOptions storage, ObjectStorageBuiltInOptions builtIn)

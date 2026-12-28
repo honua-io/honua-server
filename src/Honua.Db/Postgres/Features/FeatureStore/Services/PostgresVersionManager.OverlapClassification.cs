@@ -51,6 +51,7 @@ internal sealed partial class PostgresVersionManager
             (1, 2) => (row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (2, 1) => (row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (2, 3) => (row.ToConflict(ReplicaConflictType.UpdateDelete, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
+            (1, 3) => (row.ToConflict(ReplicaConflictType.UpdateDelete, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (3, 1) => (row.ToConflict(ReplicaConflictType.DeleteUpdate, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (3, 2) => (row.ToConflict(ReplicaConflictType.DeleteUpdate, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (3, 3) => (null, null),
@@ -103,7 +104,9 @@ internal sealed partial class PostgresVersionManager
     {
         if (row.BranchOp == 1)
         {
-            return row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty);
+            return row.ToConflict(
+                row.DefaultExists ? ReplicaConflictType.DuplicateInsert : ReplicaConflictType.UpdateDelete,
+                ImmutableArray<VersionConflictFieldDiff>.Empty);
         }
 
         if (!row.DefaultExists)

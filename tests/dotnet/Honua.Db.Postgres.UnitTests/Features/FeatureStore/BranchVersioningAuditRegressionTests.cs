@@ -204,4 +204,77 @@ public sealed class BranchVersioningAuditRegressionTests
         budget.Should().BeGreaterThan(TimeSpan.Zero);
         budget.Should().NotBe(Timeout.InfiniteTimeSpan);
     }
+
+    [UnitTest]
+    public void ClassifyOverlap_RestoredInsertVsDefaultDelete_ReportsUpdateDeleteWithoutAutoMerge()
+    {
+        var row = new PostgresVersionManager.OverlapRow
+        {
+            LayerId = 7,
+            ObjectId = 42,
+            BranchOp = 1,
+            DefaultOp = 3,
+            DefaultMatchesBase = false,
+            BaseAttrs = """{"name":"base"}""",
+            DefaultAttrs = null,
+            VersionAttrs = """{"name":"base"}""",
+            BaseGeom = "POINT(0 0)",
+            DefaultGeom = null,
+            VersionGeom = "POINT(0 0)",
+            BaseGeomEwkb = [0],
+            VersionGeomEwkb = [0],
+        };
+
+        var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
+
+        merge.Should().BeNull();
+        conflict.Should().NotBeNull();
+        conflict!.ConflictType.Should().Be(ReplicaConflictType.UpdateDelete);
+        conflict.FieldDiffs.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void ClassifyDriftConflict_BranchInsertWhenDefaultAbsent_ReportsUpdateDelete()
+    {
+        var absentDefault = new PostgresVersionManager.DriftRow
+        {
+            LayerId = 7,
+            ObjectId = 42,
+            BranchOp = 1,
+            DefaultExists = false,
+            VersionAttrs = """{"name":"restored"}""",
+        };
+        var presentDefault = new PostgresVersionManager.DriftRow
+        {
+            LayerId = 7,
+            ObjectId = 42,
+            BranchOp = 1,
+            DefaultExists = true,
+            DefaultAttrs = """{"name":"default"}""",
+            VersionAttrs = """{"name":"branch"}""",
+        };
+
+        PostgresVersionManager.ClassifyDriftConflict(absentDefault).ConflictType
+            .Should().Be(ReplicaConflictType.UpdateDelete);
+        PostgresVersionManager.ClassifyDriftConflict(presentDefault).ConflictType
+            .Should().Be(ReplicaConflictType.DuplicateInsert);
+    }
+
+    [UnitTest]
+    public void BuildTakeVersionPromoteSql_AllowsBothRestoredInsertAndBranchUpdate()
+    {
+        var sql = PostgresVersionManager.BuildTakeVersionPromoteSql("honua.features");
+
+        sql.Should().Contain("AND ve.operation IN (1, 2)");
+        sql.Should().NotContain("AND ve.operation = 2");
+    }
+
+    [UnitTest]
+    public void BuildReplayDriftCheckSql_FlagsDeletedDefaultForBranchUpdateEvenWithNullBase()
+    {
+        var sql = PostgresVersionManager.BuildReplayDriftCheckSql("honua.features");
+
+        sql.Should().Contain("OR (ve.operation = 2 AND f.objectid IS NULL)");
+        sql.Should().Contain("AND f.objectid IS NOT NULL");
+    }
 }

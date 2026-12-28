@@ -71,19 +71,20 @@ internal sealed record GeoServicesRestExtentResponse
     public GeoServicesRestError? Error { get; init; }
 }
 
+[JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)]
 internal sealed record GeoServicesRestExtent
 {
     [JsonPropertyName("xmin")]
-    public double Xmin { get; init; }
+    public double? Xmin { get; init; }
 
     [JsonPropertyName("ymin")]
-    public double Ymin { get; init; }
+    public double? Ymin { get; init; }
 
     [JsonPropertyName("xmax")]
-    public double Xmax { get; init; }
+    public double? Xmax { get; init; }
 
     [JsonPropertyName("ymax")]
-    public double Ymax { get; init; }
+    public double? Ymax { get; init; }
 
     [JsonPropertyName("spatialReference")]
     public GeoServicesRestSpatialReference? SpatialReference { get; init; }

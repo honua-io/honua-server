@@ -1,0 +1,29 @@
+{
+  "schema": "honua.ets-pin/v1",
+  "capabilityKey": "serve.ogc-api-maps",
+  "surface": "ogc-api-maps",
+  "suiteName": "ets-ogcapi-maps10",
+  "mode": "diagnostic",
+  "releaseRequired": false,
+  "sourceRepository": "https://github.com/opengeospatial/ets-ogcapi-maps10",
+  "sourceCommit": "83d256077c8dc620c0945d84f44306cd6b7783a2",
+  "defaultBranch": "master",
+  "pomVersion": "1.10-SNAPSHOT",
+  "mainClass": "org.opengis.cite.ogcapimaps10.TestNGController",
+  "fixtureRevision": "ogcapi-maps-cite-profile-v1",
+  "authPolicyRevision": "test-bypass-v1",
+  "dockerImage": "honua-cite-ogcapi-maps10-ets:1.10-pinned",
+  "pinnedBaseImages": {
+    "builder": "maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82",
+    "runtime": "eclipse-temurin:17-jre@sha256:13cc28a6cc72a38ce1f00c906be3580c1a3e604b8984d694f369a96742abc93b",
+    "postgis": "postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5"
+  },
+  "requiredResources": [
+    "GET /ogc/maps",
+    "GET /ogc/maps/conformance",
+    "GET /ogc/maps/collections",
+    "GET /ogc/maps/collections/{collectionId}",
+    "GET /ogc/maps/collections/{collectionId}/map"
+  ],
+  "maxEvidenceAgeSeconds": 86400
+}

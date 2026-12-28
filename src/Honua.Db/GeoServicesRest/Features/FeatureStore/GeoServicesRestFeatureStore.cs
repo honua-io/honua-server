@@ -146,6 +146,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             : MaxAccumulatedFeatures;
 
         var pageOrder = ResolvePageOrder(query, context.Resource);
+        var projectionPlan = BuildAttributeProjectionPlan(query, context.Resource);
         string? objectIdFieldName = null;
         var exceededTransferLimit = false;
         var pageOffset = baseOffset;
@@ -162,7 +163,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             }
 
             var pageSize = Math.Min(remaining, DefaultPageSize);
-            var pageQuery = query with { OrderBy = pageOrder, Offset = pageOffset, Limit = pageSize };
+            var pageQuery = projectionPlan.UpstreamQuery with { OrderBy = pageOrder, Offset = pageOffset, Limit = pageSize };
             var url = GeoServicesRestQueryParameters.BuildFeatureQueryUrl(
                 context.ServiceLocation.ServiceUrl,
                 context.GeoServicesLayerId,
@@ -175,6 +176,13 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             // The object-id field name only needs resolving once; later pages echo
             // the same wire field (or none at all on a returnGeometry-only page).
             objectIdFieldName ??= ResolveObjectIdFieldName(response.ObjectIdFieldName, context.Resource);
+            var projectionOptions = new FeatureProjectionOptions
+            {
+                ObjectIdFieldName = objectIdFieldName,
+                GeometryType = geometryType,
+                AttributeMode = projectionPlan.AttributeMode,
+                StripInjectedObjectIdField = projectionPlan.StripInjectedObjectIdField
+            };
 
             var pageLength = response.Features is { Length: > 0 } ? response.Features.Length : 0;
             var takeCount = Math.Min(pageLength, remaining);
@@ -183,7 +191,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             {
                 for (var i = 0; i < takeCount; i++)
                 {
-                    var projected = ProjectFeature(response.Features![i], objectIdFieldName, geometryType);
+                    var projected = ProjectFeature(response.Features![i], projectionOptions);
                     accumulatedBytes += EstimateFeatureBytes(projected);
                     if (accumulatedBytes > MaxAccumulatedBytes)
                     {
@@ -261,6 +269,11 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         var context = await ResolveBindingAsync(layerId, cancellationToken).ConfigureAwait(false);
         if (query.Limit is <= 0)
         {
+            // Validate query constraints even on Limit <= 0 so unsupported filters and field masks fail closed.
+            _ = GeoServicesRestQueryParameters.BuildObjectIdsUrl(
+                context.ServiceLocation.ServiceUrl,
+                context.GeoServicesLayerId,
+                query);
             return ImmutableArray<long>.Empty;
         }
 
@@ -380,13 +393,17 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         var response = await _client.QueryExtentAsync(url, authHeader, cancellationToken).ConfigureAwait(false);
         EnsureNoUpstreamError(response.Error);
 
-        if (response.Extent is not { } extent)
+        if (response.Extent is not { Xmin: double minX, Ymin: double minY, Xmax: double maxX, Ymax: double maxY }
+            || !double.IsFinite(minX)
+            || !double.IsFinite(minY)
+            || !double.IsFinite(maxX)
+            || !double.IsFinite(maxY))
         {
             return null;
         }
 
-        var srid = ResolveSrid(extent.SpatialReference, context.Resource);
-        return FeatureExtent.Create(extent.Xmin, extent.Ymin, extent.Xmax, extent.Ymax, srid);
+        var srid = ResolveSrid(response.Extent.SpatialReference, context.Resource);
+        return FeatureExtent.Create(minX, minY, maxX, maxY, srid);
     }
 
     public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(
@@ -541,17 +558,47 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         return bytes;
     }
 
+    private static AttributeProjectionPlan BuildAttributeProjectionPlan(FeatureQuery query, MetadataV2Object resource)
+    {
+        var excludeAttributes = query.ExcludeAttributes || query.OutFields is { IsDefault: false, IsEmpty: true };
+        if (query.Distinct)
+        {
+            var mode = excludeAttributes ? AttributeProjectionMode.StripAll : AttributeProjectionMode.PreserveAll;
+            return new AttributeProjectionPlan(query, mode, StripInjectedObjectIdField: null);
+        }
+
+        var declaredObjectIdField = ResolveObjectIdFieldName(wireField: null, resource);
+        if (excludeAttributes)
+        {
+            var upstreamQuery = declaredObjectIdField is null
+                ? query
+                : query with { ExcludeAttributes = false, OutFields = [declaredObjectIdField] };
+            return new AttributeProjectionPlan(upstreamQuery, AttributeProjectionMode.StripAll, StripInjectedObjectIdField: null);
+        }
+
+        if (query.OutFields is { IsDefaultOrEmpty: false } requestedFields
+            && declaredObjectIdField is not null
+            && !requestedFields.Any(field => field.Equals(declaredObjectIdField, StringComparison.OrdinalIgnoreCase)))
+        {
+            return new AttributeProjectionPlan(
+                query with { OutFields = requestedFields.Add(declaredObjectIdField) },
+                AttributeProjectionMode.StripInjectedObjectId,
+                declaredObjectIdField);
+        }
+
+        return new AttributeProjectionPlan(query, AttributeProjectionMode.PreserveAll, StripInjectedObjectIdField: null);
+    }
+
     private static Feature ProjectFeature(
         GeoServicesRestFeature source,
-        string? objectIdFieldName,
-        MetadataV2GeometryType geometryType)
+        FeatureProjectionOptions options)
     {
-        var attributes = source.Attributes is { Count: > 0 }
-            ? ProjectAttributes(source.Attributes)
-            : ImmutableDictionary<string, object?>.Empty;
+        var attributes = options.AttributeMode == AttributeProjectionMode.StripAll || source.Attributes is not { Count: > 0 }
+            ? ImmutableDictionary<string, object?>.Empty
+            : ProjectAttributes(source.Attributes, options.StripInjectedObjectIdField);
 
-        var id = ResolveObjectId(source.Attributes, objectIdFieldName);
-        var wkb = GeoServicesJsonWkbWriter.Write(source.Geometry, geometryType);
+        var id = ResolveObjectId(source.Attributes, options.ObjectIdFieldName);
+        var wkb = GeoServicesJsonWkbWriter.Write(source.Geometry, options.GeometryType);
 
         return Feature.Create(id, wkb, attributes);
     }
@@ -593,11 +640,18 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         return false;
     }
 
-    private static ImmutableDictionary<string, object?> ProjectAttributes(IReadOnlyDictionary<string, JsonElement> attributes)
+    private static ImmutableDictionary<string, object?> ProjectAttributes(
+        IReadOnlyDictionary<string, JsonElement> attributes,
+        string? excludedField)
     {
         var builder = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.Ordinal);
         foreach (var kvp in attributes)
         {
+            if (excludedField is not null && kvp.Key.Equals(excludedField, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             builder[kvp.Key] = ProjectAttributeValue(kvp.Value);
         }
 
@@ -637,6 +691,26 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
 
     private static NotSupportedException NotSupported(string operation, int layerId)
         => new($"ArcGIS REST provider does not support '{operation}' for layer {layerId} in this slice.");
+
+    private enum AttributeProjectionMode
+    {
+        PreserveAll,
+        StripAll,
+        StripInjectedObjectId
+    }
+
+    private readonly record struct AttributeProjectionPlan(
+        FeatureQuery UpstreamQuery,
+        AttributeProjectionMode AttributeMode,
+        string? StripInjectedObjectIdField);
+
+    private readonly record struct FeatureProjectionOptions
+    {
+        public string? ObjectIdFieldName { get; init; }
+        public MetadataV2GeometryType GeometryType { get; init; }
+        public AttributeProjectionMode AttributeMode { get; init; }
+        public string? StripInjectedObjectIdField { get; init; }
+    }
 
     private readonly record struct ResolvedBinding(
         GeoServicesRestServiceLocation ServiceLocation,

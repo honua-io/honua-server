@@ -47,6 +47,44 @@ public static class SubtypeDomainValidator
             }
         }
 
+        return ValidateFallbackFieldDomains(new FallbackDomainContext(subtypes, subtype), fields, attributes);
+    }
+
+    private readonly record struct FallbackDomainContext(
+        MetadataV2Subtypes Subtypes,
+        MetadataV2Subtype CurrentSubtype);
+
+    private static string? ValidateFallbackFieldDomains(
+        FallbackDomainContext context,
+        FrozenDictionary<string, MetadataV2Field> fields,
+        IReadOnlyDictionary<string, object?> attributes)
+    {
+        HashSet<string>? checkedFields = null;
+        foreach (var candidate in context.Subtypes.Subtypes)
+        {
+            if (ReferenceEquals(candidate, context.CurrentSubtype))
+            {
+                continue;
+            }
+
+            foreach (var (fieldName, fieldOverride) in candidate.FieldOverrides)
+            {
+                if (fieldOverride.Domain is null ||
+                    (context.CurrentSubtype.FieldOverrides.TryGetValue(fieldName, out var current) && current.Domain is not null) ||
+                    !(checkedFields ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(fieldName) ||
+                    !fields.TryGetValue(fieldName, out var field) ||
+                    field.Domain is not { } fieldDomain)
+                {
+                    continue;
+                }
+
+                if (FeatureAttributeValidator.ValidateAgainstOverrideDomain(field, fieldDomain, ReadAttribute(attributes, fieldName)) is { } error)
+                {
+                    return error;
+                }
+            }
+        }
+
         return null;
     }
 
