@@ -219,7 +219,7 @@ public sealed partial class ProposalEndpointsTests
     [Endpoint("PATCH /api/v1/console/content/{id}")]
     public async Task ContentEdit_AgentKey_CannotEditItsItemOnceSharedByTier()
     {
-        using var human = await CreateKeyClientAsync("human-content-tier", HumanKeyPermissions);
+        using var human = await CreateKeyClientAsync("human-content-tier", ["admin:*"]);
         using var agent = await CreateKeyClientAsync("agent-content-tier", AgentKeyPermissions);
         var (path, own) = await CreateContentAsync(agent, new { name = $"agent-tier-{Guid.NewGuid():N}", itemType = "map", visibility = "personal" });
         using var tier = await human.PutAsJsonAsync($"{path}/share/access", new { accessTier = "organization" });
