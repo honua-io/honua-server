@@ -315,7 +315,9 @@ server cannot give an answer and the SDK has to say so, as for a total over a la
 Add `expectedError` to it, with text that only the error in the ticket has, such as its code and subject: the message has to
 contain it, so a run that fails for another reason is not excused. The runner has to put in the message what the SDK said.
 
-A gap with `observations` and without `onlyUnanswered` also excuses wrong values. Its optional `reason` says why they are wrong.
+A gap with `observations` and without `onlyUnanswered` also excuses wrong values. Add `expectedValues` to state the exact
+wrong value each named observation has to report, so another value, `null` or a missing observation fails. Its optional
+`reason` says why they are wrong.
 
 An expired gap fails the run. So does a stale one, whose combinations all pass, or one that names an observation that is
 right in all of them: remove it, or that name. An SDK repository reads the list at the commit it pins, so it takes a newer
