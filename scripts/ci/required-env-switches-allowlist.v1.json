@@ -11,7 +11,6 @@
     "HONUA_TEST_DATABRICKS_TOKEN": "Requires a live Databricks warehouse; Honua.Databricks.UnitTests covers the connector in CI.",
     "HONUA_TEST_DATABRICKS_WAREHOUSE": "Requires a live Databricks warehouse; Honua.Databricks.UnitTests covers the connector in CI.",
     "HONUA_TEST_MARIADB": "Requires a live MariaDB instance; Honua.MySql.UnitTests covers the connector in CI.",
-    "HONUA_TEST_REDSHIFT": "Stand-in Redshift integration wiring is pending in #12023; remove this entry once wired.",
     "HONUA_TEST_SNOWFLAKE": "Requires a live Snowflake warehouse; Honua.Snowflake.UnitTests covers the connector in CI."
   }
 }
