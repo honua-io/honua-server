@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Services;
@@ -123,12 +124,16 @@ public static class LayerPublishSourceMetadataBounds
             return $"{slot} range domains must declare exactly [min, max].";
         }
 
-        if (ReadFiniteNumber(range[0]) is not { } min || ReadFiniteNumber(range[1]) is not { } max)
+        var (minValid, min) = ReadRangeBound(range[0]);
+        var (maxValid, max) = ReadRangeBound(range[1]);
+        if (!minValid || !maxValid)
         {
             return $"{slot} range domain bounds must be finite numbers.";
         }
 
-        return min <= max ? null : $"{slot} range domain min must be less than or equal to max.";
+        return min is null || max is null || min <= max
+            ? null
+            : $"{slot} range domain min must be less than or equal to max.";
     }
 
     private static string? ValidateCodedValues(IReadOnlyList<MetadataV2CodedValue> codedValues, string slot)
@@ -338,8 +343,28 @@ public static class LayerPublishSourceMetadataBounds
     private static bool IsOverlengthStringCode(JsonElement code)
         => code.ValueKind == JsonValueKind.String && code.GetString() is { Length: > MaxNameLength };
 
-    private static double? ReadFiniteNumber(JsonElement element)
-        => element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out var value) && double.IsFinite(value)
-            ? value
-            : null;
+    private static (bool Valid, double? Value) ReadRangeBound(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Null)
+        {
+            return (true, null);
+        }
+
+        if (element.ValueKind == JsonValueKind.Number
+            && element.TryGetDouble(out var numeric)
+            && double.IsFinite(numeric))
+        {
+            return (true, numeric);
+        }
+
+        if (element.ValueKind == JsonValueKind.String
+            && element.GetString() is { Length: <= MaxNameLength } text
+            && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            && double.IsFinite(parsed))
+        {
+            return (true, parsed);
+        }
+
+        return (false, null);
+    }
 }

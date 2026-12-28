@@ -52,11 +52,31 @@ public sealed partial class CoreHardeningWave4BatchATests
         {
             ["d"] = new() { Type = "range", Range = [JsonSerializer.SerializeToElement(10), JsonSerializer.SerializeToElement(5)] }
         };
+        var unorderedTextRange = new Dictionary<string, MetadataV2FieldDomain>
+        {
+            ["d"] = new() { Type = "range", Range = [JsonSerializer.SerializeToElement("10"), JsonSerializer.SerializeToElement("5")] }
+        };
+        var nonFiniteRange = new Dictionary<string, MetadataV2FieldDomain>
+        {
+            ["d"] = new() { Type = "range", Range = [JsonSerializer.SerializeToElement("NaN"), JsonSerializer.SerializeToElement("5")] }
+        };
+        var validTextRange = new Dictionary<string, MetadataV2FieldDomain>
+        {
+            ["d"] = new() { Type = "range", Range = [JsonSerializer.SerializeToElement("0"), JsonSerializer.SerializeToElement("100000")] }
+        };
+        var validOpenEndedRange = new Dictionary<string, MetadataV2FieldDomain>
+        {
+            ["d"] = new() { Type = "range", Range = [JsonSerializer.SerializeToElement(0), JsonSerializer.SerializeToElement<object?>(null)] }
+        };
         var tooManyDomains = Enumerable.Range(0, LayerPublishSourceMetadataBounds.MaxFieldDomains + 1)
             .ToDictionary(static i => $"f{i}", static _ => new MetadataV2FieldDomain { Type = "range" });
 
         LayerPublishSourceMetadataBounds.TryValidate(unorderedRange, null, null, out _).Should().BeFalse();
+        LayerPublishSourceMetadataBounds.TryValidate(unorderedTextRange, null, null, out _).Should().BeFalse();
+        LayerPublishSourceMetadataBounds.TryValidate(nonFiniteRange, null, null, out _).Should().BeFalse();
         LayerPublishSourceMetadataBounds.TryValidate(tooManyDomains, null, null, out _).Should().BeFalse();
+        LayerPublishSourceMetadataBounds.TryValidate(validTextRange, null, null, out _).Should().BeTrue();
+        LayerPublishSourceMetadataBounds.TryValidate(validOpenEndedRange, null, null, out _).Should().BeTrue();
     }
 
     [UnitTest]
