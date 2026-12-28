@@ -144,7 +144,7 @@ internal static partial class WmsRequestHandlers
         foreach (var service in services)
         {
             var prefix = prefixes[service.Metadata.Id];
-            foreach (var layer in ResolveWmsLayers(snapshot, service, context))
+            foreach (var layer in ResolveWmsLayers(snapshot, service, context).Where(static l => l.Publication.IsAdvertised()))
             {
                 if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
                         context, layer.Resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))

@@ -324,6 +324,7 @@ internal sealed partial class Wfs20Handler
     private static ImmutableArray<WfsFeatureTypeDescriptor> SelectAdvertisedFeatureTypes(
         ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes)
         => InPublicationPreference(publishedTypes)
+            .Where(static featureType => featureType.Publication.IsAdvertised())
             .DistinctBy(static featureType => (
                 featureType.StorageLayerId,
                 LayerReadSecurityTarget.ViewOf(featureType.Snapshot, featureType.Resource, featureType.Publication)))

@@ -734,6 +734,11 @@ public sealed record MetadataV2Layer : ExtensibleJsonRecord, IJsonOnDeserializin
     [JsonPropertyName("disabledProtocols")]
     public IReadOnlyList<string> DisabledProtocols { get; init; } = Array.Empty<string>();
 
+    // False removes the publication from capabilities documents, browse listings, and catalogs
+    // while keeping direct named/id requests served under the same access policy.
+    [JsonPropertyName("advertised")]
+    public bool Advertised { get; init; } = true;
+
     [JsonPropertyName("permanentFilter")]
     public MetadataV2PermanentFilter? PermanentFilter { get; init; }
 
