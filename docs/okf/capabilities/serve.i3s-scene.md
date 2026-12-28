@@ -1,7 +1,7 @@
 ---
 type: capability
 title: "I3S Scene Serving"
-description: "Serve I3S metadata previews through Enterprise-gated SceneServer handlers. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.i3s-scene:Enabled=true; once enabled, unlicensed requests return HTTP 402."
+description: "Serve I3S SceneServer descriptors, node pages, statistics, and transcoded .b3dm/.glb node geometry, attribute, and texture resources through Enterprise-gated SceneServer handlers. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.i3s-scene:Enabled=true; once enabled, unlicensed requests return HTTP 402."
 resource: "honua://capability/serve.i3s-scene"
 tags: [capability, serve, enterprise]
 ---
@@ -9,7 +9,7 @@ tags: [capability, serve, enterprise]
 
 # I3S Scene Serving
 
-Serve I3S metadata previews through Enterprise-gated SceneServer handlers. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.i3s-scene:Enabled=true; once enabled, unlicensed requests return HTTP 402.
+Serve I3S SceneServer descriptors, node pages, statistics, and transcoded .b3dm/.glb node geometry, attribute, and texture resources through Enterprise-gated SceneServer handlers. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.i3s-scene:Enabled=true; once enabled, unlicensed requests return HTTP 402.
 
 | | |
 | --- | --- |
@@ -19,7 +19,7 @@ Serve I3S metadata previews through Enterprise-gated SceneServer handlers. Off b
 | Status | experimental |
 | Surface maturity | 16 experimental |
 | Registry entries | 16 |
-| Proving tests | 79 |
+| Proving tests | 81 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

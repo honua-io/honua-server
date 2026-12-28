@@ -252,6 +252,12 @@ internal static partial class ScenePointCloudIngestEndpoints
             var (status, detail) = ClassifyValidationError(vex.Message);
             return ProblemDetailsHelpers.CreateAdminProblem(context, status, detail);
         }
+        catch (SceneOutputUnwritableException ex)
+        {
+            ScenePointCloudIngestLog.IngestFailed(logger, ex);
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
+                $"{ex.Code}: {ex.Message}");
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
@@ -344,10 +350,17 @@ internal static partial class ScenePointCloudIngestEndpoints
         // Intentional catch-all: request-handling boundary for direct COPC ingest.
         catch (Exception ex) when (ex is not OutOfMemoryException && !SceneJobBudgetFilter.HasOwnResponse(ex))
         {
-            ScenePointCloudIngestLog.IngestFailed(logger, ex);
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
-                "Failed to ingest COPC point cloud.");
+            return MapCopcIngestFailure(context, logger, ex);
         }
+    }
+
+    private static IResult MapCopcIngestFailure(HttpContext context, ILogger logger, Exception ex)
+    {
+        ScenePointCloudIngestLog.IngestFailed(logger, ex);
+        var detail = ex is SceneOutputUnwritableException unwritable
+            ? $"{unwritable.Code}: {unwritable.Message}"
+            : "Failed to ingest COPC point cloud.";
+        return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError, detail);
     }
 
     private static IResult BuildCopcIngestResponse(HttpContext context, CopcSceneIngestOutcome outcome)

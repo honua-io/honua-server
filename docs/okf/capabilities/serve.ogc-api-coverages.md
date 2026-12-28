@@ -19,7 +19,7 @@ Serve coverage data through OGC API - Coverages.
 | Status | preview |
 | Surface maturity | 8 preview |
 | Registry entries | 8 |
-| Proving tests | 59 |
+| Proving tests | 68 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
@@ -30,8 +30,6 @@ The facts above come from the server's capability registry and capability matrix
 ## Availability
 
 Status is **preview**.
-Read the following runtime IDs in `GET /api/v1/capabilities/manifest` before calling their routes. `available: true` means the routes are served. `available: false` with `reasonCode: experimental-disabled` means they return 404 until the corresponding switch below is `true` (or the global `Capabilities:Experimental:Enabled`). Edition licensing still applies.
+These runtime IDs are **enabled by default** (no `Capabilities:Experimental:*:Enabled` switch is required). Check `GET /api/v1/capabilities/manifest` for runtime availability; edition licensing still applies.
 
-- `serve.ogc-api-coverages`: `Capabilities:Experimental:serve.ogc-api-coverages:Enabled`, or container environment variable `Capabilities__Experimental__serve.ogc-api-coverages__Enabled`.
-
-A POSIX shell cannot `export` a name containing `.` or `-`.
+- `serve.ogc-api-coverages`: enabled by default.

@@ -210,6 +210,57 @@ public sealed class WmsCogMapRenderTests
         (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("could not be read");
     }
 
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_OnlyWebMercatorFileIsUnsupported_ReturnsServiceException()
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default)
+            .ThrowsAsyncForAnyArgs(new CogTileRefusedException(new CogTileLookup(null, false)
+            {
+                Failure = new CogTileFailure(CogTileFailureReason.UnsupportedSampleType, "Unsupported sample type."),
+            }));
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [Registration(1)]);
+
+        result.ImageBytes.Should().BeNull();
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("Unsupported sample type.");
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code).Should().BeTrue();
+        code.Should().Be(StatusCodes.Status415UnsupportedMediaType);
+    }
+
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_FallbackStorageOutage_ReturnsUncachedServiceUnavailable()
+    {
+        _resolver.GetTileForLayerAsync(default!, default)
+            .ReturnsForAnyArgs(new CogTileLookup(null, false) { ReadFailed = true });
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [.. Enumerable.Repeat(ReprojectedRegistration(4326), 65)]);
+
+        result.ImageBytes.Should().BeNull();
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("could not be read");
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code).Should().BeTrue();
+        code.Should().Be(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_FallbackFirstCogFailsSecondAnswers_DrawsTile()
+    {
+        _resolver.GetTileForLayerAsync(default!, default)
+            .ReturnsForAnyArgs(new CogTileLookup(
+                new RasterResult { Data = SolidPng(SKColors.Red), ContentType = "image/png", Width = 256, Height = 256 },
+                false)
+            {
+                ReadFailed = true,
+            });
+
+        var result = await RenderAsync(CreateContext(), [.. Enumerable.Repeat(ReprojectedRegistration(4326), 65)]);
+
+        result.ErrorResult.Should().BeNull();
+        using var map = SKBitmap.Decode(result.ImageBytes);
+        map.GetPixel(32, 32).Should().Be(SKColors.Red);
+    }
+
     // 700 x 700 pixels do not divide the tile grid, whatever the projection.
     private static CogRegistration ReprojectedRegistration(int srid)
     {

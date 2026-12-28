@@ -286,7 +286,11 @@ public sealed class CustomCodeArtifactEndpointsTests : IAsyncLifetime
             $"/api/geoprocessing/jobs/broker-job/custom-artifacts/file{index}.json?attempt=1", new ByteArrayContent([1]))));
         try
         {
-            responses.Should().OnlyContain(response => response.StatusCode == HttpStatusCode.Created || response.StatusCode == HttpStatusCode.Conflict || response.StatusCode == HttpStatusCode.RequestEntityTooLarge);
+            responses.Should().OnlyContain(response =>
+                response.StatusCode == HttpStatusCode.Created
+                || response.StatusCode == HttpStatusCode.Conflict
+                || response.StatusCode == HttpStatusCode.RequestEntityTooLarge
+                || response.StatusCode == HttpStatusCode.TooManyRequests);
             _records["broker-job"].ArtifactReferences.Count.Should().BeLessThanOrEqualTo(CustomCodeArtifactEndpoints.MaximumArtifacts);
             _objects.Count.Should().BeLessThanOrEqualTo(CustomCodeArtifactEndpoints.MaximumArtifacts);
         }
@@ -512,6 +516,228 @@ public sealed class CustomCodeArtifactEndpointsTests : IAsyncLifetime
         {
             _records["broker-job"] = original;
             _objects.TryRemove(objectKey, out _);
+        }
+    }
+
+    [UnitTest]
+    [Endpoint("PUT /api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}")]
+    public async Task UploadSpoolLimiter_BoundsPerJobPerTenantAndGlobalConcurrencyWithTimeout()
+    {
+        using var limiter = new UploadSpoolLimiter(
+            new UploadSpoolLimits(MaxGlobal: 4, MaxPerJob: 2, MaxPerTenant: 2),
+            acquireTimeout: TimeSpan.FromMilliseconds(50));
+
+        var jobA1 = await limiter.TryAcquireAsync("tenant-a", "job-a", CancellationToken.None);
+        var jobA2 = await limiter.TryAcquireAsync("tenant-a", "job-a", CancellationToken.None);
+        var jobA3 = await limiter.TryAcquireAsync("tenant-a", "job-a", CancellationToken.None);
+        var jobAOtherJob = await limiter.TryAcquireAsync("tenant-a", "job-a-2", CancellationToken.None);
+        jobA1.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+        jobA2.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+        jobA3.Status.Should().Be(UploadSpoolAcquireStatus.PerJobLimitReached);
+        jobAOtherJob.Status.Should().Be(UploadSpoolAcquireStatus.PerTenantLimitReached);
+
+        var jobB1 = await limiter.TryAcquireAsync("tenant-b", "job-b", CancellationToken.None);
+        var jobB2 = await limiter.TryAcquireAsync("tenant-b", "job-b-2", CancellationToken.None);
+        var jobC1 = await limiter.TryAcquireAsync("tenant-c", "job-c", CancellationToken.None);
+        jobB1.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+        jobB2.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+        jobC1.Status.Should().Be(UploadSpoolAcquireStatus.Saturated);
+
+        jobA1.Lease!.Dispose();
+        var jobC2 = await limiter.TryAcquireAsync("tenant-c", "job-c", CancellationToken.None);
+        jobC2.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+        jobA2.Lease!.Dispose();
+        jobB1.Lease!.Dispose();
+        jobB2.Lease!.Dispose();
+        jobC2.Lease!.Dispose();
+    }
+
+    [UnitTest]
+    [Endpoint("PUT /api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}")]
+    public async Task UploadSpoolLimiter_SingleTenantAcrossTwoJobsCannotStarveGlobalPermits()
+    {
+        using var limiter = new UploadSpoolLimiter(
+            new UploadSpoolLimits(MaxGlobal: 4, MaxPerJob: 2, MaxPerTenant: 2),
+            acquireTimeout: TimeSpan.FromMilliseconds(50));
+
+        var t1j1 = await limiter.TryAcquireAsync("tenant-a", "job-1", CancellationToken.None);
+        var t1j2 = await limiter.TryAcquireAsync("tenant-a", "job-2", CancellationToken.None);
+        var t1j2Extra = await limiter.TryAcquireAsync("TENANT-A", "job-2", CancellationToken.None);
+        var t2j1 = await limiter.TryAcquireAsync("tenant-b", "job-3", CancellationToken.None);
+
+        t1j1.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+        t1j2.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+        t1j2Extra.Status.Should().Be(UploadSpoolAcquireStatus.PerTenantLimitReached);
+        t2j1.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+
+        t1j1.Lease!.Dispose();
+        t1j2.Lease!.Dispose();
+        t2j1.Lease!.Dispose();
+    }
+
+    [UnitTest]
+    [Endpoint("PUT /api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}")]
+    public async Task ReadBodyIntoSpoolAsync_SlowReadExceedingIdleTimeout_Returns408()
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Request.Body = new StalledReadStream();
+        using var spool = new MemoryStream();
+
+        var result = await CustomCodeUploadSpool.ReadBodyIntoSpoolAsync(
+            context,
+            new SpoolReadRequest(
+                spool,
+                ExpectedLength: 10,
+                new SpoolReadTimeouts(Idle: TimeSpan.FromMilliseconds(50), Total: TimeSpan.FromSeconds(5))));
+
+        result.Sha256.Should().BeNull();
+        result.Refusal.Should().NotBeNull();
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        context.RequestServices = services;
+        await result.Refusal!.ExecuteAsync(context);
+        context.Response.StatusCode.Should().Be(Microsoft.AspNetCore.Http.StatusCodes.Status408RequestTimeout);
+    }
+
+    [UnitTest]
+    [Endpoint("PUT /api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}")]
+    public async Task ReadBodyIntoSpoolAsync_SlowDripExceedingTotalTimeout_Returns408AndReleasesPermit()
+    {
+        using var limiter = new UploadSpoolLimiter(
+            new UploadSpoolLimits(MaxGlobal: 1, MaxPerJob: 1, MaxPerTenant: 1),
+            acquireTimeout: TimeSpan.FromMilliseconds(50));
+        var acquisition = await limiter.TryAcquireAsync("tenant-a", "job-1", CancellationToken.None);
+        acquisition.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Request.Body = new SlowDripReadStream(totalBytes: 100, delayPerByte: TimeSpan.FromMilliseconds(20));
+        using var spool = new MemoryStream();
+
+        (string? Sha256, Microsoft.AspNetCore.Http.IResult? Refusal) result;
+        using (acquisition.Lease!)
+        {
+            result = await CustomCodeUploadSpool.ReadBodyIntoSpoolAsync(
+                context,
+                new SpoolReadRequest(
+                    spool,
+                    ExpectedLength: 100,
+                    new SpoolReadTimeouts(Idle: TimeSpan.FromSeconds(5), Total: TimeSpan.FromMilliseconds(80))));
+        }
+
+        result.Sha256.Should().BeNull();
+        result.Refusal.Should().NotBeNull();
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        context.RequestServices = services;
+        await result.Refusal!.ExecuteAsync(context);
+        context.Response.StatusCode.Should().Be(Microsoft.AspNetCore.Http.StatusCodes.Status408RequestTimeout);
+
+        var reacquired = await limiter.TryAcquireAsync("tenant-b", "job-2", CancellationToken.None);
+        reacquired.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+        reacquired.Lease!.Dispose();
+    }
+
+    [UnitTest]
+    [Endpoint("GET /api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}")]
+    public async Task BoundedDownloadStreamResult_SlowClientDrain_AbortsAndReleasesPermitAndStream()
+    {
+        using var limiter = new UploadSpoolLimiter(
+            new UploadSpoolLimits(MaxGlobal: 1, MaxPerJob: 1, MaxPerTenant: 1),
+            acquireTimeout: TimeSpan.FromMilliseconds(50));
+        var acquisition = await limiter.TryAcquireAsync("tenant-a", "job-1", CancellationToken.None);
+        acquisition.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+
+        var content = new TrackingMemoryStream([1, 2, 3, 4]);
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Response.Body = new StalledWriteStream();
+        var result = new CustomCodeArtifactEndpoints.BoundedDownloadStreamResult(
+            content,
+            acquisition.Lease!,
+            new CustomCodeArtifactEndpoints.BoundedDownloadOptions(
+                "result.bin",
+                Convert.ToHexStringLower(SHA256.HashData([1, 2, 3, 4])),
+                DrainDeadline: TimeSpan.FromMilliseconds(80)));
+
+        await result.ExecuteAsync(context);
+
+        content.Disposed.Should().BeTrue();
+        var reacquired = await limiter.TryAcquireAsync("tenant-b", "job-2", CancellationToken.None);
+        reacquired.Status.Should().Be(UploadSpoolAcquireStatus.Acquired);
+        reacquired.Lease!.Dispose();
+    }
+
+    private sealed class StalledReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
+
+    private sealed class SlowDripReadStream(int totalBytes, TimeSpan delayPerByte) : Stream
+    {
+        private int _remaining = totalBytes;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_remaining <= 0)
+            {
+                return 0;
+            }
+
+            await Task.Delay(delayPerByte, cancellationToken);
+            buffer.Span[0] = (byte)'x';
+            _remaining--;
+            return 1;
+        }
+    }
+
+    private sealed class StalledWriteStream : Stream
+    {
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            => await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+    }
+
+    private sealed class TrackingMemoryStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public bool Disposed { get; private set; }
+
+        public override ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return base.DisposeAsync();
         }
     }
 

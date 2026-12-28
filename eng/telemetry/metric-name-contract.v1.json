@@ -1655,6 +1655,53 @@
       "unit": null,
       "series": ["raster_worker_scratch_available_ratio"],
       "source": "src/Honua.Worker.Gdal/Execution/RasterWorkerMetricsService.cs"
+    },
+    {
+      "instrument": "honua_versioning_operations_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_versioning_operations_total"
+      ],
+      "source": "src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresVersionManagerTelemetry.cs"
+    },
+    {
+      "instrument": "honua_versioning_operation_duration_seconds",
+      "kind": "Histogram",
+      "unit": "s",
+      "series": [
+        "honua_versioning_operation_duration_seconds_bucket",
+        "honua_versioning_operation_duration_seconds_count",
+        "honua_versioning_operation_duration_seconds_sum"
+      ],
+      "source": "src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresVersionManagerTelemetry.cs"
+    },
+    {
+      "instrument": "honua_versioning_sessions_purged_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_versioning_sessions_purged_total"
+      ],
+      "source": "src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresVersionManagerTelemetry.cs"
+    },
+    {
+      "instrument": "honua_versioning_rows_restored_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_versioning_rows_restored_total"
+      ],
+      "source": "src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresVersionManagerTelemetry.cs"
+    },
+    {
+      "instrument": "honua_versioning_differences_returned_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_versioning_differences_returned_total"
+      ],
+      "source": "src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresVersionManagerTelemetry.cs"
     }
   ]
 }

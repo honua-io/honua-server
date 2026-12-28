@@ -1,8 +1,8 @@
 {
   "$schema": "./mcp-tool-roster.v1.schema.json",
   "schemaVersion": 1,
-  "serverSha": "62e72be247d0c337c93866080812de1d868bdebf",
-  "generatedAt": "2026-12-24T15:54:25Z",
+  "serverSha": "00b166b44ff3ea5056d4cf5425767886c3cb9a30",
+  "generatedAt": "2026-12-26T18:16:35Z",
   "regenerate": "bash scripts/ci/generate-mcp-tool-roster.sh",
   "static": [
     "honua_alert_events",
@@ -31,6 +31,7 @@
     "honua_operate_events",
     "honua_ops_findings",
     "honua_ops_health",
+    "honua_ops_recent_errors",
     "honua_platform_release_status",
     "honua_propose_deploy_operation",
     "honua_propose_deploy_plan",
@@ -321,6 +322,7 @@
       "honua_admin_layer_fields_set",
       "honua_admin_layer_popup_info_get",
       "honua_admin_layer_popup_info_set",
+      "honua_admin_layer_set_enabled",
       "honua_admin_metadata_layer_discovery_get",
       "honua_admin_metadata_layer_discovery_set",
       "honua_admin_metadata_service_discovery_get",

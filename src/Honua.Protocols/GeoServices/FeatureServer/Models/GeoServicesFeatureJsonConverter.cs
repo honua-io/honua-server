@@ -29,9 +29,13 @@ internal sealed class GeoServicesFeatureJsonConverter : JsonConverter<GeoService
     {
         using var document = JsonDocument.ParseValue(ref reader);
         var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            throw new JsonException("Feature must be a JSON object.");
+        }
 
         Dictionary<string, object?> attributes = new(StringComparer.OrdinalIgnoreCase);
-        if (root.TryGetProperty("attributes", out var attributesElement))
+        if (FindPropertyIgnoreCase(root, "attributes") is { } attributesElement)
         {
             attributes = JsonSerializer.Deserialize(attributesElement, _attributesTypeInfo) as Dictionary<string, object?>
                 ?? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -39,7 +43,7 @@ internal sealed class GeoServicesFeatureJsonConverter : JsonConverter<GeoService
 
         var (geometry, includeGeometry, clearGeometry) = ReadGeometry(root);
         GeoServicesGeometry? centroid = null;
-        if (root.TryGetProperty("centroid", out var centroidElement) &&
+        if (FindPropertyIgnoreCase(root, "centroid") is { } centroidElement &&
             centroidElement.ValueKind != JsonValueKind.Null)
         {
             centroid = JsonSerializer.Deserialize(centroidElement, _geometryTypeInfo) as GeoServicesGeometry;
@@ -55,9 +59,27 @@ internal sealed class GeoServicesFeatureJsonConverter : JsonConverter<GeoService
         };
     }
 
+    private static JsonElement? FindPropertyIgnoreCase(JsonElement root, string name)
+    {
+        if (root.TryGetProperty(name, out var value))
+        {
+            return value;
+        }
+
+        foreach (var property in root.EnumerateObject())
+        {
+            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return property.Value;
+            }
+        }
+
+        return null;
+    }
+
     private static (GeoServicesGeometry? Geometry, bool IncludeGeometry, bool ClearGeometry) ReadGeometry(JsonElement root)
     {
-        if (!root.TryGetProperty("geometry", out var geometryElement))
+        if (FindPropertyIgnoreCase(root, "geometry") is not { } geometryElement)
         {
             return (null, false, false);
         }

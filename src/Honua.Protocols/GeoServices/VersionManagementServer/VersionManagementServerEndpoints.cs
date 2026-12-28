@@ -30,7 +30,7 @@ using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.VersionManagementServer;
 
-// startReading and startEditing do not hold a server session: each returns the branch generation as the moment, and startEditing answers 409 while a reconcile or post holds the version; providers without branches return 501 for mutations and an empty set for reads.
+// startReading and startEditing hold durable multi-reader/single-writer session rows in honua.version_sessions (returning sessionId and branch generation as moment); startEditing answers 409 on lock contention or while a reconcile/post holds the version, and purgeLock releases stuck sessions. Providers without branches return 501 for mutations and empty results for reads.
 public static partial class VersionManagementServerEndpoints
 {
     private const string BasePath = "/rest/services/{serviceId}/VersionManagementServer";
@@ -367,6 +367,11 @@ public static partial class VersionManagementServerEndpoints
             return gate;
         }
 
+        if (await RequireFeatureLayerAsync(service!, new ContextToken(context, cancellationToken)).ConfigureAwait(false) is { } noFeatureLayer)
+        {
+            return noFeatureLayer;
+        }
+
         var versionName = GeoServicesRequestValueHelpers.GetValueString(values!, "versionName");
         if (string.IsNullOrWhiteSpace(versionName))
         {
@@ -650,8 +655,8 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionJobRunner jobRunner,
         CancellationToken cancellationToken)
     {
-        var (gate, service, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
-            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+        var (gate, service, values, versionId) = await AuthorizeVersionEditAsync(
+            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -880,7 +885,7 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionManager versionManager,
         CancellationToken cancellationToken)
     {
-        var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
+        var (gate, service, values, versionId) = await AuthorizeVersionEditAsync(
             new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
@@ -899,7 +904,7 @@ public static partial class VersionManagementServerEndpoints
         }
 
         var (resolutionLayers, resolutionScopeError) = await RequireAuthorizedConflictLayersAsync(
-                serviceId, context, resolutions!, cancellationToken)
+                service!, context, resolutions!, cancellationToken)
             .ConfigureAwait(false);
         if (resolutionScopeError is not null)
         {
@@ -944,8 +949,8 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionJobRunner jobRunner,
         CancellationToken cancellationToken)
     {
-        var (gate, service, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
-            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+        var (gate, service, values, versionId) = await AuthorizeVersionEditAsync(
+            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -1210,15 +1215,13 @@ public static partial class VersionManagementServerEndpoints
     }
 
     private static async Task<(VmsLayerMap? Layers, IResult? Error)> RequireAuthorizedConflictLayersAsync(
-        string serviceId,
+        MetadataV2Service service,
         HttpContext context,
         IReadOnlyList<RequestedResolution> resolutions,
         CancellationToken cancellationToken)
     {
         var call = new ContextToken(context, cancellationToken);
-        var layers = await FindServiceAsync(serviceId, call).ConfigureAwait(false) is { } service
-            ? await ResolveAuthorizedLayerMapAsync(service, AuthorizationOperation.Update, call).ConfigureAwait(false)
-            : new VmsLayerMap([], []);
+        var layers = await ResolveAuthorizedLayerMapAsync(service, AuthorizationOperation.Update, call).ConfigureAwait(false);
         if (!resolutions.All(layers.Has))
         {
             return (null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage));

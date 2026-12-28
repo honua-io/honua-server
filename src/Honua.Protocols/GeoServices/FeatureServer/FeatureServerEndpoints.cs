@@ -280,12 +280,14 @@ internal static partial class FeatureServerEndpoints
         // Disconnected-sync routes remain mapped so disabled deployments return the
         // canonical capability-gated response instead of masquerading as not-found.
         // Replication endpoints
+        // Per-layer access checks run in ResolveReplicaLayerAccessAsync inside both handlers.
         endpoints.MapGet("/rest/services/{serviceId}/FeatureServer/replicas", HandleReplicas)
             .WithDisplayName("List Replicas")
             .WithName("Replicas")
             .WithSummary("List replicas for a feature service")
             .WithDescription("Returns registered replica metadata for the feature service")
             .WithTags("FeatureServer")
+            .AllowAnonymous()
             .Produces<ReplicaSummary[]>(200, "application/json")
             .Produces(400)
             .Produces(404)
@@ -297,6 +299,7 @@ internal static partial class FeatureServerEndpoints
             .WithSummary("Get metadata for a specific replica")
             .WithDescription("Returns replica metadata for a specific registered replica")
             .WithTags("FeatureServer")
+            .AllowAnonymous()
             .Produces<ReplicaInfoResponse>(200, "application/json")
             .Produces(400)
             .Produces(404)

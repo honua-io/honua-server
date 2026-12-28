@@ -124,7 +124,7 @@ public sealed class GeoVolumesSceneHosts : IAsyncLifetime
         DatasetId = Guid.NewGuid(),
         Id = id,
         Name = $"GeoVolume {id}",
-        AssetRoot = SceneFixturePaths.ResolveFixtureRoot(),
+        AssetRoot = SceneFixtureRoots.Resolve("i3s-production"),
         ServingFormat = SceneServingFormat.ThreeDTiles,
         ContentKind = SceneContentKind.Buildings,
         Extent = TowerExtent,

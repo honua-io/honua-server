@@ -38,9 +38,16 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = REPO_ROOT / "docs" / "gis" / "data"
 KEYS_PATH = DATA / "capability-keys.v1.json"
 MATRIX_PATH = DATA / "capability-matrix.v1.json"
+PROJECTION_PATH = DATA / "capability-projection.v1.json"
 CROSSWALK_PATH = DATA / "capability-manifest-crosswalk.v1.json"
+REGISTRY_PATH = REPO_ROOT / "src" / "Honua.Core" / "Core" / "Features" / "Capabilities" / "CapabilityRegistry.cs"
 OUT_DIR = REPO_ROOT / "docs" / "okf" / "capabilities"
 BUNDLE_PATH = REPO_ROOT / "scripts" / "ci" / "okf-bundle.v1.json"
+
+REQUIRES_OPT_IN_EXEMPT_BLOCK = re.compile(
+    r"RequiresOptIn\s*=\s*id\s+is\s+not\s*\((?P<body>[^)]+)\)", re.S
+)
+QUOTED_ID = re.compile(r'"([^"]+)"')
 
 GENERATED = "<!-- GENERATED FILE - DO NOT EDIT. Regenerate with scripts/ci/generate-capability-concepts.py -->"
 
@@ -110,8 +117,23 @@ MATURITY_STATUS_ORDER = ("experimental", "deferred", "preview")
 OPT_IN_STATUS = PREVIEW_STATUS | {"deferred"}
 
 
+def _projected_capability(key: str) -> dict | None:
+    if not PROJECTION_PATH.exists():
+        return None
+    for item in load(PROJECTION_PATH).get("capabilities", []):
+        if item.get("key") == key:
+            return item
+    return None
+
+
 def effective_status(entry: dict, facts: dict) -> str:
-    """Return the status a reader should see: explicit, else derived from maturity, else ga."""
+    """Return the canonical release maturity from the shared capability projection."""
+    canonical = _projected_capability(entry.get("key", ""))
+    if canonical and canonical.get("releaseMaturity"):
+        return str(canonical["releaseMaturity"]).strip().lower()
+    projected = (facts.get("releaseMaturity") or "").strip().lower()
+    if projected:
+        return projected
     explicit = (facts.get("status") or entry.get("status") or "").lower()
     if explicit:
         return explicit
@@ -120,8 +142,6 @@ def effective_status(entry: dict, facts: dict) -> str:
         for state in MATURITY_STATUS_ORDER:
             if maturity.get(state):
                 return state
-        # Routes exist but none is implemented, preview, deferred or experimental
-        # (for example all partial or planned): never present that as GA.
         return "preview"
     return "ga"
 
@@ -322,19 +342,47 @@ def render(entry: dict, facts: dict, documented: list[tuple[str, str]] | None = 
     return "\n".join(lines).rstrip() + "\n"
 
 
-def availability_note(key: str, status: str) -> list[str]:
-    """Tell a reader or agent how to find out whether a not-GA capability is on."""
-    manifest_ids = sorted({
-        entry["manifestId"] for entry in load(CROSSWALK_PATH)["entries"]
-        if entry.get("capability") == key
-    })
-    lines = ["## Availability", "", f"Status is **{status}**."]
-    if not manifest_ids:
-        return lines + [
-            "This capability has no runtime manifest ID in the published crosswalk. "
-            "Do not infer a per-capability experimental switch from its licensing key.",
+def opt_in_exempt_manifest_ids() -> frozenset[str]:
+    """Read runtime IDs with optInRequired = false from the shared capability projection."""
+    if PROJECTION_PATH.exists():
+        projection = load(PROJECTION_PATH).get("manifestProjection")
+        if isinstance(projection, list) and projection:
+            return frozenset(
+                entry["manifestId"]
+                for entry in projection
+                if not entry.get("optInRequired")
+            )
+    text = REGISTRY_PATH.read_text(encoding="utf-8")
+    match = REQUIRES_OPT_IN_EXEMPT_BLOCK.search(text)
+    if not match:
+        raise SystemExit(
+            f"Could not parse 'RequiresOptIn = id is not (...)' from {REGISTRY_PATH}."
+        )
+    return frozenset(QUOTED_ID.findall(match.group("body")))
+
+
+def _enabled_by_default_lines(always_on_ids: list[str], opt_in_ids: list[str]) -> list[str]:
+    if not opt_in_ids:
+        return [
+            "These runtime IDs are **enabled by default** (no "
+            "`Capabilities:Experimental:*:Enabled` switch is required). Check "
+            "`GET /api/v1/capabilities/manifest` for runtime availability; edition "
+            "licensing still applies.",
+            "",
+            *[f"- `{manifest_id}`: enabled by default." for manifest_id in always_on_ids],
         ]
-    lines += [
+    return [
+        "These runtime IDs are **enabled by default** (no "
+        "`Capabilities:Experimental:*:Enabled` switch is required); edition "
+        "licensing still applies:",
+        "",
+        *[f"- `{manifest_id}`: enabled by default." for manifest_id in always_on_ids],
+        "",
+    ]
+
+
+def _opt_in_switch_lines(opt_in_ids: list[str]) -> list[str]:
+    lines = [
         "Read the following runtime IDs in `GET /api/v1/capabilities/manifest` before "
         "calling their routes. `available: true` means the routes are served. "
         "`available: false` with `reasonCode: experimental-disabled` means they return "
@@ -342,12 +390,48 @@ def availability_note(key: str, status: str) -> list[str]:
         "`Capabilities:Experimental:Enabled`). Edition licensing still applies.",
         "",
     ]
-    for manifest_id in manifest_ids:
+    for manifest_id in opt_in_ids:
         lines.append(
             f"- `{manifest_id}`: `Capabilities:Experimental:{manifest_id}:Enabled`, "
             f"or container environment variable `Capabilities__Experimental__{manifest_id}__Enabled`."
         )
     return lines + ["", "A POSIX shell cannot `export` a name containing `.` or `-`."]
+
+
+def _resolve_manifest_switch_groups(key: str) -> tuple[list[str], list[str]]:
+    if PROJECTION_PATH.exists():
+        projection = load(PROJECTION_PATH).get("manifestProjection")
+        if isinstance(projection, list):
+            matched = sorted(
+                (item for item in projection if item.get("capabilityKey") == key),
+                key=lambda item: item["manifestId"],
+            )
+            return (
+                [item["manifestId"] for item in matched if not item.get("optInRequired")],
+                [item["manifestId"] for item in matched if item.get("optInRequired")],
+            )
+    manifest_ids = sorted({
+        entry["manifestId"] for entry in load(CROSSWALK_PATH).get("entries", [])
+        if entry.get("capability") == key
+    })
+    exempt = opt_in_exempt_manifest_ids()
+    return [mid for mid in manifest_ids if mid in exempt], [mid for mid in manifest_ids if mid not in exempt]
+
+
+def availability_note(key: str, status: str) -> list[str]:
+    """Tell a reader or agent how to find out whether a not-GA capability is on."""
+    always_on_ids, opt_in_ids = _resolve_manifest_switch_groups(key)
+    lines = ["## Availability", "", f"Status is **{status}**."]
+    if not always_on_ids and not opt_in_ids:
+        return lines + [
+            "This capability has no runtime manifest ID in the published crosswalk. "
+            "Do not infer a per-capability experimental switch from its licensing key.",
+        ]
+    if always_on_ids:
+        lines += _enabled_by_default_lines(always_on_ids, opt_in_ids)
+    if opt_in_ids:
+        lines += _opt_in_switch_lines(opt_in_ids)
+    return lines
 
 
 

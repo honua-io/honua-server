@@ -3,7 +3,6 @@
 
 using System.Security.Claims;
 using System.Text.Json;
-using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -167,7 +166,7 @@ internal sealed class ExecutePlanTool : IMcpProposingTool
         // Enterprise additionally requires the approval-workflows entitlement.
         // This composes with (rather than replaces) the spec-apply gate above,
         // mirroring SpecEndpoints.HandleApplyAsync.
-        EnforceGuardrails(httpContext);
+        McpAgentGuardrails.EnforceMutatingTool(httpContext, ToolName);
 
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpExecutePlanArgument);
         var plan = McpToolHelpers.ToDomainPlan(argument.Plan);
@@ -202,52 +201,6 @@ internal sealed class ExecutePlanTool : IMcpProposingTool
         if (streamEnabled)
         {
             bridge.Track(sessionId, jobId, principal);
-        }
-    }
-
-    private static void EnforceGuardrails(HttpContext httpContext)
-    {
-        var policy = httpContext.RequestServices.GetService<IAgentGuardrailPolicy>();
-        if (policy is null)
-        {
-            // No policy registered (lightweight test host): preserve Community
-            // direct-execution behavior rather than failing closed.
-            return;
-        }
-
-        var descriptor = new AgentOperationDescriptor
-        {
-            OperationId = ToolName,
-            Protocol = ProtocolMetadataSource,
-            IsMutating = true,
-            IsDestructive = false,
-            SupportsSnapshot = false,
-        };
-
-        var decision = policy.Evaluate(descriptor);
-        if (!decision.HasGuardrails)
-        {
-            return;
-        }
-
-        // Pro validation layer: the agent-operations entitlement gates execution.
-        var operations = LicenseGate.CheckEntitlement(
-            httpContext.RequestServices, FeatureCatalog.AiOperationsKey);
-        if (!operations.IsActive)
-        {
-            throw new GeoprocessingPreconditionFailedException(operations.UpgradeMessage);
-        }
-
-        // Enterprise approval + policy layer: the approval-workflows entitlement
-        // must be provisioned before approval-gated agent execution proceeds.
-        if (decision.RequiresApproval)
-        {
-            var approval = LicenseGate.CheckEntitlement(
-                httpContext.RequestServices, FeatureCatalog.AiApprovalWorkflowsKey);
-            if (!approval.IsActive)
-            {
-                throw new GeoprocessingPreconditionFailedException(approval.UpgradeMessage);
-            }
         }
     }
 }

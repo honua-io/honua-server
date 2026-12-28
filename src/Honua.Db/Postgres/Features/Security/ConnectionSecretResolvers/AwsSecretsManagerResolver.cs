@@ -982,7 +982,7 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
         }
     }
 
-    private static AwsCredentials? ParseCredentials(string json)
+    internal static AwsCredentials? ParseCredentials(string json)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
@@ -1006,7 +1006,12 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
 
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(30);
         if (root.TryGetProperty("Expiration", out var expirationElement) &&
-            DateTimeOffset.TryParse(expirationElement.GetString(), out var parsedExpiration))
+            expirationElement.ValueKind == JsonValueKind.String &&
+            DateTimeOffset.TryParse(
+                expirationElement.GetString(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var parsedExpiration))
         {
             expiresAt = parsedExpiration;
         }
@@ -1043,7 +1048,7 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
         InstanceMetadata
     }
 
-    private sealed record AwsCredentials(
+    internal sealed record AwsCredentials(
         string AccessKeyId,
         string SecretAccessKey,
         string? SessionToken,

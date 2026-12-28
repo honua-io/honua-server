@@ -79,6 +79,8 @@ internal static class DiscoveryToolSchemas
             "query": { "type": "string" },
             "entityType": { "type": "string" },
             "matchCount": { "type": "integer" },
+            "returnedCount": { "type": "integer" },
+            "truncated": { "type": "boolean" },
             "matches": {
               "type": "array",
               "items": {

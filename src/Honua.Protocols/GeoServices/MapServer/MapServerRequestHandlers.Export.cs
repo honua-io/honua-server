@@ -521,7 +521,7 @@ internal static partial class MapServerEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             MapServerLog.ExportFailed(logger, serviceId, ex.Message, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "MapServer export failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "MapServer export failed.");
         }
     }
 

@@ -36,6 +36,7 @@ namespace Honua.Protocols.Stac;
 internal static partial class SearchEndpoints
 {
     private const int Wgs84Srid = 4326;
+    internal const int MaxSearchCollections = 100;
     private const int MaxItemIdCount = 512;
     private delegate bool TryParseDelegate<TValue>(string input, out TValue value);
 
@@ -247,6 +248,13 @@ internal static partial class SearchEndpoints
         {
             StacTelemetry.SetFailed(activity, "too_many_sort_terms");
             return StandardErrorHelpers.CreateBadRequest(context, RequestedSort.TooManyTermsMessage("sortby"));
+        }
+
+        if (request.Collections is { IsDefault: false, Length: > MaxSearchCollections })
+        {
+            StacTelemetry.SetFailed(activity, "too_many_collections");
+            return StandardErrorHelpers.CreateBadRequest(
+                context, $"collections supports at most {MaxSearchCollections} entries.");
         }
 
         var effectiveLimit = Math.Clamp(
@@ -704,6 +712,9 @@ internal static partial class SearchEndpoints
                         throw new InvalidOperationException("A cross-collection STAC sort requires a valid sort order.");
                     }
 
+                    var codePointOrder = crossCollectionOrder
+                        .Select(static clause => clause with { ByCodePoint = true })
+                        .ToImmutableArray();
                     var sortedPage = await StacPageReader.ReadAsync(
                         targetReader,
                         storageLayerId,
@@ -711,7 +722,7 @@ internal static partial class SearchEndpoints
                         {
                             Offset = null,
                             Limit = crossCollectionWindow,
-                            OrderBy = [.. crossCollectionOrder.Select(static clause => clause with { ByCodePoint = true })]
+                            OrderBy = codePointOrder
                         },
                         omitCount,
                         cancellationToken).ConfigureAwait(false);
@@ -721,7 +732,7 @@ internal static partial class SearchEndpoints
                     }
 
                     crossCollectionOrdered.AddRange(sortedPage.Items.Select(feature =>
-                        new GlobalSearchCandidate(feature, target, projection, resolvedOrder)));
+                        new GlobalSearchCandidate(feature, target, projection, codePointOrder)));
                     // Only the first window rows of the merged order can reach this page,
                     // so retain at most one window across all collections.
                     if (crossCollectionOrdered.Count > crossCollectionWindow)
@@ -1618,6 +1629,12 @@ internal static partial class SearchEndpoints
                 return false;
             }
 
+            error = ValidateCollectionCount(collectionValues);
+            if (error is not null)
+            {
+                return false;
+            }
+
             request = request with { Collections = collectionValues };
         }
 
@@ -1700,6 +1717,11 @@ internal static partial class SearchEndpoints
 
         return true;
     }
+
+    internal static string? ValidateCollectionCount(ImmutableArray<string> collections)
+        => collections.Length > MaxSearchCollections
+            ? $"collections supports at most {MaxSearchCollections} entries."
+            : null;
 
     private static bool TryParseBbox(string bbox, out ImmutableArray<double> values, out string? error)
     {

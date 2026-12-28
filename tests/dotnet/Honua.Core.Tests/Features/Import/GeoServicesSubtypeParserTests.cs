@@ -267,6 +267,46 @@ public sealed class GeoServicesSubtypeParserTests
         result.Subtypes!.Subtypes.Should().ContainSingle();
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_SubtypeWithOverCapPerSubtypeDomain_ReportsTruncatedAndOmits()
+    {
+        var codedValues = new StringBuilder();
+        for (var i = 0; i <= GeoServicesFieldDomainParser.CodedValueDomainCap; i++)
+        {
+            if (i > 0)
+            {
+                codedValues.Append(',');
+            }
+
+            codedValues.Append(System.Globalization.CultureInfo.InvariantCulture, $$"""{"name":"V{{i}}","code":{{i}}}""");
+        }
+
+        var layer = ParseLayer($$"""
+            {
+              "subtypeField": "buildingtype",
+              "subtypes": [
+                {
+                  "code": 1,
+                  "name": "Residential",
+                  "domains": {
+                    "status": {
+                      "type": "codedValue",
+                      "name": "HugeStatusDomain",
+                      "codedValues": [{{codedValues}}]
+                    }
+                  }
+                }
+              ]
+            }
+            """);
+
+        var result = GeoServicesSubtypeParser.Parse(layer);
+
+        result.Truncated.Should().BeTrue("an over-cap per-subtype domain must trigger the truncation gate");
+        result.Subtypes.Should().BeNull("partial subtypes missing a truncated domain must not be persisted");
+    }
+
     private static JsonElement ParseLayer(string json)
     {
         using var document = JsonDocument.Parse(json);

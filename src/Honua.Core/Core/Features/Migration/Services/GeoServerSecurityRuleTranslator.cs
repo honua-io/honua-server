@@ -74,6 +74,15 @@ internal static class GeoServerSecurityRuleTranslator
 
         public void RecordTranslated(GeoServerSecurityRule rule, string mode, RoleClassification classification)
         {
+            if ((mode == "r" && HasRead) || (mode == "w" && HasWrite))
+            {
+                RecordUnexpressed(
+                    this,
+                    rule,
+                    $"Duplicate GeoServer security rule '{rule.RuleKey}' for mode '{mode}' is ambiguous; held for manual review.");
+                return;
+            }
+
             Apply(mode, classification);
             Dispositions.Add(new MigrationSecurityRuleDisposition
             {
@@ -87,7 +96,12 @@ internal static class GeoServerSecurityRuleTranslator
             });
         }
 
-        public bool HasUnexpressedAccessRule { get; set; }
+        public bool HasUnexpressedExactRule { get; set; }
+
+        public bool HasUnexpressedWildcardRule { get; set; }
+
+        public bool HasWriteWithAuthenticatedFallback =>
+            HasWrite && !AllowAnonymousWrite && WriteRoles.Count == 0 && ReadRoles.Count > 0;
 
         public bool RequiresManualReview
         {
@@ -95,14 +109,14 @@ internal static class GeoServerSecurityRuleTranslator
             {
                 // Fail closed: if only read or only write was translated, Honua's AccessPolicyEvaluator
                 // falls back to AllowedRoles for writes (or leaves reads open), which would broaden access.
-                if (HasRead != HasWrite)
+                if (HasRead != HasWrite || HasUnexpressedExactRule || HasWriteWithAuthenticatedFallback)
                 {
                     return true;
                 }
 
-                // If an unexpressed wildcard/invalid rule matched and exact rules did not cover both modes,
+                // If an unexpressed wildcard rule matched and exact rules did not cover both modes,
                 // publishing with a null policy would expose the layer more broadly than GeoServer allowed.
-                return HasUnexpressedAccessRule && (!HasRead || !HasWrite);
+                return HasUnexpressedWildcardRule && (!HasRead || !HasWrite);
             }
         }
 
@@ -146,6 +160,10 @@ internal static class GeoServerSecurityRuleTranslator
         {
             RecordPartialModeReview(accumulator);
         }
+        else if (accumulator.HasWriteWithAuthenticatedFallback)
+        {
+            RecordAuthenticatedWriteFallbackReview(accumulator);
+        }
 
         return new GeoServerLayerSecurityTranslation
         {
@@ -186,6 +204,22 @@ internal static class GeoServerSecurityRuleTranslator
             Code = UnexpressedRuleCode,
             Severity = "manual-review",
             Reason = "GeoServer layer defines only one of read/write access rules; held for manual review so Honua does not broaden the unspecified mode.",
+            ManualSteps =
+            [
+                "Configure explicit read and write access policy roles in Honua before publishing this layer."
+            ]
+        });
+    }
+
+    private static void RecordAuthenticatedWriteFallbackReview(PolicyAccumulator accumulator)
+    {
+        accumulator.ReviewItems.Add(new MigrationManifestReviewItem
+        {
+            SourceId = accumulator.LayerSourceId,
+            Kind = "security-rule",
+            Code = UnexpressedRuleCode,
+            Severity = "manual-review",
+            Reason = "GeoServer layer combines restricted read roles with ROLE_AUTHENTICATED writes, which Honua cannot represent without falling back to the read role list for writes.",
             ManualSteps =
             [
                 "Configure explicit read and write access policy roles in Honua before publishing this layer."
@@ -252,15 +286,18 @@ internal static class GeoServerSecurityRuleTranslator
 
         var wsWildcard = string.Equals(rule.WorkspacePattern, "*", StringComparison.Ordinal);
         var layerWildcard = string.Equals(rule.LayerPattern, "*", StringComparison.Ordinal);
-        var wsMatch = wsWildcard || string.Equals(rule.WorkspacePattern, layer.WorkspaceName, StringComparison.OrdinalIgnoreCase);
-        var layerMatch = layerWildcard || string.Equals(rule.LayerPattern, layer.Name, StringComparison.OrdinalIgnoreCase);
-
-        if (!wsMatch || !layerMatch)
+        if (!wsWildcard && !layerWildcard)
         {
-            return LayerRuleMatch.None;
+            var exactMatch =
+                (string.Equals(rule.WorkspacePattern, layer.WorkspaceName, StringComparison.Ordinal) &&
+                 string.Equals(rule.LayerPattern, layer.Name, StringComparison.Ordinal)) ||
+                string.Equals(rule.RuleKey, $"{layer.WorkspaceName}.{layer.Name}.{rule.Mode}", StringComparison.Ordinal);
+            return exactMatch ? LayerRuleMatch.Exact : LayerRuleMatch.None;
         }
 
-        return wsWildcard || layerWildcard ? LayerRuleMatch.Wildcard : LayerRuleMatch.Exact;
+        var wsMatch = wsWildcard || string.Equals(rule.WorkspacePattern, layer.WorkspaceName, StringComparison.Ordinal);
+        var layerMatch = layerWildcard || string.Equals(rule.LayerPattern, layer.Name, StringComparison.Ordinal);
+        return wsMatch && layerMatch ? LayerRuleMatch.Wildcard : LayerRuleMatch.None;
     }
 
     private static RoleClassification ClassifyRoles(string[] roles)
@@ -362,10 +399,7 @@ internal static class GeoServerSecurityRuleTranslator
         GeoServerSecurityRule rule,
         string reason)
     {
-        if (!string.Equals(rule.Mode.Trim(), "a", StringComparison.OrdinalIgnoreCase))
-        {
-            accumulator.HasUnexpressedAccessRule = true;
-        }
+        TrackUnexpressedRuleFlags(accumulator, rule);
 
         accumulator.Dispositions.Add(new MigrationSecurityRuleDisposition
         {
@@ -388,5 +422,26 @@ internal static class GeoServerSecurityRuleTranslator
                 $"Review GeoServer security rule '{rule.RuleKey}' ({string.Join(", ", rule.Roles)}) and configure the equivalent Honua access policy manually."
             ]
         });
+    }
+
+    private static void TrackUnexpressedRuleFlags(PolicyAccumulator accumulator, GeoServerSecurityRule rule)
+    {
+        var normalizedMode = rule.Mode.Trim().ToLowerInvariant();
+        if (normalizedMode == "a")
+        {
+            return;
+        }
+
+        var isWildcardAccessRule = normalizedMode is "r" or "w" &&
+            (string.Equals(rule.WorkspacePattern, "*", StringComparison.Ordinal) ||
+             string.Equals(rule.LayerPattern, "*", StringComparison.Ordinal));
+        if (isWildcardAccessRule)
+        {
+            accumulator.HasUnexpressedWildcardRule = true;
+        }
+        else
+        {
+            accumulator.HasUnexpressedExactRule = true;
+        }
     }
 }

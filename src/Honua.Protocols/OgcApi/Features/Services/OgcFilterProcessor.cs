@@ -251,7 +251,8 @@ internal sealed partial class OgcFilterProcessor
                 return FilterProcessingResult.Failure(temporalResult.ErrorMessage!);
             }
 
-            var includeNullGeometry = bboxResult.SpatialFilter == null;
+            // OGC API - Features Part 1 (17-069r4) Requirement 24 C: bbox SHALL also match features with no geometry.
+            var includeNullGeometry = true;
 
             return FilterProcessingResult.Success(
                 combinedFilter,
@@ -393,47 +394,67 @@ internal sealed partial class OgcFilterProcessor
 
         foreach (var (key, values) in request.Query)
         {
-            if (OgcFeaturesUtilities.AllowedQueryParameters.Items.Contains(key))
+            var queryable = TryBuildQueryableFragment(key, values, input.ExposedFields);
+            if (queryable.Error is not null)
             {
-                continue;
+                return CombinedFilterResult.Failure(queryable.Error);
             }
 
-            if (string.IsNullOrWhiteSpace(values))
+            if (queryable.Fragment is not null)
             {
-                continue;
+                fragments.Add(queryable.Fragment);
             }
-
-            var field = input.ExposedFields.FindField(key);
-            if (field == null)
-            {
-                return CombinedFilterResult.Failure($"Unknown query parameter: {key}");
-            }
-
-            if (OgcExposedFieldMapping.IsComputed(field))
-            {
-                return CombinedFilterResult.Failure($"Computed field '{key}' is not filterable.");
-            }
-
-            if (!OgcFeaturesUtilities.IsSimpleQueryableField(field))
-            {
-                return CombinedFilterResult.Failure($"Field '{field.Name}' is not queryable.");
-            }
-
-            var formatResult = TryFormatQueryableValue(field, values.ToString());
-            if (!formatResult.IsSuccess)
-            {
-                return CombinedFilterResult.Failure(formatResult.ErrorMessage!);
-            }
-
-            // RewriteFilter resolves published names once the complete CQL expression has been parsed.
-            var identifier = input.ExposedFields.HasAliases
-                ? SqlIdentifier.QuoteIdentifier(input.ExposedFields.ExposedNameOf(field))
-                : field.Name;
-            fragments.Add($"{identifier} = {formatResult.Literal}");
         }
 
         var combinedFilter = fragments.Count == 0 ? null : string.Join(" AND ", fragments);
         return CombinedFilterResult.Success(combinedFilter);
+    }
+
+    private static (string? Fragment, string? Error) TryBuildQueryableFragment(
+        string key,
+        Microsoft.Extensions.Primitives.StringValues values,
+        OgcExposedFieldMapping exposedFields)
+    {
+        if (OgcFeaturesUtilities.AllowedQueryParameters.Items.Contains(key))
+        {
+            return (null, null);
+        }
+
+        if (values.Count > 1)
+        {
+            return (null, $"Parameter '{key}' must not be specified more than once.");
+        }
+
+        if (string.IsNullOrWhiteSpace(values))
+        {
+            return (null, null);
+        }
+
+        var field = exposedFields.FindField(key);
+        if (field == null)
+        {
+            return (null, $"Unknown query parameter: {key}");
+        }
+
+        if (OgcExposedFieldMapping.IsComputed(field))
+        {
+            return (null, $"Computed field '{key}' is not filterable.");
+        }
+
+        if (!OgcFeaturesUtilities.IsSimpleQueryableField(field))
+        {
+            return (null, $"Field '{field.Name}' is not queryable.");
+        }
+
+        var formatResult = TryFormatQueryableValue(field, values.ToString());
+        if (!formatResult.IsSuccess)
+        {
+            return (null, formatResult.ErrorMessage!);
+        }
+
+        // RewriteFilter resolves published names once the complete CQL expression has been parsed.
+        var identifier = SqlIdentifier.QuoteIdentifier(exposedFields.ExposedNameOf(field));
+        return ($"{identifier} = {formatResult.Literal}", null);
     }
 
     private static QueryableValueResult TryFormatQueryableValue(MetadataV2Field field, string value)
@@ -450,11 +471,19 @@ internal sealed partial class OgcFilterProcessor
 
             case MetadataV2FieldType.Double:
             case MetadataV2FieldType.Float:
-                if (!double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var doubleValue))
+                if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleValue)
+                    || !double.IsFinite(doubleValue))
                 {
                     return QueryableValueResult.Failure($"Invalid value for '{field.Name}'.");
                 }
                 return QueryableValueResult.Success(FormattableString.Invariant($"{doubleValue}"));
+
+            case MetadataV2FieldType.Decimal:
+                if (!decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var decimalValue))
+                {
+                    return QueryableValueResult.Failure($"Invalid value for '{field.Name}'.");
+                }
+                return QueryableValueResult.Success(FormattableString.Invariant($"{decimalValue}"));
 
             case MetadataV2FieldType.Boolean:
                 if (!bool.TryParse(value, out var boolValue))
@@ -627,11 +656,11 @@ internal sealed partial class OgcFilterProcessor
         else
         {
             // Handle anti-meridian crossing by splitting into two envelopes.
-            var leftEnvelope = new Envelope(bbox.MinX, 180, bbox.MinY, bbox.MaxY);
-            var rightEnvelope = new Envelope(-180, bbox.MaxX, bbox.MinY, bbox.MaxY);
-            var leftPolygon = (Polygon)factory.ToGeometry(leftEnvelope);
-            var rightPolygon = (Polygon)factory.ToGeometry(rightEnvelope);
-            geometry = factory.CreateMultiPolygon(new[] { leftPolygon, rightPolygon });
+            var left = factory.ToGeometry(new Envelope(bbox.MinX, 180, bbox.MinY, bbox.MaxY));
+            var right = factory.ToGeometry(new Envelope(-180, bbox.MaxX, bbox.MinY, bbox.MaxY));
+            geometry = left is Polygon leftPolygon && right is Polygon rightPolygon
+                ? factory.CreateMultiPolygon([leftPolygon, rightPolygon])
+                : factory.BuildGeometry([left, right]);
         }
 
         var (hasZ, hasM) = OgcFeaturesGeometryServices.GetHasZandM(geometry);

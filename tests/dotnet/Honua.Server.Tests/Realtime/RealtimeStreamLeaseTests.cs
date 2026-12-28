@@ -9,7 +9,6 @@ using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Realtime;
 
-[Collection("Unit")]
 public sealed class RealtimeStreamLeaseTests
 {
     [UnitTest]

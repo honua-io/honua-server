@@ -58,6 +58,11 @@
       "nightly_only": true
     },
     {
+      "client_lane": "js",
+      "protocol": "terrain-rgb",
+      "nightly_only": true
+    },
+    {
       "client_lane": "desktop-qgis",
       "protocol": "ogc-features"
     },
@@ -201,6 +206,11 @@
     {
       "client_lane": "desktop-rustgis",
       "protocol": "cog",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "java-frost",
+      "protocol": "sensorthings",
       "nightly_only": true
     }
   ]

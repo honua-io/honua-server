@@ -181,8 +181,17 @@ internal static partial class ServiceCollectionExtensions
         // Postgres provider, so the sink.honua-layer executor can load into a named catalog
         // layer via the catalog NpgsqlDataSource. Absent in lean deployments, where the
         // executor fails the node closed with a clear message.
-        services.TryAddScoped<Honua.Core.Features.Geoprocessing.Abstractions.IFeatureLayerCopyService,
-            Features.Geoprocessing.PostgresFeatureLayerCopyService>();
+        services.TryAddScoped<Honua.Core.Features.Geoprocessing.Abstractions.IFeatureLayerCopyService>(
+            serviceProvider => new Features.Geoprocessing.PostgresFeatureLayerCopyService(new Features.Geoprocessing.FeatureLayerCopyServices
+            {
+                Router = serviceProvider.GetRequiredService<FeatureProviderQueryRouter>(),
+                Connections = serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                Metadata = serviceProvider.GetRequiredService<IMetadataV2GraphStore>(),
+                Publisher = serviceProvider.GetRequiredService<ILayerPublishingService>(),
+                FieldMasks = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskSource>(),
+                RlsPolicies = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IRlsPolicyStore>(),
+                FieldMaskPolicies = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskPolicyStore>(),
+            }));
         services.TryAddSingleton<Honua.Core.Features.Geoprocessing.Abstractions.IHonuaLayerSink>(
             serviceProvider => new Features.Geoprocessing.PostgresHonuaLayerSink(
                 serviceProvider.GetRequiredService<NpgsqlDataSource>(),
@@ -258,12 +267,12 @@ internal static partial class ServiceCollectionExtensions
         AddAuditLogServices(services, configuration);
         services.AddScoped<IInvestigationStore, PostgresInvestigationStore>();
 
-        // Persisted ops-health rollup store. Schema-qualified so it targets the configured
-        // metadata schema; consumers resolve it as optional so non-Postgres deployments run without history.
+        // Persisted ops-health rollup store. These tables are resident in honua regardless
+        // of Database:Schema; consumers resolve it as optional on non-Postgres deployments.
         services.AddScoped<IOpsHealthRollupStore>(serviceProvider =>
             new PostgresOpsHealthRollupStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
         services.AddScoped<ILayerUsageStore>(serviceProvider =>
             new PostgresLayerUsageStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
@@ -277,15 +286,15 @@ internal static partial class ServiceCollectionExtensions
             new PostgresOpsAutonomyPolicyStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 serviceProvider.GetService<IAuditLog>(),
-                configuration["Database:Schema"]));
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
         services.AddScoped<IShareExportStore>(serviceProvider =>
             new PostgresShareExportStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
         services.AddScoped<IShareTrafficStore>(serviceProvider =>
             new PostgresShareTrafficStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
 
         // Register database performance metrics provider
         services.AddScoped<IDatabasePerformanceMetricsProvider, PostgresDatabasePerformanceMetricsProvider>();
@@ -449,11 +458,13 @@ internal static partial class ServiceCollectionExtensions
         // Register Postgres-backed RBAC role/permission store. Durable
         // storage wins over the in-memory default registered in Program.cs, so
         // roles, per-operation grants, and memberships survive restart and are
-        // shared across scaled nodes.
+        // shared across scaled nodes. rbac_roles and rbac_role_permissions stay resident
+        // in honua while managed_user_roles follows Database:Schema.
         services.AddScoped<Honua.Core.Features.Authorization.Abstractions.IRoleStore>(serviceProvider =>
             new Features.Authorization.PostgresRoleStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                configuration["Database:Schema"],
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
 
         // Register the Postgres-backed durable managed-user + SCIM provisioning stores.
         // Durable storage wins over the in-memory defaults registered later in
@@ -481,31 +492,37 @@ internal static partial class ServiceCollectionExtensions
         // Register Postgres-backed row-level security policy store.
         // Backs IRlsPolicyStore so per-layer row-visibility policies are durable and
         // shared across scaled nodes; resolved per-request and AND-ed into queries.
+        // rbac_rls_policies is resident in honua regardless of Database:Schema.
         services.AddScoped<Honua.Core.Features.Authorization.Abstractions.IRlsPolicyStore>(serviceProvider =>
             new Features.Authorization.PostgresRlsPolicyStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
 
         // Register Postgres-backed field-level security (column masking) policy store.
         // Backs IFieldMaskPolicyStore so per-layer attribute-masking policies are
         // durable and shared across scaled nodes; resolved per-request and dropped from
         // query output at the shared projection seam.
+        // rbac_field_mask_policies is resident in honua regardless of Database:Schema.
         services.AddScoped<Honua.Core.Features.Authorization.Abstractions.IFieldMaskPolicyStore>(serviceProvider =>
             new Features.Authorization.PostgresFieldMaskPolicyStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
 
-        // Register layer style catalog for MapLibre/GeoServices styling
+        // Register layer style catalog for MapLibre/GeoServices styling.
+        // styles, layer_style_refs, and rbac_rls_policies stay resident in honua while layers follows Database:Schema.
         services.AddScoped<ILayerStyleCatalog>(serviceProvider =>
             new PostgresLayerStyleCatalog(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                configuration["Database:Schema"],
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
 
-        // Register the independent, styleId-keyed style catalog (ADR-0048 Phase 2)
+        // Register the independent, styleId-keyed style catalog (ADR-0048 Phase 2).
+        // styles and layer_style_refs stay resident in honua while layers follows Database:Schema.
         services.AddScoped<IStyleCatalog>(serviceProvider =>
             new PostgresStyleCatalog(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                configuration["Database:Schema"],
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
 
         services.AddScoped<IStyleSaveLock>(serviceProvider =>
             new PostgresAdvisorySaveLock(
@@ -897,11 +914,12 @@ internal static partial class ServiceCollectionExtensions
         // Register GSR migration evidence store. Replaces the Core
         // in-memory default so admin endpoints can serve persisted manifest + parity
         // artifacts across server restarts and across instances.
+        // The GSR migration evidence table is resident in honua regardless of Database:Schema.
         services.RemoveAll<IGeoServicesMigrationEvidenceStore>();
         services.AddScoped<IGeoServicesMigrationEvidenceStore>(serviceProvider =>
             new PostgresGeoServicesMigrationEvidenceStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                PostgresSchemaConfiguration.DefaultMetadataSchema));
 
         // Register migration performance evidence store. Resolved alongside
         // the JsonTypeInfo<MigrationPerformanceEvidenceArtifact> the Server registers from
@@ -1123,7 +1141,10 @@ internal static partial class ServiceCollectionExtensions
             new Features.Infrastructure.Migrations.PostgresCoreSchemaGuard(
                 serviceProvider.GetRequiredService<PostgresCoreSchemaMigrationManifest>(),
                 configuration,
-                (connectionString, cancellationToken) => CreateTargetConnectionAsync(serviceProvider, connectionString, cancellationToken)));
+                (connectionString, cancellationToken) => CreateTargetConnectionAsync(serviceProvider, connectionString, cancellationToken))
+            {
+                Logger = serviceProvider.GetService<Microsoft.Extensions.Logging.ILogger<Features.Infrastructure.Migrations.PostgresCoreSchemaGuard>>()
+            });
         services.AddSingleton<IDatabaseSchemaGuard>(serviceProvider =>
             serviceProvider.GetRequiredService<Features.Infrastructure.Migrations.PostgresCoreSchemaGuard>());
     }

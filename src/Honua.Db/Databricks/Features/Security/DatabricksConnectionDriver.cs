@@ -15,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ConnectionHealthStatus = Honua.Core.Features.Security.Domain.ConnectionHealthStatus;
+using CoreSslMode = Honua.Core.Features.Security.Domain.SslMode;
 
 namespace Honua.Db.Databricks.Features.Security;
 
@@ -39,7 +40,35 @@ internal sealed partial class DatabricksConnectionDriver : IConnectionDriver, IS
     public ConnectionStringSecurity InspectConnectionString(string connectionString)
     {
         var (endpoint, _, _) = Parse(connectionString);
-        return new ConnectionStringSecurity(ConnectionStringKeywordPolicy.SplitHosts(endpoint.IdnHost), true);
+        return new ConnectionStringSecurity(ConnectionStringKeywordPolicy.SplitHosts(endpoint.IdnHost), true)
+        {
+            Port = endpoint.Port,
+            EffectiveSslMode = CoreSslMode.VerifyFull,
+        };
+    }
+
+    public bool MatchesDeclaredHost(string declaredHost, string resolvedHost)
+    {
+        var normalizedDeclared = NormalizeDeclaredHost(declaredHost);
+        return string.Equals(normalizedDeclared, resolvedHost.Trim().Trim('[', ']'), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeDeclaredHost(string declaredHost)
+    {
+        var trimmed = declaredHost.Trim();
+        if (trimmed.Contains("://", StringComparison.Ordinal)
+            && Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            && uri.Scheme == Uri.UriSchemeHttps
+            && !string.IsNullOrWhiteSpace(uri.IdnHost)
+            && string.IsNullOrEmpty(uri.UserInfo)
+            && string.IsNullOrEmpty(uri.Query)
+            && string.IsNullOrEmpty(uri.Fragment)
+            && uri.AbsolutePath.Length <= 1)
+        {
+            return uri.IdnHost.Trim('[', ']');
+        }
+
+        return trimmed.Trim('[', ']');
     }
 
     public string BuildConnectionString(ConnectionTarget target)

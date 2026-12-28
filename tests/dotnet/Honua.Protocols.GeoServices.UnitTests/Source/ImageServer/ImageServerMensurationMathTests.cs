@@ -12,6 +12,9 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.GeometryService.Services;
@@ -413,7 +416,14 @@ public sealed class ImageServerMensurationMathTests
             Options.Create(new ImageServerCalculateVolumeOptions()),
             NullLogger<ImageServerCalculateVolumeHandler>.Instance);
 
-        var context = ImageServerTestFixtures.CreateContext("/rest/services/test/ImageServer/calculateVolume");
+        var graph = ImageServerTestFixtures.BuildGraphWithLayer(2, new AccessPolicy { AllowAnonymous = true });
+        var context = ImageServerTestFixtures.CreateContext(
+            "/rest/services/test/ImageServer/calculateVolume",
+            services =>
+            {
+                services.AddSingleton<IMetadataV2GraphProvider>(graph);
+                services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+            });
         var values = new Dictionary<string, StringValues>
         {
             ["geometries"] = """[{"xmin":0,"ymin":59.99,"xmax":0.01,"ymax":60.01}]""",

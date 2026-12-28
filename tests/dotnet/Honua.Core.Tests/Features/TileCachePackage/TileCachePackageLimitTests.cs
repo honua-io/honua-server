@@ -95,6 +95,94 @@ public sealed class TileCachePackageLimitTests
         (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore).Should().BeLessThan(allocationAllowance);
     }
 
+    [UnitTest]
+    public async Task ReadTilesAsync_CountAndReadCombinedOverBudget_SharesSingleDecompressionBudget()
+    {
+        var bundle = new byte[BundleDataStart + 100];
+        BinaryPrimitives.WriteInt64LittleEndian(bundle.AsSpan(64), (100L << 40) | (uint)BundleDataStart);
+        using var package = CompactPackage([bundle]);
+        var reader = new GeoServicesTileCachePackageReader(maxDecompressedBytes: 250_000);
+        var descriptor = await reader.ReadDescriptorAsync(package);
+        await using var tiles = reader.ReadTilesAsync(package, descriptor, 0, 0).GetAsyncEnumerator();
+
+        var readFirst = async () => await tiles.MoveNextAsync();
+
+        await readFirst.Should().ThrowAsync<InvalidDataException>().WithMessage("*decompressed limit*");
+    }
+
+    [UnitTest]
+    public async Task ReadTilesAsync_HighCompressionRatioBundle_IsRefused()
+    {
+        var bombBundle = new byte[4 * 1024 * 1024];
+        using var package = new MemoryStream();
+        using (var archive = new ZipArchive(package, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            Write(archive, "root.json", Encoding.UTF8.GetBytes($$"""
+                {
+                  "name": "tiles", "tileBundlesPath": "./tile",
+                  "storageInfo": { "storageFormat": "CompactV2", "packetSize": 128 },
+                  "tileInfo": {
+                    "rows": 256, "cols": 256, "format": "PNG",
+                    "spatialReference": { "wkid": 3857, "latestWkid": 3857 },
+                    "origin": { "x": {{-HalfWorld:R}}, "y": {{HalfWorld:R}} },
+                    "lods": [ { "level": 0, "resolution": {{2 * HalfWorld / 256:R}} } ]
+                  }
+                }
+                """));
+            using var entry = archive.CreateEntry("tile/L00/R0000C0000.bundle", CompressionLevel.Optimal).Open();
+            entry.Write(bombBundle);
+        }
+
+        package.Position = 0;
+        var reader = new GeoServicesTileCachePackageReader();
+        var descriptor = await reader.ReadDescriptorAsync(package);
+        await using var tiles = reader.ReadTilesAsync(package, descriptor, 0, 0).GetAsyncEnumerator();
+
+        var readFirst = async () => await tiles.MoveNextAsync();
+
+        await readFirst.Should().ThrowAsync<InvalidDataException>().WithMessage("*compression ratio*");
+    }
+
+    [UnitTest]
+    public async Task ReadDescriptorAsync_DeeplyNestedConfXml_IsRefused()
+    {
+        var open = string.Concat(Enumerable.Repeat("<x>", 140));
+        var close = string.Concat(Enumerable.Repeat("</x>", 140));
+        using var nested = new MemoryStream();
+        using (var archive = new ZipArchive(nested, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            Write(archive, "conf.xml", Encoding.UTF8.GetBytes($"<CacheInfo>{open}{close}</CacheInfo>"));
+        }
+
+        nested.Position = 0;
+        var read = async () => await new GeoServicesTileCachePackageReader().ReadDescriptorAsync(nested);
+
+        await read.Should().ThrowAsync<System.Xml.XmlException>().WithMessage("*nesting depth*");
+    }
+
+    [UnitTest]
+    public async Task ReadDescriptorAsync_DeeplyNestedLodInfo_IsRefused()
+    {
+        var open = string.Concat(Enumerable.Repeat("<x>", 140));
+        var close = string.Concat(Enumerable.Repeat("</x>", 140));
+        using var nested = new MemoryStream();
+        using (var archive = new ZipArchive(nested, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            Write(archive, "conf.xml", Encoding.UTF8.GetBytes($"""
+                <CacheInfo>
+                  <TileCacheInfo>
+                    <LODInfos><LODInfo><LevelID>0</LevelID>{open}{close}</LODInfo></LODInfos>
+                  </TileCacheInfo>
+                </CacheInfo>
+                """));
+        }
+
+        nested.Position = 0;
+        var read = async () => await new GeoServicesTileCachePackageReader().ReadDescriptorAsync(nested);
+
+        await read.Should().ThrowAsync<System.Xml.XmlException>().WithMessage("*nesting depth*");
+    }
+
     private static MemoryStream CompactPackage(IEnumerable<byte[]> bundles)
     {
         var package = new MemoryStream();

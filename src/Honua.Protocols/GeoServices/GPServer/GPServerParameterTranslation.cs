@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Models;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 
@@ -301,7 +302,17 @@ internal static class GPServerParameterTranslation
         // over query-string when the same key appears in both locations).
         if (context.Request.HasFormContentType)
         {
-            var form = await context.Request.ReadFormAsync(cancellationToken);
+            IFormCollection form;
+            try
+            {
+                form = await context.Request.ReadFormAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException)
+            {
+                var code = IsPayloadTooLarge(ex) ? "payload_too_large" : "malformed_form";
+                throw new GeoprocessingValidationException("Malformed form request body.", code);
+            }
+
             foreach (var entry in form.Where(e => !string.IsNullOrEmpty(e.Value.FirstOrDefault())))
             {
                 result[entry.Key] = entry.Value.FirstOrDefault()!;
@@ -310,6 +321,73 @@ internal static class GPServerParameterTranslation
 
         return result;
     }
+
+    public static Task<(IReadOnlyDictionary<string, string>? Parameters, IResult? ErrorResult)> TryReadJsonParametersAsync(
+        HttpContext context,
+        CancellationToken cancellationToken = default)
+        => TryReadJsonParametersAsync(context, readSoapParameters: null, cancellationToken);
+
+    public static async Task<(IReadOnlyDictionary<string, string>? Parameters, IResult? ErrorResult)> TryReadJsonParametersAsync(
+        HttpContext context,
+        Func<IReadOnlyDictionary<string, string>>? readSoapParameters,
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyDictionary<string, string> parameters;
+        if (readSoapParameters is not null)
+        {
+            parameters = readSoapParameters();
+        }
+        else
+        {
+            var (parsed, readError) = await TryReadRequestParametersAsync(context, cancellationToken).ConfigureAwait(false);
+            if (readError is not null)
+            {
+                return (null, readError);
+            }
+
+            parameters = parsed!;
+        }
+
+        var format = parameters.TryGetValue("f", out var parameterFormat)
+            ? parameterFormat
+            : context.Request.Query.TryGetValue("f", out var queryFormat)
+                ? queryFormat.ToString()
+                : null;
+        if (string.IsNullOrWhiteSpace(format)
+            || format.Equals("json", StringComparison.OrdinalIgnoreCase)
+            || format.Equals("pjson", StringComparison.OrdinalIgnoreCase)
+            || format.Equals("application/json", StringComparison.OrdinalIgnoreCase))
+        {
+            return (parameters, null);
+        }
+
+        return (null, StandardErrorHelpers.CreateBadRequest(
+            context,
+            "Unsupported output format",
+            [$"Format '{format}' is not supported. Use f=json."]));
+    }
+
+    public static async Task<(IReadOnlyDictionary<string, string>? Parameters, IResult? ErrorResult)> TryReadRequestParametersAsync(
+        HttpContext context,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var parameters = await ReadRequestParametersAsync(context, cancellationToken).ConfigureAwait(false);
+            return (parameters, null);
+        }
+        catch (GeoprocessingValidationException ex) when (ex.ViolationCode is "malformed_form" or "payload_too_large")
+        {
+            var error = ex.ViolationCode == "payload_too_large"
+                ? StandardErrorHelpers.CreatePayloadTooLarge(context, "Form request body exceeds the allowed size limit.")
+                : StandardErrorHelpers.CreateBadRequest(context, "Malformed form request body.");
+            return (null, error);
+        }
+    }
+
+    private static bool IsPayloadTooLarge(Exception ex)
+        => ex is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }
+           || (ex is InvalidDataException && ex.Message.Contains("body length limit", StringComparison.OrdinalIgnoreCase));
 
     // The artifact route key is the stable output identifier, not the human-readable title.
     public static string ResolveOutputParameterName(ArtifactRef artifact)

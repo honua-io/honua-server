@@ -165,7 +165,8 @@ RUN dotnet restore /tmp/warm/warm/Honua.CustomCode.Warm.csproj -p:RestoreLockedM
 RUN groupadd --gid 1001 --system honua \
  && useradd --uid 1001 --gid 1001 --system --no-create-home --shell /usr/sbin/nologin honua \
  && mkdir -p /work/src /work/build /work/out \
- && chown -R 1001:1001 /work /opt/nuget
+ && chown -R 1001:1001 /work \
+ && chmod -R a-w,a+rX /opt/nuget
 
 WORKDIR /work
 

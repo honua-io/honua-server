@@ -7,7 +7,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
-[Collection("Unit")]
 public sealed class PostgresRasterRawDecoderTests
 {
     // Real PostGIS WKB from the independent protected 4x3, two-band SQL fixture.
@@ -133,5 +132,20 @@ public sealed class PostgresRasterRawDecoderTests
         var result = PostgresRasterRawDecoder.Decode(bytes);
 
         result.BandValidityMasks![0].Should().Equal(0x80);
+    }
+
+    [UnitTest]
+    public void Decode_OversizedDimensionsExceedingInt32Pixels_ThrowsBudgetNotSupported()
+    {
+        var header = Convert.FromHexString(FloatWkb)[..61];
+        header[3] = 1;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(57, 2), 50_000);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(59, 2), 50_000);
+        var bytes = header.Concat(new byte[] { 10 }).ToArray();
+
+        var act = () => PostgresRasterRawDecoder.Decode(bytes);
+
+        act.Should().Throw<NotSupportedException>()
+            .WithMessage("*sample byte budget*");
     }
 }

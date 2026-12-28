@@ -64,6 +64,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua_ops_findings",
         "honua_alert_events",
         "honua_operate_events",
+        "honua_ops_recent_errors",
         "honua_platform_release_status",
         "honua_deploy_operations",
         "honua_supported_operation_kinds",
@@ -100,11 +101,14 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua://temporary-files/{fileId}",
         "honua://jobs/{jobId}",
         "honua://jobs/{jobId}/results",
+        "honua://receipts/{receiptId}",
         "honua://jobs/{jobId}/report",
         "honua://proposals/{proposalId}",
         "honua://workspaces/{workspaceId}",
         "honua://catalog/processes",
         "honua://catalog/features",
+        "honua://layers/{layerId}/agents",
+        "honua://operations/{operationId}/agents",
         "honua://ops/health",
         "honua://ops/findings",
         "honua://styles/{styleId}",
@@ -167,7 +171,12 @@ public sealed partial class McpTaxonomyAlignmentTests
         services.AddSingleton(Substitute.For<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>());
         services.AddSingleton(Substitute.For<Honua.Core.Features.FeatureStore.Abstractions.IFeatureReader>());
         services.AddSingleton(Substitute.For<Honua.Core.Features.Raster.Abstractions.IRasterMapRenderer>());
-        services.AddMcpDataAccessSurface(new ConfigurationBuilder().Build());
+        services.AddMcpDataAccessSurface(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Capabilities:Experimental:scene.catalog:Enabled"] = "true"
+            })
+            .Build());
 
         var registeredTypes = services
             .Where(d => d.ServiceType == typeof(IMcpTool))
@@ -362,6 +371,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua_ops_findings",
         "honua_alert_events",
         "honua_operate_events",
+        "honua_ops_recent_errors",
         "honua_platform_release_status",
         "honua_deploy_operations",
         "honua_supported_operation_kinds",
@@ -836,6 +846,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             new TemporaryFileResource(Substitute.For<IGeoprocessingJobService>(), Options.Create(new TemporaryFileOptions()), NullLogger<TemporaryFileResource>.Instance),
             new JobStatusResource(jobService, NullLogger<JobStatusResource>.Instance),
             new JobResultsResource(jobService, NullLogger<JobResultsResource>.Instance),
+            new ProvenanceReceiptResource(store: null, NullLogger<ProvenanceReceiptResource>.Instance),
             new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance),
             new AnalysisReportResource(
                 reportService,
@@ -843,6 +854,8 @@ public sealed partial class McpTaxonomyAlignmentTests
             new WorkspaceResource(jobService, NullLogger<WorkspaceResource>.Instance),
             new ProcessCatalogResource(jobService, NullLogger<ProcessCatalogResource>.Instance),
             new FeatureCatalogResource(jobService, NullLogger<FeatureCatalogResource>.Instance),
+            new LayerAgentNoteResource(NullLogger<LayerAgentNoteResource>.Instance),
+            new OperationAgentNoteResource(jobService, NullLogger<OperationAgentNoteResource>.Instance),
             new StyleResource(jobService, NullLogger<StyleResource>.Instance),
             new OpsHealthResource(NullLogger<OpsHealthResource>.Instance),
             new OpsFindingsResource(NullLogger<OpsFindingsResource>.Instance),

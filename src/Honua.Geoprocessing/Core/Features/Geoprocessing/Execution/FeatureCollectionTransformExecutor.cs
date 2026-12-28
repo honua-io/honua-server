@@ -77,19 +77,18 @@ internal abstract partial class FeatureCollectionTransformExecutor : IProcessExe
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(40, $"Applying {ProcessId}", cancellationToken).ConfigureAwait(false);
 
-        FeatureStreamPublisher.PublishResult published;
-        try
+        var execution = new TransformExecutionInput
         {
-            published = await RunAsync(job, context, inputStream, inputs, cancellationToken).ConfigureAwait(false);
-        }
-        catch (TransformInputException ex)
+            Job = job,
+            Context = context,
+            InputUri = inputUri,
+            InputStream = inputStream,
+            Inputs = inputs,
+        };
+        var (published, failure) = await InvokeRunAsync(execution, cancellationToken).ConfigureAwait(false);
+        if (failure is not null)
         {
-            return JobExecutionResult.InvalidInput($"Invalid {ProcessId} inputs: {ex.PublicMessage}");
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Log.TransformComputationFailed(_logger, job.OperationId, ProcessId, ex);
-            return JobExecutionResult.Failed($"{ProcessId} computation failed: {ex.GetType().Name}.");
+            return failure;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -99,49 +98,95 @@ internal abstract partial class FeatureCollectionTransformExecutor : IProcessExe
         return JobExecutionResult.Succeeded();
     }
 
-    private async Task<FeatureStreamPublisher.PublishResult> RunAsync(
-        ExecutionJobRecord job,
-        IJobExecutionContext context,
-        IAsyncEnumerable<IFeature> inputStream,
-        StepInputReader inputs,
+    private async Task<(FeatureStreamPublisher.PublishResult Published, JobExecutionResult? Failure)> InvokeRunAsync(
+        TransformExecutionInput execution,
         CancellationToken cancellationToken)
     {
-        var outputRoot = _options.CurrentValue.OutputRootDirectory;
-
-        // Streaming path: per-feature transforms process the input chunk-by-chunk and the
-        // publisher spills large outputs. The full set is never held in memory.
-        var streamed = ApplyStream(inputStream, inputs, cancellationToken);
-        if (streamed is not null)
+        try
         {
-            return await FeatureStreamPublisher.PublishAsync(
-                streamed,
-                ProcessId,
-                inputCount: -1,
-                outputRoot,
-                job.OperationId,
-                cancellationToken, executionContext: context).ConfigureAwait(false);
+            return (await RunAsync(execution, cancellationToken).ConfigureAwait(false), null);
         }
-
-        // Buffered path: stateful transforms (dedup) need the full collection. We still
-        // drain the input incrementally and publish through the spillable publisher, so
-        // large outputs stream out rather than failing the legacy artifact cap.
-        var source = new FeatureCollection();
-        await foreach (var feature in inputStream.WithCancellation(cancellationToken).ConfigureAwait(false))
+        catch (ScratchDiskQuotaExceededException ex)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            source.Add(feature);
+            return (default, JobExecutionResult.Failed(ex.PublicMessage) with { IsRetryable = ex.IsWorkerContention });
         }
+        catch (TransformInputException ex)
+        {
+            return (default, JobExecutionResult.InvalidInput($"Invalid {ProcessId} inputs: {ex.PublicMessage}"));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.TransformComputationFailed(_logger, execution.Job.OperationId, ProcessId, ex);
+            return (default, JobExecutionResult.Failed($"{ProcessId} computation failed: {ex.GetType().Name}."));
+        }
+    }
 
-        await context.ReportProgressAsync(60, $"Encoding {ProcessId} artifact", cancellationToken).ConfigureAwait(false);
+    private sealed record TransformExecutionInput
+    {
+        public required ExecutionJobRecord Job { get; init; }
+        public required IJobExecutionContext Context { get; init; }
+        public required string InputUri { get; init; }
+        public required IAsyncEnumerable<IFeature> InputStream { get; init; }
+        public required StepInputReader Inputs { get; init; }
+    }
 
-        var output = await ApplyAsync(source, inputs, context, cancellationToken).ConfigureAwait(false);
-        return await FeatureStreamPublisher.PublishAsync(
-            FeatureStreamArtifact.ToAsync(output, cancellationToken),
-            ProcessId,
-            inputCount: source.Count,
-            outputRoot,
-            job.OperationId,
-            cancellationToken, executionContext: context).ConfigureAwait(false);
+    private Task<FeatureStreamPublisher.PublishResult> RunAsync(
+        TransformExecutionInput execution,
+        CancellationToken cancellationToken)
+    {
+        var opts = _options.CurrentValue;
+        var streamed = ApplyStream(execution.InputStream, execution.Inputs, cancellationToken);
+        return streamed is not null
+            ? PublishTransformOutputAsync(execution, new TransformOutputBatch(streamed, -1), cancellationToken)
+            : RunBufferedAsync(execution, opts, cancellationToken);
+    }
+
+    private async Task<FeatureStreamPublisher.PublishResult> RunBufferedAsync(
+        TransformExecutionInput execution,
+        GeoprocessingExecutorOptions opts,
+        CancellationToken cancellationToken)
+    {
+        // Buffered path: bounded-materialization transforms drain incrementally against explicit feature/byte caps.
+        var source = await BoundedMaterializationGuard.DrainAsync(
+            execution.InputStream,
+            new BoundedMaterializationRequest
+            {
+                ProcessId = ProcessId,
+                InputLabel = "input",
+                InputReference = execution.InputUri,
+                Options = opts,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        await execution.Context.ReportProgressAsync(60, $"Encoding {ProcessId} artifact", cancellationToken).ConfigureAwait(false);
+        var output = await ApplyAsync(source, execution.Inputs, execution.Context, cancellationToken).ConfigureAwait(false);
+        return await PublishTransformOutputAsync(
+            execution,
+            new TransformOutputBatch(FeatureStreamArtifact.ToAsync(output, cancellationToken), source.Count),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private readonly record struct TransformOutputBatch(IAsyncEnumerable<IFeature> Features, long InputCount);
+
+    private Task<FeatureStreamPublisher.PublishResult> PublishTransformOutputAsync(
+        TransformExecutionInput execution,
+        TransformOutputBatch batch,
+        CancellationToken cancellationToken)
+    {
+        var opts = _options.CurrentValue;
+        var limits = (execution.Context as ManagedFeatureStreamContext)?.StreamingLimits ?? GeoprocessingStreamingLimits.From(opts);
+        return FeatureStreamPublisher.PublishAsync(
+            new FeatureStreamPublishRequest
+            {
+                Features = batch.Features,
+                ProcessId = ProcessId,
+                InputCount = batch.InputCount,
+                OutputRootDirectory = opts.OutputRootDirectory,
+                OperationId = execution.Job.OperationId,
+                ExecutionContext = execution.Context,
+                Limits = limits,
+            },
+            cancellationToken);
     }
 
     protected virtual IAsyncEnumerable<IFeature>? ApplyStream(

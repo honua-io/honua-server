@@ -692,6 +692,11 @@ case_qflt_02 <- function(ctx) {
   bbox_value <- subset_bbox_parameter(ctx)
   server_side <- read_url_sf(bbox_items_url(ctx, bbox_value))
   rows <- nrow(server_side)
+  server_geom <- sf::st_geometry(server_side)
+  non_empty_rows <- sum(!sf::st_is_empty(server_geom))
+  empty_rows <- sum(sf::st_is_empty(server_geom))
+  # OGC API - Features Part 1 (17-069r4) Req 24 C retains null-geometry features on bbox queries.
+  expected_empty_rows <- if (identical(ctx$kind, "oapif")) 1L else 0L
 
   # Corroborate with the GDAL spatial filter. The GDAL WFS driver evaluates
   # SetSpatialFilter client-side and keeps the null-geometry feature, so only
@@ -703,11 +708,15 @@ case_qflt_02 <- function(ctx) {
   }, error = function(e) NA_integer_)
 
   case_verdict(
-    rows == SUBSET_BBOX_FEATURE_COUNT && (is.na(driver_rows) || driver_rows == SUBSET_BBOX_FEATURE_COUNT),
+    non_empty_rows == SUBSET_BBOX_FEATURE_COUNT &&
+      empty_rows == expected_empty_rows &&
+      (is.na(driver_rows) || driver_rows == SUBSET_BBOX_FEATURE_COUNT),
     sprintf(paste0("Spatial filter applied through the protocol bbox parameter (%s bbox=%s) and read ",
-                   "with sf::st_read(): %d row(s); expected %d. Corroborated by sf::st_read(wkt_filter=) ",
+                   "with sf::st_read(): %d row(s) (%d non-empty, %d empty/null); expected %d non-empty ",
+                   "and %d empty/null. Corroborated by sf::st_read(wkt_filter=) ",
                    "over the %s DSN (GDAL SetSpatialFilter): %s non-empty geometry/geometries."),
-            ctx$driver, bbox_value, rows, SUBSET_BBOX_FEATURE_COUNT, ctx$driver,
+            ctx$driver, bbox_value, rows, non_empty_rows, empty_rows,
+            SUBSET_BBOX_FEATURE_COUNT, expected_empty_rows, ctx$driver,
             if (is.na(driver_rows)) "n/a" else as.character(driver_rows)),
     measured_count = rows
   )
@@ -1200,6 +1209,11 @@ ext_crs_03 <- function(ctx) {
 #' Protocol bbox contract, including the axis-order rule each protocol declares.
 ext_crs_04 <- function(ctx) {
   correct <- read_url_sf(bbox_items_url(ctx, subset_bbox_parameter(ctx)))
+  correct_geom <- sf::st_geometry(correct)
+  non_empty_correct <- sum(!sf::st_is_empty(correct_geom))
+  empty_correct <- sum(sf::st_is_empty(correct_geom))
+  # OGC API - Features Part 1 (17-069r4) Req 24 C retains null-geometry features on bbox queries.
+  expected_empty_rows <- if (identical(ctx$kind, "oapif")) 1L else 0L
   values <- unname(SUBSET_BBOX[c("xmin", "ymin", "xmax", "ymax")])
   swapped_values <- if (identical(ctx$kind, "oapif")) values[c(2L, 1L, 4L, 3L)] else values
   swapped_bbox <- paste(format(swapped_values, trim = TRUE, scientific = FALSE), collapse = ",")
@@ -1210,15 +1224,19 @@ ext_crs_04 <- function(ctx) {
   swapped_features <- length(swapped$json$features %||% list())
   swapped_rejected <- swapped$status >= 400L && swapped$status < 500L
   case_verdict(
-    nrow(correct) == SUBSET_BBOX_FEATURE_COUNT && (swapped_rejected || swapped_features == 0L),
+    non_empty_correct == SUBSET_BBOX_FEATURE_COUNT &&
+      empty_correct == expected_empty_rows &&
+      (swapped_rejected || swapped_features == 0L),
     sprintf(paste0("bbox axis-order contract for %s: the specified order (%s) selected %d feature(s) ",
-                   "(expected %d), and the reversed order returned HTTP %d with %d feature(s) — a ",
+                   "(%d non-empty, %d empty/null; expected %d non-empty and %d empty/null), ",
+                   "and the reversed order returned HTTP %d with %d feature(s) — a ",
                    "server that accepted both orders would be guessing, and a client cannot tell ",
                    "which guess it got."),
             ctx$driver,
             if (identical(ctx$kind, "oapif")) "CRS84 lon,lat per Features Core" else
               "the feature type's default CRS, lat,lon for urn EPSG::4326",
-            nrow(correct), SUBSET_BBOX_FEATURE_COUNT, swapped$status, swapped_features),
+            nrow(correct), non_empty_correct, empty_correct,
+            SUBSET_BBOX_FEATURE_COUNT, expected_empty_rows, swapped$status, swapped_features),
     measured_count = nrow(correct)
   )
 }

@@ -130,19 +130,25 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         return ReadAttachment(reader);
     }
 
+    internal const int DefaultMaxAttachmentsPerFeature = BoundedReadLimits.DefaultMaxRows;
+
+    internal static string BuildListSql(string attachmentsTable) => $@"
+            SELECT id, feature_id, layer_id, filename, content_type, size, created_at, storage_path, keywords
+            FROM {attachmentsTable}
+            WHERE layer_id = $1 AND feature_id = $2
+            ORDER BY created_at DESC
+            LIMIT $3";
+
     public async Task<Attachment[]> ListAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
-        var sql = $@"
-            SELECT id, feature_id, layer_id, filename, content_type, size, created_at, storage_path, keywords
-            FROM {tables.Attachments}
-            WHERE layer_id = $1 AND feature_id = $2
-            ORDER BY created_at DESC";
+        var sql = BuildListSql(tables.Attachments);
 
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue(layerId);
         command.Parameters.AddWithValue(featureId);
+        BoundedReadLimits.ConfigurePositional(command, DefaultMaxAttachmentsPerFeature);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
 
@@ -152,6 +158,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             attachments.Add(ReadAttachment(reader));
         }
 
+        BoundedReadLimits.EnsureWithinLimit(attachments.Count, DefaultMaxAttachmentsPerFeature, "Feature attachment list");
         return attachments.ToArray();
     }
 

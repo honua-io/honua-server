@@ -183,29 +183,87 @@ internal static class FolderMutationService
             return new FolderExecutionFailure.Mutation(UnscopedFolderForbidden);
         var operatorFailure = await AuthorizeOperatorAsync(execution.Principal, services, cancellationToken).ConfigureAwait(false);
         if (operatorFailure is not null) return operatorFailure;
+        var scope = new ObservationScope(execution, graph, folderTenant);
+        if (execution.Command is FolderMutationCommand.Restore restore)
+        {
+            return await AuthorizeRestoreObservationAsync(scope, restore, cancellationToken).ConfigureAwait(false);
+        }
         FolderMutation mutation;
         try { mutation = execution.Command.Apply(graph, folderTenant); }
         catch (Exception exception) when (FolderMutationFailure.Handles(exception))
         {
             return new FolderExecutionFailure.Mutation(FolderMutationFailure.From(exception));
         }
+        return await EvaluateObservationAuthorizationAsync(scope, mutation, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<FolderExecutionFailure?> AuthorizeRestoreObservationAsync(
+        ObservationScope scope,
+        FolderMutationCommand.Restore restore,
+        CancellationToken cancellationToken)
+    {
+        if (restore.Assignments.Count == 0)
+            return new FolderExecutionFailure.Mutation(new(400, "A service move restore requires the recorded prior assignments."));
+        var assignmentIds = restore.Assignments.Select(item => item.ServiceId).ToHashSet(StringComparer.Ordinal);
+        var matchedServices = scope.Graph.Services
+            .Where(service => assignmentIds.Contains(service.Metadata.Id)
+                || (string.Equals(service.Metadata.Name, restore.ServiceName, StringComparison.OrdinalIgnoreCase)
+                    && MetadataV2ServicePaths.SameTenant(service.Metadata.Tenant, scope.FolderTenant)))
+            .ToArray();
+        if (matchedServices.Length > 0)
+        {
+            var mutation = new FolderMutation(scope.Graph, null)
+            {
+                ServiceIds = matchedServices.Select(service => service.Metadata.Id).ToArray(),
+                MovedServiceName = restore.ServiceName
+            };
+            var denied = await EvaluateObservationAuthorizationAsync(scope, mutation, cancellationToken).ConfigureAwait(false);
+            if (denied is not null) return denied;
+        }
+        if (!matchedServices.Any(service => string.Equals(service.Metadata.Name, restore.ServiceName, StringComparison.OrdinalIgnoreCase)))
+        {
+            var gate = scope.Execution.Services.GetRequiredService<OperatorApprovalGate>();
+            var decision = await gate.CheckAuthorizationAsync(scope.Execution.Principal, new OperatorAuthorizationRequest
+            {
+                ResourceType = OperatorResourceType.PublishedService,
+                Operation = OperatorOperation.Update,
+                ResourceId = restore.ServiceName
+            }, cancellationToken).ConfigureAwait(false);
+            if (!decision.IsAllowed) return new FolderExecutionFailure.Authorization(decision);
+        }
+        return null;
+    }
+
+    private static async Task<FolderExecutionFailure?> EvaluateObservationAuthorizationAsync(
+        ObservationScope scope,
+        FolderMutation mutation,
+        CancellationToken cancellationToken)
+    {
         var authorization = await FolderServiceAuthorization.EvaluateAsync(new FolderAuthorizationContext
         {
-            Original = graph,
+            Original = scope.Graph,
             Mutation = mutation,
-            Services = services,
-            OperatorPrincipal = execution.Principal,
-            FolderTenant = folderTenant,
+            Services = scope.Execution.Services,
+            OperatorPrincipal = scope.Execution.Principal,
+            FolderTenant = scope.FolderTenant,
             RequesterAccess = new ServiceAccessContext
             {
-                Services = services,
-                Principal = execution.Principal,
-                TenantId = tenant,
+                Services = scope.Execution.Services,
+                Principal = scope.Execution.Principal,
+                TenantId = scope.Tenant,
                 Operation = AuthorizationOperation.Admin,
-                RequestCache = execution.RequestCache
+                RequestCache = scope.Execution.RequestCache
             }
         }, cancellationToken).ConfigureAwait(false);
         return authorization.Failure is null ? null : new FolderExecutionFailure.AffectedServices(authorization);
+    }
+
+    private readonly record struct ObservationScope(
+        FolderMutationExecution Execution,
+        MetadataV2Graph Graph,
+        string? FolderTenant)
+    {
+        public string? Tenant => Execution.Services.GetService<ITenantContext>()?.TenantId;
     }
 
     private static async Task<FolderRequesterCheck> ResolveRequesterAsync(

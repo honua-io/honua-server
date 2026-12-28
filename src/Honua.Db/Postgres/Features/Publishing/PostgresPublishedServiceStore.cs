@@ -4,6 +4,7 @@
 using System.Text.Json;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -165,6 +166,11 @@ internal sealed class PostgresPublishedServiceStore : IPublishedServiceStore
             command => command.Parameters.AddWithValue("@source_id", NpgsqlDbType.Text, sourceId),
             cancellationToken);
 
+    internal const int DefaultMaxPublishedServices = BoundedReadLimits.DefaultMaxRows;
+
+    internal static string BuildListSql(string table, string predicate)
+        => $"SELECT document FROM {table} WHERE {predicate} ORDER BY updated_at DESC, service_id LIMIT @max_rows_plus_one";
+
     private async Task<IReadOnlyList<PublishedServiceRecord>> ListAsync(
         string predicate,
         Action<NpgsqlCommand> addParameters,
@@ -173,9 +179,9 @@ internal sealed class PostgresPublishedServiceStore : IPublishedServiceStore
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var schema = await PostgresPromotionSchema.ResolveAsync(connection, _configuredSchema, cancellationToken).ConfigureAwait(false);
         var table = SchemaSearchPath.QualifyTable("promotion_published_services", schema);
-        var sql = $"SELECT document FROM {table} WHERE {predicate} ORDER BY updated_at DESC, service_id";
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(BuildListSql(table, predicate), connection);
         addParameters(command);
+        BoundedReadLimits.Configure(command, DefaultMaxPublishedServices, "@max_rows_plus_one");
         var services = new List<PublishedServiceRecord>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -183,6 +189,7 @@ internal sealed class PostgresPublishedServiceStore : IPublishedServiceStore
             services.Add(Deserialize(reader.GetString(0)));
         }
 
+        BoundedReadLimits.EnsureWithinLimit(services.Count, DefaultMaxPublishedServices, "Published service list");
         return services;
     }
 

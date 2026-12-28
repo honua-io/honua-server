@@ -192,6 +192,8 @@ internal sealed class StartProcessTool : IMcpProposingTool
             throw new GeoprocessingPreconditionFailedException(entitlement.UpgradeMessage);
         }
 
+        McpAgentGuardrails.EnforceMutatingTool(httpContext, ToolName);
+
         if (arguments is { ValueKind: JsonValueKind.Object } rawObj)
         {
             foreach (var prop in rawObj.EnumerateObject())

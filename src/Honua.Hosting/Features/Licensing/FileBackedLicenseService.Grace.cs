@@ -29,6 +29,7 @@ internal sealed partial class FileBackedLicenseService
             outcome = EvaluateTransientFaultLocked(reason);
         }
 
+        CancelOperations(outcome.CancellationToCancel);
         DispatchAlertIfPresent(outcome.Alert);
         return outcome.Disposition;
     }
@@ -91,8 +92,8 @@ internal sealed partial class FileBackedLicenseService
             return new GraceFaultOutcome(GraceFaultDisposition.GraceExhausted, null);
         }
 
-        var (_, alert) = TransitionToGraceExpiredLocked(transition);
-        return new GraceFaultOutcome(GraceFaultDisposition.GraceExhausted, alert);
+        var (_, alert, cancellationToCancel) = TransitionToGraceExpiredLocked(transition);
+        return new GraceFaultOutcome(GraceFaultDisposition.GraceExhausted, alert, cancellationToCancel);
     }
 
     private GraceFaultOutcome EnterOrMaintainGraceLocked(GraceTransition transition)
@@ -134,7 +135,7 @@ internal sealed partial class FileBackedLicenseService
         var expired = CreateExpiredSnapshot(current);
         _snapshot = expired;
         _lastVerifiedSignedSnapshot = null;
-        CancelOperations();
+        var cancellationToCancel = ScheduleOperationCancellationLocked();
 
         LicenseAlertEvent? alert = null;
         if (current.InGracePeriod)
@@ -147,7 +148,7 @@ internal sealed partial class FileBackedLicenseService
         }
 
         LicenseRuntimeLog.LicenseExpired(_logger, expired.LicenseId, expired.ExpiresAt);
-        return new SnapshotTransitionResult(expired, alert);
+        return new SnapshotTransitionResult(expired, alert, cancellationToCancel);
     }
 
     private SnapshotTransitionResult TransitionToGraceExpiredLocked(GraceTransition transition)
@@ -156,7 +157,7 @@ internal sealed partial class FileBackedLicenseService
         var expired = CreateExpiredSnapshot(previous);
         _snapshot = expired;
         _lastVerifiedSignedSnapshot = null;
-        CancelOperations();
+        var cancellationToCancel = ScheduleOperationCancellationLocked();
         _expiryTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         LicenseRuntimeLog.GracePeriodExpired(_logger, expired.LicenseId, transition.Reason, transition.Deadline);
         LicenseTelemetry.RecordGraceExpired(expired.Edition);
@@ -165,13 +166,17 @@ internal sealed partial class FileBackedLicenseService
             GraceDeadline = transition.Deadline,
             GraceReason = transition.Reason,
         };
-        return new SnapshotTransitionResult(expired, alert);
+        return new SnapshotTransitionResult(expired, alert, cancellationToCancel);
     }
 
     private LicenseSnapshot EnforceConfiguredEditionLocked(LicenseSnapshot snapshot)
     {
-        var expected = CurrentOptions.Edition ?? (_snapshot.Edition > HonuaEdition.Community
-            ? _snapshot.Edition : snapshot.Edition);
+        var expected = CurrentOptions.Edition
+            ?? (snapshot.ValidationState == LicenseValidationState.Valid
+                ? snapshot.Edition
+                : _snapshot.Edition > HonuaEdition.Community
+                    ? _snapshot.Edition
+                    : snapshot.Edition);
         if (expected <= HonuaEdition.Community ||
             (snapshot.ValidationState == LicenseValidationState.Valid && snapshot.Edition >= expected))
         {
@@ -259,9 +264,15 @@ internal sealed partial class FileBackedLicenseService
 
     private readonly record struct GraceTransition(string Reason, DateTimeOffset Deadline, DateTimeOffset Now);
 
-    private readonly record struct GraceFaultOutcome(GraceFaultDisposition Disposition, LicenseAlertEvent? Alert);
+    private readonly record struct GraceFaultOutcome(
+        GraceFaultDisposition Disposition,
+        LicenseAlertEvent? Alert,
+        CancellationTokenSource? CancellationToCancel = null);
 
-    private readonly record struct SnapshotTransitionResult(LicenseSnapshot Snapshot, LicenseAlertEvent? Alert);
+    private readonly record struct SnapshotTransitionResult(
+        LicenseSnapshot Snapshot,
+        LicenseAlertEvent? Alert,
+        CancellationTokenSource? CancellationToCancel = null);
 
     private enum LicenseLoadTrigger
     {

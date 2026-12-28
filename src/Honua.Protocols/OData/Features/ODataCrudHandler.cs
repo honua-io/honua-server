@@ -393,6 +393,13 @@ internal sealed class ODataCrudHandler(
             // either, so this also closes that legacy gap on the dispatcher side.
             geometryChanged: payload.GeometrySpecified,
             cancellationToken: effectiveToken).ConfigureAwait(false);
+        var (createCallerSchema, createSchemaError) = await ResolveMutationSchemaAsync(
+            context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
+        if (createSchemaError is not null)
+        {
+            return createSchemaError;
+        }
+
         ODataCrudResult<Dictionary<string, object?>> result;
         using (Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(createOutboxScopeData))
         {
@@ -402,7 +409,9 @@ internal sealed class ODataCrudHandler(
                 resolvedLayerId.Value, payload, baseUrl, createStorageLayerId,
                 layerValidation.Resource, reader)
             {
-                Ieee754Compatible = ODataProtocolHeaders.IsIeee754CompatibleMediaType(context.Request.ContentType)
+                CallerSchema = createCallerSchema,
+                Ieee754Compatible = ODataProtocolHeaders.IsIeee754CompatibleMediaType(context.Request.ContentType),
+                ReadbackMode = await ResolveUpdateReadbackModeAsync(context, layerValidation, effectiveToken).ConfigureAwait(false)
             }, effectiveToken);
         }
         if (result.IsSuccess)
@@ -652,6 +661,13 @@ internal sealed class ODataCrudHandler(
             layerSrid: ResolveLayerSrid(layerValidation),
             geometryChanged: replace || payload.GeometrySpecified,
             cancellationToken: effectiveToken).ConfigureAwait(false);
+        var (updateCallerSchema, updateSchemaError) = await ResolveMutationSchemaAsync(
+            context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
+        if (updateSchemaError is not null)
+        {
+            return updateSchemaError;
+        }
+
         ODataCrudResult<Dictionary<string, object?>> result;
         using (Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(updateOutboxScopeData))
         {
@@ -663,9 +679,8 @@ internal sealed class ODataCrudHandler(
             {
                 BodyETag = ReadBodyETag(context.Request, payload),
                 Ieee754Compatible = ODataProtocolHeaders.IsIeee754CompatibleMediaType(context.Request.ContentType),
-                CallerSchema = replace
-                    ? await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false)
-                    : null
+                CallerSchema = updateCallerSchema,
+                ReadbackMode = await ResolveUpdateReadbackModeAsync(context, layerValidation, effectiveToken).ConfigureAwait(false)
             }, effectiveToken);
         }
         if (result.IsSuccess)
@@ -1000,6 +1015,41 @@ internal sealed class ODataCrudHandler(
 
     private sealed record AuthorizedReadBinding(HttpContext Context,
         LayerValidationHelpers.MetadataV2ValidationResult Validation, int StorageLayerId);
+
+    private static async Task<(MetadataV2Object? Schema, IResult? Error)> ResolveMutationSchemaAsync(
+        HttpContext context,
+        MetadataV2Object resource,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return (null, ODataUtilityService.CreateODataError(
+                context, "Forbidden", ex.Message, StatusCodes.Status403Forbidden));
+        }
+    }
+
+    private static async Task<ODataReadbackMode> ResolveUpdateReadbackModeAsync(
+        HttpContext context,
+        LayerValidationHelpers.MetadataV2ValidationResult layerValidation,
+        CancellationToken cancellationToken)
+    {
+        if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
+                context, layerValidation.Resource!, layerValidation.Service, AuthorizationOperation.Query, cancellationToken)
+            .ConfigureAwait(false))
+        {
+            return ODataReadbackMode.AcknowledgementOnly;
+        }
+
+        return await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                context, layerValidation.Resource!, cancellationToken)
+            .ConfigureAwait(false) is not null
+            ? ODataReadbackMode.Full
+            : ODataReadbackMode.AcknowledgementOnly;
+    }
 
     private static Task<IFeatureReader> ResolveMutationReaderAsync(
         AuthorizedReadBinding binding, CancellationToken cancellationToken)

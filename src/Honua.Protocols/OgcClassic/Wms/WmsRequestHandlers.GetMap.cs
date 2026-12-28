@@ -94,6 +94,9 @@ internal static partial class WmsRequestHandlers
         // validated above before repeated storage layers collapse to their first occurrence.
         // Each surviving layer is queried and drawn once.
         (renderLayers, var layerFilters) = DeduplicateWmsLayers(renderLayers, filterResult.Filters);
+        var (layerSqlQueryParameters, sqlQueryParamError) = TryResolveWmsLayerSqlQueryParameters(context, query, renderLayers);
+        if (sqlQueryParamError is not null)
+            return sqlQueryParamError;
         if (renderLayers.Length == 1)
         {
             SharedCacheResponse.UsePublication(context, service, renderLayers[0].Publication);
@@ -156,6 +159,8 @@ internal static partial class WmsRequestHandlers
         trace.Record(RasterRenderTrace.RendererWait, started);
         if (!reserved)
         {
+            context.Response.Headers.RetryAfter =
+                RasterRenderCapacityLimiter.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
             return CreateWmsServiceException(context, "NoApplicableCode",
                 RasterRenderCapacityLimiter.CapacityExceededMessage, StatusCodes.Status503ServiceUnavailable);
         }
@@ -278,6 +283,7 @@ internal static partial class WmsRequestHandlers
                 layerTemporalFilters?[i],
                 stableOrderField?.Name,
                 stableOrderField?.Type);
+            featureQuery = ApplyLayerSqlQueryParameters(featureQuery, layerSqlQueryParameters, i);
 
             started = trace.Start();
             var layerReader = prepared is null

@@ -31,7 +31,7 @@ internal static partial class ImportEndpoints
         }
 
         CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        if (!await AuthorizeImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
+        if (!await AuthorizeAnyImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
@@ -55,6 +55,10 @@ internal static partial class ImportEndpoints
         }
 
         var request = body.Value!;
+        if (!await AuthorizeImportMutationAsync(context, request.LoadMode.ToLoadMode(), cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
 
         if (request.SourceUri is not null || request.AssumeRoleArn is not null)
         {

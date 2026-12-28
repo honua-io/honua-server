@@ -257,6 +257,21 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
         (await ReadDocumentAsync("document-map")).Should().Be(revised, "a title change must not drop the published document");
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/published/{*routeSlug}")]
+    public async Task EarlierPrivateVersion_AfterRouteOpened_IsHiddenFromAnonymousButReadableByAdmin()
+    {
+        const string privatePayload = """{ "version": 8, "name": "private-v1" }""";
+        const string publicPayload = """{ "version": 8, "name": "public-v2" }""";
+        var id = (await PublishMapDocumentAsync("opened-later", privatePayload)).Route.PublicationId;
+        await RepublishAsync(id, new RepublishContentRequest { ContentPayload = publicPayload });
+        await SetVisibilityPublicAsync(id);
+
+        (await ReadDocumentAsync("opened-later")).Should().Be(publicPayload);
+        (await _anonymousClient.GetAsync("/api/v1/published/opened-later?version=1")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _adminClient.GetAsync($"/api/v1/console/publications/{id}/versions/1/document")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private async Task<string?> ReadDocumentAsync(string routeAndQuery)
     {
         using var response = await _anonymousClient.GetAsync("/api/v1/published/" + routeAndQuery);

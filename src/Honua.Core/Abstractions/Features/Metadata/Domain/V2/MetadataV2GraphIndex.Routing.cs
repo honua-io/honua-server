@@ -34,7 +34,9 @@ public sealed partial class MetadataV2GraphIndex
 
         foreach (var (storageLayerId, binding) in matchedBindings)
         {
-            if (binding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView))
+            if (binding.StorageType is not (MetadataV2StorageType.RelationalTable
+                or MetadataV2StorageType.SqlView
+                or MetadataV2StorageType.SqlQuery))
             {
                 continue;
             }
@@ -97,7 +99,9 @@ public sealed partial class MetadataV2GraphIndex
             ?? resource.Spatial?.StorageCrs?.ResolveSrid()
             ?? resource.ReadSrid();
 
-        var isValid = !string.IsNullOrWhiteSpace(tableName) &&
+        var isValid = (binding.StorageType == MetadataV2StorageType.SqlQuery
+                ? binding.SqlQuery is not null && FeatureStore.Domain.SqlQueryTemplateCompiler.Validate(binding.SqlQuery).Count == 0
+                : !string.IsNullOrWhiteSpace(tableName)) &&
             !string.IsNullOrWhiteSpace(primaryKeyColumn) &&
             srid is not <= 0;
         return new StorageSridResolution { IsValid = isValid, Srid = srid };

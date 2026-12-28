@@ -6,7 +6,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.ImageServer.Models;
@@ -90,13 +92,15 @@ internal sealed class ImageServerFindHandler
             var useOrientationRanking = page.Items.Any(static item =>
                 ImageServerSensorModel.TryReadOffNadirAngle(item.SensorMetadata) is not null);
 
+            var transformService = context.RequestServices.GetService<ICoordinateTransformService>();
+            var distances = await ComputeDistancesAsync(page.Items, (target, transformService), cancellationToken).ConfigureAwait(false);
             var ordered = useOrientationRanking
                 ? page.Items
                     .OrderBy(item => OffNadirSortKey(item))
-                    .ThenBy(item => DistanceSortKey(item, target))
+                    .ThenBy(item => distances.GetValueOrDefault(item.ObjectId, double.MaxValue))
                     .ThenBy(static item => item.ObjectId)
                 : page.Items
-                    .OrderBy(item => DistanceSortKey(item, target))
+                    .OrderBy(item => distances.GetValueOrDefault(item.ObjectId, double.MaxValue))
                     .ThenBy(static item => item.ObjectId);
 
             var images = ordered
@@ -228,9 +232,9 @@ internal sealed class ImageServerFindHandler
             double? z = null;
             if (root.TryGetProperty("z", out var zElement))
             {
-                if (zElement.ValueKind != JsonValueKind.Number || !zElement.TryGetDouble(out var parsedZ))
+                if (zElement.ValueKind != JsonValueKind.Number || !zElement.TryGetDouble(out var parsedZ) || !double.IsFinite(parsedZ))
                 {
-                    error = $"{parameterName} z coordinate must be numeric.";
+                    error = $"{parameterName} z coordinate must be a finite number.";
                     return false;
                 }
 
@@ -278,58 +282,79 @@ internal sealed class ImageServerFindHandler
         }
 
         var trimmed = raw.Trim();
-        var ids = new List<long>();
-        if (trimmed.StartsWith('['))
+        var (parsed, parseError) = trimmed.StartsWith('[')
+            ? ParseObjectIdsJson(trimmed)
+            : ParseObjectIdsCsv(trimmed);
+        if (parseError is not null)
         {
-            try
-            {
-                using var document = JsonDocument.Parse(trimmed);
-                if (document.RootElement.ValueKind != JsonValueKind.Array)
-                {
-                    error = "objectIds must be a comma-separated list or JSON array.";
-                    return false;
-                }
-
-                foreach (var element in document.RootElement.EnumerateArray())
-                {
-                    if (element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var numericId))
-                    {
-                        ids.Add(numericId);
-                    }
-                    else if (element.ValueKind == JsonValueKind.String &&
-                             long.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var stringId))
-                    {
-                        ids.Add(stringId);
-                    }
-                    else
-                    {
-                        error = "objectIds must contain integer values.";
-                        return false;
-                    }
-                }
-            }
-            catch (JsonException)
-            {
-                error = "objectIds JSON array is invalid.";
-                return false;
-            }
-        }
-        else
-        {
-            foreach (var part in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                if (!long.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
-                {
-                    error = "objectIds must contain integer values.";
-                    return false;
-                }
-
-                ids.Add(id);
-            }
+            error = parseError;
+            return false;
         }
 
-        objectIds = ids.Count == 0 ? null : ids;
+        objectIds = parsed is { Count: > 0 } ? parsed : null;
         return true;
+    }
+
+    private static (List<long>? Ids, string? Error) ParseObjectIdsJson(string trimmed)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(trimmed);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return (null, "objectIds must be a comma-separated list or JSON array.");
+            }
+
+            if (document.RootElement.GetArrayLength() > ImageServerRequestLimits.MaxRasterIds)
+            {
+                return (null, $"objectIds may list at most {ImageServerRequestLimits.MaxRasterIds} catalog object IDs.");
+            }
+
+            var ids = new List<long>(document.RootElement.GetArrayLength());
+            foreach (var element in document.RootElement.EnumerateArray())
+            {
+                if (element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var numericId))
+                {
+                    ids.Add(numericId);
+                }
+                else if (element.ValueKind == JsonValueKind.String &&
+                         long.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var stringId))
+                {
+                    ids.Add(stringId);
+                }
+                else
+                {
+                    return (null, "objectIds must contain integer values.");
+                }
+            }
+
+            return (ids, null);
+        }
+        catch (JsonException)
+        {
+            return (null, "objectIds JSON array is invalid.");
+        }
+    }
+
+    private static (List<long>? Ids, string? Error) ParseObjectIdsCsv(string trimmed)
+    {
+        if (ImageServerRequestLimits.ExceedsListLimit(trimmed, ImageServerRequestLimits.MaxRasterIds))
+        {
+            return (null, $"objectIds may list at most {ImageServerRequestLimits.MaxRasterIds} catalog object IDs.");
+        }
+
+        var ids = new List<long>();
+        foreach (var part in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!long.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
+            {
+                return (null, "objectIds must contain integer values.");
+            }
+
+            ids.Add(id);
+        }
+
+        return (ids, null);
     }
 
     private static ImageServerFindImage BuildImage(ImageServerCatalogItem item, ImmutableArray<string> maskedFields)
@@ -378,23 +403,76 @@ internal sealed class ImageServerFindHandler
     private static double OffNadirSortKey(ImageServerCatalogItem item)
         => ImageServerSensorModel.TryReadOffNadirAngle(item.SensorMetadata) ?? double.MaxValue;
 
-    private static double DistanceSortKey(ImageServerCatalogItem item, FindPoint target)
+    private static async Task<Dictionary<long, double>> ComputeDistancesAsync(
+        IReadOnlyList<ImageServerCatalogItem> items,
+        (FindPoint Point, ICoordinateTransformService? Transform) target,
+        CancellationToken cancellationToken)
     {
-        if (target.Srid.HasValue && item.FootprintSrid.HasValue && target.Srid.Value != item.FootprintSrid.Value)
+        var distances = new Dictionary<long, double>(items.Count);
+        var targetSrid = target.Point.Srid.HasValue ? NormalizeSrid(target.Point.Srid.Value) : (int?)null;
+        var pendingBySrid = new Dictionary<int, List<ImageServerCatalogItem>>();
+        foreach (var item in items)
         {
-            return 0d;
+            var itemSrid = item.FootprintSrid.HasValue ? NormalizeSrid(item.FootprintSrid.Value) : (int?)null;
+            if (targetSrid.HasValue && itemSrid.HasValue && targetSrid.Value != itemSrid.Value)
+            {
+                if (!pendingBySrid.TryGetValue(itemSrid.Value, out var group))
+                {
+                    group = [];
+                    pendingBySrid[itemSrid.Value] = group;
+                }
+
+                group.Add(item);
+            }
+            else
+            {
+                distances[item.ObjectId] = SquaredDistance(item.CenterX, item.CenterY, target.Point);
+            }
         }
 
-        var dx = item.CenterX - target.X;
-        var dy = item.CenterY - target.Y;
+        foreach (var (sourceSrid, group) in pendingBySrid)
+        {
+            await PopulateTransformedDistancesAsync(
+                (distances, target.Point, targetSrid!.Value, target.Transform), (sourceSrid, group), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return distances;
+    }
+
+    private static async Task PopulateTransformedDistancesAsync(
+        (Dictionary<long, double> Distances, FindPoint Point, int TargetSrid, ICoordinateTransformService? Transform) target,
+        (int SourceSrid, List<ImageServerCatalogItem> Items) batch,
+        CancellationToken cancellationToken)
+    {
+        var xs = batch.Items.Select(static item => item.CenterX).ToArray();
+        var ys = batch.Items.Select(static item => item.CenterY).ToArray();
+        var transformed = target.Transform is not null &&
+            await target.Transform.TransformPointsAsync(xs, ys, batch.SourceSrid, target.TargetSrid, cancellationToken)
+                .ConfigureAwait(false);
+        for (var i = 0; i < batch.Items.Count; i++)
+        {
+            target.Distances[batch.Items[i].ObjectId] = transformed
+                ? SquaredDistance(xs[i], ys[i], target.Point)
+                : double.MaxValue;
+        }
+    }
+
+    private static double SquaredDistance(double x, double y, FindPoint target)
+    {
+        var dx = x - target.X;
+        var dy = y - target.Y;
         return (dx * dx) + (dy * dy);
     }
+
+    private static int NormalizeSrid(int srid) => srid == 102100 ? 3857 : srid;
 
     private static bool TryGetJsonDouble(JsonElement element, string propertyName, out double value)
     {
         value = 0d;
         return element.TryGetProperty(propertyName, out var property) &&
                property.ValueKind == JsonValueKind.Number &&
-               property.TryGetDouble(out value);
+               property.TryGetDouble(out value) &&
+               double.IsFinite(value);
     }
 }

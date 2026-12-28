@@ -325,6 +325,18 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
         self.assertIn("run-name: ${{ inputs.nightly_dispatch_id && format('CoverageJSON 1.0 Conformance (Nightly) [{0}]'",
                       workflow)
         self.assertIn('ARGS+=(--nightly-dispatch-id "$NIGHTLY_DISPATCH_ID")', workflow)
+        self.assertIn("validate_coveragejson.py not-run", workflow)
+
+    def test_not_run_emits_evidence_and_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "unwired"
+            rc = mod.main(["not-run", "--output-dir", str(out), "--reason", "no live target"])
+            self.assertEqual(rc, 1)
+            evidence = json.loads((out / "coveragejson-evidence.json").read_text(encoding="utf-8"))
+        self.assertEqual(evidence["executionStatus"], "not-run")
+        self.assertEqual(evidence["result"], "not-run")
+        self.assertFalse(evidence["passed"])
+        self.assertEqual(evidence["reason"], "no live target")
 
 if __name__ == "__main__":
     unittest.main()

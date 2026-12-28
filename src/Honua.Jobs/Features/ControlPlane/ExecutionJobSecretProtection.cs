@@ -11,6 +11,10 @@ internal interface IExecutionJobSecretProtector
 
     string Unprotect(string stored);
 
+    string Protect(string operationId, string parameterName, string value);
+
+    string Unprotect(string operationId, string parameterName, string stored);
+
     string Seal(string digest);
 
     // False unless the seal was made for this digest with a key this node holds.
@@ -25,6 +29,10 @@ internal sealed class MissingExecutionJobProtector : IExecutionJobSecretProtecto
     public string Protect(string value) => throw MissingProvider();
 
     public string Unprotect(string stored) => throw MissingProvider();
+
+    public string Protect(string operationId, string parameterName, string value) => throw MissingProvider();
+
+    public string Unprotect(string operationId, string parameterName, string stored) => throw MissingProvider();
 
     public string Seal(string digest) => throw MissingProvider();
 
@@ -44,15 +52,15 @@ internal static class ExecutionJobSecretParameters
     private static readonly string[] SecretKeys = [JobToken, RedemptionCode];
 
     public static ExecutionJobRecord Protect(ExecutionJobRecord job, IExecutionJobSecretProtector protector)
-        => Transform(job, protector, static (p, value) => p.Protect(value));
+        => Transform(job, protector, static (p, operationId, key, value) => p.Protect(operationId, key, value));
 
     public static ExecutionJobRecord Unprotect(ExecutionJobRecord job, IExecutionJobSecretProtector protector)
-        => Transform(job, protector, static (p, value) => p.Unprotect(value));
+        => Transform(job, protector, static (p, operationId, key, value) => p.Unprotect(operationId, key, value));
 
     private static ExecutionJobRecord Transform(
         ExecutionJobRecord job,
         IExecutionJobSecretProtector protector,
-        Func<IExecutionJobSecretProtector, string, string> transform)
+        Func<IExecutionJobSecretProtector, string, string, string, string> transform)
     {
         if (!SecretKeys.Any(key => job.Spec.Parameters.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value)))
         {
@@ -64,7 +72,7 @@ internal static class ExecutionJobSecretParameters
         {
             if (parameters.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value))
             {
-                parameters[key] = transform(protector, value);
+                parameters[key] = transform(protector, job.OperationId, key, value);
             }
         }
 

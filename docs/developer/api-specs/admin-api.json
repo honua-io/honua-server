@@ -4401,6 +4401,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "description": "Access policy metadata changed (expectedMetadataEtag is stale)."
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
@@ -11462,6 +11465,14 @@
                   "$ref": "#/components/schemas/ApiResponseLayerRelationshipResponse"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "description": "Current catalog metadata snapshot ETag; pass as If-Match when replacing relationships.",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "400": {
@@ -11491,6 +11502,15 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional ETag returned by GET. When supplied and stale, the server returns 412 Precondition Failed without modifying state."
           }
         ],
         "requestBody": {
@@ -11531,6 +11551,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "412": {
+            "description": "If-Match ETag did not match the current catalog metadata snapshot."
           }
         }
       }
@@ -17097,8 +17120,23 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "409": {
+            "description": "Idempotency-Key was already used with a different request."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "description": "Optional client-generated idempotency key. Replaying the same key with the same request returns the original resource; reusing it with a different request returns 409 Conflict."
+          }
+        ]
       }
     },
     "/forms/import": {
@@ -17128,6 +17166,16 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "description": "Optional client-generated idempotency key. Replaying the same key with the same request returns the original resource; reusing it with a different request returns 409 Conflict."
           }
         ],
         "requestBody": {
@@ -17197,6 +17245,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Idempotency-Key was already used with a different request."
           }
         }
       }
@@ -17589,6 +17640,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional ETag returned by GET. When supplied and stale, the server returns 412 Precondition Failed without modifying state."
           }
         ],
         "responses": {
@@ -17634,6 +17694,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "412": {
+            "description": "If-Match ETag did not match the current form draft."
           }
         }
       }
@@ -17664,6 +17727,16 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "description": "Optional client-generated idempotency key. Replaying the same key with the same request returns the original resource; reusing it with a different request returns 409 Conflict."
           }
         ],
         "responses": {
@@ -17696,6 +17769,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "409": {
+            "description": "Idempotency-Key was already used with a different request."
           }
         }
       }
@@ -18524,6 +18600,54 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Experimental asynchronous scene jobs are disabled on this server."
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Scenes"
+        ],
+        "summary": "Cancel a scene job",
+        "description": "Request cancellation of a queued or running asynchronous scene job. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs.",
+        "operationId": "cancelSceneJob",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancel a scene job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneJobStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -24680,8 +24804,22 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "412": {
+            "description": "If-Match ETag did not match the current catalog metadata snapshot."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional ETag returned by GET. When supplied and stale, the server returns 412 Precondition Failed without modifying state."
+          }
+        ]
       }
     },
     "/raster-artifacts/cog": {
@@ -34940,6 +35078,9 @@
             "type": "integer",
             "format": "int64",
             "nullable": true
+          },
+          "syncEnabled": {
+            "type": "boolean"
           }
         }
       },
@@ -35005,6 +35146,10 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1,
+            "nullable": true
+          },
+          "syncEnabled": {
+            "type": "boolean",
             "nullable": true
           }
         }
@@ -35453,6 +35598,11 @@
       "UpdateAccessPolicyRequest": {
         "type": "object",
         "properties": {
+          "expectedMetadataEtag": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional exact metadata ETag returned in the ETag response header of GET /services/{serviceName}/settings (also GET /services/{serviceName}/settings-caps and layer metadata GET). A stale value rejects the update with 409 Conflict."
+          },
           "allowAnonymous": {
             "type": "boolean"
           },

@@ -6,6 +6,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Server.Features.Operations;
 
 namespace Honua.Infrastructure.Monitoring;
 
@@ -29,7 +30,8 @@ internal static class OpsReminderNotices
 
     internal static OpsNotification ForProposal(OpsNotificationSchedule schedule, OperationProposal proposal)
     {
-        var summary = string.IsNullOrWhiteSpace(proposal.Plan.Summary) ? "A requested change" : proposal.Plan.Summary;
+        var redactedSummary = ProposalContentView.SummaryOf(proposal);
+        var summary = string.IsNullOrWhiteSpace(redactedSummary) ? "A requested change" : redactedSummary;
         var expired = proposal.Status == OperationProposalStatus.Expired;
         return Notice(schedule) with
         {

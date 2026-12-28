@@ -61,20 +61,20 @@ internal sealed class SceneResolveTool : IMcpTool
 
         var preferred = ParsePreferredFormats(arg.PreferredFormats);
 
-        var catalogReader = httpContext.RequestServices.GetRequiredService<ISceneCatalogReader>();
-        var entry = await catalogReader.FindActiveAsync(arg.SceneId.Trim(), cancellationToken).ConfigureAwait(false);
-        if (entry is null)
+        var (catalogReader, entry) = await SceneToolProjection
+            .LoadReadableSceneAsync(httpContext, arg.SceneId, cancellationToken)
+            .ConfigureAwait(false);
+        var resolution = catalogReader.ResolveEndpoints(entry, SceneToolProjection.ResolveBaseUrl(httpContext));
+        var projectedResolution = await SceneToolDeliveryPolicy.ApplyAsync(new SceneDeliveryRequest
         {
-            throw new GeoprocessingNotFoundException($"Scene '{arg.SceneId}' was not found.");
-        }
-
-        SceneToolProjection.EnsureReadable(httpContext, entry);
-
-        var baseUrl = SceneToolProjection.ResolveBaseUrl(httpContext);
-        var resolution = catalogReader.ResolveEndpoints(entry, baseUrl);
-        var endpoints = OrderEndpoints(resolution.Endpoints, preferred);
-        var output = SceneToolProjection.ToResolveOutput(resolution, endpoints);
-
+            Services = httpContext.RequestServices,
+            SceneId = entry.Id,
+            Resolution = resolution,
+            CancellationToken = cancellationToken
+        }).ConfigureAwait(false);
+        var output = SceneToolProjection.ToResolveOutput(
+            projectedResolution,
+            OrderEndpoints(projectedResolution.Endpoints, preferred));
         return McpToolHelpers.SuccessResult(output, SceneToolJsonContext.Default.McpSceneResolveOutput);
     }
 

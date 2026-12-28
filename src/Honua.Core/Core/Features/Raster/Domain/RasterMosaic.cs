@@ -50,3 +50,26 @@ public readonly record struct RasterSelectionQuery
     // Lets the store omit band NoData metadata when the caller only consumes the selected grids.
     public bool OmitBandNoData { get; init; }
 }
+
+public readonly record struct RasterMosaicTileRequest
+{
+    public required int LayerId { get; init; }
+
+    public required long[] RasterIds { get; init; }
+
+    public RasterMergeStrategy MergeStrategy { get; init; }
+
+    public RasterMosaicOrdering Ordering { get; init; }
+
+    public RasterMosaicAttributeSort? AttributeSort { get; init; }
+
+    public RasterFormat Format { get; init; }
+
+    public int Level { get; init; }
+
+    public int Row { get; init; }
+
+    public int Col { get; init; }
+
+    public RasterTileWindow? Window { get; init; }
+}

@@ -234,20 +234,24 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
         return ReadRecord(reader);
     }
 
-    public async Task<IReadOnlyList<ReplicaRecord>> ListByServiceAsync(string serviceId, CancellationToken cancellationToken = default)
-    {
-        const string sql = """
+    internal const int DefaultMaxReplicasPerService = BoundedReadLimits.DefaultMaxRows;
+
+    internal const string ListByServiceSql = """
             SELECT replica_id, replica_name, service_id, owner_id, sync_model, layer_ids,
                    created_at, last_sync_time, last_sync_generation, upload_base_generation, scope_definition, storage_layer_ids, resync_target_generation,
                    resync_origin_generation
             FROM honua.replicas
             WHERE lower(service_id) = lower($1)
             ORDER BY created_at DESC, replica_id ASC
+            LIMIT $2
             """;
 
+    public async Task<IReadOnlyList<ReplicaRecord>> ListByServiceAsync(string serviceId, CancellationToken cancellationToken = default)
+    {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(ListByServiceSql, connection);
         command.Parameters.AddWithValue(NpgsqlDbType.Text, serviceId);
+        BoundedReadLimits.ConfigurePositional(command, DefaultMaxReplicasPerService);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var results = new List<ReplicaRecord>();
@@ -257,6 +261,7 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
             results.Add(ReadRecord(reader));
         }
 
+        BoundedReadLimits.EnsureWithinLimit(results.Count, DefaultMaxReplicasPerService, $"Replica list for service '{serviceId}'");
         return results;
     }
 

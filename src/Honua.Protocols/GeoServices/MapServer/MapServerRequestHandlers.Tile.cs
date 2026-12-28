@@ -234,7 +234,7 @@ internal static partial class MapServerEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             MapServerLog.TileFailed(logger, serviceId, ex.Message, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "MapServer tile request failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "MapServer tile request failed.");
         }
     }
 
@@ -440,5 +440,67 @@ internal static partial class MapServerEndpoints
             z.ToString(CultureInfo.InvariantCulture),
             x.ToString(CultureInfo.InvariantCulture),
             $"{y.ToString(CultureInfo.InvariantCulture)}.png");
+    }
+
+    internal sealed record MapServerTileCacheKeyRequest
+    {
+        public required long Generation { get; init; }
+        public CloudStorageOptions? StorageOptions { get; init; }
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required string ServiceId { get; init; }
+        public required MetadataV2Service Service { get; init; }
+        public required IReadOnlyList<RenderLayerDescriptor> RenderLayers { get; init; }
+        public required int ServiceSrid { get; init; }
+        public required int MaxFeatures { get; init; }
+        public required string RlsFingerprint { get; init; }
+        public required string FieldMaskFingerprint { get; init; }
+        public required int Z { get; init; }
+        public required int Y { get; init; }
+        public required int X { get; init; }
+        public string? TenantId { get; init; }
+        public string? ActiveSchema { get; init; }
+        public string SqlQueryParamsFingerprint { get; init; } = string.Empty;
+    }
+
+    internal static string BuildMapServerTileCacheKey(MapServerTileCacheKeyRequest request)
+    {
+        var behaviorHash = GeoServicesCloudTileCache.Hash(BuildMapServerTileCacheIdentity(request));
+        return GeoServicesCloudTileCache.BuildObjectKey(
+            request.StorageOptions,
+            "mapserver",
+            "tiles",
+            request.ServiceId,
+            behaviorHash,
+            "WebMercatorQuad",
+            request.Z.ToString(CultureInfo.InvariantCulture),
+            request.X.ToString(CultureInfo.InvariantCulture),
+            $"{request.Y.ToString(CultureInfo.InvariantCulture)}.png");
+    }
+
+    private static string BuildMapServerTileCacheIdentity(MapServerTileCacheKeyRequest request)
+    {
+        var renderLayerKey = string.Join(
+            ',',
+            request.RenderLayers.Select(static layer => string.Join(
+                ':',
+                layer.LayerId.ToString(CultureInfo.InvariantCulture),
+                layer.HasGeometry ? "1" : "0",
+                layer.GeometryType.ToString())));
+        var scopeKey = FormatTileScopePartitionKey(request.TenantId, request.ActiveSchema);
+        var identity = string.Join(
+            '|',
+            request.Snapshot.Etag,
+            request.Service.Metadata.Id,
+            request.ServiceSrid.ToString(CultureInfo.InvariantCulture),
+            request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
+            renderLayerKey,
+            request.RlsFingerprint,
+            request.FieldMaskFingerprint,
+            request.Generation.ToString(CultureInfo.InvariantCulture),
+            MapServerTileDrawingRevision.ToString(CultureInfo.InvariantCulture),
+            scopeKey);
+        return string.IsNullOrEmpty(request.SqlQueryParamsFingerprint)
+            ? identity
+            : $"{identity}|sqlparams:{request.SqlQueryParamsFingerprint.Length}:{request.SqlQueryParamsFingerprint}";
     }
 }

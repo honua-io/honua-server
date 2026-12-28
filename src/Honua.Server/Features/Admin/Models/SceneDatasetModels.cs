@@ -58,6 +58,8 @@ public sealed class SceneDatasetDetail
 
     public string? Crs { get; set; }
 
+    public string? SourceLayerId { get; set; }
+
     public SceneCachePolicyDto CachePolicy { get; set; } = new();
 
     public string? EditionGate { get; set; }
@@ -180,6 +182,8 @@ public sealed class RegisterSceneDatasetRequest
 
     public string? Crs { get; set; }
 
+    public string? SourceLayerId { get; set; }
+
     public SceneCachePolicyDto? CachePolicy { get; set; }
 
     public string? EditionGate { get; set; }
@@ -214,6 +218,10 @@ public sealed class UpdateSceneDatasetRequest
     public string? Crs { get; set; }
 
     public bool? ClearCrs { get; set; }
+
+    public string? SourceLayerId { get; set; }
+
+    public int? ExpectedRevision { get; set; }
 
     public SceneCachePolicyDto? CachePolicy { get; set; }
 

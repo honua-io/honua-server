@@ -158,6 +158,8 @@ internal static class ScenePublishHelper
                 AssetStoragePrefix = storagePrefix,
                 TilesetFileName = commit.TilesetFileName,
                 DatasetType = commit.DatasetType,
+                ServingFormat = commit.ServingFormat,
+                ContentKind = commit.ContentKind,
                 Extent = commit.Extent,
                 Crs = commit.Crs,
                 CachePolicy = new SceneCachePolicy(commit.CacheMaxAgeSeconds, NoStore: false),
@@ -277,6 +279,10 @@ internal sealed record ScenePublishCommitContext
     public required string TilesetFileName { get; init; }
 
     public required SceneDatasetType DatasetType { get; init; }
+
+    public SceneServingFormat? ServingFormat { get; init; }
+
+    public SceneContentKind? ContentKind { get; init; }
 
     public required SceneExtent? Extent { get; init; }
 

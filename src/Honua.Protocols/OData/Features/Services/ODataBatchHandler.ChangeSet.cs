@@ -142,8 +142,8 @@ internal sealed partial class ODataBatchHandler
 
                     layer = resolvedLayer.Layer;
                     layerCache[(layerId.Value, normalizedMethod)] = layer;
-                    // Also populate the metadata cache for the write-execution phase.
-                    layerMetaCache.TryAdd(layerId.Value, layer);
+                    // Also populate the metadata cache for the write-execution phase keyed by canonical StorageLayerId.
+                    layerMetaCache.TryAdd(layer.StorageLayerId, layer);
                 }
 
                 switch (normalizedMethod)
@@ -207,15 +207,16 @@ internal sealed partial class ODataBatchHandler
                             }
 
                             var feature = createValidation.Batch.Value.Creates[0];
-                            if (!createRequests.TryGetValue(layerId.Value, out var createList))
+                            var canonicalLayerId = layer.StorageLayerId;
+                            if (!createRequests.TryGetValue(canonicalLayerId, out var createList))
                             {
                                 createList = new List<(string requestId, Feature feature, bool geometryChanged)>();
-                                createRequests[layerId.Value] = createList;
+                                createRequests[canonicalLayerId] = createList;
                             }
 
                             createList.Add((request.Id, feature, requestGeometryChanged));
-                            contentIdState.RecordCreate(request.Id, layerId.Value, createList.Count - 1);
-                            writeLayerIds.Add(layer.PublicLayerId);
+                            contentIdState.RecordCreate(request.Id, (canonicalLayerId, layer.PublicLayerId, createList.Count - 1));
+                            writeLayerIds.Add(canonicalLayerId);
                             break;
                         }
 
@@ -245,7 +246,8 @@ internal sealed partial class ODataBatchHandler
                                 break;
                             }
 
-                            var target = (layerId.Value, objectId.Value);
+                            var canonicalLayerId = layer.StorageLayerId;
+                            var target = (canonicalLayerId, objectId.Value);
                             var snapshot = await ReadMutationSnapshotAsync(
                                 new BatchMutationRead(layer, objectId.Value, request, preparedFeatures), cancellationToken);
                             if (snapshot.Error is not null)
@@ -323,10 +325,10 @@ internal sealed partial class ODataBatchHandler
                             }
 
                             var feature = updateValidation.Batch.Value.Updates[0];
-                            if (!updateRequests.TryGetValue(layerId.Value, out var updateList))
+                            if (!updateRequests.TryGetValue(canonicalLayerId, out var updateList))
                             {
                                 updateList = new List<(string requestId, long objectId, Feature feature, bool geometryChanged)>();
-                                updateRequests[layerId.Value] = updateList;
+                                updateRequests[canonicalLayerId] = updateList;
                             }
 
                             updateList.Add((request.Id, objectId.Value, feature, requestGeometryChanged));
@@ -336,9 +338,9 @@ internal sealed partial class ODataBatchHandler
                             // later conditions were validated against their prepared results.
                             if (isFirstMutation)
                             {
-                                RegisterPrecondition(preconditionsByLayer, layerId.Value, objectId.Value, ConditionsOf(request), existing, requireSnapshot: isPatch);
+                                RegisterPrecondition(preconditionsByLayer, canonicalLayerId, objectId.Value, ConditionsOf(request), existing, requireSnapshot: isPatch);
                             }
-                            writeLayerIds.Add(layer.PublicLayerId);
+                            writeLayerIds.Add(canonicalLayerId);
                             break;
                         }
 
@@ -355,7 +357,8 @@ internal sealed partial class ODataBatchHandler
                                 break;
                             }
 
-                            var target = (layerId.Value, objectId.Value);
+                            var canonicalLayerId = layer.StorageLayerId;
+                            var target = (canonicalLayerId, objectId.Value);
                             var snapshot = await ReadMutationSnapshotAsync(
                                 new BatchMutationRead(layer, objectId.Value, request, preparedFeatures), cancellationToken);
                             if (snapshot.Error is not null)
@@ -401,19 +404,19 @@ internal sealed partial class ODataBatchHandler
                                 break;
                             }
 
-                            if (!deleteRequests.TryGetValue(layerId.Value, out var deleteList))
+                            if (!deleteRequests.TryGetValue(canonicalLayerId, out var deleteList))
                             {
                                 deleteList = new List<(string requestId, long objectId, Feature existingFeature)>();
-                                deleteRequests[layerId.Value] = deleteList;
+                                deleteRequests[canonicalLayerId] = deleteList;
                             }
 
                             deleteList.Add((request.Id, deleteValidation.Batch.Value.Deletes[0], existing));
                             preparedFeatures[target] = null;
                             if (isFirstMutation)
                             {
-                                RegisterPrecondition(preconditionsByLayer, layerId.Value, deleteValidation.Batch.Value.Deletes[0], ConditionsOf(request), existing);
+                                RegisterPrecondition(preconditionsByLayer, canonicalLayerId, deleteValidation.Batch.Value.Deletes[0], ConditionsOf(request), existing);
                             }
-                            writeLayerIds.Add(layer.PublicLayerId);
+                            writeLayerIds.Add(canonicalLayerId);
                             break;
                         }
 
@@ -510,17 +513,17 @@ internal sealed partial class ODataBatchHandler
 
                 var batch = new FeatureEditBatch { RollbackOnFailure = true };
 
-                var layerCreates = FilterPendingCreates(createRequests, contentIdState, (layerId, baseUrl, layer.PublicLayerId, pendingDeletedResponses));
+                createRequests.TryGetValue(layerId, out var rawLayerCreates);
                 updateRequests.TryGetValue(layerId, out var layerUpdates);
                 deleteRequests.TryGetValue(layerId, out var layerDeletes);
-                if ((layerCreates?.Count ?? 0) == 0 && (layerUpdates?.Count ?? 0) == 0 && (layerDeletes?.Count ?? 0) == 0)
+                if ((rawLayerCreates?.Count ?? 0) == 0 && (layerUpdates?.Count ?? 0) == 0 && (layerDeletes?.Count ?? 0) == 0)
                 {
                     continue;
                 }
 
-                if (layerCreates is { Count: > 0 })
+                if (rawLayerCreates is { Count: > 0 })
                 {
-                    batch = batch with { Creates = layerCreates.Select(item => item.feature).ToImmutableArray() };
+                    batch = batch with { Creates = rawLayerCreates.Select(item => item.feature).ToImmutableArray() };
                 }
 
                 if (layerUpdates is { Count: > 0 })
@@ -545,6 +548,40 @@ internal sealed partial class ODataBatchHandler
                 }
                 using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
                 var axisOrder = await ResolveAxisOrderAsync(layer, cancellationToken);
+
+                var storedRows = layerDeletes is { Count: > 0 }
+                    ? layerDeletes.ToDictionary(static item => item.objectId, static item => item.existingFeature)
+                    : null;
+                var gate = await ODataFeatureEditGate.PrepareAsync(
+                    new ODataFeatureEditGate.Target(layer.StorageLayerId, layer.Resource, layer.Reader)
+                    {
+                        PublicLayerId = layer.PublicLayerId,
+                        UpdatesAreCumulative = true,
+                        HttpContext = context,
+                        StoredRows = storedRows
+                    },
+                    batch,
+                    cancellationToken).ConfigureAwait(false);
+                if (!gate.IsAllowed)
+                {
+                    AppendGateFailureResponses(new GateFailureBatch
+                    {
+                        Responses = responses,
+                        Requests = requests,
+                        Gate = gate,
+                        AffectedIds = CollectAffectedRequestIds(rawLayerCreates, layerUpdates, layerDeletes)
+                    });
+                    return responses.ToImmutableArray();
+                }
+
+                var layerCreates = FilterPendingCreates(createRequests, contentIdState, (layerId, baseUrl, layer.PublicLayerId, pendingDeletedResponses));
+                (batch, gate) = ElideDeletedPreparedCreates(gate, rawLayerCreates, contentIdState.DeletedCreateIds);
+
+                if (batch.IsEmpty)
+                {
+                    continue;
+                }
+
                 // Preserve per-subrequest correlation and protocol-level geometry-change
                 // intent in the outbox payload: ApplyEditsAsync invokes the entry factory
                 // once per row in creates-then-updates-then-deletes order, matching the
@@ -589,66 +626,6 @@ internal sealed partial class ODataBatchHandler
                     }
                 }
 
-                var storedRows = layerDeletes is { Count: > 0 }
-                    ? layerDeletes.ToDictionary(static item => item.objectId, static item => item.existingFeature)
-                    : null;
-                var gate = await ODataFeatureEditGate.PrepareAsync(
-                    new ODataFeatureEditGate.Target(layer.StorageLayerId, layer.Resource, layer.Reader)
-                    {
-                        PublicLayerId = layer.PublicLayerId,
-                        UpdatesAreCumulative = true,
-                        HttpContext = context,
-                        StoredRows = storedRows
-                    },
-                    batch,
-                    cancellationToken).ConfigureAwait(false);
-                if (!gate.IsAllowed)
-                {
-                    var statusCode = gate.ErrorStatusCode;
-                    var errorCode = statusCode == StatusCodes.Status403Forbidden ? "Forbidden" : "BadRequest";
-                    var reason = gate.ErrorMessage;
-                    if (layerCreates is not null)
-                    {
-                        foreach (var item in layerCreates)
-                        {
-                            responses.Add(CreateErrorResponse(item.requestId, statusCode, errorCode, reason));
-                        }
-                    }
-
-                    if (layerUpdates is not null)
-                    {
-                        foreach (var item in layerUpdates)
-                        {
-                            responses.Add(CreateErrorResponse(item.requestId, statusCode, errorCode, reason));
-                        }
-                    }
-
-                    if (layerDeletes is not null)
-                    {
-                        foreach (var item in layerDeletes)
-                        {
-                            responses.Add(CreateErrorResponse(item.requestId, statusCode, errorCode, reason));
-                        }
-                    }
-
-                    foreach (var request in requests)
-                    {
-                        if (responses.Any(response => response.Id == request.Id))
-                        {
-                            continue;
-                        }
-
-                        responses.Add(CreateErrorResponse(
-                            request.Id,
-                            StatusCodes.Status424FailedDependency,
-                            "DependencyFailed",
-                            "Request depends on a failed request in the atomic group."));
-                    }
-
-                    return responses.ToImmutableArray();
-                }
-
-                batch = gate.Batch;
                 var atomicOutboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
                     context,
                     layer.StorageLayerId,
@@ -681,7 +658,9 @@ internal sealed partial class ODataBatchHandler
                                     ObjectId = createResult.ObjectId.Value,
                                     Layer = layer,
                                     AxisOrder = axisOrder,
-                                    BaseUrl = baseUrl
+                                    BaseUrl = baseUrl,
+                                    ReadbackMode = await ResolveUpdateReadbackModeAsync(
+                                        context, layer, cancellationToken).ConfigureAwait(false)
                                 },
                                 cancellationToken).ConfigureAwait(false));
                             AppendAtomicFollowUpResponses(contentIdState, (requestId, createResult.ObjectId.Value, baseUrl, layer.PublicLayerId), responses);
@@ -721,7 +700,9 @@ internal sealed partial class ODataBatchHandler
                                     PersistedObjectId = persistedObjectId,
                                     Layer = layer,
                                     AxisOrder = axisOrder,
-                                    BaseUrl = baseUrl
+                                    BaseUrl = baseUrl,
+                                    ReadbackMode = await ResolveUpdateReadbackModeAsync(
+                                        context, layer, cancellationToken).ConfigureAwait(false)
                                 },
                                 cancellationToken).ConfigureAwait(false));
                         }

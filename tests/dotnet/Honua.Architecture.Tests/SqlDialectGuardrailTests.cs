@@ -72,12 +72,12 @@ public sealed class SqlDialectGuardrailTests
     [ArchitectureTest]
     public void SqlFilterTranslators_ShouldDescendFromTheSharedExpressionVisitorBase()
     {
-        // Constrained to the providers that actually ship a translator today. SqlServer and
-        // DuckDB do not have one yet; when they grow one, add them here.
         var translatorTypes = new[]
         {
             typeof(Honua.Db.Postgres.Queries.Filters.PostgresSqlFilterTranslator),
             typeof(Honua.Db.MySql.Queries.Filters.MySqlSqlFilterTranslator),
+            typeof(Honua.Db.DuckDB.Queries.Filters.DuckDbSqlFilterTranslator),
+            typeof(Honua.Db.SqlServer.Queries.Filters.SqlServerFilterTranslator),
         };
 
         foreach (var type in translatorTypes)

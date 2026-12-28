@@ -39,6 +39,7 @@ internal sealed class GeometryServiceOverlayBudget
     internal const long MaxVerticesPerRequest = 100_000;
     internal const long MaxAddedVertices = 100_000;
     internal const long MaxAddedVerticesPerRequest = 400_000;
+    internal const long MaxBufferCurveVertices = 2_000_000;
 
     // An overlay compares the areas with each other, and looks for the area around each hole of its
     // result among all areas, one by one. Finding the area of a hole takes as long as this many
@@ -97,6 +98,19 @@ internal sealed class GeometryServiceOverlayBudget
         Check(Array.ConvertAll(inputWkbs, reader.Read));
     }
 
+    public void CheckRequestVertices(IReadOnlyList<Geometry> geometries)
+    {
+        ArgumentNullException.ThrowIfNull(geometries);
+        _cancellationToken.ThrowIfCancellationRequested();
+        TakeVertices(geometries.Sum(static geometry => (long)geometry.NumPoints));
+    }
+
+    public void CheckCumulative(params Geometry[] inputs)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        TakePairs(OverlayCandidatePairs.Count(inputs, PerOperation));
+    }
+
     // Checks an overlay that is computed in this process, and stops a request that was cancelled before
     // its next overlay starts.
     public void CheckInProcess(params Geometry[] inputs)
@@ -140,10 +154,42 @@ internal sealed class GeometryServiceOverlayBudget
 
     private void CheckBufferCurves(Geometry geometry, double distance, BufferParameters bufferParameters)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
+        var polygonCount = (long)PolygonExtracter.GetPolygons(geometry).Count;
+        if (polygonCount > 1)
+        {
+            var partPairs = polygonCount * (polygonCount - 1) / 2;
+            EnsureWithinOneOperation(partPairs);
+        }
+
+        if (EstimateBufferCurveVertices(geometry, bufferParameters) > MaxBufferCurveVertices)
+        {
+            throw new GeometryServiceLimitException(
+                "Buffering these geometries would generate more offset curve vertices than this service computes in one operation. Send simpler or fewer geometries.");
+        }
+
         // The curve builder dereferences its elevation model; a default one leaves X and Y unchanged.
         var curves = new BufferCurveSetBuilder(
             geometry, distance, geometry.PrecisionModel, new NetTopologySuite.Algorithm.ElevationModel(), bufferParameters).GetCurves();
-        EnsureWithinOneOperation(OverlayCandidatePairs.CountLines(curves.Select(static curve => curve.Coordinates), PerOperation));
+        TakePairs(OverlayCandidatePairs.CountLines(curves.Select(static curve => curve.Coordinates), PerOperation));
+    }
+
+    private static long EstimateBufferCurveVertices(Geometry geometry, BufferParameters bufferParameters)
+    {
+        var quadrants = Math.Max(bufferParameters.QuadrantSegments, 1);
+        long total = 0;
+        for (var i = 0; i < geometry.NumGeometries; i++)
+        {
+            var part = geometry.GetGeometryN(i);
+            total += part switch
+            {
+                Point => (4L * quadrants) + 1,
+                GeometryCollection => EstimateBufferCurveVertices(part, bufferParameters),
+                _ => (long)part.NumPoints * (quadrants + 2),
+            };
+        }
+
+        return total;
     }
 
     private void EnsureWithinOneOperation(long pairs)

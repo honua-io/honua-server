@@ -553,11 +553,10 @@ internal sealed class RequirementPackageReviewAdapter : IPackageFamilyReviewAdap
         };
 
     private static string NormalizeScope(string? value)
-        => value switch
+        => value?.ToLowerInvariant() switch
         {
             PackageReviewActionScope.Execute => PackageReviewActionScope.Execute,
             PackageReviewActionScope.Publish => PackageReviewActionScope.Publish,
-            PackageReviewActionScope.Review => PackageReviewActionScope.Review,
             _ => PackageReviewActionScope.Both
         };
 }

@@ -765,8 +765,10 @@ public sealed class GeoprocessingDispatchJobExecutorTests
         return new GeoprocessingDispatchJobExecutor(
             executors,
             NullLogger<GeoprocessingDispatchJobExecutor>.Instance,
-            usageTelemetry: null,
-            serviceScopeFactory: scopeFactory);
+            new GeoprocessingDispatchDependencies
+            {
+                ServiceScopeFactory = scopeFactory,
+            });
     }
 
     private static GeoprocessingDispatchJobExecutor CreateDispatcher()

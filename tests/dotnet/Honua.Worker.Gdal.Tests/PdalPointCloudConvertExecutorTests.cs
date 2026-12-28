@@ -352,6 +352,33 @@ public sealed class PdalPointCloudConvertExecutorTests
         PdalPointCloudConvertJobExecutor.IsValidSrsToken("").Should().BeFalse();
     }
 
+    [UnitTest]
+    public async Task Translate_StagedSourcePath_RejectsTraversalOutsideLocalCoverageRoot()
+    {
+        var runner = FakeGdalCommandRunner.Failing(1, "n/a");
+        var scratch = GdalCli.NewScratch(ScratchSuite);
+        try
+        {
+            var opts = GdalJobFactory.Options(scratch);
+            opts.CurrentValue.LocalCoverageRoot = scratch;
+            var executor = new PdalPointCloudConvertJobExecutor(
+                runner, opts, NullLogger<PdalPointCloudConvertJobExecutor>.Instance);
+            var job = GdalJobFactory.Job(
+                PdalPointCloudConvertJobExecutor.HandledProcessId,
+                ("sourcePath", "../escape.laz"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.ErrorMessage.Should().Contain("sourcePath");
+            runner.Invocations.Should().BeEmpty();
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

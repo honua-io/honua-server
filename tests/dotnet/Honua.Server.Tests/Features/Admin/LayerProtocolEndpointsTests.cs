@@ -16,13 +16,14 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Admin;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Metadata)]
-public sealed class LayerProtocolEndpointsTests
+public sealed partial class LayerProtocolEndpointsTests
 {
     private const string ServiceName = "layer_proto_svc";
     private const string AdminPassword = "layer-protocol-test-admin-password";
@@ -186,7 +187,10 @@ public sealed class LayerProtocolEndpointsTests
         return (disabled, effective);
     }
 
-    private static async Task WithFixtureAsync(TestMetadataV2GraphProvider provider, Func<WebAppFixture, Task> body)
+    private static async Task WithFixtureAsync(
+        TestMetadataV2GraphProvider provider,
+        Func<WebAppFixture, Task> body,
+        Action<IServiceCollection>? configureServices = null)
     {
         var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
@@ -195,6 +199,10 @@ public sealed class LayerProtocolEndpointsTests
                 .UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword))
             .ReplaceService<IMetadataV2GraphProvider>(provider)
             .ReplaceService<IMetadataV2GraphStore>(provider);
+        if (configureServices is not null)
+        {
+            fixture.ConfigureServices(configureServices);
+        }
         try
         {
             await fixture.InitializeAsync();

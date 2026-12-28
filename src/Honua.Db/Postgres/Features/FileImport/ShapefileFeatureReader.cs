@@ -34,7 +34,7 @@ internal static class ShapefileFeatureReader
 
         using var reader = Shapefile.OpenRead(shpPath, options);
         var dbfPath = Path.ChangeExtension(shpPath, ".dbf");
-        using var commaValues = new DbfDecimalCommaValues(dbfPath, structure.Dbf);
+        using var commaValues = new DbfDecimalCommaValues(dbfPath, structure.Dbf, cancellationToken);
         using var cutUtf8Values = new DbfCutUtf8Values(dbfPath, structure.Dbf, encoding);
         var recordSource = new RecordSource(structure, commaValues, limits) { CutUtf8Values = cutUtf8Values };
         for (var recordIndex = 0; ReadRecord(reader, recordIndex) is { } record; recordIndex++)

@@ -294,6 +294,21 @@ public sealed class UrlImportOperationMiddlewareTests
         Assert.Equal(1, fixture.Actuations);
     }
 
+    [Theory]
+    [InlineData("Append")]
+    [InlineData("Replace")]
+    public async Task InvokeAsync_CreateOnlyScopeWithAppendOrReplace_ReturnsForbiddenWithoutActuation(string loadMode)
+    {
+        using var fixture = new Fixture();
+        var body = Body[..^1] + $",\"loadMode\":\"{loadMode}\"}}";
+        var context = fixture.Context(body: body, scope: "honua.mcp.create");
+
+        await fixture.InvokeAsync(context);
+
+        Assert.Equal(403, context.Response.StatusCode);
+        Assert.Equal(0, fixture.Actuations);
+    }
+
     private static string ReadBody(HttpContext context) => Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
 
     private sealed class Fixture : IDisposable

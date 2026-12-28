@@ -48,28 +48,30 @@ internal static partial class SensorThingsEndpoints
         ConfigureCoreWrite(endpoints.MapDelete("/sta/v1.1/Observations({id:long})", HandleCoreWrite), endpoints);
         ConfigureCoreWrite(endpoints.MapPatch("/sta/v1.1/FeaturesOfInterest({id:long})", HandleCoreWrite), endpoints);
         ConfigureCoreWrite(endpoints.MapDelete("/sta/v1.1/FeaturesOfInterest({id:long})", HandleCoreWrite), endpoints);
-        ConfigureCollection(endpoints.MapGet("/sta/v1.1/Locations", HandleCoreRead), "Locations");
-        ConfigureById(endpoints.MapGet("/sta/v1.1/Locations({id:long})", HandleCoreRead), "Locations");
-        ConfigureCollection(endpoints.MapGet("/sta/v1.1/HistoricalLocations", HandleCoreRead), "HistoricalLocations");
-        ConfigureById(endpoints.MapGet("/sta/v1.1/HistoricalLocations({id:long})", HandleCoreRead), "HistoricalLocations");
-        ConfigureCollection(endpoints.MapGet("/sta/v1.1/FeaturesOfInterest", HandleCoreRead), "FeaturesOfInterest");
-        ConfigureById(endpoints.MapGet("/sta/v1.1/FeaturesOfInterest({id:long})", HandleCoreRead), "FeaturesOfInterest");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Things({id:long})/Locations", HandleCoreRead), "ThingsLocations");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Things({id:long})/HistoricalLocations", HandleCoreRead), "ThingsHistoricalLocations");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Locations({id:long})/Things", HandleCoreRead), "LocationsThings");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Locations({id:long})/HistoricalLocations", HandleCoreRead), "LocationsHistoricalLocations");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/HistoricalLocations({id:long})/Thing", HandleCoreRead), "HistoricalLocationsThing");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/HistoricalLocations({id:long})/Locations", HandleCoreRead), "HistoricalLocationsLocations");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Observations({id:long})/FeatureOfInterest", HandleCoreRead), "ObservationsFeatureOfInterest");
-        ConfigureNavigation(endpoints.MapGet("/sta/v1.1/FeaturesOfInterest({id:long})/Observations", HandleCoreRead), "FeaturesOfInterestObservations");
+        ConfigureReadAuthorization(ConfigureCollection(endpoints.MapGet("/sta/v1.1/Locations", HandleCoreRead), "Locations"), endpoints);
+        ConfigureReadAuthorization(ConfigureById(endpoints.MapGet("/sta/v1.1/Locations({id:long})", HandleCoreRead), "Locations"), endpoints);
+        ConfigureReadAuthorization(ConfigureCollection(endpoints.MapGet("/sta/v1.1/HistoricalLocations", HandleCoreRead), "HistoricalLocations"), endpoints);
+        ConfigureReadAuthorization(ConfigureById(endpoints.MapGet("/sta/v1.1/HistoricalLocations({id:long})", HandleCoreRead), "HistoricalLocations"), endpoints);
+        ConfigureReadAuthorization(ConfigureCollection(endpoints.MapGet("/sta/v1.1/FeaturesOfInterest", HandleCoreRead), "FeaturesOfInterest"), endpoints);
+        ConfigureReadAuthorization(ConfigureById(endpoints.MapGet("/sta/v1.1/FeaturesOfInterest({id:long})", HandleCoreRead), "FeaturesOfInterest"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Things({id:long})/Locations", HandleCoreRead), "ThingsLocations"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Things({id:long})/HistoricalLocations", HandleCoreRead), "ThingsHistoricalLocations"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Locations({id:long})/Things", HandleCoreRead), "LocationsThings"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Locations({id:long})/HistoricalLocations", HandleCoreRead), "LocationsHistoricalLocations"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/HistoricalLocations({id:long})/Thing", HandleCoreRead), "HistoricalLocationsThing"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/HistoricalLocations({id:long})/Locations", HandleCoreRead), "HistoricalLocationsLocations"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Observations({id:long})/FeatureOfInterest", HandleCoreRead), "ObservationsFeatureOfInterest"), endpoints);
+        ConfigureReadAuthorization(ConfigureNavigation(endpoints.MapGet("/sta/v1.1/FeaturesOfInterest({id:long})/Observations", HandleCoreRead), "FeaturesOfInterestObservations"), endpoints);
         MapCatchAllEntityEndpoints(endpoints);
     }
 
     private static void MapCatchAllEntityEndpoints(IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/sta/v1.1/{**resourcePath}", HandleCoreRead)
-            .AddEndpointFilter(EnforceReadAccessAsync)
-            .WithTags("SensorThings").Produces(401).Produces(403);
+        ConfigureReadAuthorization(
+            endpoints.MapGet("/sta/v1.1/{**resourcePath}", HandleCoreRead)
+                .AddEndpointFilter(EnforceReadAccessAsync)
+                .WithTags("SensorThings").Produces(401).Produces(403),
+            endpoints);
         var writes = endpoints.MapMethods("/sta/v1.1/{**resourcePath}", ["POST", "PATCH", "DELETE", "PUT"], HandleCoreWrite)
             .WithTags("SensorThings").Produces(200).Produces(201).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
         if (endpoints.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(SensorThingsOptions.AllowAnonymousWritesDangerouslyPath))

@@ -139,25 +139,30 @@ public static partial class GeoParquetFeatureWriter
         return WithFileMetadata(schema, documented);
     }
 
-    private static ImmutableArray<Feature> OrderByBboxCenterHilbert(ImmutableArray<Feature> features, HilbertPass pass)
+    private static ImmutableArray<Feature> OrderByBboxCenterHilbert(
+        ImmutableArray<Feature> features,
+        HilbertPass pass,
+        CancellationToken cancellationToken = default)
     {
-        var (envelopes, extent) = CollectEnvelopes(features, pass);
+        var (envelopes, extent) = CollectEnvelopes(features, pass, cancellationToken);
         if (extent.IsNull)
         {
             return features;
         }
 
-        return ReorderByKey(features, HilbertKeys(envelopes, extent));
+        return ReorderByKey(features, HilbertKeys(envelopes, extent, cancellationToken));
     }
 
     private static (Envelope?[] Envelopes, Envelope Extent) CollectEnvelopes(
         ImmutableArray<Feature> features,
-        HilbertPass pass)
+        HilbertPass pass,
+        CancellationToken cancellationToken)
     {
         var envelopes = new Envelope?[features.Length];
         var extent = new Envelope();
         for (var index = 0; index < features.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var (_, envelope, _, _) = ProcessGeometryCore(
                 features[index].Geometry, pass.Srid, pass.GeometryLimits, pass.ReturnZ, pass.ReturnM,
                 features[index].Id, pass.Logger, encodeWkb: false);
@@ -171,11 +176,12 @@ public static partial class GeoParquetFeatureWriter
         return (envelopes, extent);
     }
 
-    private static ulong[] HilbertKeys(Envelope?[] envelopes, Envelope extent)
+    private static ulong[] HilbertKeys(Envelope?[] envelopes, Envelope extent, CancellationToken cancellationToken)
     {
         var keys = new ulong[envelopes.Length];
         for (var index = 0; index < envelopes.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             keys[index] = HilbertKey(envelopes[index], extent);
         }
 

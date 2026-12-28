@@ -78,12 +78,7 @@ internal static partial class StyleDocumentWithheldFields
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var styledResources = ResolveStyledResources(snapshot, styleId);
-        if (styledResources.Length == 0)
-        {
-            styledResources = await ResolveBoundCatalogResourcesAsync(context, snapshot, styleId).ConfigureAwait(false);
-        }
-
+        var styledResources = await ResolveStylesheetResourcesAsync(context, snapshot, styleId).ConfigureAwait(false);
         if (styledResources.Length == 0)
         {
             return stylesheet;
@@ -96,6 +91,22 @@ internal static partial class StyleDocumentWithheldFields
         }
 
         return StripStylesheet(stylesheet, combined);
+    }
+
+    private static async Task<MetadataV2Object[]> ResolveStylesheetResourcesAsync(
+        HttpContext context, MetadataV2GraphSnapshot snapshot, string styleId)
+    {
+        if (ParseMirroredLayerId(styleId) is null
+            && context.RequestServices.GetService<IStyleCatalog>() is { } catalog
+            && await catalog.GetStyleAsync(styleId, context.RequestAborted).ConfigureAwait(false) is not null)
+        {
+            return await ResolveBoundCatalogResourcesAsync(context, snapshot, styleId).ConfigureAwait(false);
+        }
+
+        var styledResources = ResolveStyledResources(snapshot, styleId);
+        return styledResources.Length > 0
+            ? styledResources
+            : await ResolveBoundCatalogResourcesAsync(context, snapshot, styleId).ConfigureAwait(false);
     }
 
     public static async Task<OgcStylesheet> WithoutWithheldStylesheetAsync(

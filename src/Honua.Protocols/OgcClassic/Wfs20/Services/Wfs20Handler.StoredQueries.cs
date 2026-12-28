@@ -23,6 +23,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Events;
+using Honua.Infrastructure.Geometries;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -96,17 +97,10 @@ internal sealed partial class Wfs20Handler
         string? storedQueryIds,
         CancellationToken cancellationToken = default)
     {
-        // Same story — DescribeStoredQueries is XML-only.
-
-        var scopedQueries = new Dictionary<string, StoredQueryDefinition>(StringComparer.OrdinalIgnoreCase);
-        foreach (var query in await ListScopedStoredQueriesAsync(context, cancellationToken).ConfigureAwait(false))
-        {
-            scopedQueries[query.Id] = query;
-        }
-
         var requestedIds = ParseQualifiedList(storedQueryIds);
-        var invalidId = requestedIds.FirstOrDefault(requestedId =>
-            !IsGetFeatureByIdStoredQuery(requestedId) && !scopedQueries.ContainsKey(requestedId));
+        var (requestedDefinitions, invalidId) = requestedIds.Length == 0
+            ? (await ListScopedStoredQueriesAsync(context, cancellationToken).ConfigureAwait(false), null)
+            : await LoadRequestedStoredQueriesAsync(context, requestedIds, cancellationToken).ConfigureAwait(false);
         if (invalidId is not null)
         {
             return Wfs20ErrorResults.CreateBadRequest(
@@ -120,15 +114,32 @@ internal sealed partial class Wfs20Handler
             context,
             await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false),
             cancellationToken).ConfigureAwait(false);
-        var requestedDefinitions = requestedIds.Length == 0
-            ? scopedQueries.Values.OrderBy(query => query.Id, StringComparer.Ordinal).ToArray()
-            : requestedIds
-                .Where(id => scopedQueries.TryGetValue(id, out _))
-                .Select(id => scopedQueries[id])
-                .ToArray();
         var includeBuiltIn = requestedIds.Length == 0 || requestedIds.Any(IsGetFeatureByIdStoredQuery);
         var xml = BuildDescribeStoredQueriesXml(descriptors, requestedDefinitions, includeBuiltIn);
         return Results.Content(xml, "application/xml", Encoding.UTF8);
+    }
+
+    private static async Task<(StoredQueryDefinition[] Definitions, string? InvalidId)> LoadRequestedStoredQueriesAsync(
+        HttpContext context, string[] requestedIds, CancellationToken cancellationToken)
+    {
+        var found = new List<StoredQueryDefinition>(requestedIds.Length);
+        foreach (var requestedId in requestedIds)
+        {
+            if (IsGetFeatureByIdStoredQuery(requestedId))
+            {
+                continue;
+            }
+
+            var definition = await FindScopedStoredQueryAsync(context, requestedId, cancellationToken).ConfigureAwait(false);
+            if (definition is null)
+            {
+                return ([], requestedId);
+            }
+
+            found.Add(definition);
+        }
+
+        return (found.ToArray(), null);
     }
 
 
@@ -286,8 +297,14 @@ internal sealed partial class Wfs20Handler
             filterXml,
             parameters);
 
+        var serializedDefinition = SerializeStoredQueryDefinition(definition);
+        if (ValidateStoredQueryDefinitionBounds(definition, serializedDefinition) is { } boundsError)
+        {
+            return Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", boundsError, "StoredQueryDefinition");
+        }
+
         var created = await StoredQueryStore(context).TryCreateAsync(
-            new WfsStoredQueryEntry(StoredQueryKey(context, id), SerializeStoredQueryDefinition(definition)),
+            new WfsStoredQueryEntry(StoredQueryKey(context, id), serializedDefinition),
             cancellationToken).ConfigureAwait(false);
         if (created == WfsStoredQueryCreateResult.DuplicateId)
         {
@@ -464,18 +481,59 @@ internal sealed partial class Wfs20Handler
         var reader = await ResolveQueryReaderAsync(descriptor, cancellationToken).ConfigureAwait(false);
         var limitedQuery = query with { Limit = 1 };
         var plan = new LayerQueryPlan(descriptor, limitedQuery, 1, Reader: reader);
-        var items = await QueryGmlFeaturesAsync(plan, cancellationToken).ConfigureAwait(false);
+        var target = new StoredQueryFeatureTarget(context, featureId, plan);
+        return NeedsStoredRowForETag(descriptor.Resource, limitedQuery)
+            ? await ExecuteGetFeatureByIdWithETagAsync(target, cancellationToken).ConfigureAwait(false)
+            : await ExecuteGetFeatureByIdGmlAsync(target, cancellationToken).ConfigureAwait(false);
+    }
+
+    private readonly record struct StoredQueryFeatureTarget(HttpContext Context, string FeatureId, LayerQueryPlan Plan);
+
+    private async Task<IResult> ExecuteGetFeatureByIdWithETagAsync(
+        StoredQueryFeatureTarget target,
+        CancellationToken cancellationToken)
+    {
+        var renderPlan = target.Plan with { WritesLinesAsCurves = ReaderFor(target.Plan) is IGmlFeatureStore };
+        var sourceRows = await QuerySourceRowsAsync(renderPlan, renderPlan.GmlQuery, cancellationToken).ConfigureAwait(false);
+        if (sourceRows.IsDefaultOrEmpty)
+        {
+            return CreateStoredQueryFeatureNotFoundResult(target.Context, target.FeatureId);
+        }
+
+        var row = sourceRows[0];
+        TrySetSingleFeatureETag(
+            target.Context,
+            new SingleFeatureETagSource(renderPlan.Descriptor.Resource, renderPlan.Query, row));
+        var xml = WriteXmlDocument(writer =>
+        {
+            var projection = new GmlProjection(renderPlan) { Standalone = true };
+            var reader = new BoundedWkbReader();
+            var geometry = projection.GeometryName is not null && row.Geometry is { Length: > 0 } bytes
+                ? RingWindingNormalizer.NormalizeToRightHandRule(reader.Read(bytes))
+                : null;
+            writer.WriteStartDocument();
+            WriteFeature(writer, projection, projection.CreateMember(GmlFeature.Create(row.Id, null, row.Attributes), geometry));
+            writer.WriteEndDocument();
+        });
+        return Results.Content(xml, MediaTypes.Gml, Encoding.UTF8);
+    }
+
+    private async Task<IResult> ExecuteGetFeatureByIdGmlAsync(
+        StoredQueryFeatureTarget target,
+        CancellationToken cancellationToken)
+    {
+        var items = await QueryGmlFeaturesAsync(target.Plan, cancellationToken).ConfigureAwait(false);
         if (items.IsDefaultOrEmpty)
         {
-            return CreateStoredQueryFeatureNotFoundResult(context, featureId);
+            return CreateStoredQueryFeatureNotFoundResult(target.Context, target.FeatureId);
         }
+
         var xml = WriteXmlDocument(writer =>
         {
             writer.WriteStartDocument();
-            WriteFeature(writer, new GmlProjection(plan) { Standalone = true }, items[0]);
+            WriteFeature(writer, new GmlProjection(target.Plan) { Standalone = true }, items[0]);
             writer.WriteEndDocument();
         });
-
         return Results.Content(xml, MediaTypes.Gml, Encoding.UTF8);
     }
 
@@ -520,7 +578,11 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var resolvedFilter = ResolveManagedStoredQueryFilter(definition, context);
+        var (resolvedFilter, filterError) = TryResolveManagedStoredQueryFilter(definition, context);
+        if (filterError is not null)
+        {
+            return Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", filterError, "filter");
+        }
         if (RejectCqlOnFilteredStoredQuery(context, definition.Id, resolvedFilter) is { } cqlConflict)
         {
             return cqlConflict;
@@ -575,13 +637,28 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    private static string? ResolveManagedStoredQueryFilter(StoredQueryDefinition definition, HttpContext context)
+    private static (string? Filter, string? Error) TryResolveManagedStoredQueryFilter(
+        StoredQueryDefinition definition, HttpContext context)
     {
         if (string.IsNullOrWhiteSpace(definition.FilterXml))
         {
-            return null;
+            return (null, null);
         }
 
+        var values = CollectStoredQueryParameterValues(definition, context);
+        if (values.Count == 0)
+        {
+            return (definition.FilterXml, null);
+        }
+
+        return TryReplacePlaceholdersSinglePass(definition.FilterXml, values) is { } expanded
+            ? (expanded, null)
+            : (null, $"Expanded stored query filter exceeds the maximum length of {MaxExpandedStoredQueryFilterLength} characters.");
+    }
+
+    private static Dictionary<string, string> CollectStoredQueryParameterValues(
+        StoredQueryDefinition definition, HttpContext context)
+    {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var parameter in definition.Parameters)
         {
@@ -592,51 +669,15 @@ internal sealed partial class Wfs20Handler
             {
                 requestValues.TryGetValue(parameter.Name, out value);
             }
+
             if (!string.IsNullOrWhiteSpace(value))
             {
                 values.TryAdd(parameter.Name, OutputText.EscapeXml(value));
             }
         }
 
-        return values.Count == 0 ? definition.FilterXml : ReplacePlaceholdersSinglePass(definition.FilterXml, values);
+        return values;
     }
-
-    private static string ReplacePlaceholdersSinglePass(string template, Dictionary<string, string> values)
-    {
-        var builder = new StringBuilder(template.Length);
-        var position = 0;
-        while (position < template.Length)
-        {
-            var start = template.IndexOf("${", position, StringComparison.Ordinal);
-            if (start < 0)
-            {
-                builder.Append(template, position, template.Length - position);
-                break;
-            }
-
-            builder.Append(template, position, start - position);
-            var end = template.IndexOf('}', start + 2);
-            if (end < 0)
-            {
-                builder.Append(template, start, template.Length - start);
-                break;
-            }
-
-            var name = template.AsSpan(start + 2, end - (start + 2)).ToString();
-            if (values.TryGetValue(name, out var replacement))
-            {
-                builder.Append(replacement);
-                position = end + 1;
-                continue;
-            }
-
-            builder.Append(template, start, 2);
-            position = start + 2;
-        }
-
-        return builder.ToString();
-    }
-
 
     // Binds the feature type namespaces, so qualified feature type names written as content resolve.
     private static void WriteFeatureTypeNamespaces(XmlWriter writer, IEnumerable<WfsFeatureTypeDescriptor> descriptors)

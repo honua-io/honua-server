@@ -18,6 +18,7 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
+using Honua.Infrastructure.SharedCaching;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Api.Coverages;
 using Honua.Protocols.Ogc.Api.Coverages.Models;
@@ -593,6 +594,7 @@ internal sealed partial class OgcCoveragesHandler
         var publication = validation.Publication!;
         var service = validation.Service;
         var snapshot = validation.Snapshot!;
+        SharedCacheResponse.UsePublication(context, service, publication);
         var servicePath = service is null ? null : GeoServicesServiceUrls.CanonicalPath(snapshot.Graph, service);
         var storageLayerId = snapshot.ResolveStorageLayerId(publication);
         if (!storageLayerId.HasValue)

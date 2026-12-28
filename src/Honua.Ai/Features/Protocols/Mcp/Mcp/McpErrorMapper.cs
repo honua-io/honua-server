@@ -219,9 +219,15 @@ internal static class McpErrorMapper
             Data = new McpErrorData { Code = Codes.FailedPrecondition }
         },
 
+        // Must run before InvalidOperationException because data exceptions (for example
+        // SQLSTATE 22012 divide-by-zero) come from caller filters/expressions against row data.
+        _ when ExceptionMapper.GetDataExceptionMessage(ex) is { } dataMessage => InvalidArgument(dataMessage),
+
         // Must run before InvalidOperationException because transient database failures
         // can arrive wrapped in an InvalidOperationException from data/pool layers.
         _ when ExceptionMapper.IsRetryableServiceUnavailable(ex) => MapRetryableServiceUnavailable(ex),
+
+        Tools.StacCatalogRequestException stacEx => MapStacCatalogError(stacEx),
 
         TemporaryStorageLimitExceededException => MapRetryableServiceUnavailable(ex),
 
@@ -243,6 +249,17 @@ internal static class McpErrorMapper
             {
                 Code = Codes.Internal
             }
+        }
+    };
+
+    private static McpJsonRpcError MapStacCatalogError(Tools.StacCatalogRequestException exception) => new()
+    {
+        Code = JsonRpcServerError,
+        Message = exception.Message,
+        Data = new McpErrorData
+        {
+            Code = Codes.Unavailable,
+            Retryable = exception.Retryable
         }
     };
 

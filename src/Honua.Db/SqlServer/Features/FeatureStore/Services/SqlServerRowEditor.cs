@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Data;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -18,8 +19,15 @@ internal sealed record SqlServerEditOptions(int CommandTimeout, ImmutableArray<F
 
 internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEditOptions options, SqlServerEditLayer layer)
 {
-    private string VisibleRow => $"{layer.Mapping.QuotedPrimaryKeyColumn} = @id" +
-        (layer.Policy == null ? string.Empty : $" AND ({layer.Policy.Sql})");
+    private string VisibleRow
+    {
+        get
+        {
+            var sb = new StringBuilder();
+            AppendVisibleRow(sb, layer);
+            return sb.ToString();
+        }
+    }
 
     internal async Task<EditOperationResult> ApplyAsync(
         FeatureEditOperation operation, CancellationToken ct)
@@ -55,7 +63,7 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
                 : UpdateStatement(columns, output);
         }
 
-        command.CommandText = $"DECLARE @edited TABLE (id bigint); {sql}; SELECT id FROM @edited;";
+        command.CommandText = BuildMutationBatchSql(sql);
         return await ExecuteCheckedAsync(command, operation, ct);
     }
 
@@ -110,7 +118,7 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
         if (operation.Kind != FeatureEditOperationKind.Delete && layer.Policy != null)
         {
             command.Parameters["@id"].Value = editedId;
-            command.CommandText = $"SELECT 1 FROM {layer.Mapping.QuotedTableReference} WITH (UPDLOCK,HOLDLOCK) WHERE {VisibleRow}";
+            command.CommandText = BuildVisibilityCheckSql(layer);
             if (await command.ExecuteScalarAsync(ct) == null)
             {
                 return Unavailable(GetObjectId(operation));
@@ -141,9 +149,7 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
     private async Task<Feature?> ReadLockedAsync(long id, CancellationToken ct)
     {
         await using var command = CreateCommand(id);
-        var columns = layer.Attributes.Select(SqlServerIdentifier.QuoteAttribute);
-        var geometry = layer.Mapping.QuotedGeometryColumn is { } name ? $"{name}.STAsBinary()" : "NULL";
-        command.CommandText = $"SELECT {string.Join(", ", columns.Prepend(geometry))} FROM {layer.Mapping.QuotedTableReference} WITH (UPDLOCK,HOLDLOCK) WHERE {VisibleRow}";
+        command.CommandText = BuildReadLockedSql(layer);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
         {
@@ -151,6 +157,64 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
         }
         var values = ReadFeatureRow(id, reader);
         return values;
+    }
+
+    internal static string BuildMutationBatchSql(string mutationSql)
+    {
+        var sb = new StringBuilder();
+        sb.Append("DECLARE @edited TABLE (id bigint); ");
+        sb.Append(mutationSql);
+        sb.Append("; SELECT id FROM @edited;");
+        return sb.ToString();
+    }
+
+    internal static string BuildVisibilityCheckSql(SqlServerEditLayer layer)
+    {
+        var sb = new StringBuilder();
+        sb.Append("SELECT 1 FROM ");
+        sb.Append(layer.Mapping.QuotedTableReference);
+        sb.Append(" WITH (UPDLOCK,HOLDLOCK) WHERE ");
+        AppendVisibleRow(sb, layer);
+        return sb.ToString();
+    }
+
+    internal static string BuildReadLockedSql(SqlServerEditLayer layer)
+    {
+        var sb = new StringBuilder();
+        sb.Append("SELECT ");
+        if (layer.Mapping.QuotedGeometryColumn is { } geometryColumn)
+        {
+            sb.Append(geometryColumn);
+            sb.Append(".STAsBinary()");
+        }
+        else
+        {
+            sb.Append("NULL");
+        }
+
+        foreach (var attribute in layer.Attributes)
+        {
+            sb.Append(", ");
+            sb.Append(SqlServerIdentifier.QuoteAttribute(attribute));
+        }
+
+        sb.Append(" FROM ");
+        sb.Append(layer.Mapping.QuotedTableReference);
+        sb.Append(" WITH (UPDLOCK,HOLDLOCK) WHERE ");
+        AppendVisibleRow(sb, layer);
+        return sb.ToString();
+    }
+
+    private static void AppendVisibleRow(StringBuilder sb, SqlServerEditLayer layer)
+    {
+        sb.Append(layer.Mapping.QuotedPrimaryKeyColumn);
+        sb.Append(" = @id");
+        if (layer.Policy != null)
+        {
+            sb.Append(" AND (");
+            sb.Append(layer.Policy.Sql);
+            sb.Append(')');
+        }
     }
 
     internal static Feature ReadFeatureRow(long id, IDataRecord reader)

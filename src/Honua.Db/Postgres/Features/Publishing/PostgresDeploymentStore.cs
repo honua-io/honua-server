@@ -4,6 +4,7 @@
 using System.Text.Json;
 using Honua.Core.Features.Deployment.Abstractions;
 using Honua.Core.Features.Deployment.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -151,6 +152,11 @@ internal sealed class PostgresDeploymentStore : IDeploymentStore
             command => command.Parameters.AddWithValue("@target_id", NpgsqlDbType.Text, targetId),
             cancellationToken);
 
+    internal const int DefaultMaxDeployments = BoundedReadLimits.DefaultMaxRows;
+
+    internal static string BuildListSql(string table, string predicate)
+        => $"SELECT document FROM {table} WHERE {predicate} ORDER BY updated_at DESC, deployment_id LIMIT @max_rows_plus_one";
+
     private async Task<IReadOnlyList<Deployment>> ListAsync(
         string predicate,
         Action<NpgsqlCommand> addParameters,
@@ -159,9 +165,9 @@ internal sealed class PostgresDeploymentStore : IDeploymentStore
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var schema = await PostgresPromotionSchema.ResolveAsync(connection, _configuredSchema, cancellationToken).ConfigureAwait(false);
         var table = SchemaSearchPath.QualifyTable("promotion_deployments", schema);
-        var sql = $"SELECT document FROM {table} WHERE {predicate} ORDER BY updated_at DESC, deployment_id";
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(BuildListSql(table, predicate), connection);
         addParameters(command);
+        BoundedReadLimits.Configure(command, DefaultMaxDeployments, "@max_rows_plus_one");
         var deployments = new List<Deployment>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -169,6 +175,7 @@ internal sealed class PostgresDeploymentStore : IDeploymentStore
             deployments.Add(Deserialize(reader.GetString(0)));
         }
 
+        BoundedReadLimits.EnsureWithinLimit(deployments.Count, DefaultMaxDeployments, "Deployment list");
         return deployments;
     }
 

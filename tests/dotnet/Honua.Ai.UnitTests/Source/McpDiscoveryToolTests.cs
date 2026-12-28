@@ -53,12 +53,34 @@ public sealed class McpDiscoveryToolTests
         var matches = structured.GetProperty("matches").EnumerateArray().ToArray();
         var top = matches[0];
         top.GetProperty("serviceId").GetString().Should().Be("svc-parcels");
+        structured.GetProperty("returnedCount").GetInt32().Should().Be(matches.Length);
+        structured.GetProperty("truncated").GetBoolean().Should().BeFalse();
         // The exact-name layer match must outrank the unrelated "Roads" layer.
         matches.Should().Contain(m =>
             m.GetProperty("kind").GetString() == "layer"
             && m.GetProperty("name").GetString()!.Contains("Parcels", StringComparison.OrdinalIgnoreCase));
         matches.Should().NotContain(m =>
             m.GetProperty("name").GetString()!.Contains("Roads", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_resolve_entity")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ResolveEntity_WhenLimited_ReportsTotalAndTruncated()
+    {
+        var surface = BuildSurface();
+        var response = await surface.DispatchAsync(
+            AuthenticatedContext(BuildServices()),
+            ToolCall("resolve-trunc", ResolveEntityTool.ToolName, """{"text":"parcels","limit":1}"""),
+            CancellationToken.None);
+
+        response!.Error.Should().BeNull();
+        var structured = response.Result!.Value.GetProperty("structuredContent");
+        structured.GetProperty("matchCount").GetInt32().Should().BeGreaterThan(1);
+        structured.GetProperty("returnedCount").GetInt32().Should().Be(1);
+        structured.GetProperty("truncated").GetBoolean().Should().BeTrue();
+        structured.GetProperty("matches").GetArrayLength().Should().Be(1);
     }
 
     [UnitTest]
@@ -76,6 +98,76 @@ public sealed class McpDiscoveryToolTests
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue("blank text is an invalid argument");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_resolve_entity")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ResolveEntity_OverlongText_ReturnsStructuredError()
+    {
+        var surface = BuildSurface();
+        var overlong = new string('a', ResolveEntityTool.MaxQueryLength + 1);
+        var response = await surface.DispatchAsync(
+            AuthenticatedContext(BuildServices()),
+            ToolCall("resolve-long", ResolveEntityTool.ToolName, JsonSerializer.Serialize(new { text = overlong })),
+            CancellationToken.None);
+
+        response!.Error.Should().BeNull();
+        var result = response.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_resolve_entity")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ResolveEntity_ManyDuplicateTokens_StillMatchesAndHonoursCancellation()
+    {
+        var surface = BuildSurface();
+        var query = string.Join(' ', Enumerable.Repeat("xx", 60).Append("parcels"));
+        query.Length.Should().BeLessThanOrEqualTo(ResolveEntityTool.MaxQueryLength);
+
+        var matched = await surface.DispatchAsync(
+            AuthenticatedContext(BuildServices()),
+            ToolCall("resolve-tokens", ResolveEntityTool.ToolName, JsonSerializer.Serialize(new { text = query })),
+            CancellationToken.None);
+
+        matched!.Error.Should().BeNull();
+        matched.Result!.Value.GetProperty("isError").GetBoolean().Should().BeFalse();
+        matched.Result!.Value.GetProperty("structuredContent").GetProperty("matchCount").GetInt32().Should().BeGreaterThan(0);
+
+        using var cts = new CancellationTokenSource();
+        var cancellingServices = new ServiceCollection()
+            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
+            .AddSingleton<IMetadataV2GraphProvider>(new CancellingGraphProvider(BuildGraphProvider(), cts))
+            .BuildServiceProvider();
+        var tool = new ResolveEntityTool(_jobService, NullLogger<ResolveEntityTool>.Instance);
+
+        var act = () => tool.InvokeAsync(
+            AuthenticatedContext(cancellingServices),
+            Json("""{"text":"parcels"}"""),
+            cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private sealed class CancellingGraphProvider(
+        TestMetadataV2GraphProvider inner,
+        CancellationTokenSource cts) : IMetadataV2GraphProvider
+    {
+        public async ValueTask<Honua.Core.Features.Metadata.Domain.V2.MetadataV2GraphSnapshot> GetCurrentAsync(
+            CancellationToken cancellationToken = default)
+        {
+            var snapshot = await inner.GetCurrentAsync(cancellationToken);
+            await cts.CancelAsync();
+            return snapshot;
+        }
+
+        public ValueTask<Honua.Core.Features.Metadata.Domain.V2.MetadataV2GraphSnapshot?> GetByRevisionAsync(
+            long revision,
+            CancellationToken cancellationToken = default)
+            => inner.GetByRevisionAsync(revision, cancellationToken);
     }
 
     [UnitTest]

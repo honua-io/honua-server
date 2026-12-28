@@ -119,7 +119,7 @@ public sealed class GdalWorkerExecutorTests
     {
         var scratch = GdalCli.NewScratch(ScratchSuite);
         var store = new GdalArtifactPublisherTests.InMemoryOutputObjectStore();
-        var bytes = Encoding.UTF8.GetBytes("staged-tiff-test-payload");
+        var bytes = TiffHeaderBuilder.Classic(width: 16, height: 16, bands: 1, bits: 8, littleEndian: true);
         const string objectKey = "gp/outputs/job-1/a1/output/result.tif";
         store.Objects[objectKey] = bytes;
         var handler = new CapturingProcessExecutor("test.staged-input");
@@ -162,10 +162,14 @@ public sealed class GdalWorkerExecutorTests
                 .Should().BeOfType<StagedArtifactRasterSourceDescriptor>().Subject;
             hydrated.Provider.Should().Be(CloudStorageProvider.Local);
             hydrated.DeclaredDimensions.Should().Be(descriptor.DeclaredDimensions);
-            handler.HydrationWorkspace.Should().Be(
-                Path.GetFullPath(Path.Join(scratch, job.OperationId)),
-                "container execution bind-mounts the operation-scoped workspace");
+            var operationWorkspace = Path.GetFullPath(Path.Join(scratch, job.OperationId));
+            handler.HydrationWorkspace.Should().NotBeNull();
+            Path.GetDirectoryName(handler.HydrationWorkspace!).Should().Be(
+                operationWorkspace,
+                "container execution bind-mounts the attempt-scoped workspace under the operation id");
+            Path.GetFileName(handler.HydrationWorkspace!).Should().StartWith($"attempt-{job.AttemptCount}-");
             Directory.Exists(handler.HydrationWorkspace).Should().BeFalse("hydration scratch is deleted after execution");
+            Directory.Exists(operationWorkspace).Should().BeFalse("empty operation parent directory is removed after execution");
         }
         finally
         {
@@ -178,7 +182,7 @@ public sealed class GdalWorkerExecutorTests
     {
         var scratch = GdalCli.NewScratch(ScratchSuite);
         var store = new GdalArtifactPublisherTests.InMemoryOutputObjectStore();
-        var bytes = Encoding.UTF8.GetBytes("staged-tiff-test-payload");
+        var bytes = TiffHeaderBuilder.Classic(width: 16, height: 16, bands: 1, bits: 8, littleEndian: true);
         const string objectKey = "gp/outputs/job-1/a1/output/result.tif";
         store.Objects[objectKey] = bytes;
         var handler = new CapturingProcessExecutor("test.staged-input");

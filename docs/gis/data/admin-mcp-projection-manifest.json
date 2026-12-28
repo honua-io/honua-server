@@ -1031,7 +1031,9 @@
         "primaryKey",
         "publicName",
         "publisher",
+        "requireNewService",
         "schema",
+        "serviceLayerIndex",
         "serviceName",
         "sourceUrl",
         "srid",
@@ -2899,6 +2901,7 @@
         "allowAnonymousWrite",
         "allowedRoles",
         "allowedWriteRoles",
+        "expectedMetadataEtag",
         "serviceName"
       ],
       "outputFields": [

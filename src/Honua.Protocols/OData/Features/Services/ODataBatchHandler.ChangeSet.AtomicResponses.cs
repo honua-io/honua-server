@@ -1,10 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Authentication;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -18,6 +20,7 @@ internal sealed partial class ODataBatchHandler
         public required ODataBatchLayerContext Layer { get; init; }
         public required AxisOrder AxisOrder { get; init; }
         public required string BaseUrl { get; init; }
+        public ODataReadbackMode ReadbackMode { get; init; } = ODataReadbackMode.Full;
     }
 
     private sealed class AtomicUpdateOutcome
@@ -27,6 +30,27 @@ internal sealed partial class ODataBatchHandler
         public required ODataBatchLayerContext Layer { get; init; }
         public required AxisOrder AxisOrder { get; init; }
         public required string BaseUrl { get; init; }
+        public ODataReadbackMode ReadbackMode { get; init; } = ODataReadbackMode.Full;
+    }
+
+    private static async Task<ODataReadbackMode> ResolveUpdateReadbackModeAsync(
+        HttpContext context,
+        ODataBatchLayerContext layer,
+        CancellationToken cancellationToken)
+    {
+        if (layer.Service is null
+            || !await AccessPolicyHelpers.IsResourceAccessibleAsync(
+                context, layer.Resource, layer.Service, AuthorizationOperation.Query, cancellationToken)
+                .ConfigureAwait(false))
+        {
+            return ODataReadbackMode.AcknowledgementOnly;
+        }
+
+        return await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                context, layer.Resource, cancellationToken)
+            .ConfigureAwait(false) is not null
+            ? ODataReadbackMode.Full
+            : ODataReadbackMode.AcknowledgementOnly;
     }
 
     private sealed class AtomicGroupAccessDeniedContext
@@ -55,9 +79,6 @@ internal sealed partial class ODataBatchHandler
         AtomicCreateOutcome outcome,
         CancellationToken cancellationToken)
     {
-        var reloaded = await CommittedEditReadback.ReadOrFallbackAsync(
-            () => outcome.Layer.Reader.GetAsync(outcome.Layer.StorageLayerId, outcome.ObjectId, cancellationToken),
-            null).ConfigureAwait(false);
         var location = $"{outcome.BaseUrl}/odata/Features(LayerId={outcome.Layer.PublicLayerId},ObjectId={outcome.ObjectId})";
         var headers = new Dictionary<string, string>
         {
@@ -65,6 +86,15 @@ internal sealed partial class ODataBatchHandler
             ["OData-EntityId"] = location,
             ["EntityId"] = location
         };
+
+        if (outcome.ReadbackMode == ODataReadbackMode.AcknowledgementOnly)
+        {
+            return CreateIdentityOnlyAcknowledgement(outcome, headers);
+        }
+
+        var reloaded = await CommittedEditReadback.ReadOrFallbackAsync(
+            () => outcome.Layer.Reader.GetAsync(outcome.Layer.StorageLayerId, outcome.ObjectId, cancellationToken),
+            null).ConfigureAwait(false);
 
         if (reloaded is not { } createdFeature)
         {
@@ -98,6 +128,15 @@ internal sealed partial class ODataBatchHandler
         AtomicUpdateOutcome outcome,
         CancellationToken cancellationToken)
     {
+        if (outcome.ReadbackMode == ODataReadbackMode.AcknowledgementOnly)
+        {
+            return CreateSuccessResponse(
+                outcome.RequestId,
+                StatusCodes.Status204NoContent,
+                null,
+                storageLayerId: outcome.Layer.StorageLayerId);
+        }
+
         var persistedFeature = await CommittedEditReadback.ReadOrFallbackAsync(
             () => outcome.Layer.Reader.GetAsync(outcome.Layer.StorageLayerId, outcome.PersistedObjectId, cancellationToken),
             null).ConfigureAwait(false);

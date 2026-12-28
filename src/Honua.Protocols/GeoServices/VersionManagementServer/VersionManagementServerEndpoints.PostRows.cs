@@ -25,7 +25,7 @@ public static partial class VersionManagementServerEndpoints
 {
     private readonly record struct RowsParseInput(Guid VersionId, IReadOnlyDictionary<string, StringValues> Values);
 
-    private sealed record NamedPostRows(VersionPostRowsRequest Request, VmsLayerMap Layers);
+    private sealed record NamedPostRows(VersionPostRowsRequest? Request, IReadOnlyList<MetadataV2Layer> Publications);
 
     private readonly record struct PostTarget(string ServiceId, Guid VersionId, NamedPostRows? Rows);
 
@@ -34,15 +34,15 @@ public static partial class VersionManagementServerEndpoints
         PostTarget target,
         ContextToken call)
     {
-        if (target.Rows is not { } rows)
-        {
-            return await jobRunner.StartPostAsync(target.ServiceId, target.VersionId, call.CancellationToken).ConfigureAwait(false);
-        }
-
         // The job runs after the request has ended, so it takes the caller's identity and layers along.
         using var submitter = JobSecurityScope.Begin(CaptureSubmitter(call.Context));
-        using var layerScope = LayerDefinitionFilterScope.PushEach(rows.Layers.Publications);
-        return await jobRunner.StartPostRowsAsync(target.ServiceId, rows.Request, call.CancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.PushEach(target.Rows?.Publications ?? []);
+        if (target.Rows?.Request is { } request)
+        {
+            return await jobRunner.StartPostRowsAsync(target.ServiceId, request, call.CancellationToken).ConfigureAwait(false);
+        }
+
+        return await jobRunner.StartPostAsync(target.ServiceId, target.VersionId, call.CancellationToken).ConfigureAwait(false);
     }
 
     private static JobSecurityContext CaptureSubmitter(HttpContext context)
@@ -56,13 +56,13 @@ public static partial class VersionManagementServerEndpoints
         PostTarget target,
         CancellationToken cancellationToken)
     {
-        if (target.Rows is not { } rows)
+        using var layerScope = LayerDefinitionFilterScope.PushEach(target.Rows?.Publications ?? []);
+        if (target.Rows?.Request is { } request)
         {
-            return await versionManager.PostAsync(target.VersionId, cancellationToken).ConfigureAwait(false);
+            return await versionManager.PostRowsAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
-        using var layerScope = LayerDefinitionFilterScope.PushEach(rows.Layers.Publications);
-        return await versionManager.PostRowsAsync(rows.Request, cancellationToken).ConfigureAwait(false);
+        return await versionManager.PostAsync(target.VersionId, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<IResult> ExecutePostAsync(IVersionManager versionManager, PostTarget target, ContextToken call)
@@ -90,13 +90,17 @@ public static partial class VersionManagementServerEndpoints
         {
             return StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
+        catch (PublishedLayerNotNamedException ex)
+        {
+            return StandardErrorHelpers.CreateBadRequest(call.Context, ex.Message);
+        }
         catch (VersionLockedException ex)
         {
             return InProgress(call.Context, ex);
         }
     }
 
-    // No rows and no error means that the caller did not name rows, so the whole version is posted.
+    // A null request with no error means that the caller did not name rows, so the whole version is posted.
     private static async Task<(NamedPostRows? Rows, IResult? Error)> ParsePostRowsAsync(
         MetadataV2Service service,
         RowsParseInput input,
@@ -105,7 +109,8 @@ public static partial class VersionManagementServerEndpoints
         var raw = GeoServicesRequestValueHelpers.GetValueString(input.Values, "rows");
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return (null, null);
+            var fullLayers = await ResolveAuthorizedLayerMapAsync(service, AuthorizationOperation.Update, call).ConfigureAwait(false);
+            return (new NamedPostRows(Request: null, SelectFullPostPublications(fullLayers)), null);
         }
 
         var (rows, parseError) = ParseRowTargets(raw);
@@ -133,7 +138,28 @@ public static partial class VersionManagementServerEndpoints
             Rows = [.. rows!.Select(row => row with { LayerId = layerMap.ByPublicId[row.LayerId].StorageLayerId })],
             PublicObjectIdFieldsByLayer = ReadPublicObjectIdFields(rows!.Select(row => layerMap.ByPublicId[row.LayerId])),
         };
-        return (new NamedPostRows(request, layerMap.ThroughLayers(postedThrough)), null);
+        return (new NamedPostRows(request, [.. layerMap.ThroughLayers(postedThrough).Publications]), null);
+    }
+
+    private static MetadataV2Layer[] SelectFullPostPublications(VmsLayerMap layerMap)
+    {
+        var publications = new List<MetadataV2Layer>();
+        foreach (var group in layerMap.ByPublicId.Values.GroupBy(static entry => entry.StorageLayerId))
+        {
+            var unfiltered = group.FirstOrDefault(static entry => !entry.HasFilter);
+            if (unfiltered is not null)
+            {
+                publications.Add(unfiltered.Publication);
+                continue;
+            }
+
+            if (!group.DistinctBy(static entry => entry.View).Skip(1).Any())
+            {
+                publications.Add(group.First().Publication);
+            }
+        }
+
+        return [.. publications.DistinctBy(static layer => layer.ResourceId, StringComparer.Ordinal)];
     }
 
     private static Dictionary<int, string> ReadPublicObjectIdFields(IEnumerable<VmsLayerEntry> layers)

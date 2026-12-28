@@ -7,6 +7,8 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
 
@@ -21,10 +23,19 @@ public sealed class TemporalRollbackExecution(TemporalRollbackDependencies depen
     private readonly IFeatureWriter _featureWriter = dependencies.FeatureWriter;
     private readonly IChangeTracker _changeTracker = dependencies.ChangeTracker;
     private readonly ITemporalRollbackAnnouncer _announcer = dependencies.Announcer;
+    private readonly IMetadataV2GraphProvider? _graphProvider = dependencies.GraphProvider;
+    private readonly TemporalLayerSecurityGuard _securityGuard = new(new TemporalLayerSecurityOptions
+    {
+        ReadSecurity = dependencies.ReadSecurity,
+        RlsPolicyStore = dependencies.RlsPolicyStore,
+        FieldMaskPolicyStore = dependencies.FieldMaskPolicyStore,
+    });
 
     public async Task RunAsync(TemporalRollbackSubmission submission, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(submission);
+
+        await EnsureRollbackPermittedBySecurityPolicyAsync(submission, cancellationToken).ConfigureAwait(false);
 
         var features = await _historyStore
             .GetRollbackFeaturesAsync(await ReadWindowAsync(submission, cancellationToken).ConfigureAwait(false), cancellationToken)
@@ -43,6 +54,57 @@ public sealed class TemporalRollbackExecution(TemporalRollbackDependencies depen
         }
 
         await EnsureMatchesCheckpointAsync(submission, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task EnsureRollbackPermittedBySecurityPolicyAsync(
+        TemporalRollbackSubmission submission,
+        CancellationToken cancellationToken)
+    {
+        var liveTarget = await ResolveLiveSecurityTargetAsync(submission, cancellationToken).ConfigureAwait(false);
+        await _securityGuard.EnsureRollbackAllowedAsync(liveTarget, cancellationToken).ConfigureAwait(false);
+
+        if (!ReferenceEquals(liveTarget.Publication, submission.Publication)
+            || !ReferenceEquals(liveTarget.Resource, submission.Resource))
+        {
+            await _securityGuard.EnsureRollbackAllowedAsync(
+                liveTarget with { Snapshot = null, Resource = submission.Resource, Publication = submission.Publication },
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<TemporalLayerSecurityTarget> ResolveLiveSecurityTargetAsync(
+        TemporalRollbackSubmission submission,
+        CancellationToken cancellationToken)
+    {
+        MetadataV2GraphSnapshot? snapshot = null;
+        var publication = submission.Publication;
+        var resource = submission.Resource;
+        MetadataV2Service? service = null;
+        if (_graphProvider is not null)
+        {
+            snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            if (snapshot.Index.PublicationsById.TryGetValue(submission.Publication.Metadata.Id, out var livePublication))
+            {
+                publication = livePublication;
+                resource = snapshot.ResolveResource(livePublication) ?? resource;
+            }
+            else if (snapshot.Index.ResourcesById.TryGetValue(submission.Resource.Metadata.Id, out var liveResource))
+            {
+                resource = liveResource;
+            }
+
+            snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out service);
+        }
+
+        return new TemporalLayerSecurityTarget
+        {
+            Snapshot = snapshot,
+            Resource = resource,
+            Publication = publication,
+            Service = service,
+            ServiceId = submission.ServiceId,
+            LayerId = submission.LayerId,
+        };
     }
 
     private async Task<TemporalGenerationWindow> ReadWindowAsync(
