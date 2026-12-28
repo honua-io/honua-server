@@ -7,6 +7,7 @@ using FluentAssertions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Protocols.OData;
 
@@ -140,6 +141,62 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, text);
         JsonElement.Parse(text).GetProperty("error").GetProperty("message").GetString()
             .Should().Contain(expectedMessage);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
+    [Endpoint("GET /odata/Layers({layerId})/Features")]
+    public async Task Apply_SumOverFiftyThousandRows_MatchesSql()
+    {
+        await using var fixture = await ODataProHost.StartPrivateAsync();
+        var (expectedTotal, expectedCount) = await SeedBulkCitiesAsync(fixture, 50_000);
+
+        var response = await fixture.Client.GetAsync(
+            $"{Features}?$apply=aggregate(population with sum as total,$count as n)");
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+
+        using var document = JsonDocument.Parse(text);
+        var row = document.RootElement.GetProperty("value").EnumerateArray().Should().ContainSingle().Subject;
+        row.GetProperty("n").GetInt64().Should().Be(expectedCount);
+        row.GetProperty("total").GetDouble().Should().Be(expectedTotal);
+    }
+
+    private static async Task<(long ExpectedTotal, long ExpectedCount)> SeedBulkCitiesAsync(
+        WebAppFixture fixture,
+        int rowCount)
+    {
+        await using var connection = new NpgsqlConnection(fixture.Postgres.ConnectionString);
+        await connection.OpenAsync();
+        using var builder = new NpgsqlCommandBuilder();
+        var schema = builder.QuoteIdentifier(fixture.CurrentSchema!);
+
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var skipTrigger = new NpgsqlCommand("SET LOCAL honua.snapshot_load = 'on'", connection, transaction))
+        {
+            await skipTrigger.ExecuteNonQueryAsync();
+        }
+
+        await using (var insert = new NpgsqlCommand(
+            $"INSERT INTO {schema}.features (objectid, layer_id, geometry, attributes) " +
+            "SELECT g, 0, NULL, jsonb_build_object('objectid', g, 'name', 'Bulk ' || g, 'population', g - 10000, 'state', 'BulkState') " +
+            "FROM generate_series(10001, $1) AS g;",
+            connection,
+            transaction))
+        {
+            insert.Parameters.AddWithValue(10_000 + rowCount);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await transaction.CommitAsync();
+
+        await using var sum = new NpgsqlCommand(
+            $"SELECT COALESCE(SUM((attributes->>'population')::bigint), 0), COUNT(*) FROM {schema}.features WHERE layer_id = 0;",
+            connection);
+        await using var reader = await sum.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        return (reader.GetInt64(0), reader.GetInt64(1));
     }
 
     private static string? StateOf(JsonElement row)
