@@ -127,6 +127,28 @@ public sealed class DbscanTileBorderIntegrationTests(PostgresFixture fixture)
         copies.Should().BeInRange(polarPoints, 20 * polarPoints);
     }
 
+    [Fact]
+    public async Task Cluster_SinglePointLayer_DoesNotOverflowTileColumnRange()
+    {
+        var clusters = await ClusterAsync(
+            [(1, -122.75, 37.5)],
+            new DbscanCase(EpsMetres: 100, MinPoints: 1));
+
+        clusters.Should().ContainKey(1);
+        clusters[1].Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Cluster_SplitMeridianWithZeroLongitudeSpan_DoesNotOverflowTileColumnRange()
+    {
+        var clusters = await ClusterAsync(
+            [(1, -122.75, 0), (2, -122.75, 0.01), (3, -122.75, 40)],
+            new DbscanCase(EpsMetres: 2_000, MinPoints: 2));
+
+        clusters[1].Should().NotBeNull("points 1 and 2 are 1.1 km apart on the same meridian").And.Be(clusters[2]);
+        clusters[3].Should().BeNull();
+    }
+
     private static HashSet<long> Reached(long core, Dictionary<long, long[]> neighbours, HashSet<long> cores)
     {
         var reached = new HashSet<long> { core };

@@ -97,6 +97,7 @@
   - [Namespaced layer publication](guides/publish/namespaced-layer-publication.md)
   - [Publish rasters](guides/publish/publish-rasters.md)
   - [Imagery and raster: shipped state](guides/imagery-and-raster.md)
+  - [3D in Honua](guides/3d-in-honua.md)
   - [Publish terrain & elevation](guides/publish/publish-terrain-and-elevation.md)
   - [Publish 3D scenes](guides/publish/publish-3d-scenes.md)
   - [Publish tiles](guides/publish/publish-tiles.md)

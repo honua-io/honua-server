@@ -65,7 +65,7 @@ description: "Index of Honua Server Architecture Decision Records."
 | [ADR-0070](0070-job-submitter-security-context-carrier.md) | Carry the submitter's claim snapshot — not a materialized predicate — onto background jobs | Accepted (amended 2026-12-21) |
 | [ADR-0074](0074-evidence-driven-ci-pipeline.md) | Evidence-driven CI pipeline | Proposed (amended 2026-12-21) |
 | [ADR-0075](0075-ui5-web-components-application-chrome.md) | UI5 Web Components for Application Chrome, Vega-Lite for Charting | Accepted (amended 2026-12-21) |
-| [ADR-0078](0078-3d-scene-architecture.md) | 3D Scene Architecture — Canonical 3D Tiles, I3S Projection, and Runtime Resolution | Accepted (amended 2026-12-21) |
+| [ADR-0078](0078-3d-scene-architecture.md) | 3D Scene Architecture — Canonical 3D Tiles, I3S Projection, and Runtime Resolution | Accepted (amended 2026-12-28) |
 | [ADR-0079](0079-protocol-route-scoping.md) | A protocol's route is scoped by its own addressable unit | Accepted |
 | [ADR-0080](0080-fair-core-license.md) | Adopt the Fair Core License (FCL-1.0-ALv2) | Accepted (amended 2026-12-21) |
 | [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md) | Supersede Studio and App-Building MCP Interfaces; Adopt Compile-Gated SDK Skills as the Primary Agent-Enabling Standard | Accepted |
