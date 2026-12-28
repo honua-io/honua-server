@@ -1,9 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
-using Honua.Protocols.OData.Models;
+using System.Collections.Immutable;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Protocols.OData.Services;
+using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 using Xunit;
 
 namespace Honua.Protocols.OData.Tests.Services;
@@ -11,76 +15,64 @@ namespace Honua.Protocols.OData.Tests.Services;
 [Trait("Category", "Unit")]
 [Trait("Component", "OData")]
 [Trait("Feature", "ETag")]
-[global::Xunit.Trait("Tier", "Fast")]
 public sealed class ODataEtagSerializationTests
 {
-    [Fact]
-    public void SerializeForEtag_DoesNotUseReflectionSerializer_AndProducesBytes()
+    private static readonly WKBWriter WkbWriter = new();
+
+    [UnitTest]
+    public void FeatureVersionToken_IsKeyOrderIndependent_AndAotSafe()
     {
-        // The mix of scalar types and a complex geometry object is exactly what tripped
-        // the reflection serializer on AOT. This must succeed without throwing.
-        var payload = SamplePayload();
+        var geometry = PointWkb(0.0, 0.0);
+        var first = Feature.Create(
+            1L,
+            geometry,
+            ImmutableDictionary<string, object?>.Empty
+                .Add("Name", "Wailuku")
+                .Add("Acres", 12.5)
+                .Add("Active", true));
+        var second = Feature.Create(
+            1L,
+            geometry,
+            ImmutableDictionary<string, object?>.Empty
+                .Add("Active", true)
+                .Add("Acres", 12.5)
+                .Add("Name", "Wailuku"));
 
-        var bytes = ODataUtilityService.SerializeForEtag(payload);
-
-        Assert.NotEmpty(bytes);
-        // Sanity: the output is valid JSON text.
-        var json = Encoding.UTF8.GetString(bytes);
-        Assert.StartsWith("{", json, StringComparison.Ordinal);
-        Assert.Contains("\"Wailuku\"", json, StringComparison.Ordinal);
+        Assert.Equal(FeatureVersionToken.Compute(first), FeatureVersionToken.Compute(second));
     }
 
-    [Fact]
-    public void SerializeForEtag_IsKeyOrderIndependent()
+    [UnitTest]
+    public void FeatureVersionToken_GeometryChange_ChangesToken()
     {
-        var first = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["ObjectId"] = 1L,
-            ["Name"] = "Wailuku",
-            ["Acres"] = 12.5,
-        };
-        var second = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["Acres"] = 12.5,
-            ["Name"] = "Wailuku",
-            ["ObjectId"] = 1L,
-        };
+        var attributes = ImmutableDictionary<string, object?>.Empty
+            .Add("Name", "Wailuku")
+            .Add("Acres", 12.5);
+        var original = Feature.Create(1L, PointWkb(0.0, 0.0), attributes);
+        var moved = Feature.Create(1L, PointWkb(1.0, 2.0), attributes);
 
-        // Canonicalization sorts keys, so insertion order must not change the ETag bytes.
-        Assert.Equal(
-            ODataUtilityService.SerializeForEtag(first),
-            ODataUtilityService.SerializeForEtag(second));
+        Assert.NotEqual(FeatureVersionToken.Compute(original), FeatureVersionToken.Compute(moved));
     }
 
-    [Fact]
-    public void SerializeForEtag_GeometryChange_ChangesBytes()
+    [UnitTest]
+    public void SetODataHeaders_NormalizesStrongAndWeakEntityTags()
     {
-        var withPoint = SamplePayload();
-        var withMovedPoint = SamplePayload();
-        withMovedPoint["Geometry"] = new ODataSpatialGeometry
-        {
-            Type = "Point",
-            CoordinatesJson = "[1.0,2.0]",
-        };
+        var token = FeatureVersionToken.Compute(Feature.Create(
+            1L,
+            PointWkb(0.0, 0.0),
+            ImmutableDictionary<string, object?>.Empty.Add("Name", "Wailuku")));
 
-        // Geometry must remain part of the canonical ETag input — otherwise optimistic
-        // concurrency would not detect a geometry-only edit.
-        Assert.NotEqual(
-            ODataUtilityService.SerializeForEtag(withPoint),
-            ODataUtilityService.SerializeForEtag(withMovedPoint));
+        var strongContext = new DefaultHttpContext();
+        ODataUtilityService.SetODataHeaders(strongContext, token);
+        Assert.Equal(token, strongContext.Response.Headers.ETag.ToString());
+
+        var unquotedContext = new DefaultHttpContext();
+        ODataUtilityService.SetODataHeaders(unquotedContext, token.Trim('"'));
+        Assert.Equal(token, unquotedContext.Response.Headers.ETag.ToString());
+
+        var weakContext = new DefaultHttpContext();
+        ODataUtilityService.SetODataHeaders(weakContext, $"W/{token}");
+        Assert.Equal($"W/{token}", weakContext.Response.Headers.ETag.ToString());
     }
 
-    private static Dictionary<string, object?> SamplePayload() =>
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["ObjectId"] = 1L,
-            ["Name"] = "Wailuku",
-            ["Acres"] = 12.5,
-            ["Active"] = true,
-            ["Geometry"] = new ODataSpatialGeometry
-            {
-                Type = "Point",
-                CoordinatesJson = "[0.0,0.0]",
-            },
-        };
+    private static byte[] PointWkb(double x, double y) => WkbWriter.Write(new Point(x, y));
 }
