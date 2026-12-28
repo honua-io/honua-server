@@ -69,18 +69,25 @@ internal static class SceneTilesetArchiveEntryCopier
         await using var fileStream = new FileStream(
             context.DestinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
 
-        while (true)
+        try
         {
-            var read = await context.EntryStream.ReadAsync(context.Buffer, cancellationToken).ConfigureAwait(false);
-            if (read == 0)
+            while (true)
             {
-                break;
-            }
+                var read = await context.EntryStream.ReadAsync(context.Buffer, cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
 
-            entryBytes += read;
-            totalBytes += read;
-            ValidateChunkBounds(context, entryBytes, totalBytes);
-            await fileStream.WriteAsync(context.Buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                entryBytes += read;
+                totalBytes += read;
+                ValidateChunkBounds(context, entryBytes, totalBytes);
+                await fileStream.WriteAsync(context.Buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            context.Job.ObserveScratchBytes(totalBytes);
         }
 
         return totalBytes;

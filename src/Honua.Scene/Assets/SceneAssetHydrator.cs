@@ -6,6 +6,7 @@ using System.Text;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Infrastructure.Scene;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Scene.Assets;
@@ -42,29 +43,38 @@ internal sealed partial class SceneAssetHydrator : ISceneAssetHydrator
         var prefix = scene.AssetStoragePrefix;
         var localAssetRoot = scene.AssetRoot;
         var token = SceneAssetHydration.BuildToken(datasetId, prefix);
-        if (SceneAssetHydration.IsMarkerCurrent(localAssetRoot, token))
+        if (TryUseWarmLocalCache(localAssetRoot, token))
         {
-            // Fast path: local cache already materialized for this version.
             return;
         }
 
         using var sceneLock = await AcquireSceneLockAsync(scene.Id, cancellationToken).ConfigureAwait(false);
-
-        // Double-check under the lock: a concurrent caller may have hydrated
-        // while we waited, so only one download runs per version.
-        if (SceneAssetHydration.IsMarkerCurrent(localAssetRoot, token))
+        if (TryUseWarmLocalCache(localAssetRoot, token))
         {
             return;
         }
 
         if (SceneAssetHydration.IsDirectoryWithoutMarker(localAssetRoot))
         {
+            SceneDeliveryMetrics.RecordCacheResponse(SceneCacheSurface.Hydration, SceneCacheOutcome.Bypass);
             SceneAssetHydratorLog.UnmanagedDirectoryKept(_logger, scene.Id);
             return;
         }
 
+        SceneDeliveryMetrics.RecordCacheResponse(SceneCacheSurface.Hydration, SceneCacheOutcome.Miss);
         await DownloadAndInstallAsync(scene.Id, prefix, localAssetRoot, token, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private static bool TryUseWarmLocalCache(string localAssetRoot, string token)
+    {
+        if (!SceneAssetHydration.IsMarkerCurrent(localAssetRoot, token))
+        {
+            return false;
+        }
+
+        SceneDeliveryMetrics.RecordCacheResponse(SceneCacheSurface.Hydration, SceneCacheOutcome.Hit);
+        return true;
     }
 
     private async ValueTask<SceneLockLease> AcquireSceneLockAsync(string sceneId, CancellationToken cancellationToken)
@@ -152,7 +162,7 @@ internal sealed partial class SceneAssetHydrator : ISceneAssetHydrator
         CancellationToken cancellationToken)
     {
         var manifestKey = SceneAssetHydration.BuildObjectKey(prefix, SceneAssetHydration.ManifestObjectName);
-        var manifestBytes = await _storage.DownloadBytesAsync(manifestKey, cancellationToken).ConfigureAwait(false);
+        var manifestBytes = await DownloadHydrationObjectAsync(manifestKey, cancellationToken).ConfigureAwait(false);
         if (manifestBytes is null)
         {
             // The registry claims a prefix but the object store has no manifest.
@@ -184,7 +194,7 @@ internal sealed partial class SceneAssetHydrator : ISceneAssetHydrator
                 }
 
                 var objectKey = SceneAssetHydration.BuildObjectKey(prefix, relativePath);
-                var bytes = await _storage.DownloadBytesAsync(objectKey, cancellationToken).ConfigureAwait(false);
+                var bytes = await DownloadHydrationObjectAsync(objectKey, cancellationToken).ConfigureAwait(false);
                 if (bytes is null)
                 {
                     SceneAssetHydratorLog.AssetMissing(_logger, sceneId);
@@ -219,6 +229,31 @@ internal sealed partial class SceneAssetHydrator : ISceneAssetHydrator
         catch
         {
             TryDeleteDirectory(tempDirectory);
+            throw;
+        }
+    }
+
+    private async Task<byte[]?> DownloadHydrationObjectAsync(string objectKey, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var bytes = await _storage.DownloadBytesAsync(objectKey, cancellationToken).ConfigureAwait(false);
+            if (bytes is null)
+            {
+                SceneDeliveryMetrics.RecordOriginRequest(
+                    new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.Hydrate, SceneOriginOutcome.NotFound));
+                return null;
+            }
+
+            var ok = new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.Hydrate, SceneOriginOutcome.Ok);
+            SceneDeliveryMetrics.RecordOriginRequest(ok);
+            SceneDeliveryMetrics.RecordOriginBytes(ok, bytes.Length);
+            return bytes;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SceneDeliveryMetrics.RecordOriginRequest(
+                new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.Hydrate, SceneOriginOutcome.Error));
             throw;
         }
     }
