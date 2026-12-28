@@ -524,6 +524,8 @@ public class RasterImportEndpointTests : IAsyncLifetime
         {
             var response = await fixture.Client.DeleteAsync("/api/v1/admin/import/raster/42");
             response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+            await store.Received(1).GetRasterLayerIdAsync(42, Arg.Any<CancellationToken>());
+            await store.Received(1).DeleteRasterAsync(1, 42, Arg.Any<CancellationToken>());
         }
         finally
         {
@@ -545,6 +547,7 @@ public class RasterImportEndpointTests : IAsyncLifetime
         {
             var response = await fixture.Client.DeleteAsync("/api/v1/admin/import/raster/999");
             response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            await store.DidNotReceive().DeleteRasterAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>());
         }
         finally
         {
