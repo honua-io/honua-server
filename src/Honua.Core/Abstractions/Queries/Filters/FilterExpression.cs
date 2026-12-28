@@ -16,7 +16,12 @@ public sealed record UnaryExpression(
 
 public sealed record PropertyReference(string PropertyName) : FilterExpression;
 
-public sealed record Literal(object? Value, LiteralType Type) : FilterExpression;
+public sealed record Literal(object? Value, LiteralType Type) : FilterExpression
+{
+    // Exact source text for unquoted numeric literals from text parsers so decimal schema
+    // normalization can parse base-10 decimals without relying on a binary double value.
+    public string? RawNumericText { get; init; }
+}
 
 public sealed record SpatialPredicate(
     SpatialOperator Operator,

@@ -190,6 +190,8 @@ public readonly record struct SpatialFilter
 
     public required SpatialRelationship SpatialRelationship { get; init; }
 
+    public string? RelationPattern { get; init; }
+
     public double? Distance { get; init; }
 
     public DistanceUnit DistanceUnit { get; init; }
@@ -219,6 +221,8 @@ public readonly record struct SpatialFilter
                 or SpatialRelationship.WithinDistance
                 or SpatialRelationship.BeyondDistance
                 or SpatialRelationship.NearestNeighbor
+                or SpatialRelationship.Relation
+            || Distance is > 0
             || (Srid is > 0 && Srid != layerSrid)
             || EnvelopeMinX is not { } minX
             || EnvelopeMinY is not { } minY
@@ -343,7 +347,9 @@ public enum SpatialRelationship
 
     BeyondDistance,
 
-    NearestNeighbor
+    NearestNeighbor,
+
+    Relation
 }
 
 public enum DistanceUnit

@@ -100,10 +100,14 @@ internal sealed partial class PbfQueryFormatter
     private FeatureHeaderOptions CreateHeaderOptions(MetadataV2Object resource, PbfStreamEncodingOptions options)
     {
         var srid = options.OutputSrid ?? resource.ReadSrid() ?? 4326;
-        var limits = GeometryOutputProcessor.ForGeometrySrid(
-            GeometryOutputProcessor.CreateEffectiveLimits(_geometryLimits, options.GeometryPrecision,
-                options.MaxAllowableOffset, forceSimplify: options.MaxAllowableOffset is > 0),
-            srid);
+        var limits = GeometryOutputProcessor.CreateGeoServicesEffectiveLimits(
+            _geometryLimits,
+            new GeometryOutputProcessor.GeoServicesGeometryLimitOptions
+            {
+                PrecisionOverride = options.GeometryPrecision,
+                MaxAllowableOffset = options.MaxAllowableOffset,
+                GeometrySrid = srid
+            });
         return new FeatureHeaderOptions
         {
             Resource = resource,

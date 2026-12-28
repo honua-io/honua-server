@@ -77,9 +77,7 @@ public static partial class FilterExpressionNormalizer
 
         if (binary.Operator is BinaryOperator.In or BinaryOperator.NotIn && left is PropertyReference listProperty && right is ValueList values)
         {
-            right = new ValueList(values.Values.Select(value => value is Literal literal
-                ? CoerceLiteral(listProperty, literal, schema)
-                : value).ToArray());
+            right = new ValueList(values.Values.Select(value => CoerceComparisonValue(listProperty, value, schema)).ToArray());
         }
 
         return new BinaryExpression(left, binary.Operator, right);
@@ -92,18 +90,53 @@ public static partial class FilterExpressionNormalizer
     {
         (left, right) = RemoveCaseInsensitivityFromNonStringComparison(left, right, schema);
 
-        if (left is PropertyReference property && right is Literal literal)
+        if (left is PropertyReference property && IsCoercibleComparisonValue(right))
         {
-            return (left, CoerceLiteral(property, literal, schema));
+            return (left, CoerceComparisonValue(property, right, schema));
         }
 
-        if (right is PropertyReference propertyRight && left is Literal literalLeft)
+        if (right is PropertyReference propertyRight && IsCoercibleComparisonValue(left))
         {
-            return (CoerceLiteral(propertyRight, literalLeft, schema), right);
+            return (CoerceComparisonValue(propertyRight, left, schema), right);
         }
 
         FilterParserGuard.EnsureCompatibleLiteralComparison(left, right);
         return (left, right);
+    }
+
+    private static bool IsCoercibleComparisonValue(FilterExpression expression)
+        => expression is Literal
+           || expression is UnaryExpression
+           {
+               Operator: UnaryOperator.Negate,
+               Operand: Literal { Type: LiteralType.Number, RawNumericText: { Length: > 0 } }
+           };
+
+    private static FilterExpression CoerceComparisonValue(
+        PropertyReference property,
+        FilterExpression value,
+        FilterFieldSchema schema)
+    {
+        if (value is Literal literal)
+        {
+            return CoerceLiteral(property, literal, schema);
+        }
+
+        if (value is UnaryExpression
+            {
+                Operator: UnaryOperator.Negate,
+                Operand: Literal { Type: LiteralType.Number, RawNumericText: { Length: > 0 } raw }
+            } &&
+            schema.TryGetFieldType(property.PropertyName, out var fieldType) &&
+            fieldType == MetadataV2FieldType.Decimal)
+        {
+            var negatedRaw = raw.StartsWith('-') ? raw[1..] : "-" + raw;
+            return CoerceDecimalLiteral(
+                property.PropertyName,
+                new Literal(null, LiteralType.Number) { RawNumericText = negatedRaw });
+        }
+
+        return value;
     }
 
     // Case has no meaning for numbers, dates or booleans, and LOWER() on such a column fails in SQL.
@@ -458,6 +491,20 @@ public static partial class FilterExpressionNormalizer
         {
             return literal;
         }
+        // Parse unquoted numeric literals from their original lexical text so base-10 decimals
+        // are not rejected after the parser also boxed them as double for untyped fields.
+        if (literal.Type == LiteralType.Number && literal.RawNumericText is { Length: > 0 } rawNumericText)
+        {
+            var normalizedRaw = NormalizeUnquotedDecimalText(rawNumericText);
+            try
+            {
+                return new Literal(ExactAttributeValues.ParseDecimal(normalizedRaw), LiteralType.Number);
+            }
+            catch (Exception exception) when (exception is ArgumentException or ExactValueRangeException)
+            {
+                // Reject malformed or rounded values using the field-specific diagnostic below.
+            }
+        }
         // Quote exact decimal literals: untyped parsers can already have rounded a floating point number.
         if (literal.Type == LiteralType.Text && literal.Value is string text)
         {
@@ -471,6 +518,21 @@ public static partial class FilterExpressionNormalizer
             }
         }
         throw new ArgumentException($"Field '{propertyName}' expects an exact decimal value; use a quoted decimal literal.");
+    }
+
+    private static string NormalizeUnquotedDecimalText(string raw)
+    {
+        if (raw.StartsWith('.'))
+        {
+            return "0" + raw;
+        }
+
+        if (raw.StartsWith("-.", StringComparison.Ordinal))
+        {
+            return "-0" + raw[1..];
+        }
+
+        return raw;
     }
 
     private static Literal CoerceNumericLiteral(string propertyName, Literal literal)

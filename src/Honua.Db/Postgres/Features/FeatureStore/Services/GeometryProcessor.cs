@@ -168,6 +168,7 @@ internal sealed class GeometryProcessor : IGeometryProcessor
                     filter.Srid.Value, query.SpatialReferenceSrid.Value, query.SpatialFilterDatumTransformation)
                 {
                     Relationship = filter.SpatialRelationship,
+                    IsEnvelope = filter.IsSimpleEnvelope,
                 });
         }
 

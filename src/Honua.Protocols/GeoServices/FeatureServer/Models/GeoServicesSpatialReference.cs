@@ -14,4 +14,6 @@ public sealed class GeoServicesSpatialReference
     public int? LatestVcsWkid { get; init; }
 
     public string? Wkt { get; init; }
+
+    public string? Wkt2 { get; init; }
 }

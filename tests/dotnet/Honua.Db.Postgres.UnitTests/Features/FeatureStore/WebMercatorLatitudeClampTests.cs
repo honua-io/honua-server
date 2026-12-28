@@ -164,7 +164,8 @@ public sealed class WebMercatorLatitudeClampTests
             }
         });
         crossSridSql.Should().Contain("geometry &&");
-        crossSridSql.Should().Contain("AND ST_Intersects(geometry, ST_Transform(");
+        crossSridSql.Should().Contain("AND ST_Intersects(geometry, ");
+        crossSridSql.Should().Contain("ST_Transform(");
     }
 
     private static readonly Honua.Core.Features.Tiles.GridGeometry WebMercatorGridset = new()

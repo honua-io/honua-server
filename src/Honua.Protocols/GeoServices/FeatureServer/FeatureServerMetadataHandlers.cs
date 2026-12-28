@@ -7,9 +7,12 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Tiles.Services;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Authentication;
@@ -210,6 +213,13 @@ internal static partial class FeatureServerEndpoints
                 [formatError ?? "Output format is not supported."]);
         }
 
+        if (!TryParseBoolValue(ToCaseInsensitiveDictionary(context.Request.Query), "returnDomainNames", false, out _, out var domainNamesError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid query parameters",
+                [domainNamesError ?? "returnDomainNames must be a boolean."]);
+        }
+
         var serviceError = RouteValidationHelpers.ValidateServiceId(context, out string? serviceId);
         if (serviceError is not null)
         {
@@ -312,24 +322,20 @@ internal static partial class FeatureServerEndpoints
                 },
                 cancellationToken).ConfigureAwait(false);
 
-            var cacheInput = new LayerMetadataCacheKeyInput
-            {
-                Snapshot = snapshot,
-                Service = service,
-                Publication = publication,
-                SchemaResource = schemaResource,
-                WritableSources = await ResolveWritableSourcesAsync(context,
-                    [new PublicationEditTarget(snapshot, service, publication)], cancellationToken).ConfigureAwait(false),
-                Limits = limits,
-                SupportsGeobufOutput = featureReader is IGeobufFeatureStore,
-                SupportsAttachmentUploads = HasAttachmentSurface(context.RequestServices),
-                BranchVersioningEnabled = await IsPublicationBranchVersioningAvailableAsync(
-                    context, service, resource, publication, snapshot, cancellationToken).ConfigureAwait(false),
-                OfflineSyncEnabled = CapabilityFlagOptions.IsExperimentalEnabled(
-                    context.RequestServices.GetRequiredService<IConfiguration>(),
-                    "sync.offline"),
-                VisibleRelationships = metadataResource.Relationships
-            };
+            var cacheInput = await BuildLayerMetadataCacheInputAsync(
+                context,
+                new LayerMetadataInputContext
+                {
+                    Snapshot = snapshot,
+                    Service = service,
+                    Publication = publication,
+                    Resource = resource,
+                    SchemaResource = schemaResource,
+                    MetadataResource = metadataResource,
+                    Limits = limits,
+                    FeatureReader = featureReader
+                },
+                cancellationToken).ConfigureAwait(false);
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,
@@ -404,6 +410,9 @@ internal static partial class FeatureServerEndpoints
         var branchVersioningEnabled = await HasBranchVersionedPublicationsAsync(
             context, input.Service, input.Publications, input.Snapshot, cancellationToken).ConfigureAwait(false);
         var maskedPublications = await HideMaskedFieldsAsync(context, input.Publications, cancellationToken).ConfigureAwait(false);
+        var srid = input.Service.SpatialReference?.ResolveSrid() ?? SpatialReference.WGS84.Wkid;
+        var spatialReferenceUnits = await ResolveServiceSpatialReferenceUnitsAsync(
+            context, srid, cancellationToken).ConfigureAwait(false);
         return new ServiceMetadataCacheKeyInput
         {
             Snapshot = input.Snapshot,
@@ -421,8 +430,88 @@ internal static partial class FeatureServerEndpoints
                 context.RequestServices.GetRequiredService<IConfiguration>(),
                 "sync.offline"),
             VersionManagementServerUrl = GeoServicesServiceUrls.RequestedLocation(
-                context, input.Service.EffectivePublicName, "VersionManagementServer")
+                context, input.Service.EffectivePublicName, "VersionManagementServer"),
+            SpatialReferenceUnits = spatialReferenceUnits
         };
+    }
+
+    private sealed record LayerTopFeaturesProbe
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required MetadataV2Service Service { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required MetadataV2Layer Publication { get; init; }
+        public required IFeatureReader FallbackReader { get; init; }
+    }
+
+    private static bool IsReturnDomainNamesRequested(HttpContext context)
+        => TryParseBoolValue(ToCaseInsensitiveDictionary(context.Request.Query), "returnDomainNames", false, out var value, out _)
+           && value;
+
+    private static async Task<string> ResolveServiceSpatialReferenceUnitsAsync(
+        HttpContext context,
+        int srid,
+        CancellationToken cancellationToken)
+    {
+        var classifier = context.RequestServices.GetService<IGeographicSridClassifier>();
+        if (classifier is null)
+        {
+            return ResolveGeoServicesSpatialReferenceUnits(srid);
+        }
+
+        var isGeographic = await classifier.IsGeographicAsync(srid, cancellationToken).ConfigureAwait(false);
+        if (isGeographic)
+        {
+            return "esriDecimalDegrees";
+        }
+
+        var linearUnitFactor = await classifier.TryResolveLinearUnitFactorAsync(srid, cancellationToken).ConfigureAwait(false);
+        return ResolveGeoServicesSpatialReferenceUnits(srid, new GeoServicesSrsUnitHint
+        {
+            Kind = GeoServicesSrsKind.Projected,
+            LinearUnitFactor = linearUnitFactor
+        });
+    }
+
+    private static async Task<bool> ResolveLayerSupportsTopFeaturesAsync(
+        HttpContext context,
+        LayerTopFeaturesProbe probe,
+        CancellationToken cancellationToken)
+    {
+        if (!ServiceSupportsAdvancedQueriesV2(probe.Service))
+        {
+            return false;
+        }
+
+        var storageLayerId = ResolveFeatureServerStorageLayerIdV2(probe.Snapshot, probe.Publication, probe.Resource);
+        if (!storageLayerId.HasValue)
+        {
+            return false;
+        }
+
+        try
+        {
+            var router = context.RequestServices.GetService<FeatureProviderQueryRouter>();
+            var reader = router is not null
+                ? await new TileFeatureProviderResolver(router).ResolveFeatureReaderAsync(
+                    probe.Snapshot,
+                    probe.Service,
+                    probe.Resource,
+                    probe.Publication,
+                    storageLayerId.Value,
+                    probe.FallbackReader,
+                    cancellationToken).ConfigureAwait(false)
+                : probe.FallbackReader;
+            return reader.SupportsTopFeatures;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     internal static JsonMetadataCacheRequest<FeatureServerResponse> CreateServiceMetadataCacheRequest(
@@ -448,6 +537,8 @@ internal static partial class FeatureServerEndpoints
                     offlineSyncEnabled: input.OfflineSyncEnabled,
                     versionManagementServerUrl: input.VersionManagementServerUrl) with
                 {
+                    Units = input.SpatialReferenceUnits ?? ResolveGeoServicesSpatialReferenceUnits(
+                        input.Service.SpatialReference?.ResolveSrid() ?? SpatialReference.WGS84.Wkid),
                     InitialExtent = extent,
                     FullExtent = extent
                 };
@@ -459,38 +550,92 @@ internal static partial class FeatureServerEndpoints
         {
             CacheKey = FeatureServerMetadataCacheHelper.BuildLayerMetadataKey(args.CacheInput),
             TypeInfo = FeatureServerJsonContext.Default.LayerResponse,
-            BuildAsync = async () =>
-            {
-                var input = args.CacheInput;
-                var timeInfo = GeoServicesWithheldFields.WithoutWithheldTimeFields(
-                    input.SchemaResource,
-                    await BuildTimeInfoV2Async(
-                        new MetadataV2ServiceLayerTriple(input.Service, input.Publication, args.Resource) { Snapshot = input.Snapshot },
-                        args.Services,
-                        args.CancellationToken).ConfigureAwait(false));
-                var drawingInfo = GeoServicesLayerDrawingInfo.ResolveVisible(args.Resource, input.SchemaResource, input.Snapshot);
-                var popupInfo = GeoServicesWithheldFields.WithoutWithheldReferences(
-                    ResolvePopupInfoV2(args.Resource), input.SchemaResource);
-
-                // Edit constraints (composite ownership) come from every relationship, including ones the
-                // caller cannot see; only the advertised relationship list is filtered.
-                return MapLayerToResponseV2(
-                    input.Service,
-                    input.SchemaResource,
-                    input.Publication,
-                    new(input.Snapshot, input.WritableSources),
-                    input.Limits,
-                    timeInfo,
-                    drawingInfo: drawingInfo,
-                    popupInfo: popupInfo,
-                    extrusionInfo: WithoutWithheldExtrusion(input.SchemaResource, args.ExtrusionInfo),
-                    supportsGeobufOutput: input.SupportsGeobufOutput,
-                    supportsAttachmentUploads: input.SupportsAttachmentUploads,
-                    branchVersioningEnabled: input.BranchVersioningEnabled,
-                    offlineSyncEnabled: input.OfflineSyncEnabled,
-                    authorizedRelationships: BuildRelationshipResponseV2(args.MetadataResource, input.Snapshot, input.Service));
-            }
+            BuildAsync = () => BuildLayerMetadataResponseAsync(args)
         };
+
+    private sealed class LayerMetadataInputContext
+    {
+        internal required MetadataV2GraphSnapshot Snapshot { get; init; }
+        internal required MetadataV2Service Service { get; init; }
+        internal required MetadataV2Layer Publication { get; init; }
+        internal required MetadataV2Object Resource { get; init; }
+        internal required MetadataV2Object SchemaResource { get; init; }
+        internal required MetadataV2Object MetadataResource { get; init; }
+        internal required QueryLimits Limits { get; init; }
+        internal required IFeatureReader FeatureReader { get; init; }
+    }
+
+    private static async Task<LayerMetadataCacheKeyInput> BuildLayerMetadataCacheInputAsync(
+        HttpContext context,
+        LayerMetadataInputContext input,
+        CancellationToken cancellationToken)
+        => new()
+        {
+            Snapshot = input.Snapshot,
+            Service = input.Service,
+            Publication = input.Publication,
+            SchemaResource = input.SchemaResource,
+            WritableSources = await ResolveWritableSourcesAsync(context,
+                [new PublicationEditTarget(input.Snapshot, input.Service, input.Publication)], cancellationToken).ConfigureAwait(false),
+            Limits = input.Limits,
+            SupportsGeobufOutput = input.FeatureReader is IGeobufFeatureStore,
+            SupportsAttachmentUploads = HasAttachmentSurface(context.RequestServices),
+            BranchVersioningEnabled = await IsPublicationBranchVersioningAvailableAsync(
+                context, input.Service, input.Resource, input.Publication, input.Snapshot, cancellationToken).ConfigureAwait(false),
+            OfflineSyncEnabled = CapabilityFlagOptions.IsExperimentalEnabled(
+                context.RequestServices.GetRequiredService<IConfiguration>(),
+                "sync.offline"),
+            SupportsTopFeaturesQuery = await ResolveLayerSupportsTopFeaturesAsync(
+                context,
+                new LayerTopFeaturesProbe
+                {
+                    Snapshot = input.Snapshot,
+                    Service = input.Service,
+                    Resource = input.Resource,
+                    Publication = input.Publication,
+                    FallbackReader = input.FeatureReader
+                },
+                cancellationToken).ConfigureAwait(false),
+            ReturnDomainNames = IsReturnDomainNamesRequested(context),
+            VisibleRelationships = input.MetadataResource.Relationships
+        };
+
+    private static async Task<LayerResponse> BuildLayerMetadataResponseAsync(LayerMetadataBuildArgs args)
+    {
+        var input = args.CacheInput;
+        var timeInfo = GeoServicesWithheldFields.WithoutWithheldTimeFields(
+            input.SchemaResource,
+            await BuildTimeInfoV2Async(
+                new MetadataV2ServiceLayerTriple(input.Service, input.Publication, args.Resource) { Snapshot = input.Snapshot },
+                args.Services,
+                args.CancellationToken).ConfigureAwait(false));
+        var drawingInfo = GeoServicesLayerDrawingInfo.ResolveVisible(args.Resource, input.SchemaResource, input.Snapshot);
+        var popupInfo = GeoServicesWithheldFields.WithoutWithheldReferences(
+            ResolvePopupInfoV2(args.Resource), input.SchemaResource);
+
+        // Edit constraints (composite ownership) come from every relationship, including ones the
+        // caller cannot see; only the advertised relationship list is filtered.
+        var response = MapLayerToResponseV2(
+            input.Service,
+            input.SchemaResource,
+            input.Publication,
+            new(input.Snapshot, input.WritableSources),
+            input.Limits,
+            timeInfo,
+            drawingInfo: drawingInfo,
+            popupInfo: popupInfo,
+            extrusionInfo: WithoutWithheldExtrusion(input.SchemaResource, args.ExtrusionInfo),
+            supportsGeobufOutput: input.SupportsGeobufOutput,
+            supportsAttachmentUploads: input.SupportsAttachmentUploads,
+            branchVersioningEnabled: input.BranchVersioningEnabled,
+            offlineSyncEnabled: input.OfflineSyncEnabled,
+            authorizedRelationships: BuildRelationshipResponseV2(args.MetadataResource, input.Snapshot, input.Service));
+        return ApplyLayerMetadataProjections(response, new LayerMetadataProjectionOptions
+        {
+            ReturnDomainNames = input.ReturnDomainNames,
+            SupportsTopFeaturesQuery = input.SupportsTopFeaturesQuery
+        });
+    }
 
     private static async Task<MetadataV2Object> ResolveAuthorizedRelationshipsResourceAsync(
         HttpContext context,
