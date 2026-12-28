@@ -402,9 +402,32 @@ public static partial class GdalInfoCoverageEnricher
             return false;
         }
 
-        start = epoch.AddSeconds(min * secondsPerUnit);
-        end = epoch.AddSeconds(max * secondsPerUnit);
+        if (TryAddCfSeconds(epoch, min * secondsPerUnit) is not { } decodedStart
+            || TryAddCfSeconds(epoch, max * secondsPerUnit) is not { } decodedEnd)
+        {
+            return false;
+        }
+
+        start = decodedStart;
+        end = decodedEnd;
         return true;
+    }
+
+    private static DateTimeOffset? TryAddCfSeconds(DateTimeOffset epoch, double offsetSeconds)
+    {
+        if (!double.IsFinite(offsetSeconds))
+        {
+            return null;
+        }
+
+        try
+        {
+            return epoch.AddSeconds(offsetSeconds);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
     }
 
     private static bool TryParseEpoch(string text, out DateTimeOffset epoch)
