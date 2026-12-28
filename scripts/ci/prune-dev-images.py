@@ -65,8 +65,6 @@ def _pinned_from_lock(document: object, ref: str) -> tuple[set[str], set[str]]:
         digest = image.rsplit("@", 1)[1].strip().lower()
         if DIGEST.fullmatch(digest):
             digests.add(digest)
-    if not sha7s and not digests:
-        raise PruneError(f"{CONFORMANCE_LOCK_PATH} at {ref} names neither serverSourceCommit nor serverImage digest")
     return sha7s, digests
 
 
@@ -81,7 +79,7 @@ def read_pinned_images(
         raise PruneError(f"cannot verify pinned conformance images: no commit history for {lock_path}")
     sha7s: set[str] = set()
     digests: set[str] = set()
-    for entry in commits:
+    for index, entry in enumerate(commits):
         commit_sha = entry.get("sha") if isinstance(entry, dict) else None
         if not isinstance(commit_sha, str) or not HEX_SHA.fullmatch(commit_sha):
             raise PruneError(f"invalid commit entry while reading {lock_path} history")
@@ -93,6 +91,8 @@ def read_pinned_images(
         except (ValueError, UnicodeDecodeError) as exc:
             raise PruneError(f"invalid JSON in {lock_path} at {commit_sha}: {exc}") from exc
         found_shas, found_digests = _pinned_from_lock(document, commit_sha)
+        if index == 0 and not found_shas and not found_digests:
+            raise PruneError(f"{CONFORMANCE_LOCK_PATH} at {commit_sha} names neither serverSourceCommit nor serverImage digest")
         sha7s.update(found_shas)
         digests.update(found_digests)
     return sha7s, digests
