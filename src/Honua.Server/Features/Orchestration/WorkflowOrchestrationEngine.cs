@@ -967,6 +967,7 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         {
             var replayState = state with
             {
+                Status = WorkflowStepStatus.Running,
                 JobId = jobRecord.OperationId,
                 AttemptCount = attemptNumber,
                 StartedAt = state.StartedAt ?? now,

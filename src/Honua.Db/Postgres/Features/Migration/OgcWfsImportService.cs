@@ -348,6 +348,15 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 };
             }
 
+            if (request.OverwriteExisting
+                && target.RecordedSignature is null
+                && await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
+            {
+                perTypeWarnings.Add(
+                    $"Table '{targetSchema}.{tableName}' already exists with no recorded source service; "
+                    + "overwriteExisting=true will replace it.");
+            }
+
             await CreateTableAsync(connection, targetSchema, loadTableName, fields, resource.GeometryType, srid, cancellationToken).ConfigureAwait(false);
             loadTableExists = true;
             AddSystemColumnWarnings(fields, perTypeWarnings);

@@ -164,6 +164,8 @@ internal sealed partial class ODataCrudService
             }
 
             var resource = layerResult.Resource!;
+            var callerSchema = request.CallerSchema ?? await ResolveCallerSchemaAsync(resource, cancellationToken).ConfigureAwait(false);
+            var readbackResource = callerSchema ?? resource;
             var srid = resource.ReadSrid() ?? 4326;
 
             // Parse and validate geometry if provided
@@ -171,6 +173,11 @@ internal sealed partial class ODataCrudService
             if (!geometryResult.IsValid)
             {
                 return ODataCrudResult<Dictionary<string, object?>>.BadRequest(geometryResult.ErrorMessage!);
+            }
+
+            if (FindMaskedAttributeRejection(resource, callerSchema, payload.Attributes) is { } maskedCreateError)
+            {
+                return ODataCrudResult<Dictionary<string, object?>>.BadRequest(maskedCreateError);
             }
 
             var encoding = request.Ieee754Compatible ? ODataNumberEncoding.Ieee754Compatible : ODataNumberEncoding.Standard;
@@ -211,34 +218,15 @@ internal sealed partial class ODataCrudService
                     : ODataCrudResult<Dictionary<string, object?>>.Error("An error occurred creating the feature");
             }
 
-            var reloaded = await CommittedEditReadback.ReadOrFallbackAsync(
-                () => reader.GetAsync(storageLayerId, createdId.Value, cancellationToken), null).ConfigureAwait(false);
-
-            // Defaults, triggers, and canonicalization can change the stored row, so a
-            // create whose readback is unavailable acknowledges the new identity only:
-            // no representation and no ETag built from the submitted create.
-            var locationHeader = $"{baseUrl}/odata/Features(LayerId={layerId},ObjectId={createdId.Value})";
-            if (reloaded is not { } createdFeature)
-            {
-                return ODataCrudResult<Dictionary<string, object?>>.Created(
-                    CommittedWriteAcknowledgement(layerId, createdId.Value), locationHeader: locationHeader);
-            }
-
-            var axisOrder = await ODataCrsUtilities.ResolveAxisOrderAsync(
-                _crsRegistry,
-                srid,
-                cancellationToken);
-            var responseGeometry = ODataGeometryConverter.ConvertWkbToGeometry(
-                _geometryService,
-                createdFeature.Geometry,
-                srid,
-                axisOrder);
-            var serializedAttributes = ODataAttributeSerializer.Serialize(createdFeature.Attributes);
-            var hiddenFields = resource.HiddenSchemaFieldNames();
-            var payloadRequest = CreatePayloadRequest(layerId, createdFeature, (responseGeometry, serializedAttributes, hiddenFields));
-            var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
-            var etag = FeatureVersionToken.Compute(createdFeature, resource);
-            return ODataCrudResult<Dictionary<string, object?>>.Created(response, etag, locationHeader, createdFeature);
+            return await BuildCreateResponseAsync(
+                new CreatedReadbackContext
+                {
+                    Request = request,
+                    ReadbackResource = readbackResource,
+                    Srid = srid,
+                    CreatedId = createdId.Value
+                },
+                cancellationToken).ConfigureAwait(false);
         }
         catch (ResourceConflictException ex)
         {
@@ -280,6 +268,8 @@ internal sealed partial class ODataCrudService
             }
 
             var resource = layerResult.Resource!;
+            var callerSchema = request.CallerSchema ?? await ResolveCallerSchemaAsync(resource, cancellationToken).ConfigureAwait(false);
+            var readbackResource = callerSchema ?? resource;
             var srid = resource.ReadSrid() ?? 4326;
 
             // Get existing feature to merge with update
@@ -301,17 +291,17 @@ internal sealed partial class ODataCrudService
                 existingFeatureValue.Geometry,
                 srid,
                 axisOrder);
-            var hiddenFields = resource.HiddenSchemaFieldNames();
+            var hiddenFields = readbackResource.HiddenSchemaFieldNames();
             var currentAttributes = ODataAttributeSerializer.Serialize(existingFeatureValue.Attributes);
-            var currentEtag = FeatureVersionToken.Compute(existingFeatureValue, resource);
+            var currentEtag = FeatureVersionToken.Compute(existingFeatureValue, readbackResource);
 
             if (conditions.DescribeFailure(_etagService, currentEtag) is { } failedCondition)
             {
                 return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed(failedCondition);
             }
 
-            if (replace && request.CallerSchema is { } callerSchema &&
-                EditProcessor.DescribeReplaceAttributeRejection(callerSchema, payload.Attributes) is { } missingFields)
+            if (replace && callerSchema is { } replaceSchema &&
+                EditProcessor.DescribeReplaceAttributeRejection(replaceSchema, payload.Attributes) is { } missingFields)
             {
                 return ODataCrudResult<Dictionary<string, object?>>.BadRequest(missingFields);
             }
@@ -344,8 +334,14 @@ internal sealed partial class ODataCrudService
             // PUT replaces omitted attributes directly without carrying existing values forward.
             var mergedAttributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             var updateEncoding = request.Ieee754Compatible ? ODataNumberEncoding.Ieee754Compatible : ODataNumberEncoding.Standard;
-            var submittedAttributes = UpdateEchoes.Omit(
-                resource, ODataExactNumbers.Read(payload.Attributes, resource, updateEncoding), existingFeatureValue.Attributes);
+            var exactAttributes = ODataExactNumbers.Read(payload.Attributes, resource, updateEncoding);
+            if (FindMaskedAttributeRejection(resource, callerSchema, exactAttributes) is { } maskedUpdateError)
+            {
+                return ODataCrudResult<Dictionary<string, object?>>.BadRequest(maskedUpdateError);
+            }
+
+            var submittedAttributes = UpdateEchoes.Omit(resource, exactAttributes, existingFeatureValue.Attributes);
+
             if (submittedAttributes.Count > 0)
             {
                 var attributesResult = resource.ValidateUpdateV2(
@@ -400,7 +396,7 @@ internal sealed partial class ODataCrudService
                         return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed("Resource no longer exists.");
                     }
                     if (current.HasValue &&
-                        conditions.DescribeFailure(_etagService, FeatureVersionToken.Compute(current.Value, resource)) is not null)
+                        conditions.DescribeFailure(_etagService, FeatureVersionToken.Compute(current.Value, readbackResource)) is not null)
                     {
                         return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed("The conditional request does not match the current resource.");
                     }
@@ -438,7 +434,7 @@ internal sealed partial class ODataCrudService
             var serializedAttributes = ODataAttributeSerializer.Serialize(result.Value.Attributes);
             var payloadRequest = CreatePayloadRequest(layerId, result.Value, (responseGeometry, serializedAttributes, hiddenFields));
             var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
-            var etag = FeatureVersionToken.Compute(result.Value, resource);
+            var etag = FeatureVersionToken.Compute(result.Value, readbackResource);
 
             return ODataCrudResult<Dictionary<string, object?>>.Success(response, etag, result.Value);
         }

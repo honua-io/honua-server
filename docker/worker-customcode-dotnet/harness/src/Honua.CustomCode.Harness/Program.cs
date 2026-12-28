@@ -18,45 +18,45 @@ if (args.Length > 0 && args[0] == "local")
     return await LocalHarness.RunCommandAsync(args[1..], cts.Token).ConfigureAwait(false);
 }
 
+if (LaunchSandbox.IsRunningAsRoot())
+{
+    Console.Error.WriteLine("Custom-code launch refused: running as root is forbidden.");
+    return Harness.ExitHarnessError;
+}
+
 // Cloud credentials are forbidden in the container, not merely scrubbed before execution.
 // The server independently verifies an exact credential-free Fargate definition. The
 // Honua token is a deliberately visible capability bound to one job and attempt.
-var allowedAws = new HashSet<string>(StringComparer.Ordinal)
+if (LaunchSandbox.FindForbiddenEnvironmentVariables(Environment.GetEnvironmentVariables()).Count > 0)
 {
-    "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_EC2_METADATA_DISABLED", "AWS_EXECUTION_ENV",
-    "AWS_BATCH_JOB_ID", "AWS_BATCH_JOB_ATTEMPT", "AWS_BATCH_CE_NAME", "AWS_BATCH_JQ_NAME",
-    "AWS_BATCH_JOB_MAIN_NODE_INDEX"
-};
-foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
-{
-    var name = (string)entry.Key;
-    if ((name.StartsWith("AWS_", StringComparison.Ordinal) && !allowedAws.Contains(name)) ||
-        name.StartsWith("AZURE_", StringComparison.Ordinal) || name.StartsWith("GOOGLE_", StringComparison.Ordinal) ||
-        name == "CLOUDSDK_CONFIG")
-    {
-        Console.Error.WriteLine("Custom-code launch refused: infrastructure credential environment is forbidden.");
-        return Harness.ExitHarnessError;
-    }
+    Console.Error.WriteLine("Custom-code launch refused: infrastructure credential environment is forbidden.");
+    return Harness.ExitHarnessError;
 }
+
 if (args.Length == 0)
 {
+    var childEnv = LaunchSandbox.BuildChildEnvironment(Environment.GetEnvironmentVariables());
+    if (LaunchSandbox.TryExecCredentialFreeChildOnLinux(typeof(Harness).Assembly.Location, childEnv))
+    {
+        return Harness.ExitOk;
+    }
+
+    if (OperatingSystem.IsLinux())
+    {
+        Console.Error.WriteLine("Custom-code launch refused: unable to execve credential-free worker.");
+        return Harness.ExitHarnessError;
+    }
+
     var start = new ProcessStartInfo("dotnet") { UseShellExecute = false };
     start.ArgumentList.Add(typeof(Harness).Assembly.Location);
     start.ArgumentList.Add("--credential-free-child");
     start.Environment.Clear();
-    var safeNames = new HashSet<string>(StringComparer.Ordinal)
+    foreach (var (name, value) in childEnv)
     {
-        "PATH", "LANG", "LC_ALL", "TZ", "DOTNET_ROOT", "NUGET_PACKAGES", "GDAL_DATA", "PROJ_LIB", "LD_LIBRARY_PATH"
-    };
-    foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
-    {
-        var name = (string)entry.Key;
-        if (safeNames.Contains(name) || name.StartsWith("CUSTOMCODE_", StringComparison.Ordinal) || name.StartsWith("HONUA_", StringComparison.Ordinal))
-        {
-            start.Environment[name] = (string?)entry.Value;
-        }
+        start.Environment[name] = value;
     }
-    start.Environment["AWS_EC2_METADATA_DISABLED"] = "true";
+
+    LaunchSandbox.ScrubCurrentProcessEnvironment(childEnv);
     using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not launch custom-code child.");
     try
     {

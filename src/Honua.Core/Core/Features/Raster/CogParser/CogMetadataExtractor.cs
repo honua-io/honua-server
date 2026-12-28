@@ -8,7 +8,7 @@ using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Core.Features.Raster.CogParser;
 
-public sealed class CogMetadataExtractor : ICogMetadataReader
+public sealed partial class CogMetadataExtractor : ICogMetadataReader
 {
     // Prefetch 64 KiB so the TIFF header, IFD chain, GeoKeys, and small tile offset tables are
     // typically satisfied from a single cloud range request instead of 20-30 sequential round-trips.
@@ -16,7 +16,6 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
     private const int MaxOverviewLevels = 30;
     private const int MaxVisitedIfds = MaxOverviewLevels * 2;
     private const int EstimatedIfdEntries = 100;
-    private const long MaxExternalArrayElements = 16L * 1024 * 1024;
 
     public async Task<CogMetadata> ReadMetadataAsync(
         ICloudRangeReader reader,
@@ -26,7 +25,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
     {
         var headerBytes = await reader.ReadRangeAsync(bucket, key, 0, InitialReadSize, cancellationToken).ConfigureAwait(false);
         var (parser, firstIfdOffset) = TiffIfdParser.ParseHeader(headerBytes);
-        var source = new HeaderSliceReader
+        var source = new HeaderSliceReader(headerBytes.Length)
         {
             Reader = reader,
             Bucket = bucket,
@@ -226,22 +225,25 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         switch (entry.Tag)
         {
             case TiffConstants.TagImageWidth:
-                level.Width = (int)entry.ValueOrOffset;
+                level.Width = ReadPositiveDimension(entry, "COG file does not contain valid image dimensions.");
                 return true;
             case TiffConstants.TagImageLength:
-                level.Height = (int)entry.ValueOrOffset;
+                level.Height = ReadPositiveDimension(entry, "COG file does not contain valid image dimensions.");
                 return true;
             case TiffConstants.TagTileWidth:
-                level.TileWidth = (int)entry.ValueOrOffset;
+                level.TileWidth = ReadPositiveDimension(entry, "COG file does not contain valid tile dimensions.");
                 return true;
             case TiffConstants.TagTileLength:
-                level.TileHeight = (int)entry.ValueOrOffset;
+                level.TileHeight = ReadPositiveDimension(entry, "COG file does not contain valid tile dimensions.");
                 return true;
             case TiffConstants.TagCompression:
                 level.Compression = (ushort)entry.ValueOrOffset;
                 return true;
             case TiffConstants.TagSamplesPerPixel:
                 level.SamplesPerPixel = (ushort)entry.ValueOrOffset;
+                return true;
+            case TiffConstants.TagPlanarConfiguration:
+                level.PlanarConfiguration = (int)entry.ValueOrOffset;
                 return true;
             case TiffConstants.TagPredictor:
                 level.Predictor = (int)entry.ValueOrOffset;
@@ -268,9 +270,6 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         {
             case TiffConstants.TagPhotometricInterpretation:
                 state.PhotometricInterpretation = (int)entry.ValueOrOffset;
-                return;
-            case TiffConstants.TagPlanarConfiguration:
-                state.PlanarConfiguration = (int)entry.ValueOrOffset;
                 return;
             case TiffConstants.TagGdalNoData:
                 state.NoData = await ReadNoDataTagAsync(source, entry, cancellationToken).ConfigureAwait(false);
@@ -334,7 +333,8 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         UniformBandRead read,
         CancellationToken cancellationToken)
     {
-        var values = await ReadIntArrayFromEntryAsync(source, read.Entry, cancellationToken).ConfigureAwait(false);
+        var values = await ReadIntArrayFromEntryAsync(source, new BoundedEntryRead(read.Entry, MaxBandArrayElements), cancellationToken)
+            .ConfigureAwait(false);
         if (values.Length == 0)
         {
             return 0;
@@ -357,6 +357,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         state.TileHeight = level.TileHeight;
         state.Compression = level.Compression;
         state.Predictor = level.Predictor;
+        state.PlanarConfiguration = level.PlanarConfiguration;
         state.PixelType = ClassifyPixelType(state.BitsPerSample, state.SampleFormat);
 
         ApplyModelTransformation(state);
@@ -433,8 +434,20 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             return ([], []);
         }
 
-        var offsets = await ReadLongArrayFromEntryAsync(source, level.TileOffsetsEntry.Value, cancellationToken).ConfigureAwait(false);
-        var byteCounts = await ReadIntArrayFromEntryAsync(source, level.TileByteCountsEntry.Value, cancellationToken).ConfigureAwait(false);
+        var offsetsEntry = level.TileOffsetsEntry.Value;
+        var byteCountsEntry = level.TileByteCountsEntry.Value;
+        var maxExpectedTiles = ComputeMaxExpectedTileCount(level);
+        if (offsetsEntry.Count > maxExpectedTiles || byteCountsEntry.Count > maxExpectedTiles)
+        {
+            throw new InvalidDataException(
+                $"COG tile index declares {Math.Max(offsetsEntry.Count, byteCountsEntry.Count)} entries, exceeding the {maxExpectedTiles} tiles allowed for this IFD.");
+        }
+
+        source.ReserveTileIndexEntries(Math.Max(offsetsEntry.Count, byteCountsEntry.Count));
+
+        var maxAllowedEntries = Math.Min(maxExpectedTiles, MaxTotalTileIndexEntries);
+        var offsets = await ReadLongArrayFromEntryAsync(source, new BoundedEntryRead(offsetsEntry, maxAllowedEntries), cancellationToken).ConfigureAwait(false);
+        var byteCounts = await ReadIntArrayFromEntryAsync(source, new BoundedEntryRead(byteCountsEntry, maxAllowedEntries), cancellationToken).ConfigureAwait(false);
         return (offsets, byteCounts);
     }
 
@@ -466,9 +479,16 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
 
     private static async Task<long[]> ReadLongArrayFromEntryAsync(
         HeaderSliceReader source,
-        IfdEntry entry,
+        BoundedEntryRead read,
         CancellationToken ct)
     {
+        var (entry, maxElements) = read;
+        if (entry.Count is <= 0 || entry.Count > maxElements)
+        {
+            throw new InvalidDataException(
+                $"TIFF IFD entry (tag {entry.Tag}) declares {entry.Count} values, outside the supported range of 1-{maxElements}.");
+        }
+
         if (entry.IsInline)
         {
             return entry.Count == 1
@@ -476,16 +496,23 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
                 : source.Parser.ReadInlineLongArray(entry.ValueOrOffset, (int)entry.Count, entry.Type);
         }
 
-        var totalBytes = GetValidatedExternalArrayByteCount(entry);
+        var totalBytes = GetValidatedExternalArrayByteCount(entry, maxElements);
         var data = await source.ReadExactAsync(entry.ValueOrOffset, totalBytes, ct).ConfigureAwait(false);
         return source.Parser.ReadLongArray(data.Span, (int)entry.Count, entry.Type);
     }
 
     private static async Task<int[]> ReadIntArrayFromEntryAsync(
         HeaderSliceReader source,
-        IfdEntry entry,
+        BoundedEntryRead read,
         CancellationToken ct)
     {
+        var (entry, maxElements) = read;
+        if (entry.Count is <= 0 || entry.Count > maxElements)
+        {
+            throw new InvalidDataException(
+                $"TIFF IFD entry (tag {entry.Tag}) declares {entry.Count} values, outside the supported range of 1-{maxElements}.");
+        }
+
         if (entry.IsInline)
         {
             return entry.Count == 1
@@ -493,7 +520,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
                 : source.Parser.ReadInlineIntArray(entry.ValueOrOffset, (int)entry.Count, entry.Type);
         }
 
-        var totalBytes = GetValidatedExternalArrayByteCount(entry);
+        var totalBytes = GetValidatedExternalArrayByteCount(entry, maxElements);
         var data = await source.ReadExactAsync(entry.ValueOrOffset, totalBytes, ct).ConfigureAwait(false);
         return source.Parser.ReadIntArray(data.Span, (int)entry.Count, entry.Type);
     }
@@ -522,23 +549,6 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         return tables;
     }
 
-    private static int GetValidatedExternalArrayByteCount(IfdEntry entry)
-    {
-        if (entry.ValueOrOffset < 0)
-        {
-            throw new InvalidDataException(
-                $"TIFF IFD entry (tag {entry.Tag}) declares a negative external offset {entry.ValueOrOffset}.");
-        }
-
-        if (entry.Count is <= 0 or > MaxExternalArrayElements)
-        {
-            throw new InvalidDataException(
-                $"TIFF IFD entry (tag {entry.Tag}) declares {entry.Count} external values, outside the supported range of 1-{MaxExternalArrayElements}.");
-        }
-
-        return checked((int)(entry.Count * TiffConstants.GetTypeSize(entry.Type)));
-    }
-
     private static async Task<(int Srid, int RasterType)> ExtractGeoKeysAsync(
         HeaderSliceReader source,
         IfdEntry entry,
@@ -549,7 +559,12 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             return (0, 1);
         }
 
-        var totalBytes = GetValidatedExternalArrayByteCount(entry);
+        if (entry.Type != TiffConstants.TypeShort)
+        {
+            throw new InvalidDataException("COG GeoKeyDirectoryTag must use TIFF SHORT values.");
+        }
+
+        var totalBytes = GetValidatedExternalArrayByteCount(entry, MaxGeoKeyDirectoryElements);
         var geoKeyData = await source.ReadExactAsync(entry.ValueOrOffset, totalBytes, ct).ConfigureAwait(false);
         if (geoKeyData.Length < 8)
         {
@@ -615,8 +630,13 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             return (0, 0, 0, 0);
         }
 
-        var totalBytes = GetValidatedExternalArrayByteCount(entry);
-        var data = (await source.ReadExactAsync(entry.ValueOrOffset, totalBytes, ct).ConfigureAwait(false)).Span;
+        if (entry.IsInline || entry.ValueOrOffset < 0 || entry.Count > MaxTiepointElements)
+        {
+            throw new InvalidDataException(
+                $"COG ModelTiepointTag declares {entry.Count} DOUBLE values, outside the supported range of 6-{MaxTiepointElements}.");
+        }
+
+        var data = (await source.ReadExactAsync(entry.ValueOrOffset, 6 * sizeof(double), ct).ConfigureAwait(false)).Span;
         if (data.Length < 40)
         {
             throw new InvalidDataException("COG ModelTiepointTag data is truncated.");
@@ -641,7 +661,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
                 "COG ModelTransformationTag must contain sixteen external DOUBLE values.");
         }
 
-        var totalBytes = GetValidatedExternalArrayByteCount(entry);
+        var totalBytes = GetValidatedExternalArrayByteCount(entry, 16);
         var data = (await source.ReadExactAsync(entry.ValueOrOffset, totalBytes, ct).ConfigureAwait(false)).Span;
         if (data.Length < 16 * sizeof(double))
         {
@@ -667,7 +687,12 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             return (1, 1);
         }
 
-        var totalBytes = GetValidatedExternalArrayByteCount(entry);
+        if (entry.IsInline || entry.Count != 3)
+        {
+            throw new InvalidDataException("COG ModelPixelScaleTag must contain exactly 3 external DOUBLE values.");
+        }
+
+        var totalBytes = GetValidatedExternalArrayByteCount(entry, 3);
         var data = (await source.ReadExactAsync(entry.ValueOrOffset, totalBytes, ct).ConfigureAwait(false)).Span;
         if (data.Length < 16)
         {
@@ -699,41 +724,6 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             _ => throw new InvalidDataException("COG SampleFormat must be unsigned integer, signed integer, or IEEE floating point; complex and undefined samples are unsupported.")
         };
         return $"{prefix}{bitsPerSample}";
-    }
-
-    private sealed class HeaderSliceReader
-    {
-        public required ICloudRangeReader Reader { get; init; }
-
-        public required string Bucket { get; init; }
-
-        public required string Key { get; init; }
-
-        public required byte[] Header { get; init; }
-
-        public required TiffIfdParser Parser { get; init; }
-
-        public ValueTask<ReadOnlyMemory<byte>> ReadExactAsync(long offset, int length, CancellationToken ct)
-        {
-            if (offset >= 0 && offset <= Header.Length)
-            {
-                var available = Header.Length - (int)offset;
-                if (length <= available)
-                {
-                    return ValueTask.FromResult<ReadOnlyMemory<byte>>(Header.AsMemory((int)offset, length));
-                }
-
-                if (Header.Length < InitialReadSize)
-                {
-                    return ValueTask.FromResult<ReadOnlyMemory<byte>>(Header.AsMemory((int)offset, available));
-                }
-            }
-
-            return ReadRemoteAsync(offset, length, ct);
-        }
-
-        private async ValueTask<ReadOnlyMemory<byte>> ReadRemoteAsync(long offset, int length, CancellationToken ct)
-            => await Reader.ReadRangeAsync(Bucket, Key, offset, length, ct).ConfigureAwait(false);
     }
 
     private sealed class BaseImageState
@@ -774,6 +764,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         public int TileHeight = 256;
         public ushort Compression = TiffConstants.CompressionNone;
         public ushort SamplesPerPixel = 1;
+        public int PlanarConfiguration = 1;
         public int Predictor = TilePixelLayout.PredictorNone;
         public IfdEntry? TileOffsetsEntry;
         public IfdEntry? TileByteCountsEntry;

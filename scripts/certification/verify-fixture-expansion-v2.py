@@ -4,8 +4,11 @@
 Checks that ``docs/gis/data/client-certification-fixture-expansion.v2.json``:
 - binds to the frozen 2026.1 v1 manifest without altering its denominator,
 - carries a matching content-addressed ``specRevision`` digest,
-- covers all five tranche-2 scenario families (crs-axis, limits,
-  range-conditional-http, auth-denial, recovery),
+- covers all nine 2027.1 scenario families (crs-axis, limits,
+  range-conditional-http, auth-denial, recovery, geometry-topology,
+  schema-edit-sync, raster-dem-multidim, scene-3d),
+- explicitly enumerates all required 3D scene facets without implying them
+  and keeps Azure owned outside the denominator,
 - maps every case to a real capability key and its exact maturity levels from
   ``docs/gis/data/capability-matrix.v1.json`` without promoting maturity,
 - explicitly declares applicable and governed not-applicable protocols, and
@@ -30,11 +33,41 @@ V1_MANIFEST_ID = "honua.client-certification-fixture/v1"
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 CASE_ID_RE = re.compile(r"^FIX2-[A-Z]+-\d{2}$")
 REQUIRED_FAMILIES = frozenset(
-    {"crs-axis", "limits", "range-conditional-http", "auth-denial", "recovery"}
+    {
+        "crs-axis",
+        "limits",
+        "range-conditional-http",
+        "auth-denial",
+        "recovery",
+        "geometry-topology",
+        "schema-edit-sync",
+        "raster-dem-multidim",
+        "scene-3d",
+    }
 )
 REQUIRED_DEFERRED = frozenset(
     {"copc", "kerchunk", "warehouse", "raster-expansion", "scene-3d"}
 )
+REQUIRED_SCENE3D_FACETS = {
+    "treeOrigins": frozenset({"generated", "imported"}),
+    "deliveryModes": frozenset({"public", "protected"}),
+    "storageBackends": frozenset({"local", "s3"}),
+    "servingFormats": frozenset({"3d-tiles", "i3s", "quantized-mesh", "unclassified"}),
+    "contentKinds": frozenset({"root-tileset", "nested-tileset", "glb", "textures", "pnts", "unclassified"}),
+    "httpDeliveryChecks": frozenset({"range", "head", "conditional", "cache", "revision-replacement"}),
+    "negativeChecks": frozenset(
+        {
+            "malformed-archives",
+            "unsafe-archives",
+            "access-session-scope",
+            "access-session-refresh",
+            "access-session-redirect",
+            "access-session-leak",
+        }
+    ),
+    "accountingSummaries": frozenset({"source-bytes", "output-bytes", "object-count"}),
+}
+AZURE_OWNER_ISSUE = "https://github.com/honua-io/honua-server/issues/3456"
 TRACKING_PREFIX = "https://github.com/honua-io/"
 
 
@@ -261,6 +294,35 @@ def _verify_promotion_guard(guard: object) -> list[str]:
     return problems
 
 
+def _verify_scene3d_facet_lists(matrix: dict) -> list[str]:
+    problems: list[str] = []
+    for field, required in REQUIRED_SCENE3D_FACETS.items():
+        values = matrix.get(field)
+        valid_list = isinstance(values, list) and all(isinstance(v, str) and v for v in values)
+        if not valid_list:
+            problems.append(f"scene3dFacetMatrix.{field} must be a non-empty string list")
+            continue
+        missing = sorted(required - set(values))
+        if missing:
+            problems.append(f"scene3dFacetMatrix.{field} missing required facets: {missing}")
+    return problems
+
+
+def _verify_scene3d_facets(matrix: object) -> list[str]:
+    if not isinstance(matrix, dict):
+        return ["spec.scene3dFacetMatrix must be an object"]
+    problems = _verify_scene3d_facet_lists(matrix)
+    if matrix.get("profilePresencePromotesMaturity") is not False:
+        problems.append("scene3dFacetMatrix.profilePresencePromotesMaturity must be false")
+    if "azure" in (matrix.get("storageBackends") or []):
+        problems.append("scene3dFacetMatrix.storageBackends must not include azure (owned by #3456)")
+    excluded = matrix.get("excludedStorageBackends")
+    azure_entry = excluded.get("azure") if isinstance(excluded, dict) else None
+    if not isinstance(azure_entry, dict) or azure_entry.get("ownerIssue") != AZURE_OWNER_ISSUE:
+        problems.append(f"scene3dFacetMatrix.excludedStorageBackends.azure must cite {AZURE_OWNER_ISSUE}")
+    return problems
+
+
 def verify(manifest: dict, root: Path) -> list[str]:
     problems = _verify_header(manifest)
     base_problems, v1_case_ids = _verify_base_fixture(manifest, root)
@@ -285,6 +347,7 @@ def verify(manifest: dict, root: Path) -> list[str]:
     }
     problems.extend(_verify_cases(spec.get("cases", []), ctx))
     problems.extend(_verify_promotion_guard(spec.get("promotionGuard")))
+    problems.extend(_verify_scene3d_facets(spec.get("scene3dFacetMatrix")))
     return problems
 
 

@@ -28,13 +28,13 @@ public sealed class VolatileOperationSecretStore : IOperationSecretStore
         };
         lock (_gate)
         {
-            _entries.Add(reference.ReferenceId, new Entry(
-                binding.OperationInstanceId,
-                binding.OperationId,
-                binding.PrincipalId ?? "anonymous",
-                binding.TenantId ?? string.Empty,
-                value,
-                DateTimeOffset.UtcNow.Add(ttl ?? TimeSpan.FromMinutes(15))));
+            _entries.Add(reference.ReferenceId, new Entry
+            {
+                Binding = Normalize(binding),
+                Name = name,
+                Value = value,
+                ExpiresAt = DateTimeOffset.UtcNow.Add(ttl ?? TimeSpan.FromMinutes(15)),
+            });
         }
 
         return reference;
@@ -43,11 +43,12 @@ public sealed class VolatileOperationSecretStore : IOperationSecretStore
     public string? Read(OperationSecretReference reference, OperationSecretBinding binding)
     {
         ArgumentNullException.ThrowIfNull(reference);
+        ArgumentNullException.ThrowIfNull(binding);
         lock (_gate)
         {
             if (!_entries.TryGetValue(reference.ReferenceId, out var entry) ||
                 entry.ExpiresAt <= DateTimeOffset.UtcNow ||
-                !Matches(entry, binding))
+                !Matches(entry, reference, binding))
             {
                 return null;
             }
@@ -59,11 +60,12 @@ public sealed class VolatileOperationSecretStore : IOperationSecretStore
     public string? Consume(OperationSecretReference reference, OperationSecretBinding binding)
     {
         ArgumentNullException.ThrowIfNull(reference);
+        ArgumentNullException.ThrowIfNull(binding);
         lock (_gate)
         {
             if (!_entries.TryGetValue(reference.ReferenceId, out var entry) ||
                 entry.ExpiresAt <= DateTimeOffset.UtcNow ||
-                !Matches(entry, binding))
+                !Matches(entry, reference, binding))
             {
                 return null;
             }
@@ -73,17 +75,21 @@ public sealed class VolatileOperationSecretStore : IOperationSecretStore
         }
     }
 
-    private static bool Matches(Entry entry, OperationSecretBinding binding)
-        => string.Equals(entry.OperationInstanceId, binding.OperationInstanceId, StringComparison.Ordinal)
-            && string.Equals(entry.OperationId, binding.OperationId, StringComparison.Ordinal)
-            && string.Equals(entry.PrincipalId, binding.PrincipalId ?? "anonymous", StringComparison.Ordinal)
-            && string.Equals(entry.TenantId, binding.TenantId ?? string.Empty, StringComparison.Ordinal);
+    private static OperationSecretBinding Normalize(OperationSecretBinding binding) => new(
+        binding.OperationInstanceId,
+        binding.OperationId,
+        binding.PrincipalId ?? "anonymous",
+        binding.TenantId ?? string.Empty);
 
-    private sealed record Entry(
-        string OperationInstanceId,
-        string OperationId,
-        string PrincipalId,
-        string TenantId,
-        string Value,
-        DateTimeOffset ExpiresAt);
+    private static bool Matches(Entry entry, OperationSecretReference reference, OperationSecretBinding binding)
+        => entry.Binding == Normalize(binding)
+            && string.Equals(entry.Name, reference.Name, StringComparison.Ordinal);
+
+    private sealed record Entry
+    {
+        public required OperationSecretBinding Binding { get; init; }
+        public required string Name { get; init; }
+        public required string Value { get; init; }
+        public required DateTimeOffset ExpiresAt { get; init; }
+    }
 }

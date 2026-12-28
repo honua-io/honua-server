@@ -4,6 +4,7 @@
 using System.Data.Common;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Npgsql;
+using Polly.CircuitBreaker;
 
 namespace Honua.Db.Postgres.Features.Infrastructure;
 
@@ -46,6 +47,10 @@ internal static class PostgresTransactionOutcomeObserver
                 return null;
             }
             catch (InvalidOperationException)
+            {
+                return null;
+            }
+            catch (BrokenCircuitException)
             {
                 return null;
             }

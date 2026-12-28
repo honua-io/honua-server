@@ -7,7 +7,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
-[Collection("Unit")]
 public sealed class HeldStagedArtifactTests
 {
     private static readonly TimeSpan _shortLease = TimeSpan.FromMilliseconds(300);

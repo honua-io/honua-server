@@ -27,7 +27,7 @@ internal static class WorkProgrammeEndpoints
 
     private static void MapPreviewRoute(IVersionedEndpointRouteBuilder programmes)
     {
-        programmes.MapPost("/preview", static (HttpContext context, CancellationToken _) => HandlePreview(context))
+        programmes.MapPost("/preview", static (HttpContext context, CancellationToken cancellationToken) => HandlePreview(context, cancellationToken))
             .WithName("PreviewWorkProgrammeSchedule")
             .WithSummary("Preview scheduled cycles for a recurring due-date work programme.")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
@@ -38,7 +38,7 @@ internal static class WorkProgrammeEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden);
     }
 
-    private static async Task<IResult> HandlePreview(HttpContext context)
+    private static async Task<IResult> HandlePreview(HttpContext context, CancellationToken cancellationToken)
     {
         AssetCommandHttp.ApplyNoStore(context.Response);
         var request = await AssetCommandHttp.ReadAsync(context, AssetsJsonContext.Default.WorkProgrammePreviewRequest)
@@ -57,7 +57,7 @@ internal static class WorkProgrammeEndpoints
         try
         {
             var window = new WorkProgrammeWindow(request.StartUtc, request.EndUtc, request.MaxCycles);
-            var generated = WorkProgrammeCalendar.GenerateDueDateCycles(request.Schedule, window);
+            var generated = WorkProgrammeCalendar.GenerateDueDateCycles(request.Schedule, window, cancellationToken);
             return Results.Json(BuildPreview(request, generated), AssetsJsonContext.Default.WorkProgrammePreview);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)

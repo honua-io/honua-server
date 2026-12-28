@@ -564,6 +564,43 @@ public class ZarrSubsetReaderTests
         BitConverter.ToSingle(subset.Data, (7 * 8 + 7) * sizeof(float)).Should().Be(77f);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadSubsetAsync_ChunkEndingPastIntMaxValue_CopiesTailElementWithoutOverflow()
+    {
+        const int chunkSize = 1024;
+        const int targetIndex = int.MaxValue - 1;
+        var (reader, metadata) = BuildTailChunkFixture(chunkSize, targetIndex, 1234.5f);
+        var request = new ZarrSubsetRequest { Variable = "arr", Start = [targetIndex], Stop = [int.MaxValue] };
+
+        var subset = await new ZarrSubsetReader().ReadSubsetAsync(new ZarrSubsetReadParameters
+        {
+            Reader = reader,
+            Bucket = "bucket",
+            RootPath = "datasets/big",
+            Metadata = metadata,
+            Request = request
+        });
+
+        subset.Shape.Should().Equal(1);
+        BitConverter.ToSingle(subset.Data, 0).Should().Be(1234.5f);
+    }
+
+    private static (InMemoryZarrRangeReader Reader, ZarrStoreMetadata Metadata) BuildTailChunkFixture(
+        int chunkSize, int targetIndex, float sample)
+    {
+        var lastChunkIndex = (int.MaxValue - 1) / chunkSize;
+        var localIndex = (int)(targetIndex - ((long)lastChunkIndex * chunkSize));
+        var chunkBytes = new byte[chunkSize * sizeof(float)];
+        BitConverter.TryWriteBytes(chunkBytes.AsSpan(localIndex * sizeof(float), sizeof(float)), sample);
+        var objects = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [$"datasets/big/arr/{lastChunkIndex}"] = chunkBytes };
+        var array = new ZarrArrayMetadata(
+            "arr", ZarrFormatVersion.V2, "arr", [int.MaxValue], [chunkSize], "<f4", "C", null, 0f, ["x"], ZarrChunkKeyEncoding.V2);
+        var metadata = new ZarrStoreMetadata(
+            ZarrFormatVersion.V2, 4326, new RasterExtent { XMin = 0, YMin = 0, XMax = 1, YMax = 1 }, [array], "arr", "x", null, null);
+        return (new InMemoryZarrRangeReader(objects), metadata);
+    }
+
     // ─── Helpers ──────────────────────────────────────────────────────────────────
 
     private sealed class TrackingZarrRangeReader(ICloudRangeReader inner) : ICloudRangeReader

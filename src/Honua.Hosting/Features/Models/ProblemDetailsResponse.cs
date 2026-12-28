@@ -29,6 +29,8 @@ internal sealed record ProblemDetailsResponse
 
     public string? JsonPointer { get; init; }
 
+    public IReadOnlyList<string>? Parameters { get; init; }
+
     public bool? Retryable { get; init; }
 
     public int? RetryAfterSeconds { get; init; }

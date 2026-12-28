@@ -100,6 +100,13 @@
         "docker/client-compat/rustgis/",
         "tests/python/rustgis_client/"
       ]
+    },
+    "frost": {
+      "client_lane": "java-frost",
+      "skip_allowance": 0,
+      "paths": [
+        "docker/client-compat/frost/"
+      ]
     }
   },
   "paths_outside_server_image": ["tests/dotnet/"],

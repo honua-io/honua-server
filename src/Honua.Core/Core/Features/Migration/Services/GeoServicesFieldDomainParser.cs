@@ -154,20 +154,10 @@ public static class GeoServicesFieldDomainParser
     {
         JsonElement[]? range = null;
         if (domainElement.TryGetProperty("range", out var rangeElement) &&
-            rangeElement.ValueKind == JsonValueKind.Array)
+            rangeElement.ValueKind == JsonValueKind.Array &&
+            rangeElement.GetArrayLength() == 2)
         {
-            var values = new List<JsonElement>(capacity: 2);
-            foreach (var value in rangeElement.EnumerateArray())
-            {
-                values.Add(value.Clone());
-            }
-
-            // A well-formed GSR range domain carries exactly [min, max]. Anything
-            // else is left null so serving omits an ambiguous range.
-            if (values.Count == 2)
-            {
-                range = [.. values];
-            }
+            range = [rangeElement[0].Clone(), rangeElement[1].Clone()];
         }
 
         return new GeoServicesFieldDomainParseResult(

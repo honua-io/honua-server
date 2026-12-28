@@ -202,6 +202,14 @@ public sealed record OperationAuditInfo
 
     public CustomCodeOwnerScope? CustomCodeOwnerScope { get; init; }
 
+    // Binds the stored custom-code owner scope to this operation with the shared key ring, so an edited record is not trusted.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CustomCodeOwnerScopeSeal { get; init; }
+
+    // A stored custom-code owner scope whose seal did not verify on this node. It is not used, and is written back unchanged.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CustomCodeOwnerScope? UnverifiedCustomCodeOwnerScope { get; init; }
+
     public JobSecurityContext? SubmitterSecurityContext { get; init; }
 
     // Binds the stored snapshot to this operation with the shared key ring, so an edited record is not trusted.

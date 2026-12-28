@@ -9,7 +9,42 @@ namespace Honua.Geoprocessing;
 
 internal static class ProcessExecutionCapabilityCatalog
 {
-    private static readonly FrozenSet<string> JobProcessIds = IdSet(
+    internal static readonly string[] NonVectorJobProcessIds =
+    [
+        "import.dataset",
+        "imagery.classify",
+        "surface.slope",
+        "surface.aspect",
+        "surface.hillshade",
+        "surface.rugosity-tri",
+        "surface.rugosity-tpi",
+        "surface.roughness",
+        "raster.clip",
+        "raster.reproject",
+        "raster.statistics",
+        "raster.histogram",
+        "raster.zonal-statistics",
+        "raster.resample",
+        "raster.interpolate-idw",
+        "raster.interpolate-kriging",
+        "raster.mosaic",
+        "raster.map-algebra",
+        "raster.spectral-index",
+        "raster.reclassify",
+        "proximity.euclidean-distance",
+        "proximity.euclidean-allocation",
+        "surface.contour",
+        "surface.viewshed",
+        "conversion.polygonize",
+        "conversion.rasterize",
+        "conversion.raster-format",
+        "conversion.raster-reproject",
+        "pcloud.translate",
+        "gdal.gdalwarp",
+        "gdal.ogr2ogr",
+    ];
+
+    private static readonly FrozenSet<string> JobProcessIds = IdSet([
         "routing.closest-facilities",
         "routing.od-cost-matrix",
         "routing.location-allocation",
@@ -64,46 +99,16 @@ internal static class ProcessExecutionCapabilityCatalog
         "transform.clip",
         "transform.dedup",
         "transform.reproject",
-        "import.dataset",
-        "imagery.classify",
-        "surface.slope",
-        "surface.aspect",
-        "surface.hillshade",
-        "surface.rugosity-tri",
-        "surface.rugosity-tpi",
-        "surface.roughness",
-        "raster.clip",
-        "raster.reproject",
-        "raster.statistics",
-        "raster.histogram",
-        "raster.zonal-statistics",
-        "raster.resample",
-        "raster.interpolate-idw",
-        "raster.interpolate-kriging",
-        "raster.mosaic",
-        "raster.map-algebra",
-        "raster.spectral-index",
-        "raster.reclassify",
-        "proximity.euclidean-distance",
-        "proximity.euclidean-allocation",
-        "surface.contour",
-        "surface.viewshed",
-        "conversion.polygonize",
-        "conversion.rasterize",
-        "conversion.raster-format",
-        "conversion.raster-reproject",
-        "pcloud.translate",
-        "gdal.gdalwarp",
-        "gdal.ogr2ogr",
-        "sink.honua-layer");
+        .. NonVectorJobProcessIds,
+        "sink.honua-layer"]);
 
-    private static readonly FrozenSet<string> ProtocolOnlyProcessIds = IdSet(
+    private static readonly FrozenSet<string> ProtocolOnlyProcessIds = IdSet([
         "analytics.cluster",
         "analytics.density",
         "data-management.delete-features",
-        "data-management.calculate-field");
+        "data-management.calculate-field"]);
 
-    private static readonly FrozenSet<string> WorkflowOnlyProcessIds = IdSet(
+    private static readonly FrozenSet<string> WorkflowOnlyProcessIds = IdSet([
         "source.geojson",
         "source.csv",
         "source.honua-layer",
@@ -114,9 +119,9 @@ internal static class ProcessExecutionCapabilityCatalog
         "source.ogr",
         "sink.geojson-file",
         "sink.quarantine",
-        "sink.external-postgis");
+        "sink.external-postgis"]);
 
-    private static readonly FrozenSet<string> SyncJobProcessIds = IdSet(
+    private static readonly FrozenSet<string> SyncJobProcessIds = IdSet([
         "geometry.buffer",
         "geometry.simplify",
         "geometry.project",
@@ -131,7 +136,7 @@ internal static class ProcessExecutionCapabilityCatalog
         "geometry.convex-hull",
         "geometry.dissolve",
         "geometry.snap",
-        "conversion.geometry-format");
+        "conversion.geometry-format"]);
 
     // This set stays empty because an advertised process that cannot run is refused instead of becoming a dead end.
     internal static readonly FrozenDictionary<string, string> UnavailableReasons =
@@ -218,6 +223,6 @@ internal static class ProcessExecutionCapabilityCatalog
     public static bool IsWorkflowComposable(ProcessDefinition definition)
         => ProcessExecutionEligibility.Declares(definition, ProcessEntryPoints.Workflow);
 
-    private static FrozenSet<string> IdSet(params string[] processIds)
+    private static FrozenSet<string> IdSet(string[] processIds)
         => processIds.ToFrozenSet(StringComparer.Ordinal);
 }

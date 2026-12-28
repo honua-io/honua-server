@@ -5,7 +5,6 @@ using Honua.Infrastructure.Caching;
 
 namespace Honua.Server.Tests.Infrastructure.Caching;
 
-[Collection("Unit")]
 public class ETagServiceTests
 {
     private readonly ETagService _service = new();

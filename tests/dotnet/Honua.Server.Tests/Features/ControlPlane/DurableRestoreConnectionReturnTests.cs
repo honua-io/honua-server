@@ -4,9 +4,14 @@
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.ControlPlane.Restore;
+using Honua.Core.Features.Guardrails.Domain;
+using Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.ControlPlane;
 
@@ -288,6 +293,116 @@ public sealed class DurableRestoreConnectionReturnTests
         restore.Status.Should().Be(WorkflowOperationStatus.Failed);
         restore.CurrentPhase.Should().Contain("could not be read, so it was not changed");
         fixture.Secrets.Writes.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task MirrorRestoredAsync_CopiesRestoreDeployOwnerAndProposal()
+    {
+        var (restore, _, proposal) = ReleaseRecoveryTestFixtures.CreateRestoreFixture(
+            new ReleaseRecoveryTestFixtures.RestoreSeed { RestoreId = "restore-mirror", ProposalId = "prop-mirror", DesiredChar = "a", CurrentChar = "b" });
+        var deployId = restore.PreMigrationRestore!.DeployOperationId!;
+        var deploy = ReleaseRecoveryTestFixtures.CreateSucceededChildDeploy(deployId, "prior");
+        var owner = new WorkflowOperationRecord
+        {
+            OperationId = RestoreDeployAdmission.CellOwnerId,
+            Kind = WorkflowOperationKind.PreMigrationRestore,
+            Status = WorkflowOperationStatus.Succeeded,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            CurrentPhase = restore.OperationId
+        };
+        var store = Substitute.For<IWorkflowOperationStore>();
+        store.GetAsync(restore.OperationId, Arg.Any<CancellationToken>()).Returns(restore);
+        store.GetAsync(deployId, Arg.Any<CancellationToken>()).Returns(deploy);
+        store.GetAsync(RestoreDeployAdmission.CellOwnerId, Arg.Any<CancellationToken>()).Returns(owner);
+        var proposals = Substitute.For<IOperationProposalStore>();
+        proposals.GetAsync(proposal.ProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
+        RestoredControlPlaneState? captured = null;
+        var mirror = Substitute.For<IRestoredControlPlaneMirror>();
+        mirror.CopyToRestoredAsync(Arg.Do<RestoredControlPlaneState>(s => captured = s), Arg.Any<CancellationToken>())
+            .Returns(true);
+        var starter = new DurableRestoreWorker.CheckpointStarter(store, null!, null!, restore) { Proposals = proposals };
+
+        var ok = await starter.MirrorRestoredAsync(mirror, deployId, CancellationToken.None);
+
+        ok.Should().BeTrue();
+        captured.Should().NotBeNull();
+        captured!.Restore.OperationId.Should().Be(restore.OperationId);
+        captured.Deploy!.OperationId.Should().Be(deployId);
+        captured.CellOwner!.OperationId.Should().Be(RestoreDeployAdmission.CellOwnerId);
+        captured.Proposal!.ProposalId.Should().Be(proposal.ProposalId);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task StartRestoredAsync_MirrorReturnsFalse_KeepsMirroringPhaseWithoutSubmittingDeploy()
+    {
+        var (starter, req, saved, mirror) = CreateMirrorFailureStarter("restore-mir-false");
+        mirror.CopyToRestoredAsync(Arg.Any<RestoredControlPlaneState>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        var deployId = await starter.StartRestoredAsync(
+            new RestoredDeployStart { Request = req, Payload = "{}", ExpectedSchema = 1, RestoredHostHash = "hash" },
+            CancellationToken.None);
+
+        deployId.Should().BeNull();
+        saved.Should().ContainSingle().Which.PreMigrationRestore!.Phase.Should().Be("mirroring-restored");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task StartRestoredAsync_MirrorThrows_KeepsMirroringPhaseWithoutSubmittingDeploy()
+    {
+        var (starter, req, saved, mirror) = CreateMirrorFailureStarter("restore-mir-throw");
+        mirror.CopyToRestoredAsync(Arg.Any<RestoredControlPlaneState>(), Arg.Any<CancellationToken>()).Returns<bool>(_ => throw Outage());
+
+        var act = () => starter.StartRestoredAsync(
+            new RestoredDeployStart { Request = req, Payload = "{}", ExpectedSchema = 1, RestoredHostHash = "hash" },
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<DeployProviderTransientException>();
+        saved.Should().ContainSingle().Which.PreMigrationRestore!.Phase.Should().Be("mirroring-restored");
+    }
+
+    private static (DurableRestoreWorker.CheckpointStarter Starter, OperationGatewayRequest Request, List<WorkflowOperationRecord> Saved, IRestoredControlPlaneMirror Mirror) CreateMirrorFailureStarter(string restoreId)
+    {
+        var (restore, _, _) = ReleaseRecoveryTestFixtures.CreateRestoreFixture(
+            new ReleaseRecoveryTestFixtures.RestoreSeed { RestoreId = restoreId, ProposalId = $"prop-{restoreId}", DesiredChar = "a", CurrentChar = "b" });
+        var saved = new List<WorkflowOperationRecord>();
+        var store = Substitute.For<IWorkflowOperationStore>();
+        store.TrySetAsync(Arg.Do<WorkflowOperationRecord>(saved.Add), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>()).Returns(true);
+        store.GetAsync(restore.OperationId, Arg.Any<CancellationToken>()).Returns(restore);
+        var mirror = Substitute.For<IRestoredControlPlaneMirror>();
+        var verifier = new DurableRestoreCompletionVerifier(null!, null!, null!, null!, null!, null!) { ControlPlaneMirror = mirror };
+        var starter = new DurableRestoreWorker.CheckpointStarter(store, null!, verifier, restore);
+        var req = new OperationGatewayRequest { Kind = OperationClass.Deploy, RequestedBy = "op", IdempotencyKey = restore.OperationId, CorrelationId = "c", Reason = "r" };
+        return (starter, req, saved, mirror);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task CopyToRestoredAsync_MismatchedRestoredHost_FailsClosed()
+    {
+        var (restore, _, _) = ReleaseRecoveryTestFixtures.CreateRestoreFixture(
+            new ReleaseRecoveryTestFixtures.RestoreSeed { RestoreId = "restore-host", ProposalId = "prop-host", DesiredChar = "a", CurrentChar = "b" });
+        restore = RestoredConnectionFixture.WithChangedConnection(restore);
+        var opener = Substitute.For<IRestoredConnectionOpener>();
+        var secrets = new InMemoryConnectionSecret { Host = "wrong-host.region.internal" };
+        var options = Options.Create(new RestoreCellOptions { ConnectionSecretId = "honua-cert-db" });
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create("Host=localhost;Database=unused");
+        var database = new JobStoreDatabase(dataSource);
+        var retentionOptions = Options.Create(new ControlPlaneRetentionOptions());
+        var mirror = new PostgresRestoredControlPlaneMirror(
+            new RestoredMirrorConnection(opener, secrets, options),
+            new RestoredMirrorTables(
+                database,
+                new WorkflowOperationRetention(retentionOptions, Options.Create(new MetadataReleaseOperationOptions())),
+                retentionOptions));
+
+        var ok = await mirror.CopyToRestoredAsync(new RestoredControlPlaneState { Restore = restore }, CancellationToken.None);
+
+        ok.Should().BeFalse();
+        await opener.DidNotReceiveWithAnyArgs().OpenAsync(default!, default);
     }
 
     private static DeployProviderTransientException Outage()

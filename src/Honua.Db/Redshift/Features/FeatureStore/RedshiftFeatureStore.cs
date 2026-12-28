@@ -83,18 +83,15 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
     {
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
 
-        // Probe one extra row when a Limit is requested so HasMoreResults is reported correctly
-        // without paying for a separate COUNT query. Guard against int.MaxValue overflow.
+        // Probe one extra row when a Limit is requested (including Limit = 0) so HasMoreResults
+        // is reported accurately without paying for a separate COUNT query on small final pages.
         var requestedLimit = query.Limit;
-        var probeQuery = requestedLimit is > 0 and < int.MaxValue
-            ? query with { Limit = requestedLimit.Value + 1 }
-            : query;
+        var probeQuery = FeatureQueryPageProbe.WithProbeRow(query);
 
         var sql = RedshiftFeatureQueryBuilder.BuildSelectQuery(mapping, probeQuery, attributeColumns);
         var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
-        var (trimmed, hasMore) = TrimProbeResult(requestedLimit, features);
-        features = trimmed;
+        (features, var hasMore) = FeatureQueryPageProbe.TrimProbeRow(requestedLimit, features);
 
         var offset = Math.Max(0, query.Offset ?? 0);
         long exactMatchCount = features.Length;
@@ -225,14 +222,7 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
     internal static (ImmutableArray<Feature> Features, bool HasMore) TrimProbeResult(
         int? requestedLimit,
         ImmutableArray<Feature> features)
-    {
-        if (requestedLimit is > 0 && features.Length > requestedLimit.Value)
-        {
-            return (features.RemoveAt(features.Length - 1), true);
-        }
-
-        return (features, false);
-    }
+        => FeatureQueryPageProbe.TrimProbeRow(requestedLimit, features);
 
     private static NotSupportedException NotSupported(string operation, int layerId)
         => new($"Redshift provider does not support '{operation}' for layer {layerId} in this slice.");

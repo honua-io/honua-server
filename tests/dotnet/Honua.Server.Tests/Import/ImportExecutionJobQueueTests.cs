@@ -16,7 +16,6 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Import;
 
-[Collection("Unit")]
 public sealed partial class ImportExecutionJobQueueTests
 {
     [UnitTest]

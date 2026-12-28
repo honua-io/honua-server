@@ -54,8 +54,12 @@ internal sealed partial class PostgresObservationStore
             ? await ReadExpandedCountsAsync(ctx, cancellationToken).ConfigureAwait(false)
             : new Dictionary<long, long>();
         var grouped = await ReadExpandedRowsAsync(ctx, cancellationToken).ConfigureAwait(false);
-        return BuildExpandedPages(ctx, grouped, counts);
+        return BuildExpandedPages(new ExpandedPageRequest(query, distinctParents), grouped, counts);
     }
+
+    internal readonly record struct ExpandedPageRequest(
+        SensorThingsExpandedEntityQuery Query,
+        long[] DistinctParents);
 
     private static async Task<Dictionary<long, long>> ReadExpandedCountsAsync(
         ExpandedBatchContext ctx,
@@ -149,24 +153,48 @@ internal sealed partial class PostgresObservationStore
         return command;
     }
 
-    private static Dictionary<long, SensorThingsEntityPage> BuildExpandedPages(
-        ExpandedBatchContext ctx,
+    internal static Dictionary<long, SensorThingsEntityPage> BuildExpandedPages(
+        ExpandedPageRequest request,
         Dictionary<long, List<JsonElement>> grouped,
         Dictionary<long, long> counts)
     {
-        var parents = ctx.DistinctParents;
-        var reachedLimit = grouped.Values.Sum(static rows => (long)rows.Count) >= ResolveOuterRowLimit(ctx.Query.MaxTotalEntities, parents.Length);
-        var lastRead = reachedLimit ? Array.FindLastIndex(parents, id => grouped[id].Count > 0) : parents.Length - 1;
+        var parents = request.DistinctParents;
+        var outerLimit = ResolveOuterRowLimit(request.Query.MaxTotalEntities, parents.Length);
+        var reachedLimit = outerLimit.HasValue
+            && grouped.Values.Sum(static rows => (long)rows.Count) >= outerLimit.Value;
+        var effectiveLastRead = reachedLimit
+            ? ResolveEffectiveLastRead(request, grouped, counts)
+            : parents.Length - 1;
         var pages = new Dictionary<long, SensorThingsEntityPage>(parents.Length);
         for (var index = 0; index < parents.Length; index++)
         {
             var isCounted = counts.TryGetValue(parents[index], out var count);
             pages[parents[index]] = new SensorThingsEntityPage(grouped[parents[index]], count)
             {
-                IsRead = index <= lastRead || (isCounted && count <= ctx.Query.Skip)
+                IsRead = index <= effectiveLastRead || (isCounted && count <= request.Query.Skip)
             };
         }
 
         return pages;
+    }
+
+    private static int ResolveEffectiveLastRead(
+        ExpandedPageRequest request,
+        Dictionary<long, List<JsonElement>> grouped,
+        Dictionary<long, long> counts)
+    {
+        var parents = request.DistinctParents;
+        var lastRead = Array.FindLastIndex(parents, id => grouped[id].Count > 0);
+        if (lastRead < 0)
+        {
+            return lastRead;
+        }
+
+        var lastParentId = parents[lastRead];
+        var lastRowCount = grouped[lastParentId].Count;
+        var lastParentComplete = lastRowCount >= request.Query.Top
+            || (counts.TryGetValue(lastParentId, out var totalCount)
+                && totalCount <= request.Query.Skip + lastRowCount);
+        return lastParentComplete ? lastRead : lastRead - 1;
     }
 }

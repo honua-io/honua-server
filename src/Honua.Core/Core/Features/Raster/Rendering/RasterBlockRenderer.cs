@@ -6,21 +6,34 @@ using Honua.Core.Features.Rasters.Warp;
 
 namespace Honua.Core.Features.Raster.Rendering;
 
+public readonly record struct RasterRenderInput(RasterBlock Block, RasterRenderSpec Spec, RasterBandSelection Held);
+
 // Draws a block of source samples as unpremultiplied RGBA. Every raster tile route with render parameters uses it,
 // whether its samples were stored on the tile grid, reprojected, exported by the database or sliced from an array.
 public static class RasterBlockRenderer
 {
     private const int BytesPerPixel = 4;
+    private const int CancellationCheckMask = 63;
 
     public static byte[] RenderRgba(RasterBlock block, RasterRenderSpec spec, RasterBandSelection held)
+        => RenderRgba(new RasterRenderInput(block, spec, held), CancellationToken.None);
+
+    public static byte[] RenderRgba(RasterRenderInput input, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(block);
-        ArgumentNullException.ThrowIfNull(spec);
-        var planes = RasterBandEvaluator.Evaluate(block, spec, held);
+        ArgumentNullException.ThrowIfNull(input.Block);
+        ArgumentNullException.ThrowIfNull(input.Spec);
+        cancellationToken.ThrowIfCancellationRequested();
+        var (block, spec, held) = input;
+        var planes = RasterBandEvaluator.Evaluate(input, cancellationToken);
         var rgba = new byte[checked(block.Mask.Length * BytesPerPixel)];
         var writer = SelectWriter(spec, planes);
         for (var pixel = 0; pixel < block.Mask.Length; pixel++)
         {
+            if ((pixel & CancellationCheckMask) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             var target = rgba.AsSpan(pixel * BytesPerPixel, BytesPerPixel);
             if (planes.IsVisible[pixel])
             {

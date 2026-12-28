@@ -21,6 +21,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         public NpgsqlTransaction? SharedMetadataTransaction { get; init; }
 
         public Guid? ConnectionId { get; init; }
+
+        public Guid? ForeignConnectionId { get; init; }
     }
 
     private sealed record DeletionMembership(IReadOnlySet<int> AllLayerIds, IReadOnlySet<int> DeletedLayerIds)
@@ -46,7 +48,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             SharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
                 .ConfigureAwait(false),
-            ConnectionId = request.ConnectionId
+            ConnectionId = request.ConnectionId,
+            ForeignConnectionId = databases.ForeignConnectionId
         };
         var plan = await PlanDeletionAsync(session, request, cancellationToken).ConfigureAwait(false);
         if (plan is null)
@@ -76,6 +79,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             return null;
         }
+
+        await RequireLayersOnRouteAsync(
+                session.Transaction,
+                new LayersOnRoute(session.ForeignConnectionId, membership.AllLayerIds),
+                cancellationToken)
+            .ConfigureAwait(false);
 
         var storageScope = await ResolveLayerStorageScopeAsync(session.Connection, session.Transaction,
             membership.AllLayerIds, request.ConnectionId, cancellationToken).ConfigureAwait(false) with
@@ -194,6 +203,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
             : null;
     }
 
+    internal static string ServiceOwnershipPredicate => """
+        COALESCE(
+            CASE
+                WHEN @foreignConnectionId IS NOT NULL THEN s.connection_id = @foreignConnectionId
+                ELSE s.connection_id IS NULL OR s.connection_id = @connectionId
+            END,
+            FALSE)
+        """;
+
+    internal static bool ReadServiceOwnershipResult(object? scalarValue) => scalarValue is true;
+
     // Locks the service row and its layers so a concurrent delete of a service sharing a layer
     // sees this one's outcome before deciding whether the layer is still shared. A service
     // registered to another connection is not found.
@@ -203,7 +223,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         var sql = $"""
-            SELECT s.connection_id IS NULL OR s.connection_id = @connectionId
+            SELECT {ServiceOwnershipPredicate}
             FROM {ServicesTable} s
             WHERE s.service_name = @serviceName
             FOR UPDATE;
@@ -220,11 +240,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             Value = session.ConnectionId is { } connectionId ? connectionId : DBNull.Value
         });
+        command.Parameters.Add(new NpgsqlParameter("@foreignConnectionId", NpgsqlTypes.NpgsqlDbType.Uuid)
+        {
+            Value = session.ForeignConnectionId is { } foreignConnectionId ? foreignConnectionId : DBNull.Value
+        });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var ownedByConnection = true;
         if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            ownedByConnection = reader.IsDBNull(0) || reader.GetBoolean(0);
+            ownedByConnection = ReadServiceOwnershipResult(reader.GetValue(0));
         }
 
         return ownedByConnection;
@@ -310,5 +334,79 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 sharedMetadataTransaction,
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private sealed class ExistingLayerConflictCheck
+    {
+        public required TablePublishValidationRequest Request { get; init; }
+        public MetadataV2Graph? ValidationGraph { get; init; }
+        public required string Schema { get; init; }
+        public required string Table { get; init; }
+        public string? GeometryType { get; init; }
+        public required List<TablePublishValidationCheck> Checks { get; init; }
+    }
+
+    private async Task<(MetadataV2Graph Graph, TablePublishValidationResult? Failure)> ValidateServiceForTablePublishAsync(
+        TablePublishValidationRequest request,
+        List<TablePublishValidationCheck> checks,
+        CancellationToken cancellationToken)
+    {
+        var serviceName = NormalizeServiceName(request.ServiceName);
+        var (validationGraph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
+        ValidateTenantAccess(validationGraph, serviceName, null, _tenantContext?.TenantId, null);
+        if (PublishedServiceOrganization.NewServiceNameProblem(validationGraph, serviceName, request.PublicName) is { } problem)
+        {
+            return (validationGraph, BuildValidationResult(
+                request, serviceName, null, null, null,
+                [.. checks, Error("service-name", problem, null, request.PublicName ?? serviceName)]));
+        }
+
+        return (validationGraph, null);
+    }
+
+    private async Task CheckExistingSourceLayerConflictAsync(
+        PublicationDatabases databases,
+        ExistingLayerConflictCheck context,
+        CancellationToken cancellationToken)
+    {
+        // A layer published from one geometry type of a mixed or generic table is keyed by its view.
+        var publishedFamily = context.Checks.Any(check => check.Code == "mixed-geometry" && check.Severity == SeverityWarning)
+            ? MixedGeometryFamily(context.Request.GeometryType) ?? MixedGeometryFamily(context.GeometryType)
+            : null;
+        var publishedTable = databases.PublishedTable ?? context.Table;
+        var layerTable = publishedFamily is null ? publishedTable : GeometryFamilyViews.ViewName(publishedTable, publishedFamily);
+        await AddExistingLayerCheckAsync(
+                databases.Catalog,
+                new SourceTableKey(databases.ForeignConnectionId, context.Schema, layerTable),
+                context.Checks,
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (context.ValidationGraph is not null)
+        {
+            RedactInaccessibleExistingLayerId(context.ValidationGraph, context.Request.ConnectionId, context.Checks);
+        }
+    }
+
+    private void RedactInaccessibleExistingLayerId(
+        MetadataV2Graph graph,
+        Guid? connectionId,
+        List<TablePublishValidationCheck> checks)
+    {
+        for (var i = 0; i < checks.Count; i++)
+        {
+            var check = checks[i];
+            if (check.Code != LayerConflictCheckCode
+                || check.Severity != SeverityError
+                || !int.TryParse(check.Actual, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var layerId))
+            {
+                continue;
+            }
+
+            if (SelectPublicationMetadata(graph, null, new HashSet<int> { layerId }, new LayerStorageScope(connectionId))
+                .Any(metadata => !MetadataV2TenantVisibility.IsVisibleToTenant(metadata.Tenant, _tenantContext?.TenantId)))
+            {
+                checks[i] = Error(check.Code, check.Message, check.Expected, null);
+            }
+        }
     }
 }

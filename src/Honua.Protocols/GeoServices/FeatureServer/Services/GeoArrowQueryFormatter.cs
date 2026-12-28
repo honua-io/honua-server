@@ -43,7 +43,7 @@ internal sealed class GeoArrowQueryFormatter
         GeoParquetQueryFormatter.EnsureSupportedCloudNativeGeometrySrid(includeGeometry, srid, "GeoArrow");
         GeoParquetQueryFormatter.EnsureSupportedCloudNativeGeometryMeasures(includeGeometry, returnM, "GeoArrow");
         var features = result.Items;
-        var runtimeFields = GeoParquetQueryFormatter.DetectRuntimeFields(features, resource);
+        var runtimeFields = GeoParquetQueryFormatter.DetectRuntimeFields(features, resource, cancellationToken);
         var includeAllFields = outFields == null || outFields.Length == 0 ||
                               (outFields.Length == 1 && outFields[0].Equals("*", StringComparison.Ordinal));
         if (!includeAllFields)
@@ -57,7 +57,13 @@ internal sealed class GeoArrowQueryFormatter
         if (includeGeometry)
         {
             (geometryArray, geometryTypes) = GeoParquetFeatureWriter.BuildGeoArrowGeometryArray(
-                features, srid, returnZ, returnM, geometryLimits);
+                features,
+                new GeoParquetFeatureWriter.GeoArrowGeometryOptions(srid, geometryLimits)
+                {
+                    ReturnZ = returnZ,
+                    ReturnM = returnM,
+                },
+                cancellationToken);
             if (resource.ReadGeometryType() == MetadataV2GeometryType.Mixed)
             {
                 // An untyped PostGIS geometry column cannot truthfully advertise the concrete
@@ -84,18 +90,17 @@ internal sealed class GeoArrowQueryFormatter
             RuntimeFields = runtimeFields,
             GeometryTypes = geometryTypes,
         });
-        var recordBatch = BuildRecordBatch(
-            features,
-            selectedFields,
-            objectIdFieldName,
-            includeGeometry,
-            srid,
-            geometryLimits,
-            returnZ,
-            returnM,
-            schema,
-            runtimeFields,
-            geometryArray);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var recordBatch = BuildRecordBatch(new ArrowBatchRequest
+        {
+            Features = features,
+            SelectedFields = selectedFields,
+            ObjectIdFieldName = objectIdFieldName,
+            IncludeGeometry = includeGeometry,
+            Schema = schema,
+            RuntimeFields = runtimeFields,
+            GeometryArray = geometryArray,
+        }, cancellationToken);
 
         using var stream = new MemoryStream();
         using (var writer = new ArrowStreamWriter(stream, schema, leaveOpen: true))
@@ -200,41 +205,43 @@ internal sealed class GeoArrowQueryFormatter
         return new Apache.Arrow.Field(field.Name, arrowType, field.Nullable);
     }
 
-    private static RecordBatch BuildRecordBatch(
-        IReadOnlyList<Feature> features,
-        List<MetadataV2Field> selectedFields,
-        string objectIdFieldName,
-        bool includeGeometry,
-        int outputSrid,
-        GeometryLimits geometryLimits,
-        bool returnZ,
-        bool returnM,
-        Apache.Arrow.Schema schema,
-        IReadOnlyList<(string name, IArrowType type)> runtimeFields,
-        BinaryArray? geometryArray)
+    private sealed class ArrowBatchRequest
     {
-        var arrays = new List<IArrowArray>(schema.FieldsList.Count);
+        public required IReadOnlyList<Feature> Features { get; init; }
+        public required List<MetadataV2Field> SelectedFields { get; init; }
+        public required string ObjectIdFieldName { get; init; }
+        public required bool IncludeGeometry { get; init; }
+        public required Apache.Arrow.Schema Schema { get; init; }
+        public required IReadOnlyList<(string name, IArrowType type)> RuntimeFields { get; init; }
+        public required BinaryArray? GeometryArray { get; init; }
+    }
 
-        foreach (var field in selectedFields)
+    private static RecordBatch BuildRecordBatch(ArrowBatchRequest request, CancellationToken cancellationToken)
+    {
+        var arrays = new List<IArrowArray>(request.Schema.FieldsList.Count);
+
+        foreach (var field in request.SelectedFields)
         {
-            var isObjectIdField = field.Name.Equals(objectIdFieldName, StringComparison.OrdinalIgnoreCase);
-            arrays.Add(BuildAttributeArray(features, field, isObjectIdField));
+            cancellationToken.ThrowIfCancellationRequested();
+            var isObjectIdField = field.Name.Equals(request.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase);
+            arrays.Add(BuildAttributeArray(request.Features, field, isObjectIdField));
         }
 
-        if (includeGeometry)
+        if (request.IncludeGeometry)
         {
-            arrays.Add(geometryArray ?? throw new InvalidOperationException(
+            arrays.Add(request.GeometryArray ?? throw new InvalidOperationException(
                 "GeoArrow geometry array was not built for a geometry-bearing response."));
         }
 
         // The exact selected runtime projection also built the schema; generated
         // geometry column names must never select an excluded attribute by name.
-        foreach (var (name, type) in runtimeFields)
+        foreach (var (name, type) in request.RuntimeFields)
         {
-            arrays.Add(BuildRuntimeArray(features, name, type));
+            cancellationToken.ThrowIfCancellationRequested();
+            arrays.Add(BuildRuntimeArray(request.Features, name, type));
         }
 
-        return new RecordBatch(schema, arrays, features.Count);
+        return new RecordBatch(request.Schema, arrays, request.Features.Count);
     }
 
     private static IArrowArray BuildRuntimeArray(

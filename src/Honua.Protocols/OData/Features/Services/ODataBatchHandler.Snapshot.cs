@@ -15,7 +15,7 @@ internal sealed partial class ODataBatchHandler
     private async Task<(Feature Existing, bool IsFirstMutation, ODataBatchResponseItem? Error)> ReadMutationSnapshotAsync(
         BatchMutationRead read, CancellationToken cancellationToken)
     {
-        var isFirst = !read.PreparedFeatures.TryGetValue((read.Layer.PublicLayerId, read.ObjectId), out var existing);
+        var isFirst = !read.PreparedFeatures.TryGetValue((read.Layer.StorageLayerId, read.ObjectId), out var existing);
         if (isFirst)
         {
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(read.Layer.Publication);

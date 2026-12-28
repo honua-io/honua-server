@@ -6,6 +6,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Configuration;
@@ -151,23 +152,50 @@ public sealed class McpAuditWave13Tests
     [InlineData("http503", "Service Unavailable")]
     [InlineData("timeout", "timed out")]
     [InlineData("network", "NameResolutionError")]
-    [InlineData("badjson", "invalid JSON")]
-    public async Task SearchStacCatalogTool_Failure_NamesEndpointHostAndReason(string mode, string expectedReason)
+    public async Task SearchStacCatalogTool_TransientFailure_NamesHostReasonAndIsRetryable(
+        string mode, string expectedReason)
     {
         var tool = CreateStacTool(_ => mode switch
         {
             "http503" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { ReasonPhrase = "Service Unavailable" },
             "timeout" => throw new TaskCanceledException("timeout"),
-            "network" => throw new HttpRequestException(HttpRequestError.NameResolutionError, "dns failed"),
+            _ => throw new HttpRequestException(HttpRequestError.NameResolutionError, "dns failed")
+        });
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        using var args = JsonDocument.Parse("""{"bbox":[-1,-1,1,1],"datetime":"2026-01-01T00:00:00Z"}""");
+
+        var ex = await Assert.ThrowsAsync<StacCatalogRequestException>(() =>
+            tool.InvokeAsync(context, args.RootElement.Clone(), CancellationToken.None));
+
+        ex.Message.Should().Contain("stac.example.test").And.Contain(expectedReason);
+        var mapped = McpErrorMapper.Map(ex);
+        mapped.Data!.Code.Should().Be(McpErrorMapper.Codes.Unavailable);
+        mapped.Data.Retryable.Should().BeTrue();
+        mapped.Message.Should().Contain("stac.example.test").And.Contain(expectedReason);
+    }
+
+    [UnitTheory]
+    [InlineData("http404", "Not Found")]
+    [InlineData("badjson", "invalid JSON")]
+    public async Task SearchStacCatalogTool_PermanentFailure_NamesHostReasonAndIsNotRetryable(
+        string mode, string expectedReason)
+    {
+        var tool = CreateStacTool(_ => mode switch
+        {
+            "http404" => new HttpResponseMessage(HttpStatusCode.NotFound) { ReasonPhrase = "Not Found" },
             _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{bad", Encoding.UTF8, "application/json") }
         });
         var context = McpTestFactory.AuthenticatedHttpContext();
         using var args = JsonDocument.Parse("""{"bbox":[-1,-1,1,1],"datetime":"2026-01-01T00:00:00Z"}""");
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var ex = await Assert.ThrowsAsync<StacCatalogRequestException>(() =>
             tool.InvokeAsync(context, args.RootElement.Clone(), CancellationToken.None));
 
         ex.Message.Should().Contain("stac.example.test").And.Contain(expectedReason);
+        var mapped = McpErrorMapper.Map(ex);
+        mapped.Data!.Code.Should().Be(McpErrorMapper.Codes.Unavailable);
+        mapped.Data.Retryable.Should().BeFalse();
+        mapped.Message.Should().Contain("stac.example.test").And.Contain(expectedReason);
     }
 
     private static SearchStacCatalogTool CreateStacTool(string responseJson)

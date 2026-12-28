@@ -350,6 +350,7 @@ public sealed partial class ReplicaSyncService
 
             var preconditions = ImmutableArray<FeatureEditPrecondition>.Empty;
             string? withheldEditsFailure = null;
+            string? layerFailure = null;
             if (bindManualReviewEdits && editsToApply.Count > 0)
             {
                 // Two kinds of edit cannot share the ordinary state-token binding used for uploaded
@@ -378,6 +379,7 @@ public sealed partial class ReplicaSyncService
                     anyFailure = true;
                     withheldEditsFailure =
                         "Some uploaded edits could not be applied under manual conflict review because they could not be bound to the state conflict detection observed: their target no longer exists, or the upload carries several operations for the same feature. Upload them again with one operation per feature, leaving out features that no longer exist.";
+                    layerFailure = withheldEditsFailure;
                     firstFailure ??= withheldEditsFailure;
                 }
 
@@ -409,8 +411,9 @@ public sealed partial class ReplicaSyncService
                 {
                     editsToApply.Clear();
                     anyFailure = true;
-                    firstFailure ??=
+                    layerFailure =
                         "Some last-write-wins conflict edits could not be applied because several operations target the same feature and cannot all be bound to the captured server state. Re-synchronize and retry the edits separately.";
+                    firstFailure ??= layerFailure;
                 }
                 else
                 {
@@ -425,7 +428,7 @@ public sealed partial class ReplicaSyncService
 
             using var uploadOrigin = ReplicaUploadOriginScope.Begin(request.ReplicaId);
             var applyResult = editsToApply.Count == 0
-                ? new ReplicaLayerApplyResult(layer.PublicLayerId, 0, 0, 0, Failed: false, FailureMessage: null)
+                ? new ReplicaLayerApplyResult(layer.PublicLayerId, 0, 0, 0, Failed: layerFailure is not null, FailureMessage: layerFailure)
                 : await editApplier
                     .ApplyAsync(
                         new ReplicaLayerEditBatch

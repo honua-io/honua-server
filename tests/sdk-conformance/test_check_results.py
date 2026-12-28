@@ -491,7 +491,7 @@ class RepositoryFilesTests(unittest.TestCase):
                     self.assertEqual(wrong(case, {**live, "readerLoaded": True}), {"rowCount", "orderedIdsSha256"})
 
     def test_a_missing_runner_names_a_scenario_of_the_sdk_and_excuses_nothing(self):
-        self.assertEqual(set(self.suite.sdks["dotnet"]["missingRunners"]), {"R16", "W10"})
+        self.assertEqual(set(self.suite.sdks["dotnet"]["missingRunners"]), {"W10"})
         for sdk, support in self.suite.sdks.items():
             cases = list(cases_for(self.suite, sdk))
             for scenario in support.get("missingRunners", {}):

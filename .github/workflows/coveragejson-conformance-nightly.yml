@@ -228,10 +228,14 @@ jobs:
             --expected-producer-sha "$GITHUB_SHA" \
             --expected-image-digest "$IMAGE_DIGEST"
 
-      - name: Explain scheduled observation awaiting candidate target wiring
+      - name: Record unwired not-run disposition
         if: inputs.base_url == ''
         run: |
-          echo '::notice::Scheduled CoverageJSON 1.0 nightly run validates the pin metadata and unit suite; the nightly certification dispatch supplies the live candidate inputs.'
+          set -euo pipefail
+          printf '### CoverageJSON 1.0 Conformance: NOT RUN\n\nNo live candidate `base_url` was supplied; failing closed rather than reporting green.\n' >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/conformance/covjson/validate_coveragejson.py not-run \
+            --output-dir coveragejson-conformance-results \
+            --reason "scheduled run without live candidate base_url"
 
       - name: Upload CoverageJSON 1.0 raw and normalized evidence
         if: always() && hashFiles('coveragejson-conformance-results/**') != ''

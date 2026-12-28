@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.ImageServer.Models;
@@ -57,18 +58,11 @@ internal sealed class ImageServerComputeTiePointsHandler
 
             // rasterId selects the source raster in the mosaic. When supplied it must be a valid
             // identifier; when omitted we resolve control points on the layer's primary raster.
-            var rasterId = raster.Id;
-            var rasterIdRaw = ImageServerRequestValues.GetString(values, "rasterId") ?? ImageServerRequestValues.GetString(values, "imageID");
-            if (!string.IsNullOrWhiteSpace(rasterIdRaw))
+            var (rasterId, rasterIdError) = await ResolveRequestedRasterIdAsync(
+                context, (layerId, raster.Id, values), cancellationToken).ConfigureAwait(false);
+            if (rasterIdError is not null)
             {
-                if (!long.TryParse(rasterIdRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedRasterId) ||
-                    parsedRasterId <= 0)
-                {
-                    ImageServerLog.InvalidComputeTiePointsParameters(_logger, layerId, "rasterId must be a positive integer.");
-                    return StandardErrorHelpers.CreateBadRequest(context, "rasterId must be a positive integer.");
-                }
-
-                rasterId = parsedRasterId;
+                return rasterIdError;
             }
 
             // Sensor metadata is keyed by raster id alone; the id must belong to the authorized layer.
@@ -133,6 +127,10 @@ internal sealed class ImageServerComputeTiePointsHandler
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is a top-level protocol request handler; any unexpected
         // failure must map to a generic 500 rather than crash the host or leak internals.
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -141,5 +139,34 @@ internal sealed class ImageServerComputeTiePointsHandler
             scope.RecordException(ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "ImageServer computeTiePoints failed.");
         }
+    }
+
+    private async Task<(long RasterId, IResult? Error)> ResolveRequestedRasterIdAsync(
+        HttpContext context,
+        (int LayerId, long DefaultRasterId, IReadOnlyDictionary<string, StringValues> Values) input,
+        CancellationToken cancellationToken)
+    {
+        var rasterIdRaw = ImageServerRequestValues.GetString(input.Values, "rasterId")
+            ?? ImageServerRequestValues.GetString(input.Values, "imageID");
+        if (string.IsNullOrWhiteSpace(rasterIdRaw))
+        {
+            return (input.DefaultRasterId, null);
+        }
+
+        var maskedFields = await ImageServerCatalogSecurity.TryResolveMasksAsync(context, input.LayerId, cancellationToken)
+            .ConfigureAwait(false);
+        if (ImageServerCatalogSecurity.IsMasked(maskedFields, "OBJECTID"))
+        {
+            return (0, StandardErrorHelpers.CreateBadRequest(context, "computeTiePoints references a masked catalog field."));
+        }
+
+        if (!long.TryParse(rasterIdRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedRasterId) ||
+            parsedRasterId <= 0)
+        {
+            ImageServerLog.InvalidComputeTiePointsParameters(_logger, input.LayerId, "rasterId must be a positive integer.");
+            return (0, StandardErrorHelpers.CreateBadRequest(context, "rasterId must be a positive integer."));
+        }
+
+        return (parsedRasterId, null);
     }
 }

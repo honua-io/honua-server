@@ -83,24 +83,17 @@ internal sealed class SnowflakeFeatureStore : IFeatureDataProvider, IFeatureRead
     {
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
 
-        // Probe one extra row when a Limit is requested so HasMoreResults is reported correctly
-        // without paying for a separate COUNT query. Guard against int.MaxValue overflow.
+        // Probe one extra row when a Limit is requested (including Limit = 0) so HasMoreResults
+        // is reported accurately without paying for a separate COUNT query on small final pages.
         var requestedLimit = query.Limit;
-        var probeQuery = requestedLimit is > 0 and < int.MaxValue
-            ? query with { Limit = requestedLimit.Value + 1 }
-            : query;
+        var probeQuery = FeatureQueryPageProbe.WithProbeRow(query);
 
         var sql = SnowflakeFeatureQueryBuilder.BuildSelectQuery(mapping, probeQuery, attributeColumns);
         var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
-        var hasMore = false;
-        if (requestedLimit is > 0 && features.Length > requestedLimit.Value)
-        {
-            hasMore = true;
-            features = features.RemoveAt(features.Length - 1);
-        }
+        (features, var hasMore) = FeatureQueryPageProbe.TrimProbeRow(requestedLimit, features);
 
-        var offset = query.Offset ?? 0;
+        var offset = Math.Max(0, query.Offset ?? 0);
         long exactMatchCount = features.Length;
         if (hasMore || offset > 0)
         {

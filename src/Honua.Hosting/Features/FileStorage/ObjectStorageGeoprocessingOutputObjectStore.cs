@@ -145,8 +145,11 @@ internal sealed class ObjectStorageGeoprocessingOutputObjectStore : IGeoprocessi
             return false;
         }
 
-        var expiresAt = _timeProvider.GetUtcNow().Add(duration).UtcTicks.ToString(CultureInfo.InvariantCulture);
-        var written = await ReplaceSidecarAsync(objectKey + ReadLeaseSuffix, expiresAt, cancellationToken)
+        var leaseKey = objectKey + ReadLeaseSuffix;
+        var existingBytes = await _storage.DownloadBytesAsync(leaseKey, cancellationToken).ConfigureAwait(false);
+        var existingText = existingBytes is null ? null : Encoding.ASCII.GetString(existingBytes);
+        var expiresAt = GeoprocessingReadLeaseExpiry.MonotonicExpiryTicks(existingText, _timeProvider.GetUtcNow().Add(duration));
+        var written = await ReplaceSidecarAsync(leaseKey, expiresAt, cancellationToken)
             .ConfigureAwait(false);
         return written && await _storage.ExistsAsync(objectKey, cancellationToken).ConfigureAwait(false);
     }

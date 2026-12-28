@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.IO.Compression;
-using Honua.Core.Configuration;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Microsoft.Extensions.Logging;
@@ -207,8 +206,7 @@ internal sealed partial class GdalVectorSourceReadJobExecutor(
         SourceStageRequest request,
         CancellationToken cancellationToken)
     {
-        var extracted = await ExtractZipSourceAsync(
-            request.SourceBytes, request.Workspace, request.SourceFormat, request.Options, cancellationToken).ConfigureAwait(false);
+        var extracted = await ExtractZipSourceAsync(request, cancellationToken).ConfigureAwait(false);
         if (extracted.Failure is not null)
         {
             return new StagedSourceDataset(string.Empty, [], $"Invalid source inputs: {extracted.Failure}");
@@ -238,144 +236,6 @@ internal sealed partial class GdalVectorSourceReadJobExecutor(
     private static bool IsZipArchive(byte[] bytes)
         => bytes.Length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B && bytes[2] == 0x03 && bytes[3] == 0x04;
 
-    private readonly record struct ZipExtraction(string DatasetPath, string? Failure);
-
-    private static async Task<ZipExtraction> ExtractZipSourceAsync(
-        byte[] zipBytes,
-        string workspace,
-        string sourceFormat,
-        GdalWorkerOptions opts,
-        CancellationToken cancellationToken)
-    {
-        // Already cancelled by the time unpack starts: do not create directories
-        // or write entry bytes. The caller lets this propagate as cancellation.
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var maxEntry = opts.MaxArchiveEntryBytes > 0
-            ? opts.MaxArchiveEntryBytes
-            : FileSizeConstants.FiveHundredMB;
-        var maxTotal = opts.MaxArchiveExtractedBytes > 0
-            ? opts.MaxArchiveExtractedBytes
-            : FileSizeConstants.OneGB;
-        var maxRatio = opts.MaxArchiveCompressionRatio > 1d
-            ? opts.MaxArchiveCompressionRatio
-            : 200d;
-        var maxEntries = opts.MaxArchiveEntries > 0
-            ? opts.MaxArchiveEntries
-            : 100_000;
-
-        // Second segment is a fixed relative literal, so it can never be rooted and
-        // silently discard workspace. The directory is created only after every
-        // entry name and declared budget has been accepted.
-        var extractRoot = Path.Join(workspace, "src");
-        var fullExtractRoot = Path.GetFullPath(extractRoot) + Path.DirectorySeparatorChar;
-
-        using var stream = new MemoryStream(zipBytes, writable: false);
-        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
-        if (archive.Entries.Count > maxEntries)
-        {
-            return new ZipExtraction(
-                string.Empty,
-                "Archive entry count " + archive.Entries.Count.ToString(CultureInfo.InvariantCulture)
-                + " exceeds maximum " + maxEntries.ToString(CultureInfo.InvariantCulture) + ".");
-        }
-
-        var declaredTotal = 0L;
-        foreach (var entry in archive.Entries)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var declaredFailure = ValidateDeclaredEntry(
-                entry, extractRoot, fullExtractRoot, maxEntry, maxTotal, maxRatio, ref declaredTotal);
-            if (declaredFailure is not null)
-            {
-                return new ZipExtraction(string.Empty, declaredFailure);
-            }
-        }
-
-        Directory.CreateDirectory(extractRoot);
-        var buffer = new byte[64 * 1024];
-        var writtenTotal = 0L;
-        foreach (var entry in archive.Entries)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (IsInvalidEntryName(entry.FullName))
-            {
-                return new ZipExtraction(string.Empty, "Archive contains invalid entry name.");
-            }
-
-            // FullName is attacker-controlled. Resolve and reject it here, in the
-            // method that writes, so a path that escapes the extraction root is
-            // never passed to a filesystem call.
-            string destination;
-            try
-            {
-                destination = Path.GetFullPath(Path.Join(extractRoot, entry.FullName));
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
-            {
-                return new ZipExtraction(string.Empty, "Archive contains path traversal.");
-            }
-
-            if (!destination.StartsWith(fullExtractRoot, StringComparison.Ordinal))
-            {
-                return new ZipExtraction(string.Empty, "Archive contains path traversal.");
-            }
-
-            if (IsDirectoryEntry(entry))
-            {
-                Directory.CreateDirectory(destination);
-                continue;
-            }
-
-            var parent = Path.GetDirectoryName(destination);
-            if (!string.IsNullOrEmpty(parent))
-            {
-                Directory.CreateDirectory(parent);
-            }
-
-            try
-            {
-                await using var entryStream = entry.Open();
-                await using var output = new FileStream(
-                    destination, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true);
-                var entryWritten = 0L;
-                while (true)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var read = await entryStream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-                    if (read <= 0)
-                    {
-                        break;
-                    }
-
-                    entryWritten += read;
-                    if (entryWritten > maxEntry)
-                    {
-                        return new ZipExtraction(string.Empty, UncompressedSizeMessage(entry.FullName, maxEntry));
-                    }
-
-                    if (read > maxTotal - writtenTotal)
-                    {
-                        return new ZipExtraction(string.Empty, TotalUncompressedMessage(maxTotal));
-                    }
-
-                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                    writtenTotal += read;
-                }
-            }
-            catch (InvalidDataException)
-            {
-                return new ZipExtraction(string.Empty, "Archive entry could not be read.");
-            }
-        }
-
-        var dataset = DiscoverDataset(extractRoot, sourceFormat);
-        return new ZipExtraction(dataset, await RefuseUntrustedArchiveFilesAsync(dataset, extractRoot, cancellationToken).ConfigureAwait(false));
-    }
-
-    // Scan every extracted file OGR may open (the dataset, sidecar/companion files,
-    // and every member inside a FileGDB directory). Non-OGR QGIS project files (.qgs)
-    // outside a .gdb directory are skipped when they are not the selected dataset.
     private static async Task<string?> RefuseUntrustedArchiveFilesAsync(
         string dataset, string extractRoot, CancellationToken cancellationToken)
     {
@@ -398,19 +258,9 @@ internal sealed partial class GdalVectorSourceReadJobExecutor(
     }
 
     private static bool ShouldScanExtractedFile(string file, string dataset)
-    {
-        if (string.Equals(file, dataset, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (IsInsideDirectory(file, dataset))
-        {
-            return true;
-        }
-
-        return !string.Equals(Path.GetExtension(file), ".qgs", StringComparison.OrdinalIgnoreCase);
-    }
+        => string.Equals(file, dataset, StringComparison.Ordinal)
+            || IsInsideDirectory(file, dataset)
+            || !string.Equals(Path.GetExtension(file), ".qgs", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsInsideDirectory(string file, string directory)
     {
@@ -425,103 +275,54 @@ internal sealed partial class GdalVectorSourceReadJobExecutor(
         return file.StartsWith(prefix, StringComparison.Ordinal);
     }
 
-    private static string? ValidateDeclaredEntry(
-        ZipArchiveEntry entry,
-        string extractRoot,
-        string fullExtractRoot,
-        long maxEntry,
-        long maxTotal,
-        double maxRatio,
-        ref long declaredTotal)
+    private static string DiscoverDataset(string extractRoot, string sourceFormat)
     {
-        if (!TryResolveEntryDestination(entry.FullName, extractRoot, fullExtractRoot, out _, out var nameFailure))
+        var gdb = Directory
+            .EnumerateDirectories(extractRoot, "*.gdb", SearchOption.AllDirectories)
+            .FirstOrDefault();
+        if (gdb is not null)
         {
-            return nameFailure;
+            return gdb;
         }
 
-        if (entry.Length < 0 || entry.CompressedLength < 0)
-        {
-            return "Archive entry '" + entry.FullName + "' has an invalid size.";
-        }
+        var preferred = GdalVectorDriverAllowlist.ResolveFormat(sourceFormat)?.Extension;
+        var candidates = new[] { preferred, ".shp", ".gml", ".kml", ".gpkg", ".fgb", ".tab", ".geojson", ".json" }
+            .Where(e => e is not null)
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
-        if (entry.Length > maxEntry)
-        {
-            return UncompressedSizeMessage(entry.FullName, maxEntry);
-        }
-
-        if (entry.Length > maxTotal - declaredTotal)
-        {
-            return TotalUncompressedMessage(maxTotal);
-        }
-
-        if (entry.Length > 0)
-        {
-            if (entry.CompressedLength <= 0)
-            {
-                return "Archive entry '" + entry.FullName + "' has invalid compressed size.";
-            }
-
-            var ratio = (double)entry.Length / entry.CompressedLength;
-            if (ratio > maxRatio)
-            {
-                return "Archive entry '" + entry.FullName + "' exceeds maximum compression ratio ("
-                    + maxRatio.ToString(CultureInfo.InvariantCulture) + ").";
-            }
-        }
-
-        declaredTotal += entry.Length;
-        return null;
+        return candidates
+            .Select(candidate => Directory
+                .EnumerateFiles(extractRoot, "*" + candidate, SearchOption.AllDirectories)
+                .FirstOrDefault())
+            .FirstOrDefault(match => match is not null) ?? string.Empty;
     }
-
-    private static string UncompressedSizeMessage(string fullName, long maxEntry)
-        => "Archive entry '" + fullName + "' exceeds maximum uncompressed size ("
-            + maxEntry.ToString(CultureInfo.InvariantCulture) + " bytes).";
-
-    private static string TotalUncompressedMessage(long maxTotal)
-        => "Archive extraction exceeds maximum total uncompressed size ("
-            + maxTotal.ToString(CultureInfo.InvariantCulture) + " bytes).";
 
     private static bool IsDirectoryEntry(ZipArchiveEntry entry)
         => string.IsNullOrEmpty(entry.Name)
             || entry.FullName.EndsWith('/')
             || entry.FullName.EndsWith('\\');
 
-    private static bool TryResolveEntryDestination(
-        string fullName,
-        string extractRoot,
-        string fullExtractRoot,
-        out string destination,
-        out string? failure)
+    private static EntryDestinationResult ResolveEntryDestination(string fullName, ZipExtractionTarget target)
     {
-        destination = string.Empty;
         if (IsInvalidEntryName(fullName))
         {
-            failure = "Archive contains invalid entry name.";
-            return false;
+            return new EntryDestinationResult(string.Empty, "Archive contains invalid entry name.");
         }
 
+        string destination;
         try
         {
-            // fullName is attacker-influenced and can be rooted, which would make
-            // Path.Join discard extractRoot. GetFullPath plus the prefix check is
-            // the containment guard; invalid names are rejected above first.
-            destination = Path.GetFullPath(Path.Join(extractRoot, fullName));
+            destination = Path.GetFullPath(Path.Join(target.ExtractRoot, fullName));
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
         {
-            failure = "Archive contains path traversal.";
-            return false;
+            return new EntryDestinationResult(string.Empty, "Archive contains path traversal.");
         }
 
-        if (!destination.StartsWith(fullExtractRoot, StringComparison.Ordinal))
-        {
-            destination = string.Empty;
-            failure = "Archive contains path traversal.";
-            return false;
-        }
-
-        failure = null;
-        return true;
+        return destination.StartsWith(target.FullExtractRoot, StringComparison.Ordinal)
+            ? new EntryDestinationResult(destination, Failure: null)
+            : new EntryDestinationResult(string.Empty, "Archive contains path traversal.");
     }
 
     private static bool IsInvalidEntryName(string fullName)
@@ -535,49 +336,13 @@ internal sealed partial class GdalVectorSourceReadJobExecutor(
         for (var i = 0; i < parts.Length; i++)
         {
             var part = parts[i];
-            if (part.Length == 0)
-            {
-                if (i != parts.Length - 1)
-                {
-                    return true;
-                }
-
-                continue;
-            }
-
-            if (part is "." or "..")
+            if (part.Length == 0 ? i != parts.Length - 1 : part is "." or "..")
             {
                 return true;
             }
         }
 
         return false;
-    }
-
-    private static string DiscoverDataset(string extractRoot, string sourceFormat)
-    {
-        // A FileGDB is a directory ending in .gdb; OGR opens the directory.
-        var gdb = Directory
-            .EnumerateDirectories(extractRoot, "*.gdb", SearchOption.AllDirectories)
-            .FirstOrDefault();
-        if (gdb is not null)
-        {
-            return gdb;
-        }
-
-        // Otherwise find the first recognized single-file vector dataset. Prefer the
-        // hinted extension, then fall back to the common single-file vector formats.
-        var preferred = GdalVectorDriverAllowlist.ResolveFormat(sourceFormat)?.Extension;
-        var candidates = new[] { preferred, ".shp", ".gml", ".kml", ".gpkg", ".fgb", ".tab", ".geojson", ".json" }
-            .Where(e => e is not null)
-            .Cast<string>()
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-
-        return candidates
-            .Select(candidate => Directory
-                .EnumerateFiles(extractRoot, "*" + candidate, SearchOption.AllDirectories)
-                .FirstOrDefault())
-            .FirstOrDefault(match => match is not null) ?? string.Empty;
     }
 
     private static partial class Log

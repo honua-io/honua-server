@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
@@ -82,6 +83,18 @@ internal static class SceneToolProjection
             Capabilities = resolution.Capabilities,
             Auth = ToAuth(resolution.RequiresAuthentication, resolution.AuthSchemes)
         };
+
+    public static async Task<(ISceneCatalogReader Reader, SceneCatalogEntry Entry)> LoadReadableSceneAsync(
+        HttpContext httpContext,
+        string sceneId,
+        CancellationToken cancellationToken)
+    {
+        var catalogReader = httpContext.RequestServices.GetRequiredService<ISceneCatalogReader>();
+        var entry = await catalogReader.FindActiveAsync(sceneId.Trim(), cancellationToken).ConfigureAwait(false)
+            ?? throw new GeoprocessingNotFoundException($"Scene '{sceneId}' was not found.");
+        EnsureReadable(httpContext, entry);
+        return (catalogReader, entry);
+    }
 
     public static void EnsureReadable(HttpContext httpContext, SceneCatalogEntry entry)
     {

@@ -387,4 +387,38 @@ public sealed class BoundedGeometryAndFilterHardeningTests
         schema.TryGetFieldType(fieldName, out var fieldType).Should().BeTrue();
         fieldType.Should().Be(MetadataV2FieldType.BigInteger);
     }
+
+    [UnitTheory]
+    [InlineData("created")]
+    [InlineData("updated")]
+    [InlineData("created_at")]
+    [InlineData("updated_at")]
+    [InlineData("shape")]
+    [InlineData("layer_id")]
+    public void FilterFieldSchema_DeclaredFieldMatchingBuiltInName_UsesDeclaredType(string fieldName)
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = fieldName, Type = MetadataV2FieldType.String }]
+        };
+        var schema = FilterFieldSchema.From(resource);
+
+        schema.TryGetFieldType(fieldName, out var fieldType).Should().BeTrue();
+        fieldType.Should().Be(MetadataV2FieldType.String);
+    }
+
+    [UnitTheory]
+    [InlineData("created", MetadataV2FieldType.DateTime)]
+    [InlineData("updated", MetadataV2FieldType.DateTime)]
+    [InlineData("created_at", MetadataV2FieldType.DateTime)]
+    [InlineData("updated_at", MetadataV2FieldType.DateTime)]
+    [InlineData("shape", MetadataV2FieldType.Geometry)]
+    [InlineData("layer_id", MetadataV2FieldType.Integer)]
+    public void FilterFieldSchema_UndeclaredBuiltInName_UsesBuiltInType(string fieldName, MetadataV2FieldType expected)
+    {
+        var schema = FilterFieldSchema.From(new MetadataV2Object());
+
+        schema.TryGetFieldType(fieldName, out var fieldType).Should().BeTrue();
+        fieldType.Should().Be(expected);
+    }
 }

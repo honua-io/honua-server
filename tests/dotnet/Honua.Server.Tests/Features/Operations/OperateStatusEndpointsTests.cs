@@ -59,6 +59,7 @@ public sealed class OperateStatusEndpointsTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        response.Headers.CacheControl?.NoStore.Should().BeTrue();
 
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var root = json.RootElement;

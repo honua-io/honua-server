@@ -8,7 +8,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
-[Collection("Unit")]
 public sealed class PostgresRasterStoreStretchBoundsTests
 {
     private static readonly RasterStretch AutoStretch = new() { StretchType = RasterStretchType.MinMax };

@@ -6,6 +6,7 @@ using System.Globalization;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -17,6 +18,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<PostgresRasterMapRenderer> _logger;
     private readonly MapRenderTables _tables;
+    private readonly string _rasterStatisticsTable;
 
     public PostgresRasterMapRenderer(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -27,6 +29,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         _tables = new MapRenderTables(SchemaSearchPath.QualifyTable("raster_data", schemaName), new RasterBlockSql(schemaName));
+        _rasterStatisticsTable = SchemaSearchPath.QualifyTable("raster_statistics", schemaName);
     }
 
     public async Task<RasterResult> RenderCollectionMapAsync(int layerId, MapRenderRequest request, CancellationToken cancellationToken = default)
@@ -46,8 +49,17 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         throw new NotSupportedException("Style-based rendering is not currently supported for raster map output.");
     }
 
-    internal static MapRenderSql BuildRenderSql(MapRenderTables tables, int[] layerIds, MapRenderRequest request)
+    internal static MapRenderSql BuildRenderSql(
+        MapRenderTables tables,
+        int[] layerIds,
+        MapRenderRequest request)
         => PostgresRasterMapSqlBuilder.BuildRenderSql(tables, layerIds, request);
+
+    internal static MapRenderSql BuildRenderSql(
+        MapRenderTables tables,
+        int[] layerIds,
+        (MapRenderRequest Request, IReadOnlyList<StretchBounds>? StretchBounds) render)
+        => PostgresRasterMapSqlBuilder.BuildRenderSql(tables, layerIds, render);
 
     private async Task<RasterResult> RenderMapAsync(int[] layerIds, MapRenderRequest request, CancellationToken cancellationToken)
     {
@@ -57,8 +69,11 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
             return CreateEmptyResult(request, contentType, request.Crs);
         }
 
-        var renderSql = PostgresRasterMapSqlBuilder.BuildRenderSql(_tables, layerIds, request);
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var stretchBounds = request.Format is RasterFormat.PNG or RasterFormat.JPEG
+            ? await ReadDisplayStretchBoundsAsync(connection, layerIds, cancellationToken).ConfigureAwait(false)
+            : null;
+        var renderSql = PostgresRasterMapSqlBuilder.BuildRenderSql(_tables, layerIds, (request, stretchBounds));
         await using var command = connection.CreateCommand();
         command.CommandText = renderSql.CommandText;
         foreach (var (name, value) in renderSql.Parameters)
@@ -144,6 +159,49 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
             Height = request.Height,
             Srid = srid
         };
+
+    private string ReadDisplayStretchBoundsSql() => $"""
+        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value)
+        FROM {_rasterStatisticsTable} rs
+        INNER JOIN {_tables.RasterData} rd ON rd.id = rs.raster_data_id
+        WHERE rd.layer_id = ANY(@layerIds)
+        GROUP BY rs.band_number
+        ORDER BY rs.band_number
+        """;
+
+    private async Task<IReadOnlyList<StretchBounds>?> ReadDisplayStretchBoundsAsync(
+        DbConnection connection,
+        int[] layerIds,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = ReadDisplayStretchBoundsSql();
+            AddParameter(command, "@layerIds", layerIds);
+
+            var stats = new List<RasterStatistics>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (!reader.IsDBNull(1) && !reader.IsDBNull(2))
+                {
+                    stats.Add(new RasterStatistics { Band = reader.GetInt32(0), MinValue = reader.GetDouble(1), MaxValue = reader.GetDouble(2) });
+                }
+            }
+
+            if (stats.Count == 0)
+            {
+                return null;
+            }
+
+            return DefaultDisplayStretch.Resolve(stats.Count > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
+        {
+            return null;
+        }
+    }
 
     private static bool IsRasterStorageUnavailable(PostgresException exception)
         => exception.SqlState == PostgresErrorCodes.UndefinedTable &&

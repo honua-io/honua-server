@@ -219,6 +219,23 @@ public sealed class CogTileRenderSpecTests
         => CogRenderedTileEncoder.ToBlock(new byte[3], CreateMetadata(width: 2, height: 2, bandCount: 1), new RasterRenderSpec { IsDefault = false })
             .Should().BeNull();
 
+    // protects=cancelling a tile request cancels pixel rendering in CogRenderedTileEncoder.Encode; fails_when=the token is dropped.
+    [UnitTest]
+    public void Encode_CancelledToken_ThrowsOperationCanceledException()
+    {
+        var metadata = CreateMetadata(width: 2, height: 2, bandCount: 1);
+        var spec = new RasterRenderSpec { IsDefault = false, Bands = [1] };
+        var block = CogRenderedTileEncoder.ToBlock([10, 20, 30, 40], metadata, spec)!;
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var act = () => CogRenderedTileEncoder.Encode(
+            new CogRenderedTileRequest(block, metadata, (spec, CogTileOutputFormat.Png)),
+            cts.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
     [UnitTest]
     public void DecodeAndFormat_JpegTileWithExpression_DecodesBeforeRendering()
     {

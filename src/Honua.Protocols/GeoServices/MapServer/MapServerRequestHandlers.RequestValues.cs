@@ -9,7 +9,7 @@ namespace Honua.Protocols.GeoServices.MapServer;
 
 internal static partial class MapServerEndpoints
 {
-    private static async Task<(Dictionary<string, StringValues>? Values, string? Error)> TryReadMapServerRequestValuesAsync(HttpContext context)
+    internal static async Task<(Dictionary<string, StringValues>? Values, string? Error)> TryReadMapServerRequestValuesAsync(HttpContext context)
     {
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var values = GeoServicesRequestValueHelpers.ToCaseInsensitiveDictionary(context.Request.Query);
@@ -19,7 +19,10 @@ internal static partial class MapServerEndpoints
             return (values, null);
         }
 
-        if (!context.Request.HasFormContentType && (context.Request.ContentLength is null or 0))
+        var hasContentType = !string.IsNullOrWhiteSpace(context.Request.ContentType);
+        if (!context.Request.HasFormContentType &&
+            (context.Request.ContentLength == 0 ||
+             (context.Request.ContentLength is null && !hasContentType)))
         {
             return (values, null);
         }

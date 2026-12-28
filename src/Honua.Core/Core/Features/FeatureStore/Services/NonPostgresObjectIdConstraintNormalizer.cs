@@ -97,7 +97,7 @@ internal static partial class NonPostgresObjectIdConstraintNormalizer
     private static FeatureQuery? LiftObjectIdList(FeatureQuery query, string providerLabel, string? primaryKeyColumn)
     {
         var whereIsBlank = string.IsNullOrWhiteSpace(query.Where);
-        var whereIsNoOp = !whereIsBlank && NoOpWhereRegex().IsMatch(query.Where!);
+        var whereIsNoOp = !whereIsBlank && IsNoOpWhere(query.Where!);
         if (query.SqlFilter is not { } sqlFilter
             || !(whereIsBlank || whereIsNoOp)
             || !TryReadObjectIdInList(sqlFilter.Sql, sqlFilter.Parameters, startIndex: 0, primaryKeyColumn, out var objectIds))
@@ -273,10 +273,121 @@ internal static partial class NonPostgresObjectIdConstraintNormalizer
         }
     }
 
-    [GeneratedRegex(
-        @"^\s*(?:\(*\s*)*(?:1\s*=\s*1|TRUE)(?:\s*\))*\s*(?:AND\s*(?:\(*\s*)*(?:1\s*=\s*1|TRUE)(?:\s*\))*\s*)*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex NoOpWhereRegex();
+    internal static bool IsNoOpWhere(string where)
+    {
+        var span = where.AsSpan();
+        var pos = 0;
+        var depth = 0;
+        while (true)
+        {
+            (pos, depth) = ConsumeOpeningParens(span, pos, depth);
+            pos = ConsumeNoOpAtom(span, pos);
+            if (pos < 0)
+            {
+                return false;
+            }
+
+            (pos, depth) = ConsumeClosingParens(span, pos, depth);
+            if (depth < 0)
+            {
+                return false;
+            }
+
+            pos = SkipWhitespace(span, pos);
+            if (pos == span.Length)
+            {
+                return depth == 0;
+            }
+
+            pos = ConsumeKeyword(span, pos, "AND");
+            if (pos < 0)
+            {
+                return false;
+            }
+        }
+    }
+
+    private static (int Pos, int Depth) ConsumeOpeningParens(ReadOnlySpan<char> span, int pos, int depth)
+    {
+        pos = SkipWhitespace(span, pos);
+        while (pos < span.Length && span[pos] == '(')
+        {
+            depth++;
+            pos = SkipWhitespace(span, pos + 1);
+        }
+
+        return (pos, depth);
+    }
+
+    private static (int Pos, int Depth) ConsumeClosingParens(ReadOnlySpan<char> span, int pos, int depth)
+    {
+        pos = SkipWhitespace(span, pos);
+        while (pos < span.Length && span[pos] == ')')
+        {
+            depth--;
+            if (depth < 0)
+            {
+                return (pos, depth);
+            }
+
+            pos = SkipWhitespace(span, pos + 1);
+        }
+
+        return (pos, depth);
+    }
+
+    private static int ConsumeNoOpAtom(ReadOnlySpan<char> span, int pos)
+    {
+        var afterTrue = ConsumeKeyword(span, pos, "TRUE");
+        return afterTrue >= 0 ? afterTrue : ConsumeOneEqualsOne(span, pos);
+    }
+
+    private static int ConsumeOneEqualsOne(ReadOnlySpan<char> span, int pos)
+    {
+        pos = SkipWhitespace(span, pos);
+        if (pos >= span.Length || span[pos] != '1')
+        {
+            return -1;
+        }
+
+        pos = SkipWhitespace(span, pos + 1);
+        if (pos >= span.Length || span[pos] != '=')
+        {
+            return -1;
+        }
+
+        pos = SkipWhitespace(span, pos + 1);
+        if (pos >= span.Length || span[pos] != '1')
+        {
+            return -1;
+        }
+
+        pos++;
+        return pos >= span.Length || (!char.IsLetterOrDigit(span[pos]) && span[pos] != '_') ? pos : -1;
+    }
+
+    private static int ConsumeKeyword(ReadOnlySpan<char> span, int pos, string keyword)
+    {
+        pos = SkipWhitespace(span, pos);
+        if (span.Length - pos < keyword.Length ||
+            !span.Slice(pos, keyword.Length).Equals(keyword, StringComparison.OrdinalIgnoreCase))
+        {
+            return -1;
+        }
+
+        var end = pos + keyword.Length;
+        return end >= span.Length || (!char.IsLetterOrDigit(span[end]) && span[end] != '_') ? end : -1;
+    }
+
+    private static int SkipWhitespace(ReadOnlySpan<char> span, int pos)
+    {
+        while (pos < span.Length && char.IsWhiteSpace(span[pos]))
+        {
+            pos++;
+        }
+
+        return pos;
+    }
 
     [GeneratedRegex(
         @"^(?<left>.+?)\s+(?<negated>NOT\s+)?IN\s*\(\s*(?<ph>@p\d+(?:\s*,\s*@p\d+)*)\s*\)\s*\z",

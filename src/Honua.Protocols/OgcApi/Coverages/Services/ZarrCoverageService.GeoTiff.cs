@@ -325,20 +325,13 @@ internal sealed partial class ZarrCoverageService
         ZarrGeoTiffCoverageRequest request,
         RasterExtent window)
     {
-        if (!ZarrTileSlicePlanner.TryPlan(
-                metadata,
-                request.Variable,
-                new ZarrTileBounds(window.XMin, window.YMin, window.XMax, window.YMax),
-                request.DateTime,
-                request.SliceIndex,
-                MaxGeoTiffReadBytes,
-                out var slice,
-                out var planError))
+        var planned = PlanGeoTiffSlice(metadata, request, window);
+        if (planned.Plan is not { } slice)
         {
-            return (null, null, planError);
+            return (null, null, planned.Error);
         }
 
-        var dimensions = ResolveGeoTiffDimensions(request.ScaleSize, window, slice!);
+        var dimensions = ResolveGeoTiffDimensions(request.ScaleSize, window, slice);
         if (dimensions is null)
         {
             return (null, null, "The GeoTIFF output dimensions are invalid or non-finite.");

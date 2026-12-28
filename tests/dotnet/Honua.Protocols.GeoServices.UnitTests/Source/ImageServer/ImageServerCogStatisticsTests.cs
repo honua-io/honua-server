@@ -419,6 +419,23 @@ public sealed class ImageServerCogStatisticsTests
         result.Statistics[0].ValidPixelCount.Should().Be(TileSize * TileSize);
     }
 
+    [UnitTest]
+    public void Compute_WhenCancelled_ThrowsOperationCanceledException()
+    {
+        var registration = Registration() with
+        {
+            Metadata = Registration().Metadata! with { BandCount = 1 },
+        };
+        var samples = Enumerable.Repeat((byte)42, TileSize * TileSize).ToArray();
+        var block = new ImageServerCogStatistics.CogPixelBlock(new(0, registration, new(11, 327, 791)), samples, []);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var act = () => ImageServerCogStatistics.Compute([block], ([1], 4), cts.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
     private async Task<ComputeStatisticsHistogramsResponse> ComputeAsync(Dictionary<string, StringValues> values)
     {
         var result = await StatisticsHandler().ComputeAsync(CreateContext(), 1, values, CancellationToken.None);

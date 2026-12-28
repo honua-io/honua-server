@@ -39,7 +39,7 @@ internal sealed class DbfStructure
     }
 
     // Numeric fields in which some value is written with a comma; the shapefile library would read "1,50" as 150.
-    public IReadOnlyList<DbfField> FieldsWithCommas(string dbfPath)
+    public IReadOnlyList<DbfField> FieldsWithCommas(string dbfPath, CancellationToken cancellationToken = default)
     {
         var numeric = Fields.Where(field => field.IsNumeric).ToList();
         if (numeric.Count == 0)
@@ -53,6 +53,7 @@ internal sealed class DbfStructure
         var flagged = new List<DbfField>();
         for (var index = 0; index < Header.RecordCount && numeric.Count > 0; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             dbf.ReadExactly(record);
             for (var fieldIndex = numeric.Count - 1; fieldIndex >= 0; fieldIndex--)
             {

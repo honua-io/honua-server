@@ -317,7 +317,8 @@ public static partial class OgcMapsEndpoints
         var accessibleResources = new List<MetadataV2Object>();
         foreach (var entry in OgcMapsResourceResolver
             .EnumerateDatasetEntries(snapshot, logger, TenantScopeHelpers.ResolveRequestTenantId(context))
-            .Where(static entry => OgcMapsResourceResolver.IsProtocolEnabled(entry.Service, OgcApiMapsProtocol))
+            .Where(static entry => OgcMapsResourceResolver.IsProtocolEnabled(
+                entry.Service, entry.Source?.Publication, OgcApiMapsProtocol))
             .OrderBy(static entry => entry.LayerId))
         {
             if (await AccessPolicyHelpers.IsResourceAccessibleAsync(

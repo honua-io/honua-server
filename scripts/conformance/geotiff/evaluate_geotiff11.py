@@ -270,11 +270,15 @@ def build_evidence(request: EvidenceRequest) -> dict:
     operations = [_evaluate_operation(op, ctx) for op in request.config["operations"]]
     applicable = [op for op in operations if op["applicability"] == "applicable"]
     all_applicable_passed = bool(applicable) and all(op["verdict"] == "pass" for op in applicable)
+    execution_status = "not-run" if request.results_dir is None else ("pass" if all_applicable_passed else "fail")
+    unwired_reason = "no live candidate base_url supplied" if request.results_dir is None else None
     return {
         "schema": EVIDENCE_SCHEMA,
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "mode": request.config["mode"],
         "releaseRequired": request.config["releaseRequired"],
+        "executionStatus": execution_status,
+        "unwiredReason": unwired_reason,
         "configDigest": request.config_digest,
         "ets": {
             "repository": request.config["ets"]["repository"],
@@ -302,6 +306,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--source-sha")
     parser.add_argument("--candidate-cut-at")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--allow-unwired", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -334,7 +339,9 @@ def main(argv: list[str] | None = None) -> int:
         args.output.write_text(rendered, encoding="utf-8")
     else:
         print(rendered, end="")
-    return 0 if evidence["allApplicablePassed"] or (config["mode"] == "diagnostic" and args.results_dir is None) else 1
+    if evidence["executionStatus"] == "not-run":
+        return 0 if args.allow_unwired else 1
+    return 0 if evidence["allApplicablePassed"] else 1
 
 
 if __name__ == "__main__":

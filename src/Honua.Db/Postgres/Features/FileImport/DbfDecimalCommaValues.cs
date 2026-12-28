@@ -20,10 +20,10 @@ internal sealed class DbfDecimalCommaValues : IDisposable
     private readonly DbfStructure _structure;
     private readonly IReadOnlyList<DbfStructure.DbfField> _fields;
 
-    public DbfDecimalCommaValues(string dbfPath, DbfStructure structure)
+    public DbfDecimalCommaValues(string dbfPath, DbfStructure structure, CancellationToken cancellationToken = default)
     {
         _structure = structure;
-        _fields = structure.FieldsWithCommas(dbfPath);
+        _fields = structure.FieldsWithCommas(dbfPath, cancellationToken);
         _dbf = _fields.Count == 0 ? null : File.OpenRead(dbfPath);
     }
 
