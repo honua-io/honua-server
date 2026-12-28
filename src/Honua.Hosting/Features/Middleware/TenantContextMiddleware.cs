@@ -157,27 +157,64 @@ internal sealed class TenantContextMiddleware(
         await InvokeNextWithTenantTelemetryAsync(context, tenant).ConfigureAwait(false);
     }
 
+    private enum TenantHeaderReadStatus
+    {
+        Absent,
+        Valid,
+        Invalid,
+    }
+
     // 1. Header override (admin-only). Evaluate first so a logged-in admin can target
     //    a specific tenant explicitly even if they also carry a tid claim.
     private async Task<bool> TryHandleHeaderOverrideAsync(HttpContext context, RequestTenantContext tenantContext)
     {
-        if (!TryReadHeader(context, out var headerTenantId))
+        var headerStatus = TryReadHeader(context, out var headerTenantId);
+        if (headerStatus == TenantHeaderReadStatus.Absent)
         {
             return false;
         }
 
         var principal = context.User;
-        var isAuthenticated = principal?.Identity?.IsAuthenticated == true;
         var path = context.Request.Path.Value;
-        if (isAuthenticated && PrincipalHasMultiTenantAdminRole(principal!))
+        if (headerStatus == TenantHeaderReadStatus.Invalid)
+        {
+            await WriteInvalidHeaderDenialAsync(context, principal).ConfigureAwait(false);
+            return true;
+        }
+
+        if (principal?.Identity?.IsAuthenticated == true && PrincipalHasMultiTenantAdminRole(principal))
         {
             tenantContext.Set(headerTenantId, TenantContextSource.Header);
-            CanonicalSecurityActor.StampRequestBinding(principal!, headerTenantId);
+            CanonicalSecurityActor.StampRequestBinding(principal, headerTenantId);
             TenantContextLog.HeaderOverrideAccepted(_logger, GetPrincipalIdentifier(principal), headerTenantId, path);
             await InvokeNextWithTenantTelemetryAsync(context, headerTenantId).ConfigureAwait(false);
             return true;
         }
 
+        return await RejectUnauthorizedHeaderOverrideAsync(context, principal, path).ConfigureAwait(false);
+    }
+
+    private async Task WriteInvalidHeaderDenialAsync(HttpContext context, ClaimsPrincipal? principal)
+    {
+        var isAuthenticated = principal?.Identity?.IsAuthenticated == true;
+        if (isAuthenticated && !PrincipalHasMultiTenantAdminRole(principal!) && CanonicalSecurityActor.IsBearerPrincipal(principal!))
+        {
+            TenantContextLog.HeaderOverrideRejected(_logger, GetPrincipalIdentifier(principal), TenantContextOptions.TenantHeaderName, context.Request.Path.Value);
+            CanonicalSecurityActor.StampRequestBinding(principal!, effectiveTenant: null);
+            await TenantDenialResponseWriter.WriteAsync(context, TenantDenialKind.PermissionDenied).ConfigureAwait(false);
+            return;
+        }
+
+        if (isAuthenticated)
+        {
+            CanonicalSecurityActor.StampRequestBinding(principal!, effectiveTenant: null);
+        }
+
+        await TenantDenialResponseWriter.WriteAsync(context, TenantDenialKind.InvalidTenantHeader).ConfigureAwait(false);
+    }
+
+    private async Task<bool> RejectUnauthorizedHeaderOverrideAsync(HttpContext context, ClaimsPrincipal? principal, string? path)
+    {
         // Header present but caller is not authorized — log and fall through to claim
         // resolution so we never silently grant cross-tenant access.
         TenantContextLog.HeaderOverrideRejected(_logger, GetPrincipalIdentifier(principal), TenantContextOptions.TenantHeaderName, path);
@@ -185,11 +222,11 @@ internal sealed class TenantContextMiddleware(
         // A bearer caller with an unauthorized override must fail closed. Falling
         // through to a claim or default tenant would make the request appear valid
         // to downstream middleware while silently discarding the caller's choice.
-        if (isAuthenticated && CanonicalSecurityActor.IsBearerPrincipal(principal!))
+        if (principal?.Identity?.IsAuthenticated == true && CanonicalSecurityActor.IsBearerPrincipal(principal))
         {
             // Audit still needs the issuer-qualified actor even though the rejected
             // override has no accepted effective tenant.
-            CanonicalSecurityActor.StampRequestBinding(principal!, effectiveTenant: null);
+            CanonicalSecurityActor.StampRequestBinding(principal, effectiveTenant: null);
             await TenantDenialResponseWriter.WriteAsync(context, TenantDenialKind.PermissionDenied).ConfigureAwait(false);
             return true;
         }
@@ -300,20 +337,25 @@ internal sealed class TenantContextMiddleware(
         await _next(context).ConfigureAwait(false);
     }
 
-    private bool TryReadHeader(HttpContext context, out string tenantId)
+    private TenantHeaderReadStatus TryReadHeader(HttpContext context, out string tenantId)
     {
-        if (!context.Request.Headers.TryGetValue(TenantContextOptions.TenantHeaderName, out StringValues raw)
-            || StringValues.IsNullOrEmpty(raw))
+        if (!context.Request.Headers.TryGetValue(TenantContextOptions.TenantHeaderName, out StringValues raw))
         {
             tenantId = string.Empty;
-            return false;
+            return TenantHeaderReadStatus.Absent;
         }
 
-        var candidate = raw.ToString().Trim();
+        if (raw.Count != 1)
+        {
+            tenantId = string.Empty;
+            return TenantHeaderReadStatus.Invalid;
+        }
+
+        var candidate = (raw[0] ?? string.Empty).Trim();
         if (candidate.Length == 0)
         {
             tenantId = string.Empty;
-            return false;
+            return TenantHeaderReadStatus.Invalid;
         }
 
         if (candidate.Length > _options.MaxTenantIdLength)
@@ -321,17 +363,17 @@ internal sealed class TenantContextMiddleware(
             TenantContextLog.RejectedOversizedTenantValue(
                 _logger, candidate.Length, nameof(TenantContextSource.Header), context.Request.Path.Value);
             tenantId = string.Empty;
-            return false;
+            return TenantHeaderReadStatus.Invalid;
         }
 
         if (!IsSafeTenantId(candidate))
         {
             tenantId = string.Empty;
-            return false;
+            return TenantHeaderReadStatus.Invalid;
         }
 
         tenantId = candidate;
-        return true;
+        return TenantHeaderReadStatus.Valid;
     }
 
     private bool TryReadClaim(ClaimsPrincipal principal, out string tenantId)

@@ -351,6 +351,83 @@ public sealed partial class InMemoryCacheServiceTests : IDisposable
 
     [UnitTest]
     [Operation(Operations.Cache)]
+    public async Task SetAsync_UnderEvictionPressure_PinsInternalVersionSentinels()
+    {
+        var clock = new ManualTimeProvider();
+        var options = new CacheOptions
+        {
+            Enabled = true,
+            MaxEntries = 4,
+            KeyPrefix = "pin:"
+        };
+        using var cache = new InMemoryCacheService(
+            Options.Create(options),
+            NullLogger<InMemoryCacheService>.Instance,
+            _performanceMonitor,
+            clock);
+
+        const string responseVersionKey = "response-version:featureserver:service:parcels";
+        var generationKey = CatalogCacheKeys.GetGenerationStateKey(schema: null);
+
+        // Give sentinels shorter remaining TTL than regular entries so earliest-expiry eviction
+        // would pick them first if they were not pinned.
+        await cache.SetAsync(responseVersionKey, "v1", TimeSpan.FromMinutes(10));
+        await cache.SetAsync(generationKey, "gen-1", TimeSpan.FromMinutes(10));
+
+        for (var i = 0; i < 20; i++)
+        {
+            await cache.SetAsync(
+                $"regular:{i}",
+                new MetadataV2Field { Name = $"F{i}", Type = MetadataV2FieldType.String, Length = 10 },
+                TimeSpan.FromHours(1));
+        }
+
+        (await cache.GetAsync<string>(responseVersionKey)).Should().Be("v1");
+        (await cache.GetAsync<string>(generationKey)).Should().Be("gen-1");
+
+        var evictableKeys = GetEntryKeys(cache)
+            .Where(static key => !key.Contains("response-version:", StringComparison.Ordinal)
+                && !key.EndsWith(CatalogCacheKeys.MetadataGenerationKey, StringComparison.Ordinal))
+            .ToArray();
+        evictableKeys.Length.Should().BeLessOrEqualTo(4);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cache)]
+    public async Task SetAsync_RegularKeyContainingSentinelSubstring_RemainsEvictable()
+    {
+        var clock = new ManualTimeProvider();
+        var options = new CacheOptions
+        {
+            Enabled = true,
+            MaxEntries = 3,
+            KeyPrefix = "pin:"
+        };
+        using var cache = new InMemoryCacheService(
+            Options.Create(options),
+            NullLogger<InMemoryCacheService>.Instance,
+            _performanceMonitor,
+            clock);
+
+        const string spoofedKey = "response:query:featureserver:service:response-version:evil";
+        await cache.SetAsync(
+            spoofedKey,
+            new MetadataV2Field { Name = "Spoofed", Type = MetadataV2FieldType.String, Length = 10 },
+            TimeSpan.FromMinutes(1));
+
+        for (var i = 0; i < 10; i++)
+        {
+            await cache.SetAsync(
+                $"regular:{i}",
+                new MetadataV2Field { Name = $"F{i}", Type = MetadataV2FieldType.String, Length = 10 },
+                TimeSpan.FromHours(1));
+        }
+
+        (await cache.GetAsync<MetadataV2Field>(spoofedKey)).Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cache)]
     public async Task CacheDisabled_ReturnsNullAndDoesNotStore()
     {
         // Arrange

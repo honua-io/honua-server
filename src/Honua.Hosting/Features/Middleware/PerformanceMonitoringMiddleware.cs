@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -13,6 +14,21 @@ namespace Honua.Infrastructure.Middleware;
 internal sealed class PerformanceMonitoringMiddleware
 {
     private const string UnmatchedEndpointMetricTag = "/{unmatched}";
+    internal const string OtherMethodMetricTag = "OTHER";
+    private static readonly FrozenDictionary<string, string> KnownHttpMethods =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [HttpMethods.Get] = HttpMethods.Get,
+            [HttpMethods.Head] = HttpMethods.Head,
+            [HttpMethods.Post] = HttpMethods.Post,
+            [HttpMethods.Put] = HttpMethods.Put,
+            [HttpMethods.Patch] = HttpMethods.Patch,
+            [HttpMethods.Delete] = HttpMethods.Delete,
+            [HttpMethods.Options] = HttpMethods.Options,
+            [HttpMethods.Trace] = HttpMethods.Trace,
+            [HttpMethods.Connect] = HttpMethods.Connect,
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
     private static readonly string[] KnownFrameworkEndpoints =
     [
         "/healthz/live",
@@ -45,7 +61,9 @@ internal sealed class PerformanceMonitoringMiddleware
     public async Task InvokeAsync(HttpContext context)
     {
         var startTimestamp = Stopwatch.GetTimestamp();
-        var endpoint = GetNormalizedEndpoint(context);
+        var dimensions = new RequestMetricDimensions(
+            GetNormalizedMethod(context.Request.Method),
+            GetNormalizedEndpoint(context));
         // Not a `using` declaration: `operationScope` starts null and is conditionally
         // reassigned below (only when EnableDetailedRequestTracking is on); C# does not
         // allow reassigning a `using`-declared local, so it is disposed explicitly in the
@@ -59,8 +77,8 @@ internal sealed class PerformanceMonitoringMiddleware
         {
             operationScope = _performanceMonitor.StartOperation("http_request");
             operationScope
-                .WithTag("method", context.Request.Method)
-                .WithTag("endpoint", endpoint);
+                .WithTag("method", dimensions.Method)
+                .WithTag("endpoint", dimensions.Endpoint);
         }
 
         // Track active request count
@@ -115,7 +133,7 @@ internal sealed class PerformanceMonitoringMiddleware
             _performanceMonitor.RecordActiveHttpRequestDelta(-1);
 
             // Record request metrics
-            var effectiveStatusCode = RecordRequestMetrics(context, endpoint, elapsed);
+            var effectiveStatusCode = RecordRequestMetrics(context, dimensions, elapsed);
             var isError = requestErrored ||
                           effectiveStatusCode >= StatusCodes.Status500InternalServerError ||
                           effectiveStatusCode == StatusCodes.Status408RequestTimeout;
@@ -138,15 +156,15 @@ internal sealed class PerformanceMonitoringMiddleware
         }
     }
 
-    private int RecordRequestMetrics(HttpContext context, string endpoint, TimeSpan duration)
+    private int RecordRequestMetrics(HttpContext context, RequestMetricDimensions dimensions, TimeSpan duration)
     {
-        var effectiveStatusCode = RecordMonitoringOutcome(context, endpoint, duration);
+        var effectiveStatusCode = RecordMonitoringOutcome(context, dimensions, duration);
 
         // Record additional metrics for detailed monitoring
         var tags = new TagList
         {
-            { "method", context.Request.Method },
-            { "endpoint", endpoint },
+            { "method", dimensions.Method },
+            { "endpoint", dimensions.Endpoint },
             { "status_code", effectiveStatusCode.ToString(CultureInfo.InvariantCulture) },
             { "protocol", context.Request.Protocol }
         };
@@ -162,7 +180,7 @@ internal sealed class PerformanceMonitoringMiddleware
         return effectiveStatusCode;
     }
 
-    private int RecordMonitoringOutcome(HttpContext context, string endpoint, TimeSpan duration)
+    private int RecordMonitoringOutcome(HttpContext context, RequestMetricDimensions dimensions, TimeSpan duration)
     {
         var statusCode = context.Response.StatusCode;
         var servingProtocol = RequestTelemetryClassifier.ResolveServingProtocol(context.Request.Path);
@@ -171,8 +189,8 @@ internal sealed class PerformanceMonitoringMiddleware
             : statusCode;
         var metric = new HttpRequestMetric
         {
-            Method = context.Request.Method,
-            Endpoint = endpoint,
+            Method = dimensions.Method,
+            Endpoint = dimensions.Endpoint,
             StatusCode = statusCode,
             Duration = duration
         };
@@ -235,6 +253,13 @@ internal sealed class PerformanceMonitoringMiddleware
             PerformanceMonitoringLog.MemoryMonitoringFailed(_logger, ex.Message, ex);
         }
     }
+
+    internal static string GetNormalizedMethod(string? method)
+        => !string.IsNullOrEmpty(method) && KnownHttpMethods.TryGetValue(method, out var normalized)
+            ? normalized
+            : OtherMethodMetricTag;
+
+    private readonly record struct RequestMetricDimensions(string Method, string Endpoint);
 
     private static string GetNormalizedEndpoint(HttpContext context)
     {

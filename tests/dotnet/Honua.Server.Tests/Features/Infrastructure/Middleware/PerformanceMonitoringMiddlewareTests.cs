@@ -373,6 +373,69 @@ public class PerformanceMonitoringMiddlewareTests
         Assert.Equal(beforeStream.P95DurationMs, afterStream.P95DurationMs);
     }
 
+    [Theory]
+    [InlineData("GET", "GET")]
+    [InlineData("post", "POST")]
+    [InlineData("Patch", "PATCH")]
+    [InlineData("DELETE", "DELETE")]
+    [InlineData("M00001", "OTHER")]
+    [InlineData("PROPFIND", "OTHER")]
+    [InlineData("ARBITRARY_CUSTOM_VERB", "OTHER")]
+    [Trait("Tier", "Fast")]
+    public async Task PerformanceMiddleware_NormalizesUnknownHttpMethodsToOtherAcrossAllMetricInstruments(
+        string rawMethod,
+        string expectedMethodTag)
+    {
+        var (middleware, performanceMonitor, operationScope) = CreateMockedDetailedMiddleware();
+        var context = new DefaultHttpContext();
+        context.Request.Method = rawMethod;
+        context.Request.Path = "/healthz/live";
+        context.Request.ContentLength = 64;
+
+        await middleware.InvokeAsync(context);
+
+        operationScope.Received().WithTag("method", expectedMethodTag);
+        performanceMonitor.Received().RecordHttpRequest(
+            Arg.Is<HttpRequestMetric>(m => m.Method == expectedMethodTag));
+
+        var histogramCalls = performanceMonitor.ReceivedCalls()
+            .Select(call => call.GetArguments())
+            .Where(arguments => arguments is ["honua_request_duration_detailed_ms" or "honua_request_size_bytes", _, TagList])
+            .ToArray();
+        Assert.Equal(2, histogramCalls.Length);
+        foreach (var arguments in histogramCalls)
+        {
+            Assert.Contains(new KeyValuePair<string, object?>("method", expectedMethodTag), (TagList)arguments[2]!);
+        }
+    }
+
+    private static (PerformanceMonitoringMiddleware Middleware, IPerformanceMonitor Monitor, IOperationScope Scope)
+        CreateMockedDetailedMiddleware()
+    {
+        var performanceMonitor = Substitute.For<IPerformanceMonitor>();
+        var operationScope = Substitute.For<IOperationScope>();
+        performanceMonitor.StartOperation(Arg.Any<string>()).Returns(operationScope);
+        operationScope.WithTag(Arg.Any<string>(), Arg.Any<string>()).Returns(operationScope);
+
+        var systemMetrics = Substitute.For<ISystemMetricsCollector>();
+        systemMetrics.TrackRequest().Returns(Substitute.For<IDisposable>());
+        var middleware = new PerformanceMonitoringMiddleware(
+            static ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+                return Task.CompletedTask;
+            },
+            NullLogger<PerformanceMonitoringMiddleware>.Instance,
+            performanceMonitor,
+            systemMetrics,
+            Options.Create(new PerformanceMonitoringOptions
+            {
+                EnableMemoryTracking = false,
+                EnableDetailedRequestTracking = true,
+            }));
+        return (middleware, performanceMonitor, operationScope);
+    }
+
     private static PerformanceMonitoringMiddleware CreateDirectMiddleware(
         DefaultPerformanceMonitor monitor,
         RequestDelegate next)
