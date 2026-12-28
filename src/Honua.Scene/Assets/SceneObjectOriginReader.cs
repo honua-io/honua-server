@@ -59,23 +59,54 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         if (!SceneAssetResolver.IsSafeRelativePath(relativeAssetPath))
         {
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(
+                IsObjectStoreAuthoritative(scene) ? SceneOriginKind.ObjectStore : SceneOriginKind.Local,
+                SceneOriginOperation.Metadata,
+                SceneOriginOutcome.Invalid));
             return null;
         }
 
         if (!IsObjectStoreAuthoritative(scene)
             && SceneAssetResolver.TryResolve(scene, relativeAssetPath, out var local, out _))
         {
+            SceneDeliveryMetrics.RecordOriginRequest(
+                new SceneOriginEvent(SceneOriginKind.Local, SceneOriginOperation.Metadata, SceneOriginOutcome.Ok));
             return BuildLocalMetadata(relativeAssetPath, local);
         }
 
         if (!HasStoredObjects(scene))
         {
+            SceneDeliveryMetrics.RecordOriginRequest(
+                new SceneOriginEvent(SceneOriginKind.Local, SceneOriginOperation.Metadata, SceneOriginOutcome.NotFound));
             return null;
         }
 
-        var cloudFile = await _storage
-            .GetMetadataAsync(SceneAssetHydration.BuildObjectKey(scene.AssetStoragePrefix!, relativeAssetPath), cancellationToken)
-            .ConfigureAwait(false);
+        return await GetCloudMetadataAsync(scene, relativeAssetPath, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<SceneObjectAssetMetadata?> GetCloudMetadataAsync(
+        SceneDataset scene,
+        string relativeAssetPath,
+        CancellationToken cancellationToken)
+    {
+        CloudFile? cloudFile;
+        try
+        {
+            cloudFile = await _storage!
+                .GetMetadataAsync(SceneAssetHydration.BuildObjectKey(scene.AssetStoragePrefix!, relativeAssetPath), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SceneDeliveryMetrics.RecordOriginRequest(
+                new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.Metadata, SceneOriginOutcome.Error));
+            throw;
+        }
+
+        SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(
+            SceneOriginKind.ObjectStore,
+            SceneOriginOperation.Metadata,
+            cloudFile is null ? SceneOriginOutcome.NotFound : SceneOriginOutcome.Ok));
         return cloudFile is null ? null : BuildCloudMetadata(relativeAssetPath, cloudFile);
     }
 
@@ -88,13 +119,18 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
         ArgumentNullException.ThrowIfNull(scene);
         ArgumentNullException.ThrowIfNull(metadata);
 
+        var origin = metadata.FromObjectStorage ? SceneOriginKind.ObjectStore : SceneOriginKind.Local;
+        var operation = range.HasValue ? SceneOriginOperation.RangeRead : SceneOriginOperation.Read;
+
         if (!SceneAssetResolver.IsSafeRelativePath(metadata.RelativePath))
         {
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(origin, operation, SceneOriginOutcome.Invalid));
             return SceneObjectAssetReadResult.InvalidPath("Invalid scene asset path.");
         }
 
         if (RefuseUnreadableRange(metadata, range) is { } rejected)
         {
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(origin, operation, SceneOriginOutcome.Invalid));
             return rejected;
         }
 
@@ -106,7 +142,7 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
             return OpenLocalAsset(scene, metadata, slice);
         }
 
-        return await OpenObjectAsync(scene, metadata, slice, cancellationToken).ConfigureAwait(false);
+        return await OpenObjectAsync(new ObjectReadRequest(scene, metadata, slice), cancellationToken).ConfigureAwait(false);
     }
 
     private static SceneObjectAssetReadResult OpenLocalAsset(
@@ -114,8 +150,11 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
         SceneObjectAssetMetadata metadata,
         SceneByteRange? slice)
     {
+        var operation = slice.HasValue ? SceneOriginOperation.RangeRead : SceneOriginOperation.Read;
         if (!SceneAssetResolver.TryResolve(scene, metadata.RelativePath, out var local, out var error))
         {
+            var outcome = error is SceneAssetResolutionError.OutsideRoot ? SceneOriginOutcome.Invalid : SceneOriginOutcome.NotFound;
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(SceneOriginKind.Local, operation, outcome));
             return error is SceneAssetResolutionError.OutsideRoot
                 ? SceneObjectAssetReadResult.OutsideRoot("Scene asset path escapes asset root.")
                 : SceneObjectAssetReadResult.NotFound();
@@ -123,6 +162,7 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         if (BuildLocalMetadata(metadata.RelativePath, local).ETag != metadata.ETag)
         {
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(SceneOriginKind.Local, operation, SceneOriginOutcome.RevisionChanged));
             return SceneObjectAssetReadResult.RevisionChanged();
         }
 
@@ -134,48 +174,74 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
             FileStreamBufferSize,
             FileOptions.Asynchronous | (slice.HasValue ? FileOptions.RandomAccess : FileOptions.SequentialScan));
         file.Seek(slice?.Start ?? 0, SeekOrigin.Begin);
-        return CreateBoundedResult(metadata, file, slice);
+        var okEvent = new SceneOriginEvent(SceneOriginKind.Local, operation, SceneOriginOutcome.Ok);
+        SceneDeliveryMetrics.RecordOriginRequest(okEvent);
+        return CreateBoundedResult(new BoundedReadInput(metadata, file, slice), okEvent);
     }
 
     private async Task<SceneObjectAssetReadResult> OpenObjectAsync(
-        SceneDataset scene,
-        SceneObjectAssetMetadata metadata,
-        SceneByteRange? slice,
+        ObjectReadRequest request,
         CancellationToken cancellationToken)
     {
-        if (!HasStoredObjects(scene))
+        var operation = request.Slice.HasValue ? SceneOriginOperation.RangeRead : SceneOriginOperation.Read;
+        if (!HasStoredObjects(request.Scene))
         {
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(SceneOriginKind.ObjectStore, operation, SceneOriginOutcome.NotFound));
             return SceneObjectAssetReadResult.NotFound();
         }
 
-        if (string.IsNullOrWhiteSpace(metadata.StorageETag))
+        if (string.IsNullOrWhiteSpace(request.Metadata.StorageETag))
         {
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(SceneOriginKind.ObjectStore, operation, SceneOriginOutcome.RevisionChanged));
             return SceneObjectAssetReadResult.RevisionChanged();
         }
 
+        return await OpenPinnedObjectResultAsync(request, operation, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<SceneObjectAssetReadResult> OpenPinnedObjectResultAsync(
+        ObjectReadRequest request,
+        SceneOriginOperation operation,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            var objectKey = SceneAssetHydration.BuildObjectKey(scene.AssetStoragePrefix!, metadata.RelativePath);
-            var content = await OpenPinnedStreamAsync(new PinnedObjectRead(objectKey, metadata.StorageETag, slice), cancellationToken)
+            var objectKey = SceneAssetHydration.BuildObjectKey(request.Scene.AssetStoragePrefix!, request.Metadata.RelativePath);
+            var content = await OpenPinnedStreamAsync(new PinnedObjectRead(objectKey, request.Metadata.StorageETag!, request.Slice), cancellationToken)
                 .ConfigureAwait(false);
-            if (!await TrySeekDownloadAsync(content, slice, cancellationToken).ConfigureAwait(false))
+            if (!await TrySeekDownloadAsync(content, request.Slice, cancellationToken).ConfigureAwait(false))
             {
                 await content.DisposeAsync().ConfigureAwait(false);
-                return SeekCeilingExceeded(metadata);
+                SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(SceneOriginKind.ObjectStore, operation, SceneOriginOutcome.Invalid));
+                return SeekCeilingExceeded(request.Metadata);
             }
 
-            Log.StreamingObject(_logger, scene.Id, metadata.RelativePath, slice?.Start ?? 0, slice?.Length ?? metadata.ContentLength);
-            return CreateBoundedResult(metadata, content, slice);
+            Log.StreamingObject(_logger, request.Scene.Id, request.Metadata.RelativePath, request.Slice?.Start ?? 0, request.Slice?.Length ?? request.Metadata.ContentLength);
+            var okEvent = new SceneOriginEvent(SceneOriginKind.ObjectStore, operation, SceneOriginOutcome.Ok);
+            SceneDeliveryMetrics.RecordOriginRequest(okEvent);
+            return CreateBoundedResult(new BoundedReadInput(request.Metadata, content, request.Slice), okEvent);
         }
         catch (CloudFileRevisionChangedException)
         {
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(SceneOriginKind.ObjectStore, operation, SceneOriginOutcome.RevisionChanged));
             return SceneObjectAssetReadResult.RevisionChanged();
         }
         catch (FileNotFoundException)
         {
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(SceneOriginKind.ObjectStore, operation, SceneOriginOutcome.NotFound));
             return SceneObjectAssetReadResult.NotFound();
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SceneDeliveryMetrics.RecordOriginRequest(new SceneOriginEvent(SceneOriginKind.ObjectStore, operation, SceneOriginOutcome.Error));
+            throw;
+        }
     }
+
+    private readonly record struct ObjectReadRequest(SceneDataset Scene, SceneObjectAssetMetadata Metadata, SceneByteRange? Slice);
+
+    private readonly record struct BoundedReadInput(SceneObjectAssetMetadata Metadata, Stream Content, SceneByteRange? Slice);
 
     // The stored object a read is pinned to: its key, the revision it must still be, and the bytes wanted.
     private sealed record PinnedObjectRead(string ObjectKey, string StorageETag, SceneByteRange? Slice);
@@ -239,11 +305,13 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
             return;
         }
 
+        var skipEvent = new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.RangeRead, SceneOriginOutcome.Ok);
         var buffer = new byte[(int)Math.Min(bytesToSkip, FileStreamBufferSize)];
         while (bytesToSkip > 0)
         {
             var next = buffer.AsMemory(0, (int)Math.Min(buffer.Length, bytesToSkip));
             await content.ReadExactlyAsync(next, cancellationToken).ConfigureAwait(false);
+            SceneDeliveryMetrics.RecordOriginBytes(skipEvent, next.Length);
             bytesToSkip -= next.Length;
         }
     }
@@ -252,15 +320,15 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
         "Reliability",
         "CA2000:Dispose objects before losing scope",
         Justification = "Stream ownership transfers to the returned SceneObjectAssetReadResult, which disposes it.")]
-    private static SceneObjectAssetReadResult CreateBoundedResult(
-        SceneObjectAssetMetadata metadata,
-        Stream content,
-        SceneByteRange? slice)
+    private static SceneObjectAssetReadResult CreateBoundedResult(BoundedReadInput input, SceneOriginEvent originEvent)
         => SceneObjectAssetReadResult.Found(
-            metadata,
-            new BoundedSliceStream(content, slice?.Length ?? metadata.ContentLength),
-            slice?.Start,
-            slice?.End);
+            input.Metadata,
+            new BoundedSliceStream(
+                input.Content,
+                input.Slice?.Length ?? input.Metadata.ContentLength,
+                bytesRead => SceneDeliveryMetrics.RecordOriginBytes(originEvent, bytesRead)),
+            input.Slice?.Start,
+            input.Slice?.End);
 
     private SceneObjectAssetReadResult? RefuseUnreadableRange(SceneObjectAssetMetadata metadata, SceneByteRange? range)
     {

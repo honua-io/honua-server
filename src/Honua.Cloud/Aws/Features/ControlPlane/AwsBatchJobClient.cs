@@ -74,6 +74,10 @@ internal sealed record AwsBatchJobState
     public string? ContainerReason { get; init; }
 
     public int? ExitCode { get; init; }
+
+    public int? AttemptCount { get; init; }
+
+    public double? ObservedRunSeconds { get; init; }
 }
 
 internal interface IAwsBatchJobClient
@@ -495,8 +499,39 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             Status = detail.Status?.Value,
             StatusReason = detail.StatusReason,
             ContainerReason = containerReason,
-            ExitCode = latestExitCode
+            ExitCode = latestExitCode,
+            AttemptCount = detail.Attempts is { Count: > 0 } ? detail.Attempts.Count : null,
+            ObservedRunSeconds = ComputeObservedRunSeconds(detail),
         };
+    }
+
+    private static double? ComputeObservedRunSeconds(JobDetail detail)
+    {
+        if (detail.Attempts is { Count: > 0 } attempts)
+        {
+            long totalMs = 0;
+            var hasCompletedAttempt = false;
+            foreach (var attempt in attempts)
+            {
+                if (attempt.StartedAt is > 0 && attempt.StoppedAt is > 0 && attempt.StoppedAt > attempt.StartedAt)
+                {
+                    totalMs += attempt.StoppedAt.Value - attempt.StartedAt.Value;
+                    hasCompletedAttempt = true;
+                }
+            }
+
+            if (hasCompletedAttempt)
+            {
+                return totalMs / 1000d;
+            }
+        }
+
+        if (detail.StartedAt is > 0 && detail.StoppedAt is > 0 && detail.StoppedAt > detail.StartedAt)
+        {
+            return (detail.StoppedAt.Value - detail.StartedAt.Value) / 1000d;
+        }
+
+        return null;
     }
 
     public async Task<IReadOnlyList<AwsBatchJobState>> ListJobsByNameAsync(

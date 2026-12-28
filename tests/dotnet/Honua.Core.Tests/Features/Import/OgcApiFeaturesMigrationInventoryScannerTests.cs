@@ -84,13 +84,13 @@ public sealed class OgcApiFeaturesMigrationInventoryScannerTests
         resource.Id.Should().Be("collection:roads");
         resource.Kind.Should().Be("ogc-api-features-collection");
         resource.FeatureCount.Should().Be(125);
-        resource.Capabilities.Should().Contain(
+        resource.Capabilities.Should().Contain([
             "ogcapi-features:items",
             "ogcapi-features:geojson-items",
             "ogcapi-features:queryables",
             "ogcapi-features:schema",
             "ogcapi-features:pagination",
-            "ogcapi-features:crs");
+            "ogcapi-features:crs"]);
         resource.SpatialReferences.Should().Contain(reference => reference.Role == "supported" && reference.Srid == 4326);
         resource.SpatialReferences.Should().Contain(reference => reference.Role == "storage" && reference.CrsUri == "http://www.opengis.net/def/crs/OGC/1.3/CRS84");
         resource.Fields.Should().ContainSingle(field => field.Name == "name" && field.Alias == "Road name");
@@ -317,11 +317,11 @@ public sealed class OgcApiFeaturesMigrationInventoryScannerTests
         resource.FeatureCount.Should().Be(2);
         resource.Fields.Should().Contain(field => field.Name == "name" && field.Alias == "Road name");
         resource.Fields.Should().Contain(field => field.Name == "speed" && field.FieldType == "integer");
-        resource.Capabilities.Should().Contain(
+        resource.Capabilities.Should().Contain([
             "ogcapi-features:items",
             "ogcapi-features:queryables",
             "ogcapi-features:schema",
-            "ogcapi-features:pagination");
+            "ogcapi-features:pagination"]);
         resource.ExternalDependencyIds.Should().Contain(id => id.Contains("pagination", StringComparison.Ordinal));
 
         artifact.ExternalDependencies.Should().Contain(dependency =>

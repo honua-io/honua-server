@@ -284,6 +284,46 @@ public sealed partial class FeatureServerReplicaDeliveryWindowTests
         synced.GetProperty("layerServerGens").EnumerateArray().Select(static layer => layer.GetProperty("id").GetInt32()).Should().Equal(0);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_ReadsAndValidatesLayerServerGens()
+    {
+        var (replicaId, held) = await CreateTwoLayerReplicaAsync("layer-server-gens");
+        var synced = await PostJsonAsync("synchronizeReplica", new
+        {
+            replicaID = replicaId,
+            syncDirection = "download",
+            layerServerGens = JsonSerializer.Serialize(new[] { new { id = 0, serverGen = held }, new { id = 1, serverGen = held } }),
+            f = "json"
+        });
+        synced.GetProperty("success").GetBoolean().Should().BeTrue(synced.ToString());
+        synced.GetProperty("layerServerGens").EnumerateArray()
+            .Select(static layer => layer.GetProperty("id").GetInt32())
+            .Should().Equal(0, 1);
+
+        (await PostSyncFormAsync(replicaId, ("syncDirection", "download"), ("layerServerGens", "[{\"id\":99,\"serverGen\":0}]")))
+            .Should().Contain("layer 99");
+        (await PostSyncFormAsync(replicaId,
+            ("syncLayers", $"[{{\"id\":0,\"serverGen\":{held},\"syncDirection\":\"download\"}}]"),
+            ("layerServerGens", $"[{{\"id\":0,\"serverGen\":{held + 1}}}]")))
+            .Should().Contain("disagrees with syncLayers");
+    }
+
+    private async Task<string> PostSyncFormAsync(string replicaId, params (string Key, string Value)[] entries)
+    {
+        var form = new Dictionary<string, string?> { ["replicaID"] = replicaId, ["f"] = "json" };
+        foreach (var (key, value) in entries)
+        {
+            form[key] = value;
+        }
+
+        using var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/synchronizeReplica",
+            new FormUrlEncodedContent(form));
+        return await response.Content.ReadAsStringAsync();
+    }
+
     private async Task<(string ReplicaId, long Held)> CreateTwoLayerReplicaAsync(string replicaName)
     {
         var created = await PostJsonAsync("createReplica", new { replicaName, layers = "0,1", syncModel = "perLayer", f = "json" });

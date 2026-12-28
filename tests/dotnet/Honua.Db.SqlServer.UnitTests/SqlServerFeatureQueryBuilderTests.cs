@@ -176,8 +176,7 @@ public class SqlServerFeatureQueryBuilderTests
 
         var result = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns);
 
-        Assert.Contains("ORDER BY [name] DESC, [area] ASC", result.Sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("[objectid] ASC", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY [name] DESC, [area] ASC, [objectid] ASC", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("(SELECT 1)", result.Sql, StringComparison.Ordinal);
         Assert.Contains("FETCH NEXT @p1 ROWS ONLY", result.Sql, StringComparison.Ordinal);
     }
@@ -1082,6 +1081,29 @@ public class SqlServerFeatureQueryBuilderTests
         var result = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, mixedCaseQuery, _attributeColumns);
         Assert.Contains("[name]", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("[NAME]", result.Sql, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public void BuildSelectQuery_PagedWithCallerOrderBy_AppendsPrimaryKeyTiebreaker()
+    {
+        var mapping = BuildMapping();
+        var pagedQuery = new FeatureQuery
+        {
+            OrderBy = [OrderByClause.Asc("name")],
+            Limit = 10,
+            Offset = 5
+        };
+
+        var paged = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, pagedQuery, _attributeColumns);
+        Assert.Contains("ORDER BY [name] ASC, [objectid] ASC OFFSET", paged.Sql, StringComparison.Ordinal);
+
+        var withPk = new FeatureQuery
+        {
+            OrderBy = [OrderByClause.Asc("name"), OrderByClause.Desc("OBJECTID")],
+            Limit = 10
+        };
+        var withPkResult = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, withPk, _attributeColumns);
+        Assert.Contains("ORDER BY [name] ASC, [objectid] DESC OFFSET", withPkResult.Sql, StringComparison.Ordinal);
     }
 
     private static void AssertObjectIdParameters(ParameterizedQuery result, string inClause)

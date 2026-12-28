@@ -28,7 +28,8 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
         try
         {
             using var lease = await clients.LeaseAsync(connection, cancellationToken).ConfigureAwait(false);
-            var location = await RunAsync(lease, connection, client => client.GetBucketLocationAsync(
+            var callContext = new AwsObjectStoreCall(lease, connection, cancellationToken);
+            var location = await RunAsync(callContext, client => client.GetBucketLocationAsync(
                 new GetBucketLocationRequest { BucketName = connection.Bucket, ExpectedBucketOwner = connection.ExpectedBucketOwner },
                 cancellationToken)).ConfigureAwait(false);
             var actualRegion = BucketRegion(location.Location?.Value);
@@ -37,7 +38,7 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
                 return Unhealthy($"The bucket is in {actualRegion}, not {connection.Region}.");
             }
 
-            var listing = await RunAsync(lease, connection, client => client.ListObjectsV2Async(
+            var listing = await RunAsync(callContext, client => client.ListObjectsV2Async(
                 new ListObjectsV2Request
                 {
                     BucketName = connection.Bucket,
@@ -84,6 +85,10 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
         {
             return Unhealthy("Object storage could not be reached. Try again later.");
         }
+        catch (Exception ex) when (ex is TimeoutException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return Unhealthy($"Reading '{key}' timed out. Try again later.");
+        }
     }
 
     public async Task<ObjectStorageBrowseResult> BrowseAsync(ObjectStorageBrowseRequest request, CancellationToken cancellationToken)
@@ -91,7 +96,7 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
         ArgumentNullException.ThrowIfNull(request);
         var connection = request.Connection;
         using var lease = await clients.LeaseAsync(connection, cancellationToken).ConfigureAwait(false);
-        var page = await RunAsync(lease, connection, client => client.ListObjectsV2Async(
+        var page = await RunAsync(new AwsObjectStoreCall(lease, connection, cancellationToken), client => client.ListObjectsV2Async(
             new ListObjectsV2Request
             {
                 BucketName = connection.Bucket,
@@ -162,19 +167,23 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
         }
     }
 
-    private static async Task<T> RunAsync<T>(AwsObjectStoreLease lease, ObjectStorageConnection connection, Func<IAmazonS3, Task<T>> call)
+    private static async Task<T> RunAsync<T>(AwsObjectStoreCall callContext, Func<IAmazonS3, Task<T>> call)
     {
         try
         {
-            return await call(lease.Client).ConfigureAwait(false);
+            return await call(callContext.Lease.Client).ConfigureAwait(false);
         }
         catch (AmazonS3Exception ex)
         {
-            throw await MapAsync(lease.Client, connection, ex).ConfigureAwait(false);
+            throw await MapAsync(callContext.Lease.Client, callContext.Connection, ex).ConfigureAwait(false);
         }
         catch (AmazonClientException)
         {
-            throw ImportObjectStoreException.Forbidden("Object storage could not be reached. Try again later.");
+            throw ImportObjectStoreException.Unavailable("Object storage could not be reached. Try again later.");
+        }
+        catch (Exception ex) when (ex is TimeoutException || (ex is TaskCanceledException && !callContext.CancellationToken.IsCancellationRequested))
+        {
+            throw ImportObjectStoreException.Unavailable("Object storage timed out. Try again later.");
         }
     }
 
@@ -192,6 +201,12 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
         if (AwsObjectStoreErrors.IsNotFound(exception))
         {
             return ImportObjectStoreException.NotFound("The bucket was not found.");
+        }
+
+        if (AwsObjectStoreErrors.IsTransient(exception))
+        {
+            return ImportObjectStoreException.Unavailable(
+                $"Object storage returned {exception.ErrorCode ?? exception.StatusCode.ToString()}. Try again later.");
         }
 
         if (AwsObjectStoreErrors.IsRequesterPaysSignal(exception) || await IsRequesterPaysAsync(client, connection).ConfigureAwait(false))
@@ -223,4 +238,6 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
     private static ObjectStorageTestResult Unhealthy(string message) => new() { IsHealthy = false, Message = message };
 
     private sealed record SniffTarget(IAmazonS3 Client, string Bucket, string? ExpectedBucketOwner);
+
+    private sealed record AwsObjectStoreCall(AwsObjectStoreLease Lease, ObjectStorageConnection Connection, CancellationToken CancellationToken);
 }

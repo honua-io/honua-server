@@ -20,10 +20,14 @@ public sealed class GdalCancellationAndSafetyTests
     private static GdalMultidimCoverageMetadataJobExecutor NewExecutor(
         IGdalCommandRunner runner,
         string scratch)
-        => new(
+    {
+        var options = GdalJobFactory.Options(scratch);
+        options.CurrentValue.AllowedCoverageBuckets = ["cubes", "honua-cubes"];
+        return new(
             runner,
-            GdalJobFactory.Options(scratch),
+            options,
             NullLogger<GdalMultidimCoverageMetadataJobExecutor>.Instance);
+    }
 
     [UnitTest]
     public async Task Execute_JobCancelledDuringYAxisRead_PropagatesAndSkipsConvert()

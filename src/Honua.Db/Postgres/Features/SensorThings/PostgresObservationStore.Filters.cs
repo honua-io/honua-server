@@ -59,8 +59,16 @@ internal sealed partial class PostgresObservationStore
         {
             LiteralType.Text => $"CASE WHEN jsonb_typeof({json})='string' THEN {json} #>> '{{}}' END",
             LiteralType.Boolean => $"CASE WHEN jsonb_typeof({json})='boolean' THEN ({json} #>> '{{}}')::boolean END",
+            LiteralType.Date => JsonTemporalScalar(json, "date", @"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+            LiteralType.DateTime => JsonTemporalScalar(json, "timestamptz", @"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?([Zz]|[+-][0-9]{2}:?[0-9]{2})$"),
             _ => $"CASE WHEN jsonb_typeof({json})='number' THEN ({json} #>> '{{}}')::numeric END"
         };
+
+        private static string JsonTemporalScalar(string json, string pgType, string isoPattern)
+        {
+            var text = $"{json} #>> '{{}}'";
+            return $"CASE WHEN jsonb_typeof({json})='string' THEN CASE WHEN ({text}) ~ '{isoPattern}' AND pg_input_is_valid({text}, '{pgType}') THEN ({text})::{pgType} END END";
+        }
 
         private string Resolve(string set, string name, string alias, int depth, bool rawResult = false)
         {
@@ -296,7 +304,8 @@ internal sealed partial class PostgresObservationStore
         private string? TryTranslateJsonScalarLiteral(BinaryExpression binary, BinaryLiteralContext ctx)
         {
             var reference = Reference(ctx.Property, ctx.Translation);
-            if (!IsJsonProperty(reference.Set, reference.Path) || ctx.Literal.Type is not (LiteralType.Text or LiteralType.Boolean))
+            if (!IsJsonProperty(reference.Set, reference.Path)
+                || ctx.Literal.Type is not (LiteralType.Text or LiteralType.Boolean or LiteralType.Date or LiteralType.DateTime))
                 return null;
 
             var json = ResolveReference(ctx.Property, ctx.Translation, true);

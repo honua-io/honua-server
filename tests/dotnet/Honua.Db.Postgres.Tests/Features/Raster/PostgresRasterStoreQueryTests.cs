@@ -174,6 +174,10 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
 
             result.Data.Should().NotBeEmpty();
             result.BandCount.Should().Be(1);
+            var (pixelType, min, max) = await SummarizeExportedRasterAsync(schemaName, result.Data);
+            pixelType.Should().Be("8BUI");
+            min.Should().Be(20, "band 2 holds constant value 20 whereas band 1 holds 10");
+            max.Should().Be(20);
         }
         finally
         {

@@ -2,7 +2,8 @@
 -- Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 -- Publishes the catalog rows to the active metadata graph and adds the settings the catalog rows
--- cannot express: the permanent filter, attachments, stable client ids, and which layers accept edits.
+-- cannot express: the permanent filter, attachments, stable client ids, which layers accept edits,
+-- and the two layers (72010 and 72011) whose service layer numbers are each other's stored ids.
 
 SELECT honua.seed_metadata_v2_compat_snapshot();
 
@@ -21,12 +22,28 @@ LANGUAGE sql IMMUTABLE AS $$
             END ORDER BY position)
             FROM jsonb_array_elements(graph -> 'resources') WITH ORDINALITY AS item(resource, position)),
         'publications', (
-            SELECT jsonb_agg(publication || CASE
-                WHEN publication ->> 'storageBindingId' ~ '^storage-layer-7200[1-589]$'
-                    AND publication ->> 'serviceId' = 'svc-sdk-conformance-feature'
-                    THEN '{"capabilities": ["Query", "Extract"]}'::jsonb
-                ELSE '{}'::jsonb
-            END ORDER BY position)
+            SELECT jsonb_agg(
+                (publication || CASE
+                    WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72010$'
+                        THEN jsonb_build_object(
+                            'metadata', (publication -> 'metadata') || '{"name": "72011"}'::jsonb,
+                            'path', '72011',
+                            'layerIndex', 72011,
+                            'serviceLocalId', '72011')
+                    WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72011$'
+                        THEN jsonb_build_object(
+                            'metadata', (publication -> 'metadata') || '{"name": "72010"}'::jsonb,
+                            'path', '72010',
+                            'layerIndex', 72010,
+                            'serviceLocalId', '72010')
+                    ELSE '{}'::jsonb
+                END) || CASE
+                    WHEN publication ->> 'storageBindingId' ~ '^storage-layer-(7200[1-589]|7201[01])$'
+                        AND publication ->> 'serviceId' = 'svc-sdk-conformance-feature'
+                        THEN '{"capabilities": ["Query", "Extract"]}'::jsonb
+                    ELSE '{}'::jsonb
+                END
+                ORDER BY position)
             FROM jsonb_array_elements(graph -> 'publications') WITH ORDINALITY AS item(publication, position)))
 $$;
 
