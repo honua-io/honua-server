@@ -28,11 +28,8 @@ internal static partial class AttachmentEndpoints
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(resource.Value.Publication);
         var layerId = resource.Value.StorageLayerId;
         var form = await TryReadAttachmentFormAsync(context);
-        // codeql[cs/user-controlled-bypass]: a missing form fails closed (the reader
-        // already wrote the media-type error). Layer write authorization is
-        // TryValidateLayerAccessAsync above, which returns before this check. Supplying
-        // a form cannot skip that decision or the owner-edit check below.
-        if (form == null)
+        // A missing form fails closed after TryValidateLayerAccessAsync has already authorized layer access.
+        if (form == null) // codeql[cs/user-controlled-bypass]: TryValidateLayerAccessAsync already ran; missing form fails closed.
         {
             return;
         }
@@ -142,11 +139,8 @@ internal static partial class AttachmentEndpoints
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(resource.Value.Publication);
         var layerId = resource.Value.StorageLayerId;
         var form = await TryReadAttachmentFormAsync(context);
-        // codeql[cs/user-controlled-bypass]: a missing form fails closed (the reader
-        // already wrote the media-type error). Layer write authorization is
-        // TryValidateLayerAccessAsync above, which returns before this check. Supplying
-        // a form cannot skip that decision or the owner-edit check below.
-        if (form == null)
+        // A missing form fails closed after TryValidateLayerAccessAsync has already authorized layer access.
+        if (form == null) // codeql[cs/user-controlled-bypass]: TryValidateLayerAccessAsync already ran; missing form fails closed.
         {
             return;
         }
@@ -260,11 +254,8 @@ internal static partial class AttachmentEndpoints
         }
 
         var form = await TryReadAttachmentFormAsync(context);
-        // codeql[cs/user-controlled-bypass]: a missing form fails closed (the reader
-        // already wrote the media-type error). Layer write authorization is
-        // TryValidateLayerAccessAsync above, which returns before this check. Supplying
-        // a form cannot skip that decision or the owner-edit check below.
-        if (form == null)
+        // A missing form fails closed after TryValidateLayerAccessAsync has already authorized layer access.
+        if (form == null) // codeql[cs/user-controlled-bypass]: TryValidateLayerAccessAsync already ran; missing form fails closed.
         {
             return;
         }
