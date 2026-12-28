@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Server.Features.Infrastructure.Validation;
@@ -108,8 +109,7 @@ internal static partial class AdminApiKeyEndpoints
             var audited = await TryAuditKeyGrantAsync(
                 context,
                 grant with { Action = grant.Action + ".granted" },
-                result.Record,
-                context.RequestAborted).ConfigureAwait(false);
+                result.Record).ConfigureAwait(false);
             if (!audited)
             {
                 await store.RevokeAsync(result.Record.Id, context.RequestAborted).ConfigureAwait(false);
@@ -153,7 +153,7 @@ internal static partial class AdminApiKeyEndpoints
 
         if (AuditedGrantOf(result.Record.Permissions) is { } grant
             && !await TryAuditKeyGrantAsync(
-                context, grant with { Action = grant.Action + ".rotated" }, result.Record, context.RequestAborted).ConfigureAwait(false))
+                context, grant with { Action = grant.Action + ".rotated" }, result.Record).ConfigureAwait(false))
         {
             await store.RevokeAsync(result.Record.Id, context.RequestAborted).ConfigureAwait(false);
             throw new InvalidOperationException("API key rotation aborted: tamper-evident audit log write failed.");
@@ -186,8 +186,7 @@ internal static partial class AdminApiKeyEndpoints
             var audited = await TryAuditKeyGrantAsync(
                 context,
                 grant with { Action = grant.Action + ".revoked" },
-                record,
-                context.RequestAborted).ConfigureAwait(false);
+                record).ConfigureAwait(false);
             if (!audited)
             {
                 throw new InvalidOperationException("API key revocation audit failed: tamper-evident audit log write failed.");
@@ -220,11 +219,9 @@ internal static partial class AdminApiKeyEndpoints
             return TypedResults.BadRequest(ApiResponse<object>.Failure(validationMessage));
         }
 
-        // An omitted or empty list clears that restriction. The replacement is the whole set.
-        var record = await store.UpdateRestrictionsAsync(
-            id,
-            restrictions ?? new AdminApiKeyRestrictions(null, null),
-            context.RequestAborted);
+        var nextRestrictions = restrictions ?? new AdminApiKeyRestrictions(null, null);
+        var record = await ApplyRestrictionUpdateAsync(context, store, new RestrictionUpdateRequest(id, nextRestrictions))
+            .ConfigureAwait(false);
         if (record is null)
         {
             return TypedResults.NotFound(ApiResponse<object>.Failure("API key not found"));
@@ -237,6 +234,34 @@ internal static partial class AdminApiKeyEndpoints
             record.AllowedIpRanges is { Count: > 0 });
 
         return TypedResults.Ok(ApiResponse<AdminApiKeyResponse>.CreateSuccess(ToResponse(record)));
+    }
+
+    private sealed record RestrictionUpdateRequest(Guid Id, AdminApiKeyRestrictions Next);
+
+    private static async Task<AdminApiKeyRecord?> ApplyRestrictionUpdateAsync(
+        HttpContext context,
+        IAdminApiKeyStore store,
+        RestrictionUpdateRequest update)
+    {
+        var previous = await store.GetAsync(update.Id, context.RequestAborted).ConfigureAwait(false);
+        if (previous is null || previous.Permissions.Any(AdminApiKeyPermission.IsApprovedOperationGrant))
+        {
+            return null;
+        }
+
+        var previousRestrictions = new AdminApiKeyRestrictions(previous.AllowedReferrers, previous.AllowedIpRanges);
+        // An omitted or empty list clears that restriction. The replacement is the whole set.
+        var record = await store.UpdateRestrictionsAsync(update.Id, update.Next, context.RequestAborted).ConfigureAwait(false);
+        if (record is null)
+        {
+            return null;
+        }
+
+        await AuditOrRollbackRestrictionsAsync(
+            context,
+            store,
+            new RestrictionAuditPayload(record, previousRestrictions, update.Next)).ConfigureAwait(false);
+        return record;
     }
 
     private static async Task<Results<Ok<ApiResponse<AdminApiKeyEffectivePermissionsResponse>>, NotFound<ApiResponse<object>>>>
@@ -311,11 +336,119 @@ internal static partial class AdminApiKeyEndpoints
         public required string ExpiresAt { get; init; }
     }
 
-    private static async Task<bool> TryAuditKeyGrantAsync(
+    internal sealed record RestrictionAuditPayload(
+        AdminApiKeyRecord Record,
+        AdminApiKeyRestrictions Previous,
+        AdminApiKeyRestrictions Next);
+
+    internal sealed record AdminApiKeyRestrictionAuditDetails
+    {
+        [JsonPropertyName("keyId")]
+        public required string KeyId { get; init; }
+
+        [JsonPropertyName("name")]
+        public required string Name { get; init; }
+
+        [JsonPropertyName("permissions")]
+        public required string Permissions { get; init; }
+
+        [JsonPropertyName("previousReferrerCount")]
+        public required int PreviousReferrerCount { get; init; }
+
+        [JsonPropertyName("previousIpCount")]
+        public required int PreviousIpCount { get; init; }
+
+        [JsonPropertyName("newReferrerCount")]
+        public required int NewReferrerCount { get; init; }
+
+        [JsonPropertyName("newIpCount")]
+        public required int NewIpCount { get; init; }
+    }
+
+    private static void RecordRestrictionAuditExtras(
+        HttpContext context,
+        AdminApiKeyRestrictions previous,
+        AdminApiKeyRestrictions next)
+    {
+        var previousReferrerCount = previous.AllowedReferrers?.Count ?? 0;
+        var previousIpCount = previous.AllowedIpRanges?.Count ?? 0;
+        var nextReferrerCount = next.AllowedReferrers?.Count ?? 0;
+        var nextIpCount = next.AllowedIpRanges?.Count ?? 0;
+        context.Items[HttpAuditEventFactory.ExtraDetailsItemKey] = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["previousHasReferrer"] = previousReferrerCount > 0 ? "true" : "false",
+            ["previousReferrerCount"] = previousReferrerCount.ToString(CultureInfo.InvariantCulture),
+            ["previousHasIp"] = previousIpCount > 0 ? "true" : "false",
+            ["previousIpCount"] = previousIpCount.ToString(CultureInfo.InvariantCulture),
+            ["newHasReferrer"] = nextReferrerCount > 0 ? "true" : "false",
+            ["newReferrerCount"] = nextReferrerCount.ToString(CultureInfo.InvariantCulture),
+            ["newHasIp"] = nextIpCount > 0 ? "true" : "false",
+            ["newIpCount"] = nextIpCount.ToString(CultureInfo.InvariantCulture),
+        };
+    }
+
+    private static async Task AuditOrRollbackRestrictionsAsync(
+        HttpContext context,
+        IAdminApiKeyStore store,
+        RestrictionAuditPayload payload)
+    {
+        RecordRestrictionAuditExtras(context, payload.Previous, payload.Next);
+        var auditGrant = AuditedGrantOf(payload.Record.Permissions) ?? new AuditedKeyGrant("admin.api_key", "api_key");
+        var audited = false;
+        try
+        {
+            audited = await TryRecordAuditEventAsync(
+                context,
+                new ApiKeyAuditRequest(
+                    auditGrant with { Action = auditGrant.Action + ".restrictions_updated" },
+                    payload.Record.Id,
+                    SerializeRestrictionAuditDetails(payload))).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            await RollbackRestrictionsAsync(store, payload).ConfigureAwait(false);
+            throw;
+        }
+
+        if (!audited)
+        {
+            await RollbackRestrictionsAsync(store, payload).ConfigureAwait(false);
+            throw new InvalidOperationException("API key restriction update aborted: tamper-evident audit log write failed.");
+        }
+    }
+
+    private static async Task RollbackRestrictionsAsync(IAdminApiKeyStore store, RestrictionAuditPayload payload)
+    {
+        using var rollbackTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await store.UpdateRestrictionsAsync(payload.Record.Id, payload.Previous, rollbackTimeout.Token).ConfigureAwait(false);
+    }
+
+    private static string SerializeRestrictionAuditDetails(RestrictionAuditPayload payload)
+    {
+        var record = payload.Record;
+        return JsonSerializer.Serialize(
+            new AdminApiKeyRestrictionAuditDetails
+            {
+                KeyId = record.Id.ToString("D"),
+                Name = record.Name,
+                Permissions = string.Join(",", record.Permissions),
+                PreviousReferrerCount = payload.Previous.AllowedReferrers?.Count ?? 0,
+                PreviousIpCount = payload.Previous.AllowedIpRanges?.Count ?? 0,
+                NewReferrerCount = payload.Next.AllowedReferrers?.Count ?? 0,
+                NewIpCount = payload.Next.AllowedIpRanges?.Count ?? 0,
+            },
+            AdminApiKeyAuditJsonContext.Default.AdminApiKeyRestrictionAuditDetails);
+    }
+
+    private readonly record struct ApiKeyAuditRequest(AuditedKeyGrant Grant, Guid KeyId, string Details);
+
+    private static Task<bool> TryAuditKeyGrantAsync(
         HttpContext context,
         AuditedKeyGrant grant,
-        AdminApiKeyRecord record,
-        CancellationToken cancellationToken)
+        AdminApiKeyRecord record)
+        => TryRecordAuditEventAsync(context, new ApiKeyAuditRequest(grant, record.Id, FormatAuditDetails(record)));
+
+    private static async Task<bool> TryRecordAuditEventAsync(HttpContext context, ApiKeyAuditRequest audit)
     {
         var auditLog = context.RequestServices.GetService<IAuditLog>();
         if (auditLog is null || auditLog is NullAuditLog || !auditLog.IsPersisted)
@@ -324,7 +457,7 @@ internal static partial class AdminApiKeyEndpoints
         }
 
         var actor = AdminPrincipalHelpers.ResolveCreator(context) ?? AuditEvent.AnonymousActor;
-        var details = FormatAuditDetails(record);
+        var resourceId = audit.KeyId.ToString("D");
         var auditId = await auditLog.RecordAsync(
             new AuditEvent
             {
@@ -332,14 +465,14 @@ internal static partial class AdminApiKeyEndpoints
                 EventType = AuditEventType.AdminAction,
                 Actor = actor,
                 ActorType = actor == AuditEvent.AnonymousActor ? AuditActorType.Anonymous : AuditActorType.UserId,
-                ResourceType = grant.ResourceType,
-                ResourceId = record.Id.ToString("D"),
-                Action = grant.Action,
+                ResourceType = audit.Grant.ResourceType,
+                ResourceId = resourceId,
+                Action = audit.Grant.Action,
                 Outcome = AuditOutcome.Success,
-                CorrelationId = context.TraceIdentifier ?? record.Id.ToString("D"),
-                Details = details,
+                CorrelationId = context.TraceIdentifier ?? resourceId,
+                Details = audit.Details,
             },
-            cancellationToken).ConfigureAwait(false);
+            context.RequestAborted).ConfigureAwait(false);
         return !string.IsNullOrWhiteSpace(auditId);
     }
 
@@ -541,4 +674,5 @@ internal sealed class CreateApiKeyScope
 }
 
 [JsonSerializable(typeof(AdminApiKeyEndpoints.AdminApiKeyAuditDetails))]
+[JsonSerializable(typeof(AdminApiKeyEndpoints.AdminApiKeyRestrictionAuditDetails))]
 internal sealed partial class AdminApiKeyAuditJsonContext : JsonSerializerContext;

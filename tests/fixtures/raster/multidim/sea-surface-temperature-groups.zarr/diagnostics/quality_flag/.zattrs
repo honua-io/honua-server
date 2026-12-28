@@ -1,0 +1,9 @@
+{
+  "long_name":"Quality Flag",
+  "standard_name":"status_flag",
+  "_ARRAY_DIMENSIONS":[
+    "time",
+    "latitude",
+    "longitude"
+  ]
+}

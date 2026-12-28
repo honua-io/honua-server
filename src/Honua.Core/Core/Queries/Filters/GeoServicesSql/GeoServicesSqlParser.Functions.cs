@@ -56,7 +56,8 @@ public sealed partial class GeoServicesSqlParser
 
         if (Match(TokenType.Number))
         {
-            return new Literal(Previous().Literal, LiteralType.Number);
+            var token = Previous();
+            return new Literal(token.Literal, LiteralType.Number) { RawNumericText = token.Lexeme };
         }
 
         if (Match(TokenType.String))
@@ -81,18 +82,7 @@ public sealed partial class GeoServicesSqlParser
 
         if (Match(TokenType.Interval))
         {
-            var value = Match(TokenType.String)
-                ? new Literal(Previous().Literal, LiteralType.Text)
-                : Match(TokenType.Number)
-                    ? new Literal(Previous().Literal, LiteralType.Number)
-                    : throw Error("Expected an interval value after INTERVAL.");
-            var unit = Consume(TokenType.Identifier, "Expected an interval unit after the interval value.").Lexeme;
-            if (!_intervalUnits.Contains(unit))
-            {
-                throw Error($"Unsupported INTERVAL unit '{unit}'.");
-            }
-
-            return new FunctionCall("INTERVAL", [value, new Literal(unit.ToUpperInvariant(), LiteralType.Text)]);
+            return ParseIntervalLiteral();
         }
 
         if (Match(TokenType.DateLiteral))
@@ -106,6 +96,17 @@ public sealed partial class GeoServicesSqlParser
             {
                 var value = Consume(TokenType.String, "Expected date literal string after DATE.").Literal?.ToString();
                 return CreateDateLiteral(value, dateOnly: true);
+            }
+
+            return ParseIdentifierOrFunction(Previous().Lexeme);
+        }
+
+        if (Match(TokenType.Time))
+        {
+            if (Check(TokenType.String))
+            {
+                var value = Consume(TokenType.String, "Expected time literal string after TIME.").Literal?.ToString();
+                return CreateTimeLiteral(value);
             }
 
             return ParseIdentifierOrFunction(Previous().Lexeme);

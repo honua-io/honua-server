@@ -359,6 +359,86 @@ public sealed class GeoServicesGeometryConverterAuditTests
             .Should().HaveCount(200).And.OnlyContain(polygon => polygon.NumInteriorRings == 1);
     }
 
+    [UnitTest]
+    public void ConvertPolygon_WithReversedSinglePolygonAndCenteredHole_MatchesStandardArea()
+    {
+        var standard = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+            new GeoServicesGeometry { Rings = [ClockwiseSquare(0, 0, 10, 10), CounterClockwiseSquare(4, 4, 6, 6)] });
+        var reversed = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+            new GeoServicesGeometry { Rings = [CounterClockwiseSquare(0, 0, 10, 10), ClockwiseSquare(4, 4, 6, 6)] });
+
+        reversed.IsValid.Should().BeTrue();
+        reversed.EqualsTopologically(standard).Should().BeTrue();
+        reversed.Covers(new Point(1, 1)).Should().BeTrue();
+        reversed.Covers(new Point(5, 5)).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithReversedMultiPartAndHoles_MatchesStandardArea()
+    {
+        var standard = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(new GeoServicesGeometry
+        {
+            Rings =
+            [
+                ClockwiseSquare(0, 0, 10, 10),
+                ClockwiseSquare(20, 0, 30, 10),
+                CounterClockwiseSquare(4, 4, 6, 6),
+                CounterClockwiseSquare(24, 4, 26, 6)
+            ]
+        });
+        var reversed = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(new GeoServicesGeometry
+        {
+            Rings =
+            [
+                CounterClockwiseSquare(0, 0, 10, 10),
+                CounterClockwiseSquare(20, 0, 30, 10),
+                ClockwiseSquare(4, 4, 6, 6),
+                ClockwiseSquare(24, 4, 26, 6)
+            ]
+        });
+
+        reversed.IsValid.Should().BeTrue();
+        reversed.EqualsTopologically(standard).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithReversedConcentricRings_PreservesIslandAndHoles()
+    {
+        var standard = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(new GeoServicesGeometry
+        {
+            Rings =
+            [
+                ClockwiseSquare(0, 0, 20, 20),
+                CounterClockwiseSquare(2, 2, 18, 18),
+                ClockwiseSquare(4, 4, 16, 16),
+                CounterClockwiseSquare(6, 6, 14, 14)
+            ]
+        });
+        var reversed = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(new GeoServicesGeometry
+        {
+            Rings =
+            [
+                CounterClockwiseSquare(0, 0, 20, 20),
+                ClockwiseSquare(2, 2, 18, 18),
+                CounterClockwiseSquare(4, 4, 16, 16),
+                ClockwiseSquare(6, 6, 14, 14)
+            ]
+        });
+
+        reversed.IsValid.Should().BeTrue();
+        reversed.EqualsTopologically(standard).Should().BeTrue();
+        reversed.Area.Should().Be((20 * 20) - (16 * 16) + (12 * 12) - (8 * 8));
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithReversedExcessiveOverlappingRings_ThrowsArgumentException()
+    {
+        var shells = Enumerable.Range(1, 1_100).Select(i => CounterClockwiseSquare(-i - 10, -i - 10, i + 10, i + 10));
+        var holes = Enumerable.Range(1, 1_100).Select(i => ClockwiseSquare(-i, -i, i, i));
+
+        AssertRefused([.. shells, .. holes]);
+    }
+
     private static double[][] WavyRing(Coordinate center, double radius, int vertices)
     {
         var points = Enumerable.Range(0, vertices)

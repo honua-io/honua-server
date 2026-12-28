@@ -51,6 +51,8 @@ public sealed class PostgresRasterImportAdmissionTests
             });
 
             result.Success.Should().BeFalse();
+            result.FailureKind.Should().Be(RasterImportFailureKind.TooLarge);
+            result.ErrorMessage.Should().Contain("50 MiB").And.NotBe("Import failed.");
             await connectionProvider.DidNotReceiveWithAnyArgs().OpenConnectionAsync(default);
         }
         finally

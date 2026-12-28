@@ -129,9 +129,11 @@ internal static partial class FeatureServerEndpoints
         foreach (var pair in FilterAccessibleLayersV2(access, snapshot, selectedLayers))
         {
             var schemaResource = await HideMaskedFieldsAsync(context, pair.Resource, cancellationToken).ConfigureAwait(false);
-            domainList.AddRange(schemaResource.SchemaFields
-                .Where(static field => !field.Hidden && field.Domain is not null)
-                .Select(field => MapDomainInfoV2(pair.Publication, pair.Resource, field, snapshot)));
+            var layerId = pair.Publication.LayerIndex ?? snapshot.ResolveStorageLayerId(pair.Resource) ?? -1;
+            foreach (var (field, domain) in CollectVisibleFieldDomains(schemaResource))
+            {
+                domainList.Add(MapDomainInfoV2(layerId, field, domain));
+            }
         }
 
         var domains = domainList.ToArray();
@@ -146,14 +148,10 @@ internal static partial class FeatureServerEndpoints
     }
 
     private static DomainInfo MapDomainInfoV2(
-        MetadataV2Layer publication,
-        MetadataV2Object resource,
+        int layerId,
         MetadataV2Field field,
-        MetadataV2GraphSnapshot snapshot)
+        MetadataV2FieldDomain domain)
     {
-        var domain = field.Domain!;
-        var layerId = publication.LayerIndex ?? snapshot.ResolveStorageLayerId(resource) ?? -1;
-
         return new DomainInfo
         {
             Type = domain.Type,

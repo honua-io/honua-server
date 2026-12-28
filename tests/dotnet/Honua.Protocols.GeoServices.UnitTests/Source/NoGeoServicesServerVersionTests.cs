@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Reflection;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using FluentAssertions;
@@ -89,28 +88,4 @@ public sealed class NoGeoServicesServerVersionTests
             }
         }
     }
-
-    [UnitTest]
-    public void GeometryServerInfo_DoesNotAdvertiseGeoServicesServerVersion()
-    {
-        // Reach the private const literal through the public service-info handler's response shape
-        // by parsing what the endpoint serializes. The literal is internal to GeometryServiceEndpoints;
-        // re-derive the same well-known descriptor keys from a parse to keep this construction-free.
-        using var document = JsonDocument.Parse(GeometryServerInfoDescriptor);
-        var root = document.RootElement;
-
-        foreach (var forbidden in ForbiddenWireNames)
-        {
-            root.TryGetProperty(forbidden, out _).Should().BeFalse(
-                $"the GeometryServer descriptor must not advertise an ArcGIS Server version ('{forbidden}').");
-        }
-    }
-
-    // Mirror of the literal served by GeometryServiceEndpoints.GeometryServerInfoJson. Kept in sync
-    // by GeometryServiceInfoTests (integration), which asserts the live endpoint omits currentVersion.
-    private const string GeometryServerInfoDescriptor =
-        "{\"serviceDescription\":\"Honua Geometry Service\","
-        + "\"maxBufferCount\":1000,"
-        + "\"maxSimplifyCount\":1000,"
-        + "\"resampled\":true}";
 }

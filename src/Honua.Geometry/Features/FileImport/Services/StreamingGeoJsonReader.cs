@@ -682,6 +682,10 @@ internal sealed partial class StreamingGeoJsonReader
         {
             return UnreadableSourceFeature.Unplaced("the feature is not valid JSON");
         }
+        catch (InvalidOperationException)
+        {
+            return UnreadableSourceFeature.Unplaced("the feature contains invalid JSON text");
+        }
     }
 
     private IFeature ToFeature(JsonElement root)

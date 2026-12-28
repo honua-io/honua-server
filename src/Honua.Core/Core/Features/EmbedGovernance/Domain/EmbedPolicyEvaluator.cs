@@ -79,11 +79,13 @@ public static class EmbedPolicyEvaluator
         return EmbedPolicyDecision.Allow;
     }
 
-    private static EmbedPolicyDecision EvaluateKeyAndOrigin(
+    public static EmbedPolicyDecision EvaluateKeyAndOrigin(
         EmbedKeyRecord key,
         EmbedPolicyRequest request,
         DateTimeOffset now)
     {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(request);
         if (key.GetStatus(now) != EmbedKeyStatus.Active)
         {
             return EmbedPolicyDecision.Deny(EmbedPolicyDenyReason.KeyInactive, "embed key is not active");

@@ -1,0 +1,21 @@
+{
+  "chunks":[
+    1,
+    4,
+    4
+  ],
+  "compressor":{
+    "id":"zlib",
+    "level":6
+  },
+  "dtype":"<i2",
+  "fill_value":-1,
+  "filters":null,
+  "order":"C",
+  "shape":[
+    2,
+    4,
+    4
+  ],
+  "zarr_format":2
+}

@@ -102,6 +102,39 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("POST /api/v1/admin/field-mask-policies")]
+    [Endpoint("DELETE /api/v1/admin/field-mask-policies/{id}")]
+    public async Task ScopedWriteKey_CannotCreateOrDeleteFieldMaskPolicies()
+    {
+        using var human = CreateAdminClient();
+        var policyId = await CreatePolicyAsync(human);
+        var before = await ListPoliciesAsync(human);
+        var key = await _fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            "field-mask-scoped-write", ["admin:read", "admin:write"], null, "test", CancellationToken.None);
+        using var scoped = _fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", key.Key));
+        try
+        {
+            using var content = JsonContent.Create(new CreateFieldMaskPolicyRequest
+            {
+                Role = "scoped-mask",
+                Service = "*",
+                Layer = "*",
+                Attribute = "name",
+            }, FieldMaskPolicyJsonContext.Default.CreateFieldMaskPolicyRequest);
+            using var created = await scoped.PostAsync("/api/v1/admin/field-mask-policies", content);
+            created.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            using var deleted = await scoped.DeleteAsync($"/api/v1/admin/field-mask-policies/{policyId}");
+            deleted.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await ListPoliciesAsync(human)).Should().BeEquivalentTo(before);
+        }
+        finally
+        {
+            await human.DeleteAsync($"/api/v1/admin/field-mask-policies/{policyId}");
+        }
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /api/v1/admin/field-mask-policies")]
     [Endpoint("GET /api/v1/admin/field-mask-policies")]

@@ -157,6 +157,7 @@ internal ref struct WkbGeometryScanner(ReadOnlySpan<byte> wkb)
         var y = ReadDouble(_wkb.Slice(_offset + sizeof(double), sizeof(double)), header.Flags);
         if (double.IsNaN(x) && double.IsNaN(y))
         {
+            CheckEmptyPointExtraOrdinates(_offset, header);
             _offset += pointBytes;
             return WkbScanOutcome.Empty;
         }
@@ -170,6 +171,23 @@ internal ref struct WkbGeometryScanner(ReadOnlySpan<byte> wkb)
         UpdateDimensionsForVertex(_offset, header);
         _offset += pointBytes;
         return WkbScanOutcome.NonEmpty;
+    }
+
+    private void CheckEmptyPointExtraOrdinates(int vertexOffset, WkbNodeHeader header)
+    {
+        if (header.HasZ && double.IsInfinity(ReadDouble(_wkb.Slice(vertexOffset + (2 * sizeof(double)), sizeof(double)), header.Flags)))
+        {
+            _state.HasNonFiniteCoordinate = true;
+        }
+
+        if (header.HasM)
+        {
+            var mOffset = (header.HasZ ? 3 : 2) * sizeof(double);
+            if (double.IsInfinity(ReadDouble(_wkb.Slice(vertexOffset + mOffset, sizeof(double)), header.Flags)))
+            {
+                _state.HasNonFiniteCoordinate = true;
+            }
+        }
     }
 
     private WkbScanOutcome ScanLineString(WkbNodeHeader header)

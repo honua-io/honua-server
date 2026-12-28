@@ -18,6 +18,7 @@ internal static partial class OgcFeaturesEndpoints
 
         // Register collections management endpoints
         endpoints.MapCollectionsEndpoints();
+        endpoints.MapCollectionAgentNoteEndpoints();
 
         // Register features/items CRUD endpoints
         endpoints.MapFeaturesEndpoints();

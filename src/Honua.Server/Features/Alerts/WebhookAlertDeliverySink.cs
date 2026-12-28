@@ -126,12 +126,13 @@ internal sealed class WebhookAlertDeliverySink : IAlertDeliverySink
                 };
             }
 
-            var retryable = (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests;
+            var status = (int)response.StatusCode;
+            var retryable = status >= 500 || status is 408 or 429 || WebhookDeliveryHelper.IsEndpointRefusal(status);
             return new AlertDeliveryResult
             {
                 Succeeded = false,
                 Retryable = retryable,
-                Error = $"Webhook responded with {(int)response.StatusCode}."
+                Error = $"Webhook responded with {status}."
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
