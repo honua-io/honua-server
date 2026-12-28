@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
@@ -50,6 +51,7 @@ internal static class CapabilitiesDocumentCacheHelper
         if (cacheKey is null ||
             MetadataDocumentByteCache.HasQueryToken(context.Request) ||
             MetadataDocumentByteCache.ShouldBypassForCallerScopedReadSecurity(context) ||
+            ShouldBypassForFieldMaskSecurity(context) ||
             context.RequestServices.GetService<MetadataDocumentByteCache>() is not { } docCache)
         {
             return await buildAsync().ConfigureAwait(false);
@@ -68,6 +70,10 @@ internal static class CapabilitiesDocumentCacheHelper
         var (cached, isDegraded) = await BuildDocumentAsync(context, buildAsync).ConfigureAwait(false);
         return isDegraded ? cached.ToResult() : docCache.Set(stamp, scopedKey, cached).ToResult();
     }
+
+    private static bool ShouldBypassForFieldMaskSecurity(HttpContext context)
+        => context.User?.Identity?.IsAuthenticated == true
+           && context.RequestServices?.GetService<IFieldMaskSource>() is not null;
 
     private static async Task<(CachedMetadataDocument Document, bool IsDegraded)> BuildDocumentAsync(
         HttpContext context,

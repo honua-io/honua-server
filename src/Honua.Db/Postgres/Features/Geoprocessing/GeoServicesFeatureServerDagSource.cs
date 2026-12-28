@@ -169,11 +169,11 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
     private static int? ResponseSrid(int? wkid)
         => wkid is { } value ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(value) : null;
 
-    private static object? ConvertScalar(JsonElement value) => value.ValueKind switch
+    internal static object? ConvertScalar(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.String => value.GetString(),
         JsonValueKind.Number => value.TryGetInt64(out var l)
-            ? l
+            ? (object)l
             : value.GetDouble(),
         JsonValueKind.True => true,
         JsonValueKind.False => false,

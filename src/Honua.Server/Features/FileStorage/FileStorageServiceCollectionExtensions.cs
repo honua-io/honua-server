@@ -29,26 +29,18 @@ public static class FileStorageServiceCollectionExtensions
             EnsureLocalStorageDefaults(options, section);
         });
 
-        // Bind provider-specific options
+        // Bind provider-specific options and always normalize empty BasePath to the shared default
+        // so LocalStorageOptions and CloudStorageOptions.LocalStorage never diverge.
         var localSection = section.GetSection("LocalStorage");
-        if (localSection.Exists())
+        services.Configure<LocalStorageOptions>(localSection);
+        services.PostConfigure<LocalStorageOptions>(options =>
         {
-            services.Configure<LocalStorageOptions>(localSection);
-        }
-        else
-        {
-            // Default local storage path if not configured
-            var defaultLocalOptions = new LocalStorageOptions
+            if (string.IsNullOrWhiteSpace(options.BasePath))
             {
-                // Path.Combine is safe here: Path.GetTempPath() is the OS temp directory and
-                // "honua-storage" is a fixed relative literal, neither externally controlled.
-                BasePath = section.GetValue("LocalStorage:BasePath", null as string)
-                           ?? Path.Join(Path.GetTempPath(), "honua-storage"),
-                CreateDirectoryIfNotExists = section.GetValue("LocalStorage:CreateDirectoryIfNotExists", true)
-            };
-            services.AddSingleton<Microsoft.Extensions.Options.IOptions<LocalStorageOptions>>(
-                Microsoft.Extensions.Options.Options.Create(defaultLocalOptions));
-        }
+                options.BasePath = LocalStorageDurability.ResolveEffectiveBasePath(
+                    section.GetValue<string>("LocalStorage:BasePath"));
+            }
+        });
 
         var provider = CloudStorageProviderSetting.Parse(
             configuration[CloudStorageProviderSetting.ConfigurationKey]
@@ -222,8 +214,8 @@ public static class FileStorageServiceCollectionExtensions
 
         options.LocalStorage = new LocalStorageOptions
         {
-            BasePath = section.GetValue("LocalStorage:BasePath", null as string)
-                       ?? Path.Join(Path.GetTempPath(), "honua-storage"),
+            BasePath = LocalStorageDurability.ResolveEffectiveBasePath(
+                section.GetValue<string>("LocalStorage:BasePath")),
             CreateDirectoryIfNotExists = section.GetValue("LocalStorage:CreateDirectoryIfNotExists", true)
         };
     }
