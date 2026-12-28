@@ -154,7 +154,27 @@ public sealed class AnalysisContentAuthTests(AnalysisContentAuthFixture fixture)
     public async Task AnalysisContentArtifactAndPackage_ReadOnlyKey_RedactsInlineDataAndRefusesSaveBack()
     {
         var store = fixture.App.Services.GetRequiredService<Honua.Core.Features.AnalysisContent.Abstractions.IAnalysisContentStore>();
-        await store.CreateItemAsync(
+        await SeedPublicAnalysisItemAsync(store);
+        var artifact = CreateInlineDataArtifact("art-readonly-test");
+        await store.UpsertArtifactAsync(artifact, CancellationToken.None);
+        using var readOnly = await CreateApiKeyClientAsync("analysis-redact-ro", ["admin:read"]);
+        using var admin = fixture.App.CreateAdminClient();
+
+        using var roRes = await readOnly.GetAsync($"/api/v1/analysis/artifacts/{artifact.ArtifactId}");
+        using var adminRes = await admin.GetAsync($"/api/v1/analysis/artifacts/{artifact.ArtifactId}");
+        roRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        adminRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await roRes.Content.ReadAsStringAsync()).Should().NotContain("secret-row");
+        (await adminRes.Content.ReadAsStringAsync()).Should().Contain("secret-row");
+
+        var badSave = """{"kind":"AnalysisPackage","name":"pkg","analysisPackage":{"plan":{"planId":"p","intentId":"i","steps":[{"stepId":"s","kind":"Source","inputs":{"data":"redacted:data-uri:bytes=10:sha256=abc"}}],"outputs":[]}}}""";
+        using var saveRes = await admin.PostAsync("/api/v1/analysis/content/definitions", new StringContent(badSave, Encoding.UTF8, "application/json"));
+        saveRes.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    private static Task<Honua.Core.Features.AnalysisContent.Domain.AnalysisContentItem> SeedPublicAnalysisItemAsync(
+        Honua.Core.Features.AnalysisContent.Abstractions.IAnalysisContentStore store)
+        => store.CreateItemAsync(
             new Honua.Core.Features.AnalysisContent.Domain.AnalysisContentItem
             {
                 ItemId = "item-1",
@@ -178,22 +198,6 @@ public sealed class AnalysisContentAuthTests(AnalysisContentAuthFixture fixture)
                 CreatedAt = DateTimeOffset.UtcNow,
             },
             CancellationToken.None);
-        var artifact = CreateInlineDataArtifact("art-readonly-test");
-        await store.UpsertArtifactAsync(artifact, CancellationToken.None);
-        using var readOnly = await CreateApiKeyClientAsync("analysis-redact-ro", ["admin:read"]);
-        using var admin = fixture.App.CreateAdminClient();
-
-        using var roRes = await readOnly.GetAsync($"/api/v1/analysis/artifacts/{artifact.ArtifactId}");
-        using var adminRes = await admin.GetAsync($"/api/v1/analysis/artifacts/{artifact.ArtifactId}");
-        roRes.StatusCode.Should().Be(HttpStatusCode.OK);
-        adminRes.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await roRes.Content.ReadAsStringAsync()).Should().NotContain("secret-row");
-        (await adminRes.Content.ReadAsStringAsync()).Should().Contain("secret-row");
-
-        var badSave = """{"kind":"AnalysisPackage","name":"pkg","analysisPackage":{"plan":{"planId":"p","intentId":"i","steps":[{"stepId":"s","kind":"Source","inputs":{"data":"redacted:data-uri:bytes=10:sha256=abc"}}],"outputs":[]}}}""";
-        using var saveRes = await admin.PostAsync("/api/v1/analysis/content/definitions", new StringContent(badSave, Encoding.UTF8, "application/json"));
-        saveRes.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
 
     private static Honua.Core.Features.AnalysisContent.Domain.ResultArtifactRecord CreateInlineDataArtifact(string artifactId) => new()
     {
