@@ -143,23 +143,17 @@ internal sealed partial class PostgresFeatureStoreRefactored
     {
         var secured = await ApplyPermanentFilterAsync(layerId, query, cancellationToken).ConfigureAwait(false);
         var maskedFields = secured.EnforcedMaskedFields ?? ImmutableArray<string>.Empty;
+        var handlers = new FormatQueryHandlers<Feature>(
+            _queryBuilder.BuildSelectQuery,
+            _dataAccess.ExecuteSelectQueryAsync,
+            QueryOptimizedAsync);
         if (maskedFields.IsDefaultOrEmpty || secured.ExcludeAttributes)
         {
-            return await ExecuteSecuredFormatQueryAsync(
-                layerId, secured,
-                _queryBuilder.BuildSelectQuery,
-                _dataAccess.ExecuteSelectQueryAsync,
-                QueryOptimizedAsync,
-                cancellationToken).ConfigureAwait(false);
+            return await ExecuteSecuredFormatQueryAsync(new(layerId, secured), handlers, cancellationToken).ConfigureAwait(false);
         }
 
         var unmaskedQuery = secured with { EnforcedMaskedFields = ImmutableArray<string>.Empty };
-        var result = await ExecuteSecuredFormatQueryAsync(
-            layerId, unmaskedQuery,
-            _queryBuilder.BuildSelectQuery,
-            _dataAccess.ExecuteSelectQueryAsync,
-            QueryOptimizedAsync,
-            cancellationToken).ConfigureAwait(false);
+        var result = await ExecuteSecuredFormatQueryAsync(new(layerId, unmaskedQuery), handlers, cancellationToken).ConfigureAwait(false);
         return MaskQueryResultWithStateTokens(result, maskedFields);
     }
 
