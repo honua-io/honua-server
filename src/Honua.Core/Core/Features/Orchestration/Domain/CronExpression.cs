@@ -334,7 +334,7 @@ public sealed class CronExpression
                 throw new FormatException($"Invalid cron value '{body}'.");
             }
 
-            end = start;
+            end = slashIndex >= 0 ? max : start;
         }
 
         if (start < min || end > max || start > end)

@@ -15,6 +15,7 @@ internal static class FieldSubmissionRecordReader
         var validationJson = reader.IsDBNull(10) ? null : reader.GetString(10);
         var submissionStatus = reader.GetString(7);
         var deviceId = ExtractStringMember(requestSummaryJson, "clientId");
+        var validation = ParseJson(validationJson);
 
         return new FieldSubmissionRecord
         {
@@ -26,8 +27,8 @@ internal static class FieldSubmissionRecordReader
             TargetFeatureId = reader.IsDBNull(5) ? null : reader.GetInt64(5),
             Operation = reader.GetString(6),
             SyncStatus = MapSubmissionStatusToSyncStatus(submissionStatus),
-            HasValidationIssues = validationJson is not null,
-            Validation = ParseJson(validationJson),
+            HasValidationIssues = HasValidationIssuesIn(validation),
+            Validation = validation,
             Geometry = null,
             SubmitterHash = reader.IsDBNull(8) ? null : reader.GetString(8),
             DeviceId = deviceId,
@@ -47,6 +48,15 @@ internal static class FieldSubmissionRecordReader
             }
         };
     }
+
+    internal static bool HasValidationIssuesIn(JsonElement? validation) => validation switch
+    {
+        null => false,
+        { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } => false,
+        { ValueKind: JsonValueKind.Array } array => array.GetArrayLength() > 0,
+        { ValueKind: JsonValueKind.Object } obj => obj.EnumerateObject().Any(),
+        _ => true,
+    };
 
     public static JsonElement? ParseJson(string? json)
     {

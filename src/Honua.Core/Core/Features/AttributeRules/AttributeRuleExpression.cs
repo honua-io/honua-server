@@ -837,11 +837,19 @@ public static class AttributeRuleExpression
             _ => Fail()
         };
 
+        private static bool IsTextValue(object? value)
+            => value is string or System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String };
+
         private static bool ValuesEqual(object? left, object? right)
         {
             if (left is null || right is null)
             {
                 return left is null && right is null;
+            }
+
+            if (IsTextValue(left) && IsTextValue(right))
+            {
+                return string.Equals(AsString(left), AsString(right), StringComparison.Ordinal);
             }
 
             if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)
