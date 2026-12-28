@@ -1,9 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 
@@ -15,13 +18,16 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
 
     private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options;
     private readonly ILogger<GeoJsonFileSinkExecutor> _logger;
+    private readonly ICoordinateTransformService? _coordinateTransforms;
 
     public GeoJsonFileSinkExecutor(
         IOptionsMonitor<GeoprocessingExecutorOptions> options,
-        ILogger<GeoJsonFileSinkExecutor> logger)
+        ILogger<GeoJsonFileSinkExecutor> logger,
+        ICoordinateTransformService? coordinateTransforms = null)
     {
         _options = options;
         _logger = logger;
+        _coordinateTransforms = coordinateTransforms;
     }
 
     // Test-friendly overload; production DI always resolves the logger.
@@ -68,13 +74,16 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
         long written = 0;
         long rejected = 0;
         string? stagedReference;
+        var reprojector = _coordinateTransforms is null
+            ? GeometryReprojector.InMemory
+            : new GeometryReprojector(_coordinateTransforms);
         try
         {
             stagedReference = await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
                 new GeoJsonFeatureCollectionWriteRequest
                 {
                     ResolvedPath = resolvedPath,
-                    Source = source,
+                    Source = ReprojectToWgs84Async(source, reprojector, cancellationToken),
                     Context = context,
                     WriteFeature = (geoJsonWriter, jsonWriter, feature) =>
                     {
@@ -93,6 +102,10 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
                     },
                 },
                 cancellationToken).ConfigureAwait(false);
+        }
+        catch (TransformInputException ex)
+        {
+            return JobExecutionResult.Failed($"{HandledProcessId} failed: {ex.Message}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -116,6 +129,41 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
+    }
+
+    private static async IAsyncEnumerable<IFeature> ReprojectToWgs84Async(
+        IAsyncEnumerable<IFeature> source,
+        GeometryReprojector reprojector,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var feature in source.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (feature.Geometry is not { } geometry || geometry.SRID is 0 or GeometryReprojector.GeodeticSrid)
+            {
+                yield return feature;
+                continue;
+            }
+
+            if (geometry.SRID < 0)
+            {
+                throw new TransformInputException(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"GeoJSON output requires WGS 84 (EPSG:4326) coordinates; geometry SRID {geometry.SRID} is invalid."));
+            }
+
+            var reprojected = await reprojector
+                .ReprojectAsync(geometry, GeometryReprojector.GeodeticSrid, cancellationToken)
+                .ConfigureAwait(false);
+            if (reprojected is null)
+            {
+                throw new TransformInputException(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"GeoJSON output requires WGS 84 (EPSG:4326) coordinates and SRID {geometry.SRID} could not be transformed to EPSG:4326."));
+            }
+
+            yield return new Feature(reprojected, feature.Attributes);
+        }
     }
 
     private static partial class Log
