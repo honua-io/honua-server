@@ -47,22 +47,31 @@ internal static class DateBinBoundarySql
 
     private static string FormatInterval(TimeSpan interval)
     {
+        if (interval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(interval),
+                interval,
+                "Date bin FixedInterval must be greater than zero.");
+        }
+
         if (interval.TotalDays >= 1 && IsWholeUnit(interval.TotalDays))
         {
-            return FormattableString.Invariant($"{(int)interval.TotalDays} days");
+            return FormattableString.Invariant($"{(long)Math.Round(interval.TotalDays)} days");
         }
 
         if (interval.TotalHours >= 1 && IsWholeUnit(interval.TotalHours))
         {
-            return FormattableString.Invariant($"{(int)interval.TotalHours} hours");
+            return FormattableString.Invariant($"{(long)Math.Round(interval.TotalHours)} hours");
         }
 
         if (interval.TotalMinutes >= 1 && IsWholeUnit(interval.TotalMinutes))
         {
-            return FormattableString.Invariant($"{(int)interval.TotalMinutes} minutes");
+            return FormattableString.Invariant($"{(long)Math.Round(interval.TotalMinutes)} minutes");
         }
 
-        return FormattableString.Invariant($"{(int)interval.TotalSeconds} seconds");
+        var seconds = interval.Ticks / (decimal)TimeSpan.TicksPerSecond;
+        return FormattableString.Invariant($"{seconds:0.#######} seconds");
     }
 
     private static bool IsWholeUnit(double value)

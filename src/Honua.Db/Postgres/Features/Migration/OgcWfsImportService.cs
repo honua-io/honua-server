@@ -348,6 +348,15 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 };
             }
 
+            if (request.OverwriteExisting
+                && target.RecordedSignature is null
+                && await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
+            {
+                perTypeWarnings.Add(
+                    $"Table '{targetSchema}.{tableName}' already exists with no recorded source service; "
+                    + "overwriteExisting=true will replace it.");
+            }
+
             await CreateTableAsync(connection, targetSchema, loadTableName, fields, resource.GeometryType, srid, cancellationToken).ConfigureAwait(false);
             loadTableExists = true;
             AddSystemColumnWarnings(fields, perTypeWarnings);
@@ -829,7 +838,9 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             $"ALTER TABLE {schema}.{SqlIdentifier.QuoteIdentifier(promotion.StagingTable)} RENAME TO {target}; " +
             $"ALTER INDEX {schema}.{SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.StagingTable))} RENAME TO {SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.TargetTable))}",
             cancellationToken).ConfigureAwait(false);
-        await ImportSourceScopes.RecordAsync(transaction, promotion.Schema, promotion.Source).ConfigureAwait(false);
+        await ImportSourceScopes.RecordAsync(
+            new ImportSourceScopeWrite(transaction, promotion.Schema, promotion.Source),
+            cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 

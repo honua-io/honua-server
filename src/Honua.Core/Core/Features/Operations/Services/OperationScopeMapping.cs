@@ -146,11 +146,14 @@ public static class OperationScopeMapping
             "admin.cache.status" or "admin.license.status" or "admin.license.entitlements" or
             "admin.configuration.summary" or "admin.configuration.secrets.validate" or
             "admin.server.capabilities" or "admin.server.features" => OperatorOperation.Read,
-        "admin.metadata.release-packages.create" or "admin.metadata.prevalidate" => OperatorOperation.Create,
+        "admin.metadata.release-packages.create" or "admin.metadata.prevalidate" or
+            "admin.zarr-stores.register" or "admin.cloud-rasters.register" => OperatorOperation.Create,
         "admin.metadata.releases.activate" => OperatorOperation.Publish,
         "admin.metadata.coordinated-releases.rollback" => OperatorOperation.Rollback,
-        "admin.cache.invalidate" => OperatorOperation.Delete,
-        "admin.license.upload" => OperatorOperation.Update,
+        "admin.cache.invalidate" or
+            "admin.zarr-stores.unregister" or "admin.cloud-rasters.unregister" => OperatorOperation.Delete,
+        "admin.license.upload" or
+            "admin.zarr-stores.refresh" or "admin.cloud-rasters.refresh" => OperatorOperation.Update,
         _ => default,
     };
 

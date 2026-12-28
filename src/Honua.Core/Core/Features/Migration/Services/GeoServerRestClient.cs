@@ -1173,7 +1173,12 @@ internal sealed partial class GeoServerRestClient
         if (element.TryGetProperty(propertyName, out var property) && property.ValueKind == JsonValueKind.String)
         {
             var dateString = property.GetString();
-            if (!string.IsNullOrEmpty(dateString) && DateTimeOffset.TryParse(dateString, out var date))
+            if (!string.IsNullOrEmpty(dateString) &&
+                DateTimeOffset.TryParse(
+                    dateString,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal,
+                    out var date))
             {
                 return date;
             }

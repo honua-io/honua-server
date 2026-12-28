@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
@@ -132,25 +133,17 @@ internal sealed class ImageServerCoordinateMetadataHandler
                 return StandardErrorHelpers.CreateBadRequest(context, TooManyPointsError);
             }
 
-            if (!TryResolveRasterId(values, out var rasterId, out var rasterIdError))
+            var (raster, rasterError) = await ResolvePixelLocationRasterAsync(
+                context, (layerId, values), cancellationToken).ConfigureAwait(false);
+            if (rasterError is not null)
             {
-                ImageServerLog.InvalidIdentifyParameters(_logger, layerId, rasterIdError ?? "Invalid rasterId.");
-                return StandardErrorHelpers.CreateBadRequest(context, rasterIdError ?? "Invalid rasterId.");
-            }
-
-            var raster = rasterId.HasValue
-                ? await _rasterStore.GetRasterInfoAsync(layerId, rasterId.Value, cancellationToken).ConfigureAwait(false)
-                : await _rasterStore.GetPrimaryRasterInfoAsync(layerId, cancellationToken).ConfigureAwait(false);
-            if (raster is null)
-            {
-                ImageServerLog.NoRastersFound(_logger, layerId);
-                return StandardErrorHelpers.CreateNotFound(context, "Raster not found.");
+                return rasterError;
             }
 
             var mapPoints = await TransformToRasterSridAsync(
                 inputPoints,
                 ReadRequestSpatialReference(values),
-                raster.Value.Srid,
+                raster!.Value.Srid,
                 cancellationToken).ConfigureAwait(false);
             if (mapPoints.Error is not null)
             {
@@ -180,6 +173,10 @@ internal sealed class ImageServerCoordinateMetadataHandler
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
         // generic 500 rather than crash the host or leak internals to the client.
@@ -191,6 +188,39 @@ internal sealed class ImageServerCoordinateMetadataHandler
                 context,
                 "An error occurred while computing pixel locations.");
         }
+    }
+
+    private async Task<(RasterInfo? Raster, IResult? Error)> ResolvePixelLocationRasterAsync(
+        HttpContext context,
+        (int LayerId, IReadOnlyDictionary<string, StringValues> Values) input,
+        CancellationToken cancellationToken)
+    {
+        if (!TryResolveRasterId(input.Values, out var rasterId, out var rasterIdError))
+        {
+            ImageServerLog.InvalidIdentifyParameters(_logger, input.LayerId, rasterIdError ?? "Invalid rasterId.");
+            return (null, StandardErrorHelpers.CreateBadRequest(context, rasterIdError ?? "Invalid rasterId."));
+        }
+
+        if (rasterId.HasValue)
+        {
+            var maskedFields = await ImageServerCatalogSecurity.TryResolveMasksAsync(context, input.LayerId, cancellationToken)
+                .ConfigureAwait(false);
+            if (ImageServerCatalogSecurity.IsMasked(maskedFields, "OBJECTID"))
+            {
+                return (null, StandardErrorHelpers.CreateBadRequest(context, "computePixelLocation references a masked catalog field."));
+            }
+        }
+
+        var raster = rasterId.HasValue
+            ? await _rasterStore.GetRasterInfoAsync(input.LayerId, rasterId.Value, cancellationToken).ConfigureAwait(false)
+            : await _rasterStore.GetPrimaryRasterInfoAsync(input.LayerId, cancellationToken).ConfigureAwait(false);
+        if (raster is null)
+        {
+            ImageServerLog.NoRastersFound(_logger, input.LayerId);
+            return (null, StandardErrorHelpers.CreateNotFound(context, "Raster not found."));
+        }
+
+        return (raster, null);
     }
 
     public async Task<IResult> QueryBoundaryAsync(

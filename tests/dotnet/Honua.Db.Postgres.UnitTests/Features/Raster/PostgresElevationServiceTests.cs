@@ -313,6 +313,44 @@ public sealed class PostgresElevationServiceTests
         RasterMetadataHelpers.ResolveSingleString(["32BF", "16BSI"]).Should().BeNull();
     }
 
+    [UnitTest]
+    public void BuildIntersectingRasterIdsSql_AppliesLimitPlusOneAndDefaults()
+    {
+        var sql = PostgresElevationService.BuildIntersectingRasterIdsSql("public.raster_data");
+
+        sql.Should().Contain("LIMIT @maxRastersPlusOne");
+        PostgresElevationService.DefaultMaxIntersectingRasters.Should().Be(1_000);
+        PostgresElevationService.DefaultQueryCommandTimeoutSeconds.Should().Be(30);
+    }
+
+    [UnitTest]
+    public async Task QueryPointAsync_WhenStoreMatchesExceedLimit_ThrowsInvalidGeometry()
+    {
+        var r1 = new RasterInfo { Id = 1, LayerId = 1, Name = "a", Width = 10, Height = 10, BandCount = 1, Srid = 4326, PixelType = "32BF" };
+        var r2 = new RasterInfo { Id = 2, LayerId = 1, Name = "b", Width = 10, Height = 10, BandCount = 1, Srid = 4326, PixelType = "32BF" };
+        var store = Substitute.For<IRasterStore>();
+        store.ListRastersAsync(1, Arg.Any<CancellationToken>()).Returns([r1, r2]);
+        store.QueryRastersAsync(1, Arg.Any<RasterSelectionQuery>(), Arg.Any<CancellationToken>()).Returns([r1, r2]);
+        var crsRegistry = Substitute.For<ICrsRegistry>();
+        crsRegistry.IsSridSupportedAsync(4326, Arg.Any<CancellationToken>()).Returns(true);
+        crsRegistry.ResolveBySridAsync(4326, Arg.Any<CancellationToken>())
+            .Returns(new CrsDefinition("EPSG:4326", 4326, AxisOrder.EastNorth, true));
+        var service = new PostgresElevationService(
+            Substitute.For<IAdoNetDatabaseConnectionProvider>(),
+            crsRegistry,
+            store,
+            NullLogger<PostgresElevationService>.Instance)
+        {
+            MaxIntersectingRasters = 1
+        };
+
+        var act = () => service.QueryPointAsync(layerId: 1, x: 10.0, y: 20.0, srid: 4326, mergeStrategy: RasterMergeStrategy.Newest);
+
+        var ex = await act.Should().ThrowAsync<ElevationQueryException>();
+        ex.Which.FailureKind.Should().Be(ElevationFailureKind.InvalidGeometry);
+        ex.Which.Message.Should().Contain("more than 1 rasters");
+    }
+
     private static PostgresException CreateInternalError(string message, string? routine)
         => new(
             messageText: message,

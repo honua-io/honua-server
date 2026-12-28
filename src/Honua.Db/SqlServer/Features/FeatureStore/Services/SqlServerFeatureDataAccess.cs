@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
@@ -185,16 +186,32 @@ internal sealed class SqlServerFeatureDataAccess
             },
             cancellationToken);
 
-    private static Exception WrapException(int layerId, string operationType, Exception ex)
-        => ex switch
-        {
-            TimeoutException => new TimeoutException(
-                $"SQL Server {operationType} query timed out for layer {layerId}."),
-            _ => new InvalidOperationException(
-                $"SQL Server {operationType} query failed for layer {layerId}.")
-        };
+    internal const int CommandTimeoutErrorNumber = -2;
 
-    private SqlCommand CreateCommand(SqlConnection connection, ParameterizedQuery query)
+    internal static bool IsTimeoutErrorNumber(int errorNumber)
+        => errorNumber == CommandTimeoutErrorNumber;
+
+    internal static bool IsTimeoutException(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is TimeoutException || HasTimeoutSqlError(current as SqlException))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static Exception WrapException(int layerId, string operationType, Exception ex)
+        => IsTimeoutException(ex)
+            ? new TimeoutException(
+                $"SQL Server {operationType} query timed out for layer {layerId}.", ex)
+            : new InvalidOperationException(
+                $"SQL Server {operationType} query failed for layer {layerId}.", ex);
+
+    internal SqlCommand CreateCommand(SqlConnection connection, ParameterizedQuery query)
     {
         var command = connection.CreateCommand();
         command.CommandText = query.Sql;
@@ -203,11 +220,68 @@ internal sealed class SqlServerFeatureDataAccess
         for (var i = 0; i < query.WhereParameters.Count; i++)
         {
             var name = "@p" + i.ToString(CultureInfo.InvariantCulture);
-            var value = query.WhereParameters[i] ?? DBNull.Value;
-            command.Parameters.AddWithValue(name, value);
+            BindParameter(command, name, query.WhereParameters[i]);
         }
 
         SqlServerFeatureLog.QueryPrepared(_logger, query.WhereParameters.Count);
         return command;
+    }
+
+    private static bool HasTimeoutSqlError(SqlException? sqlException)
+    {
+        if (sqlException is null)
+        {
+            return false;
+        }
+
+        if (IsTimeoutErrorNumber(sqlException.Number))
+        {
+            return true;
+        }
+
+        for (var i = 0; i < sqlException.Errors.Count; i++)
+        {
+            if (IsTimeoutErrorNumber(sqlException.Errors[i].Number))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void BindParameter(SqlCommand command, string name, object? rawValue)
+    {
+        if (rawValue is byte[] bytes)
+        {
+            command.Parameters.Add(name, SqlDbType.VarBinary, -1).Value = bytes;
+            return;
+        }
+
+        if (rawValue is null && IsBinaryParameterPosition(command.CommandText, name))
+        {
+            command.Parameters.Add(name, SqlDbType.VarBinary, -1).Value = DBNull.Value;
+            return;
+        }
+
+        command.Parameters.AddWithValue(name, rawValue ?? DBNull.Value);
+    }
+
+    private static bool IsBinaryParameterPosition(string sql, string parameterName)
+    {
+        var marker = "STGeomFromWKB(" + parameterName;
+        var index = sql.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        while (index >= 0)
+        {
+            var afterIndex = index + marker.Length;
+            if (afterIndex < sql.Length && sql[afterIndex] is ',' or ')' or ' ' or '\t' or '\r' or '\n')
+            {
+                return true;
+            }
+
+            index = sql.IndexOf(marker, index + 1, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
     }
 }

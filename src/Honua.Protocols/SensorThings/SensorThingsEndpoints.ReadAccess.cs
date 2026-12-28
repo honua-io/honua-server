@@ -50,6 +50,21 @@ internal static partial class SensorThingsEndpoints
             : StandardErrorHelpers.CreateForbidden(context, SensorThingsTenantScope.UnresolvedMessage);
     }
 
+    // Matches ConfigureCoreWrite / ConfigureWriteAuthorization: apply declarative routing-level
+    // auth while keeping EnforceReadAccessAsync for schema isolation, AccessScope.Read, and
+    // resolved tenant scope checks.
+    private static void ConfigureReadAuthorization(RouteHandlerBuilder route, IEndpointRouteBuilder endpoints)
+    {
+        if (endpoints.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(SensorThingsOptions.AllowAnonymousReadsPath))
+        {
+            route.AllowAnonymous();
+        }
+        else
+        {
+            route.RequireAuthorization();
+        }
+    }
+
     private static IResult? RequireWriteTenantIsolation(HttpContext context) =>
         SensorThingsTenantScope.HasSchemaIsolation(context)
             ? null

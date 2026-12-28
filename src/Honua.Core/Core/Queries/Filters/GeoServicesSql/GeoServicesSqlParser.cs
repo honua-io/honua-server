@@ -96,6 +96,8 @@ public sealed class GeoServicesSqlParser
             throw new ArgumentException("WHERE clause is empty.");
         }
 
+        FilterParserGuard.EnsureFilterTextLength(whereClause);
+
         _tokens.Clear();
         _tokens.AddRange(new Lexer(whereClause, parseNumber).Tokenize());
         _current = 0;
@@ -579,10 +581,18 @@ public sealed class GeoServicesSqlParser
             return new FunctionCall(identifier, args);
         }
 
-        while (Match(TokenType.Dot))
+        if (Match(TokenType.Dot))
         {
-            var next = ConsumeIdentifier("Expected identifier after '.'.");
-            identifier = $"{identifier}.{next}";
+            var builder = new StringBuilder(identifier);
+            do
+            {
+                var next = ConsumeIdentifier("Expected identifier after '.'.");
+                FilterParserGuard.EnsureIdentifierLength(builder.Length + 1 + next.Length, "GeoServicesSQL identifier");
+                builder.Append('.').Append(next);
+            }
+            while (Match(TokenType.Dot));
+
+            identifier = builder.ToString();
         }
 
         return new PropertyReference(identifier);
@@ -1217,6 +1227,7 @@ public sealed class GeoServicesSqlParser
         {
             while (!IsAtEnd() && Peek() != '#')
             {
+                FilterParserGuard.EnsureStringLiteralLength(_current - _start, "GeoServicesSQL date literal");
                 Advance();
             }
 

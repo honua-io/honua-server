@@ -385,7 +385,15 @@ internal sealed class PreMigrationRestoreExecutionService(
         }
 
         var imageId = starter is DurableRestoreWorker.CheckpointStarter durable
-            ? await durable.StartRestoredAsync(request, payload.Serialize(), decision.ExpectedSchema!.Value, RestoredDatabaseHost.Hash(endpoint), cancellationToken).ConfigureAwait(false)
+            ? await durable.StartRestoredAsync(
+                new RestoredDeployStart
+                {
+                    Request = request,
+                    Payload = payload.Serialize(),
+                    ExpectedSchema = decision.ExpectedSchema!.Value,
+                    RestoredHostHash = RestoredDatabaseHost.Hash(endpoint),
+                },
+                cancellationToken).ConfigureAwait(false)
             : await starter.StartAsync(request, payload.Serialize(), cancellationToken).ConfigureAwait(false);
         if (starter is DurableRestoreWorker.CheckpointStarter && !string.IsNullOrWhiteSpace(imageId))
         {

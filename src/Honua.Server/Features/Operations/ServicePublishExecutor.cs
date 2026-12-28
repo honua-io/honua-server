@@ -2,17 +2,20 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Ai.Protocols.Mcp;
+using Honua.ControlPlane;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Operations.Policy;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
-using Honua.Ai.Protocols.Mcp;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin;
 
 namespace Honua.Server.Features.Operations;
@@ -128,9 +131,7 @@ internal sealed class ServicePublishExecutor
         if (claimedAdministrator is not null)
         {
             if (!bool.TryParse(claimedAdministrator, out var wasAdministrator) ||
-                (!isAdministrator &&
-                 !(wasAdministrator && context.ApprovedProposalId is not null &&
-                   string.Equals(claimedPublisher, context.PrincipalId, StringComparison.Ordinal))))
+                (wasAdministrator && !isAdministrator && !IsReplayedAdminAgentKey(context, claimedPublisher)))
             {
                 throw new InvalidOperationException("The committed sink publisher cannot be verified.");
             }
@@ -156,6 +157,16 @@ internal sealed class ServicePublishExecutor
             VerifiedCommittedSinkPublication = verified
         };
     }
+
+    // OperationProposalRoleAuthority intentionally narrows an administrative agent API key from
+    // "admin" to "scoped-admin-key" on human-approved replay, so accept that narrowed replay role
+    // for the same API key actor without widening non-approved or non-agent callers.
+    private static bool IsReplayedAdminAgentKey(OperationPolicyContext context, string? claimedPublisher)
+        => context.ApprovedProposalId is not null
+            && string.Equals(claimedPublisher, context.PrincipalId, StringComparison.Ordinal)
+            && OperationProposerApiKeyAuthority.IsApiKeyActor(context.PrincipalId)
+            && context.Roles.Contains(AgentApprovalRule.AgentRole, StringComparer.OrdinalIgnoreCase)
+            && context.Roles.Contains(AdminApiKeyPermission.ScopedAdminRole, StringComparer.Ordinal);
 
     public async Task<OperationValidation> ValidateAsync(
         OperationRequest request,

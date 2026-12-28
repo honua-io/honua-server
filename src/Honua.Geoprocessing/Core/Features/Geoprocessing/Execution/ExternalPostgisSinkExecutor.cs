@@ -160,6 +160,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         long written = 0;
         long rejected = 0;
         var replayed = false;
+        string? dimensionWarning = null;
         try
         {
             await using var connection = target.Connection!;
@@ -191,28 +192,29 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
                 }
                 else
                 {
-                    (written, rejected) = await WriteStreamBatchesAsync(
-                        new StreamWriteContext
-                        {
-                            Connection = connection,
-                            Transaction = tx,
-                            Source = source,
-                            Context = context,
-                            Schema = schema,
-                            Table = table,
-                            GeometryColumn = geometryColumn,
-                            TargetSrid = targetSrid,
-                            ForceDimensionFunction = await ReadForceDimensionFunctionAsync(
-                                tx, new DatabaseColumnName(new DatabaseTableName(schema, table), geometryColumn), cancellationToken).ConfigureAwait(false),
-                            BatchSize = batchSize,
-                            BatchId = batchId,
-                            IdempotencyColumn = idempotencyColumn,
-                            IdempotencyConstraint = idempotencyConstraint,
-                            IdempotencyKey = idempotencyKey,
-                            Buffer = buffer,
-                            ReceiptKey = receiptKey,
-                        },
-                        cancellationToken).ConfigureAwait(false);
+                    var writeContext = new StreamWriteContext
+                    {
+                        Connection = connection,
+                        Transaction = tx,
+                        Source = source,
+                        Context = context,
+                        Schema = schema,
+                        Table = table,
+                        GeometryColumn = geometryColumn,
+                        TargetSrid = targetSrid,
+                        ForceDimensionFunction = await ReadForceDimensionFunctionAsync(
+                            tx, new DatabaseColumnName(new DatabaseTableName(schema, table), geometryColumn), cancellationToken).ConfigureAwait(false),
+                        BatchSize = batchSize,
+                        BatchId = batchId,
+                        IdempotencyColumn = idempotencyColumn,
+                        IdempotencyConstraint = idempotencyConstraint,
+                        IdempotencyKey = idempotencyKey,
+                        Buffer = buffer,
+                        ReceiptKey = receiptKey,
+                    };
+                    (written, rejected) = await WriteStreamBatchesAsync(writeContext, cancellationToken).ConfigureAwait(false);
+                    dimensionWarning = GeometryColumnDimension.DroppedDimensionsWarning(
+                        writeContext.ForceDimensionFunction, (writeContext.InputHasZ, writeContext.InputHasM));
                 }
             }
             catch
@@ -255,7 +257,13 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             CancellationToken.None).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
-        return JobExecutionResult.Succeeded(replayed ? [SinkBatchReplay.Warning(batchId)] : []) with
+        List<string> warnings = replayed ? [SinkBatchReplay.Warning(batchId)] : [];
+        if (dimensionWarning is not null)
+        {
+            warnings.Add(dimensionWarning);
+        }
+
+        return JobExecutionResult.Succeeded(warnings) with
         {
             CompletedWithCommittedEffects = true,
         };
@@ -511,6 +519,8 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         public string? IdempotencyKey { get; init; }
         public required List<IFeature> Buffer { get; init; }
         public required ReceiptKey ReceiptKey { get; init; }
+        public bool InputHasZ { get; set; }
+        public bool InputHasM { get; set; }
     }
 
     private static async Task<(long Written, long Rejected)> WriteStreamBatchesAsync(
@@ -661,6 +671,11 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             wkbs[i] = SinkFeatureEncoder.WriteWkb(features[i].Geometry!);
+            if (GeometryColumnDimension.ReadOrdinateMask(wkbs[i]) is { } mask)
+            {
+                write.InputHasZ |= mask.HasZ;
+                write.InputHasM |= mask.HasM;
+            }
             srids[i] = features[i].Geometry!.SRID;
             attributes[i] = BuildAttributesJson(jsonWriter, bufferWriter, features[i], write.BatchId);
             if (idempotencyKeys is not null)

@@ -711,7 +711,7 @@ internal static partial class RasterMapRenderingPipeline
         // No map protocol defines a feature-count truncation contract for an image.
         // Treat the configured limit as a bounded page size, not a total cap: every page is
         // rendered immediately, while the request timeout token bounds total database/render work.
-        var pageSize = Math.Max(1, query.Limit ?? MaxFeaturesPerLayer);
+        var pageSize = Math.Clamp(query.Limit ?? MaxFeaturesPerLayer, 1, MaxFeaturesPerLayer);
         var offset = query.Offset ?? 0;
         query = query with { ReadDecimalsAsNumbers = true };
         if (featureReader is not IPagedFeatureReader pagedFeatureReader)

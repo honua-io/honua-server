@@ -2,8 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using static Honua.Server.Tests.Features.Protocols.Mcp.Mrtr.McpMrtrTestKit;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp.Mrtr;
@@ -98,5 +101,29 @@ public sealed class McpRequestStateCodecTests
         {
             runtime.ApprovalUrl("p/1").Should().BeNull();
         }
+    }
+
+    [UnitTest]
+    public void MrtrRuntime_Create_DoesNotFallBackToConnectionStringAsSigningSecret()
+    {
+        var withoutKey = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:DefaultConnection"] = "Host=db;Database=honua;Username=iam"
+            })
+            .Build();
+        var servicesWithoutKey = new ServiceCollection()
+            .AddSingleton<IConfiguration>(withoutKey)
+            .Configure<McpOptions>(_ => { })
+            .BuildServiceProvider();
+
+        McpMrtrRuntime.Create(servicesWithoutKey).Codec.Should().BeNull();
+
+        var withKey = new ServiceCollection()
+            .AddSingleton<IConfiguration>(withoutKey)
+            .Configure<McpOptions>(options => options.SessionSigningKey = Secret)
+            .BuildServiceProvider();
+
+        McpMrtrRuntime.Create(withKey).Codec.Should().NotBeNull();
     }
 }

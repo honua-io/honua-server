@@ -349,8 +349,19 @@ internal static partial class ImageServerSoapEndpoints
     }
 
     private static RenderingRuleMapping MapSerializedRenderingRule(string json)
-        => ImageServerRasterFunctionPlanner.MapRenderingRule(
-            JsonSerializer.Deserialize(json, ImageServerJsonContext.Default.RasterFunctionDocument)!);
+    {
+        try
+        {
+            var document = JsonSerializer.Deserialize(json, ImageServerJsonContext.Default.RasterFunctionDocument);
+            return document is null
+                ? RenderingRuleMapping.Invalid("RenderingRule could not be parsed.")
+                : ImageServerRasterFunctionPlanner.MapRenderingRule(document);
+        }
+        catch (Exception ex) when (ex is JsonException or ImageServerRasterFunctionException or InvalidOperationException)
+        {
+            return RenderingRuleMapping.Invalid(ex.Message);
+        }
+    }
 
     private static bool TrySerializeSoapRenderingRule(XElement renderingRule, out string json, out string? error)
     {
@@ -478,8 +489,8 @@ internal static partial class ImageServerSoapEndpoints
 
         if (!value.HasElements)
         {
-            WriteSoapScalar(writer, value);
-            return true;
+            error = WriteSoapScalar(writer, value);
+            return error is null;
         }
 
         var type = SoapTypeName(value);
@@ -632,44 +643,64 @@ internal static partial class ImageServerSoapEndpoints
         };
     }
 
-    private static void WriteSoapScalar(Utf8JsonWriter writer, XElement value)
+    private static string? WriteSoapScalar(Utf8JsonWriter writer, XElement value)
     {
         var text = value.Value.Trim();
         var typeName = SoapTypeName(value);
         if (typeName is "boolean" or "bool")
         {
             writer.WriteBooleanValue(text is "1" || bool.TryParse(text, out var typed) && typed);
-            return;
+            return null;
         }
 
         if (typeName is "double" or "float" or "decimal"
-            && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var typedNumber))
+            && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var typedNumber)
+            && !double.IsFinite(typedNumber))
+        {
+            return "RenderingRule scalar must be a finite number.";
+        }
+
+        if (TryWriteSoapNumber(writer, typeName, text))
+        {
+            return null;
+        }
+
+        if (bool.TryParse(text, out var boolean))
+        {
+            writer.WriteBooleanValue(boolean);
+            return null;
+        }
+
+        writer.WriteStringValue(text);
+        return null;
+    }
+
+    private static bool TryWriteSoapNumber(Utf8JsonWriter writer, string? typeName, string text)
+    {
+        if (typeName is "double" or "float" or "decimal"
+            && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var typedNumber)
+            && double.IsFinite(typedNumber))
         {
             writer.WriteNumberValue(typedNumber);
-            return;
+            return true;
         }
 
         if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer)
             && text.IndexOf('.') < 0)
         {
             writer.WriteNumberValue(integer);
-            return;
+            return true;
         }
 
         if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            && double.IsFinite(number)
             && text.IndexOfAny(['.', 'e', 'E']) >= 0)
         {
             writer.WriteNumberValue(number);
-            return;
+            return true;
         }
 
-        if (bool.TryParse(text, out var boolean))
-        {
-            writer.WriteBooleanValue(boolean);
-            return;
-        }
-
-        writer.WriteStringValue(text);
+        return false;
     }
 
     private static async Task<IResult> HandleGetMultidimensionalInfoAsync(
@@ -794,38 +825,40 @@ internal static partial class ImageServerSoapEndpoints
         int[]? bands = null)
     {
         var rasterIds = rasters.Select(static raster => raster.Id).ToArray();
-        var schemaName = context.RequestServices.GetService<ISchemaContext>()?.CurrentSchema;
-        var statistics = await ImageServerStatisticsBudget.ResolveAsync(
-            context.RequestServices.GetRequiredService<IServiceScopeFactory>(),
-            ImageServerStatisticsBudget.CreateStatisticsOperationKey(
-                schemaName,
-                layerId,
-                rasterIds,
-                mergeStrategy,
-                bands),
-            schemaName,
-            (services, ct) =>
-            {
-                var scopedRasterStore = services.GetRequiredService<IRasterStore>();
-                return rasters.Length == 1
-                    ? scopedRasterStore.GetStatisticsAsync(
-                        layerId,
-                        rasters[0].Id,
-                        bands: bands,
-                        cancellationToken: ct)
-                    : scopedRasterStore.GetMosaicStatisticsAsync(
-                        layerId,
-                        rasterIds,
-                        mergeStrategy,
-                        bands: bands,
-                        cancellationToken: ct);
-            },
-            onBudgetExceeded: ImageServerStatisticsBudget.MarkResponseIncomplete(
-                context.Response,
-                context.RequestServices.GetRequiredService<ILogger<ImageServerSoapLog>>(),
-                layerId),
-            cancellationToken).ConfigureAwait(false);
+        var scope = ImageServerStatisticsBudget.CaptureScope(context);
+        var key = ImageServerStatisticsBudget.CreateStatisticsOperationKey(new ImageServerStatisticsBudget.StatisticsOperationKey
+        {
+            SchemaName = scope.SchemaName,
+            LayerId = layerId,
+            RasterIds = rasterIds,
+            MergeStrategy = mergeStrategy,
+            Bands = bands,
+            TenantId = scope.TenantId,
+        });
+        var request = new ImageServerStatisticsBudget.StatisticsBackfillRequest<RasterStatistics>
+        {
+            ScopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>(),
+            OperationKey = key,
+            Scope = scope,
+            Operation = (services, ct) => ReadScopedStatisticsAsync(services, (layerId, rasterIds, mergeStrategy, bands), ct),
+            OnBudgetExceeded = ImageServerStatisticsBudget.MarkResponseIncomplete(
+                context.Response, context.RequestServices.GetRequiredService<ILogger<ImageServerSoapLog>>(), layerId),
+            Budget = ImageServerStatisticsBudget.Timeout,
+        };
+        var statistics = await ImageServerStatisticsBudget.ResolveAsync(request, cancellationToken)
+            .ConfigureAwait(false);
         return statistics.OrderBy(static statistic => statistic.Band).ToArray();
+    }
+
+    private static Task<RasterStatistics[]> ReadScopedStatisticsAsync(
+        IServiceProvider services,
+        (int LayerId, long[] RasterIds, RasterMergeStrategy MergeStrategy, int[]? Bands) input,
+        CancellationToken ct)
+    {
+        var store = services.GetRequiredService<IRasterStore>();
+        return input.RasterIds.Length == 1
+            ? store.GetStatisticsAsync(input.LayerId, input.RasterIds[0], bands: input.Bands, cancellationToken: ct)
+            : store.GetMosaicStatisticsAsync(input.LayerId, input.RasterIds, input.MergeStrategy, bands: input.Bands, cancellationToken: ct);
     }
 
     internal static XElement BuildKeyPropertiesRasterInfo(

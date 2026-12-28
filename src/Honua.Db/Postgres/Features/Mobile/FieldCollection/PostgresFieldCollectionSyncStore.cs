@@ -412,11 +412,23 @@ internal sealed class PostgresFieldCollectionSyncStore : IFieldCollectionSyncSto
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            await RollbackWithoutMaskingAsync(transaction.RollbackAsync).ConfigureAwait(false);
             throw;
         }
 
         return result;
+    }
+
+    internal static async Task RollbackWithoutMaskingAsync(Func<CancellationToken, Task> rollback)
+    {
+        try
+        {
+            await rollback(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Preserve the original failure when rollback also fails (for example, on a dropped connection).
+        }
     }
 
     private static FieldCollectionPushResult ResolveOutcome(

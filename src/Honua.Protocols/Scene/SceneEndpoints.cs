@@ -11,12 +11,14 @@ using Honua.Core.Features.Scene.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.SharedCaching;
 using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Scene.Models;
 using Honua.Scene.Assets;
+using Honua.Scene.Grpc;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -59,6 +61,7 @@ internal static partial class SceneEndpoints
             .Produces<SceneAccessEnvelope>(StatusCodes.Status200OK, contentType: "application/json")
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status500InternalServerError);
@@ -79,6 +82,7 @@ internal static partial class SceneEndpoints
             .Produces(StatusCodes.Status304NotModified)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status412PreconditionFailed)
@@ -106,6 +110,7 @@ internal static partial class SceneEndpoints
             .Produces(StatusCodes.Status200OK, contentType: SceneContentTypes.OpenUsdStageContentType)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status500InternalServerError);
@@ -138,6 +143,7 @@ internal static partial class SceneEndpoints
             .Produces(StatusCodes.Status304NotModified)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status412PreconditionFailed)
@@ -168,6 +174,11 @@ internal static partial class SceneEndpoints
             return StandardErrorHelpers.CreateNotFound(context, "Scene was not found.");
         }
 
+        if (AuthorizePolicyAndEdition(context, scene) is { } deniedResult)
+        {
+            return deniedResult;
+        }
+
         if (scene.AccessPolicy is not { } accessPolicy)
         {
             // Public scenes do not need an envelope; returning one would
@@ -178,29 +189,21 @@ internal static partial class SceneEndpoints
                 "Access envelopes are not issued for public scenes.");
         }
 
-        var deniedResult = AccessPolicyHelpers.RequireAccess(
-            context,
-            layerPolicy: accessPolicy,
-            servicePolicy: null,
-            scope: AccessScope.Read);
-        if (deniedResult is not null)
-        {
-            return deniedResult;
-        }
-
         SceneAccessEnvelope envelope;
         try
         {
-            // Resolve the envelope service lazily inside the try block.
-            // SceneAccessEnvelopeService throws InvalidOperationException
-            // from its constructor when any binding option is invalid
-            // (SigningKey unset, TokenTtlMinutes or RefreshAfterFractionOfTtl
-            // out of range); routing the resolve through [FromServices]
-            // would surface that exception during parameter binding before
-            // the catch could intercept it.
+            // SceneAccessEnvelopeService validates Honua:SceneAccessSigning options
+            // on Issue() (not in its constructor), throwing InvalidOperationException
+            // when keys or TTL bounds are misconfigured.
             var envelopeService = context.RequestServices
                 .GetRequiredService<SceneAccessEnvelopeService>();
-            envelope = envelopeService.Issue(scene.Id, accessPolicy, BaseUrlResolver.GetBaseUrl(context));
+            envelope = envelopeService.Issue(new SceneAccessIssueRequest
+            {
+                SceneId = scene.Id,
+                AccessPolicy = accessPolicy,
+                BaseUrl = BaseUrlResolver.GetBaseUrl(context),
+                Principal = context.User,
+            });
         }
         catch (InvalidOperationException ex)
         {
@@ -270,17 +273,9 @@ internal static partial class SceneEndpoints
         }
 
         var isProtected = scene.AccessPolicy is not null;
-        if (scene.AccessPolicy is { } accessPolicy)
+        if (AuthorizePolicyAndEdition(context, scene) is { } deniedResult)
         {
-            var deniedResult = AccessPolicyHelpers.RequireAccess(
-                context,
-                layerPolicy: accessPolicy,
-                servicePolicy: null,
-                scope: AccessScope.Read);
-            if (deniedResult is not null)
-            {
-                return deniedResult;
-            }
+            return deniedResult;
         }
 
         using var activity = HonuaTelemetry.StartActivity(SceneTelemetry.OperationOpenUsdManifest);
@@ -299,14 +294,16 @@ internal static partial class SceneEndpoints
                 : null;
             var recordView = await ResolveSceneDatasetRecordViewAsync(context, scene.Id, cancellationToken)
                 .ConfigureAwait(false);
-            await EnsureLocalAssetsAsync(context, scene, cancellationToken).ConfigureAwait(false);
-            var input = await OpenUsdSceneManifestReader.ReadAsync(
-                scene,
-                recordView,
-                manifestUrl,
-                tilesetUrl,
-                accessEnvelopeUrl,
-                cancellationToken).ConfigureAwait(false);
+            var originReader = context.RequestServices.GetService<ISceneObjectOriginReader>();
+            var input = await OpenUsdSceneManifestReader.ReadAsync(new OpenUsdManifestReadRequest
+            {
+                Scene = scene,
+                Record = recordView,
+                ManifestUrl = manifestUrl,
+                TilesetUrl = tilesetUrl,
+                AccessEnvelopeUrl = accessEnvelopeUrl,
+                OriginReader = originReader,
+            }, cancellationToken).ConfigureAwait(false);
             var manifest = OpenUsdSceneManifestWriter.Write(input);
 
             activity?.SetTag(SceneTelemetry.ResultSizeTag, manifest.SizeBytes);
@@ -449,6 +446,45 @@ internal static partial class SceneEndpoints
             enableRangeProcessing: true);
     }
 
+    private static IResult? AuthorizePolicyAndEdition(HttpContext context, SceneDataset scene)
+    {
+        if (scene.AccessPolicy is { } accessPolicy)
+        {
+            var deniedResult = AccessPolicyHelpers.RequireAccess(
+                context,
+                layerPolicy: accessPolicy,
+                servicePolicy: null,
+                scope: AccessScope.Read);
+            if (deniedResult is not null)
+            {
+                return deniedResult;
+            }
+        }
+
+        return RequireEditionGate(context, scene);
+    }
+
+    private static IResult? RequireEditionGate(HttpContext context, SceneDataset scene)
+    {
+        if (SceneCanonicalPolicy.IsEditionGateSatisfied(context.RequestServices, scene.EditionGate))
+        {
+            return null;
+        }
+
+        var normalized = scene.EditionGate!.Trim().ToLowerInvariant();
+        context.Response.Headers[HeaderNames.CacheControl] = "no-store";
+        if (normalized is "pro" or "enterprise")
+        {
+            var requiredEdition = normalized == "enterprise" ? HonuaEdition.Enterprise : HonuaEdition.Pro;
+            return StandardErrorHelpers.CreatePaymentRequired(
+                context,
+                $"This scene requires an active {requiredEdition} edition license or higher.",
+                [$"editionGate: {normalized}"]);
+        }
+
+        return LicenseGate.RequireEntitlement(context, normalized, "Scene Serving");
+    }
+
     private static (IResult? Denied, SceneAccessTokenTransport TokenTransport) AuthorizeSceneRead(
         HttpContext context,
         SceneDataset scene,
@@ -456,7 +492,7 @@ internal static partial class SceneEndpoints
     {
         if (scene.AccessPolicy is not { } accessPolicy)
         {
-            return (null, SceneAccessTokenTransport.None);
+            return (RequireEditionGate(context, scene), SceneAccessTokenTransport.None);
         }
 
         var policyDecision = AccessPolicyHelpers.EvaluateAccess(
@@ -466,13 +502,16 @@ internal static partial class SceneEndpoints
             scope: AccessScope.Read);
         if (policyDecision.IsAllowed)
         {
-            return (null, SceneAccessTokenTransport.None);
+            return (RequireEditionGate(context, scene), SceneAccessTokenTransport.None);
         }
 
         var rawToken = BypassOutputCacheOnSceneAccessTokenPolicy.TryExtractToken(context, out var extractedTransport);
         if (!string.IsNullOrEmpty(rawToken))
         {
-            return ValidateEnvelopeToken(context, scene.Id, accessPolicy, rawToken, extractedTransport, logger);
+            var (tokenDenied, tokenTransport) = ValidateEnvelopeToken(context, scene.Id, accessPolicy, rawToken, extractedTransport, logger);
+            return tokenDenied is not null
+                ? (tokenDenied, SceneAccessTokenTransport.None)
+                : (RequireEditionGate(context, scene), tokenTransport);
         }
 
         SceneAccessLog.TokenMissing(logger, scene.Id);
@@ -493,10 +532,18 @@ internal static partial class SceneEndpoints
         try
         {
             var envelopeService = context.RequestServices.GetRequiredService<SceneAccessEnvelopeService>();
-            validation = envelopeService.Validate(rawToken, sceneId, accessPolicy);
+            validation = envelopeService.Validate(new SceneAccessValidationRequest
+            {
+                RawToken = rawToken,
+                RequestedSceneId = sceneId,
+                CurrentAccessPolicy = accessPolicy,
+                CurrentPrincipal = context.User,
+            });
         }
         catch (InvalidOperationException ex)
         {
+            // Refuse unaccepted tokens as 401 when verification is misconfigured
+            // without leaking option internals.
             SceneAccessLog.OptionsMisconfigured(logger, sceneId, ex.Message);
             return (StandardErrorHelpers.CreateUnauthorized(context, "Scene access credential is invalid."),
                 SceneAccessTokenTransport.None);

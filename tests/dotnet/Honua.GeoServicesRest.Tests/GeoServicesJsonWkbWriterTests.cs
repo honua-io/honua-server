@@ -334,4 +334,48 @@ public class GeoServicesJsonWkbWriterTests
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.Clone();
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Write_DisjointShellsAndHoles_BboxPrefilterStaysWithinCandidateBudget()
+    {
+        const int pairCount = 500;
+        var rings = new List<string>(pairCount * 2);
+        for (var i = 0; i < pairCount; i++)
+        {
+            var x = i * 10;
+            rings.Add($"[[{x},0],[{x},8],[{x + 8},8],[{x + 8},0],[{x},0]]");
+            rings.Add($"[[{x + 2},2],[{x + 6},2],[{x + 6},6],[{x + 2},6],[{x + 2},2]]");
+        }
+
+        var geometry = Parse("{\"rings\":[" + string.Join(',', rings) + "]}");
+        var wkb = GeoServicesJsonWkbWriter.Write(geometry, MetadataV2GeometryType.MultiPolygon)!;
+        var polygons = ReadWkbPolygons(wkb);
+
+        Assert.Equal(pairCount, polygons.Count);
+        Assert.All(polygons, static p => Assert.Equal(2, p.Count));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Write_NestedShellsAndHolesOverCandidateBudget_ThrowsInvalidOperationException()
+    {
+        const int ringCount = 500;
+        var rings = new List<string>(ringCount * 2);
+        for (var i = 0; i < ringCount; i++)
+        {
+            var outer = 1_000 + i;
+            var offset = i * 0.1;
+            rings.Add($"[[0,0],[0,{outer}],[{outer},{outer}],[{outer},{outer - 1}],[1,{outer - 1}],[1,0],[0,0]]");
+            rings.Add($"[[{10 + offset},{10 + offset}],[{12 + offset},{10 + offset}],[{12 + offset},{12 + offset}],[{10 + offset},{12 + offset}],[{10 + offset},{10 + offset}]]");
+        }
+
+        var geometry = Parse("{\"rings\":[" + string.Join(',', rings) + "]}");
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            GeoServicesJsonWkbWriter.Write(geometry, MetadataV2GeometryType.MultiPolygon));
+
+        Assert.Contains(
+            GeoServicesJsonWkbWriter.MaxHoleToShellCandidates.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ex.Message);
+    }
 }

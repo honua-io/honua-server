@@ -53,8 +53,7 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
             ["Limits:HeavyWork:MaxQueuedOperations"] = $"{QueuedOperations}",
             ["Limits:HeavyWork:AcquireTimeoutMs"] = "30000"
         });
-        Fixture.ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false")
-            .UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false"))
+        Fixture.ConfigureWebHost(ConfigureHost)
             .ConfigureServices(services =>
             {
                 services.AddAuthentication()
@@ -65,6 +64,7 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
                 services.Replace(ServiceDescriptor.Scoped<IClaimsTransformation, ManagedMembershipClaimsTransformation>());
                 services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(
                     provider => CreateDataSource(provider.GetRequiredService<IHttpContextAccessor>())));
+                ConfigureAdditionalServices(services);
             });
         await Fixture.InitializeAsync();
         (await Fixture.GetTestSecureConnectionIdAsync()).Should().NotBeNull();
@@ -95,6 +95,15 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
         }
 
         await Fixture.DisposeAsync();
+    }
+
+    private static void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        => builder.UseSetting("HONUA_DEV_AUTH", "false")
+            .UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false")
+            .UseSetting("Limits:Connections:AnonymousPressureAdmissionEnabled", "false");
+
+    protected virtual void ConfigureAdditionalServices(IServiceCollection services)
+    {
     }
 
     protected static async Task AssertServiceExceptionAsync(HttpResponseMessage response, string code)
@@ -147,10 +156,19 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
         return active;
     }
 
-    // A request may load the shared configuration, and the isolated test schema sets its path on each connection.
+    // A request may load the shared configuration, the isolated test schema sets its path on each connection,
+    // and the realtime tail background service reads its log heads through the same data source.
+    private static bool IsNonRequestQuery(string sql)
+        => sql.StartsWith("SET search_path", StringComparison.Ordinal)
+            || sql.Contains("configuration_generation", StringComparison.Ordinal)
+            || sql.Contains("publish_feature_change_prefix", StringComparison.Ordinal)
+            || sql.Contains("feature_change_read_horizon", StringComparison.Ordinal)
+            || sql.Contains("realtime_log_heads", StringComparison.Ordinal)
+            || sql.Contains("realtime_events", StringComparison.Ordinal)
+            || sql.Contains("honua.sync_generation", StringComparison.Ordinal);
+
     protected string[] RequestRoundTrips()
-        => [.. _roundTrips.Where(static sql => !sql.Contains("configuration_generation", StringComparison.Ordinal) &&
-            !sql.StartsWith("SET search_path", StringComparison.Ordinal))];
+        => [.. _roundTrips.Where(static sql => !IsNonRequestQuery(sql))];
 
     protected string[] TripsReading(string table)
         => [.. _roundTrips.Where(sql => sql.Contains(table, StringComparison.Ordinal))];

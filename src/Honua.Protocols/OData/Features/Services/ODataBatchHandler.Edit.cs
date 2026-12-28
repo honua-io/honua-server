@@ -85,8 +85,8 @@ internal sealed partial class ODataBatchHandler
     private static async Task<string?> DescribeMissingReplaceFieldsAsync(
         HttpContext context, MetadataV2Object resource, Dictionary<string, object?> body)
     {
-        var callerSchema = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, context.RequestAborted).ConfigureAwait(false);
-        return callerSchema is not null && ODataFeaturePayloadParser.TryParse(body, out var payload, out _)
+        var callerSchema = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, context.RequestAborted).ConfigureAwait(false);
+        return ODataFeaturePayloadParser.TryParse(body, out var payload, out _)
             ? EditProcessor.DescribeReplaceAttributeRejection(callerSchema, payload.Attributes)
             : null;
     }
@@ -158,14 +158,16 @@ internal sealed partial class ODataBatchHandler
             geometry = null;
         }
 
-        var attributes = existing.HasValue
-            ? new Dictionary<string, object?>(existing.Value.Attributes, StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        // Send only validated submitted attributes; PATCH sets PreserveOmittedMaskedAttributes
+        // so untouched stored values (including numbers outside Int64/double) stay verbatim.
+        var attributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
         var exactAttributes = ODataExactNumbers.Read(payload.Attributes, layer.Resource);
+        EnsureNoMaskedAttributesSubmitted(layer, exactAttributes);
         var submittedAttributes = existing.HasValue
             ? UpdateEchoes.Omit(layer.Resource, exactAttributes, existing.Value.Attributes)
             : exactAttributes;
+
         if (submittedAttributes.Count > 0)
         {
             var attributesResult = existing.HasValue || objectId.HasValue
@@ -189,6 +191,25 @@ internal sealed partial class ODataBatchHandler
             attributes.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase));
     }
 
+    private static void EnsureNoMaskedAttributesSubmitted(
+        ODataBatchLayerContext layer,
+        IReadOnlyDictionary<string, object?> submittedAttributes)
+    {
+        if (layer.CallerSchema is not { } callerSchema || submittedAttributes.Count == 0)
+        {
+            return;
+        }
+
+        var schemaHidden = layer.Resource.HiddenSchemaFieldNames();
+        foreach (var key in submittedAttributes.Keys)
+        {
+            if (callerSchema.IsHiddenSchemaField(key) && !schemaHidden.Contains(key))
+            {
+                throw new ArgumentException($"Unknown field '{key}'.");
+            }
+        }
+    }
+
     private async ValueTask<AxisOrder> ResolveAxisOrderAsync(ODataBatchLayerContext layer, CancellationToken cancellationToken)
     {
         if (_axisOrderCache.TryGetValue(layer.PublicLayerId, out var axisOrder))
@@ -206,7 +227,7 @@ internal sealed partial class ODataBatchHandler
 
     private string? DescribeFailedPrecondition(ODataBatchRequestItem request, ODataBatchLayerContext layer, Feature feature)
         => ConditionsOf(request) is { IsEmpty: false } conditions
-            ? conditions.DescribeFailure(_etagService, FeatureVersionToken.Compute(feature, layer.Resource))
+            ? conditions.DescribeFailure(_etagService, FeatureVersionToken.Compute(feature, layer.CallerSchema ?? layer.Resource))
             : null;
 
     private static ODataEditConditions ConditionsOf(ODataBatchRequestItem request)

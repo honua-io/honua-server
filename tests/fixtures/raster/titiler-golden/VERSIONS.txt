@@ -1,0 +1,7 @@
+# Generator: scripts/raster/generate-titiler-goldens.py
+titiler.core==2.5.0
+rio-tiler==9.6.1
+rasterio==1.5.2
+gdal==3.12.2
+numpy==2.5.5
+pillow==13.0.0

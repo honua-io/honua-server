@@ -175,14 +175,35 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var layerIds = request.LayerIds.Distinct().ToArray();
+        var batch = new FeatureBatchIds(layerIds, request.BatchSize);
+        if (_managedConnectionProvider is not null)
+        {
+            await using var lease = await _managedConnectionProvider
+                .OpenNpgsqlConnectionAsync(cancellationToken)
+                .ConfigureAwait(false);
+            return await DeleteOrphanedFeatureRowsBatchOnConnectionAsync(
+                lease.Connection, batch, cancellationToken).ConfigureAwait(false);
+        }
+
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await DeleteOrphanedFeatureRowsBatchOnConnectionAsync(
+            connection, batch, cancellationToken).ConfigureAwait(false);
+    }
+
+    private readonly record struct FeatureBatchIds(int[] LayerIds, int BatchSize);
+
+    private async Task<int> DeleteOrphanedFeatureRowsBatchOnConnectionAsync(
+        NpgsqlConnection connection,
+        FeatureBatchIds batch,
+        CancellationToken cancellationToken)
+    {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var featuresTable = await ResolveCanonicalFeaturesTableAsync(connection, transaction, cancellationToken)
             .ConfigureAwait(false);
         var deleted = await ExecuteFeatureCleanupBatchAsync(
             new DeletionSession(connection, transaction),
-            new FeatureBatchTarget(featuresTable, layerIds, request.BatchSize),
+            new FeatureBatchTarget(featuresTable, batch.LayerIds, batch.BatchSize),
             cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return Math.Max(0, deleted);

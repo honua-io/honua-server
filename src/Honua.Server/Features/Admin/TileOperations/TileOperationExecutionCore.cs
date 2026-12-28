@@ -659,13 +659,19 @@ internal sealed partial class TileOperationExecutionCore
         }
 
         var providerKeyPrefix = cloudOptions.ProviderKeyPrefix();
+        var effectiveTenantId = ResolveEffectiveTenantId(serviceProvider, tileSources[layerId].Resource);
+        var effectiveSchemaName = ResolveEffectiveSchemaName(serviceProvider);
 
-        var objectKey = BuildPublishObjectKey(
-            providerKeyPrefix,
-            publishOptions.KeyPrefix,
-            request.ServiceId,
-            layerId,
-            request.TileMatrixSetId);
+        var objectKey = BuildPublishObjectKey(new TilePublishObjectKeySpec
+        {
+            ProviderKeyPrefix = providerKeyPrefix,
+            PublishKeyPrefix = publishOptions.KeyPrefix,
+            TenantId = effectiveTenantId,
+            SchemaName = effectiveSchemaName,
+            ServiceId = request.ServiceId,
+            LayerId = layerId,
+            TileMatrixSetId = request.TileMatrixSetId
+        });
 
         var current = build.Progress with { CurrentPhase = "Uploading durable PMTiles artifact" };
         await WriteProgressAsync(current, cancellationToken).ConfigureAwait(false);
@@ -1020,57 +1026,6 @@ internal sealed partial class TileOperationExecutionCore
         {
             TileOperationLog.PublishOrphanCleanupFailed(_logger, jobId, artifactId, ex);
         }
-    }
-
-    internal static string BuildPublishObjectKey(
-        string? providerKeyPrefix,
-        string publishKeyPrefix,
-        string? serviceId,
-        int layerId,
-        string? tileMatrixSetId)
-    {
-        var serviceSegment = string.IsNullOrWhiteSpace(serviceId)
-            ? "_"
-            : SanitizeKeySegment(serviceId);
-        var matrixSegment = string.IsNullOrWhiteSpace(tileMatrixSetId)
-            ? "WebMercatorQuad"
-            : SanitizeKeySegment(tileMatrixSetId);
-
-        var segments = new List<string>(4);
-        if (!string.IsNullOrWhiteSpace(providerKeyPrefix))
-        {
-            segments.Add(providerKeyPrefix.Trim('/'));
-        }
-
-        if (!string.IsNullOrWhiteSpace(publishKeyPrefix))
-        {
-            segments.Add(publishKeyPrefix.Trim('/'));
-        }
-
-        segments.Add(serviceSegment);
-        segments.Add(layerId.ToString(CultureInfo.InvariantCulture));
-        segments.Add($"{matrixSegment}.pmtiles");
-
-        return string.Join('/', segments.Where(static segment => segment.Length > 0));
-    }
-
-    private static string SanitizeKeySegment(string value)
-    {
-        var trimmed = value.Trim().Trim('/');
-        var builder = new System.Text.StringBuilder(trimmed.Length);
-        foreach (var ch in trimmed)
-        {
-            if (char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.')
-            {
-                builder.Append(ch);
-            }
-            else
-            {
-                builder.Append('_');
-            }
-        }
-
-        return builder.ToString().Trim('.').Length == 0 ? "_" : builder.ToString();
     }
 
     private static string ResolvePublishBucket(CloudStorageOptions options)

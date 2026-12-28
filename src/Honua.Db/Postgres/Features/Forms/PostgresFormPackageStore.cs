@@ -31,16 +31,26 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
         _attachmentsTable = SchemaSearchPath.QualifyTable("form_submission_attachments", "honua");
     }
 
+    internal const int DefaultMaxPackages = BoundedReadLimits.DefaultMaxRows;
+    internal const int DefaultMaxVersionsPerForm = BoundedReadLimits.DefaultMaxFormVersions;
+
+    internal static string BuildListPackagesSql(string packagesTable) => $"""
+        SELECT form_id, title, service_id, layer_id, current_draft_version, current_published_version, updated_at
+        FROM {packagesTable}
+        ORDER BY updated_at DESC, form_id
+        LIMIT @max_rows_plus_one
+        """;
+
+    internal static string BuildListVersionsSql(string versionsTable)
+        => SelectVersionSql(versionsTable) + " WHERE form_id = @form_id ORDER BY version DESC LIMIT @max_rows_plus_one";
+
     public async Task<FormPackageSummary[]> ListPackagesAsync(CancellationToken cancellationToken = default)
     {
-        var sql = $"""
-            SELECT form_id, title, service_id, layer_id, current_draft_version, current_published_version, updated_at
-            FROM {_packagesTable}
-            ORDER BY updated_at DESC, form_id
-            """;
+        var sql = BuildListPackagesSql(_packagesTable);
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
+        BoundedReadLimits.Configure(command, DefaultMaxPackages);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
 
         var packages = new List<FormPackageSummary>();
@@ -58,6 +68,7 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
             });
         }
 
+        BoundedReadLimits.EnsureWithinLimit(packages.Count, DefaultMaxPackages, "Form package list");
         return packages.ToArray();
     }
 
@@ -118,11 +129,12 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(formId);
 
-        var sql = SelectVersionSql() + " WHERE form_id = @form_id ORDER BY version DESC";
+        var sql = BuildListVersionsSql(_versionsTable);
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("form_id", NpgsqlDbType.Text, formId);
+        BoundedReadLimits.Configure(command, DefaultMaxVersionsPerForm);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var versions = new List<FormPackageVersion>();
@@ -131,6 +143,7 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
             versions.Add(ReadVersion(reader));
         }
 
+        BoundedReadLimits.EnsureWithinLimit(versions.Count, DefaultMaxVersionsPerForm, $"Form package versions for '{formId}'");
         return versions.ToArray();
     }
 
@@ -557,12 +570,14 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private string SelectVersionSql()
+    private string SelectVersionSql() => SelectVersionSql(_versionsTable);
+
+    private static string SelectVersionSql(string versionsTable)
         => $"""
             SELECT form_id, version, status, package_json::text, validation_json::text,
                    content_hash, policy_hash, etag, created_at, created_by,
                    published_at, published_by, reopened_from_version
-            FROM {_versionsTable}
+            FROM {versionsTable}
             """;
 
     private static FormPackageVersion ReadVersion(NpgsqlDataReader reader)

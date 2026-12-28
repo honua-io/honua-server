@@ -73,6 +73,7 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var geometryOrdinal = reader.GetOrdinal(GeometryGeoJsonAlias);
+        var ewkbOrdinal = reader.GetOrdinal(GeometryEwkbAlias);
         var sridOrdinal = reader.GetOrdinal(GeometrySridAlias);
 
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -82,6 +83,10 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
             string? geometryGeoJson = await reader.IsDBNullAsync(geometryOrdinal, cancellationToken).ConfigureAwait(false)
                 ? null
                 : reader.GetString(geometryOrdinal);
+
+            byte[]? geometryEwkb = await reader.IsDBNullAsync(ewkbOrdinal, cancellationToken).ConfigureAwait(false)
+                ? null
+                : reader.GetFieldValue<byte[]>(ewkbOrdinal);
 
             int? geometrySrid = null;
             if (!await reader.IsDBNullAsync(sridOrdinal, cancellationToken).ConfigureAwait(false)
@@ -93,7 +98,7 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
             var attributes = new Dictionary<string, object?>(StringComparer.Ordinal);
             for (var i = 0; i < reader.FieldCount; i++)
             {
-                if (i == geometryOrdinal || i == sridOrdinal)
+                if (i == geometryOrdinal || i == ewkbOrdinal || i == sridOrdinal)
                 {
                     continue;
                 }
@@ -101,7 +106,7 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
                 var columnName = reader.GetName(i);
                 if (string.Equals(columnName, sourceTable.GeometryColumn, StringComparison.Ordinal))
                 {
-                    // Geometry is already projected through ST_AsGeoJSON. Do not ask
+                    // Geometry is already projected through ST_AsGeoJSON/ST_AsEWKB. Do not ask
                     // the scalar Npgsql reader to materialize its unsupported native type.
                     continue;
                 }
@@ -114,6 +119,7 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
             yield return new DagSourceFeature
             {
                 GeometryGeoJson = geometryGeoJson,
+                GeometryEwkb = geometryEwkb,
                 Srid = geometrySrid,
                 Attributes = attributes
             };
@@ -143,6 +149,7 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
         {
             return null;
         }
+        FilterParserGuard.EnsureFilterTextLength(request.Where);
         PostgresSqlSafety.ValidateReadOnlySingleStatement("SELECT 1 WHERE (" + request.Where + ")");
         return new GeoServicesSqlParser().Parse(request.Where, static text => text);
     }
@@ -168,6 +175,7 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
     }
 
     private const string GeometryGeoJsonAlias = "__honua_geom_geojson";
+    private const string GeometryEwkbAlias = "__honua_geom_ewkb";
     private const string GeometrySridAlias = "__honua_geom_srid";
 
     private sealed record SourceTable(string Schema, string Table, string GeometryColumn);
@@ -222,11 +230,13 @@ internal sealed partial class ExternalPostgisDagSource : IDagFeatureSource
         List<(string Name, object Value)> parameters = [];
         var sql = new StringBuilder();
 
-        // ST_AsGeoJSON projects the geometry server-side so the reader needs no native
-        // geometry library; the alias is filtered out of the attribute projection.
+        // ST_AsGeoJSON keeps GeoJSON parity while ST_AsEWKB preserves Z/M coordinates and SRID.
         sql.Append("SELECT *, ST_AsGeoJSON(\"")
             .Append(sourceTable.GeometryColumn)
             .Append("\") AS ").Append(GeometryGeoJsonAlias)
+            .Append(", ST_AsEWKB(\"")
+            .Append(sourceTable.GeometryColumn)
+            .Append("\") AS ").Append(GeometryEwkbAlias)
             .Append(", ST_SRID(\"")
             .Append(sourceTable.GeometryColumn)
             .Append("\") AS ").Append(GeometrySridAlias)

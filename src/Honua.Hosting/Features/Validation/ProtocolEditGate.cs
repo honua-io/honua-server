@@ -130,16 +130,52 @@ internal static class ProtocolEditGate
         var maskedSet = maskedFields.ToHashSet(StringComparer.OrdinalIgnoreCase);
         return batch with
         {
+            Creates = batch.Creates.IsDefaultOrEmpty
+                ? batch.Creates
+                : [.. batch.Creates.Select(feature => StripMaskedAttributes(feature, maskedSet))],
             Updates = batch.Updates.IsDefaultOrEmpty
                 ? batch.Updates
                 : [.. batch.Updates.Select(feature => MergeMaskedAttributes(feature, maskedFields, maskedSet))],
             Operations = batch.Operations.IsDefaultOrEmpty
                 ? batch.Operations
-                : [.. batch.Operations.Select(operation =>
-                    operation.Kind == FeatureEditOperationKind.Update && operation.Feature is { } feature
-                        ? operation with { Feature = MergeMaskedAttributes(feature, maskedFields, maskedSet) }
-                        : operation)],
+                : [.. batch.Operations.Select(operation => operation.Feature is { } feature
+                    ? operation.Kind switch
+                    {
+                        FeatureEditOperationKind.Create => operation with { Feature = StripMaskedAttributes(feature, maskedSet) },
+                        FeatureEditOperationKind.Update => operation with { Feature = MergeMaskedAttributes(feature, maskedFields, maskedSet) },
+                        _ => operation
+                    }
+                    : operation)],
         };
+    }
+
+    private static Feature StripMaskedAttributes(Feature feature, HashSet<string> maskedSet)
+    {
+        var attributes = RemoveMaskedAttributes(feature.Attributes, maskedSet);
+        return ReferenceEquals(attributes, feature.Attributes) ? feature : feature with { Attributes = attributes };
+    }
+
+    private static ImmutableDictionary<string, object?> RemoveMaskedAttributes(
+        ImmutableDictionary<string, object?> attributes,
+        HashSet<string> maskedSet)
+    {
+        if (attributes.IsEmpty)
+        {
+            return attributes;
+        }
+
+        var builder = attributes.ToBuilder();
+        var changed = false;
+        foreach (var key in attributes.Keys)
+        {
+            if (maskedSet.Contains(key))
+            {
+                builder.Remove(key);
+                changed = true;
+            }
+        }
+
+        return changed ? builder.ToImmutable() : attributes;
     }
 
     private static Feature MergeMaskedAttributes(
@@ -147,6 +183,7 @@ internal static class ProtocolEditGate
         ImmutableArray<string> maskedFields,
         HashSet<string> maskedSet)
     {
+        var attributes = RemoveMaskedAttributes(feature.Attributes, maskedSet);
         var preserved = feature.PreservedAttributeNames.IsDefaultOrEmpty
             ? maskedFields.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray()
             : feature.PreservedAttributeNames
@@ -158,6 +195,7 @@ internal static class ProtocolEditGate
             : [.. feature.ExplicitAttributeRemovals.Where(name => !maskedSet.Contains(name))];
         return feature with
         {
+            Attributes = attributes,
             PreservedAttributeNames = preserved,
             ExplicitAttributeRemovals = removals,
         };

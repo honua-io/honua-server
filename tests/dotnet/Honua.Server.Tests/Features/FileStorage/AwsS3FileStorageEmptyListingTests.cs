@@ -13,7 +13,6 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.FileStorage;
 
-[Collection("Unit")]
 public sealed class AwsS3FileStorageEmptyListingTests
 {
     private const string EmptyListBucketResultXml =

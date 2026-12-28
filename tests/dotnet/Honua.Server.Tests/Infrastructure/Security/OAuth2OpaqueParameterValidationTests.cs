@@ -19,8 +19,10 @@ public sealed class OAuth2OpaqueParameterValidationTests
 
     [UnitTheory]
     [InlineData("/sharing/rest/oauth2/callback", "state")]
+    [InlineData("/sharing/rest/oauth2/authorize", "client_id")]
     [InlineData("/sharing/rest/oauth2/authorize", "state")]
     [InlineData("/sharing/rest/oauth2/authorize", "code_challenge")]
+    [InlineData("/sharing/rest/oauth2/token", "client_id")]
     [InlineData("/sharing/rest/oauth2/token", "code_verifier")]
     [InlineData("/admin/auth/callback", "state")]
     [InlineData("/admin/auth/callback", "code")]
@@ -34,6 +36,7 @@ public sealed class OAuth2OpaqueParameterValidationTests
     }
 
     [UnitTheory]
+    [InlineData("client_id")]
     [InlineData("state")]
     [InlineData("code_challenge")]
     [InlineData("code_verifier")]

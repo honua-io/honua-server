@@ -192,6 +192,83 @@ public sealed partial class WfsWmsStorageBoundReadTests
         _commands.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_ShadowedSortKeyWithFieldMaskPolicy_SortsByPublishedColumnAndReportsExactTotalsAtPageBoundaries()
+    {
+        await SeedShadowedPrioritySourceAsync();
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
+        var policy = await store.CreatePolicyAsync(new FieldMaskPolicy
+        {
+            Role = "*",
+            Service = ServiceName,
+            Layer = TypeName,
+            Attribute = "staff_priority"
+        });
+        try
+        {
+            using var client = _fixture.CreateClient();
+            await AssertShadowedWfsPageBoundariesAsync(client);
+            using var maskedSort = await client.GetAsync(
+                $"{ExactFeatureRequest}&OUTPUTFORMAT=application/json&SORTBY=staff_priority%20A&COUNT=1");
+            maskedSort.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+        finally
+        {
+            await store.DeletePolicyAsync(policy.PolicyId);
+        }
+    }
+
+    private async Task SeedShadowedPrioritySourceAsync()
+    {
+        var schema = _fixture.CurrentSchema!;
+        await _fixture.Postgres.ExecuteAsync($"""
+            ALTER TABLE {SourceTable} ADD COLUMN priority integer, ADD COLUMN display_priority integer;
+            UPDATE {SourceTable} SET priority = objectid, display_priority = 3 - objectid;
+            """, schema);
+        var graph = BuildSourceTableGraph(schema);
+        var resource = graph.Resources.Single();
+        var updated = resource with
+        {
+            SchemaFields =
+            [
+                .. resource.SchemaFields,
+                new MetadataV2Field { Name = "staff_priority", SourceColumn = "priority", Type = MetadataV2FieldType.Integer },
+                new MetadataV2Field { Name = "priority", SourceColumn = "display_priority", Type = MetadataV2FieldType.Integer }
+            ]
+        };
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
+            .SetGraph(graph with { Resources = [updated] }, schema: schema);
+        _fixture.Services.GetRequiredService<IOptions<Wfs20Options>>().Value.NumberMatchedPolicy =
+            Wfs20NumberMatchedPolicy.Exact;
+    }
+
+    private async Task AssertShadowedWfsPageBoundariesAsync(HttpClient client)
+    {
+        const string baseQuery = $"{ExactFeatureRequest}&OUTPUTFORMAT=application/json&SORTBY=priority%20A";
+
+        using var firstPage = JsonDocument.Parse(await ReadAsync($"{baseQuery}&COUNT=1&STARTINDEX=0", client));
+        firstPage.RootElement.GetProperty("numberMatched").GetInt64().Should().Be(2);
+        firstPage.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(1);
+        var firstFeature = firstPage.RootElement.GetProperty("features")[0];
+        firstFeature.GetProperty("id").GetString().Should().Be($"{ServiceName}.{TypeName}.2");
+        firstFeature.GetProperty("properties").GetProperty("priority").GetInt32().Should().Be(1);
+        firstFeature.GetProperty("properties").TryGetProperty("staff_priority", out _).Should().BeFalse();
+
+        using var lastPage = JsonDocument.Parse(await ReadAsync($"{baseQuery}&COUNT=1&STARTINDEX=1", client));
+        lastPage.RootElement.GetProperty("numberMatched").GetInt64().Should().Be(2);
+        lastPage.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(1);
+        lastPage.RootElement.GetProperty("features")[0].GetProperty("id").GetString()
+            .Should().Be($"{ServiceName}.{TypeName}.1");
+
+        using var pastEnd = JsonDocument.Parse(await ReadAsync($"{baseQuery}&COUNT=1&STARTINDEX=2", client));
+        pastEnd.RootElement.GetProperty("numberMatched").GetInt64().Should().Be(2);
+        pastEnd.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(0);
+    }
+
     private void ConfigureCallerAuthentication()
     {
         _fixture.ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false")

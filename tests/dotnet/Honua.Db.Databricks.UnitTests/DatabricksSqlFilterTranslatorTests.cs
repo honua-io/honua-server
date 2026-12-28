@@ -64,6 +64,23 @@ public sealed class DatabricksSqlFilterTranslatorTests
     }
 
     [Fact]
+    public void Translate_GeodesicSpatialPredicate_ThrowsNotSupported()
+    {
+        var filter = new SpatialPredicate(
+            SpatialOperator.Intersects,
+            new PropertyReference("geometry"),
+            new GeometryLiteral([0x01, 0x01, 0x00, 0x00, 0x00], 4326, "POINT"))
+        {
+            Geodesic = true,
+        };
+
+        Assert.Throws<NotSupportedException>(
+            () => new DatabricksSqlFilterTranslator().Translate(
+                filter,
+                FilterTranslationContext.FromResource(CreateSpatialResource())));
+    }
+
+    [Fact]
     public void Translate_CrossSridGeometryLiteral_ThrowsNotSupported()
     {
         var filter = new SpatialPredicate(

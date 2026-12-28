@@ -34,6 +34,40 @@ public sealed class SensorThingsBoundaryMatrixTests
         Assert.Equal(error, translation.Error);
     }
 
+    [UnitTest]
+    public void TranslateOrderExpressions_AtSortTermLimit_Succeeds()
+    {
+        var filterService = Substitute.For<IFilterExpressionService>();
+        filterService.ParseOrderExpression(FilterLanguage.OData, Arg.Any<string>())
+            .Returns(FilterParseResult.Success(new PropertyReference("name")));
+        var store = Substitute.For<ISensorThingsEntityStore>();
+        store.TranslateOrderExpression("Things", Arg.Any<FilterExpression>())
+            .Returns(new SqlFragment("name", []));
+        var translator = new StaFilterTranslator(filterService, store);
+        var orderBy = string.Join(',', Enumerable.Repeat("name", 100));
+
+        var translation = translator.TranslateOrderExpressions(StaEntitySchema.For("Things"), orderBy);
+
+        Assert.True(translation.IsSuccess);
+        Assert.Null(translation.Error);
+    }
+
+    [UnitTest]
+    public void TranslateOrderExpressions_AboveSortTermLimit_RefusesWithoutTranslating()
+    {
+        var filterService = Substitute.For<IFilterExpressionService>();
+        var store = Substitute.For<ISensorThingsEntityStore>();
+        var translator = new StaFilterTranslator(filterService, store);
+        var orderBy = string.Join(',', Enumerable.Repeat("name", 101));
+
+        var translation = translator.TranslateOrderExpressions(StaEntitySchema.For("Things"), orderBy);
+
+        Assert.False(translation.IsSuccess);
+        Assert.Equal("$orderby accepts at most 100 sort terms.", translation.Error);
+        filterService.DidNotReceiveWithAnyArgs().ParseOrderExpression(default, default);
+        store.DidNotReceiveWithAnyArgs().TranslateOrderExpression(default!, default!);
+    }
+
     private sealed class RequestSpec
     {
         public required string Method { get; init; }

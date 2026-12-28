@@ -13,6 +13,7 @@ internal static class FilterParserGuard
     // cannot pin down the heap or slow down comparison loops.
     internal const int MaxStringLiteralLength = 64 * 1024;       // 64 KiB per literal
     internal const int MaxFilterTextLength = 256 * 1024;         // 256 KiB total filter text
+    internal const int MaxDirectFilterInputLength = MaxGeometryTextBytes + MaxFilterTextLength;
     internal const int MaxIdentifierLength = 256;                // conservative for all backends
 
     // SQL Server rejects a statement above 2100 parameters. objectIds above 2000 are
@@ -65,6 +66,15 @@ internal static class FilterParserGuard
         {
             throw new ArgumentException(
                 $"Filter expression exceeds the maximum length of {MaxFilterTextLength} characters.");
+        }
+    }
+
+    public static void EnsureDirectFilterInputLength(string filter)
+    {
+        if (filter.Length > MaxDirectFilterInputLength)
+        {
+            throw new ArgumentException(
+                $"Filter expression exceeds the maximum length of {MaxDirectFilterInputLength} characters.");
         }
     }
 

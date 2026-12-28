@@ -182,7 +182,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
         state.Context.Parameters.Add(state.H3Query.KRingDistance.Value);
         sb.Append(") SELECT k.VALUE::VARCHAR AS \"cellIndex\", ST_ASGEOJSON(H3_CELL_TO_BOUNDARY(k.VALUE::VARCHAR)) AS \"cellGeometry\"");
         AppendH3KRingReaggregateColumns(sb, state.H3Query);
-        sb.Append(" FROM aggregated a, LATERAL FLATTEN(INPUT => H3_GRID_DISK(a.\"cellIndex\", ?)) k GROUP BY k.VALUE::VARCHAR");
+        sb.Append(" FROM aggregated a, LATERAL FLATTEN(INPUT => H3_GRID_DISK(a.\"cellIndex\", ?)) k GROUP BY k.VALUE::VARCHAR ORDER BY k.VALUE::VARCHAR");
     }
 
     private static void AppendH3KRingReaggregateColumns(StringBuilder sb, H3AggregationQuery h3Query)

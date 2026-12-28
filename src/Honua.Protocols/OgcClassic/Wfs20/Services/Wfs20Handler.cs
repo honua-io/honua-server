@@ -709,6 +709,7 @@ internal sealed partial class Wfs20Handler
         AppendQueryPart(queryParts, "BBOX", request.Bbox);
         AppendQueryPart(queryParts, "FILTER", request.Filter);
         AppendQueryPart(queryParts, "CQL_FILTER", WfsCqlFilterHelper.Current);
+        AppendQueryPart(queryParts, "VIEWPARAMS", WfsCqlFilterHelper.CurrentViewParams);
         AppendQueryPart(queryParts, "RESOURCEID", request.ResourceId);
         AppendQueryPart(queryParts, "PROPERTYNAME", request.PropertyName);
         AppendQueryPart(queryParts, "SRSNAME", request.SrsName);

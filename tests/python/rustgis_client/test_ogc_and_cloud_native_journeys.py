@@ -30,7 +30,7 @@ BROWSER_POINT_LAT = 37.7749
 BROWSER_POINT_SCALE = 20_000
 
 PMTILES_PATH = (
-    f"/api/v1/tiles/pmtiles/pmtiles/{canonical_fixture.SERVICE_ID}/"
+    f"/api/v1/tiles/pmtiles/pmtiles/t-public/{canonical_fixture.SERVICE_ID}/"
     f"{canonical_fixture.COLLECTION_ID}/WebMercatorQuad.pmtiles"
 )
 COG_PATH = f"/api/v1/rasters/cog/cog/{canonical_fixture.COLLECTION_ID}/1.tif"

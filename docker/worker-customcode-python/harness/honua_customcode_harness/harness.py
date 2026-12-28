@@ -23,8 +23,8 @@ error (bad inputs, clone/verify failure), 3 = job cancelled.
 from __future__ import annotations
 
 import dataclasses
+import ctypes
 import os
-import signal
 import sys
 import traceback
 from collections.abc import Mapping
@@ -53,6 +53,11 @@ from .events import (
 )
 from .jobspec import JobSpec, JobSpecError, SOURCE_MODE_BAKED, load_job_spec
 from .loader import EntrypointError, load_entrypoint
+from .launch import (
+    cancellation_signals,
+    launch_production,
+    validate_staged_artifacts,
+)
 from . import redeem
 from .sandbox import (
     assert_credentials_stripped,
@@ -112,15 +117,20 @@ def run(
         correlation=correlation_from_env(resolved_env),
         trace=trace_from_env(resolved_env),
         mirror=_StdLogger())
-    state: dict[str, Any] = {"phase": "inputs", "uploader": None}
+    state: dict[str, Any] = {
+        "phase": "inputs", "uploader": None, "journal": journal,
+        "cancellation": CancellationToken(), "signals": [],
+    }
     code = EXIT_HARNESS_ERROR
     try:
-        code = _run_steps(
-            journal, state, env=env, source_root=source_root, workdir=workdir,
-            models_dir=models_dir, baked_pack_root=baked_pack_root,
-            client_factory=client_factory, uploader_factory=uploader_factory,
-            weights_fn=weights_fn, clone_fn=clone_fn, restore_fn=restore_fn, strip_env=strip_env)
+        with cancellation_signals(state["cancellation"], state["signals"]):
+            code = _run_steps(
+                journal, state, env=env, source_root=source_root, workdir=workdir,
+                models_dir=models_dir, baked_pack_root=baked_pack_root,
+                client_factory=client_factory, uploader_factory=uploader_factory,
+                weights_fn=weights_fn, clone_fn=clone_fn, restore_fn=restore_fn, strip_env=strip_env)
     except JobCancelled:
+        _log_cancellation(journal, state["signals"])
         code = EXIT_CANCELLED
     finally:
         journal.terminal(EXIT_STATUS.get(code, "failed"), code,
@@ -160,8 +170,8 @@ def _run_steps(
     strip_env: bool,
 ) -> int:
     log = journal
-    cancellation = CancellationToken()
-    _install_cancellation_handler(cancellation, log)
+    cancellation: CancellationToken = state["cancellation"]
+    received_signals: list[int] = state["signals"]
 
     # --- 1. Inputs ---------------------------------------------------------
     journal.phase("inputs")
@@ -179,6 +189,8 @@ def _run_steps(
     # Establish evidence delivery before any source/dependency/user-code phase can fail.
     try:
         state["uploader"] = _build_uploader(spec, uploader_factory, env)
+        if isinstance(state["uploader"], BrokerArtifactUploader):
+            state["uploader"].restrict_to_workdir(workdir, journal.path)
         deadline = (os.environ if env is None else env).get("HONUA_JOB_START_DEADLINE")
         if deadline is not None or uploader_factory is None:
             import time
@@ -208,7 +220,27 @@ def _run_steps(
             log.warn(f"source fetch failed: {exc}")
             return EXIT_HARNESS_ERROR
 
-        # --- 3. Restore extra deps (SDK + geo already baked in) ------------
+    # --- 3. Scoped client, THEN scrub credentials BEFORE pip/weights/user code
+    state["phase"] = "client"
+    journal.phase("client")
+    try:
+        client = build_scoped_client(
+            spec.base_url, spec.job_token, client_factory=client_factory,
+            job_id=(os.environ if env is None else env).get("HONUA_JOB_ID")
+        )
+    except Exception as exc:  # noqa: BLE001 - surface SDK construction errors
+        log.warn(f"failed to construct scoped client: {exc}")
+        return EXIT_HARNESS_ERROR
+
+    if strip_env:
+        removed = strip_credential_env()
+        _disable_process_dumping(log)
+        log.info(f"stripped credential env before deps/user code: {list(removed)}")
+        # Invariant: nothing sensitive may remain visible to build scripts or user code.
+        assert_credentials_stripped()
+
+    # --- 4. Restore extra deps (SDK + geo already baked in) ----------------
+    if spec.source_mode != SOURCE_MODE_BAKED:
         state["phase"] = "dependencies"
         journal.phase("dependencies")
         try:
@@ -219,7 +251,7 @@ def _run_steps(
             log.warn(f"dependency restore failed: {exc}")
             return EXIT_HARNESS_ERROR
 
-    # --- 3.5. Model weights staging (capability-authenticated, pre-scrub) --
+    # --- 4.5. Model weights staging (capability-authenticated) -------------
     staged_inputs: dict[str, Path] = {}
     if spec.weights_artifact and spec.weights_sha256:
         state["phase"] = "models"
@@ -241,29 +273,11 @@ def _run_steps(
             log.warn(f"model weights staging failed: {exc}")
             return EXIT_HARNESS_ERROR
 
-    # --- 4. Scoped client, THEN scrub credentials --------------------------
-    state["phase"] = "client"
-    journal.phase("client")
-    try:
-        client = build_scoped_client(
-            spec.base_url, spec.job_token, client_factory=client_factory,
-            job_id=(os.environ if env is None else env).get("HONUA_JOB_ID")
-        )
-    except Exception as exc:  # noqa: BLE001 - surface SDK construction errors
-        log.warn(f"failed to construct scoped client: {exc}")
-        return EXIT_HARNESS_ERROR
-
-    if strip_env:
-        removed = strip_credential_env()
-        log.info(f"stripped credential env before user code: {list(removed)}")
-        # Invariant: nothing sensitive may remain visible to the tool.
-        assert_credentials_stripped()
-
     # --- 5. Load entrypoint + run -----------------------------------------
     state["phase"] = "execute"
     journal.phase("execute")
     workdir.mkdir(parents=True, exist_ok=True)
-    output = OutputSink(max_total_bytes=spec.output_max_bytes)
+    output = OutputSink(max_total_bytes=spec.output_max_bytes, workdir=workdir)
     context = GpContext(
         params=spec.params,
         inputs=staged_inputs,
@@ -290,7 +304,7 @@ def _run_steps(
     try:
         result = func(context)
     except JobCancelled as exc:
-        log.warn(f"job cancelled: {exc}")
+        _log_cancellation(log, received_signals, exc)
         return EXIT_CANCELLED
     except SystemExit as exc:
         message = f"Tool ended the process with exit code {exc.code}."
@@ -306,6 +320,10 @@ def _run_steps(
         _emit_gpu_telemetry(log)
         _close_quietly(client)
 
+    if cancellation.is_cancelled:
+        _log_cancellation(log, received_signals)
+        return EXIT_CANCELLED
+
     result = _coerce_result(result, log)
     if not result.ok:
         log.warn(f"tool reported failure: {result.message}")
@@ -315,21 +333,37 @@ def _run_steps(
     # --- 6. Upload artifacts ----------------------------------------------
     state["phase"] = "upload"
     journal.phase("upload")
-    try:
-        uploader = state["uploader"]
-        uploaded = uploader.upload(output.artifacts)
-        for u in uploaded:
-            log.info(f"uploaded {u.name} -> {u.uri} ({u.size_bytes} bytes)")
-            journal.artifact(u.name, u.size_bytes, uri=u.uri)
-    except OutputSizeExceeded as exc:
-        log.warn(f"output cap exceeded: {exc}")
-        return EXIT_TOOL_FAILED
-    except Exception as exc:  # noqa: BLE001 - upload failure is terminal
-        log.warn(f"artifact upload failed: {exc}")
-        return EXIT_HARNESS_ERROR
-
+    upload_rc = _upload_tool_artifacts(output, workdir, state)
+    if upload_rc != EXIT_OK:
+        return upload_rc
     log.info(f"job succeeded: {result.message or 'ok'}")
     return EXIT_OK
+
+
+def _log_cancellation(log: Any, received_signals: list[int], exc: Exception | None = None) -> None:
+    if received_signals:
+        log.warn(f"received signal {received_signals[0]}; job cancelled.")
+    elif exc is not None:
+        log.warn(f"job cancelled: {exc}")
+    else:
+        log.warn("job cancelled.")
+
+
+def _upload_tool_artifacts(output: OutputSink, workdir: Path, state: dict[str, Any]) -> int:
+    journal = state["journal"]
+    try:
+        validate_staged_artifacts(output.artifacts, workdir)
+        for uploaded in state["uploader"].upload(output.artifacts):
+            journal.info(f"uploaded {uploaded.name} -> {uploaded.uri} ({uploaded.size_bytes} bytes)")
+            journal.artifact(uploaded.name, uploaded.size_bytes, uri=uploaded.uri)
+        return EXIT_OK
+    except (OutputSizeExceeded, ValueError, FileNotFoundError) as exc:
+        journal.warn(f"artifact validation or output cap failed: {exc}")
+        journal.failure(type(exc).__name__, str(exc), phase="upload")
+        return EXIT_TOOL_FAILED
+    except Exception as exc:  # noqa: BLE001 - upload failure is terminal
+        journal.warn(f"artifact upload failed: {exc}")
+        return EXIT_HARNESS_ERROR
 
 
 def _redeem(spec: JobSpec, values: Mapping[str, str]) -> JobSpec:
@@ -384,16 +418,20 @@ def _emit_gpu_telemetry(log: Any) -> None:
         pass
 
 
-def _install_cancellation_handler(token: CancellationToken, log: Any) -> None:
-    def _handler(signum: int, _frame: Any) -> None:
-        log.warn(f"received signal {signum}; requesting cancellation.")
-        token.cancel()
-
+def _disable_process_dumping(log: Any) -> None:
+    """Clear Linux PR_SET_DUMPABLE so same-UID children cannot read /proc/<ppid>/environ or ptrace."""
+    if sys.platform != "linux":
+        return
     try:
-        signal.signal(signal.SIGTERM, _handler)
-        signal.signal(signal.SIGINT, _handler)
-    except ValueError:  # pragma: no cover - not on main thread (tests)
-        pass
+        libc = ctypes.CDLL(None)
+        prctl = getattr(libc, "prctl", None)
+        if prctl is not None:
+            prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+            prctl.restype = ctypes.c_int
+            if prctl(4, 0, 0, 0, 0) != 0:
+                log.warn("prctl(PR_SET_DUMPABLE, 0) returned non-zero.")
+    except OSError as exc:
+        log.warn(f"prctl(PR_SET_DUMPABLE, 0) failed: {exc}")
 
 
 def _close_quietly(client: Any) -> None:
@@ -406,46 +444,11 @@ def _close_quietly(client: Any) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Production launch: credential-free Fargate container plus a sanitized child process.
+    """Production launch: credential-free Fargate container plus an execve-scrubbed worker.
 
     The job-scoped Honua capability is intentionally available to user code. No cloud
     role or credential is made available; server dispatch verifies the actual Fargate
     definition before launch. Environment deletion is only defense in depth.
     """
-    import subprocess
     args = sys.argv[1:] if argv is None else argv
-    allowed_aws = {"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_EC2_METADATA_DISABLED",
-                   "AWS_BATCH_JOB_ID", "AWS_BATCH_JOB_ATTEMPT", "AWS_BATCH_CE_NAME",
-                   "AWS_BATCH_JQ_NAME", "AWS_BATCH_JOB_MAIN_NODE_INDEX", "AWS_EXECUTION_ENV"}
-    if os.environ.get("AWS_NO_SIGN_REQUEST", "").upper() in {"YES", "TRUE", "1"}:
-        allowed_aws.add("AWS_NO_SIGN_REQUEST")
-    forbidden = [name for name in os.environ if
-                 (name.startswith("AWS_") and name not in allowed_aws) or
-                 name.startswith(("AZURE_", "GOOGLE_")) or name == "CLOUDSDK_CONFIG"]
-    if forbidden:
-        print("Custom-code launch refused: infrastructure credential environment is forbidden.", file=sys.stderr)
-        return EXIT_HARNESS_ERROR
-    if args == ["--credential-free-child"]:
-        return run()
-    if args:
-        print("Unknown custom-code launch arguments.", file=sys.stderr)
-        return EXIT_HARNESS_ERROR
-    safe_names = {"PATH", "LANG", "LC_ALL", "TZ", "GDAL_DATA", "PROJ_LIB", "LD_LIBRARY_PATH",
-                  "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH",
-                  "CURL_CA_BUNDLE", "SSL_CERT_FILE",
-                  "GDAL_NUM_THREADS", "GDAL_DISABLE_READDIR_ON_OPEN",
-                  "CPL_VSIL_CURL_ALLOWED_EXTENSIONS",
-                  "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES",
-                  "NVIDIA_DRIVER_CAPABILITIES"}
-    child_env = {name: value for name, value in os.environ.items()
-                 if name in safe_names or name.startswith(("CUSTOMCODE_", "HONUA_"))}
-    if os.environ.get("AWS_NO_SIGN_REQUEST", "").upper() in {"YES", "TRUE", "1"}:
-        child_env["AWS_NO_SIGN_REQUEST"] = "YES"
-    child_env["AWS_EC2_METADATA_DISABLED"] = "true"
-    child = subprocess.Popen([sys.executable, "-m", "honua_customcode_harness", "--credential-free-child"], env=child_env)
-    def forward(signum, _frame):
-        if child.poll() is None:
-            child.send_signal(signum)
-    signal.signal(signal.SIGTERM, forward)
-    signal.signal(signal.SIGINT, forward)
-    return child.wait()
+    return launch_production(args, run_child=run, exit_harness_error=EXIT_HARNESS_ERROR)

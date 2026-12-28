@@ -37,9 +37,22 @@ internal static partial class GPServerEndpoints
     private static Task<IResult> HandleRoutingSubmit(HttpContext context, CancellationToken ct)
         => HandleRoutingAlias(context, static (request, token) => HandleSubmitJob(request, token), ct);
 
-    private static Task<IResult> HandleRoutingAlias(HttpContext context,
+    private static async Task<IResult> HandleRoutingAlias(HttpContext context,
         Func<HttpContext, CancellationToken, Task<IResult>> handler, CancellationToken ct)
-        => RoutingAsyncWebTools.IsTask(context.Request.RouteValues["taskName"]?.ToString())
-            ? handler(context, ct)
-            : Task.FromResult(StandardErrorHelpers.CreateNotFound(context, "Routing web tool was not found."));
+    {
+        if (!RoutingAsyncWebTools.IsTask(context.Request.RouteValues["taskName"]?.ToString()))
+        {
+            return StandardErrorHelpers.CreateNotFound(context, "Routing web tool was not found.");
+        }
+
+        var previousProtocol = SetRequiredProtocol(context, "NAServer");
+        try
+        {
+            return await handler(context, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            SetRequiredProtocol(context, previousProtocol);
+        }
+    }
 }

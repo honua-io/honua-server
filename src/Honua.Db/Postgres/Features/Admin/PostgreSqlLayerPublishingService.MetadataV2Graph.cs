@@ -1440,6 +1440,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     MetadataV2StorageBindingCapability.Aggregate
                 ],
             Options = options,
+            SqlQuery = storage.SqlQuery,
             Status = LayerReadyStatus(request.Enabled, now)
         };
     }

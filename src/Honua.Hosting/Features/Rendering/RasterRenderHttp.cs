@@ -42,6 +42,7 @@ internal static class RasterRenderHttp
                 MachineCode = error.Code,
                 Position = error.Position,
                 JsonPointer = error.JsonPointer,
+                Parameters = error.Parameters,
             });
     }
 

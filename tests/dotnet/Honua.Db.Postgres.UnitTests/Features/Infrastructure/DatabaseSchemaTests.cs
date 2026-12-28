@@ -97,6 +97,28 @@ public sealed class DatabaseSchemaTests
         ReadPrivateField<string>(attachmentStore, "_featureTable").Should().Be(expectedFeaturesTable);
     }
 
+    [Theory]
+    [InlineData("id", "objectid")]
+    [InlineData("ID", "objectid")]
+    [InlineData("Id", "objectid")]
+    [InlineData("objectid", "objectid")]
+    [InlineData("OBJECTID", "objectid")]
+    [InlineData("object_id", "objectid")]
+    [InlineData("OBJECT_ID", "objectid")]
+    [InlineData("Object_Id", "objectid")]
+    [InlineData("layerid", "layer_id")]
+    [InlineData("LAYERID", "layer_id")]
+    [InlineData("layer_id", "layer_id")]
+    [InlineData("LAYER_ID", "layer_id")]
+    [InlineData("geometry", "geometry")]
+    [InlineData("GEOMETRY", "geometry")]
+    [InlineData("CustomField", "CustomField")]
+    [InlineData("", "")]
+    public void MapFieldName_StandardColumns_IgnoresCase(string fieldName, string expected)
+    {
+        DatabaseSchema.MapFieldName(fieldName).Should().Be(expected);
+    }
+
     private static T ReadPrivateField<T>(object instance, string fieldName)
         => (T)instance.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;
 }

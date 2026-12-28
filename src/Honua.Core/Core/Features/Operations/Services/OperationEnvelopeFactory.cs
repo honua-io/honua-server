@@ -271,6 +271,13 @@ public sealed class OperationEnvelopeFactory(
             return Failure(attempted, "The idempotent invocation exists but has not completed durable acceptance.");
         }
 
+        if (existing.Status == OperationHandleStatus.Accepted)
+        {
+            // The atomic TryCreate winner owns actuation. Never return Accepted to a
+            // concurrent retry, and never write its projection over the owner's progress.
+            return Conflict(existing, "The idempotent invocation is still being accepted or executed; retry later.");
+        }
+
         if (ProvisioningRootConflict(existing, context) is { } rootConflict)
         {
             return rootConflict;
@@ -309,14 +316,14 @@ public sealed class OperationEnvelopeFactory(
         string retryAuditId,
         CancellationToken cancellationToken)
     {
+        var canResetCancellation = existing.Status == OperationHandleStatus.Cancelled ||
+            (existing.Status == OperationHandleStatus.Failed &&
+             string.Equals(existing.Reason, "Operation acceptance was canceled.", StringComparison.Ordinal));
         var touched = existing with
         {
-            Status = existing.Status == OperationHandleStatus.Cancelled ||
-                string.Equals(existing.Reason, "Operation acceptance was canceled.", StringComparison.Ordinal)
-                    ? OperationHandleStatus.Accepted
-                    : existing.Status,
+            Status = canResetCancellation ? OperationHandleStatus.Accepted : existing.Status,
             UpdatedAt = clock.GetUtcNow(),
-            Reason = existing.Status == OperationHandleStatus.Cancelled ? null : existing.Reason,
+            Reason = canResetCancellation ? null : existing.Reason,
             EvidenceRefs = [.. existing.EvidenceRefs, $"retry-audit:{retryAuditId}"],
         };
         if (await instanceStore.TrySetAsync(touched, existing.Version, cancellationToken).ConfigureAwait(false))

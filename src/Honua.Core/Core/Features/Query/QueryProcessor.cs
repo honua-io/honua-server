@@ -669,15 +669,19 @@ public sealed class QueryProcessor : IQueryProcessor
     {
         ArgumentNullException.ThrowIfNull(resource);
 
-        // Apply default ordering if none specified
+        // Apply default ordering if none specified, skipping aggregated/distinct queries
+        // and falling back to objectid when the declared primary ID is hidden.
         var orderBy = query.OrderBy;
-        if (orderBy?.IsDefaultOrEmpty != false)
+        if (orderBy?.IsDefaultOrEmpty != false &&
+            !query.RequiresAggregation &&
+            query.Aggregation?.Distinct != true)
         {
             var primaryIdField = resource.FindPrimaryIdField();
+            var defaultOrderField = primaryIdField is { Hidden: false } ? primaryIdField : null;
             orderBy = ImmutableArray.Create(new OrderByClause(
-                primaryIdField?.Name ?? FieldNames.ObjectId,
+                defaultOrderField?.Name ?? FieldNames.ObjectId,
                 ascending: true,
-                primaryIdField?.Type ?? MetadataV2FieldType.BigInteger));
+                defaultOrderField?.Type ?? MetadataV2FieldType.BigInteger));
         }
 
         // Optimize field selection

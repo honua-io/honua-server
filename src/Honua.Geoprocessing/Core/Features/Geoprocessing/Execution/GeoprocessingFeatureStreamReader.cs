@@ -48,7 +48,17 @@ internal sealed class GeoprocessingFeatureStreamReader(
             throw new InvalidOperationException("The shared feature stream output store is unavailable.");
         }
 
-        return DurableFeatureStream.ReadRowsAsync(reference, authorizedJob, jobs, store,
-            options.CurrentValue, maximumBytes, workspaceScopes, cancellationToken);
+        return DurableFeatureStream.ReadRowsAsync(
+            new DurableFeatureStreamReadRequest
+            {
+                Reference = reference,
+                AuthorizedJob = authorizedJob,
+                Jobs = jobs,
+                Store = store,
+                Options = options.CurrentValue,
+                MaximumBytes = maximumBytes,
+                WorkspaceScopes = workspaceScopes,
+            },
+            cancellationToken);
     }
 }

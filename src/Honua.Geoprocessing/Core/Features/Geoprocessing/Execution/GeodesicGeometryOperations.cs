@@ -223,6 +223,15 @@ internal static class GeodesicGeometryOperations
             + 1.175 * Math.Cos(4.0 * originLat * DegreesToRadians);
         var metersPerDegLon = 111_412.84 * cosOriginLat - 93.5 * Math.Cos(3.0 * originLat * DegreesToRadians);
 
+        var halfLonDegrees = distanceMeters / metersPerDegLon;
+        var halfLatDegrees = distanceMeters / metersPerDegLat;
+        if (distanceMeters < MaxGeodesicBufferMeters
+            && halfLonDegrees >= 180.0
+            && TryCreatePolarCapBuffer(geometry, originLat, halfLatDegrees) is { } polarCap)
+        {
+            return polarCap;
+        }
+
         var local = geometry.Copy();
         local.Apply(new CoordinateTransformFilter((lon, lat) =>
             ((lon - originLon) * metersPerDegLon, (lat - originLat) * metersPerDegLat)));
@@ -231,6 +240,29 @@ internal static class GeodesicGeometryOperations
         buffered.Apply(new CoordinateTransformFilter((x, y) =>
             (originLon + x / metersPerDegLon, Math.Clamp(originLat + y / metersPerDegLat, -90.0, 90.0))));
         return buffered;
+    }
+
+    private static Geometry? TryCreatePolarCapBuffer(Geometry geometry, double originLat, double halfLatDegrees)
+    {
+        var envelope = geometry.EnvelopeInternal;
+        if (envelope.IsNull)
+        {
+            return null;
+        }
+
+        if (originLat > 0.0 && envelope.MaxY + halfLatDegrees >= 90.0)
+        {
+            return geometry.Factory.ToGeometry(
+                new Envelope(-180.0, 180.0, Math.Max(-90.0, envelope.MinY - halfLatDegrees), 90.0));
+        }
+
+        if (originLat < 0.0 && envelope.MinY - halfLatDegrees <= -90.0)
+        {
+            return geometry.Factory.ToGeometry(
+                new Envelope(-180.0, 180.0, -90.0, Math.Min(90.0, envelope.MaxY + halfLatDegrees)));
+        }
+
+        return null;
     }
 
     // Circular mean longitude keeps geometries whose segments cross the antimeridian centred near

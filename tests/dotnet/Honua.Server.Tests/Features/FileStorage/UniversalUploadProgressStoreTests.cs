@@ -11,7 +11,6 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.FileStorage;
 
-[Collection("Unit")]
 public sealed class UniversalUploadProgressStoreTests
 {
     private const string UploadId = "shared-upload";

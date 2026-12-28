@@ -9,8 +9,10 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Server.Features.Operations;
 using Honua.Server.Features.Protocols.Cog.Models;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
@@ -53,7 +55,9 @@ internal static class CogEndpoints
             .RequireAdminAuthorization()
             .RequirePlatformAdminAuthorization();
 
-        group.MapPost("/", HandleRegister)
+        var register = AdminHttpOperationRouteBinding.ForOperate("admin.cloud-rasters.register", "/cloud-rasters");
+        group.MapMethods(register.RoutePattern, register.Methods, HandleRegister)
+            .WithAdminOperation(register.Definition)
             .WithDisplayName("Register COG")
             .WithSummary("Register a cloud-hosted COG for direct serving");
 
@@ -65,11 +69,15 @@ internal static class CogEndpoints
             .WithDisplayName("Get COG")
             .WithSummary("Get registration details for a COG");
 
-        group.MapDelete("/{id:long}", HandleDelete)
+        var unregister = AdminHttpOperationRouteBinding.ForOperate("admin.cloud-rasters.unregister", "/cloud-rasters", "/{id:long}");
+        group.MapMethods(unregister.RoutePattern, unregister.Methods, HandleDelete)
+            .WithAdminOperation(unregister.Definition)
             .WithDisplayName("Unregister COG")
             .WithSummary("Unregister a COG");
 
-        group.MapPost("/{id:long}/refresh", HandleRefresh)
+        var refresh = AdminHttpOperationRouteBinding.ForOperate("admin.cloud-rasters.refresh", "/cloud-rasters", "/{id:long}/refresh");
+        group.MapMethods(refresh.RoutePattern, refresh.Methods, HandleRefresh)
+            .WithAdminOperation(refresh.Definition)
             .WithDisplayName("Refresh COG Metadata")
             .WithSummary("Re-scan COG metadata from cloud storage");
     }
@@ -229,18 +237,24 @@ internal static class CogEndpoints
 
     private static async Task<IResult> HandleDelete(
         long id,
-        [FromServices] ICogStore store,
-        IMemoryCache cache,
-        ILogger<CogEndpointsLog> logger,
+        HttpContext context,
         CancellationToken cancellationToken)
     {
+        var store = context.RequestServices.GetRequiredService<ICogStore>();
+        var cache = context.RequestServices.GetRequiredService<IMemoryCache>();
+        var logger = context.RequestServices.GetRequiredService<ILogger<CogEndpointsLog>>();
+        var existing = await store.GetAsync(id, cancellationToken);
         var deleted = await store.UnregisterAsync(id, cancellationToken);
         if (!deleted)
         {
             return TypedResults.NotFound();
         }
 
-        cache.Remove(CogTileResolver.MetadataCacheKey(id));
+        if (existing is not null)
+        {
+            RemoveCachedMetadata(cache, existing, context);
+        }
+
         CogLog.CogUnregistered(logger, id);
         return TypedResults.NoContent();
     }
@@ -298,7 +312,7 @@ internal static class CogEndpoints
 
             // Evict stale tile-resolver metadata cache so the next tile request
             // picks up the freshly-scanned IFD offsets and extent.
-            cache.Remove(CogTileResolver.MetadataCacheKey(id));
+            RemoveCachedMetadata(cache, registration, context);
 
             CogLog.MetadataScanCompleted(logger, id, metadata.Width, metadata.Height, metadata.BandCount, metadata.OverviewLevels.Length);
 
@@ -317,6 +331,12 @@ internal static class CogEndpoints
             return StandardErrorHelpers.CreateInternalServerError(context, "Metadata scan failed for the specified COG.");
         }
     }
+
+    private static void RemoveCachedMetadata(IMemoryCache cache, CogRegistration registration, HttpContext context)
+        => cache.Remove(CogTileResolver.MetadataCacheKey(
+            registration,
+            TenantScopeHelpers.ResolveRequestTenantId(context),
+            context.RequestServices?.GetService<ISchemaContext>()?.CurrentSchema ?? SchemaContext.AmbientCurrentSchema));
 
     private static async Task<IResult?> FindLayerProblemAsync(
         IMetadataV2GraphProvider graphProvider,

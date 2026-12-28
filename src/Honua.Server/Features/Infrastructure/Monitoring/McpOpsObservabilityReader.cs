@@ -23,7 +23,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Monitoring;
 
-internal sealed class McpOpsObservabilityReader(
+internal sealed partial class McpOpsObservabilityReader(
     IOpsHealthSnapshotService healthSnapshots,
     IOpsFindingsEvidenceSource findings,
     IOperateEventFeed operateEvents,

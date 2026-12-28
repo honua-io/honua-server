@@ -271,7 +271,9 @@ internal sealed partial class MySqlFeatureQueryBuilder : IFeatureQueryBuilder
 
     private static void EnsureSridCompatibility(MySqlLayerMapping mapping, FeatureQuery query)
     {
-        if (query.OutputSrid.HasValue && query.OutputSrid.Value != mapping.Srid)
+        if (query.OutputSrid.HasValue
+            && SpatialReferenceExtensions.NormalizeWebMercatorSrid(query.OutputSrid.Value)
+                != SpatialReferenceExtensions.NormalizeWebMercatorSrid(mapping.Srid))
         {
             throw MySqlUnsupportedFeature.Create(
                 $"Output SRID transforms are not supported by the MySQL/MariaDB provider " +

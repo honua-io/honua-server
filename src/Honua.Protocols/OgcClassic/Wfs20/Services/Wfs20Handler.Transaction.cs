@@ -513,6 +513,7 @@ internal sealed partial class Wfs20Handler
                 return validationError;
             }
 
+            descriptor = (await WithCallerMasksAsync(context, [descriptor], cancellationToken).ConfigureAwait(false))[0];
             distinctLayerIds.Add(descriptor.StorageLayerId);
             var feature = await BuildTransactionInsertFeatureAsync(
                 descriptor.Resource,
@@ -581,6 +582,7 @@ internal sealed partial class Wfs20Handler
             return validationError;
         }
 
+        descriptor = (await WithCallerMasksAsync(context, [descriptor], cancellationToken).ConfigureAwait(false))[0];
         distinctLayerIds.Add(descriptor.StorageLayerId);
 
         var changes = await ParseTransactionUpdateChangesAsync(
@@ -675,6 +677,7 @@ internal sealed partial class Wfs20Handler
             return validationError;
         }
 
+        descriptor = (await WithCallerMasksAsync(context, [descriptor], cancellationToken).ConfigureAwait(false))[0];
         distinctLayerIds.Add(descriptor.StorageLayerId);
 
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
@@ -764,6 +767,7 @@ internal sealed partial class Wfs20Handler
             return validationError;
         }
 
+        descriptor = (await WithCallerMasksAsync(context, [descriptor], cancellationToken).ConfigureAwait(false))[0];
         distinctLayerIds.Add(descriptor.StorageLayerId);
 
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
@@ -1349,6 +1353,12 @@ internal sealed partial class Wfs20Handler
             return layerValidation.ErrorResult;
         }
 
+        if (await AccessPolicyHelpers.RequireResourceAccessAsync(
+                context, layerValidation.Resource!, operation, layerValidation.Service, cancellationToken).ConfigureAwait(false) is { } accessError)
+        {
+            return accessError;
+        }
+
         // Every action uses its specific operation, including anonymously writable publications.
         var rbacError = await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
             context,
@@ -1487,9 +1497,9 @@ internal sealed partial class Wfs20Handler
                 : new TransactionFieldResolution(gmlField, IsGmlProperty: true);
         }
 
-        // Hidden controls public output and read references, not transaction input permissions.
-        var resolvedName = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, rawName) { AllowGeometryAlias = true, IncludeHiddenFields = true }) ??
-            WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, normalizedName) { AllowGeometryAlias = true, IncludeHiddenFields = true });
+        // Hidden and caller-masked fields are withheld from transaction writes just like reads.
+        var resolvedName = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, rawName) { AllowGeometryAlias = true }) ??
+            WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, normalizedName) { AllowGeometryAlias = true });
         if (resolvedName == null)
         {
             throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");
@@ -1652,6 +1662,10 @@ internal sealed partial class Wfs20Handler
 
         field = resource.SchemaFields.FirstOrDefault(candidate =>
             candidate.Name.Equals(mappedFieldName, StringComparison.OrdinalIgnoreCase));
+        if (field is { Hidden: true })
+        {
+            throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");
+        }
         var primaryKeyField = resource.FindPrimaryIdField();
         if (field != null &&
             primaryKeyField != null &&

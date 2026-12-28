@@ -12,6 +12,23 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
+// Preserves the allowlisted STAC host and HTTP status across McpErrorMapper, which collapses plain InvalidOperationException.
+internal sealed class StacCatalogRequestException : InvalidOperationException
+{
+    private StacCatalogRequestException(string message, Exception? innerException)
+        : base(message, innerException)
+    {
+    }
+
+    public bool Retryable { get; private init; }
+
+    public static StacCatalogRequestException Transient(string message, Exception? innerException = null)
+        => new(message, innerException) { Retryable = true };
+
+    public static StacCatalogRequestException Permanent(string message, Exception? innerException = null)
+        => new(message, innerException);
+}
+
 internal sealed partial class SearchStacCatalogTool : IMcpTool
 {
     public const string ToolName = "honua_search_stac";
@@ -273,19 +290,24 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new InvalidOperationException(
+            throw StacCatalogRequestException.Transient(
                 $"Allowlisted STAC endpoint '{call.SelectedHost}' timed out.", ex);
         }
         catch (HttpRequestException ex)
         {
             var reason = ex.StatusCode is { } code ? $"HTTP {(int)code}" : ex.HttpRequestError.ToString();
-            throw new InvalidOperationException(
-                $"Allowlisted STAC endpoint '{call.SelectedHost}' request failed ({reason}).", ex);
+            var message = $"Allowlisted STAC endpoint '{call.SelectedHost}' request failed ({reason}).";
+            throw IsRetryableStatus(ex.StatusCode)
+                ? StacCatalogRequestException.Transient(message, ex)
+                : StacCatalogRequestException.Permanent(message, ex);
         }
 
         ValidateSearchResponse(response, call.SelectedHost);
         return response;
     }
+
+    private static bool IsRetryableStatus(System.Net.HttpStatusCode? statusCode)
+        => statusCode is null || (int)statusCode >= 500 || (int)statusCode == 429;
 
     private static void ValidateSearchResponse(HttpResponseMessage response, string selectedHost)
     {
@@ -293,7 +315,7 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         if (statusCode is >= 300 and < 400)
         {
             response.Dispose();
-            throw new InvalidOperationException(
+            throw StacCatalogRequestException.Permanent(
                 $"Allowlisted STAC endpoint '{selectedHost}' attempted an HTTP {statusCode} redirect, which is refused.");
         }
 
@@ -303,8 +325,10 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
                 ? $"HTTP {statusCode}"
                 : $"HTTP {statusCode} ({response.ReasonPhrase})";
             response.Dispose();
-            throw new InvalidOperationException(
-                $"Allowlisted STAC endpoint '{selectedHost}' returned {reason}.");
+            var message = $"Allowlisted STAC endpoint '{selectedHost}' returned {reason}.";
+            throw IsRetryableStatus(response.StatusCode)
+                ? StacCatalogRequestException.Transient(message)
+                : StacCatalogRequestException.Permanent(message);
         }
     }
 
@@ -316,7 +340,7 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         }
         catch (JsonException ex)
         {
-            throw new InvalidOperationException(
+            throw StacCatalogRequestException.Permanent(
                 $"Allowlisted STAC endpoint '{selectedHost}' returned invalid JSON.", ex);
         }
     }
@@ -466,7 +490,7 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
     {
         if (response.Content.Headers.ContentLength is long declaredLength && declaredLength > MaxResponseBytes)
         {
-            throw new InvalidOperationException(
+            throw StacCatalogRequestException.Permanent(
                 $"Allowlisted STAC endpoint '{selectedHost}' response exceeded maximum allowed size of {MaxResponseBytes} bytes.");
         }
 
@@ -483,7 +507,7 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
 
             if (buffer.Length + read > MaxResponseBytes)
             {
-                throw new InvalidOperationException(
+                throw StacCatalogRequestException.Permanent(
                     $"Allowlisted STAC endpoint '{selectedHost}' response exceeded maximum allowed size of {MaxResponseBytes} bytes.");
             }
 

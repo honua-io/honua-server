@@ -18,7 +18,20 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
         "PYTHONPATH",
         "PYTHONSTARTUP",
         "PYTHONHOME",
+        "PYTHONUSERBASE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "GDAL_HTTP_PROXY",
+        "GDAL_DRIVER_PATH",
+        "GDAL_CONFIG_FILE",
+        "CURL_CA_BUNDLE",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
         "NODE_OPTIONS",
+        "NODE_EXTRA_CA_CERTS",
         "NODE_PATH",
         "RUBYOPT",
         "RUBYLIB",
@@ -44,7 +57,9 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
         "LD_",
         "DYLD_",
         "CORECLR_",
-        "COMPLUS_"
+        "COMPLUS_",
+        "PIP_",
+        "GIT_"
     ];
 
     private void ValidateLaunchParameters(ExecutionJobRecord job)
@@ -80,7 +95,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
         return (jobDirectory, true);
     }
 
-    private static string ResolveConfiguredWorkingDirectory(
+    internal static string ResolveConfiguredWorkingDirectory(
         string configured,
         string fullRoot,
         string rootWithSeparator)
@@ -95,16 +110,82 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
         var candidate = Path.IsPathRooted(trimmed)
             ? Path.GetFullPath(trimmed)
             : Path.GetFullPath(Path.Join(fullRoot, trimmed));
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var withinRoot = string.Equals(candidate, fullRoot, comparison)
-            || candidate.StartsWith(rootWithSeparator, comparison);
-        if (!withinRoot)
+        if (!IsWithinWorkingRoot(candidate, fullRoot, rootWithSeparator))
         {
             throw new InvalidOperationException(
                 $"Parameter '{LocalProcessParameterKeys.WorkingDirectory}' must resolve within the configured working root.");
         }
 
+        var canonicalRoot = CanonicalizeExistingPrefix(fullRoot);
+        var canonicalCandidate = CanonicalizeExistingPrefix(candidate);
+        if (!IsWithinWorkingRoot(canonicalCandidate, canonicalRoot, EnsureTrailingSeparator(canonicalRoot)))
+        {
+            throw new InvalidOperationException(
+                $"Parameter '{LocalProcessParameterKeys.WorkingDirectory}' must not traverse symlinks outside the configured working root.");
+        }
+
         return candidate;
+    }
+
+    private static bool IsWithinWorkingRoot(string candidate, string root, string rootWithSeparator)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(candidate, root, comparison)
+            || candidate.StartsWith(rootWithSeparator, comparison);
+    }
+
+    private static string EnsureTrailingSeparator(string path)
+        => path.EndsWith(Path.DirectorySeparatorChar) || path.EndsWith(Path.AltDirectorySeparatorChar)
+            ? path
+            : path + Path.DirectorySeparatorChar;
+
+    private static string CanonicalizeExistingPrefix(string fullPath)
+    {
+        var root = Path.GetPathRoot(fullPath);
+        if (string.IsNullOrEmpty(root))
+        {
+            return fullPath;
+        }
+
+        var segments = fullPath[root.Length..].Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+        var current = root;
+        foreach (var segment in segments)
+        {
+            current = ResolveSingleLinkTarget(Path.Join(current, segment));
+        }
+
+        return Path.GetFullPath(current);
+    }
+
+    private static string ResolveSingleLinkTarget(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            return new DirectoryInfo(path).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
+        }
+
+        if (File.Exists(path))
+        {
+            return new FileInfo(path).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
+        }
+
+        var linkInfo = new FileInfo(path);
+        if (linkInfo.LinkTarget is null)
+        {
+            return path;
+        }
+
+        var resolved = linkInfo.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+        if (!string.IsNullOrEmpty(resolved))
+        {
+            return resolved;
+        }
+
+        return Path.IsPathRooted(linkInfo.LinkTarget)
+            ? Path.GetFullPath(linkInfo.LinkTarget)
+            : Path.GetFullPath(Path.Join(Path.GetDirectoryName(path) ?? string.Empty, linkInfo.LinkTarget));
     }
 
     private static string ResolveExecutable(IReadOnlyDictionary<string, string> parameters)
@@ -203,7 +284,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
         }
     }
 
-    private static bool IsBlockedWorkloadEnvironmentName(string name)
+    internal static bool IsBlockedWorkloadEnvironmentName(string name)
     {
         if (BlockedWorkloadEnvironmentNames.Contains(name))
         {

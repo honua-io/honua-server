@@ -148,7 +148,7 @@ internal static class DatumTransformSql
     internal const int MaxCachedTransforms = 4096;
 
     private static readonly ConcurrentDictionary<(string Operand, int FromSrid, int ToSrid), string> KnownSridTransforms = new();
-    private static readonly ConcurrentDictionary<(string Operand, int ToSrid), string> RuntimeSridTransforms = new();
+    internal static readonly ConcurrentDictionary<(string Operand, int ToSrid), string> RuntimeSridTransforms = new();
 
     public static string CachedTransformExpression(string operand, int fromSrid, int toSrid)
         => GetOrAddBounded(
@@ -182,8 +182,9 @@ internal static class DatumTransformSql
     }
 
     public static string CachedTransformExpressionForRuntimeSrid(string operand, int toSrid)
-        => RuntimeSridTransforms.GetOrAdd(
-            (operand, toSrid),
+        => GetOrAddBounded(
+            RuntimeSridTransforms,
+            (Operand: operand, ToSrid: toSrid),
             static key => BuildTransformExpressionForRuntimeSrid(key.Operand, key.ToSrid));
 
     public static string BuildTransformExpressionForRuntimeSrid(string operand, int toSrid)

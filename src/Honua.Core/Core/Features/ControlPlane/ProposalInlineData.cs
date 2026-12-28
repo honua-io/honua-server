@@ -25,6 +25,12 @@ public static class ProposalInlineData
     // The digest names the exact arguments that replay.
     public static string ArgumentsLine(string arguments) => ArgumentsLinePrefix + Preview(arguments, arguments);
 
+    public static string ArgumentsLineFromPayload(string? executionPayload)
+    {
+        var arguments = StringProperty(ParseObject(executionPayload), ArgumentsProperty);
+        return arguments is null ? ArgumentsLinePrefix + "not shown" : ArgumentsLine(arguments);
+    }
+
     public static OperationProposalPlan WithoutInlineData(this OperationProposalPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);

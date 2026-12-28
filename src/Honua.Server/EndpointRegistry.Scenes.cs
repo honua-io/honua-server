@@ -95,6 +95,7 @@ public static partial class EndpointRegistry
         // Async scene job status and unified scene asset lifecycle admin endpoints.
         new("GET", "/api/v1/admin/scenes/jobs"),
         new("GET", "/api/v1/admin/scenes/jobs/{jobId}"),
+        new("DELETE", "/api/v1/admin/scenes/jobs/{jobId}"),
         new("GET", "/api/v1/admin/scenes/assets"),
         new("GET", "/api/v1/admin/scenes/assets/{sceneId}"),
 

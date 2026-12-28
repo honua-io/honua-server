@@ -85,7 +85,7 @@ public sealed class Wfs20StoredQuerySubstitutionTests
             new Wfs20Handler.StoredQueryParameter("second", "xsd:string")
         ]);
 
-    private static List<string?> CollectLiterals(FilterExpression expression)
+    internal static List<string?> CollectLiterals(FilterExpression expression)
     {
         var literals = new List<string?>();
         switch (expression)
@@ -102,7 +102,7 @@ public sealed class Wfs20StoredQuerySubstitutionTests
         return literals;
     }
 
-    private static ServiceProvider CreateServices(IWfsStoredQueryStore storedQueries)
+    internal static ServiceProvider CreateServices(IWfsStoredQueryStore storedQueries)
         => new ServiceCollection()
             .AddLogging()
             .AddOptions()
@@ -122,7 +122,7 @@ public sealed class Wfs20StoredQuerySubstitutionTests
         return context;
     }
 
-    private static Wfs20Handler CreateHandler(Action<FilterExpression> onTranslate)
+    internal static Wfs20Handler CreateHandler(Action<FilterExpression> onTranslate)
     {
         var sql = Substitute.For<ISqlFilterTranslator>();
         sql.Translate(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())

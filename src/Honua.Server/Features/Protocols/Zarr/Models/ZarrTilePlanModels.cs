@@ -53,6 +53,10 @@ internal sealed record ZarrPlanRequestDescriptor
     [JsonPropertyName("elevation")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Elevation { get; init; }
+
+    [JsonPropertyName("render_spec_hash")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RenderSpecHash { get; init; }
 }
 
 internal sealed record ZarrPlanTileTarget

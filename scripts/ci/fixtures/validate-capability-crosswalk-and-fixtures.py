@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import re
 import sys
@@ -13,6 +14,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 KEYS_PATH = REPO_ROOT / "docs" / "gis" / "data" / "capability-keys.v1.json"
 MANIFEST_CW_PATH = REPO_ROOT / "docs" / "gis" / "data" / "capability-manifest-crosswalk.v1.json"
+MATRIX_PATH = REPO_ROOT / "docs" / "gis" / "data" / "capability-matrix.v1.json"
+MATRIX_SCRIPT = REPO_ROOT / "scripts" / "ci" / "generate-capability-matrix.py"
 SDK_CW_PATH = REPO_ROOT / "docs" / "gis" / "data" / "sdk-capability-crosswalk.v1.json"
 PROFILES_PATH = REPO_ROOT / "scripts" / "ci" / "fixtures" / "capabilities-raster-gp-profiles.v1.json"
 EXTENDED_PROFILES_PATH = REPO_ROOT / "scripts" / "ci" / "fixtures" / "capabilities-3d-warehouse-operate-profiles.v1.json"
@@ -186,12 +189,67 @@ def validate_profiles(
     return errors
 
 
+def _load_matrix_module():
+    spec = importlib.util.spec_from_file_location("generate_capability_matrix", MATRIX_SCRIPT)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load {MATRIX_SCRIPT}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _build_live_matrix() -> dict:
+    matrix_mod = _load_matrix_module()
+    return matrix_mod.build_matrix(matrix_mod.load_live_sources())
+
+
+def validate_shared_projection(matrix: dict, refs: dict[str, set[str] | dict[str, dict]]) -> list[str]:
+    matrix_mod = _load_matrix_module()
+    errors = list(matrix_mod.validate_release_evidence(matrix))
+    manifest_entries = refs.get("manifestEntries") or {}
+    projected = {
+        entry["manifestId"]: entry
+        for entry in matrix.get("manifestProjection") or []
+        if isinstance(entry, dict) and entry.get("manifestId")
+    }
+    for manifest_id, expected in sorted(manifest_entries.items()):
+        actual = projected.get(manifest_id)
+        if actual is None:
+            errors.append(f"capability-matrix.manifestProjection: missing manifestId {manifest_id!r}")
+            continue
+        if actual.get("capabilityKey") != expected.get("capability"):
+            errors.append(
+                f"capability-matrix.manifestProjection[{manifest_id}]: capabilityKey "
+                f"{actual.get('capabilityKey')!r} != crosswalk {expected.get('capability')!r}"
+            )
+        if actual.get("kind") != expected.get("kind") or actual.get("category") != expected.get("category"):
+            errors.append(f"capability-matrix.manifestProjection[{manifest_id}]: kind/category mismatch with crosswalk")
+    extra_ids = sorted(set(projected) - set(manifest_entries))
+    errors.extend(f"capability-matrix.manifestProjection: unexpected manifestId {mid!r}" for mid in extra_ids)
+    return errors
+
+
 class CapabilityCrosswalkAndProfilesTests(unittest.TestCase):
     def setUp(self) -> None:
         self.refs = load_live_references()
         self.sdk_cw = json.loads(SDK_CW_PATH.read_text(encoding="utf-8"))
         self.profiles = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
         self.extended_profiles = json.loads(EXTENDED_PROFILES_PATH.read_text(encoding="utf-8"))
+        self.matrix = _build_live_matrix()
+
+    def test_live_shared_projection_and_ga_evidence_are_valid(self) -> None:
+        self.assertEqual(validate_shared_projection(self.matrix, self.refs), [])
+
+    def test_shared_projection_rejects_unknown_required_cell_and_missing_manifest_id(self) -> None:
+        broken = copy.deepcopy(self.matrix)
+        wms = next(c for c in broken["capabilities"] if c["key"] == "serve.wms")
+        wms["interop"][0]["freshness"] = {"state": "unknown", "ageDays": None, "runDate": None}
+        broken["manifestProjection"] = [
+            e for e in broken["manifestProjection"] if e["manifestId"] != "jobs.runner"
+        ]
+        errors = validate_shared_projection(broken, self.refs)
+        self.assertTrue(any("required interop cell" in e for e in errors))
+        self.assertTrue(any("missing manifestId 'jobs.runner'" in e for e in errors))
 
     def test_live_sdk_crosswalk_is_valid(self) -> None:
         self.assertEqual(validate_sdk_crosswalk(self.sdk_cw, self.refs), [])
@@ -308,11 +366,12 @@ def main(argv: list[str] | None = None) -> int:
             required_domains=("3d", "warehouse", "operate"),
         )
     )
+    errors.extend(validate_shared_projection(_build_live_matrix(), refs))
     if errors:
         for err in errors:
             print(f"error: {err}", file=sys.stderr)
         return 1
-    print("OK: SDK capability crosswalk and raster/GP/3D/warehouse/Operate profile fixtures match live definitions.")
+    print("OK: SDK crosswalk, profile fixtures, shared projection, and GA release evidence match live definitions.")
     return 0
 
 

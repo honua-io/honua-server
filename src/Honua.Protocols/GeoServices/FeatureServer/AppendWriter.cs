@@ -22,6 +22,8 @@ internal sealed record AppendWriteRequest(string ServiceId, int LayerId, GeoServ
 {
     public required bool RollbackOnFailure { get; init; }
 
+    public bool SkipInserts { get; init; }
+
     public string? GdbVersion { get; init; }
 
     public AppendUpsert? Upsert { get; init; }
@@ -72,19 +74,20 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
 
     private async Task<AppendWriteResult> WriteOnceAsync(CancellationToken cancellationToken)
     {
-        var partition = AppendPartition.AddsOnly(request.Features);
-        var expectedAbsences = ImmutableArray<ExpectedAbsence>.Empty;
-        if (request.Upsert is { } upsert)
+        var (partition, expectedAbsences, errorResult) = await PrepareWriteAsync(cancellationToken).ConfigureAwait(false);
+        if (errorResult is not null)
         {
-            var (found, error) = await FindMatchesInTurnAsync(upsert, cancellationToken).ConfigureAwait(false);
-            if (found is null)
-            {
-                return new AppendWriteResult(
-                    StandardErrorHelpers.CreateBadRequest(context, "Invalid upsertMatchingField", [error!]), partition);
-            }
+            return new AppendWriteResult(errorResult, partition);
+        }
 
-            partition = FeatureServerEndpoints.PartitionAppendFeatures(request.Features, found.ObjectIdByKey, upsert.MatchField);
-            expectedAbsences = found.ExpectedAbsences;
+        if (request.SkipInserts)
+        {
+            partition = new AppendPartition([], partition.Updates) { UpdatePositions = partition.UpdatePositions };
+            expectedAbsences = ImmutableArray<ExpectedAbsence>.Empty;
+            if (partition.Updates.Length == 0)
+            {
+                return EmptySkipInsertsResult(partition);
+            }
         }
 
         var edits = FeatureServerEndpoints.CreateAppendApplyEditsRequest(
@@ -99,6 +102,36 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
             new ApplyEditsIdempotencyChoice(null) { WriteOutcome = Outcome },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return new AppendWriteResult(result, partition);
+    }
+
+    private async Task<(AppendPartition Partition, ImmutableArray<ExpectedAbsence> ExpectedAbsences, IResult? Error)>
+        PrepareWriteAsync(CancellationToken cancellationToken)
+    {
+        var partition = AppendPartition.AddsOnly(request.Features);
+        if (request.Upsert is not { } upsert)
+        {
+            return (partition, ImmutableArray<ExpectedAbsence>.Empty, null);
+        }
+
+        var (found, error) = request.SkipInserts
+            ? await FindMatchesAsync(upsert, cancellationToken).ConfigureAwait(false)
+            : await FindMatchesInTurnAsync(upsert, cancellationToken).ConfigureAwait(false);
+        return found is null
+            ? (partition, ImmutableArray<ExpectedAbsence>.Empty,
+                StandardErrorHelpers.CreateBadRequest(context, "Invalid upsertMatchingField", [error!]))
+            : (FeatureServerEndpoints.PartitionAppendFeatures(request.Features, found.ObjectIdByKey, upsert.MatchField),
+                found.ExpectedAbsences, null);
+    }
+
+    private AppendWriteResult EmptySkipInsertsResult(AppendPartition partition)
+    {
+        Outcome.MayHaveCommitted = false;
+        return new AppendWriteResult(
+            Results.Json(
+                new ApplyEditsResponse { Success = true, AddResults = [], UpdateResults = [] },
+                FeatureServerJsonContext.Default.ApplyEditsResponse,
+                contentType: "application/json"),
+            partition);
     }
 
     // Upserts that add keys to a layer queue here before they hold a connection, so a busy layer cannot use up

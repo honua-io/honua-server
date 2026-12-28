@@ -7,6 +7,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.FileStorage;
@@ -261,8 +262,7 @@ internal static class GeoprocessingServiceCollectionExtensions
                 sp.GetRequiredService<ILogger<RemoteSourceExecutor>>()));
         }
 
-        services.TryAddEnumerable(
-            ServiceDescriptor.Singleton<IJobExecutor, GeoprocessingDispatchJobExecutor>());
+        RegisterDispatchJobExecutor(services);
 
         // Headless single-process runner (GP Devkit): invokes one managed
         // IProcessExecutor directly with no queue/job-store, reusing the same
@@ -393,6 +393,22 @@ internal static class GeoprocessingServiceCollectionExtensions
         // it depends on is registered only when the catalog database is present.
         Register<HonuaLayerSinkExecutor>(services);
         Register<ImportDatasetJobExecutor>(services);
+    }
+
+    private static void RegisterDispatchJobExecutor(IServiceCollection services)
+    {
+        services.TryAddSingleton(sp => new GeoprocessingDispatchDependencies
+        {
+            UsageTelemetry = sp.GetService<IProcessUsageTelemetry>(),
+            ServiceScopeFactory = sp.GetService<IServiceScopeFactory>(),
+            OutputStore = sp.GetService<IGeoprocessingOutputObjectStore>(),
+            JobStore = sp.GetService<IExecutionJobStore>(),
+            StagingOptions = sp.GetService<IOptionsMonitor<GeoprocessingOutputStagingOptions>>(),
+            ExecutorOptions = sp.GetService<IOptionsMonitor<GeoprocessingExecutorOptions>>(),
+            ScratchQuota = sp.GetService<WorkerScratchDiskQuota>(),
+        });
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IJobExecutor, GeoprocessingDispatchJobExecutor>());
     }
 
     // [DynamicallyAccessedMembers] is REQUIRED for Native AOT: TryAddSingleton<T>()

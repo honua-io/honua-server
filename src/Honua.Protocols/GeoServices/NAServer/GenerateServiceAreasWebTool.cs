@@ -32,17 +32,11 @@ internal static class GenerateServiceAreasWebTool
         Func<IReadOnlyDictionary<string, string>>? readSoapParameters = null)
     {
         ct = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        var parameters = readSoapParameters is null
-            ? await GPServerParameterTranslation.ReadRequestParametersAsync(context, ct).ConfigureAwait(false)
-            : readSoapParameters();
+        var (parsed, readError) = await GPServerParameterTranslation
+            .TryReadJsonParametersAsync(context, readSoapParameters, ct).ConfigureAwait(false);
+        if (readError is not null) return readError;
+        var parameters = parsed!;
         parameters.TryGetValue("f", out var format);
-        if (!string.IsNullOrWhiteSpace(format) &&
-            !format.Equals("json", StringComparison.OrdinalIgnoreCase) &&
-            !format.Equals("pjson", StringComparison.OrdinalIgnoreCase) &&
-            !format.Equals("application/json", StringComparison.OrdinalIgnoreCase))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, "Unsupported output format. Use f=json.");
-        }
 
         var routing = context.RequestServices.GetRequiredService<IRoutingProvider>();
         var configuration = context.RequestServices.GetRequiredService<IOptions<RoutingConfiguration>>().Value;

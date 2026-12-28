@@ -2,19 +2,19 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data.Common;
-using System.Diagnostics;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Migrations;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.Db.Postgres.Features.SensorThings;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Migrations;
 
-internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
+internal sealed partial class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
 {
     internal const string RasterTablesMigration =
         "Honua.Postgres.Migrations.001_CreateRasterTables.sql";
@@ -382,6 +382,8 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
     private readonly string _schemaName;
     private readonly PostgresCoreSchemaMigrationManifest _migrations;
     private readonly Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? _connectionFactory;
+
+    public ILogger<PostgresCoreSchemaGuard>? Logger { get; init; }
 
     public PostgresCoreSchemaGuard(
         PostgresCoreSchemaMigrationManifest migrations,
@@ -823,19 +825,31 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         return (bool?)await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? false;
     }
 
-    private static async Task ReleaseRasterAdoptionLockAsync(NpgsqlConnection connection)
+    internal static readonly TimeSpan RasterAdoptionUnlockTimeout = TimeSpan.FromSeconds(5);
+
+    internal async Task ReleaseRasterAdoptionLockAsync(NpgsqlConnection connection)
     {
         try
         {
-            await using var command = new NpgsqlCommand("SELECT pg_advisory_unlock(@lock_key);", connection);
+            using var timeout = new CancellationTokenSource(RasterAdoptionUnlockTimeout);
+            await using var command = new NpgsqlCommand("SELECT pg_advisory_unlock(@lock_key);", connection)
+            {
+                CommandTimeout = (int)RasterAdoptionUnlockTimeout.TotalSeconds
+            };
             _ = command.Parameters.AddWithValue("lock_key", PostgresDatabaseMigrationRunner.MigrationLockKey);
-            _ = await command.ExecuteScalarAsync().ConfigureAwait(false);
+            _ = await command.ExecuteScalarAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Debug.WriteLine(ex);
+            if (Logger is not null)
+            {
+                LogRasterAdoptionUnlockFailed(Logger, ex);
+            }
         }
     }
+
+    [LoggerMessage(EventId = 8699, Level = LogLevel.Warning, Message = "Failed to release raster adoption advisory lock.")]
+    private static partial void LogRasterAdoptionUnlockFailed(ILogger logger, Exception exception);
 
     private IEnumerable<(string Migration, string[] Tables)> AdoptableFamilies(
         SchemaState state)

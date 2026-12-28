@@ -104,7 +104,7 @@ def test_e2e_events_path_and_attempt_come_from_env(tmp_path) -> None:
     assert rc == EXIT_OK
     events = [json.loads(line) for line in (tmp_path / "evidence" / "ev.jsonl").read_text(encoding="utf-8").splitlines()]
     assert events and all(e["attempt"] == "3" for e in events)
-    assert [e["phase"] for e in events if e["kind"] == "phase"] == ["inputs", "source", "dependencies", "client", "execute", "upload"]
+    assert [e["phase"] for e in events if e["kind"] == "phase"] == ["inputs", "source", "client", "dependencies", "execute", "upload"]
 
 
 def test_e2e_tool_failure_uploads_failure_and_terminal_journal(tmp_path) -> None:
@@ -118,6 +118,30 @@ def test_e2e_tool_failure_uploads_failure_and_terminal_journal(tmp_path) -> None
     events = [json.loads(line) for line in (tmp_path / "out" / "honua-events.v1.jsonl").read_text(encoding="utf-8").splitlines()]
     assert events[-2]["kind"] == "failure" and events[-2]["error"]["type"] == "ValueError"
     assert events[-1]["kind"] == "terminal" and events[-1]["status"] == "failed" and events[-1]["phase"] == "execute"
+
+
+def test_e2e_strips_credentials_before_deps_restore(tmp_path, monkeypatch) -> None:
+    for key, value in _env(tmp_path).items():
+        monkeypatch.setenv(key, value)
+    seen_env: dict[str, bool] = {}
+
+    def spy_restore(root, manifest):
+        seen_env["token"] = "HONUA_JOB_TOKEN" in os.environ
+        seen_env["imds"] = "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI" in os.environ
+        return None
+
+    tool = "from honua_customcode_harness import GpResult" + NL + "def execute(context):" + NL + "    return GpResult.succeeded()" + NL
+    rc = run(
+        env=None,
+        source_root=tmp_path / "src",
+        workdir=tmp_path / "out",
+        client_factory=lambda b, t: FakeClient(),
+        uploader_factory=FakeUploader,
+        clone_fn=_make_clone_fn(tool),
+        restore_fn=spy_restore,
+    )
+    assert rc == EXIT_OK
+    assert seen_env == {"token": False, "imds": False}
 
 
 def test_e2e_strips_credentials_before_user_code(tmp_path, monkeypatch) -> None:

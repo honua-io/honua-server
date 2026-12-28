@@ -33,6 +33,14 @@ public sealed class SceneDatasetAlreadyExistsException : Exception
     }
 }
 
+public sealed class SceneDatasetConcurrencyException : Exception
+{
+    public SceneDatasetConcurrencyException(string message)
+        : base(message)
+    {
+    }
+}
+
 // The scene names stored output that has been reclaimed, so it cannot be served.
 public sealed class SceneStorageReclaimedException : Exception
 {

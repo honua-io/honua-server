@@ -98,6 +98,19 @@ internal sealed class GeometryServiceOverlayBudget
         Check(Array.ConvertAll(inputWkbs, reader.Read));
     }
 
+    public void CheckRequestVertices(IReadOnlyList<Geometry> geometries)
+    {
+        ArgumentNullException.ThrowIfNull(geometries);
+        _cancellationToken.ThrowIfCancellationRequested();
+        TakeVertices(geometries.Sum(static geometry => (long)geometry.NumPoints));
+    }
+
+    public void CheckCumulative(params Geometry[] inputs)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        TakePairs(OverlayCandidatePairs.Count(inputs, PerOperation));
+    }
+
     // Checks an overlay that is computed in this process, and stops a request that was cancelled before
     // its next overlay starts.
     public void CheckInProcess(params Geometry[] inputs)

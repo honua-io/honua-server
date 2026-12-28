@@ -153,6 +153,38 @@ public sealed class GeoServerRestClientTests
             .Which.DefaultStyle.Should().Be("demo:polygon");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task DiscoverServiceAsync_WithNonUsCulture_ParsesWorkspaceDatesInvariantlyAsUtc()
+    {
+        var previousCulture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
+            using var httpClient = new HttpClient(new WorkspaceDatesGeoServerHandler());
+            var client = new GeoServerRestClient(httpClient, NullLogger<GeoServerRestClient>.Instance, (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+
+            var result = await client.DiscoverServiceAsync(
+                "https://example.com/geoserver/rest",
+                username: null,
+                password: null,
+                includeCompatibilityAnalysis: false,
+                includeStyleContent: false,
+                timeoutSeconds: 5,
+                maxRetryAttempts: 0,
+                allowUnsafeLocalUrls: false,
+                CancellationToken.None);
+
+            var workspace = result.Workspaces.Should().ContainSingle(item => item.Name == "demo").Subject;
+            workspace.DateCreated.Should().Be(new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero));
+            workspace.DateModified.Should().Be(new DateTimeOffset(2025, 1, 2, 0, 0, 0, TimeSpan.Zero));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = previousCulture;
+        }
+    }
+
     private static string CreateBasicAuthorization(string username, string password)
         => $"Basic {Convert.ToBase64String(Encoding.ASCII.GetBytes($"{username}:{password}"))}";
 
@@ -408,6 +440,48 @@ public sealed class GeoServerRestClientTests
             };
 
             return Task.FromResult<System.Net.Http.HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, contentType)
+            });
+        }
+    }
+
+    private sealed class WorkspaceDatesGeoServerHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+            var (contentType, payload) = path switch
+            {
+                "/geoserver/rest/about/version.xml" => ("application/xml", """
+                    <about>
+                      <resource name="GeoServer">
+                        <Version>2.28.0</Version>
+                      </resource>
+                    </about>
+                    """),
+                "/geoserver/rest/settings.json" => ("application/json", """{"global":{}}"""),
+                "/geoserver/rest/workspaces.json" => ("application/json", """{"workspaces":{"workspace":[{"name":"demo"}]}}"""),
+                "/geoserver/rest/workspaces/demo.json" => ("application/json", """
+                    {
+                      "workspace": {
+                        "name": "demo",
+                        "dateCreated": "2025-01-02 03:04:05",
+                        "dateModified": "01/02/2025"
+                      }
+                    }
+                    """),
+                "/geoserver/rest/workspaces/demo/datastores.json" => ("application/json", """{"dataStores":{"dataStore":""}}"""),
+                "/geoserver/rest/workspaces/demo/coveragestores.json" => ("application/json", """{"coverageStores":{"coverageStore":""}}"""),
+                "/geoserver/rest/workspaces/demo/layers.json" => ("application/json", """{"layers":{"layer":""}}"""),
+                "/geoserver/rest/layergroups.json" => ("application/json", """{"layerGroups":{"layerGroup":""}}"""),
+                "/geoserver/rest/workspaces/demo/layergroups.json" => ("application/json", """{"layerGroups":{"layerGroup":""}}"""),
+                "/geoserver/rest/styles.json" => ("application/json", """{"styles":{"style":""}}"""),
+                "/geoserver/rest/workspaces/demo/styles.json" => ("application/json", """{"styles":{"style":""}}"""),
+                _ => throw new InvalidOperationException($"Unexpected GeoServer request path: {path}")
+            };
+
+            return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(payload, Encoding.UTF8, contentType)
             });

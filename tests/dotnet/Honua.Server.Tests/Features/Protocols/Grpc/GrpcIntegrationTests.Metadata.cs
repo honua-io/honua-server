@@ -1,9 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Grpc.Core;
+using Honua.Server.Features.Protocols.Grpc;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -131,5 +134,47 @@ public sealed partial class GrpcIntegrationTests
         }, _headers);
 
         (await call.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /geospatial.v1.FeatureService/QueryFeatures")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryFeatures")]
+    public async Task QueryFeatures_OverMaxRecordCount_ClampsAndReportsAppliedLimitOnBothGrpcAndRest()
+    {
+        var layer = await _client!.DescribeLayerAsync(new Proto.DescribeLayerRequest
+        {
+            ServiceId = WebAppFixture.TestServiceId,
+            LayerId = WebAppFixture.TestLayerId
+        }, _headers);
+        var maxRecordCount = layer.Layer.MaxRecordCount;
+        var overLimit = maxRecordCount + 1;
+        var expectedLimit = maxRecordCount.ToString(CultureInfo.InvariantCulture);
+
+        var grpcCall = _client.QueryFeaturesAsync(new Proto.QueryFeaturesRequest
+        {
+            ServiceId = WebAppFixture.TestServiceId,
+            LayerId = WebAppFixture.TestLayerId,
+            Where = "1=1",
+            ResultRecordCountLong = overLimit
+        }, _headers);
+        var grpcResponse = await grpcCall.ResponseAsync;
+        var grpcAppliedLimit = grpcCall.GetTrailers().GetValue(HonuaFeatureService.AppliedLimitTrailer);
+
+        using var httpClient = _fixture.CreateClient();
+        using var restResponse = await httpClient.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query"
+            + $"?where=1%3D1&f=json&resultRecordCount={overLimit}");
+        restResponse.EnsureSuccessStatusCode();
+        using var restDoc = JsonDocument.Parse(await restResponse.Content.ReadAsStringAsync());
+
+        grpcResponse.Features.Should().HaveCount((int)SeededFeatureCount);
+        restDoc.RootElement.GetProperty("features").GetArrayLength().Should().Be((int)SeededFeatureCount);
+        grpcResponse.ExceededTransferLimit.Should().Be(
+            restDoc.RootElement.GetProperty("exceededTransferLimit").GetBoolean());
+        grpcAppliedLimit.Should().Be(expectedLimit);
+        restResponse.Headers.TryGetValues("Honua-Applied-Limit", out var restValues).Should().BeTrue();
+        restValues.Should().ContainSingle().Which.Should().Be(expectedLimit);
     }
 }

@@ -9,6 +9,11 @@ using Honua.Infrastructure.Rendering;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
+internal readonly record struct CogRenderedTileRequest(
+    RasterBlock Block,
+    CogMetadata Source,
+    (RasterRenderSpec Spec, CogTileOutputFormat Format) Output);
+
 // Draws COG samples with render parameters. A stored tile becomes the same kind of block a reprojected one is read into.
 internal static class CogRenderedTileEncoder
 {
@@ -23,14 +28,22 @@ internal static class CogRenderedTileEncoder
         RasterBlock block,
         CogMetadata source,
         (RasterRenderSpec Spec, CogTileOutputFormat Format) output)
+        => Encode(new CogRenderedTileRequest(block, source, output), CancellationToken.None);
+
+    public static (byte[] Data, string ContentType)? Encode(
+        CogRenderedTileRequest request,
+        CancellationToken cancellationToken)
     {
-        var rgba = RasterBlockRenderer.RenderRgba(block, ApplyPolarity(output.Spec, source), SelectBands(output.Spec));
-        if (output.Format == CogTileOutputFormat.Jpeg)
+        var (spec, format) = request.Output;
+        var rgba = RasterBlockRenderer.RenderRgba(
+            new RasterRenderInput(request.Block, ApplyPolarity(spec, request.Source), SelectBands(spec)),
+            cancellationToken);
+        if (format == CogTileOutputFormat.Jpeg)
         {
             DrawOverBlack(rgba);
         }
 
-        return RasterTileImageEncoder.Encode(rgba, (block.Width, block.Height), output.Format);
+        return RasterTileImageEncoder.Encode(rgba, (request.Block.Width, request.Block.Height), format);
     }
 
     // Blending whole numbers gives fractions the file cannot store, which a colour given per value would miss. The mask

@@ -5,6 +5,10 @@ using System.Security.Claims;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Import.Domain;
+using Honua.Geoprocessing.Diagnostics;
+using Honua.Infrastructure.Authentication;
 
 namespace Honua.Server.Features.Admin.Jobs;
 
@@ -59,13 +63,23 @@ internal sealed partial class ConsoleJobService
         return executeDecision.IsAllowed;
     }
 
+    private sealed record LogEntrySanitization
+    {
+        public string? Workspace { get; init; }
+
+        public bool IsOperator { get; init; }
+
+        public bool RedactImportValues { get; init; }
+    }
+
     private async Task<ConsoleJobLogPageResponse> BuildLogPageAsync(HttpContext context, ExecutionJobRecord job, ExecutionLogPage page)
     {
-        var items = page.Items.Select(MapLogEntry).ToArray();
-        if (!await IsOperatorViewAsync(context.User, job, context.RequestAborted).ConfigureAwait(false))
-        {
-            items = [.. items.Select(item => item with { Metadata = WithoutWorker(item.Metadata) })];
-        }
+        var workspace = await ResolveWorkspaceAsync(job.OperationId, context.RequestAborted).ConfigureAwait(false);
+        var isOperator = await IsOperatorViewAsync(context.User, job, context.RequestAborted).ConfigureAwait(false);
+        var redactImportValues = ImportJobMessages.ImportsAFile(job)
+            && !AdminDataReadAuthority.CoversEveryLayer(context.User, serviceProvider);
+        var options = new LogEntrySanitization { Workspace = workspace, IsOperator = isOperator, RedactImportValues = redactImportValues };
+        var items = page.Items.Select(entry => MapSanitizedLogEntry(entry, options)).ToArray();
 
         return new ConsoleJobLogPageResponse
         {
@@ -75,6 +89,65 @@ internal sealed partial class ConsoleJobService
             Items = items,
             NextCursor = page.NextCursor
         };
+    }
+
+    private static ConsoleJobLogEntry MapSanitizedLogEntry(ExecutionLogEntry entry, LogEntrySanitization options)
+    {
+        var phase = string.IsNullOrWhiteSpace(entry.Phase)
+            ? entry.Phase
+            : SanitizeLogText(entry.Phase, options.Workspace);
+        var message = options.RedactImportValues
+            ? ImportSourceValues.GenericFailure(entry.Message) ?? string.Empty
+            : SanitizeLogText(entry.Message, options.Workspace);
+        return new ConsoleJobLogEntry
+        {
+            Timestamp = entry.Timestamp,
+            Level = entry.Level.ToString(),
+            Message = message,
+            Phase = phase,
+            Metadata = SanitizeLogMetadata(entry.Metadata, options)
+        };
+    }
+
+    private static string SanitizeLogText(string? text, string? workspace)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        var pathSanitized = WorkspacePathSanitizer.SanitizeForClient(text, workspace);
+        return GpDiagnosticRedactor.RedactProse(pathSanitized);
+    }
+
+    private static Dictionary<string, string>? SanitizeLogMetadata(
+        IReadOnlyDictionary<string, string>? metadata,
+        LogEntrySanitization options)
+    {
+        if (metadata is null || metadata.Count == 0)
+        {
+            return null;
+        }
+
+        var sanitized = new Dictionary<string, string>(metadata.Count, StringComparer.Ordinal);
+        foreach (var (key, value) in metadata)
+        {
+            if ((!options.IsOperator && string.Equals(key, LostAttemptWorkerMetadataKey, StringComparison.Ordinal))
+                || ContainsSecretToken(key))
+            {
+                continue;
+            }
+
+            if (options.RedactImportValues && !string.Equals(key, "failure.classification", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var cleaned = SanitizeLogText(value, options.Workspace);
+            sanitized[key] = ContainsSecretToken(cleaned) ? GpDiagnosticRedactor.Redacted : cleaned;
+        }
+
+        return sanitized.Count == 0 ? null : sanitized;
     }
 
     private static ConsoleJobDiagnosticEvents WithholdLostAttemptWorker(ConsoleJobDiagnosticEvents events)

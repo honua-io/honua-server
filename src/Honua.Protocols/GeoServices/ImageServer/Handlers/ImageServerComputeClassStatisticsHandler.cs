@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
@@ -176,6 +177,10 @@ internal sealed class ImageServerComputeClassStatisticsHandler
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
         // generic 500 rather than crash the host or leak internals to the client.
@@ -220,6 +225,8 @@ internal sealed class ImageServerComputeClassStatisticsHandler
                 context, request.Resource, (timestamp, timeStart, parsedRule),
                 "Class statistics query references a masked catalog field.", cancellationToken).ConfigureAwait(false) is { } maskError)
             return new MosaicSelectionResult([], default, maskError);
+        if (await ValidateRequestedRasterIdsMaskAsync(context, request, cancellationToken).ConfigureAwait(false) is { } rasterIdMaskError)
+            return new MosaicSelectionResult([], default, rasterIdMaskError);
         var ids = await SelectRasterIdsAsync(context, (request, parsedRule), cancellationToken).ConfigureAwait(false);
         if (ids.Error is not null)
             return new MosaicSelectionResult([], default, ids.Error);
@@ -236,6 +243,23 @@ internal sealed class ImageServerComputeClassStatisticsHandler
         }
         return new MosaicSelectionResult(ids.RasterIds,
             parsedRule.Operation ?? ImageServerV2Lookups.ResolveMergeStrategy(request.Resource, mosaicRule: null), null);
+    }
+
+    private static async Task<IResult?> ValidateRequestedRasterIdsMaskAsync(
+        HttpContext context,
+        MosaicSelectionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Window.RequestedRasterIds is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        var maskedFields = await ImageServerCatalogSecurity.TryResolveMasksAsync(context, request.Resource, cancellationToken)
+            .ConfigureAwait(false);
+        return ImageServerCatalogSecurity.IsMasked(maskedFields, "OBJECTID")
+            ? StandardErrorHelpers.CreateBadRequest(context, "Class statistics query references a masked catalog field.")
+            : null;
     }
 
     private async Task<(long[] RasterIds, IResult? Error)> SelectRasterIdsAsync(

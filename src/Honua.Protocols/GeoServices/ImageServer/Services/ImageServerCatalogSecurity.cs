@@ -77,12 +77,16 @@ internal static class ImageServerCatalogSecurity
     {
         if (context.RequestServices.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
         {
-            return null;
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var pinned = ImageServerV2Lookups.FindPinnedStorageLayer(snapshot, secondaryLayerId);
         var resources = RasterSourcesOf(snapshot, secondaryLayerId, pinned?.Resource);
+        if (resources.Length == 0)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
+        }
         foreach (var resource in resources)
         {
             var services = PublishingServices(snapshot, resource, pinned);

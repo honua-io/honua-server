@@ -703,9 +703,55 @@ public class ODataFilterParserTests
         var result = _parser.Parse("not (state in ('California', 'Nevada'))");
 
         ContainsIsNull(result, "state").Should().BeTrue();
-        result.Should().BeOfType<BinaryExpression>();
-        ((BinaryExpression)result).Operator.Should().Be(BinaryOperator.And);
+        InMemoryFilterEvaluator.Evaluate(result, StateProps("California")).Should().BeFalse();
+        InMemoryFilterEvaluator.Evaluate(result, StateProps("Nevada")).Should().BeFalse();
+        InMemoryFilterEvaluator.Evaluate(result, StateProps("Oregon")).Should().BeTrue();
+        InMemoryFilterEvaluator.Evaluate(result, StateProps(null)).Should().BeTrue();
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_NotInWithManyValues_UsesFlatNotInAndEvaluatesAccurately()
+    {
+        var values = string.Join(", ", Enumerable.Range(1, 100).Select(static i => $"'s{i}'"));
+        var result = _parser.Parse($"not (state in ({values}))");
+
+        InMemoryFilterEvaluator.Evaluate(result, StateProps("s1")).Should().BeFalse();
+        InMemoryFilterEvaluator.Evaluate(result, StateProps("s100")).Should().BeFalse();
+        InMemoryFilterEvaluator.Evaluate(result, StateProps("other")).Should().BeTrue();
+        InMemoryFilterEvaluator.Evaluate(result, StateProps(null)).Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_NotInWithNullAndManyValues_ExcludesNullAndMatches()
+    {
+        var values = string.Join(", ", Enumerable.Range(1, 60).Select(static i => $"'s{i}'"));
+        var result = _parser.Parse($"not (state in (null, {values}))");
+
+        InMemoryFilterEvaluator.Evaluate(result, StateProps("s1")).Should().BeFalse();
+        InMemoryFilterEvaluator.Evaluate(result, StateProps("s60")).Should().BeFalse();
+        InMemoryFilterEvaluator.Evaluate(result, StateProps("other")).Should().BeTrue();
+        InMemoryFilterEvaluator.Evaluate(result, StateProps(null)).Should().BeFalse();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("not contains(name, 'foo')")]
+    [InlineData("not startswith(name, 'foo')")]
+    [InlineData("not endswith(name, 'foo')")]
+    public void Parse_NotStringPredicate_DoesNotWrapWithIsNull(string filter)
+    {
+        var result = _parser.Parse(filter);
+
+        var unary = result.Should().BeOfType<UnaryExpression>().Subject;
+        unary.Operator.Should().Be(UnaryOperator.Not);
+        unary.Operand.Should().BeOfType<BinaryExpression>();
+        ContainsIsNull(result, "name").Should().BeFalse();
+    }
+
+    private static Dictionary<string, JsonElement> StateProps(string? state)
+        => new() { ["state"] = JsonSerializer.SerializeToElement(state) };
 
     [Trait("Tier", "Fast")]
     [Fact]
