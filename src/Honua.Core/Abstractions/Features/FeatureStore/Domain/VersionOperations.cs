@@ -86,4 +86,7 @@ public readonly record struct VersionPostResult(
     bool Posted,
     int AppliedChanges,
     long ServerGeneration,
-    bool BlockedByConflicts);
+    bool BlockedByConflicts)
+{
+    public ImmutableArray<int> PostedLayerIds { get; init; }
+}

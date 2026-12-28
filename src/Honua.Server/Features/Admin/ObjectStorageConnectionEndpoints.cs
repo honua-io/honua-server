@@ -169,14 +169,20 @@ internal static partial class ObjectStorageConnectionEndpoints
         }
         catch (ImportObjectStoreException ex)
         {
-            return ex.Code == ImportObjectStoreProblems.NotFound
-                ? TypedResults.NotFound(ApiResponse<object>.Failure(ex.Message))
-                : TypedResults.Json(
-                    ApiResponse<object>.Failure(ex.Message),
-                    SecureConnectionJsonContext.Default.ApiResponseObject,
-                    statusCode: StatusCodes.Status403Forbidden);
+            return MapBrowseProblem(ex);
         }
     }
+
+    internal static IResult MapBrowseProblem(ImportObjectStoreException exception)
+        => exception.Code switch
+        {
+            ImportObjectStoreProblems.NotFound => TypedResults.NotFound(ApiResponse<object>.Failure(exception.Message)),
+            ImportObjectStoreProblems.Unavailable => ServiceUnavailable(exception.Message),
+            _ => TypedResults.Json(
+                ApiResponse<object>.Failure(exception.Message),
+                SecureConnectionJsonContext.Default.ApiResponseObject,
+                statusCode: StatusCodes.Status403Forbidden),
+        };
 
     // A stable, issuer- and tenant-qualified identity for binding a setup to its minter.
     internal static string SetupPrincipal(HttpContext context)

@@ -46,19 +46,18 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("4326")]
-    [InlineData("EPSG:4326")]
-    [InlineData("SRID=4326")]
-    [InlineData("3857")]
-    [InlineData("EPSG:3857")]
-    public void DetectFromEpsgCode_WithVariousFormats_ReturnsCorrectSrid(string epsgCode)
+    [InlineData("4326", 4326)]
+    [InlineData("EPSG:4326", 4326)]
+    [InlineData("SRID=4326", 4326)]
+    [InlineData("3857", 3857)]
+    [InlineData("EPSG:3857", 3857)]
+    public void DetectFromEpsgCode_WithVariousFormats_ReturnsCorrectSrid(string epsgCode, int expectedSrid)
     {
         // Act
         var result = _service!.DetectFromEpsgCode(epsgCode);
 
         // Assert
-        result.Should().BeGreaterThan(0);
-        result.Should().BeInRange(1, 999999);
+        result.Should().Be(expectedSrid);
     }
 
     [Theory]
@@ -148,8 +147,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
         var result = await _service!.DetectFromPrjAsync(prjContent);
 
         // Assert
-        result.Should().NotBeNull();
-        // Should detect as a common coordinate system
+        result.Should().Be(4326);
     }
 
     [Fact]
@@ -207,12 +205,12 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("WGS84")]
-    [InlineData("WGS_84")]
-    [InlineData("WGS 84")]
-    [InlineData("WEB_MERCATOR")]
-    [InlineData("GOOGLE_MERCATOR")]
-    public async Task DetectFromWktAsync_WithCommonNames_ReturnsValidSrid(string coordinateSystemName)
+    [InlineData("WGS84", 4326)]
+    [InlineData("WGS_84", 4326)]
+    [InlineData("WGS 84", 4326)]
+    [InlineData("WEB_MERCATOR", 4326)]
+    [InlineData("GOOGLE_MERCATOR", 4326)]
+    public async Task DetectFromWktAsync_WithCommonNames_ReturnsValidSrid(string coordinateSystemName, int expectedSrid)
     {
         // Arrange
         var wkt = $"""
@@ -227,8 +225,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
         var result = await _service!.DetectFromWktAsync(wkt);
 
         // Assert
-        result.Should().NotBeNull();
-        result.Should().BeGreaterThan(0);
+        result.Should().Be(expectedSrid);
     }
 
     [Fact]

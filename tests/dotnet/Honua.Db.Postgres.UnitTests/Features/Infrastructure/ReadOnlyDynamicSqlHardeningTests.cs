@@ -19,6 +19,15 @@ public sealed class ReadOnlyDynamicSqlHardeningTests
     [InlineData("SELECT E'foo\\\\'; DROP TABLE users; SELECT 'bar'")]
     [InlineData("SELECT E'unterminated\\'")]
     [InlineData("SELECT e'escaped\\\\';")]
+    [InlineData("SELECT E'a'\n'x\\''; DROP TABLE users; --'")]
+    [InlineData("SELECT E'a'\r\n'x\\''; DROP TABLE users; --'")]
+    [InlineData("SELECT e'a' \t\r 'x\\''; DROP TABLE users; --'")]
+    [InlineData("SELECT E'a'\n'b'\n'x\\''; DROP TABLE users; --'")]
+    [InlineData("SELECT E'a'\n'foo\\\\'; DROP TABLE users; --'")]
+    [InlineData("SELECT E'a'\n'unterminated\\'")]
+    [InlineData("SELECT 1 INTO rogue_table")]
+    [InlineData("SELECT * INTO TEMP TABLE rogue_table FROM features")]
+    [InlineData("WITH rows AS (SELECT 1) SELECT * INTO rogue_table FROM rows")]
     public void ValidateReadOnlySingleStatement_WithUnsafeQuotedSql_Throws(string sql)
     {
         var action = () => PostgresSqlSafety.ValidateReadOnlySingleStatement(sql);
@@ -37,6 +46,9 @@ public sealed class ReadOnlyDynamicSqlHardeningTests
     [InlineData("SELECT E'doubled''quote'")]
     [InlineData("SELECT foo$bar$baz FROM t")]
     [InlineData("SELECT $1 AS param_value")]
+    [InlineData("SELECT E'a'\n'it\\'s safe; -- not comment'")]
+    [InlineData("SELECT 'a'\n'b''c'")]
+    [InlineData("SELECT \"into\", 'into', into_count FROM t")]
     public void ValidateReadOnlySingleStatement_WithSafeQuotedSql_DoesNotThrow(string sql)
     {
         var action = () => PostgresSqlSafety.ValidateReadOnlySingleStatement(sql);

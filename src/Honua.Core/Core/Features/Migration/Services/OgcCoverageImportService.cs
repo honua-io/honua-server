@@ -318,7 +318,15 @@ public sealed partial class OgcCoverageImportService
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, request.TimeoutSeconds)));
 
-            var coverageUri = BuildGetCoverageUri(serviceUri, serviceType, sourceCoverageId, request.Version, classification.OutputFormat);
+            var coverageUri = BuildGetCoverageUri(new CoverageUriContext
+            {
+                ServiceUri = serviceUri,
+                ServiceType = serviceType,
+                Inventory = request.Inventory,
+                Resource = resource,
+                Version = request.Version,
+                OutputFormat = classification.OutputFormat
+            });
             using var httpRequest = new HttpRequestMessage(HttpMethod.Get, coverageUri);
             if (!string.IsNullOrWhiteSpace(request.Username))
             {
@@ -623,53 +631,6 @@ public sealed partial class OgcCoverageImportService
             "Coverage output format is not supported by the slice-2 GeoTIFF/COG import path. Re-evaluate after additional format pipelines land."
         ]
     };
-
-    private static Uri BuildGetCoverageUri(
-        Uri serviceUri,
-        string serviceType,
-        string coverageId,
-        string? version,
-        string outputFormat)
-    {
-        if (string.Equals(serviceType, "OGC API Coverages", StringComparison.Ordinal))
-        {
-            var builder = new UriBuilder(serviceUri);
-            var basePath = builder.Path.TrimEnd('/');
-            if (basePath.EndsWith("/collections", StringComparison.OrdinalIgnoreCase))
-            {
-                basePath = basePath[..^"/collections".Length];
-            }
-
-            builder.Path = $"{basePath}/collections/{Uri.EscapeDataString(coverageId)}/coverage";
-            builder.Query = MigrationSourceUrls.BuildQuery(
-                builder.Query,
-                new Dictionary<string, string?>
-                {
-                    ["f"] = outputFormat == CogFormat ? "tif" : "geotiff"
-                });
-            return builder.Uri;
-        }
-
-        // WCS path (1.x or 2.x). Default to 2.0.1 semantics when version is unknown.
-        var resolvedVersion = string.IsNullOrWhiteSpace(version) || version!.StartsWith("2.", StringComparison.Ordinal)
-            ? version ?? "2.0.1"
-            : version;
-        var isWcs2 = resolvedVersion.StartsWith("2.", StringComparison.Ordinal);
-        var wcsBuilder = new UriBuilder(serviceUri)
-        {
-            Query = MigrationSourceUrls.BuildQuery(
-                serviceUri.Query,
-                new Dictionary<string, string?>
-                {
-                    ["service"] = "WCS",
-                    ["version"] = resolvedVersion,
-                    ["request"] = "GetCoverage",
-                    [isWcs2 ? "coverageId" : "coverage"] = coverageId,
-                    ["format"] = outputFormat == CogFormat ? "image/tiff;application=geotiff;profile=cloud-optimized" : "image/tiff"
-                })
-        };
-        return wcsBuilder.Uri;
-    }
 
     [SuppressMessage("Performance", "CA1308:Normalize strings to uppercase", Justification = "Stable ASCII slug for manifest target identities.")]
     private static string ToStableId(string value)

@@ -114,10 +114,86 @@ public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixtur
         var post = await manager.PostAsync(version.VersionId, CancellationToken.None);
         post.Posted.Should().BeTrue();
         post.AppliedChanges.Should().Be(1);
+        post.PostedLayerIds.Should().Contain(PointsLayerId);
 
         var rows = await store.QueryAsync(PointsLayerId, new FeatureQuery { ObjectIds = [original.Id] }, CancellationToken.None);
         rows.Items.Should().ContainSingle();
         NameOf(rows.Items[0]).Should().Be("Branch");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
+    public async Task Reconcile_UpdateDelete_ResolveTakeVersion_SecondReconcileIsCleanAndPosts()
+    {
+        var store = CreateFeatureStore();
+        var manager = CreateVersionManager();
+        var original = await store.CreateAsync(PointsLayerId, BuildFeature("Base", (1, 1)), CancellationToken.None);
+        var version = await CreatePublicVersionAsync(manager);
+        var ctx = VersionContext.ForVersion(version);
+
+        await store.ApplyEditsAsync(
+            PointsLayerId,
+            FeatureEditBatch.Create(updates: [BuildFeature("Branch", (2, 2), original.Id)], versionContext: ctx),
+            CancellationToken.None);
+        await store.DeleteAsync(PointsLayerId, original.Id, CancellationToken.None);
+
+        var firstReconcile = await manager.ReconcileAsync(version.VersionId, cancellationToken: CancellationToken.None);
+        firstReconcile.Conflicts.Should().ContainSingle(c => c.ConflictType == ReplicaConflictType.UpdateDelete);
+
+        var resolved = await manager.ResolveConflictsAsync(
+            version.VersionId,
+            [new VersionConflictResolution(PointsLayerId, original.Id, VersionConflictResolutionChoice.TakeVersion)],
+            CancellationToken.None);
+        resolved.Resolved.Should().Be(1);
+        resolved.CanPost.Should().BeTrue();
+
+        var secondReconcile = await manager.ReconcileAsync(version.VersionId, cancellationToken: CancellationToken.None);
+        secondReconcile.Conflicts.Should().BeEmpty();
+        secondReconcile.CanPost.Should().BeTrue();
+
+        var post = await manager.PostAsync(version.VersionId, CancellationToken.None);
+        post.Posted.Should().BeTrue();
+        post.AppliedChanges.Should().Be(1);
+        post.PostedLayerIds.Should().Contain(PointsLayerId);
+
+        var rows = await store.QueryAsync(PointsLayerId, new FeatureQuery { ObjectIds = [original.Id] }, CancellationToken.None);
+        rows.Items.Should().ContainSingle();
+        NameOf(rows.Items[0]).Should().Be("Branch");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
+    public async Task Reconcile_UpdateDeleteResolvedAlongsideOtherConflict_DoesNotReappearOnSecondReconcile()
+    {
+        var store = CreateFeatureStore();
+        var manager = CreateVersionManager();
+        var deletedRow = await store.CreateAsync(PointsLayerId, BuildFeature("BaseA", (1, 1)), CancellationToken.None);
+        var editedRow = await store.CreateAsync(PointsLayerId, BuildFeature("BaseB", (3, 3)), CancellationToken.None);
+        var version = await CreatePublicVersionAsync(manager);
+        var ctx = VersionContext.ForVersion(version);
+
+        await store.ApplyEditsAsync(
+            PointsLayerId,
+            FeatureEditBatch.Create(
+                updates: [BuildFeature("BranchA", (2, 2), deletedRow.Id), BuildFeature("BranchB", (4, 4), editedRow.Id)],
+                versionContext: ctx),
+            CancellationToken.None);
+        await store.DeleteAsync(PointsLayerId, deletedRow.Id, CancellationToken.None);
+        await store.ApplyEditsAsync(
+            PointsLayerId,
+            FeatureEditBatch.Create(updates: [BuildFeature("DefaultB", (5, 5), editedRow.Id)]),
+            CancellationToken.None);
+
+        var first = await manager.ReconcileAsync(version.VersionId, cancellationToken: CancellationToken.None);
+        first.Conflicts.Should().HaveCount(2);
+
+        await manager.ResolveConflictsAsync(
+            version.VersionId,
+            [new VersionConflictResolution(PointsLayerId, deletedRow.Id, VersionConflictResolutionChoice.TakeVersion)],
+            CancellationToken.None);
+
+        var second = await manager.ReconcileAsync(version.VersionId, cancellationToken: CancellationToken.None);
+        second.Conflicts.Should().ContainSingle().Which.ObjectId.Should().Be(editedRow.Id);
     }
 
     [IntegrationTest]

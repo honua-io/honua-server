@@ -86,10 +86,12 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
                 return JobExecutionResult.InvalidInput("Invalid coverage inputs: 'bucket' failed safety validation.");
             }
 
-            if (opts.AllowedCoverageBuckets.Count > 0
-                && !opts.AllowedCoverageBuckets.Contains(bucket, StringComparer.Ordinal))
+            if (opts.AllowedCoverageBuckets.Count == 0
+                || !opts.AllowedCoverageBuckets.Contains(bucket, StringComparer.Ordinal))
             {
-                return JobExecutionResult.InvalidInput("Invalid coverage inputs: 'bucket' is not in the configured AllowedCoverageBuckets allowlist.");
+                return JobExecutionResult.InvalidInput(opts.AllowedCoverageBuckets.Count == 0
+                    ? "Invalid coverage inputs: remote coverage access requires AllowedCoverageBuckets to be configured."
+                    : "Invalid coverage inputs: 'bucket' is not in the configured AllowedCoverageBuckets allowlist.");
             }
         }
 
@@ -677,9 +679,38 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         return args;
     }
 
+    internal static bool IsZarrSourceKey(string objectKey)
+    {
+        var trimmed = objectKey.TrimStart('/').TrimEnd('/');
+        if (trimmed.EndsWith(".zarr", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (var segment in trimmed.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment.EndsWith(".zarr", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static string DeriveZarrRootPath(string objectKey)
     {
-        var trimmed = objectKey.TrimStart('/');
+        var trimmed = objectKey.TrimStart('/').TrimEnd('/');
+        if (trimmed.Length == 0)
+        {
+            return ".zarr";
+        }
+
+        if (IsZarrSourceKey(trimmed))
+        {
+            return trimmed;
+        }
+
         var lastSlash = trimmed.LastIndexOf('/');
         var lastDot = trimmed.LastIndexOf('.');
         var stem = lastDot > lastSlash ? trimmed[..lastDot] : trimmed;

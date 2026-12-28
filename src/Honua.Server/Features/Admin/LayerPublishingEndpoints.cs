@@ -19,8 +19,10 @@ using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.MultiTenancy;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Admin;
 
@@ -222,52 +224,9 @@ internal static class LayerPublishingEndpoints
             context, OperatorResourceType.Catalog, OperatorOperation.Publish);
         if (approvalResult != null) return approvalResult;
 
-        var validationResults = new List<ValidationResult>();
-        if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
+        if (ValidatePublishLayerRequest(request, context) is { } validationError)
         {
-            var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
-            return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
-        }
-
-        if (!LayerPublicationNamespace.IsValid(request.Namespace))
-        {
-            return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                "Validation failed: namespace must contain 1-128 ASCII letters, digits, '.', '_' or '-'."));
-        }
-
-        if (request.Namespace is not null && string.IsNullOrWhiteSpace(context.RequestServices
-                .GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>()?.TenantId))
-        {
-            return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                "Validation failed: namespaced publication requires a resolved tenant."));
-        }
-
-        if (!LayerSourceGovernance.TryCreate(
-                request.License,
-                request.Attribution,
-                request.Publisher,
-                request.LicenseUrl,
-                request.SourceUrl,
-                out _,
-                out var governanceError))
-        {
-            return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {governanceError}"));
-        }
-
-        if (!TryParseStorageMode(request.StorageMode, out _))
-        {
-            return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                "Validation failed: storageMode must be 'source' or 'managed'."));
-        }
-
-        // Captured source metadata is held to the import capture caps before any database work.
-        if (!LayerPublishSourceMetadataBounds.TryValidate(
-                request.FieldDomains,
-                request.Subtypes,
-                request.AttributeRules,
-                out var sourceMetadataError))
-        {
-            return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {sourceMetadataError}"));
+            return validationError;
         }
 
         try
@@ -277,9 +236,7 @@ internal static class LayerPublishingEndpoints
                 connectionId,
                 context.RequestAborted).ConfigureAwait(false);
 
-            var tenantId = context.RequestServices
-                .GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>()?.TenantId;
-            var publishRequest = LayerPublishRequestMapper.CreateDomain(request, connectionId, tenantId);
+            var publishRequest = BuildPublishDomainRequest(request, connectionId, context);
             var admission = await jobs.SubmitAsync(
                 connectionString,
                 connectionId,
@@ -364,6 +321,74 @@ internal static class LayerPublishingEndpoints
         {
             return TypedResults.Forbid();
         }
+    }
+
+    private static BadRequest<ApiResponse<object>>? ValidatePublishLayerRequest(PublishLayerRequest request, HttpContext context)
+    {
+        var validationResults = new List<ValidationResult>();
+        if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
+        {
+            var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
+            return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
+        }
+
+        if (request.SqlQuery is null && (string.IsNullOrWhiteSpace(request.Schema) || string.IsNullOrWhiteSpace(request.Table)))
+        {
+            var missing = string.IsNullOrWhiteSpace(request.Schema) ? "Schema" : "Table";
+            return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: The {missing} field is required."));
+        }
+
+        if (!LayerPublicationNamespace.IsValid(request.Namespace))
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(
+                "Validation failed: namespace must contain 1-128 ASCII letters, digits, '.', '_' or '-'."));
+        }
+
+        if (request.Namespace is not null && string.IsNullOrWhiteSpace(context.RequestServices
+                .GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>()?.TenantId))
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(
+                "Validation failed: namespaced publication requires a resolved tenant."));
+        }
+
+        return ValidatePublishLayerMetadata(request);
+    }
+
+    private static BadRequest<ApiResponse<object>>? ValidatePublishLayerMetadata(PublishLayerRequest request)
+    {
+        if (!LayerSourceGovernance.TryCreate(
+                request.License, request.Attribution, request.Publisher, request.LicenseUrl, request.SourceUrl,
+                out _, out var governanceError))
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {governanceError}"));
+        }
+
+        if (!TryParseStorageMode(request.StorageMode, out _))
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(
+                "Validation failed: storageMode must be 'source' or 'managed'."));
+        }
+
+        if (!LayerPublishSourceMetadataBounds.TryValidate(
+                request.FieldDomains, request.Subtypes, request.AttributeRules, out var sourceMetadataError))
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {sourceMetadataError}"));
+        }
+
+        return null;
+    }
+
+    private static LayerPublishRequest BuildPublishDomainRequest(
+        PublishLayerRequest request,
+        Guid connectionId,
+        HttpContext context)
+    {
+        var tenantId = context.RequestServices
+            .GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>()?.TenantId;
+        var tenantOptions = context.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
+        return request.SqlQuery is not null && PlatformAdminAuthorization.IsAuthorized(context.User, tenantOptions)
+            ? LayerPublishRequestMapper.CreatePlatformAdminDomain(request, connectionId, tenantId)
+            : LayerPublishRequestMapper.CreateDomain(request, connectionId, tenantId);
     }
 
     private static bool TryParseStorageMode(string? value, out LayerStorageMode storageMode)

@@ -121,9 +121,10 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             + "CSV needs a header row and lon/lat columns or a WKT column named wkt/geom/geometry/shape. "
             + "For address-only CSV, first use honua_geocode_addresses, or set addressColumn for server-side geocoding "
             + "(addressColumn requires the Enterprise edition; up to 100 rows). "
-            + "An agent's call files a proposal (up to 256 KB of data); nothing is written until one person approves it. Read honua://proposals/{proposalId} "
+            + $"An agent's call files a proposal (up to {McpApprovedToolCall.MaxProposedArgumentsBytes / 1024} KB for the call and its inline data); "
+            + "nothing is written until one person approves it. Read honua://proposals/{proposalId} "
             + "until Succeeded for the table. "
-            + "Above 4 MB, import from a URL with honua_admin_import_upload_url.",
+            + $"Above {McpApprovedToolCall.MaxProposedArgumentsBytes / 1024} KB for agent proposals (or above 4 MB for direct calls), import from a URL with honua_admin_import_upload_url.",
         InputSchema = McpToolSchemas.IngestDatasetArgumentSchema,
         OutputSchema = McpToolOutputSchemas.IngestDatasetOutputSchema,
         // Destructive because loadMode replace swaps out the rows of a published table once a person approves.

@@ -46,6 +46,19 @@ class SeedDefinitionTests(unittest.TestCase):
     def test_metadata_function_is_found_in_the_shared_seed(self):
         self.assertTrue(seed.metadata_function_sql().endswith("$$;"))
 
+    def test_swapped_layers_cross_service_numbers_and_stored_ids(self):
+        layers = seeded_layers()
+        self.assertEqual(layers["swap_alpha"], 72010)
+        self.assertEqual(layers["swap_beta"], 72011)
+        metadata = (SUITE_DIR / "seed/metadata.sql").read_text(encoding="utf-8")
+        self.assertIn("^storage-(image-)?layer-72010$", metadata)
+        self.assertIn("'layerIndex', 72011", metadata)
+        self.assertIn("^storage-(image-)?layer-72011$", metadata)
+        self.assertIn("'layerIndex', 72010", metadata)
+        bulk = (SUITE_DIR / "seed/bulk.sql").read_text(encoding="utf-8")
+        self.assertIn("730000000 + n", bulk)
+        self.assertIn("731000000 + n", bulk)
+
 
 @unittest.skipUnless(DSN, "SDK_CONFORMANCE_DSN is not set")
 class SeededDatabaseTests(unittest.TestCase):
@@ -222,7 +235,7 @@ class SeededDatabaseTests(unittest.TestCase):
 
     def test_bulk_rows_write_no_change_log_and_synchronized_rows_do(self):
         self.assertEqual(0, self.fetch("SELECT count(*) FROM honua.feature_changes "
-                                       "WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id IN (72008, 72009)"))
+                                       "WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id IN (72008, 72009, 72010, 72011)"))
         for layer_id, row_count in ((72006, 100), (72007, 2500)):
             self.assertGreaterEqual(
                 self.fetch(f"SELECT count(*) FROM honua.feature_changes WHERE layer_id = {layer_id}"), row_count)

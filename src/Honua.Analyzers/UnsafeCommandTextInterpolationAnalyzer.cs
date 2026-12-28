@@ -18,7 +18,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "HN0002";
 
-    private static readonly SymbolDisplayFormat FullTypeNameFormat = new(
+    internal static readonly SymbolDisplayFormat FullTypeNameFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
         typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
 
@@ -94,7 +94,8 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             compilationContext.RegisterSyntaxNodeAction(
                 nodeContext => AnalyzeAssignment(nodeContext, reportedLocations),
                 SyntaxKind.SimpleAssignmentExpression,
-                SyntaxKind.AddAssignmentExpression);
+                SyntaxKind.AddAssignmentExpression,
+                SyntaxKind.CoalesceAssignmentExpression);
             compilationContext.RegisterSyntaxNodeAction(
                 nodeContext => AnalyzeObjectCreation(nodeContext, reportedLocations),
                 SyntaxKind.ObjectCreationExpression,
@@ -204,13 +205,13 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 || string.Equals(parameter.Name, "sql", StringComparison.OrdinalIgnoreCase));
 
     // Ordered from the most lenient to the strictest.
-    private enum OperandPolicy
+    internal enum OperandPolicy
     {
         InterpolatedOnly,
         FlagNonConstant,
     }
 
-    private enum FormattingInvocationKind
+    internal enum FormattingInvocationKind
     {
         None,
         Concat,
@@ -218,7 +219,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         FormatWithInitialBuffer,
     }
 
-    private sealed class SqlInspectionState
+    internal sealed class SqlInspectionState
     {
         public SqlInspectionState(
             SyntaxNodeAnalysisContext context,
@@ -246,12 +247,12 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static void InspectSqlExpression(
+    internal static void InspectSqlExpression(
         ExpressionSyntax expression,
         SqlInspectionState state,
         OperandPolicy policy)
     {
-        expression = UnwrapParentheses(expression);
+        expression = UnsafeCommandTextFormattingAnalysis.UnwrapSqlWrappers(expression);
         switch (expression)
         {
             case InterpolatedStringExpressionSyntax interpolated:
@@ -268,8 +269,12 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 InspectSqlExpression(binary.Left, state, OperandPolicy.FlagNonConstant);
                 InspectSqlExpression(binary.Right, state, OperandPolicy.FlagNonConstant);
                 break;
+            case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.CoalesceExpression):
+                InspectSqlExpression(binary.Left, state, policy);
+                InspectSqlExpression(binary.Right, state, policy);
+                break;
             case InvocationExpressionSyntax invocation:
-                InspectInvocationSql(invocation, state, policy);
+                UnsafeCommandTextFormattingAnalysis.InspectInvocationSql(invocation, state, policy);
                 break;
             case IdentifierNameSyntax identifier:
                 InspectIdentifierSql(identifier, state, policy);
@@ -291,7 +296,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static void FlagIfUnsafeOperand(
+    internal static void FlagIfUnsafeOperand(
         ExpressionSyntax expression,
         SqlInspectionState state,
         OperandPolicy policy)
@@ -301,109 +306,6 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         {
             ReportUnsafe(expression, state.Context, state.ReportedLocations);
         }
-    }
-
-    private static void InspectInvocationSql(
-        InvocationExpressionSyntax invocation,
-        SqlInspectionState state,
-        OperandPolicy policy)
-    {
-        if (state.Context.SemanticModel.GetSymbolInfo(invocation, state.Context.CancellationToken).Symbol is IMethodSymbol method)
-        {
-            var kind = ClassifyFormattingInvocation(method);
-            if (kind != FormattingInvocationKind.None)
-            {
-                InspectFormattingArguments(invocation, kind, state);
-                return;
-            }
-        }
-
-        FlagIfUnsafeOperand(invocation, state, policy);
-    }
-
-    private static void InspectFormattingArguments(
-        InvocationExpressionSyntax invocation,
-        FormattingInvocationKind kind,
-        SqlInspectionState state)
-    {
-        var skipFormatProvider = kind is FormattingInvocationKind.Format or FormattingInvocationKind.FormatWithInitialBuffer;
-        var skipInitialBuffer = kind == FormattingInvocationKind.FormatWithInitialBuffer;
-        for (var i = 0; i < invocation.ArgumentList.Arguments.Count; i++)
-        {
-            var arg = invocation.ArgumentList.Arguments[i];
-            if (skipFormatProvider && i == 0 && IsFormatProvider(arg.Expression, state.Context))
-            {
-                continue;
-            }
-
-            if (skipInitialBuffer && i == 1)
-            {
-                continue;
-            }
-
-            InspectSqlExpression(arg.Expression, state, OperandPolicy.FlagNonConstant);
-        }
-    }
-
-    private static FormattingInvocationKind ClassifyFormattingInvocation(IMethodSymbol method)
-    {
-        if (method.ContainingType?.SpecialType == SpecialType.System_String)
-        {
-            if (string.Equals(method.Name, "Format", StringComparison.Ordinal))
-            {
-                return FormattingInvocationKind.Format;
-            }
-
-            if (string.Equals(method.Name, "Create", StringComparison.Ordinal))
-            {
-                if (method.Parameters.Length == 0 || !IsFormatProviderType(method.Parameters[0].Type))
-                {
-                    return FormattingInvocationKind.None;
-                }
-
-                return IsCharSpanParameter(method)
-                    ? FormattingInvocationKind.FormatWithInitialBuffer
-                    : FormattingInvocationKind.Format;
-            }
-
-            return string.Equals(method.Name, "Concat", StringComparison.Ordinal)
-                ? FormattingInvocationKind.Concat
-                : FormattingInvocationKind.None;
-        }
-
-        var isFormattableFactory =
-            string.Equals(GetFullTypeName(method.ContainingType), "System.FormattableString", StringComparison.Ordinal)
-            && (string.Equals(method.Name, "Invariant", StringComparison.Ordinal)
-                || string.Equals(method.Name, "CurrentCulture", StringComparison.Ordinal));
-        return isFormattableFactory ? FormattingInvocationKind.Concat : FormattingInvocationKind.None;
-    }
-
-    private static bool IsCharSpanParameter(IMethodSymbol method)
-        => method.Parameters.Length > 1
-            && method.Parameters[1].Type is INamedTypeSymbol spanType
-            && string.Equals(spanType.Name, "Span", StringComparison.Ordinal)
-            && spanType.TypeArguments.Length == 1
-            && spanType.TypeArguments[0].SpecialType == SpecialType.System_Char
-            && spanType.ContainingNamespace is { } ns
-            && string.Equals(ns.ToDisplayString(FullTypeNameFormat), "System", StringComparison.Ordinal);
-
-    private static bool IsFormatProvider(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
-        => IsFormatProviderType(context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type);
-
-    private static bool IsFormatProviderType(ITypeSymbol? type)
-    {
-        if (type is null)
-        {
-            return false;
-        }
-
-        if (string.Equals(GetFullTypeName(type), "System.IFormatProvider", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        return type.AllInterfaces.Any(
-            iface => string.Equals(GetFullTypeName(iface), "System.IFormatProvider", StringComparison.Ordinal));
     }
 
     private static void InspectIdentifierSql(
@@ -513,7 +415,8 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                      .OfType<AssignmentExpressionSyntax>())
         {
             if (!assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
-                && !assignment.IsKind(SyntaxKind.AddAssignmentExpression))
+                && !assignment.IsKind(SyntaxKind.AddAssignmentExpression)
+                && !assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression))
             {
                 continue;
             }
@@ -541,11 +444,13 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             or ConditionalExpressionSyntax
             or SwitchExpressionSyntax
             or BinaryExpressionSyntax
+            or CastExpressionSyntax
+            or PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression }
             or InvocationExpressionSyntax
             or IdentifierNameSyntax;
     }
 
-    private static SyntaxNode? FindEnclosingFunctionBody(SyntaxNode node)
+    internal static SyntaxNode? FindEnclosingFunctionBody(SyntaxNode node)
     {
         var current = node.Parent;
         while (current is not null)
@@ -609,7 +514,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             _ => false,
         };
 
-    private static ExpressionSyntax UnwrapParentheses(ExpressionSyntax expression)
+    internal static ExpressionSyntax UnwrapParentheses(ExpressionSyntax expression)
     {
         while (expression is ParenthesizedExpressionSyntax parenthesized)
         {
@@ -716,7 +621,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             && AllArgumentsAreConstant(invocation, semanticModel, cancellationToken);
     }
 
-    private static string GetFullTypeName(ITypeSymbol? type)
+    internal static string GetFullTypeName(ITypeSymbol? type)
         => type is null ? string.Empty : type.ToDisplayString(FullTypeNameFormat);
 
     private static bool AllArgumentsAreConstant(

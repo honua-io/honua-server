@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Npgsql;
@@ -9,6 +10,7 @@ namespace Honua.Db.Postgres.Features.FeatureStore;
 
 internal sealed partial class PostgresFeatureStoreRefactored
 {
+    [RequiresPublishedLayerScope]
     internal async Task<FeatureEditResult> ApplyWithinTransactionAsync(
         NpgsqlTransaction transaction, (int LayerId, FeatureEditBatch Batch) edit, CancellationToken cancellationToken)
     {

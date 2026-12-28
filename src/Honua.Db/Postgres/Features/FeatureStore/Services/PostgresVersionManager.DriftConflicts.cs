@@ -31,7 +31,7 @@ internal sealed partial class PostgresVersionManager
 
     private async Task PersistDriftBlockedConflictsAsync(
         Guid versionId,
-        IReadOnlyList<(int LayerId, long ObjectId)> keys,
+        List<(int LayerId, long ObjectId)> keys,
         CancellationToken cancellationToken)
     {
         if (keys.Count == 0)

@@ -146,14 +146,22 @@ internal sealed partial class PostgresOgcTileCacheSink : IOgcTileCacheSink
     }
 
     // Writing the cache's own row first makes two imports of one cache run one after the other.
+    // Only the incoming zoom range is cleared so tiles imported for other zoom levels are preserved.
     private static async Task ClearCacheAsync(
         NpgsqlConnection connection, OgcTileCacheDescriptor descriptor, CancellationToken cancellationToken)
     {
         await using var ensure = CreateEnsureCommand(connection, descriptor);
         await ExecuteWithinImportBudgetAsync(ensure, cancellationToken).ConfigureAwait(false);
         await using var clear = new NpgsqlCommand(
-            "DELETE FROM honua.tile_cache_entries WHERE tile_cache_id = @tile_cache_id;", connection);
+            """
+            DELETE FROM honua.tile_cache_entries
+            WHERE tile_cache_id = @tile_cache_id
+              AND zoom_level BETWEEN @min_zoom AND @max_zoom;
+            """,
+            connection);
         clear.Parameters.AddWithValue("tile_cache_id", BuildTileCacheId(descriptor));
+        clear.Parameters.AddWithValue("min_zoom", descriptor.MinZoom);
+        clear.Parameters.AddWithValue("max_zoom", descriptor.MaxZoom);
         await ExecuteWithinImportBudgetAsync(clear, cancellationToken).ConfigureAwait(false);
     }
 

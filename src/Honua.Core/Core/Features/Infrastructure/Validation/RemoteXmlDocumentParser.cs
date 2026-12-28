@@ -89,19 +89,37 @@ public static class RemoteXmlDocumentParser
     }
 
     public static bool ExceedsElementDepthLimit(string xml, int maxDepth)
+        => ExceedsElementDepthLimit(xml, maxDepth, DefaultMaxCharactersInDocument);
+
+    internal static bool ExceedsElementDepthLimit(string xml, int maxDepth, long maxCharactersInDocument)
     {
         ArgumentNullException.ThrowIfNull(xml);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxDepth, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCharactersInDocument, 1);
+
+        if (xml.Length > maxCharactersInDocument)
+        {
+            return true;
+        }
 
         try
         {
-            return ContainsElementAtOrAboveDepth(xml, CreateProhibitingDtdSettings(DefaultMaxCharactersInDocument), maxDepth);
+            return ContainsElementAtOrAboveDepth(xml, CreateIgnoringDtdSettings(maxCharactersInDocument), maxDepth);
         }
         catch (XmlException)
         {
             return false;
         }
     }
+
+    private static XmlReaderSettings CreateIgnoringDtdSettings(long maxCharactersInDocument)
+        => new()
+        {
+            DtdProcessing = DtdProcessing.Ignore,
+            XmlResolver = null,
+            MaxCharactersFromEntities = 1024,
+            MaxCharactersInDocument = maxCharactersInDocument,
+        };
 
     private static XmlReaderSettings CreateProhibitingDtdSettings(long maxCharactersInDocument)
         => new()

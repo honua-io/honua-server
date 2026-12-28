@@ -154,7 +154,7 @@ public class MySqlFeatureQueryBuilderTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildSelectQuery_PagedOrderBy_PreservesCallerSort()
+    public void BuildSelectQuery_PagedOrderBy_PreservesCallerSortAndAppendsPrimaryKeyTiebreaker()
     {
         var query = new FeatureQuery
         {
@@ -164,8 +164,7 @@ public class MySqlFeatureQueryBuilderTests
 
         var result = _builder.BuildSelectQuery(LayerId, query);
 
-        Assert.Contains("ORDER BY `name` DESC", result.Sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("`id` ASC", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY `name` DESC, `id` ASC", result.Sql, StringComparison.Ordinal);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
@@ -1359,10 +1358,10 @@ public class MySqlFeatureQueryBuilderTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildSelectQuery_WithCallerOrderBy_DoesNotAppendPrimaryKey()
+    public void BuildSelectQuery_WithCallerOrderBy_AppendsPrimaryKeyTiebreaker()
     {
-        // Caller-supplied OrderBy is honored as-is. Appending the primary key would change
-        // tie-breaking the caller did not request.
+        // Paged caller-supplied OrderBy appends the primary key as a deterministic tie-breaker
+        // so rows sharing a sort value cannot repeat or skip between pages.
         var query = new FeatureQuery
         {
             Limit = 10,
@@ -1371,8 +1370,7 @@ public class MySqlFeatureQueryBuilderTests
 
         var result = _builder.BuildSelectQuery(LayerId, query);
 
-        Assert.Contains("ORDER BY `name` ASC", result.Sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("`id` ASC", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY `name` ASC, `id` ASC", result.Sql, StringComparison.Ordinal);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
@@ -1490,5 +1488,28 @@ public class MySqlFeatureQueryBuilderTests
         var result = _builder.BuildSelectQuery(LayerId, mixedCaseQuery);
         Assert.Contains("`name`", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("`NAME`", result.Sql, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public void BuildSelectQuery_PagedWithCallerOrderBy_AppendsPrimaryKeyTiebreaker()
+    {
+        var pagedQuery = new FeatureQuery
+        {
+            OrderBy = [OrderByClause.Asc("name")],
+            Limit = 10,
+            Offset = 5
+        };
+
+        var paged = _builder.BuildSelectQuery(LayerId, pagedQuery);
+        Assert.Contains("ORDER BY `name` ASC, `id` ASC LIMIT", paged.Sql, StringComparison.Ordinal);
+
+        var withPk = new FeatureQuery
+        {
+            OrderBy = [OrderByClause.Asc("name"), OrderByClause.Desc("ID")],
+            Limit = 10
+        };
+        var withPkResult = _builder.BuildSelectQuery(LayerId, withPk);
+        Assert.Contains("ORDER BY `name` ASC, `ID` DESC LIMIT", withPkResult.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("`id` ASC", withPkResult.Sql, StringComparison.Ordinal);
     }
 }

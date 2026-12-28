@@ -102,7 +102,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         public required HashSet<string> PublicFieldNames { get; init; }
 
-        public required string GeometryColumn { get; init; }
+        public required string? GeometryColumn { get; init; }
     }
 
     private sealed record SourceColumnSelection(IReadOnlyList<ColumnInfo> Columns, IReadOnlyList<string> Refused);
@@ -151,9 +151,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     // The geometry column and the columns an import keeps for itself are never offered as fields.
     internal static IReadOnlyList<ColumnInfo> FindUnpublishedSourceColumns(
-        TableInfo table, IReadOnlyCollection<string> publishedSourceColumns, string geometryColumn)
+        TableInfo table, IReadOnlyCollection<string> publishedSourceColumns, string? geometryColumn)
     {
-        var published = new HashSet<string>(publishedSourceColumns, StringComparer.OrdinalIgnoreCase) { geometryColumn };
+        var published = new HashSet<string>(publishedSourceColumns, StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(geometryColumn))
+        {
+            published.Add(geometryColumn);
+        }
+
         return [.. table.Columns.Where(column => !column.IsInternalImportColumn
             && !published.Contains(column.Name)
             && !string.Equals(column.Name, table.GeometryColumn, StringComparison.OrdinalIgnoreCase))];

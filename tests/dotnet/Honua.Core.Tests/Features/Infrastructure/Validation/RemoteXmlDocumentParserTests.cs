@@ -174,4 +174,48 @@ public sealed class RemoteXmlDocumentParserTests
         serialized.Should().Contain("xmlns:honua=\"https://honua.io/ns\"");
         serialized.Should().NotContain("urn:decoy:");
     }
+
+    [UnitTheory]
+    [InlineData("<!DOCTYPE x>")]
+    [InlineData("<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY a \"1\">]>")]
+    [InlineData("<!DOCTYPE WMT_MS_Capabilities SYSTEM \"http://schemas.opengis.net/wms/1.1.1/WMS_MS_Capabilities.dtd\">")]
+    public void ExceedsElementDepthLimit_WithDoctypeBeforeDeepElements_ReturnsTrue(string prologue)
+    {
+        const int depth = RemoteXmlDocumentParser.DefaultMaxElementDepth + 2;
+        var xml = prologue
+            + string.Concat(Enumerable.Repeat("<a>", depth))
+            + string.Concat(Enumerable.Repeat("</a>", depth));
+
+        RemoteXmlDocumentParser.ExceedsElementDepthLimit(xml, RemoteXmlDocumentParser.DefaultMaxElementDepth)
+            .Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void ExceedsElementDepthLimit_WithDoctypeAndShallowElements_ReturnsFalse()
+    {
+        const string xml = """
+            <?xml version="1.0"?>
+            <!DOCTYPE WMT_MS_Capabilities SYSTEM "http://schemas.opengis.net/wms/1.1.1/WMS_MS_Capabilities.dtd">
+            <WMT_MS_Capabilities version="1.1.1"><Service><Name>OGC:WMS</Name></Service></WMT_MS_Capabilities>
+            """;
+
+        RemoteXmlDocumentParser.ExceedsElementDepthLimit(xml, RemoteXmlDocumentParser.DefaultMaxElementDepth)
+            .Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void ExceedsElementDepthLimit_WithOversizedPrologue_ReturnsTrue()
+    {
+        var xml = "<!-- " + new string('a', 1024) + " --><a><b/></a>";
+
+        RemoteXmlDocumentParser.ExceedsElementDepthLimit(xml, RemoteXmlDocumentParser.DefaultMaxElementDepth, maxCharactersInDocument: 512)
+            .Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void ExceedsElementDepthLimit_WithNonXmlTextStartingWithLessThan_ReturnsFalse()
+    {
+        RemoteXmlDocumentParser.ExceedsElementDepthLimit("< 5 AND x > 3", RemoteXmlDocumentParser.DefaultMaxElementDepth)
+            .Should().BeFalse();
+    }
 }

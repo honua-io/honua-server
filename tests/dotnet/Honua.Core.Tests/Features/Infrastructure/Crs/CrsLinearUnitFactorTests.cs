@@ -134,4 +134,30 @@ public sealed class CrsLinearUnitFactorTests
 
         CrsLinearUnitFactor.LinearUnitFromWkt(wkt).Should().BeNull();
     }
+
+    [UnitTheory]
+    [InlineData(3089, 1200d / 3937d)]
+    [InlineData(3365, 1200d / 3937d)]
+    [InlineData(3417, 1200d / 3937d)]
+    [InlineData(3465, 1d)]
+    [InlineData(3466, 1d)]
+    [InlineData(2281, 0.3048d)]
+    [InlineData(2867, 0.3048d)]
+    [InlineData(3432, 1200d / 3937d)]
+    [InlineData(3857, 1d)]
+    [InlineData(900913, 1d)]
+    public void ResolveLinearUnitToMeters_KnownProjectedEpsgCodes_ReturnsAuthoritativeFactor(int srid, double expected)
+    {
+        CrsLinearUnitFactor.ResolveLinearUnitToMeters(srid).Should().BeApproximately(expected, 1e-15);
+        CrsLinearUnitFactor.LinearUnitToMeters(srid).Should().BeApproximately(expected, 1e-15);
+    }
+
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(4326)]
+    [InlineData(999999)]
+    public void ResolveLinearUnitToMeters_UnknownOrGeographicCode_ReturnsNull(int srid)
+    {
+        CrsLinearUnitFactor.ResolveLinearUnitToMeters(srid).Should().BeNull();
+    }
 }

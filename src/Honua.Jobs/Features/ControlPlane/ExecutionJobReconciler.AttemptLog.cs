@@ -31,7 +31,7 @@ internal sealed partial class ExecutionJobReconciler
             : null;
         var toPersist = failedAttempt is null
             ? updated
-            : updated with { ErrorMessage = null, ErrorCode = null };
+            : updated with { ErrorMessage = null, ErrorCode = null, RasterExecutionJson = null };
         var persisted = await jobStore.TrySetAsync(toPersist, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!persisted)
         {
@@ -40,6 +40,7 @@ internal sealed partial class ExecutionJobReconciler
         }
 
         ControlPlaneTelemetry.RecordExecutionTransition(previous, toPersist);
+        RasterBatchSummaryMerger.RecordCommittedObservation(previous, updated);
         if (failedAttempt is not null)
         {
             await RecordFailedRemoteAttemptAsync(previous, failedAttempt).ConfigureAwait(false);

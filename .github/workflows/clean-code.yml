@@ -13,4 +13,4 @@ concurrency:
 
 jobs:
   clean-code:
-    uses: honua-io/.github/.github/workflows/clean-code.yml@7c92f8ef2a61fc50ae669aaf69dc17cc6255b84d # v1.2.0 + light runner switch + moved functions
+    uses: honua-io/.github/.github/workflows/clean-code.yml@6579afcc92fd83e05e54f98468030a3878423a5b # v1.2.0 + light runner switch + moved functions

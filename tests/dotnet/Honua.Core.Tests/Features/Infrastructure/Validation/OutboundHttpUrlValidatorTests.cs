@@ -257,4 +257,53 @@ public sealed class OutboundHttpUrlValidatorTests
         OutboundHttpUrlValidator.GetEmbeddedIpv4OrNull(IPAddress.Parse(literal))
             .Should().Be(IPAddress.Parse(expectedIpv4));
     }
+
+    [UnitTheory]
+    [InlineData("64:ff9b:1::7f:100:0")]
+    [InlineData("64:ff9b:1::a:100:0")]
+    [InlineData("64:ff9b:1:a9fe:a9:fe00:101:101")]
+    [InlineData("64:ff9b:1:7f:0:100:101:101")]
+    [InlineData("64:ff9b:1::8.8.8.8")]
+    [InlineData("64:ff9b:0:1::8.8.8.8")]
+    [InlineData("5f00::1")]
+    [InlineData("3fff::1")]
+    [InlineData("3fff:fff:ffff::1")]
+    [InlineData("fe00::1")]
+    [InlineData("::1:8.8.8.8")]
+    [InlineData("4000::1")]
+    public void IsPrivateOrReservedAddress_WithNonGlobalOrLocalNat64Ipv6_ReturnsTrue(string literal)
+    {
+        OutboundHttpUrlValidator.IsPrivateOrReservedAddress(IPAddress.Parse(literal)).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("64:ff9b:1::7f:100:0")]
+    [InlineData("64:ff9b:1::8.8.8.8")]
+    [InlineData("64:ff9b:0:1::8.8.8.8")]
+    public void GetEmbeddedIpv4OrNull_WithNonWellKnownNat64Prefix_ReturnsNull(string literal)
+    {
+        OutboundHttpUrlValidator.GetEmbeddedIpv4OrNull(IPAddress.Parse(literal)).Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("https://[64:ff9b:1::7f:100:0]/")]
+    [InlineData("https://[64:ff9b:1:a9fe:a9:fe00:101:101]/")]
+    [InlineData("https://[3fff::1]/")]
+    [InlineData("https://[5f00::1]/")]
+    public async Task ValidateAsync_WithDisallowedIpv6Literal_ReturnsDisallowedAddress(string url)
+    {
+        var result = await OutboundHttpUrlValidator.ValidateAsync(url);
+
+        result.IsValid.Should().BeFalse();
+        result.FailureReason.Should().Be(OutboundHttpUrlFailureReason.DisallowedAddress);
+    }
+
+    [UnitTheory]
+    [InlineData("3fff:1000::1")]
+    [InlineData("2001:4860:4860::8888")]
+    [InlineData("64:ff9b::8.8.8.8")]
+    public void IsPrivateOrReservedAddress_WithPublicGlobalOrWellKnownNat64PublicIpv6_ReturnsFalse(string literal)
+    {
+        OutboundHttpUrlValidator.IsPrivateOrReservedAddress(IPAddress.Parse(literal)).Should().BeFalse();
+    }
 }

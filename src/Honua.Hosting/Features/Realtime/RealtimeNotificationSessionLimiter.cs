@@ -24,7 +24,7 @@ internal enum RealtimeNotificationAdmissionLimit
     Node,
 }
 
-// Bounds concurrent SSE streams on /api/v1/streaming/layers and /api/v1/streaming/jobs per principal, tenant, and node.
+// Bounds concurrent SSE and WebSocket notification streams per principal (or anonymous IP), tenant, and node.
 internal sealed class RealtimeNotificationSessionLimiter(RealtimeNotificationSessionLimits limits)
 {
     internal static readonly IDisposable UnmanagedLease = new AdmissionLease(null, default, RealtimeNotificationAdmissionLimit.None);
@@ -35,6 +35,7 @@ internal sealed class RealtimeNotificationSessionLimiter(RealtimeNotificationSes
 
     private const string UntenantedPartition = "untenanted";
     private const string UnidentifiedPrincipal = "unidentified";
+    private const string AnonymousPrefix = "anon:";
 
     private readonly Lock _gate = new();
     private readonly Dictionary<(string Tenant, string Principal), int> _principalCounts = [];
@@ -92,8 +93,20 @@ internal sealed class RealtimeNotificationSessionLimiter(RealtimeNotificationSes
         var tenancyEnabled = context.RequestServices?.GetService<IOptions<TenantContextOptions>>()?.Value.Enabled == true;
         var tenantId = tenancyEnabled ? TenantScopeHelpers.ResolveRequestTenantId(context) : null;
         var tenantKey = string.IsNullOrWhiteSpace(tenantId) ? null : "tenant:" + tenantId;
-        var principalId = CanonicalSecurityActor.Resolve(context.User)?.ActorId ?? UnidentifiedPrincipal;
+        var principalId = CanonicalSecurityActor.Resolve(context.User)?.ActorId ?? ResolveAnonymousPrincipalKey(context);
         return new AdmissionPartition(tenantKey, (tenantKey ?? UntenantedPartition, principalId));
+    }
+
+    private static string ResolveAnonymousPrincipalKey(HttpContext context)
+    {
+        var remoteIp = context.Connection.RemoteIpAddress;
+        if (remoteIp is null)
+        {
+            return UnidentifiedPrincipal;
+        }
+
+        var normalized = remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp;
+        return AnonymousPrefix + normalized;
     }
 
     private RealtimeNotificationAdmissionLimit TryReserve(AdmissionPartition partition)
