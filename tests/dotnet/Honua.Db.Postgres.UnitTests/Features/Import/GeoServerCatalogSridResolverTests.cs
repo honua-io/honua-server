@@ -10,7 +10,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Migration;
 using Microsoft.Extensions.Logging.Abstractions;
-using Moq;
+using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -64,8 +64,8 @@ public sealed class GeoServerCatalogSridResolverTests
             (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
         var service = new GeoServerImportService(
             restClient,
-            Mock.Of<IDatabaseConnectionProvider>(MockBehavior.Strict),
-            Mock.Of<ICrsRegistry>(MockBehavior.Strict),
+            Substitute.For<IDatabaseConnectionProvider>(),
+            Substitute.For<ICrsRegistry>(),
             NullLogger<GeoServerImportService>.Instance);
 
         var act = () => service.ImportConfigurationAsync(new GeoServerImportRequest
@@ -86,8 +86,8 @@ public sealed class GeoServerCatalogSridResolverTests
     {
         using var httpClient = new HttpClient(new UnusedHandler());
         var service = new OgcWfsImportService(
-            Mock.Of<IOgcServiceMigrationScanner>(MockBehavior.Strict),
-            Mock.Of<IAdoNetDatabaseConnectionProvider>(MockBehavior.Strict),
+            Substitute.For<IOgcServiceMigrationScanner>(),
+            Substitute.For<IAdoNetDatabaseConnectionProvider>(),
             httpClient,
             NullLogger<OgcWfsImportService>.Instance);
 
