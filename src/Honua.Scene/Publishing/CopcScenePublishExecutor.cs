@@ -59,18 +59,22 @@ internal sealed partial class CopcScenePublishExecutor
         SceneJobLease job,
         CancellationToken cancellationToken)
     {
-        var copcInfo = LasPointCloudReader.ReadCopcInfo(request.Source);
-        if (!copcInfo.TryValidateFileLength(request.Source.LongLength, out var lengthError))
-        {
-            throw new ValidationException($"{SceneGenerationErrorCodes.ModelAssetInvalid}: {lengthError}");
-        }
-
-        job.EnsurePointCount(copcInfo.PointCount);
-
         var intentId = Guid.NewGuid().ToString("N");
-        var sceneId = ResolveSceneId(request.SceneId, intentId);
-        var displayName = ResolveDisplayName(request.DisplayName, sceneId);
-        ValidateOptions(displayName, request.EditionGate, request.CacheMaxAgeSeconds);
+        var (copcInfo, sceneId, displayName) = job.MeasureValidation(() =>
+        {
+            var info = LasPointCloudReader.ReadCopcInfo(request.Source);
+            if (!info.TryValidateFileLength(request.Source.LongLength, out var lengthError))
+            {
+                throw new ValidationException($"{SceneGenerationErrorCodes.ModelAssetInvalid}: {lengthError}");
+            }
+
+            job.EnsurePointCount(info.PointCount);
+
+            var resolvedSceneId = ResolveSceneId(request.SceneId, intentId);
+            var resolvedDisplayName = ResolveDisplayName(request.DisplayName, resolvedSceneId);
+            ValidateOptions(resolvedDisplayName, request.EditionGate, request.CacheMaxAgeSeconds);
+            return (info, resolvedSceneId, resolvedDisplayName);
+        });
 
         await PreflightConflictAsync(sceneId, cancellationToken).ConfigureAwait(false);
 
@@ -87,6 +91,7 @@ internal sealed partial class CopcScenePublishExecutor
             Directory.CreateDirectory(stagingDirectory);
             await File.WriteAllBytesAsync(Path.Join(stagingDirectory, fileName), request.Source, cancellationToken)
                 .ConfigureAwait(false);
+            job.ObserveScratchDirectory(stagingDirectory);
 
             var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
                 new SceneAssetUpload { Storage = _storage, StagingDirectory = stagingDirectory, OutputDirectory = outputDirectory, SceneId = sceneId }, job, cancellationToken).ConfigureAwait(false);
@@ -96,6 +101,7 @@ internal sealed partial class CopcScenePublishExecutor
                     stagingDirectory,
                     SceneAssetHydration.BuildToken(job.DatasetId, storagePrefix),
                     cancellationToken).ConfigureAwait(false);
+                job.ObserveScratchDirectory(stagingDirectory);
             }
 
             var record = new SceneDatasetRecord

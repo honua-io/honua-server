@@ -305,7 +305,7 @@ public sealed class Wfs20SingleFeatureETagTests
         return (CreateHandler(reader, graphProvider, new Wfs20Options()), reader, graphProvider);
     }
 
-    private static Wfs20Handler CreateHandler(
+    internal static Wfs20Handler CreateHandler(
         IFeatureReader reader,
         IMetadataV2GraphProvider graphProvider,
         Wfs20Options options)
@@ -334,7 +334,7 @@ public sealed class Wfs20SingleFeatureETagTests
         return Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
     }
 
-    private static DefaultHttpContext CreateTestContext(IMetadataV2GraphProvider graphProvider)
+    internal static DefaultHttpContext CreateTestContext(IMetadataV2GraphProvider graphProvider)
     {
         var services = new ServiceCollection()
             .AddLogging()
@@ -356,7 +356,7 @@ public sealed class Wfs20SingleFeatureETagTests
         return context;
     }
 
-    private static MetadataV2Graph BuildGraph()
+    internal static MetadataV2Graph BuildGraph()
         => new TestMetadataV2GraphBuilder()
             .AddResource(
                 "res-layer-1",

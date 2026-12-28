@@ -93,6 +93,13 @@ internal sealed class RealtimeOptions
 
     public TimeSpan ShutdownDrain { get; set; } = TimeSpan.FromSeconds(20);
 
+    // Concurrent SSE and WebSocket notification streams.
+    public int MaxNotificationSessionsPerPrincipal { get; set; } = 32;
+
+    public int MaxNotificationSessionsPerTenant { get; set; } = 128;
+
+    public int MaxNotificationSessionsPerNode { get; set; } = 1024;
+
     // The retention of every logged family, as written to realtime_log_heads.
     public IReadOnlyDictionary<string, TimeSpan> LoggedRetention()
     {
@@ -174,13 +181,26 @@ internal sealed class RealtimeOptionsValidator : IValidateOptions<RealtimeOption
                      (nameof(RealtimeOptions.ReadBatchSize), options.ReadBatchSize),
                      (nameof(RealtimeOptions.ReplayBatchSize), options.ReplayBatchSize),
                      (nameof(RealtimeOptions.ResumeMaxEvents), options.ResumeMaxEvents),
-                     (nameof(RealtimeOptions.ReplayHandoffCapacity), options.ReplayHandoffCapacity)
+                     (nameof(RealtimeOptions.ReplayHandoffCapacity), options.ReplayHandoffCapacity),
+                     (nameof(RealtimeOptions.MaxNotificationSessionsPerPrincipal), options.MaxNotificationSessionsPerPrincipal),
+                     (nameof(RealtimeOptions.MaxNotificationSessionsPerTenant), options.MaxNotificationSessionsPerTenant),
+                     (nameof(RealtimeOptions.MaxNotificationSessionsPerNode), options.MaxNotificationSessionsPerNode)
                  })
         {
             if (count < 1)
             {
                 failures.Add($"Realtime:{setting} must be at least 1.");
             }
+        }
+
+        if (options.MaxNotificationSessionsPerPrincipal > options.MaxNotificationSessionsPerTenant)
+        {
+            failures.Add("Realtime:MaxNotificationSessionsPerPrincipal must not exceed MaxNotificationSessionsPerTenant.");
+        }
+
+        if (options.MaxNotificationSessionsPerTenant > options.MaxNotificationSessionsPerNode)
+        {
+            failures.Add("Realtime:MaxNotificationSessionsPerTenant must not exceed MaxNotificationSessionsPerNode.");
         }
     }
 

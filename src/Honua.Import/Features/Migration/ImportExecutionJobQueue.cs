@@ -311,15 +311,23 @@ internal sealed class ImportExecutionJobQueue<TRequest, TProgress>
     {
         public async Task SetProgressAsync(string jobId, TProgress progress, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
         {
+            const int maxReplaceAttempts = 16;
+
             // A late worker report must not undo cancellation or another terminal result.
             // Compare the whole snapshot so reports in the same phase cannot overwrite a cancel.
             var current = await inner.GetProgressAsync(jobId, cancellationToken).ConfigureAwait(false);
-            while (current is null || !owner._spec.IsTerminal(current) ||
-                   owner._spec.AllowTerminalReplacement?.Invoke(current, progress) == true)
+            for (var attempt = 0; attempt < maxReplaceAttempts &&
+                 (current is null || !owner._spec.IsTerminal(current) ||
+                  owner._spec.AllowTerminalReplacement?.Invoke(current, progress) == true); attempt++)
             {
                 var result = await owner._universalProgressStore.TryReplaceProgressAsync(
                     new OperationProgressWrite(jobId, progress, ttl) { ExecutionFence = executionFence }, current, cancellationToken).ConfigureAwait(false);
-                if (result.Outcome == ProgressCompareAndSetOutcome.Updated)
+                if (result.Outcome is ProgressCompareAndSetOutcome.Updated or ProgressCompareAndSetOutcome.LeaseLost)
+                {
+                    return;
+                }
+
+                if (result.Outcome != ProgressCompareAndSetOutcome.StatusMismatch)
                 {
                     return;
                 }
@@ -327,6 +335,12 @@ internal sealed class ImportExecutionJobQueue<TRequest, TProgress>
                 current = result.CurrentProgress as TProgress ??
                     await inner.GetProgressAsync(jobId, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            if (current is null || !owner._spec.IsTerminal(current) ||
+                owner._spec.AllowTerminalReplacement?.Invoke(current, progress) == true)
+            {
+                ImportExecutionJobQueueLog.ProgressReplaceConflict(owner._logger, jobId);
             }
         }
 
@@ -363,4 +377,7 @@ internal static partial class ImportExecutionJobQueueLog
 
     [LoggerMessage(7603, LogLevel.Warning, "Import job {JobId} was accepted but its progress was not seeded; the first import read will seed it")]
     public static partial void ProgressSeedDeferred(ILogger logger, string jobId, Exception exception);
+
+    [LoggerMessage(7604, LogLevel.Warning, "Progress update for import job {JobId} stopped after repeated conflicts")]
+    public static partial void ProgressReplaceConflict(ILogger logger, string jobId);
 }

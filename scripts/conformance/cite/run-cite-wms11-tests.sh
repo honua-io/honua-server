@@ -41,7 +41,7 @@ WMS_BBOXCONSTRAINTS="either"
 set_profile_options() {
     local profile="$1"
     # The pinned ets-wms11 1.23 image counts the two wrapper tests plus every selected
-    # conformance-class/test node: basic runs 99; queryable + recommended + GML runs 126.
+    # conformance-class/test node: basic runs 99; queryable + recommended + GML runs 127.
     # Keep the completion proof profile-specific so a closed partial artifact cannot mask a
     # runner failure and a complete minimal artifact is not rejected as truncated.
     WMS_PROFILE="no"
@@ -61,14 +61,14 @@ set_profile_options() {
             WMS_PROFILE="queryable"
             WMS_RECOMMENDED="true"
             WMS_GETFEATUREINFO="true"
-            EXPECTED_TOTAL_TESTS=126
+            EXPECTED_TOTAL_TESTS=127
             ;;
         full)
             WMS_PROFILE="queryable"
             WMS_RECOMMENDED="true"
             WMS_GETFEATUREINFO="true"
             WMS_BBOXCONSTRAINTS="either"
-            EXPECTED_TOTAL_TESTS=126
+            EXPECTED_TOTAL_TESTS=127
             ;;
         *)
             echo -e "${RED}Unknown profile: $profile${NC}"

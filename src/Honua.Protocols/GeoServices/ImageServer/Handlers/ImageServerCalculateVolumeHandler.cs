@@ -175,7 +175,14 @@ internal sealed class ImageServerCalculateVolumeHandler
                     return StandardErrorHelpers.CreateBadRequest(context, tooLarge);
                 }
 
-                results.Add(Integrate(vectors.Pixels, basePlane, pixelArea));
+                if (Integrate(vectors.Pixels, basePlane, pixelArea) is not { } volume)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(
+                        context,
+                        "Volume calculation overflowed finite numeric bounds for the requested constantZ and DEM elevations.");
+                }
+
+                results.Add(volume);
             }
 
             var response = new CalculateVolumeResponse { Results = results };
@@ -197,45 +204,46 @@ internal sealed class ImageServerCalculateVolumeHandler
         }
     }
 
-    private static CalculateVolumeResult Integrate(IReadOnlyList<double[]> pixels, double basePlane, double pixelArea)
+    private static CalculateVolumeResult? Integrate(IReadOnlyList<double[]> pixels, double basePlane, double pixelArea)
     {
-        if (pixels.Count == 0)
+        double cutSum = 0d, fillSum = 0d, elevationSum = 0d, min = double.MaxValue, max = double.MinValue;
+        var validCount = 0;
+        foreach (var elevation in pixels.Select(static pixel => pixel[0]).Where(double.IsFinite))
+        {
+            var delta = elevation - basePlane;
+            if (!double.IsFinite(delta))
+            {
+                return null;
+            }
+
+            if (delta > 0d) cutSum += delta;
+            else if (delta < 0d) fillSum += delta;
+            elevationSum += elevation;
+            min = Math.Min(min, elevation);
+            max = Math.Max(max, elevation);
+            validCount++;
+        }
+
+        if (validCount == 0)
         {
             return new CalculateVolumeResult { Area = 0d, Cut = 0d, Fill = 0d, MinZ = 0d, MaxZ = 0d, MeanZ = 0d };
         }
 
-        var cutSum = 0d;
-        var fillSum = 0d;
-        var elevationSum = 0d;
-        var min = double.MaxValue;
-        var max = double.MinValue;
-        foreach (var elevation in (pixels).Select(pixel => pixel[0]))
+        var result = new CalculateVolumeResult
         {
-            var delta = elevation - basePlane;
-            if (delta > 0d)
-            {
-                cutSum += delta;
-            }
-            else if (delta < 0d)
-            {
-                fillSum += delta;
-            }
-
-            elevationSum += elevation;
-            min = Math.Min(min, elevation);
-            max = Math.Max(max, elevation);
-        }
-
-        return new CalculateVolumeResult
-        {
-            Area = pixels.Count * pixelArea,
+            Area = validCount * pixelArea,
             Cut = cutSum * pixelArea,
             Fill = fillSum * pixelArea,
             MinZ = min,
             MaxZ = max,
-            MeanZ = elevationSum / pixels.Count,
+            MeanZ = elevationSum / validCount,
         };
+        return IsFiniteVolume(result) ? result : null;
     }
+
+    private static bool IsFiniteVolume(CalculateVolumeResult result)
+        => double.IsFinite(result.Area) && double.IsFinite(result.Cut) && double.IsFinite(result.Fill) &&
+           double.IsFinite(result.MinZ) && double.IsFinite(result.MaxZ) && double.IsFinite(result.MeanZ);
 
     private static async ValueTask<double> ResolveGroundPixelAreaSquareMetersAsync(
         HttpContext context,

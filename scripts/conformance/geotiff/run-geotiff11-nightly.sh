@@ -17,6 +17,7 @@ SERVER_IMAGE="${SERVER_IMAGE:-}"
 SOURCE_SHA="${SOURCE_SHA:-}"
 CANDIDATE_CUT_AT="${CANDIDATE_CUT_AT:-}"
 OBSERVED_ETS_SHA="${OBSERVED_ETS_SHA:-}"
+ALLOW_UNWIRED="false"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -25,6 +26,7 @@ while [[ $# -gt 0 ]]; do
         --base-url) BASE_URL="$2"; shift 2 ;;
         --observed-ets-sha) OBSERVED_ETS_SHA="$2"; shift 2 ;;
         --config) CONFIG_PATH="$2"; shift 2 ;;
+        --allow-unwired) ALLOW_UNWIRED="true"; shift ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -42,17 +44,25 @@ if [[ -n "${SERVER_IMAGE}" || -n "${SOURCE_SHA}" || -n "${CANDIDATE_CUT_AT}" ]];
 fi
 
 if [[ -z "${BASE_URL}" || -z "${ETS_JAR}" ]]; then
-    echo "Diagnostic mode: missing --base-url or --ets-jar; emitting non-passing inventory evidence."
+    echo "NOT RUN: missing --base-url or --ets-jar; emitting not-run evidence and failing closed." >&2
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        printf '### GeoTIFF 1.1 ETS: NOT RUN\n\nNo live candidate `base_url` or ETS JAR was supplied; refusing to report green.\n' >> "${GITHUB_STEP_SUMMARY}"
+    fi
     ETS_SHA_ARGS=()
     if [[ -n "${OBSERVED_ETS_SHA}" ]]; then
         ETS_SHA_ARGS=(--observed-ets-sha "${OBSERVED_ETS_SHA}")
+    fi
+    UNWIRED_ARGS=()
+    if [[ "${ALLOW_UNWIRED}" == "true" ]]; then
+        UNWIRED_ARGS=(--allow-unwired)
     fi
     python3 "${EVALUATOR}" \
         --config "${CONFIG_PATH}" \
         "${CANDIDATE_ARGS[@]}" \
         "${ETS_SHA_ARGS[@]}" \
+        "${UNWIRED_ARGS[@]}" \
         --output "${OUTPUT_DIR}/evidence.json"
-    exit 0
+    exit $?
 fi
 
 if [[ ! -f "${ETS_JAR}" ]]; then

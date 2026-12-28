@@ -8,7 +8,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
-[Collection("Unit")]
 public sealed class PostgresRasterStoreBandArithmeticTests
 {
     [UnitTest]
@@ -157,6 +156,34 @@ public sealed class PostgresRasterStoreBandArithmeticTests
     public void BuildTerrainExpression_NonPositiveZFactor_Throws()
     {
         var terrain = new RasterTerrainFunction { Method = RasterTerrainMethod.Hillshade, ZFactor = 0 };
+
+        var act = () => PostgresRasterStore.BuildTerrainExpression("raster", terrain);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [UnitTest]
+    public void BuildTerrainExpression_ZFactorGreaterThanOne_PassesReciprocalScaleToPostGis()
+    {
+        var hillshade = PostgresRasterStore.BuildTerrainExpression(
+            "raster",
+            new RasterTerrainFunction { Method = RasterTerrainMethod.Hillshade, ZFactor = 2.0 });
+        var slope = PostgresRasterStore.BuildTerrainExpression(
+            "raster",
+            new RasterTerrainFunction { Method = RasterTerrainMethod.Slope, ZFactor = 2.0 });
+        var halfRelief = PostgresRasterStore.BuildTerrainExpression(
+            "raster",
+            new RasterTerrainFunction { Method = RasterTerrainMethod.Slope, ZFactor = 0.5 });
+
+        hillshade.Should().Be("ST_HillShade(raster, 1, '32BF', 315, 45, 255, 0.5, FALSE)");
+        slope.Should().Be("ST_Slope(raster, 1, '32BF', 'DEGREES', 0.5, FALSE)");
+        halfRelief.Should().Be("ST_Slope(raster, 1, '32BF', 'DEGREES', 2, FALSE)");
+    }
+
+    [UnitTest]
+    public void BuildTerrainExpression_SubnormalZFactorOverflowingReciprocal_Throws()
+    {
+        var terrain = new RasterTerrainFunction { Method = RasterTerrainMethod.Slope, ZFactor = 1e-320 };
 
         var act = () => PostgresRasterStore.BuildTerrainExpression("raster", terrain);
 

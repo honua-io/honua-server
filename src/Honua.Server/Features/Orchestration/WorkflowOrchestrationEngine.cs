@@ -967,6 +967,7 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         {
             var replayState = state with
             {
+                Status = WorkflowStepStatus.Running,
                 JobId = jobRecord.OperationId,
                 AttemptCount = attemptNumber,
                 StartedAt = state.StartedAt ?? now,
@@ -1242,6 +1243,7 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         out CascadeReason? cascade)
     {
         cascade = null;
+        var failureGroups = new Dictionary<string, bool>(StringComparer.Ordinal);
 
         foreach (var dependency in stepDefinition.DependsOn)
         {
@@ -1256,6 +1258,13 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
                 return false;
             }
 
+            if (stepDefinition.FailureDependsOn.Contains(dependency, StringComparer.Ordinal))
+            {
+                var group = FailureGroupKey(dependency);
+                failureGroups[group] = failureGroups.GetValueOrDefault(group) || upstream.Status == WorkflowStepStatus.Failed;
+                continue;
+            }
+
             cascade = DependencyCascade(stepDefinition, upstream, ResolveUpstreamPolicy(definitionById, dependency));
             if (cascade is not null)
             {
@@ -1263,7 +1272,29 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
             }
         }
 
-        return true;
+        cascade = FindUnsatisfiedFailureGroup(failureGroups);
+        return cascade is null;
+    }
+
+    private static CascadeReason? FindUnsatisfiedFailureGroup(Dictionary<string, bool> failureGroups)
+    {
+        foreach (var (group, anyFailed) in failureGroups)
+        {
+            if (!anyFailed)
+            {
+                return new CascadeReason(WorkflowStepStatus.Skipped, $"Failure branch from '{group}' was not taken.");
+            }
+        }
+
+        return null;
+    }
+
+    // Group expanded ForEach iterations ("step::0", "step::1") so a failure branch runs
+    // once all iterations finish if any iteration failed, not only when every one failed.
+    private static string FailureGroupKey(string stepId)
+    {
+        var separator = stepId.IndexOf(WorkflowDefinitionExpander.IterationSeparator, StringComparison.Ordinal);
+        return separator > 0 ? stepId[..separator] : stepId;
     }
 
     private static CascadeReason? DependencyCascade(

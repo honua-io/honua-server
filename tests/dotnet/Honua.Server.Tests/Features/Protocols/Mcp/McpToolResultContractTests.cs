@@ -22,7 +22,7 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 [Trait("Category", "Unit")]
 [Trait("Tier", "Fast")]
-public sealed class McpToolResultContractTests
+public sealed partial class McpToolResultContractTests
 {
     private static readonly Dictionary<Type, JsonTypeInfo> ResultTypes = new()
     {
@@ -52,6 +52,7 @@ public sealed class McpToolResultContractTests
         [typeof(OperateEventsTool)] = ObservabilityJsonContext.Default.OperateEventPageResponse,
         [typeof(OpsFindingsTool)] = OpsObservabilityJsonContext.Default.OpsFindingsListResponse,
         [typeof(OpsHealthTool)] = OpsObservabilityJsonContext.Default.OpsHealthSnapshotResponse,
+        [typeof(OpsRecentErrorsTool)] = ObservabilityJsonContext.Default.OpsRecentErrorsResponse,
         [typeof(PlatformReleaseStatusTool)] = DeployControlJsonContext.Default.DeployPreflightPlatformRelease,
         [typeof(ProposeDeployOperationTool)] = McpJsonContext.Default.McpProposeOperationOutput,
         [typeof(ProposeDeployPlanTool)] = McpJsonContext.Default.McpProposeOperationOutput,

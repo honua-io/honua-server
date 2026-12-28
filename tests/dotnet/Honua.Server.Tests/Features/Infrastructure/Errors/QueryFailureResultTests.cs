@@ -16,7 +16,6 @@ using Npgsql;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Errors;
 
-[Collection("Unit")]
 public sealed class QueryFailureResultTests
 {
     private const string LiteralValue = "hidden-literal-7f3a";

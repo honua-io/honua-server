@@ -264,7 +264,10 @@ internal sealed partial class PostgresVersionManager
             activity?.SetTag("honua.version.server_generation", replay.ServerGeneration);
             activity?.SetTag("honua.version.outcome", "posted");
             activity?.SetStatus(ActivityStatusCode.Ok);
-            return new VersionPostResult(Posted: true, AppliedChanges: replay.Applied, ServerGeneration: replay.ServerGeneration, BlockedByConflicts: false);
+            return new VersionPostResult(Posted: true, AppliedChanges: replay.Applied, ServerGeneration: replay.ServerGeneration, BlockedByConflicts: false)
+            {
+                PostedLayerIds = replay.PostedLayerIds,
+            };
         }
         finally
         {
@@ -333,27 +336,7 @@ internal sealed partial class PostgresVersionManager
         }
 
         var conflictingKeys = new List<(int LayerId, long ObjectId)>();
-        await using (var driftCommand = new NpgsqlCommand(
-            $"""
-            SELECT ve.layer_id, ve.objectid
-            FROM honua.version_edits ve
-            LEFT JOIN {featuresTable} f
-              ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
-            WHERE ve.version_id = @version
-              AND {PostedRowsSql}
-              AND (
-                -- A promoted or branch insert whose target objectid already exists in DEFAULT
-                -- cannot be replayed without colliding; block the post as a conflict.
-                (ve.operation = 1 AND f.objectid IS NOT NULL)
-                -- A branch delete whose DEFAULT row is already gone is a convergent no-op (DEFAULT
-                -- reached the desired end state), not drift — exclude it so it does not spuriously
-                -- block the post. Every other update/delete target must still match its captured base.
-                OR (ve.operation IN (2, 3)
-                    AND NOT (ve.operation = 3 AND f.objectid IS NULL)
-                    AND NOT ({DefaultMatchesBaseSql}))
-              )
-            """,
-            connection)
+        await using (var driftCommand = new NpgsqlCommand(BuildReplayDriftCheckSql(featuresTable), connection)
         { Transaction = transaction })
         {
             postedRows.AddTo(driftCommand);
@@ -369,22 +352,23 @@ internal sealed partial class PostgresVersionManager
             // DEFAULT drifted under at least one update/delete target. Roll back so nothing is overwritten;
             // the caller surfaces a conflict and the operator must re-reconcile against the new DEFAULT.
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            return new OverlayReplayResult(Applied: 0, ServerGeneration: 0, Conflicted: true, ConflictingKeys: conflictingKeys);
+            return new OverlayReplayResult { Conflicted = true, ConflictingKeys = conflictingKeys };
         }
 
         var applied = 0;
+        var postedLayerIds = new HashSet<int>();
 
         // Deletes: remove DEFAULT rows the branch deleted, only while DEFAULT still matches the captured
         // base image (defense-in-depth alongside the drift pre-check above).
         await using (var deleteCommand = new NpgsqlCommand(
             $"DELETE FROM {featuresTable} f USING honua.version_edits ve " +
             "WHERE ve.version_id = @version AND ve.operation = 3 AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
-            $"AND {DefaultMatchesBaseSql} AND {PostedRowsSql}",
+            $"AND {DefaultMatchesBaseSql} AND {PostedRowsSql} RETURNING f.layer_id",
             connection)
         { Transaction = transaction })
         {
             postedRows.AddTo(deleteCommand);
-            applied += await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            applied += await ExecuteReturningLayerIdsAsync(deleteCommand, postedLayerIds, cancellationToken).ConfigureAwait(false);
         }
 
         // Updates: overwrite DEFAULT geometry/attributes for branch-updated rows, only while DEFAULT still
@@ -393,24 +377,24 @@ internal sealed partial class PostgresVersionManager
             $"UPDATE {featuresTable} f SET geometry = ve.geometry, attributes = ve.attributes " +
             "FROM honua.version_edits ve " +
             "WHERE ve.version_id = @version AND ve.operation = 2 AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
-            $"AND {DefaultMatchesBaseSql} AND {PostedRowsSql}",
+            $"AND {DefaultMatchesBaseSql} AND {PostedRowsSql} RETURNING f.layer_id",
             connection)
         { Transaction = transaction })
         {
             postedRows.AddTo(updateCommand);
-            applied += await updateCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            applied += await ExecuteReturningLayerIdsAsync(updateCommand, postedLayerIds, cancellationToken).ConfigureAwait(false);
         }
 
         // Inserts: add branch-created rows, preserving the branch-allocated objectid.
         await using (var insertCommand = new NpgsqlCommand(
             $"INSERT INTO {featuresTable} (objectid, layer_id, geometry, attributes) " +
             "SELECT ve.objectid, ve.layer_id, ve.geometry, ve.attributes FROM honua.version_edits ve " +
-            $"WHERE ve.version_id = @version AND ve.operation = 1 AND {PostedRowsSql}",
+            $"WHERE ve.version_id = @version AND ve.operation = 1 AND {PostedRowsSql} RETURNING layer_id",
             connection)
         { Transaction = transaction })
         {
             postedRows.AddTo(insertCommand);
-            applied += await insertCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            applied += await ExecuteReturningLayerIdsAsync(insertCommand, postedLayerIds, cancellationToken).ConfigureAwait(false);
         }
 
         // Clear the overlay in the same transaction so a crash cannot leave a posted-but-not-cleared branch.
@@ -427,7 +411,13 @@ internal sealed partial class PostgresVersionManager
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         var serverGeneration = await SettlePostCommitHorizonAsync(connection, postedThrough, cancellationToken)
             .ConfigureAwait(false);
-        return new OverlayReplayResult(applied, serverGeneration, Conflicted: false, ConflictingKeys: conflictingKeys);
+        return new OverlayReplayResult
+        {
+            Applied = applied,
+            ServerGeneration = serverGeneration,
+            ConflictingKeys = conflictingKeys,
+            PostedLayerIds = [.. postedLayerIds],
+        };
     }
 
     // Committed and overlay cleared. Wait up to PostSettleBudget for the prefix to cover our
@@ -483,11 +473,53 @@ internal sealed partial class PostgresVersionManager
         return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
-    private sealed record OverlayReplayResult(
-        int Applied,
-        long ServerGeneration,
-        bool Conflicted,
-        IReadOnlyList<(int LayerId, long ObjectId)> ConflictingKeys);
+    private static async Task<int> ExecuteReturningLayerIdsAsync(
+        NpgsqlCommand command,
+        HashSet<int> postedLayerIds,
+        CancellationToken cancellationToken)
+    {
+        var count = 0;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            postedLayerIds.Add(reader.GetInt32(0));
+            count++;
+        }
+
+        return count;
+    }
+
+    private sealed record OverlayReplayResult
+    {
+        public int Applied { get; init; }
+        public long ServerGeneration { get; init; }
+        public bool Conflicted { get; init; }
+        public List<(int LayerId, long ObjectId)> ConflictingKeys { get; init; } = [];
+        public ImmutableArray<int> PostedLayerIds { get; init; }
+    }
+
+    internal static string BuildReplayDriftCheckSql(string featuresTable) => $"""
+        SELECT ve.layer_id, ve.objectid
+        FROM honua.version_edits ve
+        LEFT JOIN {featuresTable} f
+          ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
+        WHERE ve.version_id = @version
+          AND {PostedRowsSql}
+          AND (
+            -- A promoted or branch insert whose target objectid already exists in DEFAULT
+            -- cannot be replayed without colliding; block the post as a conflict.
+            (ve.operation = 1 AND f.objectid IS NOT NULL)
+            -- A branch update whose DEFAULT row was deleted must block post even when the
+            -- captured base geometry and attributes were both NULL.
+            OR (ve.operation = 2 AND f.objectid IS NULL)
+            -- A branch delete whose DEFAULT row is already gone is a convergent no-op (DEFAULT
+            -- reached the desired end state), not drift — exclude it so it does not spuriously
+            -- block the post. Every remaining update/delete target must still match its captured base.
+            OR (ve.operation IN (2, 3)
+                AND f.objectid IS NOT NULL
+                AND NOT ({DefaultMatchesBaseSql}))
+          )
+        """;
 
     private readonly record struct VersionCommandScope(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
 

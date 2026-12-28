@@ -24,7 +24,6 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 
 namespace Honua.Server.Tests.Import;
 
-[Collection("Unit")]
 public sealed partial class ImportJobExecutorTests
 {
     [UnitTest]

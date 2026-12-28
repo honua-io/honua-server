@@ -47,7 +47,8 @@ internal static class ODataCrudServiceFixture
     internal static ParsedFeaturePayload Payload(Dictionary<string, object?> attributes)
         => new() { Attributes = attributes };
 
-    internal static ODataCrudService CreateCommittedService(IFeatureReader reader, IFeatureWriter writer)
+    internal static ODataCrudService CreateCommittedService(
+        IFeatureReader reader, IFeatureWriter writer, Microsoft.AspNetCore.Http.IHttpContextAccessor? httpContextAccessor = null)
     {
         var adapter = Substitute.For<IEditParameterAdapter<ODataEditRequest>>();
         adapter.ProtocolName.Returns("OData");
@@ -68,7 +69,8 @@ internal static class ODataCrudServiceFixture
             etag,
             new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
             adapter,
-            new AcceptingEditProcessor());
+            new AcceptingEditProcessor(),
+            httpContextAccessor);
         return new ODataCrudService(dependencies, NullLogger<ODataCrudLog>.Instance);
     }
 

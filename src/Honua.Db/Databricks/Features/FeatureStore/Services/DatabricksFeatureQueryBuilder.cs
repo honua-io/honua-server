@@ -204,7 +204,7 @@ internal static class DatabricksFeatureQueryBuilder
                     $"st_geomfromtext('POLYGON(({F(minX)} {F(minY)}, {F(maxX)} {F(minY)}, {F(maxX)} {F(maxY)}, {F(minX)} {F(maxY)}, {F(minX)} {F(minY)}))', {srid.ToString(CultureInfo.InvariantCulture)})";
                 predicates.Add(FormatEnvelopePredicate(spatial.SpatialRelationship, feature, filter));
             }
-            else if (!spatial.IsSimpleEnvelope)
+            else
             {
                 predicates.Add(FormatGeometryPredicate(mapping, spatial, parameters));
             }
@@ -231,11 +231,20 @@ internal static class DatabricksFeatureQueryBuilder
 
         var scope = CreateFieldScope(mapping);
         var clauses = new List<string>(orderBy.Length);
+        var ordersByPrimaryKey = false;
         foreach (var clause in orderBy)
         {
             DatabricksIdentifier.ValidateAttributeName(clause.Field);
             var resolved = RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, clause.Field, "ORDER BY");
+            ordersByPrimaryKey |= string.Equals(resolved, mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase);
             clauses.Add($"{Dialect.QuoteIdentifier(resolved)} {(clause.Ascending ? "ASC" : "DESC")}");
+        }
+
+        if (!query.Distinct
+            && (query.Limit.HasValue || query.Offset is > 0 || query.AfterFeatureId.HasValue)
+            && !ordersByPrimaryKey)
+        {
+            clauses.Add($"{Dialect.QuoteIdentifier(mapping.PrimaryKeyColumn)} ASC");
         }
 
         sql.Append(" ORDER BY ").Append(string.Join(", ", clauses));
@@ -759,13 +768,20 @@ internal static class DatabricksFeatureQueryBuilder
                     $"{mapping.Srid.ToString(CultureInfo.InvariantCulture)} before submitting the request.");
             }
 
-            var supported = spatial.IsSimpleEnvelope
+            var hasEnvelopeBounds = HasEnvelopeBounds(spatial);
+            var supported = hasEnvelopeBounds
                 ? IsSupportedEnvelopeRelationship(spatial.SpatialRelationship)
                 : IsSupportedGeometryRelationship(spatial.SpatialRelationship);
             if (!supported)
             {
                 throw new NotSupportedException(
                     $"Databricks provider does not support spatial relationship '{spatial.SpatialRelationship}'.");
+            }
+
+            if (!hasEnvelopeBounds && spatial.Geometry is not { Length: > 0 })
+            {
+                throw new ArgumentException(
+                    "Spatial filter requires finite envelope bounds or a non-empty WKB geometry.");
             }
         }
 
@@ -829,6 +845,11 @@ internal static class DatabricksFeatureQueryBuilder
                 $"{mapping.Srid.ToString(CultureInfo.InvariantCulture)} before submitting the request.");
         }
 
+        if (spatial.Geometry is not { Length: > 0 })
+        {
+            throw new ArgumentException("Spatial filter geometry WKB cannot be empty.");
+        }
+
         var srid = filterSrid > 0 ? filterSrid : mapping.Srid;
         var name = "geom" + parameters.Count.ToString(CultureInfo.InvariantCulture);
         // GeoServices writes EWKB (SRID flag + embedded SRID word) when the filter SRID is
@@ -841,6 +862,13 @@ internal static class DatabricksFeatureQueryBuilder
 
     private static string SpatialCall(SpatialOperator op, string left, string right)
         => DatabricksSqlFilterTranslator.FormatSpatialPredicate(op, left, right);
+
+    private static bool HasEnvelopeBounds(SpatialFilter spatial)
+        => spatial.IsSimpleEnvelope
+            && spatial.EnvelopeMinX.HasValue
+            && spatial.EnvelopeMinY.HasValue
+            && spatial.EnvelopeMaxX.HasValue
+            && spatial.EnvelopeMaxY.HasValue;
 
     private static bool IsSupportedEnvelopeRelationship(SpatialRelationship relationship)
         => relationship is SpatialRelationship.Intersects

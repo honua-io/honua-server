@@ -338,17 +338,6 @@ public class DatabricksFeatureQueryBuilderTests
     {
         var withCoordinates = new FeatureQuery { SpatialFilter = Envelope(relationship) };
         Assert.Throws<NotSupportedException>(() => DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), withCoordinates));
-
-        var withoutCoordinates = new FeatureQuery
-        {
-            SpatialFilter = SpatialFilter.Create(
-                geometry: [1, 2, 3, 4],
-                spatialRelationship: relationship,
-                srid: 4326,
-                isSimpleEnvelope: true,
-                allowEnvelopeOnly: true)
-        };
-        Assert.Throws<NotSupportedException>(() => DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), withoutCoordinates));
     }
 
     [Fact]
@@ -798,5 +787,28 @@ public class DatabricksFeatureQueryBuilderTests
         var statement = DatabricksFeatureQueryBuilder.BuildSelect(mapping, mixedCaseQuery);
         Assert.Contains("`Name`", statement.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("`name`", statement.Sql, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public void BuildSelect_PagedWithCallerOrderBy_AppendsPrimaryKeyTiebreaker()
+    {
+        var mapping = Mapping("name", "owner");
+        var pagedQuery = new FeatureQuery
+        {
+            OrderBy = [OrderByClause.Asc("name")],
+            Limit = 10,
+            Offset = 5
+        };
+
+        var paged = DatabricksFeatureQueryBuilder.BuildSelect(mapping, pagedQuery);
+        Assert.Contains("ORDER BY `name` ASC, `id` ASC LIMIT", paged.Sql, StringComparison.Ordinal);
+
+        var withPk = new FeatureQuery
+        {
+            OrderBy = [OrderByClause.Asc("name"), OrderByClause.Desc("ID")],
+            Limit = 10
+        };
+        var withPkResult = DatabricksFeatureQueryBuilder.BuildSelect(mapping, withPk);
+        Assert.Contains("ORDER BY `name` ASC, `id` DESC LIMIT", withPkResult.Sql, StringComparison.Ordinal);
     }
 }

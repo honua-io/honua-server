@@ -94,7 +94,7 @@ internal sealed partial class CogTileResolver
         }
 
         return result.Block is { } block
-            && EncodeWarpedBlock(serve, block, (output.Format, output.Extent)) is { } encoded
+            && EncodeWarpedBlock(serve, block, (output.Format, output.Extent, cancellationToken)) is { } encoded
             ? new CogStandaloneTileOutcome
             {
                 Tile = new RasterResult { Data = encoded.Data, ContentType = encoded.ContentType, Width = block.Width, Height = block.Height, Srid = output.Extent.Srid },
@@ -106,10 +106,15 @@ internal sealed partial class CogTileResolver
     private static (byte[] Data, string ContentType)? EncodeWarpedBlock(
         PinnedServeRequest serve,
         RasterBlock block,
-        (CogTileOutputFormat Format, RasterExtent Extent) output)
+        (CogTileOutputFormat Format, RasterExtent Extent, CancellationToken CancellationToken) output)
         => serve.Request.RenderSpec is { IsDefault: false } spec
-            ? CogRenderedTileEncoder.Encode(CogRenderedTileEncoder.AtStoredPrecision(block), serve.Pinned.Metadata, (spec, output.Format))
-            : CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, output);
+            ? CogRenderedTileEncoder.Encode(
+                new CogRenderedTileRequest(
+                    CogRenderedTileEncoder.AtStoredPrecision(block),
+                    serve.Pinned.Metadata,
+                    (spec, output.Format)),
+                output.CancellationToken)
+            : CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, (output.Format, output.Extent));
 
     private static RasterRenderError? FindRenderError(PinnedServeRequest serve)
     {

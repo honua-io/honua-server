@@ -174,12 +174,9 @@ internal static class NAServerEndpoints
         CancellationToken ct)
     {
         EnrichActivity("ServiceResource");
-        var parameters = await GPServerParameterTranslation.ReadRequestParametersAsync(context, ct);
-        var formatError = ValidateJsonFormat(context, parameters);
-        if (formatError is not null)
-        {
-            return formatError;
-        }
+        var (parsed, readError) = await GPServerParameterTranslation.TryReadJsonParametersAsync(context, ct).ConfigureAwait(false);
+        if (readError is not null) return readError;
+        var parameters = parsed!;
 
         var publicName = GeoServicesServicePath.FromRequest(context)?.PublicName
             ?? context.Request.RouteValues["serviceId"]?.ToString() ?? string.Empty;
@@ -198,12 +195,9 @@ internal static class NAServerEndpoints
         CancellationToken ct)
     {
         EnrichActivity("LayerResource");
-        var parameters = await GPServerParameterTranslation.ReadRequestParametersAsync(context, ct);
-        var formatError = ValidateJsonFormat(context, parameters);
-        if (formatError is not null)
-        {
-            return formatError;
-        }
+        var (parsed, readError) = await GPServerParameterTranslation.TryReadJsonParametersAsync(context, ct).ConfigureAwait(false);
+        if (readError is not null) return readError;
+        var parameters = parsed!;
 
         var layerName = context.Request.RouteValues["layerName"]?.ToString() ?? string.Empty;
 
@@ -216,15 +210,8 @@ internal static class NAServerEndpoints
         // either way, so the two spellings cannot disagree.
         if (NAServerMetadata.IsRoutingWebTool(layerName))
         {
-            if (RoutingAsyncWebTools.IsTask(layerName))
-            {
-                context.Request.RouteValues["taskName"] = layerName;
-                return await GPServerEndpoints.HandleTaskInfo(context, ct).ConfigureAwait(false);
-            }
-            return Results.Text(
-                NAServerMetadata.Serialize(
-                    NAServerMetadata.BuildUtilityTaskInfo(layerName), IsPrettyJson(context, parameters)),
-                JsonContentType);
+            return await HandleRoutingWebToolResourceAsync(
+                new RoutingWebToolRequest(context, routing, parameters), ct).ConfigureAwait(false);
         }
 
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
@@ -245,6 +232,62 @@ internal static class NAServerEndpoints
             NAServerMetadata.Serialize(document, IsPrettyJson(context, parameters)),
             JsonContentType);
     }
+
+    private sealed record RoutingWebToolRequest(
+        HttpContext Context,
+        IRoutingProvider Routing,
+        IReadOnlyDictionary<string, string> Parameters);
+
+    private static async Task<IResult> HandleRoutingWebToolResourceAsync(
+        RoutingWebToolRequest request,
+        CancellationToken ct)
+    {
+        var layerName = request.Context.Request.RouteValues["layerName"]?.ToString() ?? string.Empty;
+        if (RoutingAsyncWebTools.IsTask(layerName))
+        {
+            return await HandleAsyncRoutingToolInfoAsync(request.Context, layerName, ct).ConfigureAwait(false);
+        }
+
+        var capabilities = await request.Routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
+        if (!IsRoutingWebToolSupported(layerName, capabilities))
+        {
+            return SetSpanErrorAndReturn(
+                StandardErrorHelpers.CreateNotFound(
+                    request.Context,
+                    $"The configured routing provider does not support the '{layerName}' routing web tool."),
+                "NAServer routing web tool unsupported by provider");
+        }
+
+        return Results.Text(
+            NAServerMetadata.Serialize(
+                NAServerMetadata.BuildUtilityTaskInfo(layerName),
+                IsPrettyJson(request.Context, request.Parameters)),
+            JsonContentType);
+    }
+
+    private static async Task<IResult> HandleAsyncRoutingToolInfoAsync(
+        HttpContext context,
+        string layerName,
+        CancellationToken ct)
+    {
+        context.Request.RouteValues["taskName"] = layerName;
+        var previousProtocol = GPServerEndpoints.SetRequiredProtocol(context, "NAServer");
+        try
+        {
+            return await GPServerEndpoints.HandleTaskInfo(context, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            GPServerEndpoints.SetRequiredProtocol(context, previousProtocol);
+        }
+    }
+
+    private static bool IsRoutingWebToolSupported(string layerName, RoutingProviderCapabilities capabilities)
+        => layerName.Equals(NAServerMetadata.FindRoutesTask, StringComparison.OrdinalIgnoreCase)
+            ? capabilities.SupportsRoute
+            : layerName.Equals(NAServerMetadata.GenerateServiceAreasTask, StringComparison.OrdinalIgnoreCase)
+                ? capabilities.SupportsServiceArea
+                : capabilities.SupportsRoute || capabilities.SupportsServiceArea;
 
     internal static async Task<NetworkDataset> ResolveDatasetAsync(
         INetworkDatasetResolver datasets,
@@ -278,12 +321,9 @@ internal static class NAServerEndpoints
         ct = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         EnrichActivity("RouteSolve");
 
-        var parameters = await GPServerParameterTranslation.ReadRequestParametersAsync(context, ct);
-        var formatError = ValidateJsonFormat(context, parameters);
-        if (formatError is not null)
-        {
-            return formatError;
-        }
+        var (parsed, readError) = await GPServerParameterTranslation.TryReadJsonParametersAsync(context, ct).ConfigureAwait(false);
+        if (readError is not null) return readError;
+        var parameters = parsed!;
 
         // Capability gate: read from the SAME provider instance we solve with so the
         // guard reflects the engine that would run. If route solves are not advertised,
@@ -357,12 +397,9 @@ internal static class NAServerEndpoints
         ct = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         EnrichActivity("ServiceAreaSolve");
 
-        var parameters = await GPServerParameterTranslation.ReadRequestParametersAsync(context, ct);
-        var formatError = ValidateJsonFormat(context, parameters);
-        if (formatError is not null)
-        {
-            return formatError;
-        }
+        var (parsed, readError) = await GPServerParameterTranslation.TryReadJsonParametersAsync(context, ct).ConfigureAwait(false);
+        if (readError is not null) return readError;
+        var parameters = parsed!;
 
         // Capability gate: read from the SAME provider instance we solve with. If
         // service-area solves are not advertised, emit the standard GSR 400 error.
@@ -484,12 +521,9 @@ internal static class NAServerEndpoints
         ct = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         EnrichActivity("ClosestFacilitySolve");
 
-        var parameters = await GPServerParameterTranslation.ReadRequestParametersAsync(context, ct);
-        var formatError = ValidateJsonFormat(context, parameters);
-        if (formatError is not null)
-        {
-            return formatError;
-        }
+        var (parsed, readError) = await GPServerParameterTranslation.TryReadJsonParametersAsync(context, ct).ConfigureAwait(false);
+        if (readError is not null) return readError;
+        var parameters = parsed!;
 
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
         if (!capabilities.SupportsClosestFacility)
@@ -559,12 +593,9 @@ internal static class NAServerEndpoints
         ct = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         EnrichActivity("OdCostMatrixSolve");
 
-        var parameters = await GPServerParameterTranslation.ReadRequestParametersAsync(context, ct);
-        var formatError = ValidateJsonFormat(context, parameters);
-        if (formatError is not null)
-        {
-            return formatError;
-        }
+        var (parsed, readError) = await GPServerParameterTranslation.TryReadJsonParametersAsync(context, ct).ConfigureAwait(false);
+        if (readError is not null) return readError;
+        var parameters = parsed!;
 
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
         if (!capabilities.SupportsOdCostMatrix)
@@ -640,12 +671,9 @@ internal static class NAServerEndpoints
         ct = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         EnrichActivity("LocationAllocationSolve");
 
-        var parameters = await GPServerParameterTranslation.ReadRequestParametersAsync(context, ct);
-        var formatError = ValidateJsonFormat(context, parameters);
-        if (formatError is not null)
-        {
-            return formatError;
-        }
+        var (parsed, readError) = await GPServerParameterTranslation.TryReadJsonParametersAsync(context, ct).ConfigureAwait(false);
+        if (readError is not null) return readError;
+        var parameters = parsed!;
 
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
         if (!capabilities.SupportsLocationAllocation)
@@ -757,34 +785,6 @@ internal static class NAServerEndpoints
             "false" or "0" or "no" => false,
             _ => defaultValue,
         };
-    }
-
-    private static IResult? ValidateJsonFormat(HttpContext context, IReadOnlyDictionary<string, string> parameters)
-    {
-        string? format = null;
-        if (parameters.TryGetValue("f", out var parameterFormat))
-        {
-            format = parameterFormat;
-        }
-        else if (context.Request.Query.TryGetValue("f", out var queryFormat))
-        {
-            format = queryFormat.ToString();
-        }
-
-        if (string.IsNullOrWhiteSpace(format) ||
-            format.Equals("json", StringComparison.OrdinalIgnoreCase) ||
-            format.Equals("pjson", StringComparison.OrdinalIgnoreCase) ||
-            format.Equals("application/json", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return SetSpanErrorAndReturn(
-            StandardErrorHelpers.CreateBadRequest(
-                context,
-                "Unsupported output format",
-                [$"Format '{format}' is not supported. Use f=json."]),
-            "Unsupported NAServer output format");
     }
 
     private static IResult CreateInvalidSpatialReferenceResult(HttpContext context, string operation)

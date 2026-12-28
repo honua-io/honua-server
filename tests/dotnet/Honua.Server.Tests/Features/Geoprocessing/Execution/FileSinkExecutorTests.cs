@@ -480,7 +480,14 @@ public sealed class FileSinkExecutorTests
             KeyPrefix = "gp-outputs",
         };
         var context = new ManagedFeatureStreamContext(
-            inner, job, store, Substitute.For<IExecutionJobStore>(), stagingOptions);
+            inner,
+            job,
+            new ManagedFeatureStreamServices
+            {
+                Store = store,
+                Jobs = Substitute.For<IExecutionJobStore>(),
+                Options = stagingOptions,
+            });
         return (context, recorded);
     }
 

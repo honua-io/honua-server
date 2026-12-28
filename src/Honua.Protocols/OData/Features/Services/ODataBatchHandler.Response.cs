@@ -24,7 +24,8 @@ internal sealed partial class ODataBatchHandler
             layer.Srid,
             axisOrder);
         var attributes = ODataAttributeSerializer.Serialize(feature.Attributes);
-        var hiddenFields = layer.Resource.HiddenSchemaFieldNames();
+        var readbackResource = layer.CallerSchema ?? layer.Resource;
+        var hiddenFields = readbackResource.HiddenSchemaFieldNames();
         var payload = ODataUtilityService.BuildFeaturePayload(new ODataUtilityService.ODataFeaturePayloadRequest
         {
             LayerId = layer.PublicLayerId,
@@ -33,7 +34,7 @@ internal sealed partial class ODataBatchHandler
             Attributes = attributes,
             HiddenFields = hiddenFields
         });
-        etag = FeatureVersionToken.Compute(feature, layer.Resource);
+        etag = FeatureVersionToken.Compute(feature, readbackResource);
         payload["@odata.etag"] = etag;
         payload["@odata.context"] = ODataUtilityService.BuildContextUrl(baseUrl, "Features", isSingle: true);
         return payload;

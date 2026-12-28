@@ -67,7 +67,7 @@ internal static partial class FeatureServerEndpoints
     {
         var visible = new Dictionary<string, VisibleResource>(StringComparer.OrdinalIgnoreCase);
         foreach (var (publication, resource) in publications
-            .Where(pair => snapshot.IsRoutable(pair.Publication))
+            .Where(pair => snapshot.IsRoutable(pair.Publication, ServiceProtocols.FeatureServer))
             .OrderByDescending(pair => pair.Publication.IsPrimary)
             .ThenBy(pair => pair.Publication.LayerIndex ?? snapshot.ResolveStorageLayerId(pair.Resource) ?? -1))
         {

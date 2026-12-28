@@ -39,7 +39,15 @@ internal sealed partial class PostgresVersionManager
     {
         // A live DEFAULT row that still equals the base the overlay was built on (a version-wins rebase,
         // or a branch that captured it) has nothing to resolve, whatever either side did with it.
-        if (row.DefaultOp != 3 && row.DefaultMatchesBase)
+        // Inserts (BranchOp == 1) always collide with a live DEFAULT row, even if its fields are NULL.
+        if (row.BranchOp != 1 && row.DefaultOp != 3 && row.DefaultMatchesBase)
+        {
+            return (null, null);
+        }
+
+        // A branch insert whose base has been cleared to match DEFAULT's deletion (e.g. a take-version
+        // or take-base resolution of UpdateDelete) has already acknowledged the delete.
+        if (row.BranchOp == 1 && row.DefaultOp == 3 && row.DefaultMatchesBase)
         {
             return (null, null);
         }
@@ -51,6 +59,7 @@ internal sealed partial class PostgresVersionManager
             (1, 2) => (row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (2, 1) => (row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (2, 3) => (row.ToConflict(ReplicaConflictType.UpdateDelete, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
+            (1, 3) => (row.ToConflict(ReplicaConflictType.UpdateDelete, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (3, 1) => (row.ToConflict(ReplicaConflictType.DeleteUpdate, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (3, 2) => (row.ToConflict(ReplicaConflictType.DeleteUpdate, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (3, 3) => (null, null),
@@ -103,7 +112,9 @@ internal sealed partial class PostgresVersionManager
     {
         if (row.BranchOp == 1)
         {
-            return row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty);
+            return row.ToConflict(
+                row.DefaultExists ? ReplicaConflictType.DuplicateInsert : ReplicaConflictType.UpdateDelete,
+                ImmutableArray<VersionConflictFieldDiff>.Empty);
         }
 
         if (!row.DefaultExists)

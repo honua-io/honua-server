@@ -299,15 +299,120 @@ deletes output that no scene serves, a deactivated scene's included (see
 [scene output storage](../../guides/publish/publish-3d-scenes.md#scene-output-storage)). A deployment that reaches `MaxStoredBytes` with only
 served output needs a higher limit before it can publish again.
 
-Scene metrics use only the fixed labels `source_kind`, `outcome`, `limit` and `state`:
-`honua_scene_limit_rejections_total`, `honua_scene_jobs_finished_total`,
-`honua_scene_job_duration_ms`, `honua_scene_job_staged_bytes`,
-`honua_scene_source_bytes_total`, `honua_scene_published_bytes_total`,
-`honua_scene_published_objects_total`, `honua_scene_stored_bytes` and
-`honua_scene_stored_scenes`. The last two report the deployment's stored output by `state`
-(`active`, `superseded`, `abandoned` or `in_flight`). Every instance samples them once a
-minute, so do not add them up across instances. They are missing while the usage cannot be
-read. These are operating measurements, not billing records.
+### Boundaries: product limits, deployment configuration, observed evidence, and commercial metering
+
+Keep these four categories separate when operating or qualifying 3D scenes:
+
+| Category | What it defines | Source of truth |
+| --- | --- | --- |
+| **Product limits** | Hard format, safety, and protocol ceilings enforced by the server regardless of hardware (for example: 128 MiB single archive entry, archive path depth 32, 200x compression-ratio guard, 50,000,000 generated vertices per layer, 64-character scene ID, `[0, 86400]` cache max-age, and the [I3S limits](#i3s-limits)). | Server code and this reference page |
+| **Deployment configuration** | Operator-tuned capacity budgets (`SceneGeneration__Budgets__*`, `Scenes__ObjectOrigin__*`) that match a deployment's CPU, memory, scratch disk, and object-store headroom. | Runtime environment variables and `GET /api/v1/admin/scenes/usage` |
+| **Observed evidence** | Empirical latency, throughput, memory, scratch, read-amplification, cache-hit, and teardown measurements collected at immutable server and client revisions against deterministic corpora. Release budgets in `eng/telemetry/scene-slo-scenarios.v1.json` are qualification **targets**, not performance claims, until matching receipts exist. | Live-cluster receipts archived in `honua-io/honua-release#1801` |
+| **Commercial metering** | Future pricing, invoice reconciliation, or marketplace usage reporting. Out of scope for runtime scene metrics and `GET /api/v1/admin/scenes/usage`; operational counters are not billing records. | Commercial edition policy (`docs/concepts/editions-and-licensing.md`) |
+
+### Scene metrics and Grafana dashboard
+
+All scene Prometheus metrics export under the `honua_scene_*` prefix with `unit: null` so OpenTelemetry never appends unit suffixes to series names. Every label value comes from a closed enum — scene IDs, tenant IDs, asset paths, access tokens, signed URLs, and caller inputs never appear as metric labels. Detailed identities live only in authorized audit and application logs.
+
+| Series | Type | Closed-enum labels | What it measures |
+| --- | --- | --- | --- |
+| `honua_scene_limit_rejections_total` | Counter | `source_kind`, `limit` | Requests and jobs refused or stopped by a budget |
+| `honua_scene_jobs_finished_total` | Counter | `source_kind`, `outcome` | Completed jobs (`published`, `failed`, `limit_exceeded`, `cancelled`) |
+| `honua_scene_job_duration_ms` | Histogram | `source_kind`, `outcome` | Job wall-clock run time in milliseconds (excluding queue wait) |
+| `honua_scene_job_staged_bytes` | Histogram | `source_kind` | Final staged output tree size in bytes |
+| `honua_scene_job_peak_scratch_bytes` | Histogram | `source_kind` | Peak staging/scratch directory size in bytes during publish or import |
+| `honua_scene_validation_total` | Counter | `source_kind`, `outcome` | Validation runs (`valid`, `invalid`) |
+| `honua_scene_validation_duration_ms` | Histogram | `source_kind`, `outcome` | Wall-clock validation duration in milliseconds |
+| `honua_scene_tiling_cpu_ms` | Histogram | `source_kind` | Process CPU time spent tiling/normalizing geometry or point clouds in milliseconds |
+| `honua_scene_source_bytes_total` | Counter | `source_kind` | Source bytes handed to jobs that started |
+| `honua_scene_published_bytes_total` | Counter | `source_kind` | Published output bytes written |
+| `honua_scene_published_objects_total` | Counter | `source_kind` | Published output object count |
+| `honua_scene_stored_bytes` | Gauge | `state` | Deployment-wide stored bytes (`active`, `superseded`, `abandoned`, `in_flight`) |
+| `honua_scene_stored_scenes` | Gauge | `state` | Deployment-wide revision counts (`active`, `superseded`, `abandoned`, `in_flight`) |
+| `honua_scene_origin_requests_total` | Counter | `origin`, `operation`, `outcome` | Origin storage calls (`local` or `object_store`; `metadata`, `read`, `range_read`, `hydrate`, `upload`, `delete`) |
+| `honua_scene_origin_bytes_total` | Counter | `origin`, `operation`, `outcome` | Origin bytes read or written (includes seek-skip bytes for read amplification) |
+| `honua_scene_egress_bytes_total` | Counter | `surface`, `access_tier` | Response bytes sent (`tileset`, `asset`, `copc`, `openusd`, `i3s`, `geovolumes`, `terrain`; `public` or `protected`) |
+| `honua_scene_cache_responses_total` | Counter | `surface`, `cache_outcome` | Serving and `hydration` cache outcomes (`hit`, `miss`, `not_modified`, `bypass`) |
+
+Every instance samples `honua_scene_stored_bytes` and `honua_scene_stored_scenes` from the shared PostgreSQL ledger once per minute, so always aggregate them across replicas with `max(...) by (state)` — never `sum(...)`. They disappear while the ledger cannot be read so stale values never mask an outage.
+
+Provision [`docker/monitoring/grafana/dashboards/honua-scene-operations.json`](../../../docker/monitoring/grafana/dashboards/honua-scene-operations.json) in Grafana to view storage reconciliation, job throughput, validation latency, tiling CPU, peak scratch, origin read amplification, egress, and cache health on one board.
+
+## Release SLO scenarios and evidence
+
+`eng/telemetry/scene-slo-scenarios.v1.json` defines the seven release qualification scenarios, their deterministic corpora, and target budgets across the required `local` and `s3` profiles (the independent Azure storage evidence cell is tracked separately in `#3456`). Live-cluster execution receipts are recorded in `honua-io/honua-release#1801`.
+
+| Scenario ID | Surface / pipeline | Deterministic corpus | Throughput unit |
+| --- | --- | --- | --- |
+| `existing_tileset_import` | `POST /api/v1/admin/scenes/ingest/archive` | `scene-corpus-archive-v1` (`fixture-tileset` + `downtown-honolulu`) | `bytes_per_second` |
+| `feature_to_3d_tiles` | `POST /api/v1/admin/scenes/generate` | `scene-corpus-feature-layer-v1` (seeded PostGIS extruded footprints) | `features_per_second` |
+| `point_cloud_publish` | `POST /api/v1/admin/scenes/ingest/pointcloud` + `/copc` | `scene-corpus-pointcloud-v1` (LAS grid + `genuine-7.copc.laz`) | `points_per_second` |
+| `model_tiling` | `POST /api/v1/admin/scenes/ingest/model` | `scene-corpus-model-v1` (`i3s-production` GLB meshes) | `bytes_per_second` |
+| `public_protected_first_render` | `/api/scenes/{id}/resolve`, `/access-envelope`, `/tileset.json` | `scene-corpus-first-render-v1` (public + protected `downtown-honolulu`) | `requests_per_second` |
+| `deep_nested_traversal` | `/scenes/{id}/tileset.json` -> nested sub-tilesets & leaf assets | `scene-corpus-deep-traversal-v1` (depth-6 hierarchy) | `requests_per_second` |
+| `quantized_mesh_terrain` | `/terrain/{datasetId}/layer.json` + `.terrain` tiles | `scene-corpus-quantized-mesh-v1` (WGS-84 elevation GeoTIFF pyramid) | `requests_per_second` |
+
+Every scenario records and grades twelve fail-closed dimensions against its profile target: `p50LatencyMs`, `p95LatencyMs`, `p99LatencyMs`, `firstByteMs`, `firstRenderMs`, `throughput`, `peakMemoryBytes`, `peakScratchBytes`, `readAmplificationRatio`, `cacheHitRatio`, `errorRate`, and `teardownSeconds`. Every receipt also pins immutable provenance (`serverRevision`, `serverImageDigest`, `clientRevision`, `corpusDigest`, `profile`, `topology`, and UTC `startedAt`/`endedAt`).
+
+Validate the contract, generate an observations template, record a receipt, and re-verify an existing receipt with `scripts/qualification/record_scene_slo_evidence.py` (which fails closed on any missing scenario, missing/null measurement, malformed provenance, or budget breach):
+
+```bash
+python3 scripts/qualification/record_scene_slo_evidence.py validate-contract
+python3 scripts/qualification/record_scene_slo_evidence.py init-template --profile s3 --topology multi_replica --out /tmp/scene-slo-obs.json
+python3 scripts/qualification/record_scene_slo_evidence.py record --observations /tmp/scene-slo-obs.json --out /tmp/scene-slo-receipt.json
+python3 scripts/qualification/record_scene_slo_evidence.py check --evidence /tmp/scene-slo-receipt.json
+```
+
+## Capacity guidance
+
+Use the sizing baselines below as starting deployment configuration, then tune against your own observed `honua-scene-operations.json` metrics and SLO receipts.
+
+### Single-node deployment (local disk + PostgreSQL)
+
+Best suited for development, staging, or single-instance production where `SceneGeneration__OutputRoot` sits on a dedicated persistent volume (never an ephemeral container root filesystem).
+
+- **Scratch and volume sizing:** Reserve at least `2.5 × MaxAdmittedBytes + MaxRunningJobs × MaxOutputBytes` of free scratch space in addition to active stored scene bytes so concurrent jobs can unpack archives, stage tiles, and promote atomically without exhausting disk.
+- **CPU and memory:** Allocate at least 4 vCPU and 8 GiB RAM before running concurrent point-cloud or extruded feature-layer tiling. Keep `MaxRunningJobs` at or below `floor(vCPU / 2)` so serving traffic retains CPU headroom during tiling bursts.
+- **Recommended baseline (`4 vCPU / 8 GiB RAM`, 100 GiB scene volume):**
+
+```bash
+SceneGeneration__OutputRoot=/var/lib/honua/storage/scenes-generated
+SceneGeneration__Budgets__MaxRunningJobs=2
+SceneGeneration__Budgets__MaxAdmittedJobs=4
+SceneGeneration__Budgets__MaxAdmittedBytes=268435456
+SceneGeneration__Budgets__MaxDeploymentJobs=4
+SceneGeneration__Budgets__MaxDeploymentInFlightBytes=536870912
+SceneGeneration__Budgets__MaxOutputBytes=536870912
+SceneGeneration__Budgets__MaxOutputObjects=10000
+SceneGeneration__Budgets__MaxStoredBytes=85899345920
+Scenes__ObjectOrigin__MaxRangeReadBytes=16777216
+Scenes__ObjectOrigin__MaxCopcFullResponseBytes=33554432
+```
+
+### Horizontally scaled multi-replica deployment (shared PostgreSQL + object storage + CDN)
+
+For multiple replicas behind a load balancer, configure shared S3-compatible or Azure Blob storage alongside a shared PostgreSQL system database and place a CDN in front of public `/scenes/*` routes.
+
+- **Direct object-origin streaming:** 3D Tiles (`/scenes/{sceneId}/tileset.json`, `/scenes/{sceneId}/{*assetPath}`) and COPC (`/scenes/{sceneId}/copc`) stream directly from object storage per request without hydrating the full scene tree on each replica, keeping read amplification near `1.0`.
+- **Local hydration budget:** I3S `SceneServer`, gRPC `TileService`, and OpenUSD stage export hydrate the full scene locally on first authorized read. Size each replica's local `SceneGeneration__OutputRoot` volume to hold concurrent publish scratch (`MaxRunningJobs × MaxOutputBytes`) plus the working set of hydrated I3S/OpenUSD scenes, and monitor `honua_scene_cache_responses_total{surface="hydration"}` and `honua_scene_origin_bytes_total{operation="hydrate"}`.
+- **Shared ledger quotas:** `MaxDeploymentJobs`, `MaxDeploymentInFlightBytes`, and `MaxStoredBytes` coordinate across all replicas through PostgreSQL. Set per-replica `MaxRunningJobs` and `MaxAdmittedBytes` to protect each container's CPU/RAM, and set deployment-wide ceilings to bound shared object-store growth and PostgreSQL load.
+- **Recommended baseline (`N = 4` replicas, `4 vCPU / 8 GiB RAM` each, shared S3 + CDN):**
+
+```bash
+SceneGeneration__OutputRoot=/var/lib/honua/storage/scenes-generated
+SceneGeneration__Budgets__MaxRunningJobs=2
+SceneGeneration__Budgets__MaxAdmittedJobs=4
+SceneGeneration__Budgets__MaxAdmittedBytes=536870912
+SceneGeneration__Budgets__MaxDeploymentJobs=16
+SceneGeneration__Budgets__MaxDeploymentInFlightBytes=2147483648
+SceneGeneration__Budgets__MaxOutputBytes=536870912
+SceneGeneration__Budgets__MaxOutputObjects=10000
+SceneGeneration__Budgets__MaxStoredBytes=536870912000
+Scenes__ObjectOrigin__MaxRangeReadBytes=16777216
+Scenes__ObjectOrigin__MaxCopcFullResponseBytes=33554432
+```
+
+See [Scale and tune performance](../../guides/deploy/scaling-and-performance.md#3d-scene-capacity-and-scaling) for database connection-pool sizing across replicas and container GC defaults.
 
 ## gRPC scene access
 

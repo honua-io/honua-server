@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Polly;
@@ -70,59 +71,87 @@ public static partial class HttpClientResilienceExtensions
             var logger = serviceProvider.GetService<ILogger<HttpResilienceHandler>>();
             var meter = serviceProvider.GetService<object>(); // Placeholder for metrics
 
-            var policy = HttpResiliencePolicies.GetHttpPolicy(serviceType, options);
-
-            var context = HttpResiliencePolicies.CreateHttpContext(
-                onRetry: (result, delay, attempt) =>
-                {
-                    var errorMessage = GetFailureMessage(result);
-                    if (logger is not null)
-                    {
-                        LogRetry(logger, DescribeEndpoint(request.RequestUri), attempt, delay.TotalMilliseconds, serviceType, errorMessage);
-                    }
-
-                    // Record retry metrics
-                    RecordRetryMetrics(meter, serviceType, attempt, delay);
-                },
-                onCircuitBreaker: (result, state, duration) =>
-                {
-                    var errorMessage = GetFailureMessage(result);
-                    switch (state)
-                    {
-                        case CircuitState.Open:
-                            if (logger is not null)
-                            {
-                                LogCircuitOpened(logger, serviceType, duration.TotalMilliseconds, errorMessage);
-                            }
-
-                            break;
-                        case CircuitState.HalfOpen:
-                            if (logger is not null)
-                            {
-                                LogCircuitHalfOpen(logger, serviceType);
-                            }
-
-                            break;
-                        case CircuitState.Closed:
-                            if (logger is not null)
-                            {
-                                LogCircuitClosed(logger, serviceType);
-                            }
-
-                            break;
-                    }
-
-                    // Record circuit breaker metrics
-                    RecordCircuitBreakerMetrics(meter, serviceType, state);
-                });
-
-            // Attach the context to the request: PolicyHttpMessageHandler executes the policy with
-            // the request's own context, so without this the retry/circuit-breaker callbacks above
-            // are never invoked and resilience events go unlogged.
-            request.SetPolicyExecutionContext(context);
-
+            var policy = HttpResiliencePolicies.GetHttpPolicy(serviceType, request.RequestUri, options);
+            var context = CreateResilienceContext(new ResilienceContextTarget(request.RequestUri, serviceType)
+            {
+                Logger = logger,
+                Meter = meter,
+            });
+            AttachPolicyExecutionContext(request, context);
             return policy;
         });
+    }
+
+    private readonly record struct ResilienceContextTarget(Uri? RequestUri, string ServiceType)
+    {
+        public ILogger? Logger { get; init; }
+        public object? Meter { get; init; }
+    }
+
+    private static Context CreateResilienceContext(ResilienceContextTarget target)
+    {
+        return HttpResiliencePolicies.CreateHttpContext(
+            onRetry: (result, delay, attempt) =>
+            {
+                var errorMessage = GetFailureMessage(result);
+                if (target.Logger is not null)
+                {
+                    LogRetry(target.Logger, DescribeEndpoint(target.RequestUri), attempt, delay.TotalMilliseconds, target.ServiceType, errorMessage);
+                }
+
+                RecordRetryMetrics(target.Meter, target.ServiceType, attempt, delay);
+            },
+            onCircuitBreaker: (result, state, duration) =>
+            {
+                if (target.Logger is not null)
+                {
+                    LogCircuitStateChange(target.Logger, target.ServiceType, new CircuitStateTransition(state, duration, result));
+                }
+
+                RecordCircuitBreakerMetrics(target.Meter, target.ServiceType, state);
+            });
+    }
+
+    private readonly record struct CircuitStateTransition(
+        CircuitState State,
+        TimeSpan Duration,
+        DelegateResult<HttpResponseMessage> Result);
+
+    private static void LogCircuitStateChange(
+        ILogger logger,
+        string serviceType,
+        CircuitStateTransition transition)
+    {
+        switch (transition.State)
+        {
+            case CircuitState.Open:
+                LogCircuitOpened(logger, serviceType, transition.Duration.TotalMilliseconds, GetFailureMessage(transition.Result));
+                break;
+            case CircuitState.HalfOpen:
+                LogCircuitHalfOpen(logger, serviceType);
+                break;
+            case CircuitState.Closed:
+                LogCircuitClosed(logger, serviceType);
+                break;
+        }
+    }
+
+    // PolicyHttpMessageHandler captures the request's context before it selects the policy,
+    // so the callbacks are merged into that context rather than replacing it; otherwise the
+    // retry/circuit-breaker callbacks above are never invoked and resilience events go unlogged.
+    private static void AttachPolicyExecutionContext(HttpRequestMessage request, Context context)
+    {
+        if (request.GetPolicyExecutionContext() is { } requestContext)
+        {
+            foreach (var (key, value) in context)
+            {
+                requestContext[key] = value;
+            }
+        }
+        else
+        {
+            request.SetPolicyExecutionContext(context);
+        }
     }
 
     [LoggerMessage(
@@ -165,11 +194,11 @@ public static partial class HttpClientResilienceExtensions
             ? requestUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)
             : "unknown endpoint";
 
-    private static string GetFailureMessage(DelegateResult<HttpResponseMessage> result)
+    internal static string GetFailureMessage(DelegateResult<HttpResponseMessage> result)
     {
         if (result.Exception is not null)
         {
-            return result.Exception.Message;
+            return DiagnosticTextRedactor.ScrubText(result.Exception.Message);
         }
 
         if (result.Result is not null)

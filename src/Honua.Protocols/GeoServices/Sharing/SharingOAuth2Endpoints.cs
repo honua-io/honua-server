@@ -8,6 +8,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.MultiTenancy;
@@ -31,7 +32,8 @@ internal static class SharingOAuth2Endpoints
             // NoCache is required: every route in this group either issues or
             // consumes a caller-bound credential, so none of the responses is a pure
             // function of the request URL the shared output cache keys on.
-            .CacheOutput(static policy => policy.NoCache());
+            .CacheOutput(static policy => policy.NoCache())
+            .AddEndpointFilter(EnforcePortalOAuth2GateAsync);
 
         oauthGroup.MapGet(PortalOAuthRoutes.AuthorizePath, HandleAuthorizeAsync)
             .WithMetadata(new HeadRequestRejectedEndpointMetadata([HttpMethods.Get]))
@@ -118,6 +120,37 @@ internal static class SharingOAuth2Endpoints
             .WithRouteAgentRule("Changes nothing.");
 
         return endpoints;
+    }
+
+    internal static async ValueTask<object?> EnforcePortalOAuth2GateAsync(
+        EndpointFilterInvocationContext invocationContext,
+        EndpointFilterDelegate next)
+    {
+        var context = invocationContext.HttpContext;
+        var tokenOptions = context.RequestServices.GetService<IOptions<PortalTokenAuthenticationOptions>>()?.Value;
+        if (tokenOptions is not { Enabled: true })
+        {
+            return StandardErrorHelpers.CreateNotFound(context, "Portal OAuth2 is disabled.");
+        }
+
+        var logger = context.RequestServices.GetRequiredService<ILogger<SharingRestLog>>();
+        var entitlementFailure = LicenseGate.RequireEntitlement(
+            context,
+            SharingRestEndpoints.EntitlementKey,
+            SharingRestEndpoints.EntitlementFeatureName,
+            logger);
+        if (entitlementFailure is not null)
+        {
+            return entitlementFailure;
+        }
+
+        if (tokenOptions.RequireHttps && !context.Request.IsHttps)
+        {
+            PortalTokenLog.TokenIssuanceRejected(logger, "https required");
+            return StandardErrorHelpers.CreateForbidden(context, "OAuth2 endpoints require a secure (HTTPS) transport.");
+        }
+
+        return await next(invocationContext).ConfigureAwait(false);
     }
 
     private static async Task<IResult> HandleRevokeAsync(
@@ -472,7 +505,7 @@ internal static class SharingOAuth2Endpoints
             RefreshToken = result.RefreshToken,
             Scope = result.Scope,
             Username = result.Username,
-            Ssl = true,
+            Ssl = context.Request.IsHttps,
         };
 
         return Results.Json(response, SharingRestJsonContext.Default.OAuth2TokenResponse, contentType: JsonContentType);

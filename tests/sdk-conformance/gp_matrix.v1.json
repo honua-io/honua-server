@@ -1,0 +1,286 @@
+{
+  "$schema": "./gp_matrix.schema.json",
+  "version": "1.0.0",
+  "service": "sdk_conformance_gp",
+  "requiredDefectClasses": [
+    "position-differs-from-id",
+    "projected-crs",
+    "filter-and-selection",
+    "two-filters",
+    "join-with-carried-fields",
+    "empty-result"
+  ],
+  "sdks": {
+    "dotnet": { "required": true },
+    "python": { "required": true },
+    "js": { "required": false, "reason": "The SDK has no geoprocessing package" },
+    "mobile": { "required": false, "reason": "The SDK has no geoprocessing package" }
+  },
+  "layers": [
+    { "id": 72101, "order": 2, "name": "gp_points", "srid": 4326, "rowCount": 60, "permanentFilter": "visibility = 'public'" },
+    { "id": 72102, "order": 0, "name": "gp_zones_utm", "srid": 26904, "rowCount": 6 },
+    { "id": 72103, "order": 1, "name": "gp_zones_north_first", "srid": 3851, "rowCount": 4 },
+    { "id": 72104, "order": 5, "name": "gp_editable", "srid": 4326, "rowCount": 20 }
+  ],
+  "tools": [
+    {
+      "processId": "analytics.buffer-aggregate",
+      "executionKind": "job",
+      "layerParameters": ["layerId"],
+      "defectClasses": ["position-differs-from-id", "projected-crs", "filter-and-selection", "two-filters", "empty-result"],
+      "cases": [
+        {
+          "name": "filtered_points_buffer_aggregate",
+          "layer": "gp_points",
+          "defectClasses": ["position-differs-from-id", "filter-and-selection", "two-filters"],
+          "parameters": { "distance": 25, "unit": "meters", "dissolve": false, "where": "amount >= 40" },
+          "expectedKey": "tools.bufferAggregate.filtered",
+          "emptyResult": false
+        },
+        {
+          "name": "projected_zones_buffer_aggregate",
+          "layer": "gp_zones_utm",
+          "defectClasses": ["position-differs-from-id", "projected-crs"],
+          "parameters": { "distance": 50, "unit": "meters", "dissolve": true, "groupByFields": ["active"] },
+          "expectedKey": "tools.bufferAggregate.projected",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_buffer_aggregate",
+          "layer": "gp_points",
+          "defectClasses": ["empty-result"],
+          "parameters": { "distance": 25, "unit": "meters", "dissolve": false, "where": "amount > 999999" },
+          "expectedKey": "tools.bufferAggregate.empty",
+          "emptyResult": true
+        }
+      ]
+    },
+    {
+      "processId": "analytics.spatial-join",
+      "executionKind": "job",
+      "layerParameters": ["layerId", "joinLayerId"],
+      "defectClasses": ["position-differs-from-id", "projected-crs", "two-filters", "join-with-carried-fields", "empty-result"],
+      "cases": [
+        {
+          "name": "join_points_to_active_zones_with_carried_fields",
+          "layer": "gp_points",
+          "joinLayer": "gp_zones_utm",
+          "defectClasses": ["position-differs-from-id", "projected-crs", "two-filters", "join-with-carried-fields"],
+          "parameters": { "predicate": "intersects", "joinWhere": "active = true", "carryFields": ["zone_code", "zone_label"] },
+          "expectedKey": "tools.spatialJoin.activeCarried",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_spatial_join",
+          "layer": "gp_points",
+          "joinLayer": "gp_zones_utm",
+          "defectClasses": ["empty-result"],
+          "parameters": { "predicate": "intersects", "joinWhere": "weight > 999999", "carryFields": ["zone_code"] },
+          "expectedKey": "tools.spatialJoin.empty",
+          "emptyResult": true
+        }
+      ]
+    },
+    {
+      "processId": "conversion.feature-project",
+      "executionKind": "job",
+      "layerParameters": ["layerId"],
+      "defectClasses": ["position-differs-from-id", "projected-crs", "empty-result"],
+      "cases": [
+        {
+          "name": "project_north_first_to_wgs84",
+          "layer": "gp_zones_north_first",
+          "defectClasses": ["position-differs-from-id", "projected-crs"],
+          "parameters": { "targetSrid": 4326 },
+          "expectedKey": "tools.featureProject.northFirstTo4326",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_feature_project",
+          "layer": "gp_points",
+          "defectClasses": ["empty-result"],
+          "parameters": { "targetSrid": 26904, "where": "amount > 999999" },
+          "expectedKey": "tools.featureProject.empty",
+          "emptyResult": true
+        }
+      ]
+    },
+    {
+      "processId": "data-management.copy-features",
+      "executionKind": "job",
+      "layerParameters": ["sourceLayerId"],
+      "defectClasses": ["position-differs-from-id", "filter-and-selection", "two-filters", "empty-result"],
+      "cases": [
+        {
+          "name": "copy_filtered_selection",
+          "layer": "gp_points",
+          "defectClasses": ["position-differs-from-id", "filter-and-selection", "two-filters"],
+          "parameters": { "where": "amount >= 40", "objectIds": [721100001, 721100002, 721100003, 721100004, 721100005, 721100006, 721100007, 721100008, 721100009, 721100010] },
+          "expectedKey": "tools.copyFeatures.filteredSelection",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_copy_features",
+          "layer": "gp_points",
+          "defectClasses": ["empty-result"],
+          "parameters": { "where": "amount > 999999" },
+          "expectedKey": "tools.copyFeatures.empty",
+          "emptyResult": true
+        }
+      ]
+    },
+    {
+      "processId": "enrichment.enrich",
+      "executionKind": "job",
+      "layerParameters": ["layerId"],
+      "defectClasses": ["position-differs-from-id", "projected-crs", "two-filters", "join-with-carried-fields", "empty-result"],
+      "cases": [
+        {
+          "name": "enrich_filtered_points_from_zones",
+          "layer": "gp_points",
+          "joinLayer": "gp_zones_utm",
+          "defectClasses": ["position-differs-from-id", "projected-crs", "two-filters", "join-with-carried-fields"],
+          "parameters": { "predicate": "intersects", "where": "amount >= 40", "outputFields": ["zone_code", "weight"] },
+          "expectedKey": "tools.enrich.filteredZones",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_enrich",
+          "layer": "gp_points",
+          "joinLayer": "gp_zones_utm",
+          "defectClasses": ["empty-result"],
+          "parameters": { "predicate": "intersects", "where": "amount > 999999", "outputFields": ["zone_code"] },
+          "expectedKey": "tools.enrich.empty",
+          "emptyResult": true
+        }
+      ]
+    },
+    {
+      "processId": "generalization.dissolve",
+      "executionKind": "job",
+      "layerParameters": ["layerId"],
+      "defectClasses": ["position-differs-from-id", "projected-crs", "empty-result"],
+      "cases": [
+        {
+          "name": "dissolve_zones_by_active",
+          "layer": "gp_zones_utm",
+          "defectClasses": ["position-differs-from-id", "projected-crs"],
+          "parameters": { "groupByFields": ["active"], "dissolve": true },
+          "expectedKey": "tools.dissolve.byActive",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_dissolve",
+          "layer": "gp_zones_utm",
+          "defectClasses": ["empty-result"],
+          "parameters": { "groupByFields": ["active"], "dissolve": true, "where": "weight > 999999" },
+          "expectedKey": "tools.dissolve.empty",
+          "emptyResult": true
+        }
+      ]
+    },
+    {
+      "processId": "generalization.simplify-layer",
+      "executionKind": "job",
+      "layerParameters": ["layerId"],
+      "defectClasses": ["position-differs-from-id", "projected-crs", "empty-result"],
+      "cases": [
+        {
+          "name": "simplify_projected_zones",
+          "layer": "gp_zones_utm",
+          "defectClasses": ["position-differs-from-id", "projected-crs"],
+          "parameters": { "tolerance": 5.0, "preserveTopology": true },
+          "expectedKey": "tools.simplifyLayer.projected",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_simplify_layer",
+          "layer": "gp_zones_utm",
+          "defectClasses": ["empty-result"],
+          "parameters": { "tolerance": 5.0, "preserveTopology": true, "where": "weight > 999999" },
+          "expectedKey": "tools.simplifyLayer.empty",
+          "emptyResult": true
+        }
+      ]
+    },
+    {
+      "processId": "analytics.cluster",
+      "executionKind": "protocol",
+      "layerParameters": ["layerId"],
+      "defectClasses": ["position-differs-from-id", "filter-and-selection", "empty-result"],
+      "cases": [
+        {
+          "name": "cluster_visible_points",
+          "layer": "gp_points",
+          "defectClasses": ["position-differs-from-id", "filter-and-selection"],
+          "parameters": { "algorithm": "kmeans", "k": 3 },
+          "expectedKey": "tools.cluster.visible",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_cluster",
+          "layer": "gp_points",
+          "defectClasses": ["empty-result"],
+          "parameters": { "algorithm": "kmeans", "k": 3, "where": "amount > 999999" },
+          "expectedKey": "tools.cluster.empty",
+          "emptyResult": true
+        }
+      ]
+    },
+    {
+      "processId": "data-management.delete-features",
+      "executionKind": "protocol",
+      "layerParameters": ["layerId"],
+      "defectClasses": ["position-differs-from-id", "filter-and-selection", "empty-result"],
+      "cases": [
+        {
+          "name": "delete_closed_selected_rows",
+          "layer": "gp_editable",
+          "defectClasses": ["position-differs-from-id", "filter-and-selection"],
+          "parameters": { "where": "status = 'closed'", "objectIds": [721400001, 721400002, 721400003, 721400004, 721400005] },
+          "expectedKey": "tools.deleteFeatures.closedSelected",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_delete_features",
+          "layer": "gp_editable",
+          "defectClasses": ["empty-result"],
+          "parameters": { "where": "status = 'nonexistent'" },
+          "expectedKey": "tools.deleteFeatures.empty",
+          "emptyResult": true
+        }
+      ]
+    },
+    {
+      "processId": "data-management.calculate-field",
+      "executionKind": "protocol",
+      "layerParameters": ["layerId"],
+      "defectClasses": ["position-differs-from-id", "filter-and-selection", "empty-result"],
+      "cases": [
+        {
+          "name": "calculate_field_on_open_selected_rows",
+          "layer": "gp_editable",
+          "defectClasses": ["position-differs-from-id", "filter-and-selection"],
+          "parameters": { "fieldName": "amount", "expression": "amount + 5", "where": "status = 'open'", "objectIds": [721400001, 721400002, 721400003, 721400004, 721400005] },
+          "expectedKey": "tools.calculateField.openSelected",
+          "emptyResult": false
+        },
+        {
+          "name": "empty_calculate_field",
+          "layer": "gp_editable",
+          "defectClasses": ["empty-result"],
+          "parameters": { "fieldName": "amount", "expression": "amount + 5", "where": "status = 'nonexistent'" },
+          "expectedKey": "tools.calculateField.empty",
+          "emptyResult": true
+        }
+      ]
+    }
+  ],
+  "excluded": [
+    { "processId": "analytics.density", "tier": "native-raster-tier", "reason": "Requires the native raster worker profile." },
+    { "processId": "import.dataset", "tier": "native-raster-tier", "reason": "Optional rasterLayerId targets the native raster import tier." },
+    { "processId": "pcloud.translate", "tier": "native-raster-tier", "reason": "Requires the native point-cloud worker profile." },
+    { "processId": "raster.zonal-statistics", "tier": "native-raster-tier", "reason": "Requires the native raster worker profile." },
+    { "processId": "source.honua-layer", "tier": "workflow-only-source", "reason": "Workflow DAG source node; not directly executable over OGC API Processes." }
+  ]
+}

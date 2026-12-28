@@ -249,7 +249,11 @@ public sealed class PostgresDataSourceFactorySessionSettingsTests : IAsyncLifeti
 
         public async ValueTask DisposeAsync()
         {
-            NpgsqlConnection.ClearAllPools();
+            await using (var connection = new NpgsqlConnection(ConnectionString))
+            {
+                NpgsqlConnection.ClearPool(connection);
+            }
+
             await _fixture.ExecuteAsync($"DROP ROLE IF EXISTS {Name}");
         }
     }

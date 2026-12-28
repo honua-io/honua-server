@@ -213,6 +213,24 @@ public sealed class GeoServicesFieldDomainParserTests
         result.Domain.CodedValues[0].Name.Should().Be("UNK");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_RangeDomainWithWrongArity_LeavesRangeNull()
+    {
+        var field = ParseField("""
+            {
+              "name": "score",
+              "domain": { "type": "range", "name": "BadRange", "range": [0, 50, 100] }
+            }
+            """);
+
+        var result = GeoServicesFieldDomainParser.Parse(field);
+
+        result.Truncated.Should().BeFalse();
+        result.Domain.Should().NotBeNull();
+        result.Domain!.Range.Should().BeNull();
+    }
+
     private static JsonElement ParseField(string json)
     {
         using var document = JsonDocument.Parse(json);

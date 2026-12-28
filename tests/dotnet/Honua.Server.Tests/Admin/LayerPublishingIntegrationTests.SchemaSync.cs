@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 
@@ -71,6 +72,56 @@ public sealed partial class LayerPublishingIntegrationTests
         Names(addData.GetProperty("addedFields")).Should().Equal("residents");
         Names(addData.GetProperty("unpublishedSourceColumns")).Should().BeEmpty();
         (await PublishedFieldTypesAsync())["residents"].Should().Be("esriFieldTypeInteger");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
+    [Endpoint("POST /api/v1/admin/metadata/layers/{storageLayerId}/sync-schema")]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers/{storageLayerId}/features/refresh")]
+    public async Task RefreshAndSchemaSync_NonSpatialPublishedTable_SucceedsWithout404()
+    {
+        var tableName = await PublishNonSpatialTableAsync();
+
+        using var refresh = await _client.PostAsync(FeatureRefreshPath, content: null);
+        refresh.StatusCode.Should().Be(HttpStatusCode.OK, await refresh.Content.ReadAsStringAsync());
+
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"ALTER TABLE public.{tableName} ALTER COLUMN score TYPE text USING score::text;");
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"ALTER TABLE public.{tableName} ADD COLUMN note text;");
+
+        using var sync = await _client.PostAsync($"/api/v1/admin/metadata/layers/{_layerId}/sync-schema", content: null);
+        var syncBody = await sync.Content.ReadAsStringAsync();
+        sync.StatusCode.Should().Be(HttpStatusCode.OK, syncBody);
+        using var document = JsonDocument.Parse(syncBody);
+        var data = document.RootElement.GetProperty("data");
+        Names(data.GetProperty("updatedFields")).Should().Equal("score");
+        Names(data.GetProperty("unpublishedSourceColumns")).Should().Equal("note");
+        (await PublishedFieldTypesAsync())["score"].Should().Be("esriFieldTypeString");
+    }
+
+    private async Task<string> PublishNonSpatialTableAsync()
+    {
+        var tableName = $"non_spatial_{Guid.NewGuid():N}"[..24];
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"CREATE TABLE public.{tableName} (id integer PRIMARY KEY, label text NOT NULL, score integer);");
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"INSERT INTO public.{tableName} (id, label, score) VALUES (1, 'alpha', 10), (2, 'beta', 20);");
+
+        var published = await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = _schema,
+            Table = tableName,
+            LayerName = $"Table {tableName}",
+            Description = "Non-spatial table refresh and schema sync",
+            PrimaryKey = "id",
+            Fields = ["id", "label", "score"],
+            ServiceName = _serviceName,
+            Enabled = true
+        });
+        TrackPublishedLayer(published);
+        return tableName;
     }
 
     private static StringContent JsonBody(string json) => new(json, Encoding.UTF8, "application/json");

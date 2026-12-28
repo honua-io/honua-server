@@ -53,6 +53,10 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-router-fixtures.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-router-fixtures.py
   run_fixture scripts-python-tests "${PYTHON_BIN}" scripts/ci/check-scripts-python-tests.py
   run_fixture scripts-python-tests-self-test "${PYTHON_BIN}" scripts/ci/check-scripts-python-tests.test.py
+  run_fixture scripts-js-shell-tests "${PYTHON_BIN}" scripts/ci/check-scripts-js-shell-tests.py
+  run_fixture scripts-js-shell-tests-self-test "${PYTHON_BIN}" scripts/ci/check-scripts-js-shell-tests.test.py
+  run_fixture required-env-switches "${PYTHON_BIN}" scripts/ci/check-required-env-switches.py
+  run_fixture required-env-switches-self-test "${PYTHON_BIN}" scripts/ci/check-required-env-switches.test.py
   run_fixture generated-file-ownership "${PYTHON_BIN}" scripts/ci/check-generated-file-ownership.test.py
   run_fixture workflow-inventory "${PYTHON_BIN}" scripts/ci/generate-workflow-inventory.test.py
   run_fixture codeql-pr-paths "${PYTHON_BIN}" scripts/ci/codeql-pr-paths.test.py
@@ -93,7 +97,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture ci-check-retired-terms "${PYTHON_BIN}" -m unittest discover -s scripts/ci/tests -p 'test_check_retired_terms.py' -v
   run_fixture conformance-edr-diagnostic "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/edr/tests -p 'test_edr_diagnostic.py' -v
   run_fixture conformance-geozarr-profile "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/geozarr -p 'test_validate_geozarr_profile.py' -v
-  run_fixture docker-day2-chaos-and-recovery "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_day2_chaos_and_recovery.py' -v
+  run_fixture docker-day2-chaos-and-recovery "${PYTHON_BIN}" -m unittest discover -s scripts/docker/retired/day2-chaos -p 'test_day2_chaos_and_recovery.py' -v
   run_fixture docker-deterministic-aot-failure "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_is_deterministic_aot_failure.py' -v
   run_fixture docker-production-compose "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_production_compose.py' -v
 fi

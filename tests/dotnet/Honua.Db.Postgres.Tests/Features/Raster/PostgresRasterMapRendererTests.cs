@@ -1,9 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using System.IO.Compression;
+using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
@@ -87,11 +90,61 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
             result.Width.Should().Be(1);
             result.Height.Should().Be(1);
             result.Srid.Should().Be(4326);
+            DecodeSingleGrayscalePngPixel(result.Data).Should().Be(
+                11, "the February raster (value 11) must be selected instead of March (value 22)");
         }
         finally
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    private static byte DecodeSingleGrayscalePngPixel(byte[] png)
+    {
+        png.Take(8).Should().Equal(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A);
+        var (width, height, bitDepth, colourType, idatBytes) = ParsePngHeaderAndIdat(png);
+        width.Should().Be(1);
+        height.Should().Be(1);
+        bitDepth.Should().Be(8);
+        colourType.Should().Be(0);
+        using var idat = new MemoryStream(idatBytes);
+        using var zlib = new ZLibStream(idat, CompressionMode.Decompress);
+        var raw = new byte[2];
+        zlib.ReadExactly(raw);
+        raw[0].Should().Be(0, "1x1 uncompressed row uses filter type None");
+        return raw[1];
+    }
+
+    private static (int Width, int Height, byte BitDepth, byte ColourType, byte[] Idat) ParsePngHeaderAndIdat(byte[] png)
+    {
+        int pos = 8, width = 0, height = 0;
+        byte bitDepth = 0, colourType = 0;
+        using var idat = new MemoryStream();
+        while (pos + 8 <= png.Length)
+        {
+            var length = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(pos, 4));
+            var type = Encoding.ASCII.GetString(png, pos + 4, 4);
+            var data = png.AsSpan(pos + 8, length);
+            if (type == "IHDR")
+            {
+                width = BinaryPrimitives.ReadInt32BigEndian(data[..4]);
+                height = BinaryPrimitives.ReadInt32BigEndian(data[4..8]);
+                bitDepth = data[8];
+                colourType = data[9];
+            }
+            else if (type == "IDAT")
+            {
+                idat.Write(data);
+            }
+            else if (type == "IEND")
+            {
+                break;
+            }
+
+            pos += 12 + length;
+        }
+
+        return (width, height, bitDepth, colourType, idat.ToArray());
     }
 
     [IntegrationTest]
@@ -316,6 +369,70 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
         => (await CountFourBandCollectionMapBandsAsync(RecordFourthBandAsAlphaSql)).Should().Be(4);
 
     private const string RecordFourthBandAsAlphaSql = "UPDATE raster_data SET fourth_band_is_alpha = TRUE";
+
+    [IntegrationTest]
+    public async Task RenderCollectionMapAsync_SixteenBitWithStats_AppliesDefaultDisplayStretch()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
+        try
+        {
+            await SeedSixteenBitRasterWithStatsAsync(schemaName);
+            var map = await CreateRenderer(schemaName).RenderCollectionMapAsync(LayerId, new MapRenderRequest
+            {
+                BoundingBox = [0d, 0d, 1d, 1d],
+                BoundingBoxCrs = 4326,
+                Crs = 4326,
+                Width = 1,
+                Height = 1,
+                Format = RasterFormat.PNG
+            });
+
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var read = connection.CreateCommand();
+            read.CommandText = "SELECT ST_Value(ST_FromGDALRaster(@png), 1, 1, 1)";
+            read.Parameters.AddWithValue("png", map.Data);
+            var pixel = Convert.ToDouble(await read.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+            pixel.Should().BeApproximately(127.5, 1.5,
+                "16-bit value 1000 with layer range [0..2000] must stretch into 8-bit PNG instead of rendering near black");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task SeedSixteenBitRasterWithStatsAsync(string schemaName)
+    {
+        await CreateRasterTableAsync(schemaName);
+        await fixture.ExecuteAsync("""
+            CREATE TABLE IF NOT EXISTS raster_statistics (
+                raster_data_id BIGINT NOT NULL,
+                band_number INTEGER NOT NULL,
+                min_value DOUBLE PRECISION,
+                max_value DOUBLE PRECISION,
+                mean_value DOUBLE PRECISION,
+                std_dev DOUBLE PRECISION,
+                valid_pixel_count BIGINT,
+                nodata_pixel_count BIGINT,
+                computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
+            );
+            """, schemaName);
+        await using var conn = await fixture.GetConnectionAsync(schemaName);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            WITH ins AS (
+                SELECT insert_raster_data(@layerId, 'u16', ST_AddBand(
+                    ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326),
+                    '16BUI'::text, 1000, NULL)) AS id
+            )
+            INSERT INTO raster_statistics
+                (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
+            SELECT id, 1, 0, 2000, 1000, 0, 1, 0 FROM ins;
+            """;
+        cmd.Parameters.AddWithValue("layerId", LayerId);
+        await cmd.ExecuteNonQueryAsync();
+    }
 
     private async Task<int> CountFourBandCollectionMapBandsAsync(params string[] rasterUpdates)
     {

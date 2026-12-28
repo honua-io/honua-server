@@ -60,7 +60,7 @@ internal sealed class OgcMapsTileSetHandler
             var relativeTilesListPath = $"/ogc/maps/collections/{collectionId}/map/tiles";
             var tilesListPath = BuildPath(basePathPrefix, relativeTilesListPath);
             var tileMatrixSetBasePath = BuildPath(basePathPrefix, "/ogc/tiles/tileMatrixSets");
-            var includeOgcTilesLinks = IsOgcApiTilesEnabled(service);
+            var includeOgcTilesLinks = IsOgcApiTilesEnabled(service, collection.Source?.Publication);
             var tileSets = BuildTileSets((layerId, collectionId), resource.Metadata.Name, basePathPrefix, tileMatrixSetBasePath, includeOgcTilesLinks);
 
             var response = new TileSetsList
@@ -132,7 +132,7 @@ internal sealed class OgcMapsTileSetHandler
 
             var basePathPrefix = ResolveBasePathPrefix(context);
             var tileMatrixSetBasePath = BuildPath(basePathPrefix, "/ogc/tiles/tileMatrixSets");
-            var includeOgcTilesLinks = IsOgcApiTilesEnabled(service);
+            var includeOgcTilesLinks = IsOgcApiTilesEnabled(service, collection.Source?.Publication);
             var tileSet = BuildTileSets((layerId, collectionId), resource.Metadata.Name, basePathPrefix, tileMatrixSetBasePath, includeOgcTilesLinks)
                 .FirstOrDefault(candidate => string.Equals(
                     candidate.TileMatrixSetId,
@@ -264,7 +264,7 @@ internal sealed class OgcMapsTileSetHandler
             ? relativePath
             : $"{basePathPrefix}{relativePath}";
 
-    private static bool IsOgcApiTilesEnabled(MetadataV2Service? service)
-        => ServiceProtocols.IsProtocolEnabled(service, OgcApiTilesProtocol);
+    private static bool IsOgcApiTilesEnabled(MetadataV2Service? service, MetadataV2Layer? publication)
+        => ServiceProtocols.IsProtocolEnabled(service, publication, OgcApiTilesProtocol);
 
 }

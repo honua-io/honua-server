@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 
 namespace Honua.Core.Features.ControlPlane.Domain;
 
@@ -201,6 +202,14 @@ public sealed record OperationAuditInfo
     public IReadOnlyList<string> ApprovalReasonCodes { get; init; } = [];
 
     public CustomCodeOwnerScope? CustomCodeOwnerScope { get; init; }
+
+    // Binds the stored custom-code owner scope to this operation with the shared key ring, so an edited record is not trusted.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CustomCodeOwnerScopeSeal { get; init; }
+
+    // A stored custom-code owner scope whose seal did not verify on this node. It is not used, and is written back unchanged.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CustomCodeOwnerScope? UnverifiedCustomCodeOwnerScope { get; init; }
 
     public JobSecurityContext? SubmitterSecurityContext { get; init; }
 
@@ -749,6 +758,8 @@ public sealed record BatchComputeSubmissionResult
     public string? Message { get; init; }
 
     public IReadOnlyDictionary<string, string>? ResolvedParameters { get; init; }
+
+    public RasterBatchCostMetadata? BatchTelemetry { get; init; }
 }
 
 public sealed record BatchComputeObservation
@@ -765,4 +776,6 @@ public sealed record BatchComputeObservation
     public double? PercentComplete { get; init; }
 
     public string? Message { get; init; }
+
+    public RasterBatchCostMetadata? BatchTelemetry { get; init; }
 }

@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Honua.Ai.Catalog;
@@ -250,17 +249,21 @@ internal sealed class DeploymentCapabilityRouteCatalog
 
 internal sealed class ManifestRoutedCapabilityIndex
 {
-    private const string CrosswalkResourceName = "Honua.Server.DeploymentProfiles.capability-manifest-crosswalk.v1.json";
-
     private readonly IReadOnlySet<string> _routed;
     private readonly Dictionary<string, string?> _byManifestId;
 
-    public ManifestRoutedCapabilityIndex(DeploymentCapabilityRouteCatalog routes)
+    public ManifestRoutedCapabilityIndex(
+        DeploymentCapabilityRouteCatalog routes,
+        CapabilityProjectionCatalog projection)
     {
         ArgumentNullException.ThrowIfNull(routes);
+        ArgumentNullException.ThrowIfNull(projection);
         _routed = routes.RoutedCapabilities;
-        _byManifestId = LoadCrosswalk();
+        Projection = projection;
+        _byManifestId = BuildManifestMap(projection);
     }
+
+    public CapabilityProjectionCatalog Projection { get; }
 
     public bool TryGetRoutedCapability(string manifestId, out string capability)
     {
@@ -286,41 +289,28 @@ internal sealed class ManifestRoutedCapabilityIndex
         return false;
     }
 
-    private static Dictionary<string, string?> LoadCrosswalk()
+    private static Dictionary<string, string?> BuildManifestMap(CapabilityProjectionCatalog projection)
     {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(CrosswalkResourceName)
-            ?? throw new InvalidOperationException($"Embedded capability manifest crosswalk '{CrosswalkResourceName}' was not found.");
-        using var document = JsonDocument.Parse(stream);
         var byId = new Dictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var entry in document.RootElement.GetProperty("entries").EnumerateArray())
+        foreach (var entry in projection.ManifestEntries)
         {
-            var manifestId = entry.GetProperty("manifestId").GetString();
-            if (string.IsNullOrWhiteSpace(manifestId))
+            if (string.IsNullOrWhiteSpace(entry.ManifestId))
             {
-                throw new InvalidOperationException("Embedded capability manifest crosswalk contains an entry with no manifest id.");
+                throw new InvalidOperationException("Capability projection contains an entry with no manifest id.");
             }
 
-            string? capability = null;
-            if (entry.TryGetProperty("capability", out var capabilityValue) && capabilityValue.ValueKind == JsonValueKind.String)
-            {
-                capability = capabilityValue.GetString();
-            }
-
-            var resolution = entry.TryGetProperty("resolution", out var resolutionValue) && resolutionValue.ValueKind == JsonValueKind.String
-                ? resolutionValue.GetString()
-                : null;
             // Entitlement resolution names a license key, not the routes this manifest id occupies.
             // security.mtls is licensed by identity.mtls-client-certificate, which owns only the
             // certificate-management routes. Omitting that key 404s those routes, but
             // client-certificate enforcement still applies to admin routes the profile keeps.
-            if (string.Equals(resolution, "entitlement", StringComparison.Ordinal)
-                && string.Equals(manifestId, "security.mtls", StringComparison.Ordinal))
+            if (string.Equals(entry.Resolution, "entitlement", StringComparison.Ordinal)
+                && string.Equals(entry.ManifestId, "security.mtls", StringComparison.Ordinal))
             {
-                byId[manifestId] = null;
+                byId[entry.ManifestId] = null;
                 continue;
             }
 
-            byId[manifestId] = string.IsNullOrWhiteSpace(capability) ? null : capability;
+            byId[entry.ManifestId] = string.IsNullOrWhiteSpace(entry.CapabilityKey) ? null : entry.CapabilityKey;
         }
 
         return byId;

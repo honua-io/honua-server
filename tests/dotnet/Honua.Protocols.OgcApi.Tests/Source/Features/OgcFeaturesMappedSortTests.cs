@@ -363,6 +363,45 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         await AssertDocumentIdAsync(client, sort, expected);
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_ShadowedPublicSortKeyWithMaskedPhysicalSibling_SortsAndFiltersByPublishedColumn()
+    {
+        await _fixture.Postgres.ExecuteAsync($"""
+            ALTER TABLE {Table} ADD COLUMN priority integer, ADD COLUMN display_priority integer;
+            UPDATE {Table} SET priority = objectid, display_priority = 3 - objectid;
+            """, _fixture.CurrentSchema!);
+        BindSource(
+            new MetadataV2Field { Name = "staff_priority", SourceColumn = "priority", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "priority", SourceColumn = "display_priority", Type = MetadataV2FieldType.Integer });
+
+        _masks.Names = ["staff_priority"];
+        using var client = _fixture.CreateClient();
+        using var asc = JsonDocument.Parse(await client.GetStringAsync(Page + "priority"));
+        var ascFeature = asc.RootElement.GetProperty("features").EnumerateArray().Single();
+        ascFeature.GetProperty("id").GetInt64().Should().Be(2);
+        ascFeature.GetProperty("properties").GetProperty("priority").GetInt32().Should().Be(1);
+        ascFeature.GetProperty("properties").TryGetProperty("staff_priority", out _).Should().BeFalse();
+
+        using var filtered = JsonDocument.Parse(await client.GetStringAsync(
+            "/ogc/features/collections/1/items?f=json&limit=10&filter=priority=1&sortby=priority"));
+        filtered.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(1);
+        filtered.RootElement.GetProperty("features").EnumerateArray().Single().GetProperty("id").GetInt64().Should().Be(2);
+
+        using var maskedSort = await client.GetAsync(Page + "staff_priority");
+        maskedSort.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        _masks.Names = ["priority"];
+        using var maskedPublishedSort = await client.GetAsync(Page + "priority");
+        maskedPublishedSort.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        using var visibleSibling = JsonDocument.Parse(await client.GetStringAsync(Page + "staff_priority"));
+        var siblingFeature = visibleSibling.RootElement.GetProperty("features").EnumerateArray().Single();
+        siblingFeature.GetProperty("id").GetInt64().Should().Be(1);
+        siblingFeature.GetProperty("properties").GetProperty("staff_priority").GetInt32().Should().Be(1);
+        siblingFeature.GetProperty("properties").TryGetProperty("priority", out _).Should().BeFalse();
+    }
+
     private void BindDocumentSource()
     {
         var graph = ProviderSmokeGraph.Build(Table, "unregistered", "postgis");

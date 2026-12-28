@@ -13,7 +13,6 @@ using static Honua.Tests.Shared.StagedUploadAssertions;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
-[Collection("Unit")]
 public sealed class LocalStagedContentStoreTests : StagedContentStoreContractTests, IDisposable
 {
     private const int DiskFullErrno = 28;

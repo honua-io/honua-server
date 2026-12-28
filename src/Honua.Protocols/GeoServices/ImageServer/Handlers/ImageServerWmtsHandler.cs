@@ -187,12 +187,8 @@ internal sealed class ImageServerWmtsHandler(
 
         if (string.Equals(request, "GetFeatureInfo", StringComparison.OrdinalIgnoreCase))
         {
-            return await HandleGetFeatureInfoAsync(
-                context,
-                layerId,
-                advertisedLayerIdentifier,
-                publicationId,
-                cancellationToken).ConfigureAwait(false);
+            return await HandleGetFeatureInfoSafelyAsync(
+                context, (new(layerId, publicationId), advertisedLayerIdentifier), cancellationToken).ConfigureAwait(false);
         }
 
         return CreateExceptionReport(
@@ -484,6 +480,34 @@ internal sealed class ImageServerWmtsHandler(
 
         var supported = string.Join(", ", new[] { TileMatrixSet }.Concat(enabled.Select(g => g.Entry.Id)));
         return $"Supported TILEMATRIXSET values are {supported}.";
+    }
+
+    private async Task<IResult> HandleGetFeatureInfoSafelyAsync(
+        HttpContext context,
+        (WmtsLayerReference Layer, string Identifier) target,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await HandleGetFeatureInfoAsync(
+                context,
+                target.Layer.LayerId,
+                target.Identifier,
+                target.Layer.PublicationId,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return CreateExceptionReport(
+                "NoApplicableCode",
+                "GetFeatureInfo",
+                "An error occurred while retrieving feature info.",
+                StatusCodes.Status500InternalServerError);
+        }
     }
 
     private async Task<IResult> HandleGetFeatureInfoAsync(
@@ -1174,7 +1198,7 @@ internal sealed class ImageServerWmtsHandler(
     private static string FormatScaleDenominator(double value)
         => value.ToString("0.###############", CultureInfo.InvariantCulture);
 
-    private static IResult CreateExceptionReport(string code, string locator, string text, int statusCode)
+    internal static IResult CreateExceptionReport(string code, string locator, string text, int statusCode)
         => OwsExceptionReport.CreateXmlResult(
             OwsExceptionEnvelope.Ows11,
             new OwsExceptionPayload(code, text) { Locator = locator },

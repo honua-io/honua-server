@@ -120,6 +120,45 @@ public sealed class PostgresOperationSecretStoreTests(DatabaseFixtureAdapter dat
         store.Consume(reference, binding).Should().BeNull();
     }
 
+    [IntegrationTest]
+    public async Task ReadAndConsume_SwappedCiphertextFromAnotherRow_ThrowsCryptographicException()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateSecretStore(_keyRing);
+        var victimBinding = new OperationSecretBinding("opi-victim", OperationId, "alice", "tenant-a");
+        var attackerBinding = new OperationSecretBinding("opi-attacker", OperationId, "bob", "tenant-b");
+        var victimRef = store.Store(victimBinding, "password", "victim-secret");
+        var attackerRef = store.Store(attackerBinding, "password", "attacker-secret");
+
+        await harness.ExecuteAsync(
+            $"""
+            UPDATE {harness.Table("operation_secrets")} AS attacker
+            SET protected_value = victim.protected_value
+            FROM {harness.Table("operation_secrets")} AS victim
+            WHERE attacker.reference_id = @attacker_id AND victim.reference_id = @victim_id
+            """,
+            new NpgsqlParameter("attacker_id", attackerRef.ReferenceId),
+            new NpgsqlParameter("victim_id", victimRef.ReferenceId));
+
+        Assert.ThrowsAny<CryptographicException>(() => store.Read(attackerRef, attackerBinding));
+        Assert.ThrowsAny<CryptographicException>(() => store.Consume(attackerRef, attackerBinding));
+        store.Consume(victimRef, victimBinding).Should().Be("victim-secret");
+    }
+
+    [IntegrationTest]
+    public async Task Consume_WrongSecretName_ReturnsNullAndKeepsTheSecret()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateSecretStore(_keyRing);
+        var binding = new OperationSecretBinding(InstanceId, OperationId, PrincipalId, TenantId);
+        var reference = store.Store(binding, "password", SecretValue);
+        var wrongName = reference with { Name = "other-secret" };
+
+        store.Consume(wrongName, binding).Should().BeNull();
+
+        store.Consume(reference, binding).Should().Be(SecretValue);
+    }
+
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
         => ControlPlaneStateHarness.CreateAsync(database, nameof(PostgresOperationSecretStoreTests));
 

@@ -193,11 +193,21 @@ public sealed class FeatureServerTemporalExtentEndpointTests : IAsyncLifetime
         // SDK clients can pass a parameter unconditionally.
         await ClearLayerTemporalAsync();
 
+        var baseline = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=1%3D1&f=json");
+        baseline.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var baselineDoc = JsonDocument.Parse(await baseline.Content.ReadAsStringAsync());
+        var expectedCount = baselineDoc.RootElement.GetProperty("features").GetArrayLength();
+        expectedCount.Should().BeGreaterThan(0);
+
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query"
             + "?time=null,null&f=json");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(expectedCount);
     }
 
     [IntegrationTest]

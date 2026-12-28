@@ -191,7 +191,7 @@ services:
 volumes:
   postgres_data:
   honua_storage:
-    name: "${HONUA_STORAGE_VOLUME_NAME:-honua_storage}"
+    name: "${HONUA_STORAGE_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_honua_storage}"
   honua_logs:
   honua_cache:
   dotnet_diagnostics:

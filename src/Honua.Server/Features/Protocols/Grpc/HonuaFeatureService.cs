@@ -53,8 +53,13 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         "/DownloadReplicaPage",
     ];
 
+    internal const string AppliedLimitTrailer = "honua-applied-limit";
+
     private static readonly PaginationValidationOptions _grpcPaginationValidation =
-        new(MinOffset: 0, MinLimit: 1, OffsetParameterName: "resultOffset", LimitParameterName: "resultRecordCount");
+        new(MinOffset: 0, MinLimit: 1, OffsetParameterName: "resultOffset", LimitParameterName: "resultRecordCount")
+        {
+            ClampLimitToMaximum = true
+        };
 
     private readonly IResourceValidator _resourceValidator;
     private readonly IFeatureReader _featureReader;
@@ -171,6 +176,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var queryContext = await CreateQueryContextAsync(
             request, layer, context.GetHttpContext().RequestServices, context.CancellationToken).ConfigureAwait(false);
+        RecordAppliedLimit(context, queryContext.ClampedLimit);
         var query = queryContext.Query;
         var pkField = layer.ObjectIdFieldName;
         var readOperation = request.ReturnCountOnly
@@ -263,6 +269,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var queryContext = await CreateQueryContextAsync(
             request, layer, context.GetHttpContext().RequestServices, context.CancellationToken, streaming: true).ConfigureAwait(false);
+        RecordAppliedLimit(context, queryContext.ClampedLimit);
         var query = queryContext.Query;
         var pkField = layer.ObjectIdFieldName;
         var requestServices = context.GetHttpContext().RequestServices;
@@ -1010,7 +1017,20 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             ExactFieldTypes = GrpcTypedValues.BuildExactFieldTypeMap(schemaFields),
             ResponseFields = GrpcConversionHelpers.SelectResponseFields(
                 schemaFields, query.OutFields, query.Distinct ? null : layer.ObjectIdFieldName),
+            ClampedLimit = requestedLimit.HasValue && pagination.Limit < requestedLimit.Value
+                ? pagination.Limit
+                : null,
         };
+    }
+
+    private static void RecordAppliedLimit(ServerCallContext context, int? clampedLimit)
+    {
+        if (clampedLimit.HasValue)
+        {
+            context.ResponseTrailers.Add(
+                AppliedLimitTrailer,
+                clampedLimit.Value.ToString(CultureInfo.InvariantCulture));
+        }
     }
 
     // A where clause that names a hidden or masked field is refused.
@@ -1353,6 +1373,9 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         // The fields a response declares: those the caller asked for in out_fields, as FeatureServer does.
         public IReadOnlyList<MetadataV2Field> ResponseFields { get; init; } = [];
+
+        // Set when result_record_count_long exceeded the configured maximum and was clamped.
+        public int? ClampedLimit { get; init; }
     }
 
     internal readonly record struct GrpcLayerContext(

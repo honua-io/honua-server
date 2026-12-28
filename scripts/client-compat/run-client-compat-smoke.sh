@@ -814,11 +814,11 @@ run_full_ogc_features() {
   fi
   append_cert_result "$proto" "CERT-QFLT-01" "$LAST_STATUS" "$LAST_DURATION_MS" "$qflt01_count" "" ""
 
-  # CERT-QFLT-02: Spatial bbox filter (bbox contains exactly alpha/beta/gamma)
+  # CERT-QFLT-02: Spatial bbox filter (alpha/beta/gamma inside bbox + null-geometry feature per OGC API - Features Part 1 Req 24 C)
   request_json \
     "ogc-bbox-query" \
     "${ogc_base}/collections/${LAYER_ID}/items?bbox=-122.50%2C37.70%2C-122.45%2C37.74&limit=10" "200" \
-    '(.features | length) == 3 and ([.features[].geometry.coordinates | (.[0] >= -122.50 and .[0] <= -122.45 and .[1] >= 37.70 and .[1] <= 37.74)] | all)' || failed=1
+    '([.features[] | select(.geometry != null)] | length) == 3 and ([.features[] | select(.geometry != null) | .geometry.coordinates | (.[0] >= -122.50 and .[0] <= -122.45 and .[1] >= 37.70 and .[1] <= 37.74)] | all) and ([.features[] | select(.geometry == null)] | length) == 1' || failed=1
   local qflt02_count=""
   if [[ -f "$LAST_BODY_PATH" ]]; then
     qflt02_count=$(jq -r '.features | length' "$LAST_BODY_PATH" 2>/dev/null || echo "")

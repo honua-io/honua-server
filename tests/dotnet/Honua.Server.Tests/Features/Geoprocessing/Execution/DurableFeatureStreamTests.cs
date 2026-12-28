@@ -227,12 +227,23 @@ public sealed partial class DurableFeatureStreamTests : IDisposable
     [UnitTest]
     public async Task ManagedSpill_InterruptedEnumeration_DeletesTemporaryBytes()
     {
-        var context = new ManagedFeatureStreamContext(Substitute.For<IJobExecutionContext>(), SourceJob(), NewStore(), _jobs, _staging);
+        var context = new ManagedFeatureStreamContext(
+            Substitute.For<IJobExecutionContext>(),
+            SourceJob(),
+            new ManagedFeatureStreamServices { Store = NewStore(), Jobs = _jobs, Options = _staging });
         var attributes = new AttributesTable { { "payload", _payload } };
         var feature = new Feature(null, attributes);
         await FluentActions.Awaiting(() => FeatureStreamPublisher.PublishAsync(
-            Interrupted(feature), "source.geojson", 1, _producerRoot, "producer", CancellationToken.None,
-            executionContext: context)).Should().ThrowAsync<OperationCanceledException>();
+            new FeatureStreamPublishRequest
+            {
+                Features = Interrupted(feature),
+                ProcessId = "source.geojson",
+                InputCount = 1,
+                OutputRootDirectory = _producerRoot,
+                OperationId = "producer",
+                ExecutionContext = context,
+            },
+            CancellationToken.None)).Should().ThrowAsync<OperationCanceledException>();
         Directory.EnumerateFiles(_producerRoot, "*", SearchOption.AllDirectories).Should().BeEmpty();
         Directory.EnumerateFiles(_staging.LocalRootPath!, "*.ndjson", SearchOption.AllDirectories).Should().BeEmpty();
     }
@@ -242,10 +253,22 @@ public sealed partial class DurableFeatureStreamTests : IDisposable
     {
         _staging.MaxInlineArtifactBytes = 1024;
         GeoprocessingOutputStoreTestHelper.Attest(_staging);
-        var context = new ManagedFeatureStreamContext(Substitute.For<IJobExecutionContext>(), SourceJob(), NewStore(), _jobs, _staging);
+        var context = new ManagedFeatureStreamContext(
+            Substitute.For<IJobExecutionContext>(),
+            SourceJob(),
+            new ManagedFeatureStreamServices { Store = NewStore(), Jobs = _jobs, Options = _staging });
         var feature = new Feature(null, new AttributesTable { { "payload", new string('x', 2048) } });
-        var result = await FeatureStreamPublisher.PublishAsync(One(feature), "source.geojson", 1, _producerRoot,
-            "producer", CancellationToken.None, executionContext: context);
+        var result = await FeatureStreamPublisher.PublishAsync(
+            new FeatureStreamPublishRequest
+            {
+                Features = One(feature),
+                ProcessId = "source.geojson",
+                InputCount = 1,
+                OutputRootDirectory = _producerRoot,
+                OperationId = "producer",
+                ExecutionContext = context,
+            },
+            CancellationToken.None);
         DurableFeatureStream.TryParse(result.ArtifactReference, out var receipt).Should().BeTrue();
         receipt!.Bytes.Should().BeGreaterThan(1024).And.BeLessThan(FeatureStreamArtifact.DefaultInlineThresholdBytes);
     }
@@ -390,8 +413,15 @@ public sealed partial class DurableFeatureStreamTests : IDisposable
                 reference = call.ArgAt<string>(0);
                 _records[job.OperationId] = job with { ArtifactReferences = [reference] };
             });
-        var dispatcher = new GeoprocessingDispatchJobExecutor([executor], NullLogger<GeoprocessingDispatchJobExecutor>.Instance,
-            outputStore: store, jobStore: _jobs, stagingOptions: Monitor(_staging));
+        var dispatcher = new GeoprocessingDispatchJobExecutor(
+            [executor],
+            NullLogger<GeoprocessingDispatchJobExecutor>.Instance,
+            new GeoprocessingDispatchDependencies
+            {
+                OutputStore = store,
+                JobStore = _jobs,
+                StagingOptions = Monitor(_staging),
+            });
         var result = await dispatcher.ExecuteAsync(job, context, CancellationToken.None);
         _records[job.OperationId] = _records[job.OperationId] with { Status = result.Status };
         reference.Should().NotBeNull();

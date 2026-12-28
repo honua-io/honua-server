@@ -2048,7 +2048,7 @@ jobs:
           python ../../scripts/ci/check-geoparquet-interop.py "${report}" "${status}" "$(git rev-parse HEAD)"
 
       - name: Run Python Integration Tests (OGC + FeatureServer + GDAL)
-        run: pytest --tb=short
+        run: pytest --tb=short --ignore=feature_server/test_geoparquet_interop.py
         working-directory: tests/python
 
       - name: Upload Python test results
@@ -2086,6 +2086,10 @@ jobs:
 
       - name: TypeScript type check (JavaScript tests)
         run: npm run typecheck
+        working-directory: tests/js
+
+      - name: Run offline JavaScript unit tests
+        run: npm run test:unit
         working-directory: tests/js
 
       - name: Verify owned JavaScript harness readiness

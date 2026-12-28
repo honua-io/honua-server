@@ -9,6 +9,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
+using Honua.Server.Features.Operations;
 using Honua.Server.Features.Protocols.Zarr.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -50,7 +51,9 @@ internal static class ZarrEndpoints
             .RequireAdminAuthorization()
             .RequirePlatformAdminAuthorization();
 
-        group.MapPost("/", HandleRegister)
+        var register = AdminHttpOperationRouteBinding.ForOperate("admin.zarr-stores.register", "/zarr-stores");
+        group.MapMethods(register.RoutePattern, register.Methods, HandleRegister)
+            .WithAdminOperation(register.Definition)
             .WithDisplayName("Register Zarr Store")
             .WithSummary("Register a Zarr coverage store for read-only serving");
 
@@ -62,11 +65,15 @@ internal static class ZarrEndpoints
             .WithDisplayName("Get Zarr Store")
             .WithSummary("Get registration details for a Zarr store");
 
-        group.MapDelete("/{id:long}", HandleDelete)
+        var unregister = AdminHttpOperationRouteBinding.ForOperate("admin.zarr-stores.unregister", "/zarr-stores", "/{id:long}");
+        group.MapMethods(unregister.RoutePattern, unregister.Methods, HandleDelete)
+            .WithAdminOperation(unregister.Definition)
             .WithDisplayName("Unregister Zarr Store")
             .WithSummary("Unregister a Zarr store");
 
-        group.MapPost("/{id:long}/refresh", HandleRefresh)
+        var refresh = AdminHttpOperationRouteBinding.ForOperate("admin.zarr-stores.refresh", "/zarr-stores", "/{id:long}/refresh");
+        group.MapMethods(refresh.RoutePattern, refresh.Methods, HandleRefresh)
+            .WithAdminOperation(refresh.Definition)
             .WithDisplayName("Refresh Zarr Metadata")
             .WithSummary("Re-scan Zarr metadata from the backing store");
     }
@@ -322,11 +329,47 @@ internal static class ZarrEndpoints
         var metadata = await extractor
             .ReadMetadataAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
             .ConfigureAwait(false);
+        metadata = PreserveDerivedAxes(registration.Metadata, metadata);
         await store.UpdateMetadataAsync(registration.Id, metadata, cancellationToken).ConfigureAwait(false);
         ZarrLog.MetadataScanCompleted(scan.Logger, registration.Id, metadata.Arrays.Length, metadata.Srid);
 
         return await store.GetAsync(registration.Id, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Zarr registration {registration.Id} was removed during refresh.");
+    }
+
+    // Derived Zarr stores carry their level/vertical axis only in registered metadata, so refresh preserves matching axes.
+    internal static ZarrStoreMetadata PreserveDerivedAxes(ZarrStoreMetadata? previous, ZarrStoreMetadata refreshed)
+    {
+        if (previous?.Axes is not { Length: > 0 } priorAxes)
+        {
+            return refreshed;
+        }
+
+        var primary = refreshed.Arrays.FirstOrDefault(array =>
+            string.Equals(array.Name, refreshed.PrimaryVariable, StringComparison.Ordinal))
+            ?? refreshed.Arrays.FirstOrDefault();
+        if (primary is null)
+        {
+            return refreshed;
+        }
+
+        var merged = new List<ZarrAxis>(refreshed.Axes);
+        foreach (var axis in priorAxes)
+        {
+            if (merged.Any(existing => string.Equals(existing.Name, axis.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var dimIndex = Array.FindIndex(primary.DimensionNames, name =>
+                string.Equals(name, axis.Name, StringComparison.OrdinalIgnoreCase));
+            if (dimIndex >= 0 && dimIndex < primary.Shape.Length && primary.Shape[dimIndex] == axis.Count)
+            {
+                merged.Add(axis);
+            }
+        }
+
+        return merged.Count == refreshed.Axes.Length ? refreshed : refreshed with { Axes = [.. merged] };
     }
 
     private sealed record ZarrRefreshScan

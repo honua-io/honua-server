@@ -20,6 +20,9 @@ public readonly record struct AttributeRuleExpressionResult(
 
     public static AttributeRuleExpressionResult Unsupported { get; } =
         new(AttributeRuleExpressionStatus.Unsupported, null);
+
+    public static AttributeRuleExpressionResult EvaluationError { get; } =
+        new(AttributeRuleExpressionStatus.EvaluationError, null);
 }
 
 public enum AttributeRuleExpressionStatus
@@ -30,7 +33,9 @@ public enum AttributeRuleExpressionStatus
 
     Violated,
 
-    Unsupported
+    Unsupported,
+
+    EvaluationError
 }
 
 // Expressions outside the allow-list do no I/O and are skipped rather than executed or failing the edit.
@@ -54,25 +59,23 @@ public static class AttributeRuleExpression
             return AttributeRuleExpressionResult.Unsupported;
         }
 
-        var parser = new Parser(normalized, attributes);
-        if (!parser.TryParse(out var value))
+        var parser = new Parser(normalized, AttributeRuleEngine.EnsureCaseInsensitive(attributes));
+        var outcome = parser.TryEvaluate(out var value);
+        if (outcome != ParseOutcome.Success)
         {
-            return AttributeRuleExpressionResult.Unsupported;
+            return outcome == ParseOutcome.EvaluationError
+                ? AttributeRuleExpressionResult.EvaluationError
+                : AttributeRuleExpressionResult.Unsupported;
         }
 
-        if (expectBoolean)
+        if (!expectBoolean)
         {
-            if (value is bool boolean)
-            {
-                return boolean ? AttributeRuleExpressionResult.Satisfied : AttributeRuleExpressionResult.Violated;
-            }
-
-            // A constraint expression that did not reduce to a boolean is not something we
-            // can safely enforce; route it out of scope rather than guessing truthiness.
-            return AttributeRuleExpressionResult.Unsupported;
+            return AttributeRuleExpressionResult.Computed(value);
         }
 
-        return AttributeRuleExpressionResult.Computed(value);
+        return value is bool boolean
+            ? (boolean ? AttributeRuleExpressionResult.Satisfied : AttributeRuleExpressionResult.Violated)
+            : AttributeRuleExpressionResult.Unsupported;
     }
 
     // Strips an optional leading 'return' and a single trailing ';'. Rejects (returns null)
@@ -142,8 +145,15 @@ public static class AttributeRuleExpression
         _ => null
     };
 
-    // Recursive-descent parser/evaluator for the supported subset. Returns false from
-    // TryParse for any token or construct outside the grammar.
+    private enum ParseOutcome
+    {
+        Success,
+        Unsupported,
+        EvaluationError
+    }
+
+    // Recursive-descent parser/evaluator for the supported subset. Returns Unsupported for
+    // constructs outside the grammar and EvaluationError for runtime operand failures.
     private ref struct Parser(string text, IReadOnlyDictionary<string, object?> attributes)
     {
         // Each '(' recurses ~6 frames deep (ParseOr -> ... -> ParsePrimary); without a cap a
@@ -166,18 +176,25 @@ public static class AttributeRuleExpression
         private int _depth;
         private int _skipEvaluation;
         private bool _failed;
+        private bool _runtimeError;
 
-        public bool TryParse(out object? value)
+        public ParseOutcome TryEvaluate(out object? value)
         {
             value = ParseOr();
             SkipWhitespace();
+            if (_runtimeError)
+            {
+                value = null;
+                return ParseOutcome.EvaluationError;
+            }
+
             if (_failed || _pos != _text.Length)
             {
                 value = null;
-                return false;
+                return ParseOutcome.Unsupported;
             }
 
-            return true;
+            return ParseOutcome.Success;
         }
 
         private object? ParseOr()
@@ -523,35 +540,37 @@ public static class AttributeRuleExpression
                         ? args[0] is null || (args[0] is string s && s.Length == 0)
                         : Fail();
                 case "abs":
-                    return args.Count == 1 && TryToDouble(args[0], out var a) ? Math.Abs(a) : Fail();
+                    return args.Count == 1 ? (TryToDouble(args[0], out var a) ? Math.Abs(a) : RuntimeFail()) : Fail();
                 case "floor":
-                    return args.Count == 1 && TryToDouble(args[0], out var f) ? Math.Floor(f) : Fail();
+                    return args.Count == 1 ? (TryToDouble(args[0], out var f) ? Math.Floor(f) : RuntimeFail()) : Fail();
                 case "ceil":
-                    return args.Count == 1 && TryToDouble(args[0], out var c) ? Math.Ceiling(c) : Fail();
+                    return args.Count == 1 ? (TryToDouble(args[0], out var c) ? Math.Ceiling(c) : RuntimeFail()) : Fail();
                 case "round":
-                    {
-                        if (args.Count == 1 && TryToDouble(args[0], out var r1))
-                        {
-                            return Math.Round(r1, MidpointRounding.AwayFromZero);
-                        }
-
-                        if (args.Count == 2 && TryToDouble(args[0], out var r2) && TryToDouble(args[1], out var digits))
-                        {
-                            var d = (int)digits;
-                            if (d is < 0 or > 15)
-                            {
-                                return Fail();
-                            }
-
-                            return Math.Round(r2, d, MidpointRounding.AwayFromZero);
-                        }
-
-                        return Fail();
-                    }
+                    return EvaluateRound(args);
 
                 default:
                     return Fail();
             }
+        }
+
+        private object? EvaluateRound(List<object?> args)
+        {
+            if (args.Count == 1)
+            {
+                return TryToDouble(args[0], out var r1) ? Math.Round(r1, MidpointRounding.AwayFromZero) : RuntimeFail();
+            }
+
+            if (args.Count != 2)
+            {
+                return Fail();
+            }
+
+            if (!TryToDouble(args[0], out var r2) || !TryToDouble(args[1], out var digits) || (int)digits is < 0 or > 15)
+            {
+                return RuntimeFail();
+            }
+
+            return Math.Round(r2, (int)digits, MidpointRounding.AwayFromZero);
         }
 
         private static string AsString(object? value)
@@ -693,6 +712,13 @@ public static class AttributeRuleExpression
             return null;
         }
 
+        private object? RuntimeFail()
+        {
+            _runtimeError = true;
+            _failed = true;
+            return null;
+        }
+
         private bool Match(string token)
         {
             SkipWhitespace();
@@ -753,7 +779,7 @@ public static class AttributeRuleExpression
 
             if (!TryToDouble(left, out var l) || !TryToDouble(right, out var r))
             {
-                return Fail();
+                return RuntimeFail();
             }
 
             return op switch
@@ -761,7 +787,7 @@ public static class AttributeRuleExpression
                 '+' => l + r,
                 '-' => l - r,
                 '*' => l * r,
-                '/' => Math.Abs(r) <= DivisionByZeroEpsilon ? Fail() : l / r,
+                '/' => Math.Abs(r) <= DivisionByZeroEpsilon ? RuntimeFail() : l / r,
                 _ => Fail()
             };
         }
@@ -791,7 +817,7 @@ public static class AttributeRuleExpression
 
             if (!TryToDouble(left, out var l) || !TryToDouble(right, out var r))
             {
-                return Fail();
+                return RuntimeFail();
             }
 
             if (double.IsNaN(l) || double.IsNaN(r))
@@ -811,11 +837,19 @@ public static class AttributeRuleExpression
             _ => Fail()
         };
 
+        private static bool IsTextValue(object? value)
+            => value is string or System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String };
+
         private static bool ValuesEqual(object? left, object? right)
         {
             if (left is null || right is null)
             {
                 return left is null && right is null;
+            }
+
+            if (IsTextValue(left) && IsTextValue(right))
+            {
+                return string.Equals(AsString(left), AsString(right), StringComparison.Ordinal);
             }
 
             if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)

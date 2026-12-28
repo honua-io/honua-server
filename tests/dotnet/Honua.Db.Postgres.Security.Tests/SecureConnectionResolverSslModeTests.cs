@@ -13,7 +13,7 @@ using Xunit;
 
 namespace Honua.Db.Postgres.Security.Tests;
 
-public sealed class SecureConnectionResolverSslModeTests
+public sealed partial class SecureConnectionResolverSslModeTests
 {
     [Trait("Tier", "Fast")]
     [SecurityTest]

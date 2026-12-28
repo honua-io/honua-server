@@ -30,6 +30,7 @@ internal sealed class OgcFilterRequest
     public string? Datetime { get; init; }
     public string? Crs { get; init; }
     public OgcExposedFieldMapping? ExposedFields { get; init; }
+    public IReadOnlySet<string>? SqlQueryParameterNames { get; init; }
 }
 
 internal sealed partial class OgcFilterProcessor
@@ -92,7 +93,12 @@ internal sealed partial class OgcFilterProcessor
     }
 
     private readonly record struct CqlFilterInput(
-        HttpRequest Request, OgcExposedFieldMapping ExposedFields, string? Filter);
+        HttpRequest Request,
+        OgcExposedFieldMapping ExposedFields,
+        string? Filter)
+    {
+        public IReadOnlySet<string>? SqlQueryParameterNames { get; init; }
+    }
 
     public async Task<FilterProcessingResult> ProcessFiltersAsync(
         OgcFilterRequest filterRequest,
@@ -185,7 +191,10 @@ internal sealed partial class OgcFilterProcessor
             string? combinedFilter = null;
 
             var cqlResult = ParseAndRewriteCqlFilter(
-                new CqlFilterInput(request, exposed, filter),
+                new CqlFilterInput(request, exposed, filter)
+                {
+                    SqlQueryParameterNames = filterRequest.SqlQueryParameterNames,
+                },
                 filterLangResult.ResolvedLanguage);
             if (!cqlResult.IsSuccess)
             {
@@ -394,7 +403,7 @@ internal sealed partial class OgcFilterProcessor
 
         foreach (var (key, values) in request.Query)
         {
-            var queryable = TryBuildQueryableFragment(key, values, input.ExposedFields);
+            var queryable = TryBuildQueryableFragment(key, values, input.ExposedFields, input.SqlQueryParameterNames);
             if (queryable.Error is not null)
             {
                 return CombinedFilterResult.Failure(queryable.Error);
@@ -413,9 +422,11 @@ internal sealed partial class OgcFilterProcessor
     private static (string? Fragment, string? Error) TryBuildQueryableFragment(
         string key,
         Microsoft.Extensions.Primitives.StringValues values,
-        OgcExposedFieldMapping exposedFields)
+        OgcExposedFieldMapping exposedFields,
+        IReadOnlySet<string>? sqlQueryParameterNames = null)
     {
-        if (OgcFeaturesUtilities.AllowedQueryParameters.Items.Contains(key))
+        if (OgcFeaturesUtilities.AllowedQueryParameters.Items.Contains(key)
+            || (sqlQueryParameterNames is not null && sqlQueryParameterNames.Contains(key)))
         {
             return (null, null);
         }

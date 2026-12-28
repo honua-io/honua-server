@@ -13,7 +13,7 @@ public sealed class RequestSecretDestinationBinding
     internal bool Covers(RequestSecretReference reference)
         => RequestSecretReference.TryParse(ReferencePrefix, out var prefix)
            && string.Equals(prefix.Provider, reference.Provider, StringComparison.Ordinal)
-           && reference.Identifier.StartsWith(prefix.Identifier, StringComparison.Ordinal);
+           && RequestSecretReference.MatchesPrefix(reference.Identifier, prefix.Identifier);
 
     internal bool Permits(Uri destination)
         => Destinations.Any(entry =>

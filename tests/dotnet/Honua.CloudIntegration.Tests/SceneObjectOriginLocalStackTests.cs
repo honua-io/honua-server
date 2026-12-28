@@ -112,14 +112,16 @@ public sealed class SceneObjectOriginLocalStackTests(LocalStackFixture localStac
     }
 
     [SkippableFact]
-    public async Task GetOpenUsdStage_FreshReplica_FillsTheAssetRootFromObjectStorage()
+    public async Task GetOpenUsdStage_FreshReplica_StreamsFromObjectStorageWithoutHydratingAssetRoot()
     {
         Skip.IfNot(localStack.Available, "LocalStack Community not available (Docker daemon absent).");
 
         using var stage = await GetAsync("exports/openusd/stage.usda");
 
         stage.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await File.ReadAllBytesAsync(Path.Join(_assetRoot, Tile))).Should().Equal(TileBytes);
+        var body = await stage.Content.ReadAsStringAsync();
+        body.Should().Contain("#usda 1.0").And.Contain($"/scenes/{SceneId}/tileset.json");
+        Directory.Exists(_assetRoot).Should().BeFalse("reading the OpenUSD manifest streams tileset.json from object storage without downloading scene tiles");
     }
 
     [SkippableFact]

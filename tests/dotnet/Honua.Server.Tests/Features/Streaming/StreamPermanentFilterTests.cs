@@ -241,6 +241,102 @@ public sealed class StreamPermanentFilterTests
     }
 
     [UnitTest]
+    public void AppendPermanentFilterPredicate_ManyFilteredLayers_UsesBalancedOrWithinDepthLimit()
+    {
+        var predicates = new List<FilterExpression>();
+        var targets = Enumerable.Range(0, 20)
+            .Select(index => new Honua.Core.Features.FeatureStore.Services.LayerReadSecurityTarget(
+                Resource($"classification = 'group-{index}'")))
+            .ToArray();
+
+        FeatureStreamEndpoints.AppendPermanentFilterPredicate(targets, Filters(), predicates);
+
+        var predicate = predicates.Should().ContainSingle().Subject;
+        InMemoryFilterEvaluator.ExceedsMaxDepth(predicate).Should().BeFalse();
+        InMemoryFilterEvaluator.Evaluate(predicate, Envelope("group-0").Attributes!).Should().BeTrue();
+        InMemoryFilterEvaluator.Evaluate(predicate, Envelope("group-19").Attributes!).Should().BeTrue();
+        InMemoryFilterEvaluator.Evaluate(predicate, Envelope("other").Attributes!).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ResolveSingleLayerPolicyAsync_ManyFilteredLayers_StreamsMatchingRows()
+    {
+        var fields = StringFields("classification", "zone");
+        var targets = Enumerable.Range(0, 24)
+            .Select(index => FilteredTarget("roads", fields, $"classification = 'group-{index}' AND zone = 'north'"))
+            .ToArray();
+
+        var security = await ResolvePolicySecurityAsync(targets);
+
+        security.HasRowPredicates.Should().BeTrue();
+        security.Allows(EnvelopeWith(("classification", "group-23"), ("zone", "north"))).Should().BeTrue();
+        security.Allows(EnvelopeWith(("classification", "group-23"), ("zone", "south"))).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ResolveSingleLayerPolicyAsync_TwoLayersFilteringDifferentFields_AllowsRowMissingOtherLayersField()
+    {
+        var fields = StringFields("status", "category");
+        var targets = new[]
+        {
+            FilteredTarget("incidents", fields, "status = 'open'"),
+            FilteredTarget("incidents", fields, "category = 'fire'")
+        };
+
+        var security = await ResolvePolicySecurityAsync(targets);
+
+        security.Allows(EnvelopeWith(("status", "open"))).Should().BeTrue();
+        security.Allows(EnvelopeWith(("category", "fire"))).Should().BeTrue();
+        security.Allows(EnvelopeWith(("status", "closed"))).Should().BeFalse();
+    }
+
+    private static MetadataV2Field[] StringFields(params string[] names)
+        => names.Select(static name => new MetadataV2Field { Name = name, Type = MetadataV2FieldType.String }).ToArray();
+
+    private static Honua.Core.Features.FeatureStore.Services.LayerReadSecurityTarget FilteredTarget(
+        string id, MetadataV2Field[] fields, string expression)
+        => new(new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id },
+            SchemaFields = fields,
+            PermanentFilter = new MetadataV2PermanentFilter
+            {
+                Expression = expression,
+                Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
+            }
+        });
+
+    private static async Task<StreamSubscriberSecurity> ResolvePolicySecurityAsync(
+        Honua.Core.Features.FeatureStore.Services.LayerReadSecurityTarget[] targets)
+    {
+        var rowSource = Substitute.For<Honua.Core.Features.Authorization.Abstractions.IRowLevelSecurityFilterSource>();
+        rowSource.ResolveExpressionsAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<FilterExpression>());
+        var fieldSource = Substitute.For<Honua.Core.Features.Authorization.Abstractions.IFieldMaskSource>();
+        fieldSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(System.Collections.Immutable.ImmutableArray<string>.Empty);
+
+        var (policy, unstreamable) = await FeatureStreamEndpoints.ResolveSingleLayerPolicyAsync(
+            targets, (rowSource, fieldSource, Filters()), CancellationToken.None);
+
+        unstreamable.Should().BeFalse();
+        policy.Should().NotBeNull();
+        return new StreamSubscriberSecurity(
+            new HashSet<string>(StringComparer.Ordinal) { "svc" },
+            new Dictionary<(string Service, int Layer), StreamLayerReadPolicy> { [("svc", 1)] = policy! },
+            new Dictionary<(string Service, int Layer), StreamLayerReadPolicy>());
+    }
+
+    private static FeatureStreamEnvelope EnvelopeWith(params (string Name, string Value)[] pairs)
+        => Envelope("ignored") with
+        {
+            Attributes = pairs.ToDictionary(
+                static pair => pair.Name,
+                static pair => System.Text.Json.JsonSerializer.SerializeToElement(pair.Value),
+                StringComparer.Ordinal)
+        };
+
+    [UnitTest]
     public void AppendPermanentFilterPredicate_OneOfTheLayersHasNoFilter_AddsNoPredicate()
     {
         var predicates = new List<FilterExpression>();

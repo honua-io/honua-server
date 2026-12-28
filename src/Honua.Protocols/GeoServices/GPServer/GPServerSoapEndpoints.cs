@@ -82,7 +82,9 @@ internal static class GPServerSoapEndpoints
                         return Complete(scope, CreateSoapFault("This operation does not accept arguments.", StatusCodes.Status400BadRequest, soap));
                     }
                     result = new XElement("Result", GPServerEndpoints.BuildPublishedTaskNames(catalog)
-                        .Select(task => BuildToolInfo(GPServerEndpoints.BuildTaskInfo(task, GPServerEndpoints.ResolveTaskDefinition(catalog, task)!))));
+                        .Select(task => (Task: task, Definition: GPServerEndpoints.ResolveTaskDefinition(catalog, task)))
+                        .Where(entry => entry.Definition is not null)
+                        .Select(entry => BuildToolInfo(GPServerEndpoints.BuildTaskInfo(entry.Task, entry.Definition!))));
                     break;
                 case "GetToolNames":
                 case "GetTaskNames":

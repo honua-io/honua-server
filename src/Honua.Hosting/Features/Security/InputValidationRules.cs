@@ -62,6 +62,7 @@ internal static partial class InputValidationRules
         "token_type_hint",
         "refresh_token",
         "code",
+        "client_id",
         "client_secret",
         "client_assertion",
         "assertion",

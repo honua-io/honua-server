@@ -81,6 +81,11 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             throw new ArgumentException("PageSize must be greater than zero.", nameof(request));
         }
 
+        if (request.RequestTimeoutSeconds <= 0)
+        {
+            throw new ArgumentException("RequestTimeoutSeconds must be greater than zero.", nameof(request));
+        }
+
         request = request with { PageSize = OgcWfsImportRequest.ClampPageSize(request.PageSize) };
 
         var stopwatch = Stopwatch.StartNew();
@@ -346,6 +351,15 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                     Classification = classification,
                     Warnings = ["Target table already exists; idempotent re-run skipped data copy. Use overwriteExisting=true to recreate."]
                 };
+            }
+
+            if (request.OverwriteExisting
+                && target.RecordedSignature is null
+                && await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
+            {
+                perTypeWarnings.Add(
+                    $"Table '{targetSchema}.{tableName}' already exists with no recorded source service; "
+                    + "overwriteExisting=true will replace it.");
             }
 
             await CreateTableAsync(connection, targetSchema, loadTableName, fields, resource.GeometryType, srid, cancellationToken).ConfigureAwait(false);

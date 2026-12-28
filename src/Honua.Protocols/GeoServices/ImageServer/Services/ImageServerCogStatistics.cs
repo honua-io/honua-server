@@ -77,9 +77,10 @@ internal static class ImageServerCogStatistics
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(ImageServerCogStatistics).FullName!) ?? NullLogger.Instance;
         var source = new ImageServerCogExport.CogTileSource(resolver!, logger) { Format = RasterFormat.Raw };
         var blocks = await ReadBlocksAsync(source, registrations, cancellationToken).ConfigureAwait(false);
-        var result = Compute(blocks, bands, request.BinCount);
+        var result = Compute(blocks, (bands, request.BinCount), cancellationToken);
         if (blocks.Count == registrations.Sum(registration => OverviewTiles(registration).Count))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             cache?.Set(key, result, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = CacheLifetime, Size = 1 });
         }
         return result with { TopCog = topCog };
@@ -94,21 +95,30 @@ internal static class ImageServerCogStatistics
 
     // Two passes over the decoded tiles: statistics first, then histograms over each band's range.
     internal static ImageServerCogStatisticsResult Compute(IReadOnlyList<CogPixelBlock> blocks, int[] bands, int binCount)
+        => Compute(blocks, (bands, binCount), CancellationToken.None);
+
+    internal static ImageServerCogStatisticsResult Compute(
+        IReadOnlyList<CogPixelBlock> blocks,
+        (int[] Bands, int BinCount) request,
+        CancellationToken cancellationToken)
     {
-        var accumulators = bands.Select(band => new BandAccumulator(band)).ToArray();
+        var accumulators = request.Bands.Select(band => new BandAccumulator(band)).ToArray();
         foreach (var block in blocks)
         {
-            block.Observe(accumulators);
+            cancellationToken.ThrowIfCancellationRequested();
+            block.Observe(accumulators, cancellationToken);
         }
 
         foreach (var accumulator in accumulators)
         {
-            accumulator.StartHistogram(binCount);
+            cancellationToken.ThrowIfCancellationRequested();
+            accumulator.StartHistogram(request.BinCount);
         }
 
         foreach (var block in blocks)
         {
-            block.Bin(accumulators);
+            cancellationToken.ThrowIfCancellationRequested();
+            block.Bin(accumulators, cancellationToken);
         }
 
         return new ImageServerCogStatisticsResult(
@@ -177,15 +187,16 @@ internal static class ImageServerCogStatistics
     // One decoded tile of a COG, and the earlier registrations whose extent takes precedence.
     internal sealed record CogPixelBlock(ImageServerCogExport.TileRead Read, byte[] Samples, CogRegistration[] Earlier)
     {
-        public void Observe(BandAccumulator[] accumulators)
-            => FeedPixels(accumulators, FeedMode.Observe);
+        public void Observe(BandAccumulator[] accumulators, CancellationToken cancellationToken = default)
+            => FeedPixels(accumulators, FeedMode.Observe, cancellationToken);
 
-        public void Bin(BandAccumulator[] accumulators)
-            => FeedPixels(accumulators, FeedMode.Bin);
+        public void Bin(BandAccumulator[] accumulators, CancellationToken cancellationToken = default)
+            => FeedPixels(accumulators, FeedMode.Bin, cancellationToken);
 
         // Feeds every valid sample of each pixel whose centre lies inside this COG and no earlier one.
-        private void FeedPixels(BandAccumulator[] accumulators, FeedMode mode)
+        private void FeedPixels(BandAccumulator[] accumulators, FeedMode mode, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var metadata = Read.Registration.Metadata!;
             var bounds = TileMath.GetTileBounds(Read.Tile.X, Read.Tile.Y, Read.Tile.Z);
             var pixelRange = ComputeClippedPixelRange(metadata, bounds);
@@ -208,6 +219,7 @@ internal static class ImageServerCogStatistics
                 OverlappingEarlier = overlappingEarlier,
                 NoData = noData,
                 Mode = mode,
+                CancellationToken = cancellationToken,
             };
             FeedTilePixels(accumulators, bandBuffer, context);
         }
@@ -219,6 +231,7 @@ internal static class ImageServerCogStatistics
 
             for (var row = context.Range.MinRow; row < context.Range.MaxRow; row++)
             {
+                context.CancellationToken.ThrowIfCancellationRequested();
                 var y = context.Bounds.YMax - ((row + 0.5) * stepY);
                 var rowContext = new RowFeedContext
                 {
@@ -365,6 +378,8 @@ internal static class ImageServerCogStatistics
         public double? NoData { get; init; }
 
         public required FeedMode Mode { get; init; }
+
+        public CancellationToken CancellationToken { get; init; }
     }
 
     private readonly record struct RowFeedContext

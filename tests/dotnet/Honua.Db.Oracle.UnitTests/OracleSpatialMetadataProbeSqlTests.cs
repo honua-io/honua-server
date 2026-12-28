@@ -9,7 +9,7 @@ namespace Honua.Db.Oracle.Tests;
 public class OracleSpatialMetadataProbeSqlTests
 {
     [Fact]
-    public void BuildGeometryColumnTypeSql_NoOwner_ComparesAgainstConfiguredCaseExactly()
+    public void BuildGeometryColumnTypeSql_NoOwner_FiltersToCurrentSchemaAndComparesCaseExactly()
     {
         var sql = OracleSpatialMetadataProbe.BuildGeometryColumnTypeSql(includeOwner: false);
 
@@ -17,7 +17,8 @@ public class OracleSpatialMetadataProbeSqlTests
         Assert.Contains("COLUMN_NAME = :p_column", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("UPPER(:p_table)", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("UPPER(:p_column)", sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("OWNER", sql, StringComparison.Ordinal);
+        Assert.Contains("OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain(":p_owner", sql, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -30,15 +31,15 @@ public class OracleSpatialMetadataProbeSqlTests
     }
 
     [Fact]
-    public void BuildArcSdeVersioningSql_NoOwner_ComparesTableByConfiguredCaseExactly()
+    public void BuildArcSdeVersioningSql_NoOwner_FiltersToCurrentSchemaAndComparesCaseExactly()
     {
         var sql = OracleSpatialMetadataProbe.BuildArcSdeVersioningSql(includeOwner: false);
 
         Assert.Contains("TABLE_NAME = :p_table", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("UPPER(:p_table)", sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("OWNER", sql, StringComparison.Ordinal);
-        // The SDE versioning literals stay upper-case because Esri/SDE always create those
-        // columns unquoted; Oracle therefore stores them upper-case in ALL_TAB_COLUMNS.
+        Assert.Contains("OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain(":p_owner", sql, StringComparison.Ordinal);
+        // The versioning literals stay upper-case because unquoted Oracle columns fold to upper-case.
         Assert.Contains("'GDB_FROM_DATE'", sql, StringComparison.Ordinal);
         Assert.Contains("'GDB_TO_DATE'", sql, StringComparison.Ordinal);
         Assert.Contains("'SDE_STATE_ID'", sql, StringComparison.Ordinal);

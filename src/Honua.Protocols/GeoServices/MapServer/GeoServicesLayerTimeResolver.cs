@@ -156,7 +156,7 @@ internal static class GeoServicesLayerTimeResolver
         return null;
     }
 
-    private static string BuildTimeParameter(DateTimeOffset? start, DateTimeOffset? end)
+    private static string? BuildTimeParameter(DateTimeOffset? start, DateTimeOffset? end)
     {
         if (start.HasValue && end.HasValue)
         {
@@ -167,7 +167,8 @@ internal static class GeoServicesLayerTimeResolver
 
         if (start.HasValue)
         {
-            return start.Value.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
+            var startValue = start.Value.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
+            return $"{startValue},";
         }
 
         if (end.HasValue)
@@ -176,7 +177,7 @@ internal static class GeoServicesLayerTimeResolver
             return $",{endValue}";
         }
 
-        throw new ArgumentException("Time parameter requires a start or end time.");
+        return null;
     }
 
     // A non-finite offset, or one that moves the time past the representable range, is a bad request, not a server fault.

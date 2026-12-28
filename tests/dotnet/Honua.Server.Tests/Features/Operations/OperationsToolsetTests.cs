@@ -428,10 +428,10 @@ public sealed class OperationsToolsetTests
 
         descriptors.Should().HaveCount(AdminAccessOperationCatalog.Definitions.Count);
         tools.Select(static tool => tool.Name).Should().BeEquivalentTo(expected);
-        tools.Select(static tool => tool.Name).Should().Contain(
-            "honua_admin_api_key_list", "honua_admin_api_key_effective_permissions");
-        tools.Select(static tool => tool.Name).Should().NotContain(
-            "honua_admin_api_key_create", "honua_admin_api_key_rotate", "honua_admin_oauth_client_register");
+        tools.Select(static tool => tool.Name).Should().Contain([
+            "honua_admin_api_key_list", "honua_admin_api_key_effective_permissions"]);
+        tools.Select(static tool => tool.Name).Should().NotContain([
+            "honua_admin_api_key_create", "honua_admin_api_key_rotate", "honua_admin_oauth_client_register"]);
     }
 
     [UnitTest]
@@ -1865,6 +1865,8 @@ public sealed class OperationsToolsetTests
         };
 
         var first = await factory.CreateAcceptedAsync("control-plane.geoprocess", context);
+        // Move past Accepted because concurrent retries against an in-flight acceptance return 409.
+        await store.SetAsync(first with { Status = OperationHandleStatus.Queued });
         var retry = await factory.CreateAcceptedAsync("control-plane.geoprocess", context);
 
         retry.OperationInstanceId.Should().Be(first.OperationInstanceId);

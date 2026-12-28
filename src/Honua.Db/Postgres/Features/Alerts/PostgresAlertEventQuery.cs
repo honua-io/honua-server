@@ -185,7 +185,7 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
         }
     }
 
-    private static void AppendRuleFilters(AlertEventFilter filter, StringBuilder sql, NpgsqlCommand command)
+    internal static void AppendRuleFilters(AlertEventFilter filter, StringBuilder sql, NpgsqlCommand command)
     {
         if (filter.RuleId is { } ruleId)
         {
@@ -201,7 +201,9 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
 
         if (filter.Source is { } source)
         {
-            sql.Append(source == AlertEventSource.Ops ? " AND e.rule_id IS NULL" : " AND e.rule_id IS NOT NULL");
+            sql.Append(source == AlertEventSource.Ops
+                ? " AND e.source = 'ops'"
+                : " AND (e.source IS NULL OR e.source <> 'ops')");
         }
     }
 

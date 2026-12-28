@@ -321,7 +321,7 @@ public sealed class AuditFixODataBatch4Tests
             .AddPublication("pub-parcels", "svc-odata", "res-parcels", layerIndex: 1, serviceLocalId: "1")
             .BuildProvider();
 
-    private static ODataBatchOperationHandler CreateBatchHandler(IFeatureReader reader, IFeatureWriter writer) =>
+    internal static ODataBatchOperationHandler CreateBatchHandler(IFeatureReader reader, IFeatureWriter writer) =>
         new(
             new ODataBatchDependencies(
                 reader,

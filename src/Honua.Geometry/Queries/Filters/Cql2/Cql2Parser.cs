@@ -21,11 +21,8 @@ public sealed class Cql2Parser
         if (string.IsNullOrWhiteSpace(cql2Text))
             throw new ArgumentException("CQL2 expression cannot be null or empty", nameof(cql2Text));
 
-        _input = cql2Text;
-        var lexer = new Cql2Lexer(cql2Text);
-        _tokens = lexer.Tokenize();
-        _position = 0;
-        _expressionDepth = 0;
+        FilterParserGuard.EnsureDirectFilterInputLength(cql2Text);
+        ResetParser(cql2Text);
 
         try
         {
@@ -54,6 +51,14 @@ public sealed class Cql2Parser
         {
             throw new ArgumentException("Failed to parse CQL2 expression.", nameof(cql2Text), ex);
         }
+    }
+
+    private void ResetParser(string cql2Text)
+    {
+        _input = cql2Text;
+        _tokens = new Cql2Lexer(cql2Text).Tokenize();
+        _position = 0;
+        _expressionDepth = 0;
     }
 
     private FilterExpression ParseBooleanExpression(bool allowBareScalar = false)
@@ -716,24 +721,33 @@ public sealed class Cql2Parser
             return ParseBboxLiteral(geometryToken);
         }
 
-        Consume(Cql2TokenType.LeftParen, $"Expected '(' after {geometryToken.Value}");
         var startPosition = geometryToken.Position;
-
-        var parenDepth = 1;
-        var lastToken = Previous();
-        while (parenDepth > 0 && !IsAtEnd())
+        Cql2Token lastToken;
+        if (Current().Type == Cql2TokenType.Identifier &&
+            string.Equals(Current().Value, "EMPTY", StringComparison.OrdinalIgnoreCase))
         {
-            var token = Advance();
-            if (token.Type == Cql2TokenType.LeftParen)
-                parenDepth++;
-            else if (token.Type == Cql2TokenType.RightParen)
-                parenDepth--;
-            lastToken = token;
+            lastToken = Advance();
         }
-
-        if (parenDepth != 0)
+        else
         {
-            throw new ArgumentException("Unterminated geometry literal");
+            Consume(Cql2TokenType.LeftParen, $"Expected '(' after {geometryToken.Value}");
+
+            var parenDepth = 1;
+            lastToken = Previous();
+            while (parenDepth > 0 && !IsAtEnd())
+            {
+                var token = Advance();
+                if (token.Type == Cql2TokenType.LeftParen)
+                    parenDepth++;
+                else if (token.Type == Cql2TokenType.RightParen)
+                    parenDepth--;
+                lastToken = token;
+            }
+
+            if (parenDepth != 0)
+            {
+                throw new ArgumentException("Unterminated geometry literal");
+            }
         }
 
         var endPosition = lastToken.Position + lastToken.Length;

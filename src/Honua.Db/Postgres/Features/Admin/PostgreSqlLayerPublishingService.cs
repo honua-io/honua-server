@@ -819,10 +819,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         }
 
         // The publish path checks the name itself, with the target folder this request lacks.
-        if (publishDatabases is null &&
-            await NewServiceNameErrorAsync(serviceName, request.PublicName, cancellationToken).ConfigureAwait(false) is { } nameError)
+        var (validationGraph, serviceNameFailure) = publishDatabases is null
+            ? await ValidateServiceForTablePublishAsync(request, checks, cancellationToken).ConfigureAwait(false)
+            : (null, null);
+        if (serviceNameFailure is not null)
         {
-            return BuildValidationResult(request, serviceName, null, null, null, [.. checks, nameError]);
+            return serviceNameFailure;
         }
 
         await using var ownedDatabases = publishDatabases is null
@@ -896,14 +898,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         // layer over the same table is not a conflict.
         if (!request.ManagedStore)
         {
-            // A layer published from one geometry type of a mixed or generic table is keyed by its view.
-            var publishedFamily = checks.Any(check => check.Code == "mixed-geometry" && check.Severity == SeverityWarning)
-                ? MixedGeometryFamily(request.GeometryType) ?? MixedGeometryFamily(geometryType)
-                : null;
-            var publishedTable = databases.PublishedTable ?? table;
-            var layerTable = publishedFamily is null ? publishedTable : GeometryFamilyViews.ViewName(publishedTable, publishedFamily);
-            await AddExistingLayerCheckAsync(
-                    databases.Catalog, new SourceTableKey(databases.ForeignConnectionId, schema, layerTable), checks, cancellationToken)
+            await CheckExistingSourceLayerConflictAsync(
+                    databases,
+                    new ExistingLayerConflictCheck { Request = request, ValidationGraph = validationGraph, Schema = schema, Table = table, GeometryType = geometryType, Checks = checks },
+                    cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -923,15 +921,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             geometryHealth,
             checks,
             nonSpatialRowCount);
-    }
-
-    private async Task<TablePublishValidationCheck?> NewServiceNameErrorAsync(
-        string serviceName, string? publicName, CancellationToken cancellationToken)
-    {
-        var (graph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
-        return PublishedServiceOrganization.NewServiceNameProblem(graph, serviceName, publicName) is { } problem
-            ? Error("service-name", problem, null, publicName ?? serviceName)
-            : null;
     }
 
     public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
@@ -1193,7 +1182,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         double MaxY,
         int Srid);
 
-    private sealed record LayerExtentRefreshMetadata(
+    internal sealed record LayerExtentRefreshMetadata(
         int LayerId,
         string LayerName,
         string Schema,

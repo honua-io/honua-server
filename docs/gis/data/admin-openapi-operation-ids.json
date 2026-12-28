@@ -177,6 +177,12 @@
       "path": "/operations/{operationId}/cancel"
     },
     {
+      "operationId": "cancelSceneJob",
+      "catalogOperationId": null,
+      "method": "DELETE",
+      "path": "/scenes/jobs/{jobId}"
+    },
+    {
       "operationId": "cancelTileOperationJob",
       "catalogOperationId": null,
       "method": "POST",

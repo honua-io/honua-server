@@ -50,7 +50,13 @@ internal static class AdminOperateOperationCatalog
         Read("admin.configuration.summary", "Get configuration summary", "/configuration/summary", "getConfigurationSummary"),
         new("admin.configuration.secrets.validate", "Validate configuration secrets", HttpMethod.Get, "/configuration/secrets/validate", "validateConfigurationSecrets", OperationSideEffectClass.ReadOnly, OperationBlastRadiusClass.ResourceScope, true, "/configuration/secrets/validate", HttpMethod.Get),
         Read("admin.server.capabilities", "Get server capabilities", "/capabilities", "getAdminCapabilities"),
-        Read("admin.server.features", "Get server features", "/features", "getFeatureOverview")
+        Read("admin.server.features", "Get server features", "/features", "getFeatureOverview"),
+        Write("admin.zarr-stores.register", "Register Zarr store", HttpMethod.Post, "/zarr-stores", "registerZarrStore", OperationSideEffectClass.CreatesMetadata),
+        Write("admin.zarr-stores.unregister", "Unregister Zarr store", HttpMethod.Delete, "/zarr-stores/{id}", "unregisterZarrStore", OperationSideEffectClass.DestroysState),
+        Write("admin.zarr-stores.refresh", "Refresh Zarr store metadata", HttpMethod.Post, "/zarr-stores/{id}/refresh", "refreshZarrStore", OperationSideEffectClass.MutatesMetadata),
+        Write("admin.cloud-rasters.register", "Register cloud raster", HttpMethod.Post, "/cloud-rasters", "registerCloudRaster", OperationSideEffectClass.CreatesMetadata),
+        Write("admin.cloud-rasters.unregister", "Unregister cloud raster", HttpMethod.Delete, "/cloud-rasters/{id}", "unregisterCloudRaster", OperationSideEffectClass.DestroysState),
+        Write("admin.cloud-rasters.refresh", "Refresh cloud raster metadata", HttpMethod.Post, "/cloud-rasters/{id}/refresh", "refreshCloudRaster", OperationSideEffectClass.MutatesMetadata)
     ];
 
     private static readonly JsonElement RequestContract = LoadContract();

@@ -137,21 +137,22 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
         }
 
         var radiusMeters = ValidateReverseRequest(request, _configuration.DefaultReverseRadiusMeters);
-
-        var sql = $"""
-            SELECT id, display_name, address_number, street_name, city, region, postal_code,
-                   country, neighborhood, address_type, ST_X(geom) AS x, ST_Y(geom) AS y,
-                   ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(@x, @y), 4326)::geography) AS distance_m
-            FROM {_qualifiedTable}
-            WHERE ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(@x, @y), 4326)::geography, @radius)
-            ORDER BY distance_m ASC
-            LIMIT 1
-            """;
+        var envelope = TryComputeSearchEnvelope(request, radiusMeters);
+        var sql = envelope is not null
+            ? BuildReverseGeocodeSqlWithEnvelope(_qualifiedTable)
+            : BuildReverseGeocodeSql(_qualifiedTable);
 
         await using var command = _dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("x", request.X);
         command.Parameters.AddWithValue("y", request.Y);
         command.Parameters.AddWithValue("radius", radiusMeters);
+        if (envelope is { } box)
+        {
+            command.Parameters.AddWithValue("min_x", box.Min.Lon);
+            command.Parameters.AddWithValue("min_y", box.Min.Lat);
+            command.Parameters.AddWithValue("max_x", box.Max.Lon);
+            command.Parameters.AddWithValue("max_y", box.Max.Lat);
+        }
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -236,6 +237,29 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
             WHERE {whereClause}
             ORDER BY length(search_text) ASC, display_name ASC
             LIMIT @ranking_window
+            """;
+
+    internal static string BuildReverseGeocodeSql(string qualifiedTable)
+        => $"""
+            SELECT id, display_name, address_number, street_name, city, region, postal_code,
+                   country, neighborhood, address_type, ST_X(geom) AS x, ST_Y(geom) AS y,
+                   ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(@x, @y), 4326)::geography) AS distance_m
+            FROM {qualifiedTable}
+            WHERE ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(@x, @y), 4326)::geography, @radius)
+            ORDER BY distance_m ASC
+            LIMIT 1
+            """;
+
+    internal static string BuildReverseGeocodeSqlWithEnvelope(string qualifiedTable)
+        => $"""
+            SELECT id, display_name, address_number, street_name, city, region, postal_code,
+                   country, neighborhood, address_type, ST_X(geom) AS x, ST_Y(geom) AS y,
+                   ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(@x, @y), 4326)::geography) AS distance_m
+            FROM {qualifiedTable}
+            WHERE geom && ST_MakeEnvelope(@min_x, @min_y, @max_x, @max_y, 4326)
+              AND ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(@x, @y), 4326)::geography, @radius)
+            ORDER BY distance_m ASC
+            LIMIT 1
             """;
 
     internal static string BuildSuggestSql(string qualifiedTable)
@@ -357,7 +381,7 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
         return Math.Clamp(50.0 + (ratio * 35.0), 50.0, 85.0);
     }
 
-    private static List<string> AddTokenConditions(NpgsqlCommand command, List<string> tokens)
+    internal static List<string> AddTokenConditions(NpgsqlCommand command, List<string> tokens)
     {
         var conditions = new List<string>(tokens.Count);
         for (var i = 0; i < tokens.Count; i++)
@@ -365,7 +389,10 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
             var token = EscapeLike(tokens[i]);
             if (IsNumberToken(tokens[i]))
             {
-                conditions.Add($"(' ' || search_text || ' ') LIKE @t{i}");
+                // Keep a bare LIKE predicate on search_text so a trigram GIN index can
+                // narrow candidates before the whole-word boundary check runs.
+                conditions.Add($"(search_text LIKE @tp{i} AND (' ' || search_text || ' ') LIKE @t{i})");
+                command.Parameters.AddWithValue($"tp{i}", "%" + token + "%");
                 command.Parameters.AddWithValue($"t{i}", "% " + token + " %");
             }
             else
@@ -461,6 +488,43 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
         }
 
         return distance > 0 ? distance : defaultRadius;
+    }
+
+    internal readonly record struct EnvelopeCoord(double Lon, double Lat);
+
+    internal readonly record struct SearchEnvelope(EnvelopeCoord Min, EnvelopeCoord Max);
+
+    internal static SearchEnvelope? TryComputeSearchEnvelope(
+        ReverseGeocodeRequest request,
+        double radiusMeters)
+    {
+        const double MaxEnvelopeRadiusMeters = 500_000.0;
+        const double MinMetersPerLatDegree = 110_574.0;
+        const double MaxMetersPerLonDegreeAtEquator = 111_320.0;
+        const double SafetyFactor = 1.02;
+
+        if (!double.IsFinite(radiusMeters) || radiusMeters <= 0 || radiusMeters > MaxEnvelopeRadiusMeters)
+        {
+            return null;
+        }
+
+        var deltaLat = (radiusMeters / MinMetersPerLatDegree) * SafetyFactor;
+        var maxAbsLat = Math.Abs(request.Y) + deltaLat;
+        if (maxAbsLat >= 89.0)
+        {
+            return null;
+        }
+
+        var metersPerLonDegree = MaxMetersPerLonDegreeAtEquator * Math.Cos(maxAbsLat * Math.PI / 180.0);
+        var deltaLon = (radiusMeters / metersPerLonDegree) * SafetyFactor;
+        if (Math.Abs(request.X) + deltaLon >= 180.0)
+        {
+            return null;
+        }
+
+        return new SearchEnvelope(
+            new EnvelopeCoord(request.X - deltaLon, request.Y - deltaLat),
+            new EnvelopeCoord(request.X + deltaLon, request.Y + deltaLat));
     }
 
     private readonly record struct RankedCandidate(GeocodeCandidate Candidate, int SearchTextLength);

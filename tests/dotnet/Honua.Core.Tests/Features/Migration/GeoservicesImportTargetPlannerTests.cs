@@ -275,6 +275,40 @@ public sealed class GeoservicesImportTargetPlannerTests
         source.Should().Be(new GeoservicesSourceService("Parcels", "Survey"));
     }
 
+    [UnitTest]
+    public void Plan_ExplicitServiceNameOwnedByAnotherTenant_ThrowsOpaqueConflict()
+    {
+        var existing = new MetadataV2Service
+        {
+            Metadata = new() { Id = "tenant-a-svc", Name = "Parcels", Tenant = "tenant-a", Namespace = "published" },
+            PublicName = "Parcels"
+        };
+        var graph = new MetadataV2Graph { Services = [existing] };
+
+        var act = () => GeoservicesImportTargetPlanner.Plan(
+            graph,
+            Selection("Survey") with { ServiceName = "Parcels", Namespace = "published" },
+            "tenant-b");
+
+        act.Should().Throw<LayerPublishingException>()
+            .Where(ex => ex.ErrorKind == LayerPublishingErrorKind.Conflict)
+            .Which.Message.Should().NotContain("publication scope").And.NotContain("tenant-a");
+    }
+
+    [UnitTest]
+    public void Plan_ForeignTenantFolderName_DoesNotReserveLogicalServiceName()
+    {
+        var foreignFolder = Folder("foreign-folder", "Parcels", "tenant-a");
+        var graph = new MetadataV2Graph { Folders = [foreignFolder] };
+
+        var target = GeoservicesImportTargetPlanner.Plan(
+            graph,
+            Selection("Survey") with { Namespace = "published" },
+            "tenant-b");
+
+        target.ServiceName.Should().Be("Parcels");
+    }
+
     private static GeoservicesImportSelection Selection(string folder) => new()
     {
         ServiceUrl = $"https://example.com/arcgis/rest/services/{folder}/Parcels/FeatureServer"

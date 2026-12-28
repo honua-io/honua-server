@@ -163,7 +163,18 @@ public sealed class CreateSecureConnectionRequest
         return true;
     }
 
-    internal int GetEffectivePort() => Port ?? (string.IsNullOrWhiteSpace(SecretReference) ? 5432 : 0);
+    internal int GetEffectivePort() => Port ?? (string.IsNullOrWhiteSpace(SecretReference)
+        ? DefaultPortForProvider(Provider)
+        : 0);
+
+    private static int DefaultPortForProvider(string? provider) => DataProviderNames.Normalize(provider) switch
+    {
+        DataProviderNames.MySql => 3306,
+        DataProviderNames.SqlServer => 1433,
+        DataProviderNames.Oracle => 1521,
+        DataProviderNames.Snowflake or DataProviderNames.Databricks => 443,
+        _ => 5432,
+    };
 }
 
 public sealed class UpdateSecureConnectionRequest

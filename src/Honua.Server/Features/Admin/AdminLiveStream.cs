@@ -28,6 +28,12 @@ internal sealed class AdminLiveStream(IServiceProvider services, IHostEnvironmen
             return;
         }
 
+        using var admission = RealtimeNotificationSessionLimiter.TryOpen(context);
+        if (admission is null)
+        {
+            return;
+        }
+
         await HandleSessionAsync(new AdminLiveConnection(context, session)).ConfigureAwait(false);
     }
 

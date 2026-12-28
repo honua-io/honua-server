@@ -50,18 +50,9 @@ public static class AttributeRuleEngine
             return new AttributeRuleApplicationResult(attributes, Array.Empty<AttributeRuleViolation>());
         }
 
-        Dictionary<string, object?>? working = null;
-        List<AttributeRuleViolation>? violations = null;
-        List<string>? calculatedFields = null;
-
-        // The evaluation snapshot a rule reads from. Calculation rules can feed later
-        // rules, so we read from the working copy once one exists.
-        IReadOnlyDictionary<string, object?> Current() => working ?? attributes;
-
+        var state = new RuleEvaluationState(resource, attributes, unsupported);
         foreach (var rule in rules)
         {
-            // Batch rules are deferred to the explicit batch pass; immediate rules run inline.
-            // A rule whose triggering event does not match the current edit operation is skipped.
             if (!ShouldApply(rule, pass, editEvent))
             {
                 continue;
@@ -70,85 +61,120 @@ public static class AttributeRuleEngine
             switch (rule.Type)
             {
                 case MetadataV2AttributeRuleType.Calculation:
-                    {
-                        if (string.IsNullOrWhiteSpace(rule.FieldName))
-                        {
-                            continue;
-                        }
-
-                        if (IdentityCalculationViolation(resource, rule) is { } identityViolation)
-                        {
-                            (violations ??= []).Add(identityViolation);
-                            break;
-                        }
-
-                        var result = AttributeRuleExpression.Evaluate(rule.ScriptExpression, Current(), expectBoolean: false);
-                        if (result.Status == AttributeRuleExpressionStatus.Unsupported)
-                        {
-                            unsupported?.OnUnsupported(resource, rule);
-                            continue;
-                        }
-
-                        working ??= new Dictionary<string, object?>(attributes, StringComparer.OrdinalIgnoreCase);
-                        working[rule.FieldName] = result.Value;
-                        (calculatedFields ??= []).Add(rule.FieldName);
-                        break;
-                    }
-
+                    state.ApplyCalculation(rule);
+                    break;
                 case MetadataV2AttributeRuleType.Constraint:
                 case MetadataV2AttributeRuleType.Validation:
-                    {
-                        var result = AttributeRuleExpression.Evaluate(rule.ScriptExpression, Current(), expectBoolean: true);
-                        switch (result.Status)
-                        {
-                            case AttributeRuleExpressionStatus.Unsupported:
-                                unsupported?.OnUnsupported(resource, rule);
-                                break;
-                            case AttributeRuleExpressionStatus.Violated:
-                                AddViolation(ref violations, rule);
-                                break;
-                            case AttributeRuleExpressionStatus.Satisfied:
-                            case AttributeRuleExpressionStatus.Computed:
-                            default:
-                                break;
-                        }
-
-                        break;
-                    }
-
+                    state.ApplyConstraint(rule);
+                    break;
                 case MetadataV2AttributeRuleType.Exclusion:
-                    {
-                        // Exclusion is the inverse of a constraint: a satisfied (true) boolean
-                        // means the edit matches the exclusion condition and must be aborted.
-                        var result = AttributeRuleExpression.Evaluate(rule.ScriptExpression, Current(), expectBoolean: true);
-                        switch (result.Status)
-                        {
-                            case AttributeRuleExpressionStatus.Unsupported:
-                                unsupported?.OnUnsupported(resource, rule);
-                                break;
-                            case AttributeRuleExpressionStatus.Satisfied:
-                                AddViolation(ref violations, rule);
-                                break;
-                            case AttributeRuleExpressionStatus.Violated:
-                            case AttributeRuleExpressionStatus.Computed:
-                            default:
-                                break;
-                        }
-
-                        break;
-                    }
-
+                    state.ApplyExclusion(rule);
+                    break;
                 default:
                     break;
             }
         }
 
-        return new AttributeRuleApplicationResult(
-            working ?? attributes,
-            (IReadOnlyList<AttributeRuleViolation>?)violations ?? Array.Empty<AttributeRuleViolation>())
+        return state.ToResult();
+    }
+
+    internal static IReadOnlyDictionary<string, object?> EnsureCaseInsensitive(
+        IReadOnlyDictionary<string, object?> attributes)
+    {
+        if (attributes is Dictionary<string, object?> dict && ReferenceEquals(dict.Comparer, StringComparer.OrdinalIgnoreCase))
         {
-            CalculatedFields = (IReadOnlyList<string>?)calculatedFields ?? [],
-        };
+            return dict;
+        }
+
+        if (attributes is System.Collections.Immutable.ImmutableDictionary<string, object?> imm &&
+            ReferenceEquals(imm.KeyComparer, StringComparer.OrdinalIgnoreCase))
+        {
+            return imm;
+        }
+
+        var normalized = new Dictionary<string, object?>(attributes.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in attributes)
+        {
+            normalized[pair.Key] = pair.Value;
+        }
+
+        return normalized;
+    }
+
+    private sealed class RuleEvaluationState(
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, object?> original,
+        IUnsupportedExpressionSink? unsupported)
+    {
+        private readonly IReadOnlyDictionary<string, object?> _normalized = EnsureCaseInsensitive(original);
+        private Dictionary<string, object?>? _working;
+        private List<AttributeRuleViolation>? _violations;
+        private List<string>? _calculatedFields;
+
+        private IReadOnlyDictionary<string, object?> Current => _working ?? _normalized;
+
+        public void ApplyCalculation(MetadataV2AttributeRule rule)
+        {
+            if (string.IsNullOrWhiteSpace(rule.FieldName))
+            {
+                return;
+            }
+
+            if (IdentityCalculationViolation(resource, rule) is { } identityViolation)
+            {
+                (_violations ??= []).Add(identityViolation);
+                return;
+            }
+
+            var result = AttributeRuleExpression.Evaluate(rule.ScriptExpression, Current, expectBoolean: false);
+            if (result.Status == AttributeRuleExpressionStatus.Unsupported)
+            {
+                unsupported?.OnUnsupported(resource, rule);
+                return;
+            }
+
+            if (result.Status == AttributeRuleExpressionStatus.EvaluationError)
+            {
+                AddViolation(_violations ??= [], rule);
+                return;
+            }
+
+            _working ??= new Dictionary<string, object?>(_normalized, StringComparer.OrdinalIgnoreCase);
+            _working[rule.FieldName] = result.Value;
+            (_calculatedFields ??= []).Add(rule.FieldName);
+        }
+
+        public void ApplyConstraint(MetadataV2AttributeRule rule)
+        {
+            var result = AttributeRuleExpression.Evaluate(rule.ScriptExpression, Current, expectBoolean: true);
+            if (result.Status == AttributeRuleExpressionStatus.Unsupported)
+            {
+                unsupported?.OnUnsupported(resource, rule);
+            }
+            else if (result.Status is AttributeRuleExpressionStatus.Violated or AttributeRuleExpressionStatus.EvaluationError)
+            {
+                AddViolation(_violations ??= [], rule);
+            }
+        }
+
+        public void ApplyExclusion(MetadataV2AttributeRule rule)
+        {
+            var result = AttributeRuleExpression.Evaluate(rule.ScriptExpression, Current, expectBoolean: true);
+            if (result.Status == AttributeRuleExpressionStatus.Unsupported)
+            {
+                unsupported?.OnUnsupported(resource, rule);
+            }
+            else if (result.Status is AttributeRuleExpressionStatus.Satisfied or AttributeRuleExpressionStatus.EvaluationError)
+            {
+                AddViolation(_violations ??= [], rule);
+            }
+        }
+
+        public AttributeRuleApplicationResult ToResult()
+            => new(_working ?? original, (IReadOnlyList<AttributeRuleViolation>?)_violations ?? Array.Empty<AttributeRuleViolation>())
+            {
+                CalculatedFields = (IReadOnlyList<string>?)_calculatedFields ?? [],
+            };
     }
 
     private static bool ShouldApply(
@@ -162,15 +188,12 @@ public static class AttributeRuleEngine
             ? new(rule.Name, "Calculation rules cannot write the global ID field.")
             : null;
 
-    private static void AddViolation(ref List<AttributeRuleViolation>? violations, MetadataV2AttributeRule rule)
-    {
-        violations ??= new List<AttributeRuleViolation>();
-        violations.Add(new AttributeRuleViolation(
+    private static void AddViolation(List<AttributeRuleViolation> violations, MetadataV2AttributeRule rule)
+        => violations.Add(new AttributeRuleViolation(
             rule.Name,
             string.IsNullOrWhiteSpace(rule.ErrorMessage)
                 ? $"Attribute rule '{rule.Name}' was violated."
                 : rule.ErrorMessage!));
-    }
 
     private static bool AppliesTo(MetadataV2AttributeRule rule, AttributeRuleEditEvent editEvent)
     {

@@ -195,7 +195,7 @@ internal static class ZarrConsolidatedMetadataReader
         }
     }
 
-    private static ZarrArrayMetadata ParseV2Array(JsonElement root, JsonElement? arrayAttrs, V2ArrayTarget target)
+    internal static ZarrArrayMetadata ParseV2Array(JsonElement root, JsonElement? arrayAttrs, V2ArrayTarget target)
     {
         ValidateV2ArrayRoot(root, target.Name);
         var format = ResolveValidatedV2Format(root, target.Name);
@@ -369,7 +369,7 @@ internal static class ZarrConsolidatedMetadataReader
         public required Func<JsonElement, string, string, ZarrArrayMetadata> ParseArray { get; init; }
     }
 
-    private readonly record struct V2ArrayTarget
+    internal readonly record struct V2ArrayTarget
     {
         public required string RelativePath { get; init; }
 

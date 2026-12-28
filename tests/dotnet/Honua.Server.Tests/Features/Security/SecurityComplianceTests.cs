@@ -229,6 +229,7 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
         document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(
             $"expected a GeoServices error envelope on unedited/invalid applyEdits payload, got: {body}");
         error.GetProperty("code").GetInt32().Should().BeOneOf([400, 403], body);
+        error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace(body);
     }
 
     [IntegrationTest]
@@ -295,6 +296,7 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
         );
         var responseContent = await response.Content.ReadAsStringAsync();
         responseContent.Should().NotContain("root:", "XXE attack should be prevented");
+        responseContent.Should().NotBeNullOrWhiteSpace("rejected upload must return an error body");
     }
 
     [IntegrationTest]
