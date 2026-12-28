@@ -9,6 +9,7 @@ using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
@@ -387,6 +388,84 @@ public sealed class ImageServerCogExportTests
         using var image = SKBitmap.Decode(result.Should().BeOfType<FileContentHttpResult>().Which.FileContents.ToArray());
         image.GetPixel(64, 64).Alpha.Should().Be(0);
         image.GetPixel(448, 448).Should().Be(SKColors.Red);
+    }
+
+    private const string StretchElevationRuleJson = """
+        {
+          "rasterFunction": "Colormap",
+          "rasterFunctionArguments": {
+            "ColorrampName": "Elevation",
+            "Raster": {
+              "rasterFunction": "Stretch",
+              "rasterFunctionArguments": {
+                "StretchType": 5,
+                "Statistics": [[100, 1100, 500, 200]]
+              }
+            }
+          }
+        }
+        """;
+
+    // protects=cloud COG exportImage executes mappable Stretch+Colormap renderingRule via RasterRenderSpec; fails_when=renderingRule
+    // is rejected or bypasses IRenderedCogTileResolver; no_claim=PostGIS SQL raster execution.
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportImageAsync_CogOnlyLayerWithStretchColormapRule_PassesMappedRenderSpec()
+    {
+        var renderedResolver = Substitute.For<ICogTileResolver, IRenderedCogTileResolver>();
+        RenderedCogTileRequest? captured = null;
+        ((IRenderedCogTileResolver)renderedResolver)
+            .GetRenderedTileAsync(Arg.Do<RenderedCogTileRequest>(req => captured = req), Arg.Any<CancellationToken>())
+            .Returns(SolidPngResult(SKColors.Green));
+
+        var request = Request(FullExtentBbox, size: 256) with { RenderingRule = StretchElevationRuleJson };
+        var result = await _handler.ExportImageAsync(BuildContext(services => services.AddSingleton(renderedResolver)), 1, request);
+
+        using var image = SKBitmap.Decode(result.Should().BeOfType<FileContentHttpResult>().Which.FileContents.ToArray());
+        image.GetPixel(128, 128).Should().Be(SKColors.Green);
+        captured.Should().NotBeNull();
+        captured!.Level.Should().Be(11);
+        captured.Row.Should().Be(791);
+        captured.Col.Should().Be(327);
+        captured.Format.Should().Be(RasterFormat.PNG);
+        captured.RenderSpec.IsDefault.Should().BeFalse();
+        captured.RenderSpec.Rescale.Should().Equal(new RasterRescaleRange(100, 1100));
+        captured.RenderSpec.ColormapName.Should().Be("elevation");
+        await renderedResolver.DidNotReceiveWithAnyArgs().GetTileAsync(default!, default, default, default, default, default);
+    }
+
+    // protects=unbounded Stretch renderingRule without statistics fails closed on cloud COG layers; fails_when=exportImage
+    // silently drops renderingRule or returns raw tiles; no_claim=PostGIS statistics-driven stretches.
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportImageAsync_CogOnlyLayerWithUnboundedStretchRule_ReturnsNotImplemented()
+    {
+        const string ruleJson = """
+            {
+              "rasterFunction": "Stretch",
+              "rasterFunctionArguments": {
+                "StretchType": 5
+              }
+            }
+            """;
+        var renderedResolver = Substitute.For<ICogTileResolver, IRenderedCogTileResolver>();
+        var request = Request(FullExtentBbox, size: 256) with { RenderingRule = ruleJson };
+        var context = BuildContext(services => services.AddSingleton(renderedResolver));
+
+        var result = await _handler.ExportImageAsync(context, 1, request);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status501NotImplemented);
+        await ((IRenderedCogTileResolver)renderedResolver).DidNotReceiveWithAnyArgs()
+            .GetRenderedTileAsync(default!, default);
+    }
+
+    private static RasterResult SolidPngResult(SKColor color)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(256, 256, SKColorType.Rgba8888, SKAlphaType.Premul));
+        surface.Canvas.Clear(color);
+        using var snapshot = surface.Snapshot();
+        using var encoded = snapshot.Encode(SKEncodedImageFormat.Png, 100);
+        return new RasterResult { Data = encoded.ToArray(), ContentType = "image/png", Width = 256, Height = 256 };
     }
 
     private static RasterResult? SolidRawRgbResult(SKColor color)

@@ -33,6 +33,11 @@ public static class Fes20Parser
 
     public static FilterExpression ParseFilter(XElement filterElement, int defaultSrid)
     {
+        if (defaultSrid <= 0)
+        {
+            throw Fes20ParseException.Reportable("Default SRID must be a positive integer.");
+        }
+
         if (filterElement.Name.NamespaceUri() != FesNamespace || filterElement.Name.LocalName != "Filter")
         {
             throw new Fes20ParseException(
@@ -585,6 +590,9 @@ public static class Fes20Parser
             throw Fes20ParseException.Reportable("Invalid envelope coordinates");
         }
 
+        EnsureExtraOrdinatesFinite(lowerParts, "Invalid envelope coordinates");
+        EnsureExtraOrdinatesFinite(upperParts, "Invalid envelope coordinates");
+
         var lower = CreateCoordinate(minX, minY, axisOrder);
         var upper = CreateCoordinate(maxX, maxY, axisOrder);
         var wkbGeometry = CreateEnvelopeWkb(lower.X, lower.Y, upper.X, upper.Y, srid);
@@ -965,7 +973,20 @@ public static class Fes20Parser
             throw Fes20ParseException.Reportable("Coordinate ordinates must be finite numbers.");
         }
 
+        EnsureExtraOrdinatesFinite(ordinates, "Coordinate ordinates must be finite numbers.");
         return CreateCoordinate(first, second, axisOrder);
+    }
+
+    private static void EnsureExtraOrdinatesFinite(string[] ordinates, string errorMessage)
+    {
+        for (var extra = 2; extra < ordinates.Length; extra++)
+        {
+            if (!double.TryParse(ordinates[extra], NumberStyles.Float, CultureInfo.InvariantCulture, out var extraOrd) ||
+                !double.IsFinite(extraOrd))
+            {
+                throw Fes20ParseException.Reportable(errorMessage);
+            }
+        }
     }
 
     private static int? ResolveSrsDimension(XElement coordinateElement)

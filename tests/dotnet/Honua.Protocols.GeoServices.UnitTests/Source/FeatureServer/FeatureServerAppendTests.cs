@@ -662,6 +662,27 @@ public sealed class FeatureServerAppendTests
             .Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData("updateGeometry", "false")]
+    [InlineData("appendFields", "name,status")]
+    [InlineData("truncateExisting", "true")]
+    public void FindUnsupportedAppendControl_RefusesUnappliedSwitches(string key, string value)
+    {
+        var values = new Dictionary<string, StringValues> { [key] = value };
+
+        FeatureServerEndpoints.FindUnsupportedAppendControl(values).Should().Be(key);
+    }
+
+    [UnitTheory]
+    [InlineData("updateGeometry", "true")]
+    [InlineData("truncateExisting", "false")]
+    public void FindUnsupportedAppendControl_AllowsNoOpDefaultValues(string key, string value)
+    {
+        var values = new Dictionary<string, StringValues> { [key] = value };
+
+        FeatureServerEndpoints.FindUnsupportedAppendControl(values).Should().BeNull();
+    }
+
     private static IFilterExpressionService AcceptingFilter(MetadataV2Object resource)
     {
         var filters = Substitute.For<IFilterExpressionService>();

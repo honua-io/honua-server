@@ -18,13 +18,27 @@ public sealed class MultidimensionalCoverageUnsupportedLayoutException : Invalid
 {
     public const string ProblemCode = "HONUA-COV-HDF-UNSUPPORTED-LAYOUT";
 
+    public string Code { get; }
+
     public MultidimensionalCoverageUnsupportedLayoutException(string message)
-        : base(message)
+        : this(ProblemCode, message)
     {
     }
 
     public MultidimensionalCoverageUnsupportedLayoutException(string message, Exception innerException)
+        : this(ProblemCode, message, innerException)
+    {
+    }
+
+    public MultidimensionalCoverageUnsupportedLayoutException(string code, string message)
+        : base(message)
+    {
+        Code = string.IsNullOrWhiteSpace(code) ? ProblemCode : code;
+    }
+
+    public MultidimensionalCoverageUnsupportedLayoutException(string code, string message, Exception innerException)
         : base(message, innerException)
     {
+        Code = string.IsNullOrWhiteSpace(code) ? ProblemCode : code;
     }
 }

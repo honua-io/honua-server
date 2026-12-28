@@ -9,11 +9,13 @@ using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.Console.Domain;
 using Honua.Core.Features.Publishing.Content;
 using Honua.Server.Features.Console.Models;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Console;
 
@@ -110,6 +112,50 @@ public sealed class ConsoleShareEndpointsTests : IAsyncLifetime
         var privateItem = await CreateItemAsync("share-private-denial", ConsoleVisibility.Personal, title: "Do Not Leak Me");
         var privateResponse = await _anonymousClient.GetAsync($"/api/v1/console/share/content/{privateItem.Id}");
         await AssertNonLeakingNotFoundAsync(privateResponse, privateItem.Id, privateItem.Title);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/console/content/{id}/share/access")]
+    [Endpoint("POST /api/v1/console/content/{id}/share/link")]
+    [Endpoint("DELETE /api/v1/console/content/{id}/share/link/{tokenId}")]
+    [Endpoint("PUT /api/v1/console/content/{id}/share/embed")]
+    [Endpoint("POST /api/v1/console/content/{id}/share/embed")]
+    public async Task ScopedWriteKey_CannotMutateShareAccessLinksOrEmbed()
+    {
+        var item = await CreateItemAsync("share-scoped-write", ConsoleVisibility.Organization, title: "Protected share");
+        await SetAccessTierAsync(item.Id, ConsoleShareAccessTier.PublicLink);
+        var mintedLink = await MintPublicLinkAsync(item.Id, expiresAt: null);
+        var key = await _fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            "share-scoped-write", ["admin:read", "admin:write"], null, "test", CancellationToken.None);
+        using var scoped = _fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", key.Key));
+
+        using var access = await scoped.PutAsJsonAsync(
+            $"/api/v1/console/content/{item.Id}/share/access",
+            new UpdateShareAccessRequest { AccessTier = ConsoleShareAccessTier.PublicIndexed },
+            JsonOptions);
+        using var link = await scoped.PostAsJsonAsync(
+            $"/api/v1/console/content/{item.Id}/share/link",
+            new MintPublicLinkRequest(),
+            JsonOptions);
+        using var revokeLink = await scoped.DeleteAsync(
+            $"/api/v1/console/content/{item.Id}/share/link/{mintedLink.TokenId}");
+        using var embed = await scoped.PutAsJsonAsync(
+            $"/api/v1/console/content/{item.Id}/share/embed",
+            new SetEmbedRequest { Enabled = true, Audience = ConsoleEmbedAudience.Map },
+            JsonOptions);
+        using var embedToken = await scoped.PostAsJsonAsync(
+            $"/api/v1/console/content/{item.Id}/share/embed",
+            new MintEmbedTokenRequest { Audience = ConsoleEmbedAudience.Map, TtlSeconds = 60 },
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.Forbidden, access.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, link.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, revokeLink.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, embed.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, embedToken.StatusCode);
+
+        using var stillValid = await _anonymousClient.GetAsync($"/api/v1/console/share/link/{mintedLink.Token}");
+        Assert.Equal(HttpStatusCode.OK, stillValid.StatusCode);
     }
 
     [IntegrationTest]

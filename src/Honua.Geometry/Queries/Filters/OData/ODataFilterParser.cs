@@ -377,13 +377,16 @@ public sealed class ODataFilterParser
     private FilterExpression ParseFunctionCall(string identifier)
     {
         var args = new List<FilterExpression>();
+        var callPos = Previous().Position;
 
         if (!Check(ODataFilterTokenType.RightParen))
         {
             do
             {
                 args.Add(ParseExpression());
-                FilterParserGuard.EnsureValueListSize(args.Count, "OData function argument list");
+                EnsureWithinGuard(
+                    () => FilterParserGuard.EnsureValueListSize(args.Count, "OData function argument list"),
+                    callPos);
             } while (Match(ODataFilterTokenType.Comma));
         }
 
@@ -443,13 +446,13 @@ public sealed class ODataFilterParser
         };
     }
 
-    private static SpatialPredicate BuildSpatialRelation(IReadOnlyList<FilterExpression> args, string identifier, SpatialOperator op)
+    private SpatialPredicate BuildSpatialRelation(IReadOnlyList<FilterExpression> args, string identifier, SpatialOperator op)
     {
         EnsureArgumentCount(identifier, args, 2);
         return new SpatialPredicate(op, args[0], args[1]);
     }
 
-    private static FunctionCall BuildStaRelate(IReadOnlyList<FilterExpression> args, string identifier, int position)
+    private FunctionCall BuildStaRelate(IReadOnlyList<FilterExpression> args, string identifier, int position)
     {
         EnsureArgumentCount(identifier, args, 3);
         if (args[2] is not Literal { Type: LiteralType.Text, Value: string pattern } ||
@@ -546,11 +549,11 @@ public sealed class ODataFilterParser
         }
     }
 
-    private static FunctionCall BuildSubstringExpression(IReadOnlyList<FilterExpression> args, string identifier)
+    private FunctionCall BuildSubstringExpression(IReadOnlyList<FilterExpression> args, string identifier)
     {
         if (args.Count is < 2 or > 3)
         {
-            throw new ArgumentException($"{identifier} requires 2 or 3 arguments.");
+            throw new ODataFilterParseException($"{identifier} requires 2 or 3 arguments.", Previous().Position);
         }
 
         var start = AdjustSubstringStart(args[1]);
@@ -562,52 +565,52 @@ public sealed class ODataFilterParser
         return new FunctionCall("SUBSTRING", new[] { args[0], start, args[2] });
     }
 
-    private static FunctionCall BuildConcatExpression(IReadOnlyList<FilterExpression> args, string identifier)
+    private FunctionCall BuildConcatExpression(IReadOnlyList<FilterExpression> args, string identifier)
     {
         if (args.Count < 2)
         {
-            throw new ArgumentException($"{identifier} requires at least 2 arguments.");
+            throw new ODataFilterParseException($"{identifier} requires at least 2 arguments.", Previous().Position);
         }
 
         return new FunctionCall("CONCAT", args);
     }
 
-    private static BinaryExpression BuildIndexOfExpression(IReadOnlyList<FilterExpression> args, string identifier)
+    private BinaryExpression BuildIndexOfExpression(IReadOnlyList<FilterExpression> args, string identifier)
     {
         EnsureArgumentCount(identifier, args, 2);
         var position = new FunctionCall("POSITION", new[] { args[1], args[0] });
         return new BinaryExpression(position, BinaryOperator.Subtract, new Literal(1, LiteralType.Number));
     }
 
-    private static FunctionCall BuildReplaceExpression(IReadOnlyList<FilterExpression> args, string identifier)
+    private FunctionCall BuildReplaceExpression(IReadOnlyList<FilterExpression> args, string identifier)
     {
         EnsureArgumentCount(identifier, args, 3);
         return new FunctionCall("REPLACE", args);
     }
 
-    private static FunctionCall BuildZeroArgFunction(string name, IReadOnlyList<FilterExpression> args, string identifier)
+    private FunctionCall BuildZeroArgFunction(string name, IReadOnlyList<FilterExpression> args, string identifier)
     {
         if (args.Count != 0)
         {
-            throw new ArgumentException($"{identifier} does not accept arguments.");
+            throw new ODataFilterParseException($"{identifier} does not accept arguments.", Previous().Position);
         }
 
         return new FunctionCall(name, Array.Empty<FilterExpression>());
     }
 
-    private static FunctionCall BuildUnaryFunction(string name, IReadOnlyList<FilterExpression> args, string identifier)
+    private FunctionCall BuildUnaryFunction(string name, IReadOnlyList<FilterExpression> args, string identifier)
     {
         EnsureArgumentCount(identifier, args, 1);
         return new FunctionCall(name, args);
     }
 
-    private static FunctionCall BuildGeoDistanceExpression(IReadOnlyList<FilterExpression> args, string identifier)
+    private FunctionCall BuildGeoDistanceExpression(IReadOnlyList<FilterExpression> args, string identifier)
     {
         EnsureArgumentCount(identifier, args, 2);
         return new FunctionCall("GEODISTANCE", args);
     }
 
-    private static FunctionCall BuildGeoLengthExpression(IReadOnlyList<FilterExpression> args, string identifier)
+    private FunctionCall BuildGeoLengthExpression(IReadOnlyList<FilterExpression> args, string identifier)
     {
         // OData v4 geo.length over Edm.Geography returns geodesic length in meters,
         // mirroring geo.distance. Translators map GEOLENGTH to a geography-based
@@ -616,7 +619,7 @@ public sealed class ODataFilterParser
         return new FunctionCall("GEOLENGTH", args);
     }
 
-    private static SpatialPredicate BuildGeoIntersectsExpression(IReadOnlyList<FilterExpression> args, string identifier)
+    private SpatialPredicate BuildGeoIntersectsExpression(IReadOnlyList<FilterExpression> args, string identifier)
     {
         EnsureArgumentCount(identifier, args, 2);
 
@@ -719,11 +722,11 @@ public sealed class ODataFilterParser
     private static bool IsPoleFree(Coordinate coordinate)
         => double.IsFinite(coordinate.X) && double.IsFinite(coordinate.Y) && Math.Abs(coordinate.Y) < 90d - 1e-9;
 
-    private static void EnsureArgumentCount(string identifier, IReadOnlyList<FilterExpression> args, int expected)
+    private void EnsureArgumentCount(string identifier, IReadOnlyList<FilterExpression> args, int expected)
     {
         if (args.Count != expected)
         {
-            throw new ArgumentException($"{identifier} requires {expected} arguments.");
+            throw new ODataFilterParseException($"{identifier} requires {expected} arguments.", Previous().Position);
         }
     }
 

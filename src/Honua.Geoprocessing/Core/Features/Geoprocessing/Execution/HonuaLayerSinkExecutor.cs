@@ -178,6 +178,12 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
                 SinkFeatureEncoder.BuildAttributesJson(feature, batchId)));
         }
 
+        if (loadMode == HonuaLayerLoadMode.Replace && rows.Count == 0 && rejected > 0)
+        {
+            return JobExecutionResult.Failed(
+                $"{HandledProcessId} replace refused: all {rejected} input feature(s) had no geometry; existing layer rows were left unchanged.");
+        }
+
         await context.ReportProgressAsync(70, "Loading into catalog layer", cancellationToken).ConfigureAwait(false);
 
         // Fence stale attempts at the write boundary: a queue lease or

@@ -538,6 +538,17 @@ public sealed partial class I3sSceneServerEndpointTests : IClassFixture<I3sScene
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/octet-stream");
+
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        bytes.Length.Should().BeGreaterThan(I3sGeometryTranscoder.HeaderBytes);
+        var vertexCount = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(0, 4));
+        var featureCount = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4, 4));
+        vertexCount.Should().Be(6u);
+        featureCount.Should().Be(1u);
+        bytes.Length.Should().Be(
+            I3sGeometryTranscoder.HeaderBytes
+            + ((int)vertexCount * I3sGeometryTranscoder.VertexStrideBytes)
+            + ((int)featureCount * I3sGeometryTranscoder.FeatureRecordBytes));
     }
 
     [IntegrationTest]
@@ -629,6 +640,11 @@ public sealed partial class I3sSceneServerEndpointTests : IClassFixture<I3sScene
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/octet-stream");
+
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        bytes.Length.Should().Be(8);
+        BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(0, 4)).Should().Be(1u);
+        BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4, 4)).Should().Be(1);
     }
 
     [IntegrationTest]

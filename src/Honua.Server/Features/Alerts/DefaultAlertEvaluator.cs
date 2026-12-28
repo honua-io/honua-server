@@ -12,9 +12,10 @@ using NetTopologySuite.IO;
 
 namespace Honua.Alerts;
 
-internal sealed class DefaultAlertEvaluator : IAlertEvaluator
+internal sealed partial class DefaultAlertEvaluator(ILogger<DefaultAlertEvaluator>? logger = null) : IAlertEvaluator
 {
     private static readonly WKBReader _wkbReader = new();
+    private readonly ILogger<DefaultAlertEvaluator>? _logger = logger;
 
     public Task<AlertEvaluationResult> EvaluateAsync(
         AlertChange change,
@@ -35,7 +36,13 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
         }
 
         var previousInside = currentState?.Inside ?? false;
-        var insideNow = DetermineInside(change, feature, zone, previousInside);
+        var insideNow = DetermineInside(new InsideEvaluationInput
+        {
+            Change = change,
+            Feature = feature,
+            Rule = rule,
+            Zone = zone,
+        }) ?? previousInside;
         var preservePreviousCondition = false;
         var enteredAt = ResolveEnteredAt(previousInside, insideNow, NotAfter(currentState?.EnteredAt, evaluatedAt), evaluatedAt);
         var lastAlertAt = NotAfter(currentState?.LastAlertAt, evaluatedAt);
@@ -309,49 +316,51 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
         }
     }
 
-    private static bool DetermineInside(
-        AlertChange change,
-        Feature? feature,
-        AlertZoneDefinition? zone,
-        bool previousInside)
+    private sealed class InsideEvaluationInput
     {
-        if (change.Operation == AlertChangeOperation.Delete)
+        public required AlertChange Change { get; init; }
+        public required Feature? Feature { get; init; }
+        public required AlertRuleDefinition Rule { get; init; }
+        public required AlertZoneDefinition? Zone { get; init; }
+    }
+
+    // Returns null when the previous inside state must be preserved.
+    private bool? DetermineInside(InsideEvaluationInput input)
+    {
+        if (input.Change.Operation == AlertChangeOperation.Delete)
         {
             return false;
         }
 
-        if (zone is null || !zone.IsActive)
+        if (input.Zone is null || !input.Zone.IsActive)
         {
-            return previousInside;
+            return null;
         }
 
-        if (!feature.HasValue)
-        {
-            return false;
-        }
-
-        var featureValue = feature.Value;
-        if (zone.Geometry is null || featureValue.Geometry is null)
+        if (!input.Feature.HasValue || input.Zone.Geometry is null || input.Feature.Value.Geometry is null)
         {
             return false;
         }
 
+        return EvaluateZoneIntersection(input);
+    }
+
+    private bool? EvaluateZoneIntersection(InsideEvaluationInput input)
+    {
+        var zone = input.Zone!;
         try
         {
-            var zoneGeometry = _wkbReader.Read(zone.Geometry);
+            var zoneGeometry = _wkbReader.Read(zone.Geometry!);
             if (zone.GeometrySrid.HasValue && zoneGeometry.SRID <= 0)
             {
                 zoneGeometry.SRID = zone.GeometrySrid.Value;
             }
 
-            var featureGeometry = _wkbReader.Read(featureValue.Geometry);
-
-            // Bail out when SRIDs are known but differ — planar comparison
-            // across different projections produces incorrect results.
-            if (zoneGeometry.SRID > 0 && featureGeometry.SRID > 0 &&
-                zoneGeometry.SRID != featureGeometry.SRID)
+            var featureGeometry = _wkbReader.Read(input.Feature!.Value.Geometry!);
+            if (HasSridMismatch(zoneGeometry.SRID, featureGeometry.SRID))
             {
-                return previousInside;
+                LogSridMismatchIfEnabled(input, zoneGeometry.SRID, featureGeometry.SRID);
+                return null;
             }
 
             return zoneGeometry.Intersects(featureGeometry);
@@ -363,6 +372,23 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
         catch (ParseException)
         {
             return false;
+        }
+    }
+
+    private static bool HasSridMismatch(int zoneSrid, int featureSrid)
+        => zoneSrid > 0 && featureSrid > 0 && zoneSrid != featureSrid;
+
+    private void LogSridMismatchIfEnabled(InsideEvaluationInput input, int zoneSrid, int featureSrid)
+    {
+        if (_logger is not null)
+        {
+            LogGeofenceSridMismatch(
+                _logger,
+                input.Rule.RuleId,
+                input.Zone!.ZoneId,
+                zoneSrid,
+                input.Change.LayerId,
+                featureSrid);
         }
     }
 
@@ -653,4 +679,7 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
         parsed = 0;
         return false;
     }
+
+    [LoggerMessage(EventId = 9446, Level = LogLevel.Warning, Message = "Skipping geofence evaluation for rule {RuleId} on layer {LayerId}: zone {ZoneId} SRID {ZoneSrid} does not match feature SRID {FeatureSrid}.")]
+    private static partial void LogGeofenceSridMismatch(ILogger logger, long ruleId, long zoneId, int zoneSrid, int layerId, int featureSrid);
 }

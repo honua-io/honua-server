@@ -517,6 +517,15 @@ internal sealed partial class ODataQueryHandler(
                 ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaState?.UpperBoundTimestamp)
                 : filter;
 
+            if (ODataUtilityService.IsParquetFormat(format) &&
+                (!string.IsNullOrWhiteSpace(expand) || !string.IsNullOrWhiteSpace(compute)))
+            {
+                return ODataUtilityService.CreateODataError(
+                    context,
+                    "InvalidQueryOption",
+                    "$format=parquet cannot be combined with $expand or $compute.");
+            }
+
             // OData v4 allows $top=0: a deliberately empty page. Short-circuit before
             // building/executing the data query so the empty page never emits an
             // @odata.nextLink, while $count=true still reports the true total via a

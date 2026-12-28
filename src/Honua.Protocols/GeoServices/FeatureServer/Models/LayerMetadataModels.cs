@@ -26,7 +26,7 @@ public sealed class UniqueIdFieldInfo
     public bool IsSystemMaintained { get; init; }
 }
 
-public sealed class AdvancedQueryCapabilities
+public sealed record AdvancedQueryCapabilities
 {
     public bool UseStandardizedQueries { get; init; } = true;
 

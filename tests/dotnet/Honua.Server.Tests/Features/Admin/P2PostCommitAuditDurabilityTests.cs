@@ -71,12 +71,13 @@ public sealed class P2PostCommitAuditDurabilityTests
         var store = Substitute.For<IEmbedKeyStore>();
         store.ValidateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(new EmbedKeyValidationResult(key));
-        store.RecordRequestAsync(key.Id, key.Scope.RateLimitWindow, Arg.Any<CancellationToken>()).Returns(1);
+        store.RecordRequestAsync(key.Id, key.Scope.RateLimitWindow, Arg.Any<CancellationToken>()).Returns(2);
 
         var analytics = Substitute.For<IEmbedAnalyticsStore>();
         var context = CreateAbortedHttpContext();
         context.Request.Headers["X-Honua-Embed-Key"] = "embk_test";
-        context.Request.Headers.Origin = "https://evil.example.com";
+        // Disallowed origins are rejected before quota/audit writes; trigger a post-quota rate-limit denial instead.
+        context.Request.Headers.Origin = "https://app.example.com";
 
         var method = typeof(EmbedPolicyEndpoints).GetMethod("HandlePolicy", BindingFlags.Static | BindingFlags.NonPublic)!;
         await (Task)method.Invoke(null, [store, analytics, auditLog, NullLogger<EmbedPolicyEndpoints.EmbedPolicyEndpointsLog>.Instance, null, null, null, context])!;
@@ -156,7 +157,7 @@ public sealed class P2PostCommitAuditDurabilityTests
         Name = "embed-1",
         KeyPrefix = "embk_test",
         KeyHash = [1, 2, 3],
-        Scope = new EmbedKeyScope { AllowedEmbedOrigins = ["https://app.example.com"] },
+        Scope = new EmbedKeyScope { AllowedEmbedOrigins = ["https://app.example.com"], RateLimitRequestsPerWindow = 1 },
         CreatedAt = DateTimeOffset.UtcNow,
         UpdatedAt = DateTimeOffset.UtcNow,
         CreatedBy = "admin"

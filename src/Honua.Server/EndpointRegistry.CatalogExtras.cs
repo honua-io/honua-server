@@ -159,13 +159,14 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/analysis/reports/{jobId}"),
         new("GET", "/api/v1/analysis/reports/{jobId}/render"),
 
-        // Cloud-optimized HDF5 / NetCDF4 multidimensional coverage admin endpoints.
+        // Cloud-optimized HDF5 / NetCDF4 multidimensional coverage admin and public scan endpoints.
         new("POST", "/api/v1/admin/multidim-coverages"),
         new("GET", "/api/v1/admin/multidim-coverages"),
         new("GET", "/api/v1/admin/multidim-coverages/{id}"),
         new("DELETE", "/api/v1/admin/multidim-coverages/{id}"),
         new("POST", "/api/v1/admin/multidim-coverages/{id}/refresh"),
         new("GET", "/api/v1/admin/multidim-coverages/jobs/{jobId}"),
+        new("GET", "/api/v1/datacubes/{layerId}/scan"),
 
         // Federated-query source configuration and query-plan inspection.
         new("GET", "/api/v1/admin/federation/sources"),
