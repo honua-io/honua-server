@@ -91,6 +91,28 @@ public sealed class PublishFieldTypePolicyTests
     }
 
     [UnitTheory]
+    [InlineData(MetadataV2FieldType.Integer, "bigint")]
+    [InlineData(MetadataV2FieldType.Integer, "double precision")]
+    [InlineData(MetadataV2FieldType.Integer, "numeric")]
+    [InlineData(MetadataV2FieldType.BigInteger, "double precision")]
+    public void WidensWholeNumber_ReturnsTrue_ForIntegerToBigIntegerAndDouble(
+        MetadataV2FieldType publishedType, string sourceDataType)
+    {
+        PublishFieldTypePolicy.WidensWholeNumber(publishedType, sourceDataType).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.Integer, "integer")]
+    [InlineData(MetadataV2FieldType.BigInteger, "bigint")]
+    [InlineData(MetadataV2FieldType.BigInteger, "integer")]
+    [InlineData(MetadataV2FieldType.String, "bigint")]
+    public void WidensWholeNumber_ReturnsFalse_WhenNotWidening(
+        MetadataV2FieldType publishedType, string sourceDataType)
+    {
+        PublishFieldTypePolicy.WidensWholeNumber(publishedType, sourceDataType).Should().BeFalse();
+    }
+
+    [UnitTheory]
     [InlineData(MetadataV2FieldType.Decimal, "numeric")]
     [InlineData(MetadataV2FieldType.TimestampOffset, "timestamp with time zone")]
     [InlineData(MetadataV2FieldType.Double, "double precision")]

@@ -74,7 +74,10 @@ public sealed partial class OgcCoverageImportService
 
         foreach (var resource in selectedResources.OrderBy(static r => r.Id, StringComparer.Ordinal))
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested && !HasImportedCoverage(records))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
 
             var classification = ClassifyResource(resource);
             var sourceCoverageId = resource.Name;
@@ -197,55 +200,28 @@ public sealed partial class OgcCoverageImportService
             }
 
             // Apply mode — actually download and import.
-            if (target?.LayerId == null)
-            {
-                var warning = $"Coverage {sourceCoverageId} cannot be imported: no target layer was supplied.";
-                manualReviewItems.Add(new MigrationManifestReviewItem
+            var outcome = await ApplyCoverageAsync(
+                new CoverageApplyContext
                 {
-                    SourceId = resource.Id,
-                    Kind = resource.Kind,
-                    Code = "OGC_COVERAGE_TARGET_LAYER_MISSING",
-                    Severity = "manual-review",
-                    Reason = warning,
-                    ManualSteps = ["Provide targets[<coverage>].layerId before applying this coverage import."]
-                });
-                records.Add(new OgcCoverageImportRecord
-                {
-                    SourceCoverageId = sourceCoverageId,
-                    TargetCoverageName = targetName,
-                    OutputFormat = classification.OutputFormat,
-                    Classification = classification.Severity,
-                    Action = "skipped",
+                    Request = request,
+                    ServiceUri = serviceUri,
+                    ServiceType = serviceType,
+                    Resource = resource,
+                    Classification = classification,
+                    Target = target,
+                    TargetName = targetName,
                     DeclaredCrs = declaredCrs,
                     DeclaredBands = declaredBands,
-                    Warnings = [warning]
-                });
-                targets.Add(manifestTarget with { Action = "manual-review" });
-                continue;
-            }
-
-            var record = await DownloadAndImportAsync(
-                    request,
-                    serviceUri,
-                    serviceType,
-                    resource,
-                    classification,
-                    target,
-                    targetName,
-                    declaredCrs,
-                    declaredBands,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            records.Add(record);
-            targets.Add(manifestTarget with
+                    ManifestTarget = manifestTarget,
+                    ManualReviewItems = manualReviewItems,
+                    Records = records,
+                    Targets = targets
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (outcome == CoverageApplyOutcome.InterruptedAfterCommit)
             {
-                Action = record.Action switch
-                {
-                    "imported" => "imported",
-                    "failed" => "failed",
-                    _ => manifestTarget.Action
-                }
-            });
+                break;
+            }
         }
 
         var summary = new MigrationManifestSummary
@@ -296,17 +272,16 @@ public sealed partial class OgcCoverageImportService
     }
 
     private async Task<OgcCoverageImportRecord> DownloadAndImportAsync(
-        OgcCoverageImportRequest request,
-        Uri serviceUri,
-        string serviceType,
-        MigrationInventoryResource resource,
-        CoverageClassification classification,
-        OgcCoverageImportTarget target,
-        string targetName,
-        string[] declaredCrs,
-        string[] declaredBands,
+        CoverageApplyContext apply,
         CancellationToken cancellationToken)
     {
+        var request = apply.Request;
+        var resource = apply.Resource;
+        var classification = apply.Classification;
+        var target = apply.Target!;
+        var targetName = apply.TargetName;
+        var declaredCrs = apply.DeclaredCrs;
+        var declaredBands = apply.DeclaredBands;
         var sourceCoverageId = resource.Name;
         var layerId = target.LayerId!.Value;
         var warnings = new List<string>();
@@ -320,8 +295,8 @@ public sealed partial class OgcCoverageImportService
 
             var coverageUri = BuildGetCoverageUri(new CoverageUriContext
             {
-                ServiceUri = serviceUri,
-                ServiceType = serviceType,
+                ServiceUri = apply.ServiceUri,
+                ServiceType = apply.ServiceType,
                 Inventory = request.Inventory,
                 Resource = resource,
                 Version = request.Version,
@@ -398,8 +373,11 @@ public sealed partial class OgcCoverageImportService
         {
             throw;
         }
-        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException or InvalidDataException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            // Intentional broad catch: a database or storage failure on one coverage must be
+            // recorded on that coverage rather than aborting the batch and hiding coverages
+            // that were already committed.
             Log.CoverageDownloadFailed(_logger, sourceCoverageId, ex);
             var (failureKind, message) = downloading
                 ? DescribeSourceFailure(ex, request.TimeoutSeconds)
