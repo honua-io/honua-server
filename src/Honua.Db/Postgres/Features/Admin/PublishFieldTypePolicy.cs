@@ -104,6 +104,16 @@ internal sealed class PublishFieldTypePolicy
     public static bool ChangesTypeFamily(MetadataV2FieldType publishedType, string sourceDataType)
         => TypeFamily(publishedType) != TypeFamily(MapPostgresType(sourceDataType));
 
+    // Whole-number columns can widen from 32-bit integer to 64-bit bigint or to double; refresh must follow both.
+    public static bool WidensWholeNumber(MetadataV2FieldType publishedType, string sourceDataType)
+    {
+        var current = MapPostgresType(sourceDataType);
+        return (publishedType == MetadataV2FieldType.Integer
+                && current is MetadataV2FieldType.BigInteger or MetadataV2FieldType.Double)
+            || (publishedType == MetadataV2FieldType.BigInteger
+                && current == MetadataV2FieldType.Double);
+    }
+
     private static MetadataV2FieldType TypeFamily(MetadataV2FieldType type) => type switch
     {
         MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger or MetadataV2FieldType.Float

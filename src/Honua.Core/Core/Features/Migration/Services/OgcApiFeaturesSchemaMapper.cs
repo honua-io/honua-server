@@ -74,67 +74,113 @@ internal static class OgcApiFeaturesSchemaMapper
             byName[column.Name] = column;
         }
 
-        var diagnostics = new List<OgcApiFeaturesSchemaMappingDiagnostic>();
-        foreach (var (propertyName, sourceType) in sourceProperties.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+        var storesPropertiesDocument = HasPropertiesDocumentColumn(byName);
+        if (storesPropertiesDocument && UsesDocumentOnlySinkLayout(targetColumns))
         {
-            if (!byName.TryGetValue(propertyName, out var column))
-            {
-                diagnostics.Add(new OgcApiFeaturesSchemaMappingDiagnostic
-                {
-                    PropertyName = propertyName,
-                    SourceType = sourceType,
-                    TargetColumnType = null,
-                    Classification = OgcApiFeaturesSchemaMappingClassification.Unsupported,
-                    Severity = "error",
-                    Reason = $"Source property '{propertyName}' ({sourceType}) has no matching column in the target table; the value will not be projected."
-                });
-                continue;
-            }
+            return [];
+        }
 
-            var classification = Classify(sourceType, column.DataType);
-            switch (classification)
+        var target = new TargetSchemaIndex
+        {
+            Columns = byName,
+            MissingProperty = storesPropertiesDocument
+                ? MissingPropertyBehavior.StoredInPropertiesDocument
+                : MissingPropertyBehavior.ReportUnsupported
+        };
+
+        var diagnostics = new List<OgcApiFeaturesSchemaMappingDiagnostic>();
+        foreach (var property in sourceProperties.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (DiagnoseProperty(property, target) is { } diagnostic)
             {
-                case OgcApiFeaturesSchemaMappingClassification.Automated:
-                    continue;
-                case OgcApiFeaturesSchemaMappingClassification.Assisted:
-                    diagnostics.Add(new OgcApiFeaturesSchemaMappingDiagnostic
-                    {
-                        PropertyName = propertyName,
-                        SourceType = sourceType,
-                        TargetColumnType = column.DataType,
-                        Classification = OgcApiFeaturesSchemaMappingClassification.Assisted,
-                        Severity = "info",
-                        Reason = $"Source property '{propertyName}' ({sourceType}) widens to target column type {column.DataType}; conversion is lossless."
-                    });
-                    break;
-                case OgcApiFeaturesSchemaMappingClassification.ManualReview:
-                    diagnostics.Add(new OgcApiFeaturesSchemaMappingDiagnostic
-                    {
-                        PropertyName = propertyName,
-                        SourceType = sourceType,
-                        TargetColumnType = column.DataType,
-                        Classification = OgcApiFeaturesSchemaMappingClassification.ManualReview,
-                        Severity = "warning",
-                        Reason = $"Source property '{propertyName}' ({sourceType}) narrows to target column type {column.DataType}; conversion may truncate or fail at write time."
-                    });
-                    break;
-                case OgcApiFeaturesSchemaMappingClassification.Unsupported:
-                default:
-                    diagnostics.Add(new OgcApiFeaturesSchemaMappingDiagnostic
-                    {
-                        PropertyName = propertyName,
-                        SourceType = sourceType,
-                        TargetColumnType = column.DataType,
-                        Classification = OgcApiFeaturesSchemaMappingClassification.Unsupported,
-                        Severity = "error",
-                        Reason = $"Source property '{propertyName}' ({sourceType}) cannot be converted to target column type {column.DataType}."
-                    });
-                    break;
+                diagnostics.Add(diagnostic);
             }
         }
 
         return diagnostics;
     }
+
+    private enum MissingPropertyBehavior
+    {
+        ReportUnsupported,
+        StoredInPropertiesDocument
+    }
+
+    private sealed class TargetSchemaIndex
+    {
+        public required Dictionary<string, OgcApiFeaturesSinkColumn> Columns { get; init; }
+
+        public required MissingPropertyBehavior MissingProperty { get; init; }
+    }
+
+    private static OgcApiFeaturesSchemaMappingDiagnostic? DiagnoseProperty(
+        KeyValuePair<string, string> property,
+        TargetSchemaIndex target)
+    {
+        if (!target.Columns.TryGetValue(property.Key, out var column))
+        {
+            return target.MissingProperty == MissingPropertyBehavior.StoredInPropertiesDocument
+                ? null
+                : new OgcApiFeaturesSchemaMappingDiagnostic
+                {
+                    PropertyName = property.Key,
+                    SourceType = property.Value,
+                    TargetColumnType = null,
+                    Classification = OgcApiFeaturesSchemaMappingClassification.Unsupported,
+                    Severity = "error",
+                    Reason = $"Source property '{property.Key}' ({property.Value}) has no matching column in the target table; the value will not be projected."
+                };
+        }
+
+        return DiagnoseColumn(property, column);
+    }
+
+    private static OgcApiFeaturesSchemaMappingDiagnostic? DiagnoseColumn(
+        KeyValuePair<string, string> property,
+        OgcApiFeaturesSinkColumn column)
+    {
+        var (propertyName, sourceType) = property;
+        var classification = Classify(sourceType, column.DataType);
+        if (classification == OgcApiFeaturesSchemaMappingClassification.Automated)
+        {
+            return null;
+        }
+
+        var (severity, reason) = classification switch
+        {
+            OgcApiFeaturesSchemaMappingClassification.Assisted => (
+                "info",
+                $"Source property '{propertyName}' ({sourceType}) widens to target column type {column.DataType}; conversion is lossless."),
+            OgcApiFeaturesSchemaMappingClassification.ManualReview => (
+                "warning",
+                $"Source property '{propertyName}' ({sourceType}) narrows to target column type {column.DataType}; conversion may truncate or fail at write time."),
+            _ => (
+                "error",
+                $"Source property '{propertyName}' ({sourceType}) cannot be converted to target column type {column.DataType}.")
+        };
+
+        return new OgcApiFeaturesSchemaMappingDiagnostic
+        {
+            PropertyName = propertyName,
+            SourceType = sourceType,
+            TargetColumnType = column.DataType,
+            Classification = classification,
+            Severity = severity,
+            Reason = reason
+        };
+    }
+
+    private static bool HasPropertiesDocumentColumn(Dictionary<string, OgcApiFeaturesSinkColumn> byName)
+        => byName.TryGetValue("properties", out var column)
+            && NormalizeType(column.DataType).family == "object";
+
+    private static bool UsesDocumentOnlySinkLayout(IReadOnlyList<OgcApiFeaturesSinkColumn> columns)
+        => columns.All(static column =>
+            column.Name.Equals("id", StringComparison.OrdinalIgnoreCase)
+            || column.Name.Equals("source_feature_id", StringComparison.OrdinalIgnoreCase)
+            || column.Name.Equals("properties", StringComparison.OrdinalIgnoreCase)
+            || column.Name.Equals("geometry", StringComparison.OrdinalIgnoreCase)
+            || column.Name.Equals("imported_at", StringComparison.OrdinalIgnoreCase));
 
     private static Dictionary<string, string> ReadSchemaProperties(JsonElement schemaDocument)
     {

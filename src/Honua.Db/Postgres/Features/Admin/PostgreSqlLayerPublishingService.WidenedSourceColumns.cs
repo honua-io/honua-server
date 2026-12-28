@@ -12,7 +12,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     private sealed record RetypedField(int LayerId, string FieldName, MetadataV2FieldType Type);
 
-    private sealed record PublishedWholeNumberField(int LayerId, string FieldName, (string Schema, string Table) SourceTable);
+    private sealed record PublishedWholeNumberField
+    {
+        public required int LayerId { get; init; }
+
+        public required string FieldName { get; init; }
+
+        public required MetadataV2FieldType PublishedType { get; init; }
+
+        public required (string Schema, string Table) SourceTable { get; init; }
+    }
 
     private async Task FollowWidenedSourceColumnsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
@@ -55,9 +64,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (IsWholeNumber(reader.GetString(2)))
+            if (ParseWholeNumber(reader.GetString(2)) is { } publishedType)
             {
-                fields.Add(new PublishedWholeNumberField(reader.GetInt32(0), reader.GetString(1), (reader.GetString(3), reader.GetString(4))));
+                fields.Add(new PublishedWholeNumberField
+                {
+                    LayerId = reader.GetInt32(0),
+                    FieldName = reader.GetString(1),
+                    PublishedType = publishedType,
+                    SourceTable = (reader.GetString(3), reader.GetString(4)),
+                });
             }
         }
 
@@ -91,20 +106,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            var current = PublishFieldTypePolicy.MapPostgresType(reader.GetString(1));
-            if (current == MetadataV2FieldType.Double)
+            var field = fields[reader.GetInt32(0) - 1];
+            var sourceDataType = reader.GetString(1);
+            if (PublishFieldTypePolicy.WidensWholeNumber(field.PublishedType, sourceDataType))
             {
-                var field = fields[reader.GetInt32(0) - 1];
-                widened.Add(new RetypedField(field.LayerId, field.FieldName, current));
+                widened.Add(new RetypedField(field.LayerId, field.FieldName, PublishFieldTypePolicy.MapPostgresType(sourceDataType)));
             }
         }
 
         return widened;
     }
 
-    private static bool IsWholeNumber(string publishedType)
+    private static MetadataV2FieldType? ParseWholeNumber(string publishedType)
         => Enum.TryParse<MetadataV2FieldType>(publishedType, ignoreCase: true, out var type)
-           && type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger;
+           && type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
+            ? type
+            : null;
 
     private static IReadOnlyList<MetadataV2Field> WithRetypedFields(
         IReadOnlyList<MetadataV2Field> fields, IReadOnlyList<RetypedField> retyped, int layerId)
