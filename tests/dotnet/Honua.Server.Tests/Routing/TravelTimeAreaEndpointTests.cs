@@ -38,6 +38,7 @@ public sealed class TravelTimeAreaEndpointTestsFixture : IAsyncLifetime
 [Collection("Database")]
 public sealed class TravelTimeAreaEndpointTests : IClassFixture<TravelTimeAreaEndpointTestsFixture>
 {
+    private const string RoutePath = "/api/v1/routing/route";
     private const string SolvePath = "/api/v1/routing/travel-time-areas";
 
     private readonly WebAppFixture _fixture;
@@ -53,7 +54,7 @@ public sealed class TravelTimeAreaEndpointTests : IClassFixture<TravelTimeAreaEn
         var root = description.RootElement;
 
         root.GetProperty("provider").GetString().Should().Be(MockRoutingProvider.ProviderName);
-        root.GetProperty("capabilities").EnumerateArray().Select(value => value.GetString()).Should().Equal("isochrone");
+        root.GetProperty("capabilities").EnumerateArray().Select(value => value.GetString()).Should().Equal("isochrone", "route");
         var areas = root.GetProperty("travelTimeAreas");
         areas.GetProperty("available").GetBoolean().Should().BeTrue();
         areas.GetProperty("entitlementKey").GetString().Should().Be("routing.solve");
@@ -181,6 +182,107 @@ public sealed class TravelTimeAreaEndpointTests : IClassFixture<TravelTimeAreaEn
 
         response.StatusCode.Should().Be(HttpStatusCode.NotImplemented);
         description.RootElement.GetProperty("travelTimeAreas").GetProperty("available").GetBoolean().Should().BeFalse();
+        description.RootElement.GetProperty("capabilities").GetArrayLength().Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /api/v1/routing/route")]
+    public async Task SolveRoute_ValidStops_ReturnsLineStringAndDirections()
+    {
+        using var response = await _fixture.Client.PostAsJsonAsync(RoutePath, new
+        {
+            stops = new[]
+            {
+                new { longitude = -122.4, latitude = 37.7 },
+                new { longitude = -122.3, latitude = 37.8 },
+            },
+            travelMode = "walking",
+        });
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var json = JsonDocument.Parse(body);
+        var root = json.RootElement;
+        root.GetProperty("solved").GetBoolean().Should().BeTrue();
+        root.GetProperty("travelMode").GetString().Should().Be("walking");
+        root.GetProperty("geometry").GetProperty("type").GetString().Should().Be("LineString");
+        root.GetProperty("totalLengthMeters").GetDouble().Should().BeGreaterThan(0);
+        root.GetProperty("totalTimeMinutes").GetDouble().Should().BeGreaterThan(0);
+        var directions = root.GetProperty("directions").EnumerateArray().ToArray();
+        directions.Should().NotBeEmpty();
+        directions[0].GetProperty("maneuverType").GetString().Should().Be("depart");
+        directions[^1].GetProperty("maneuverType").GetString().Should().Be("arrive");
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.Validation)]
+    [Endpoint("POST /api/v1/routing/route")]
+    [InlineData("""{"stops":[{"longitude":-122.4,"latitude":37.7}]}""")]
+    [InlineData("""{"stops":[]}""")]
+    [InlineData("""{}""")]
+    [InlineData("""{"stops":[{"longitude":-190,"latitude":37.7},{"longitude":-122.3,"latitude":37.8}]}""")]
+    [InlineData("""{"stops":[{"longitude":-122.4},{"longitude":-122.3,"latitude":37.8}]}""")]
+    [InlineData("""{"stops":[{"longitude":-122.4,"latitude":37.7},{"longitude":-122.3,"latitude":37.8}],"travelMode":"teleport"}""")]
+    [InlineData("""not json""")]
+    public async Task SolveRoute_InvalidRequest_IsRejected(string body)
+    {
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+        using var response = await _fixture.Client.PostAsync(RoutePath, content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /api/v1/routing/route")]
+    public async Task SolveRoute_WithoutRoutingEntitlement_ReturnsPaymentRequired()
+    {
+        await using var community = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Community)
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IRoutingProvider>();
+                services.AddScoped<IRoutingProvider, MockRoutingProvider>();
+            });
+        await community.InitializeAsync();
+
+        using var response = await community.Client.PostAsJsonAsync(RoutePath, new
+        {
+            stops = new[]
+            {
+                new { longitude = -122.4, latitude = 37.7 },
+                new { longitude = -122.3, latitude = 37.8 },
+            },
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.PaymentRequired);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("POST /api/v1/routing/route")]
+    public async Task SolveRoute_ProviderWithoutNetwork_ReturnsNotImplemented()
+    {
+        await using var unavailable = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IRoutingProvider>();
+                services.AddScoped<IRoutingProvider, UnavailableRoutingProvider>();
+            });
+        await unavailable.InitializeAsync();
+
+        using var response = await unavailable.Client.PostAsJsonAsync(RoutePath, new
+        {
+            stops = new[]
+            {
+                new { longitude = -122.4, latitude = 37.7 },
+                new { longitude = -122.3, latitude = 37.8 },
+            },
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotImplemented);
     }
 
     [IntegrationTest]
