@@ -28,6 +28,7 @@ from exchange import Exchange, ExchangeHandler, ProxyContext, ProxySettings, Ser
 from fault_rules import Faults
 from http2 import opens_with_http2, serve_http2
 from http2_proxy import Http2ExchangeHandler
+from websocket_cut import cut_websocket_chunks
 from request_log import (
     METHODS, READ_SIZE, Address, Credentials, QuietHandler, QuietServer, RequestLog, control_server, reset_socket,
     serve_in_background)
@@ -127,6 +128,9 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
                 self.upstream_failed(exchange, error)
                 return
             self.close_connection = True
+            if status == 101 and exchange.kind == "cut":
+                self._handle_cut_upgrade(exchange, upstream_sock, (raw_head, rest))
+                return
             self.finish_exchange(exchange, status, {})
             try:
                 self.connection.sendall(raw_head + b"\r\n\r\n" + rest)
@@ -140,10 +144,13 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
 
     def _upgrade_request_bytes(self, exchange: Exchange) -> bytes:
         request = exchange.request
+        dropped = {"proxy-connection"}
+        if exchange.kind == "cut":
+            dropped.add("sec-websocket-extensions")
         headers = "".join(
             f"{name}: {value}\r\n"
             for name, value in request.received.headers
-            if name.lower() != "proxy-connection")
+            if name.lower() not in dropped)
         head = f"{request.method} {exchange.target} {self.request_version}\r\n{headers}\r\n"
         return head.encode("latin-1") + request.received.body
 
@@ -158,14 +165,69 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
         head, _, rest = bytes(buffer).partition(b"\r\n\r\n")
         return head, rest
 
-    def _relay_upgrade(self, upstream_sock: socket.socket) -> None:
-        upstream_writer = threading.Thread(
+    def _handle_cut_upgrade(
+        self, exchange: Exchange, upstream_sock: socket.socket, response: tuple[bytes, bytes]
+    ) -> None:
+        raw_head, rest = response
+        try:
+            self.connection.sendall(raw_head + b"\r\n\r\n")
+        except OSError:
+            self.record_loss(exchange, "client-gone", 101)
+            return
+        upstream_writer = self._start_client_to_upstream(upstream_sock)
+        if self._relay_cut_frames(exchange, upstream_sock, rest):
+            self.finish_exchange(exchange, 101, {})
+            self.context.faults.delivered(exchange.request)
+            self._shutdown_write(self.connection)
+        upstream_writer.join(timeout=1.0)
+
+    def _relay_cut_frames(self, exchange: Exchange, upstream_sock: socket.socket, rest: bytes) -> bool:
+        chunks = self._upgrade_server_chunks(upstream_sock, rest)
+        try:
+            for chunk in filter(None, cut_websocket_chunks(exchange.fault, chunks)):
+                exchange.sent_bytes += len(chunk)
+                self.connection.sendall(chunk)
+            return True
+        except StreamCut:
+            self.record(exchange, "stream-cut", status=101, upstreamStatus=101, sentBytes=exchange.sent_bytes)
+            reset_socket(self.connection)
+            return False
+        except OSError:
+            self.record_loss(exchange, "client-gone", 101)
+            return False
+
+    @staticmethod
+    def _upgrade_server_chunks(upstream_sock: socket.socket, rest: bytes) -> Iterator[bytes]:
+        if rest:
+            yield rest
+        while True:
+            try:
+                chunk = upstream_sock.recv(READ_SIZE)
+            except OSError:
+                return
+            if not chunk:
+                return
+            yield chunk
+
+    def _start_client_to_upstream(self, upstream_sock: socket.socket) -> threading.Thread:
+        writer = threading.Thread(
             target=self._copy_socket,
             args=(partial(self.rfile.read1, READ_SIZE), upstream_sock),
             daemon=True)
-        upstream_writer.start()
+        writer.start()
+        return writer
+
+    def _relay_upgrade(self, upstream_sock: socket.socket) -> None:
+        upstream_writer = self._start_client_to_upstream(upstream_sock)
         self._copy_socket(partial(upstream_sock.recv, READ_SIZE), self.connection)
         upstream_writer.join(timeout=1.0)
+
+    @staticmethod
+    def _shutdown_write(target: socket.socket) -> None:
+        try:
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
 
     def _forward_rejection_body(self, upstream_sock: socket.socket, raw_head: bytes, rest: bytes) -> None:
         content_length = _parse_content_length(raw_head)

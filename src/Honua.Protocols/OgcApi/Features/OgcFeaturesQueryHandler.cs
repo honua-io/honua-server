@@ -136,10 +136,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 : OgcFeaturesQueryInput.FromRegisteredQuery(parameters, registeredQuery);
             var callerResource = input.CallerResource;
             var exposedFields = input.ExposedFields;
-            var (sqlQueryParameters, itemsParamError) = ValidateAndResolveItemsSqlQueryParameters(
-                context, new OgcItemsSqlQueryTarget { Resource = callerResource, ExposedFields = exposedFields, StorageBinding = snapshot.ResolveStorageBinding(publication) });
+            var sqlTarget = new OgcItemsSqlQueryTarget
+            {
+                Resource = callerResource,
+                ExposedFields = exposedFields,
+                StorageBinding = snapshot.ResolveStorageBinding(publication)
+            };
+            var (sqlQueryParameters, itemsParamError) = ValidateAndResolveItemsSqlQueryParameters(context, sqlTarget);
             if (itemsParamError is not null)
                 return itemsParamError;
+            input = input.WithSqlQueryParameterNames(ResolveAllowedOgcSqlQueryParameterNames(sqlTarget));
 
             if (!OgcCommonUtilities.TryGetOutputFormat(f, context, isFeatureContent: true, out var outputFormat, out var formatError))
             {

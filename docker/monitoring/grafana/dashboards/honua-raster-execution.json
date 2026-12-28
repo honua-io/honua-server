@@ -198,6 +198,67 @@
       ],
       "title": "Output Size per Execution (p95)",
       "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Approximate rolling 24h AWS Batch raster compute spend by pricing model. Allocation estimate only, not cloud invoice reconciliation.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "currencyUSD" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 32 },
+      "id": 11,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(increase(raster_batch_estimated_cost_total[24h])) by (placement, pricing_model)",
+          "legendFormat": "{{placement}} {{pricing_model}}",
+          "refId": "A"
+        }
+      ],
+      "title": "AWS Batch Estimated Spend (24h)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "P95 vCPUs and memory requested per AWS Batch raster submission.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 32 },
+      "id": 12,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(raster_batch_requested_vcpus_bucket[15m])) by (le, placement, pricing_model))",
+          "legendFormat": "{{pricing_model}} vcpus (p95)",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(raster_batch_requested_memory_bucket[15m])) by (le, placement, pricing_model)) / 1073741824",
+          "legendFormat": "{{pricing_model}} memory GiB (p95)",
+          "refId": "B"
+        }
+      ],
+      "title": "AWS Batch Requested Resources (p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "AWS Batch raster submission attempts and status transitions.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 32 },
+      "id": 13,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(increase(raster_batch_attempts_total[15m])) by (placement, pricing_model)",
+          "legendFormat": "{{pricing_model}} attempts",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(increase(raster_batch_status_transitions_total[15m])) by (batch_status, outcome)",
+          "legendFormat": "{{batch_status}} ({{outcome}})",
+          "refId": "B"
+        }
+      ],
+      "title": "AWS Batch Attempts and Status",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",

@@ -86,15 +86,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureSourc
         var whereClause = BuildSnapshotDiscriminatorClause();
         var extentExpr = _geometryColumn is null
             ? "''::text"
-            : $"COALESCE(ST_AsText(ST_Extent({_geometryColumn}::geometry)), '')";
+            : $"COALESCE(ST_AsText(ST_Extent(_honua_snap.{_geometryColumn}::geometry)), '')";
         var sql = $"""
             SELECT
                 COUNT(*)::bigint,
-                COALESCE(MIN({_primaryKeyColumn}::text), ''),
-                COALESCE(MAX({_primaryKeyColumn}::text), ''),
-                COALESCE(BIT_XOR(hashtextextended({_primaryKeyColumn}::text, 0)), 0)::bigint,
+                COALESCE(MIN(_honua_snap.{_primaryKeyColumn}::text), ''),
+                COALESCE(MAX(_honua_snap.{_primaryKeyColumn}::text), ''),
+                COALESCE(BIT_XOR(hashtextextended(_honua_snap::text, 0)), 0)::bigint,
                 {extentExpr}
-            FROM {_qualifiedTableName}
+            FROM {_qualifiedTableName} AS _honua_snap
             {whereClause}
             """;
         await using var command = CreateSnapshotCommand(lease, sql);

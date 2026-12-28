@@ -44,7 +44,10 @@ public abstract class PeriodicMaintenanceService<TMaintenance>(IServiceScopeFact
             await using var scope = scopeFactory.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<TMaintenance>().RunOnceAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
+        // Report internal timeouts or non-shutdown cancellations and retry on the next tick;
+        // let host shutdown cancellation propagate so ExecuteAsync can exit cleanly.
+        catch (Exception exception) when (exception is not OutOfMemoryException
+            && (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested))
         {
             ReportFailure(exception);
         }

@@ -39,6 +39,18 @@ internal sealed partial class OgcFeaturesQueryHandler
                 context, resolution.ErrorMessage ?? "Invalid SQL query parameters."));
     }
 
+    internal static IReadOnlySet<string>? ResolveAllowedOgcSqlQueryParameterNames(OgcItemsSqlQueryTarget target)
+    {
+        if (target.StorageBinding is not { StorageType: MetadataV2StorageType.SqlQuery })
+        {
+            return null;
+        }
+
+        var excludedBare = BuildExcludedBareParameters(target);
+        return SqlQueryRequestParameters.AllowedOgcQueryParameters(target.StorageBinding, excludedBare)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     internal static SqlQueryParameterResolution ResolveOgcSqlQueryParameters(
         HttpRequest request,
         OgcItemsSqlQueryTarget target)
@@ -48,6 +60,18 @@ internal sealed partial class OgcFeaturesQueryHandler
             return new SqlQueryParameterResolution(null, null);
         }
 
+        var excludedBare = BuildExcludedBareParameters(target);
+        var (values, duplicateError) = ExtractSqlQueryDictionary(request.Query, target.StorageBinding, excludedBare);
+        if (duplicateError is not null)
+        {
+            return new SqlQueryParameterResolution(null, duplicateError);
+        }
+
+        return SqlQueryRequestParameters.ResolveOgcQueryParameters(target.StorageBinding, values, excludedBare);
+    }
+
+    private static HashSet<string> BuildExcludedBareParameters(OgcItemsSqlQueryTarget target)
+    {
         var excludedBare = new HashSet<string>(OgcFeaturesUtilities.AllowedQueryParameters.Items, StringComparer.OrdinalIgnoreCase);
         foreach (var field in target.Resource.SchemaFields)
         {
@@ -57,13 +81,7 @@ internal sealed partial class OgcFeaturesQueryHandler
             }
         }
 
-        var (values, duplicateError) = ExtractSqlQueryDictionary(request.Query, target.StorageBinding, excludedBare);
-        if (duplicateError is not null)
-        {
-            return new SqlQueryParameterResolution(null, duplicateError);
-        }
-
-        return SqlQueryRequestParameters.ResolveOgcQueryParameters(target.StorageBinding, values, excludedBare);
+        return excludedBare;
     }
 
     internal static SqlQueryParameterResolution ResolveOgcItemSqlQueryParameters(

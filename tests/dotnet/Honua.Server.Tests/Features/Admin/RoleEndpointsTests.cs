@@ -66,7 +66,8 @@ public class RoleEndpointsTests : IAsyncLifetime
         Assert.NotNull(result);
         Assert.True(result.Success);
         Assert.NotNull(result.Data);
-        Assert.True(result.Data.Length >= 2); // admin + viewer built-in
+        Assert.Contains(result.Data, r => r.Name == "admin" && r.IsBuiltIn);
+        Assert.Contains(result.Data, r => r.Name == "viewer" && r.IsBuiltIn);
     }
 
     [IntegrationTest]
@@ -153,8 +154,12 @@ public class RoleEndpointsTests : IAsyncLifetime
             await createResponse.Content.ReadAsStringAsync(), _jsonOptions);
 
         // Delete
-        var response = await _client.DeleteAsync($"/api/v1/admin/roles/{created!.Data!.RoleId}");
+        var roleId = created!.Data!.RoleId;
+        var response = await _client.DeleteAsync($"/api/v1/admin/roles/{roleId}");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var afterDelete = await _client.GetAsync($"/api/v1/admin/roles/{roleId}");
+        Assert.Equal(HttpStatusCode.NotFound, afterDelete.StatusCode);
     }
 
     [IntegrationTest]
@@ -179,7 +184,7 @@ public class RoleEndpointsTests : IAsyncLifetime
 
         Assert.NotNull(result);
         Assert.NotNull(result.Data);
-        Assert.NotEmpty(result.Data);
+        Assert.Contains(result.Data, p => p.Service == "*" && p.Layer == "*" && p.Operation == "*");
     }
 
     [IntegrationTest]

@@ -127,6 +127,40 @@ public sealed class AwsObjectStoreClientFactoryTests
         Assert.Contains("Production", refused.Message, StringComparison.Ordinal);
     }
 
+    [UnitTest]
+    public async Task AssumeRole_TransientFailures_ThrowUnavailableNotForbidden()
+    {
+        var failures = new Exception[]
+        {
+            new AmazonSecurityTokenServiceException("throttled") { ErrorCode = "Throttling", StatusCode = HttpStatusCode.BadRequest },
+            new AmazonSecurityTokenServiceException("down") { ErrorCode = "ServiceUnavailable", StatusCode = HttpStatusCode.ServiceUnavailable },
+            new AmazonClientException("network down"),
+            new TimeoutException("timed out"),
+        };
+
+        foreach (var error in failures)
+        {
+            using var sts = new ThrowingStsDouble(error);
+            using var host = new FakeS3();
+            using var factory = new AwsObjectStoreClientFactory(new AwsObjectStoreClientSeams { HostClient = host, Sts = sts });
+
+            var thrown = await Assert.ThrowsAsync<ImportObjectStoreException>(
+                () => factory.LeaseAsync(Customer, CancellationToken.None));
+
+            Assert.Equal(ImportObjectStoreProblems.Unavailable, thrown.Code);
+        }
+    }
+
+    private sealed class ThrowingStsDouble(Exception error) : AmazonSecurityTokenServiceClient(
+        new BasicAWSCredentials("unit", "unit"),
+        new AmazonSecurityTokenServiceConfig { RegionEndpoint = RegionEndpoint.USEast1 })
+    {
+        public override Task<AssumeRoleResponse> AssumeRoleAsync(
+            AssumeRoleRequest request,
+            CancellationToken cancellationToken = default)
+            => Task.FromException<AssumeRoleResponse>(error);
+    }
+
     internal sealed class TrustPolicyStsDouble(string trustedExternalId) : AmazonSecurityTokenServiceClient(
         new BasicAWSCredentials("unit", "unit"),
         new AmazonSecurityTokenServiceConfig { RegionEndpoint = RegionEndpoint.USEast1 })

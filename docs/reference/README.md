@@ -35,3 +35,4 @@ Lookup material for Honua's public surfaces: protocols, the admin API, configura
 | [Integration patterns](integration-patterns.md) | Capability discovery, pagination, polling vs webhooks, auth, idempotent loads. |
 | [Control plane migration guide](control-plane-migration-guide.md) | SDK generation and breaking-change upgrade flow for the admin API. |
 | [Deploy and control-plane code classification](deploy-code-classification.md) | Read-only classification of kept deploy, control-plane, rollback, canary, and watchdog code by actual runtime target. |
+| [AWS Emulator evaluation](../internal/ci/aws-emulator-evaluation.md) | Evaluation of `aws/aws-emulator` against the pinned `localstack/localstack:3.6.0` image in tests and CI. |

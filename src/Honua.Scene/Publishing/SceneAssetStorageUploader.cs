@@ -47,6 +47,7 @@ internal static class SceneAssetStorageUploader
             : $"{storage.ObjectKeyPrefix}{SceneAssetHydration.BuildPrefix(upload.SceneId)}/{job.DatasetId:N}";
 
         var files = EnumerateFiles(upload.StagingDirectory);
+        job.ObserveScratchDirectory(upload.StagingDirectory);
         var output = new SceneOutputSize(files.Sum(file => file.Bytes), files.Count);
         await job.ReserveOutputAsync(output, new SceneAssetDestination(upload.OutputDirectory, prefix), cancellationToken)
             .ConfigureAwait(false);
@@ -145,12 +146,18 @@ internal static class SceneAssetStorageUploader
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return await storage.DeleteAsync(fileId, cancellationToken).ConfigureAwait(false)
+                var deleted = await storage.DeleteAsync(fileId, cancellationToken).ConfigureAwait(false)
                     || !await storage.ExistsAsync(fileId, cancellationToken).ConfigureAwait(false);
+                var outcome = deleted ? SceneOriginOutcome.Ok : SceneOriginOutcome.Error;
+                SceneDeliveryMetrics.RecordOriginRequest(
+                    new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.Delete, outcome));
+                return deleted;
             }
             // The upload failure is the error to report; objects left behind are counted as abandoned.
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                SceneDeliveryMetrics.RecordOriginRequest(
+                    new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.Delete, SceneOriginOutcome.Error));
                 return false;
             }
         }
@@ -159,19 +166,19 @@ internal static class SceneAssetStorageUploader
         {
             cancellationToken.ThrowIfCancellationRequested();
             var objectKey = SceneAssetHydration.BuildObjectKey(prefix, relativePath);
+            var contentLength = content.Length;
 
             // Recorded before the attempt, because a failed or cancelled write may still have stored the object.
-            var sent = new SentObject(objectKey, content.Length);
+            var sent = new SentObject(objectKey, contentLength);
             _sent.Add(sent);
-            var result = await storage.UploadAsync(
-                new FileUploadRequest
-                {
-                    Content = content,
-                    FileName = Path.GetFileName(relativePath),
-                    ContentType = contentType,
-                    ObjectKeyOverride = objectKey
-                },
-                cancellationToken).ConfigureAwait(false);
+            var upload = new FileUploadRequest
+            {
+                Content = content,
+                FileName = Path.GetFileName(relativePath),
+                ContentType = contentType,
+                ObjectKeyOverride = objectKey,
+            };
+            var result = await UploadObjectAsync(upload, contentLength, cancellationToken).ConfigureAwait(false);
             if (!result.Success)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -179,6 +186,34 @@ internal static class SceneAssetStorageUploader
             }
 
             _sent[^1] = sent with { FileId = result.File?.FileId ?? objectKey };
+        }
+
+        private async Task<UploadResult> UploadObjectAsync(
+            FileUploadRequest upload,
+            long contentLength,
+            CancellationToken cancellationToken)
+        {
+            UploadResult result;
+            try
+            {
+                result = await storage.UploadAsync(upload, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                SceneDeliveryMetrics.RecordOriginRequest(
+                    new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.Upload, SceneOriginOutcome.Error));
+                throw;
+            }
+
+            var outcome = result.Success ? SceneOriginOutcome.Ok : SceneOriginOutcome.Error;
+            var originEvent = new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.Upload, outcome);
+            SceneDeliveryMetrics.RecordOriginRequest(originEvent);
+            if (result.Success)
+            {
+                SceneDeliveryMetrics.RecordOriginBytes(originEvent, contentLength);
+            }
+
+            return result;
         }
     }
 }

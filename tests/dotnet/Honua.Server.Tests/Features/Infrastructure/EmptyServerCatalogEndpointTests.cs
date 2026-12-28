@@ -139,6 +139,12 @@ public sealed class EmptyServerCatalogEndpointTests(EmptyServerCatalogEndpointTe
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/json",
             "STAC catalog must be returned as JSON");
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        root.GetProperty("type").GetString().Should().Be("Catalog");
+        root.GetProperty("links").EnumerateArray()
+            .Should().Contain(l => l.GetProperty("rel").GetString() == "self")
+            .And.NotContain(l => l.GetProperty("rel").GetString() == "child");
     }
 
     // --- GSR site root ---

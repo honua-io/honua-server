@@ -146,7 +146,7 @@ internal sealed partial class PostgresVersionManager
 
     internal static string BuildTakeVersionPromoteSql(string featuresTable) => $"""
         UPDATE honua.version_edits ve
-        SET operation = 1, modified_at = now()
+        SET operation = 1, base_geometry = NULL, base_attributes = NULL, modified_at = now()
         WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
           AND ve.operation IN (1, 2)
           AND NOT EXISTS (
@@ -206,6 +206,8 @@ internal sealed partial class PostgresVersionManager
                 SET operation = 1,
                     geometry = ve.base_geometry,
                     attributes = ve.base_attributes,
+                    base_geometry = NULL,
+                    base_attributes = NULL,
                     modified_at = now()
                 WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
                   AND (ve.base_attributes IS NOT NULL OR ve.base_geometry IS NOT NULL)

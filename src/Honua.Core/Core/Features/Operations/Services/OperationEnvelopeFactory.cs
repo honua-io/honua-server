@@ -16,6 +16,10 @@ public sealed class OperationEnvelopeFactory(
     TimeProvider clock,
     ILogger? logger = null) : IOperationEnvelopeFactory
 {
+    public static readonly TimeSpan AbandonedAcceptedAge = TimeSpan.FromHours(1);
+    internal static readonly TimeSpan IndeterminateAuditRetryWindow = TimeSpan.FromDays(1);
+    internal const string AbandonedAcceptedReason =
+        "The server stopped tracking this accepted operation before it finished, so its outcome is unknown. Check the affected resources before retrying.";
     private const string RequestHashEvidencePrefix = "idempotency-request-sha256:";
 
     private readonly OperationFaultLog _faultLog = new(logger ?? NullLogger.Instance);
@@ -265,22 +269,24 @@ public sealed class OperationEnvelopeFactory(
             return await TouchBoundRetryAsync(existing, context, cancellationToken).ConfigureAwait(false);
         }
 
-        if (existing is null || string.IsNullOrWhiteSpace(existing.AuditId) ||
-            !string.Equals(existing.TenantId, context.TenantId, StringComparison.Ordinal))
+        if (existing is null || !string.Equals(existing.TenantId, context.TenantId, StringComparison.Ordinal))
         {
             return Failure(attempted, "The idempotent invocation exists but has not completed durable acceptance.");
-        }
-
-        if (existing.Status == OperationHandleStatus.Accepted)
-        {
-            // The atomic TryCreate winner owns actuation. Never return Accepted to a
-            // concurrent retry, and never write its projection over the owner's progress.
-            return Conflict(existing, "The idempotent invocation is still being accepted or executed; retry later.");
         }
 
         if (ProvisioningRootConflict(existing, context) is { } rootConflict)
         {
             return rootConflict;
+        }
+
+        if (await TryResolveInFlightOrIndeterminateAsync(existing, context, cancellationToken).ConfigureAwait(false) is { } settled)
+        {
+            return settled;
+        }
+
+        if (string.IsNullOrWhiteSpace(existing.AuditId))
+        {
+            return Failure(attempted, "The idempotent invocation exists but has not completed durable acceptance.");
         }
 
         var retryAuditId = await RecordUnboundRetryAuditAsync(existing, context, cancellationToken).ConfigureAwait(false);
@@ -363,10 +369,13 @@ public sealed class OperationEnvelopeFactory(
             return Failure(existing, "The original operation failed durable acceptance; use a new idempotency key after resolving the dependency failure.") with { Result = null };
         }
 
-        if (existing.Status == OperationHandleStatus.Accepted || string.IsNullOrWhiteSpace(existing.AuditId))
+        if (await TryResolveInFlightOrIndeterminateAsync(existing, context, cancellationToken).ConfigureAwait(false) is { } settled)
         {
-            // The atomic TryCreate winner owns actuation. Never return Accepted to a
-            // concurrent retry, and never write its projection over the owner's progress.
+            return settled;
+        }
+
+        if (string.IsNullOrWhiteSpace(existing.AuditId))
+        {
             return Conflict(existing, "The idempotent invocation is still being accepted or executed; retry later.");
         }
 
@@ -401,6 +410,146 @@ public sealed class OperationEnvelopeFactory(
         return current.Status == OperationHandleStatus.Accepted
             ? Conflict(current, "The idempotent invocation is still being accepted or executed; retry later.")
             : current with { EvidenceRefs = [.. current.EvidenceRefs, $"retry-audit:{retryAuditId}"] };
+    }
+
+    private async Task<OperationHandle?> TryResolveInFlightOrIndeterminateAsync(
+        OperationHandle existing,
+        OperationPolicyContext context,
+        CancellationToken cancellationToken)
+    {
+        if (IsAbandonedAccepted(existing))
+        {
+            return await SettleAbandonedAcceptedAsync(existing, context, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (existing.Status == OperationHandleStatus.Indeterminate && string.IsNullOrWhiteSpace(existing.AuditId))
+        {
+            return existing;
+        }
+
+        if (existing.Status == OperationHandleStatus.Accepted)
+        {
+            // The atomic TryCreate winner owns actuation. Never return Accepted to a
+            // concurrent retry, and never write its projection over the owner's progress.
+            return Conflict(existing, "The idempotent invocation is still being accepted or executed; retry later.");
+        }
+
+        return null;
+    }
+
+    private bool IsAbandonedAccepted(OperationHandle existing)
+        => existing.Status == OperationHandleStatus.Accepted
+            && existing.UpdatedAt <= clock.GetUtcNow() - AbandonedAcceptedAge;
+
+    private async Task<OperationHandle> SettleAbandonedAcceptedAsync(
+        OperationHandle existing,
+        OperationPolicyContext context,
+        CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        var settled = existing with
+        {
+            Status = OperationHandleStatus.Indeterminate,
+            Reason = AbandonedAcceptedReason,
+            UpdatedAt = now,
+            PendingReconciliationAudit = BuildAbandonedAcceptedAudit(existing, context, now),
+        };
+        if (!await instanceStore.TrySetAsync(settled, existing.Version, cancellationToken).ConfigureAwait(false))
+        {
+            return await ReadCurrentAfterSettlementConflictAsync(existing, cancellationToken).ConfigureAwait(false);
+        }
+
+        var committed = settled with { Version = existing.Version + 1 };
+        return await TryAuditAbandonedSettlementAsync(committed, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static PendingOperationAudit BuildAbandonedAcceptedAudit(
+        OperationHandle existing,
+        OperationPolicyContext context,
+        DateTimeOffset now)
+    {
+        return new PendingOperationAudit
+        {
+            Actor = context.PrincipalId ?? AuditEvent.AnonymousActor,
+            ResourceType = "operation_instance",
+            ResourceId = existing.OperationInstanceId,
+            Action = "operation.indeterminate",
+            Outcome = AuditOutcome.Failure,
+            CorrelationId = existing.CorrelationId,
+            Details = $"operationId={existing.OperationId};previousStatus={existing.Status};status={OperationHandleStatus.Indeterminate}",
+            OccurredAt = now,
+            RetryUntil = now + IndeterminateAuditRetryWindow,
+        };
+    }
+
+    private async Task<OperationHandle> ReadCurrentAfterSettlementConflictAsync(
+        OperationHandle existing,
+        CancellationToken cancellationToken)
+    {
+        var current = await instanceStore.GetAsync(existing.OperationInstanceId, cancellationToken).ConfigureAwait(false);
+        if (current is null)
+        {
+            return Failure(existing, "The idempotent invocation is no longer durably readable.") with { Result = null };
+        }
+
+        return current.Status == OperationHandleStatus.Accepted
+            ? Conflict(current, "The idempotent invocation is still being accepted or executed; retry later.")
+            : current;
+    }
+
+    private async Task<OperationHandle> TryAuditAbandonedSettlementAsync(
+        OperationHandle committed,
+        OperationPolicyContext context,
+        CancellationToken cancellationToken)
+    {
+        var pending = committed.PendingReconciliationAudit;
+        if (pending is null)
+        {
+            return committed;
+        }
+
+        try
+        {
+            var auditId = await auditLog.RecordAsync(BuildPendingAuditEvent(pending, context), cancellationToken)
+                .ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(auditId))
+            {
+                return committed;
+            }
+
+            var audited = committed with
+            {
+                AuditId = auditId,
+                UpdatedAt = clock.GetUtcNow(),
+                PendingReconciliationAudit = null,
+            };
+            return await instanceStore.TrySetAsync(audited, committed.Version, cancellationToken).ConfigureAwait(false)
+                ? audited with { Version = committed.Version + 1 }
+                : committed;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+        {
+            _faultLog.Record(committed, "abandoned acceptance audit", ex);
+            return committed;
+        }
+    }
+
+    private static AuditEvent BuildPendingAuditEvent(PendingOperationAudit pending, OperationPolicyContext context)
+    {
+        return new AuditEvent
+        {
+            Timestamp = pending.OccurredAt,
+            EventType = AuditEventType.AdminAction,
+            Actor = pending.Actor,
+            ActorType = OperationAuditActor.ResolveType(context),
+            ActorAgent = OperationAuditActor.ResolveAgent(context),
+            ResourceType = pending.ResourceType,
+            ResourceId = pending.ResourceId,
+            Action = pending.Action,
+            Outcome = pending.Outcome,
+            CorrelationId = pending.CorrelationId,
+            Details = pending.Details,
+        };
     }
 
     private OperationHandle? ProvisioningRootConflict(OperationHandle existing, OperationPolicyContext context)

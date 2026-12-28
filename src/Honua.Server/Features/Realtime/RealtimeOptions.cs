@@ -93,7 +93,7 @@ internal sealed class RealtimeOptions
 
     public TimeSpan ShutdownDrain { get; set; } = TimeSpan.FromSeconds(20);
 
-    // Concurrent SSE notification streams (/api/v1/streaming/layers and /api/v1/streaming/jobs).
+    // Concurrent SSE and WebSocket notification streams.
     public int MaxNotificationSessionsPerPrincipal { get; set; } = 32;
 
     public int MaxNotificationSessionsPerTenant { get; set; } = 128;

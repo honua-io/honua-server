@@ -116,18 +116,20 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid mosaic inputs: {dimensionError}");
         }
 
+        // 'first' wins is achieved by reversing the source order so the desired
+        // source is written LAST into the output (gdalwarp later-source-wins).
+        // Reverse before grid evaluation so GdalOutputGridGuard inspects the
+        // actual target CRS and pixel grid that gdalwarp produces (sources[0]).
+        if (string.Equals(mosaicOperator, "first", StringComparison.OrdinalIgnoreCase))
+        {
+            sources.Reverse();
+        }
+
         var gridDecision = GdalOutputGridGuard.EvaluateMosaic(sources, opts);
         if (!gridDecision.IsAdmitted && !gridDecision.RequiresProbe)
         {
             Log.InvalidInputs(logger, job.OperationId, gridDecision.Error);
             return JobExecutionResult.InvalidInput($"Invalid mosaic inputs: {gridDecision.Error}");
-        }
-
-        // 'first' wins is achieved by reversing the source order so the desired
-        // source is written LAST into the output (gdalwarp later-source-wins).
-        if (string.Equals(mosaicOperator, "first", StringComparison.OrdinalIgnoreCase))
-        {
-            sources.Reverse();
         }
 
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);

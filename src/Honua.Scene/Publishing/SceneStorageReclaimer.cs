@@ -291,7 +291,11 @@ internal sealed partial class SceneStorageReclaimer(
             var deleted = 0;
             foreach (var file in page)
             {
-                deleted += await objects.DeleteAsync(file.FileId, cancellationToken).ConfigureAwait(false) ? 1 : 0;
+                var ok = await objects.DeleteAsync(file.FileId, cancellationToken).ConfigureAwait(false);
+                var outcome = ok ? SceneOriginOutcome.Ok : SceneOriginOutcome.Error;
+                SceneDeliveryMetrics.RecordOriginRequest(
+                    new SceneOriginEvent(SceneOriginKind.ObjectStore, SceneOriginOperation.Delete, outcome));
+                deleted += ok ? 1 : 0;
             }
 
             if (deleted == 0)

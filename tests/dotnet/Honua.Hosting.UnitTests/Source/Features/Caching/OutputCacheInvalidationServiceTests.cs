@@ -452,4 +452,42 @@ public sealed partial class OutputCacheInvalidationServiceTests
 
         return builder.Build();
     }
+
+    [UnitTest]
+    [Operation(Operations.Cache)]
+    public async Task InvalidateStorageLayerAsync_DoesNotStartCatalogRevisionLagAlert()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero));
+        var lagTracker = new Honua.Core.Features.Infrastructure.Monitoring.CatalogRevisionLagTracker(clock, taskId: "worker-1");
+        lagTracker.RecordRevisionServed(1, clock.GetUtcNow());
+        var services = new ServiceCollection()
+            .AddSingleton(lagTracker)
+            .BuildServiceProvider();
+        var sut = new OutputCacheInvalidationService(
+            Substitute.For<IOutputCacheStore>(),
+            Substitute.For<IResponseCache>(),
+            null,
+            services.GetRequiredService<IServiceScopeFactory>(),
+            null,
+            NullLogger<OutputCacheInvalidationService>.Instance);
+
+        await sut.InvalidateStorageLayerAsync(42, CancellationToken.None);
+        clock.Advance(TimeSpan.FromMinutes(2));
+
+        var afterDataEdit = lagTracker.GetSnapshot(clock.GetUtcNow(), TimeSpan.FromMinutes(15));
+        afterDataEdit.PendingLag.Should().Be(TimeSpan.Zero);
+
+        await sut.InvalidateServiceCatalogAsync("TestService", [42], CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(45));
+
+        var afterCatalogChange = lagTracker.GetSnapshot(clock.GetUtcNow(), TimeSpan.FromMinutes(15));
+        afterCatalogChange.PendingLag.Should().Be(TimeSpan.FromSeconds(45));
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset initial) : TimeProvider
+    {
+        private DateTimeOffset _now = initial;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now += delta;
+    }
 }

@@ -1,0 +1,315 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "3D scene publishing, validation, tiling CPU, scratch pressure, storage reconciliation, origin I/O, egress, and cache health. Uses low-cardinality closed-enum labels only.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Deployment-wide stored scene bytes by lifecycle state. Every replica samples the shared ledger every minute, so aggregate with max() rather than sum().",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "max(honua_scene_stored_bytes) by (state)",
+          "legendFormat": "{{state}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Stored Scene Bytes by State",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Deployment-wide scene revision counts by lifecycle state. Aggregate with max() across replicas to avoid double-counting.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "id": 2,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "max(honua_scene_stored_scenes) by (state)",
+          "legendFormat": "{{state}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Stored Scene Revisions by State",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Completed scene publish and import jobs per second by source kind and outcome.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "id": 3,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_jobs_finished_total[5m])) by (source_kind, outcome)",
+          "legendFormat": "{{source_kind}} ({{outcome}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Jobs Finished",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Scene requests and jobs refused or stopped by admission or execution budgets.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
+      "id": 4,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_limit_rejections_total[5m])) by (source_kind, limit)",
+          "legendFormat": "{{source_kind}} / {{limit}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Limit Rejections",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "P95 wall-clock run time of scene jobs (excluding queue wait) by source kind and outcome.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ms" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+      "id": 5,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(honua_scene_job_duration_ms_bucket[15m])) by (le, source_kind, outcome))",
+          "legendFormat": "{{source_kind}} ({{outcome}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Job Duration (p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Scene validation completions per second by source kind and validity outcome.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
+      "id": 6,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_validation_total[5m])) by (source_kind, outcome)",
+          "legendFormat": "{{source_kind}} ({{outcome}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Validation Work",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "P95 duration of scene validation work in milliseconds.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ms" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 16 },
+      "id": 7,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(honua_scene_validation_duration_ms_bucket[15m])) by (le, source_kind, outcome))",
+          "legendFormat": "{{source_kind}} ({{outcome}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Validation Duration (p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "P95 process CPU time spent in scene tiling and mesh/point-cloud generation.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ms" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+      "id": 8,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(honua_scene_tiling_cpu_ms_bucket[15m])) by (le, source_kind))",
+          "legendFormat": "{{source_kind}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Tiling CPU Time (p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "P95 staged output tree bytes next to peak scratch/staging directory bytes per job.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "id": 9,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(honua_scene_job_staged_bytes_bucket[15m])) by (le, source_kind))",
+          "legendFormat": "{{source_kind}} staged",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(honua_scene_job_peak_scratch_bytes_bucket[15m])) by (le, source_kind))",
+          "legendFormat": "{{source_kind}} peak scratch",
+          "refId": "B"
+        }
+      ],
+      "title": "Staged Output vs Peak Scratch (p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Source bytes ingested next to published output bytes and object rates.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "Bps" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "id": 10,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_source_bytes_total[5m])) by (source_kind)",
+          "legendFormat": "{{source_kind}} source",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(honua_scene_published_bytes_total[5m])) by (source_kind)",
+          "legendFormat": "{{source_kind}} published",
+          "refId": "B"
+        }
+      ],
+      "title": "Scene Source and Published Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Published scene object files written per second by source kind.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 32 },
+      "id": 11,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_published_objects_total[5m])) by (source_kind)",
+          "legendFormat": "{{source_kind}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Published Scene Objects",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Origin storage requests per second across local disk and object storage.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 32 },
+      "id": 12,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_origin_requests_total[5m])) by (origin, operation, outcome)",
+          "legendFormat": "{{origin}} {{operation}} ({{outcome}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Origin Requests",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Origin storage bytes per second read or written by origin kind and operation.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "Bps" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 32 },
+      "id": 13,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_origin_bytes_total[5m])) by (origin, operation)",
+          "legendFormat": "{{origin}} {{operation}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Origin Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Scene payload bytes per second sent to clients by surface and access tier.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "Bps" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 40 },
+      "id": 14,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_egress_bytes_total[5m])) by (surface, access_tier)",
+          "legendFormat": "{{surface}} ({{access_tier}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Egress Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Cache hits, misses, 304 not-modified responses, and bypasses across serving and local hydration.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 40 },
+      "id": 15,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_cache_responses_total[5m])) by (surface, cache_outcome)",
+          "legendFormat": "{{surface}} ({{cache_outcome}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Scene Cache Responses",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Origin read bytes divided by client egress bytes. Values near 1.0 confirm direct streaming without excess read amplification.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 40 },
+      "id": 16,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(honua_scene_origin_bytes_total{operation=~\"read|range_read|hydrate\"}[5m])) / clamp_min(sum(rate(honua_scene_egress_bytes_total[5m])), 1)",
+          "legendFormat": "read amplification",
+          "refId": "A"
+        }
+      ],
+      "title": "Origin Read Amplification",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["honua", "scene", "3d-tiles"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "timezone": "utc",
+  "title": "Honua Scene Operations",
+  "uid": "honua-scene-operations",
+  "version": 1
+}

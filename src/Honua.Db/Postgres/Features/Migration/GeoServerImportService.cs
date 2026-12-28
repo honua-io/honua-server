@@ -157,6 +157,10 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.RequestTimeoutSeconds <= 0)
+        {
+            throw new ArgumentException("RequestTimeoutSeconds must be greater than zero.", nameof(request));
+        }
 
         Log.ImportStarting(_logger, request.GeoServerRestUrl, request.TargetHonuaUrl);
 

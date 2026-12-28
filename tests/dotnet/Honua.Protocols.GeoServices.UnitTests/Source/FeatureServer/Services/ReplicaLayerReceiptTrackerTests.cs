@@ -155,6 +155,65 @@ public sealed class ReplicaLayerReceiptTrackerTests
         combined[1].UpdateResults![0].ObjectId.Should().Be(20);
     }
 
+    [Fact]
+    public async Task LoadAsync_DifferentExplicitUploadKeysWithSameEdits_DoNotShareLayerReceipt()
+    {
+        var reservationStore = new KeyedReservationStore();
+        var store = new DistributedReplicaUploadIdempotencyStore(
+            reservationStore,
+            NullLogger<DistributedReplicaUploadIdempotencyStore>.Instance);
+        var request = new ReplicaSyncRequest(
+            ReplicaId: "replica-1",
+            ServiceId: "svc",
+            Direction: ReplicaSyncDirection.Upload,
+            BaseGeneration: 1,
+            LayerEdits: ImmutableArray.Create(
+                new ReplicaUploadLayerEdits(0, 10, ImmutableArray<ReplicaUploadEdit>.Empty)));
+        var firstScope = new ReplicaUploadLayerReceiptScope(
+            new ReplicaUploadIdempotencyScope("svc", "replica-1", new IdempotencyCaller("none", "alice"), "key:req-1"),
+            UploadCursor: 1,
+            request);
+        var firstReceipts = await ReplicaUploadLayerReceipts.LoadAsync(store, firstScope, CancellationToken.None);
+        var token = (await firstReceipts.TryReserveAsync(0, CancellationToken.None))!;
+        var applied = new ReplicaLayerApplyResult(0, AppliedAdds: 1, AppliedUpdates: 0, AppliedDeletes: 0, Failed: false, FailureMessage: null);
+        (await firstReceipts.RecordAsync(0, token, new(applied, null))).Should().BeTrue();
+
+        var sameKeyReceipts = await ReplicaUploadLayerReceipts.LoadAsync(store, firstScope, CancellationToken.None);
+        sameKeyReceipts.Recorded.Should().ContainKey(0);
+
+        var otherKeyScope = firstScope with { Upload = firstScope.Upload with { UploadKey = "key:req-2" } };
+        var otherKeyReceipts = await ReplicaUploadLayerReceipts.LoadAsync(store, otherKeyScope, CancellationToken.None);
+        otherKeyReceipts.Recorded.Should().BeEmpty("two different explicit requests must not share a layer receipt");
+    }
+
+    [Fact]
+    public async Task LoadAsync_KeylessUploadsWithSameEditsAtSameCursor_ShareLayerReceipt()
+    {
+        var reservationStore = new KeyedReservationStore();
+        var store = new DistributedReplicaUploadIdempotencyStore(
+            reservationStore,
+            NullLogger<DistributedReplicaUploadIdempotencyStore>.Instance);
+        var request = new ReplicaSyncRequest(
+            ReplicaId: "replica-1",
+            ServiceId: "svc",
+            Direction: ReplicaSyncDirection.Upload,
+            BaseGeneration: 1,
+            LayerEdits: ImmutableArray.Create(
+                new ReplicaUploadLayerEdits(0, 10, ImmutableArray<ReplicaUploadEdit>.Empty)));
+        var firstScope = new ReplicaUploadLayerReceiptScope(
+            new ReplicaUploadIdempotencyScope("svc", "replica-1", new IdempotencyCaller("none", "alice"), "fingerprint:aaa:1"),
+            UploadCursor: 1,
+            request);
+        var firstReceipts = await ReplicaUploadLayerReceipts.LoadAsync(store, firstScope, CancellationToken.None);
+        var token = (await firstReceipts.TryReserveAsync(0, CancellationToken.None))!;
+        var applied = new ReplicaLayerApplyResult(0, AppliedAdds: 1, AppliedUpdates: 0, AppliedDeletes: 0, Failed: false, FailureMessage: null);
+        (await firstReceipts.RecordAsync(0, token, new(applied, null))).Should().BeTrue();
+
+        var resendScope = firstScope with { Upload = firstScope.Upload with { UploadKey = "fingerprint:bbb:1" } };
+        var resendReceipts = await ReplicaUploadLayerReceipts.LoadAsync(store, resendScope, CancellationToken.None);
+        resendReceipts.Recorded.Should().ContainKey(0);
+    }
+
     private static async Task<ReplicaLayerReceiptTracker> CreateTrackerAsync(IIdempotencyReservationStore reservationStore)
         => (await CreateTrackerAndApplierAsync(reservationStore)).Tracker;
 
@@ -221,6 +280,31 @@ public sealed class ReplicaLayerReceiptTrackerTests
 
         public Task<bool> ExtendAsync(
             IdempotencyReservation reservation, TimeSpan reservationWindow, CancellationToken cancellationToken)
+            => Task.FromResult(true);
+
+        public Task ReleaseAsync(IdempotencyReservation reservation, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+    }
+
+    private sealed class KeyedReservationStore : IIdempotencyReservationStore
+    {
+        private readonly Dictionary<string, byte[]> _records = new(StringComparer.Ordinal);
+        private int _nextToken;
+
+        public Task<byte[]?> FindReceiptAsync(string scopeKey, CancellationToken cancellationToken)
+            => Task.FromResult(_records.GetValueOrDefault(scopeKey));
+
+        public Task<IdempotencyReservation?> TryReserveAsync(string scopeKey, TimeSpan reservationWindow, CancellationToken cancellationToken)
+            => Task.FromResult<IdempotencyReservation?>(
+                new IdempotencyReservation(scopeKey, $"tok-{Interlocked.Increment(ref _nextToken)}"));
+
+        public Task<bool> CompleteAsync(IdempotencyReceiptWrite write, TimeSpan receiptRetention, CancellationToken cancellationToken)
+        {
+            _records[write.Reservation.ScopeKey] = write.Payload.ToArray();
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> ExtendAsync(IdempotencyReservation reservation, TimeSpan reservationWindow, CancellationToken cancellationToken)
             => Task.FromResult(true);
 
         public Task ReleaseAsync(IdempotencyReservation reservation, CancellationToken cancellationToken)

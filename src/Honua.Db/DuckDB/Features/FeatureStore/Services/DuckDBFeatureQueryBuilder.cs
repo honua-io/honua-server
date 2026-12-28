@@ -1171,6 +1171,20 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         }
 
         sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", clauses)}");
+        AppendPrimaryKeyTiebreakerIfPaged(sb, mapping, query);
+    }
+
+    private static void AppendPrimaryKeyTiebreakerIfPaged(StringBuilder sb, DuckDBLayerMapping mapping, FeatureQuery query)
+    {
+        if (query.Distinct
+            || (!query.Limit.HasValue && query.Offset is not > 0 && !query.AfterFeatureId.HasValue)
+            || query.OrderBy is not { IsDefaultOrEmpty: false } orderBy
+            || orderBy.Any(clause => string.Equals(clause.Field, mapping.ObjectIdColumn, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        sb.Append(CultureInfo.InvariantCulture, $", {mapping.QuotedObjectIdColumn} ASC");
     }
 
     private static void AppendPagination(
@@ -1446,7 +1460,14 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         }
 
         // Projected CRS: planar ST_DWithin in the layer's native linear units.
-        var distanceInCrsUnits = distanceInMeters / Honua.Core.Features.Infrastructure.Crs.CrsLinearUnitFactor.LinearUnitToMeters(mapping.Srid);
+        if (Honua.Core.Features.Infrastructure.Crs.CrsLinearUnitFactor.ResolveLinearUnitToMeters(mapping.Srid) is not { } metersPerUnit)
+        {
+            throw new NotSupportedException(
+                $"Distance spatial filters are not supported for layer SRID {mapping.Srid} in the DuckDB provider " +
+                "because its linear unit cannot be established from the EPSG projected CRS catalog.");
+        }
+
+        var distanceInCrsUnits = distanceInMeters / metersPerUnit;
         parameters.Add(distanceInCrsUnits);
         return $"ST_DWithin({geomCol}, {filterGeomParam}, ${paramIndex++})";
     }
