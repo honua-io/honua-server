@@ -1,0 +1,475 @@
+{
+  "mdiminfo": {
+    "type": "group",
+    "driver": "netCDF",
+    "name": "/",
+    "attributes": {
+      "Conventions": "CF-1.8",
+      "title": "Pinned Honua multidimensional coverage fixture"
+    },
+    "dimensions": [
+      {
+        "name": "time",
+        "full_name": "/time",
+        "size": 2,
+        "type": "TEMPORAL",
+        "indexing_variable": {
+          "time": {
+            "full_name": "/time",
+            "datatype": "Float64",
+            "dimensions": [
+              "/time"
+            ],
+            "dimension_size": [
+              2
+            ],
+            "attributes": {
+              "standard_name": "time",
+              "calendar": "gregorian",
+              "axis": "T"
+            },
+            "unit": "hours since 2024-01-01 00:00:00"
+          }
+        }
+      },
+      {
+        "name": "latitude",
+        "full_name": "/latitude",
+        "size": 4,
+        "type": "HORIZONTAL_Y",
+        "direction": "NORTH",
+        "indexing_variable": {
+          "latitude": {
+            "full_name": "/latitude",
+            "datatype": "Float64",
+            "dimensions": [
+              "/latitude"
+            ],
+            "dimension_size": [
+              4
+            ],
+            "attributes": {
+              "standard_name": "latitude",
+              "axis": "Y",
+              "long_name": "latitude"
+            },
+            "unit": "degrees_north"
+          }
+        }
+      },
+      {
+        "name": "longitude",
+        "full_name": "/longitude",
+        "size": 4,
+        "type": "HORIZONTAL_X",
+        "direction": "EAST",
+        "indexing_variable": {
+          "longitude": {
+            "full_name": "/longitude",
+            "datatype": "Float64",
+            "dimensions": [
+              "/longitude"
+            ],
+            "dimension_size": [
+              4
+            ],
+            "attributes": {
+              "standard_name": "longitude",
+              "axis": "X",
+              "long_name": "longitude"
+            },
+            "unit": "degrees_east"
+          }
+        }
+      }
+    ],
+    "arrays": {
+      "time": {
+        "full_name": "/time",
+        "datatype": "Float64",
+        "dimensions": [
+          "/time"
+        ],
+        "dimension_size": [
+          2
+        ],
+        "attributes": {
+          "standard_name": "time",
+          "calendar": "gregorian",
+          "axis": "T"
+        },
+        "unit": "hours since 2024-01-01 00:00:00"
+      },
+      "latitude": {
+        "full_name": "/latitude",
+        "datatype": "Float64",
+        "dimensions": [
+          "/latitude"
+        ],
+        "dimension_size": [
+          4
+        ],
+        "attributes": {
+          "standard_name": "latitude",
+          "axis": "Y",
+          "long_name": "latitude"
+        },
+        "unit": "degrees_north"
+      },
+      "longitude": {
+        "full_name": "/longitude",
+        "datatype": "Float64",
+        "dimensions": [
+          "/longitude"
+        ],
+        "dimension_size": [
+          4
+        ],
+        "attributes": {
+          "standard_name": "longitude",
+          "axis": "X",
+          "long_name": "longitude"
+        },
+        "unit": "degrees_east"
+      },
+      "sea_surface_temperature": {
+        "full_name": "/sea_surface_temperature",
+        "datatype": "Float32",
+        "dimensions": [
+          "/time",
+          "/latitude",
+          "/longitude"
+        ],
+        "dimension_size": [
+          2,
+          4,
+          4
+        ],
+        "block_size": [
+          1,
+          4,
+          4
+        ],
+        "attributes": {
+          "standard_name": "sea_surface_temperature",
+          "long_name": "Sea Surface Temperature"
+        },
+        "unit": "degC",
+        "nodata_value": -9999,
+        "srs": {
+          "wkt": "GEOGCRS[\"WGS 84\",DATUM[\"World Geodetic System 1984\",ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4326]]",
+          "data_axis_to_srs_axis_mapping": [
+            2,
+            3
+          ]
+        },
+        "structural_info": {
+          "COMPRESS": "DEFLATE"
+        }
+      }
+    },
+    "structural_info": {
+      "NC_FORMAT": "NETCDF4"
+    },
+    "groups": {
+      "diagnostics": {
+        "arrays": {
+          "quality_flag": {
+            "full_name": "/diagnostics/quality_flag",
+            "datatype": "Int16",
+            "dimensions": [
+              "/time",
+              "/latitude",
+              "/longitude"
+            ],
+            "dimension_size": [
+              2,
+              4,
+              4
+            ],
+            "block_size": [
+              1,
+              4,
+              4
+            ],
+            "attributes": {
+              "standard_name": "status_flag",
+              "long_name": "Quality Flag"
+            },
+            "nodata_value": -1,
+            "structural_info": {
+              "COMPRESS": "DEFLATE"
+            }
+          }
+        }
+      }
+    }
+  },
+  "info": {
+    "description": "ZARR:\"fixtures/sea-surface-temperature-groups.zarr\":/sea_surface_temperature",
+    "driverShortName": "Zarr",
+    "driverLongName": "Zarr",
+    "files": [
+      "fixtures/sea-surface-temperature-groups.zarr/sea_surface_temperature/.zarray"
+    ],
+    "size": [
+      4,
+      4
+    ],
+    "coordinateSystem": {
+      "wkt": "GEOGCRS[\"WGS 84\",\n    ENSEMBLE[\"World Geodetic System 1984 ensemble\",\n        MEMBER[\"World Geodetic System 1984 (Transit)\"],\n        MEMBER[\"World Geodetic System 1984 (G730)\"],\n        MEMBER[\"World Geodetic System 1984 (G873)\"],\n        MEMBER[\"World Geodetic System 1984 (G1150)\"],\n        MEMBER[\"World Geodetic System 1984 (G1674)\"],\n        MEMBER[\"World Geodetic System 1984 (G1762)\"],\n        MEMBER[\"World Geodetic System 1984 (G2139)\"],\n        MEMBER[\"World Geodetic System 1984 (G2296)\"],\n        ELLIPSOID[\"WGS 84\",6378137,298.257223563,\n            LENGTHUNIT[\"metre\",1]],\n        ENSEMBLEACCURACY[2.0]],\n    PRIMEM[\"Greenwich\",0,\n        ANGLEUNIT[\"degree\",0.0174532925199433]],\n    CS[ellipsoidal,2],\n        AXIS[\"geodetic latitude (Lat)\",north,\n            ORDER[1],\n            ANGLEUNIT[\"degree\",0.0174532925199433]],\n        AXIS[\"geodetic longitude (Lon)\",east,\n            ORDER[2],\n            ANGLEUNIT[\"degree\",0.0174532925199433]],\n    USAGE[\n        SCOPE[\"Horizontal component of 3D system.\"],\n        AREA[\"World.\"],\n        BBOX[-90,-180,90,180]],\n    ID[\"EPSG\",4326]]",
+      "dataAxisToSRSAxisMapping": [
+        2,
+        1
+      ]
+    },
+    "geoTransform": [
+      -122.525,
+      0.05,
+      0.0,
+      37.675,
+      0.0,
+      0.05
+    ],
+    "metadata": {
+      "": {
+        "long_name": "Sea Surface Temperature",
+        "standard_name": "sea_surface_temperature"
+      }
+    },
+    "cornerCoordinates": {
+      "upperLeft": [
+        -122.525,
+        37.675
+      ],
+      "lowerLeft": [
+        -122.525,
+        37.875
+      ],
+      "lowerRight": [
+        -122.325,
+        37.875
+      ],
+      "upperRight": [
+        -122.325,
+        37.675
+      ],
+      "center": [
+        -122.425,
+        37.775
+      ]
+    },
+    "wgs84Extent": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -122.525,
+            37.675
+          ],
+          [
+            -122.525,
+            37.875
+          ],
+          [
+            -122.325,
+            37.875
+          ],
+          [
+            -122.325,
+            37.675
+          ],
+          [
+            -122.525,
+            37.675
+          ]
+        ]
+      ]
+    },
+    "bands": [
+      {
+        "band": 1,
+        "block": [
+          4,
+          4
+        ],
+        "type": "Float32",
+        "colorInterpretation": "Undefined",
+        "noDataValue": -9999.0,
+        "unit": "degC",
+        "metadata": {
+          "": {
+            "DIM_time_INDEX": "0",
+            "DIM_time_VALUE": "0",
+            "DIM_time_UNIT": "hours since 2024-01-01 00:00:00"
+          }
+        }
+      },
+      {
+        "band": 2,
+        "block": [
+          4,
+          4
+        ],
+        "type": "Float32",
+        "colorInterpretation": "Undefined",
+        "noDataValue": -9999.0,
+        "unit": "degC",
+        "metadata": {
+          "": {
+            "DIM_time_INDEX": "1",
+            "DIM_time_VALUE": "24",
+            "DIM_time_UNIT": "hours since 2024-01-01 00:00:00"
+          }
+        }
+      }
+    ],
+    "stac": {
+      "proj:shape": [
+        4,
+        4
+      ],
+      "proj:wkt2": "GEOGCRS[\"WGS 84\",\n    ENSEMBLE[\"World Geodetic System 1984 ensemble\",\n        MEMBER[\"World Geodetic System 1984 (Transit)\"],\n        MEMBER[\"World Geodetic System 1984 (G730)\"],\n        MEMBER[\"World Geodetic System 1984 (G873)\"],\n        MEMBER[\"World Geodetic System 1984 (G1150)\"],\n        MEMBER[\"World Geodetic System 1984 (G1674)\"],\n        MEMBER[\"World Geodetic System 1984 (G1762)\"],\n        MEMBER[\"World Geodetic System 1984 (G2139)\"],\n        MEMBER[\"World Geodetic System 1984 (G2296)\"],\n        ELLIPSOID[\"WGS 84\",6378137,298.257223563,\n            LENGTHUNIT[\"metre\",1]],\n        ENSEMBLEACCURACY[2.0]],\n    PRIMEM[\"Greenwich\",0,\n        ANGLEUNIT[\"degree\",0.0174532925199433]],\n    CS[ellipsoidal,2],\n        AXIS[\"geodetic latitude (Lat)\",north,\n            ORDER[1],\n            ANGLEUNIT[\"degree\",0.0174532925199433]],\n        AXIS[\"geodetic longitude (Lon)\",east,\n            ORDER[2],\n            ANGLEUNIT[\"degree\",0.0174532925199433]],\n    USAGE[\n        SCOPE[\"Horizontal component of 3D system.\"],\n        AREA[\"World.\"],\n        BBOX[-90,-180,90,180]],\n    ID[\"EPSG\",4326]]",
+      "proj:epsg": 4326,
+      "proj:projjson": {
+        "$schema": "https://proj.org/schemas/v0.7/projjson.schema.json",
+        "type": "GeographicCRS",
+        "name": "WGS 84",
+        "datum_ensemble": {
+          "name": "World Geodetic System 1984 ensemble",
+          "members": [
+            {
+              "name": "World Geodetic System 1984 (Transit)",
+              "id": {
+                "authority": "EPSG",
+                "code": 1166
+              }
+            },
+            {
+              "name": "World Geodetic System 1984 (G730)",
+              "id": {
+                "authority": "EPSG",
+                "code": 1152
+              }
+            },
+            {
+              "name": "World Geodetic System 1984 (G873)",
+              "id": {
+                "authority": "EPSG",
+                "code": 1153
+              }
+            },
+            {
+              "name": "World Geodetic System 1984 (G1150)",
+              "id": {
+                "authority": "EPSG",
+                "code": 1154
+              }
+            },
+            {
+              "name": "World Geodetic System 1984 (G1674)",
+              "id": {
+                "authority": "EPSG",
+                "code": 1155
+              }
+            },
+            {
+              "name": "World Geodetic System 1984 (G1762)",
+              "id": {
+                "authority": "EPSG",
+                "code": 1156
+              }
+            },
+            {
+              "name": "World Geodetic System 1984 (G2139)",
+              "id": {
+                "authority": "EPSG",
+                "code": 1309
+              }
+            },
+            {
+              "name": "World Geodetic System 1984 (G2296)",
+              "id": {
+                "authority": "EPSG",
+                "code": 1383
+              }
+            }
+          ],
+          "ellipsoid": {
+            "name": "WGS 84",
+            "semi_major_axis": 6378137,
+            "inverse_flattening": 298.257223563
+          },
+          "accuracy": "2.0",
+          "id": {
+            "authority": "EPSG",
+            "code": 6326
+          }
+        },
+        "coordinate_system": {
+          "subtype": "ellipsoidal",
+          "axis": [
+            {
+              "name": "Geodetic latitude",
+              "abbreviation": "Lat",
+              "direction": "north",
+              "unit": "degree"
+            },
+            {
+              "name": "Geodetic longitude",
+              "abbreviation": "Lon",
+              "direction": "east",
+              "unit": "degree"
+            }
+          ]
+        },
+        "scope": "Horizontal component of 3D system.",
+        "area": "World.",
+        "bbox": {
+          "south_latitude": -90,
+          "west_longitude": -180,
+          "north_latitude": 90,
+          "east_longitude": 180
+        },
+        "id": {
+          "authority": "EPSG",
+          "code": 4326
+        }
+      },
+      "proj:transform": [
+        0.05,
+        0.0,
+        -122.525,
+        0.0,
+        0.05,
+        37.675
+      ],
+      "raster:bands": [
+        {
+          "data_type": "float32",
+          "nodata": -9999.0,
+          "unit": "degC"
+        },
+        {
+          "data_type": "float32",
+          "nodata": -9999.0,
+          "unit": "degC"
+        }
+      ],
+      "eo:bands": [
+        {
+          "name": "b1",
+          "description": "Undefined"
+        },
+        {
+          "name": "b2",
+          "description": "Undefined"
+        }
+      ]
+    }
+  },
+  "yAxisAscending": true,
+  "zarr": {
+    "rootPath": "fixtures/sea-surface-temperature-groups.zarr"
+  }
+}

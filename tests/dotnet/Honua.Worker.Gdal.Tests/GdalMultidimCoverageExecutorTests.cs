@@ -551,6 +551,23 @@ public sealed class GdalMultidimCoverageExecutorTests
 
         result.Status.Should().Be(ExecutionJobStatus.Failed);
         result.ErrorMessage.Should().Contain("gdalmdiminfo exited with code 1");
+        result.ErrorCode.Should().Be(Honua.Core.Features.Raster.Multidimensional.Domain.MultidimensionalCoverageProblemCodes.ScanUnrecognizedFormat);
+        result.IsRetryable.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task Execute_InvalidInput_StampsStableProblemCode()
+    {
+        var runner = new FakeGdalCommandRunner((_, _, _) => new GdalCommandResult { ExitCode = 0 });
+        var executor = NewExecutor(runner, out _);
+        var job = GdalJobFactory.Job(
+            GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
+            ("provider", "AwsS3"), ("bucket", "not-allowlisted"), ("objectKey", "k.nc"));
+
+        var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.ErrorCode.Should().Be(Honua.Core.Features.Raster.Multidimensional.Domain.MultidimensionalCoverageProblemCodes.ScanInvalidInput);
     }
 
     [UnitTest]

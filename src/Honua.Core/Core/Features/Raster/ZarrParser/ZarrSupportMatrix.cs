@@ -59,6 +59,21 @@ public static class ZarrSupportMatrix
 
     public static IReadOnlyList<ZarrSupportCell> Cells { get; } = Array.AsReadOnly(BuildCells().ToArray());
 
+    public static string? FindReasonCode(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current.Data.Contains(ReasonCodeKey)
+                && current.Data[ReasonCodeKey] is string code
+                && !string.IsNullOrWhiteSpace(code))
+            {
+                return code;
+            }
+        }
+
+        return null;
+    }
+
     internal static InvalidDataException Reject(string reason, string message)
     {
         var error = new InvalidDataException(message);
