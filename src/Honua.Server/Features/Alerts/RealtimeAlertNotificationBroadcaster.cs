@@ -8,19 +8,78 @@ using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Realtime;
 using Honua.Infrastructure.Abstractions;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Realtime;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Alerts;
 
-internal sealed partial class RealtimeAlertNotificationBroadcaster(
-    IRealtimeFanoutProvider provider,
-    ILogger<RealtimeAlertNotificationBroadcaster> logger)
+internal sealed class RealtimeAlertSubscriberLimitExceededException(int maxSubscribers)
+    : InvalidOperationException($"Alert notification subscriber capacity ({maxSubscribers}) has been reached.")
+{
+    public int MaxSubscribers { get; } = maxSubscribers;
+}
+
+internal sealed partial class RealtimeAlertNotificationBroadcaster
     : IDisposable, IAsyncDisposable
 {
-    private readonly IRealtimeFanoutProvider _provider = provider;
-    private readonly ILogger<RealtimeAlertNotificationBroadcaster> _logger = logger;
+    public const int DefaultMaxSubscribers = 1024;
+
+    private readonly IRealtimeFanoutProvider _provider;
+    private readonly ILogger<RealtimeAlertNotificationBroadcaster> _logger;
+    private readonly int _maxSubscribers;
     private readonly ConcurrentDictionary<Guid, Subscription> _subscriptions = new();
     private readonly Lock _gate = new();
     private bool _disposed;
+
+    public RealtimeAlertNotificationBroadcaster(
+        IRealtimeFanoutProvider provider,
+        ILogger<RealtimeAlertNotificationBroadcaster> logger)
+        : this(provider, logger, DefaultMaxSubscribers)
+    {
+    }
+
+    [ActivatorUtilitiesConstructor]
+    public RealtimeAlertNotificationBroadcaster(
+        IRealtimeFanoutProvider provider,
+        ILogger<RealtimeAlertNotificationBroadcaster> logger,
+        IOptions<RealtimeOptions> options)
+        : this(provider, logger, ResolveMaxSubscribers(options))
+    {
+    }
+
+    internal RealtimeAlertNotificationBroadcaster(
+        IRealtimeFanoutProvider provider,
+        ILogger<RealtimeAlertNotificationBroadcaster> logger,
+        int maxSubscribers)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxSubscribers, 1);
+
+        _provider = provider;
+        _logger = logger;
+        _maxSubscribers = maxSubscribers;
+    }
+
+    public int MaxSubscribers => _maxSubscribers;
+
+    public bool IsAtCapacity
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _subscriptions.Count >= _maxSubscribers;
+            }
+        }
+    }
+
+    private static int ResolveMaxSubscribers(IOptions<RealtimeOptions> options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var configured = options.Value.MaxNotificationSessionsPerNode;
+        return configured > 0 ? configured : DefaultMaxSubscribers;
+    }
 
     public async Task BroadcastAsync(AlertEventEnvelope alertEvent, CancellationToken cancellationToken = default)
     {
@@ -35,6 +94,15 @@ internal sealed partial class RealtimeAlertNotificationBroadcaster(
         SubscriptionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(handler);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_subscriptions.Count >= _maxSubscribers)
+            {
+                throw new RealtimeAlertSubscriberLimitExceededException(_maxSubscribers);
+            }
+        }
+
         // Capture the live boundary before returning so events published immediately
         // after registration are replayed even if the provider starts its pump later.
         var window = await _provider.GetWindowAsync(RealtimeFamily.Alerts, cancellationToken).ConfigureAwait(false);
@@ -42,6 +110,10 @@ internal sealed partial class RealtimeAlertNotificationBroadcaster(
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             cancellationToken.ThrowIfCancellationRequested();
+            if (_subscriptions.Count >= _maxSubscribers)
+            {
+                throw new RealtimeAlertSubscriberLimitExceededException(_maxSubscribers);
+            }
             var subscription = new Subscription(this, handler, options);
             _subscriptions.TryAdd(subscription.SubscriberId, subscription);
             try

@@ -275,7 +275,7 @@ public static class OutboundHttpUrlValidator
             return GetEmbeddedIpv4OrNull(address) is { } embedded && IsPrivateOrReservedAddress(embedded);
         }
 
-        return false;
+        return true;
     }
 
     public static IPAddress? GetEmbeddedIpv4OrNull(IPAddress address)
@@ -296,9 +296,7 @@ public static class OutboundHttpUrlValidator
             return null;
         }
 
-        if (bytes[..8].IndexOfAnyExcept((byte)0) < 0 &&
-            ((bytes[8] == 0 && bytes[9] == 0 && bytes[10] == 0 && bytes[11] == 0) ||
-             (bytes[8] == 0xff && bytes[9] == 0xff && bytes[10] == 0 && bytes[11] == 0)))
+        if (IsIpv4CompatibleOrTranslatedPrefix(bytes) || IsWellKnownNat64Prefix(bytes))
         {
             return new IPAddress(bytes[12..16]);
         }
@@ -306,12 +304,6 @@ public static class OutboundHttpUrlValidator
         if (bytes[0] == 0x20 && bytes[1] == 0x02)
         {
             return new IPAddress(bytes[2..6]);
-        }
-
-        if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b &&
-            bytes[4..12].IndexOfAnyExcept((byte)0) < 0)
-        {
-            return new IPAddress(bytes[12..16]);
         }
 
         return null;
@@ -327,13 +319,46 @@ public static class OutboundHttpUrlValidator
            (b[0] == 203 && b[1] == 0 && b[2] == 113);
 
     private static bool IsReservedIpv6Prefix(IPAddress address, ReadOnlySpan<byte> b)
-        => address.Equals(IPAddress.IPv6None) ||
-           address.Equals(IPAddress.IPv6Loopback) ||
-           b[0] == 0xff ||
-           (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) ||
-           (b[0] == 0xfe && (b[1] & 0xc0) == 0xc0) ||
-           (b[0] & 0xfe) == 0xfc ||
-           (b[0] == 0x01 && b[1] == 0x00 && b[2..8].IndexOfAnyExcept((byte)0) < 0) ||
-           (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4] == 0x00 && b[5] == 0x01) ||
-           (b[0] == 0x20 && b[1] == 0x01 && ((b[2] & 0xfe) == 0x00 || (b[2] == 0x0d && b[3] == 0xb8)));
+    {
+        if (address.Equals(IPAddress.IPv6None) || address.Equals(IPAddress.IPv6Loopback))
+        {
+            return true;
+        }
+
+        if (IsVettedIpv4TransitionPrefix(b))
+        {
+            return false;
+        }
+
+        // Require IANA Global Unicast (2000::/3); all other non-transition space
+        // (including RFC 8215 64:ff9b:1::/48, SRv6 5f00::/16, ULA fc00::/7, fe00::/9,
+        // multicast ff00::/8, discard 100::/64, and unallocated blocks) is non-global.
+        if ((b[0] & 0xe0) != 0x20)
+        {
+            return true;
+        }
+
+        // Block non-global IANA special-purpose allocations inside 2000::/3:
+        // 2001::/23 (IETF protocol assignments, Teredo, benchmarking, ORCHID),
+        // 2001:db8::/32 (RFC 3849 documentation), and 3fff::/20 (RFC 9637 documentation).
+        return (b[0] == 0x20 && b[1] == 0x01 && ((b[2] & 0xfe) == 0x00 || (b[2] == 0x0d && b[3] == 0xb8))) ||
+               (b[0] == 0x3f && b[1] == 0xff && (b[2] & 0xf0) == 0x00);
+    }
+
+    private static bool IsVettedIpv4TransitionPrefix(ReadOnlySpan<byte> b)
+        => IsIpv4MappedPrefix(b) ||
+           IsIpv4CompatibleOrTranslatedPrefix(b) ||
+           IsWellKnownNat64Prefix(b);
+
+    private static bool IsIpv4MappedPrefix(ReadOnlySpan<byte> b)
+        => b[..10].IndexOfAnyExcept((byte)0) < 0 && b[10] == 0xff && b[11] == 0xff;
+
+    private static bool IsIpv4CompatibleOrTranslatedPrefix(ReadOnlySpan<byte> b)
+        => b[..8].IndexOfAnyExcept((byte)0) < 0 &&
+           ((b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0) ||
+            (b[8] == 0xff && b[9] == 0xff && b[10] == 0 && b[11] == 0));
+
+    private static bool IsWellKnownNat64Prefix(ReadOnlySpan<byte> b)
+        => b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b &&
+           b[4..12].IndexOfAnyExcept((byte)0) < 0;
 }
