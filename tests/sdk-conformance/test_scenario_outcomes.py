@@ -24,7 +24,9 @@ ANSWER_KEY = {"layers": {
     "points_50k": {"count": 50250, "idsSha256": "50k", "amountSum": 900, "rank3Count": 7, "enabledCount": 8, "nullConditionCount": 9,
                    "groups": [{}] * 6 + [{"count": 6, "amountSum": 60}]},
     "points_100k": {"count": 100500, "idsSha256": "all", "first1000IdsSha256": "first"},
-    "points_900": {"count": 900}, "points_filtered": {"count": 600}},
+    "points_900": {"count": 900}, "points_filtered": {"count": 600},
+    "swap_alpha": {"count": 12, "idsSha256": "alpha", "storedId": 72010, "serviceLayerIndex": 72011},
+    "swap_beta": {"count": 7, "idsSha256": "beta", "storedId": 72011, "serviceLayerIndex": 72010}},
     "queries": {"group3InView": {"idsSha256": "view"},
                 "largeAmounts": {"count": 300, "idsSha256": "large", "matchingIds": [5, 6]}}}
 
@@ -114,6 +116,21 @@ class AlternativeOutcomeTests(unittest.TestCase):
         self.assertTrue(failures(scenario_by_id("R20"), ScenarioRun({"naming": "unknown"}, by_the_language, ANSWER_KEY)))
         guessed = {"controlRowCount": 900, "refusal": "none", "rowCount": 900, "acceptedRunCount": 2}
         self.assertTrue(failures(scenario_by_id("R20"), ScenarioRun({"naming": "none"}, guessed, ANSWER_KEY)))
+
+    def test_a_process_on_swapped_layer_numbers_never_runs_on_the_other_layer(self):
+        empty_hash = hashlib.sha256(b"").hexdigest()
+        for target, other, count, sha in (
+                ("swap_alpha", "swap_beta", 12, "alpha"),
+                ("swap_beta", "swap_alpha", 7, "beta")):
+            other_data = ANSWER_KEY["layers"][other]
+            ok = {"refusal": "none", "rowCount": count, "idsSha256": sha}
+            refused = {"refusal": "typed-error", "rowCount": 0, "idsSha256": empty_hash}
+            self.assert_outcomes("R21", OutcomeExpectation({"target": target}, ok, [
+                ("refusal", "typed-error"), ("rowCount", other_data["count"]), ("idsSha256", other_data["idsSha256"])]))
+            self.assert_outcomes("R21", OutcomeExpectation({"target": target}, refused, [
+                ("refusal", "none"), ("rowCount", count), ("idsSha256", sha)]))
+            wrong_layer = {"refusal": "none", "rowCount": other_data["count"], "idsSha256": other_data["idsSha256"]}
+            self.assertTrue(failures(scenario_by_id("R21"), ScenarioRun({"target": target}, wrong_layer, ANSWER_KEY)))
 
     def test_a_collection_in_a_user_interface(self):
         collection = as_variant(scenario_by_id("R01"), scenario_by_id("R01")["variants"][0])

@@ -270,7 +270,7 @@ class ObservationGapTests(unittest.TestCase):
         self.assertEqual(len(self.check([{"deleted": 0, "rowCount": 6}, {"deleted": 0}], deleted)), 1)
 
     def test_a_gap_for_unanswered_observations_excuses_an_error_and_no_wrong_value(self):
-        unanswered = gap(observations=["deleted"], onlyUnanswered=True)
+        unanswered = gap(observations=["deleted"], onlyUnanswered=True, expectedError="refused")
         without_deleted = {"rowCount": 7, "moved": 2}
         self.assertEqual(self.check([{}] * 2, unanswered, observations=without_deleted), [])
         for wrong in (0, None, "1"):
@@ -305,6 +305,38 @@ class ObservationGapTests(unittest.TestCase):
         problems = self.check([{"deleted": 0}] * 2, gap(onlyUnanswered=True))
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("counts only for unanswered observations and names none", problems[0])
+
+    def test_a_gap_for_unanswered_observations_names_an_expected_error(self):
+        problems = self.check([{"deleted": 0}] * 2, gap(observations=["deleted"], onlyUnanswered=True))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("counts only for unanswered observations and names no expected error", problems[0])
+
+    def test_expected_values_excuse_only_those_exact_wrong_values(self):
+        exact = gap(observations=["deleted", "moved"], expectedValues={"deleted": 0, "moved": 3})
+        self.assertEqual(self.check([{"deleted": 0, "moved": 3}] * 2, exact), [])
+        for wrong in (
+            {"deleted": None, "moved": 3},
+            {"deleted": 2, "moved": 3},
+            {"deleted": False, "moved": 3},
+            {"moved": 3},
+        ):
+            with self.subTest(wrong=wrong):
+                if "deleted" in wrong:
+                    results = [wrong] * 2
+                    self.assertEqual(len(self.check(results, exact)), 2)
+                else:
+                    self.assertEqual(len(self.check([{}] * 2, exact, observations={"rowCount": 7, "moved": 3})), 2)
+
+    def test_expected_values_require_named_observations_without_only_unanswered(self):
+        self.assertIn(
+            "expects values and also counts only for unanswered observations",
+            self.check([{"deleted": 0}] * 2, gap(observations=["deleted"], onlyUnanswered=True, expectedError="refused", expectedValues={"deleted": 0}))[0])
+        self.assertIn(
+            "expects values and names no observations",
+            self.check([{"deleted": 0}] * 2, gap(expectedValues={"deleted": 0}))[0])
+        self.assertIn(
+            "expects values for observations it does not name: moved",
+            self.check([{"deleted": 0}] * 2, gap(observations=["deleted"], expectedValues={"deleted": 0, "moved": 3}))[0])
 
     def test_a_gap_for_observations_never_excuses_a_run_that_did_not_happen(self):
         everything = gap(observations=list(self.RIGHT))
@@ -385,11 +417,12 @@ class RepositoryFilesTests(unittest.TestCase):
             if case.scenario["id"] != "R01" or not gaps:
                 continue
             with self.subTest(transport=case.transport):
-                def is_excused(status, observations):
-                    result = {"status": status, "message": "sum: not available", "observations": observations}
+                def is_excused(status, observations, message="sum: These numbers could not be read from the server."):
+                    result = {"status": status, "message": message, "observations": observations}
                     return problem_with(case, result, answer_key).is_excused_by(gaps)
 
                 self.assertTrue(is_excused("failed", without_sum))
+                self.assertFalse(is_excused("failed", without_sum, message="sum: TimeoutError: locator.innerText"))
                 for wrong in (amount_sum - 1, 0, None):
                     self.assertFalse(is_excused("failed", {**without_sum, "shownAmountSum": wrong}))
                 self.assertFalse(is_excused("passed", without_sum))
@@ -410,9 +443,32 @@ class RepositoryFilesTests(unittest.TestCase):
 
         self.assertTrue(is_excused())
         self.assertFalse(is_excused("HonuaGrpcError: gRPC UNAVAILABLE: connection refused"))
-        for wrong in ({"rowCount": 99}, {"updatedName": None}, {"updatedAmount": 0}, {"outcomeCount": 3}, {"addedAmount": 0}):
+        for wrong in (
+            {"rowCount": 99}, {"updatedName": None}, {"updatedAmount": 0}, {"outcomeCount": 3}, {"addedAmount": 0},
+            {"updatedStatus": None}, {"updatedStatus": "pending"}, {"deletedRowCount": 7}, {"deletedRowCount": None},
+        ):
             with self.subTest(wrong=wrong):
                 self.assertFalse(is_excused(**wrong))
+        for missing in ("updatedStatus", "deletedRowCount"):
+            with self.subTest(missing=missing):
+                incomplete = {name: value for name, value in unchanged.items() if name != missing}
+                result = {"status": "failed", "message": "HonuaGrpcError: gRPC NOT_FOUND: Feature with objectid 726999999 was not found.", "observations": incomplete}
+                self.assertFalse(problem_with(case, result, answer_key).is_excused_by(gaps))
+
+    def test_every_python_unanswered_gap_names_an_expected_error_and_odata_r08_names_epsg_26904(self):
+        python_unanswered = [listed for listed in self.suite.gaps if listed["sdk"] == "python" and listed.get("onlyUnanswered")]
+        self.assertTrue(python_unanswered)
+        for listed in python_unanswered:
+            with self.subTest(gap=listed):
+                self.assertTrue(listed.get("expectedError", "").strip())
+                without_error = {key: value for key, value in listed.items() if key != "expectedError"}
+                case = next(case for case in cases_for(self.suite, "python") if case.is_covered_by(without_error))
+                result = {"status": "failed", "message": "HonuaGrpcError: gRPC UNAVAILABLE: connection refused", "observations": {}}
+                problem = problem_with(case, result, {})
+                self.assertEqual(problem._excused_names(without_error), frozenset(listed["observations"]))
+                self.assertEqual(problem._excused_names(listed), frozenset())
+                if listed["scenario"] == "R08" and listed["transport"] == "odata":
+                    self.assertIn("EPSG:26904", listed["expectedError"])
 
     def test_an_expected_error_is_not_blank(self):
         schema = load_json((SUITE_DIR / "gaps.schema.json").read_text(encoding="utf-8"))
@@ -442,9 +498,9 @@ class RepositoryFilesTests(unittest.TestCase):
                 self.assertEqual(sorted([*support["readPaths"], *support.get("notApplicable", {})]), sorted(asked))
 
     def test_only_an_sdk_with_a_geoprocessing_package_runs_the_process_scenarios(self):
-        for sdk, runs in {"dotnet": 3, "python": 3, "js": 0, "mobile": 0}.items():
+        for sdk, runs in {"dotnet": 5, "python": 5, "js": 0, "mobile": 0}.items():
             with self.subTest(sdk=sdk):
-                self.assertEqual(len([case for case in cases_for(self.suite, sdk) if case.scenario["id"] in ("R19", "R20")]), runs)
+                self.assertEqual(len([case for case in cases_for(self.suite, sdk) if case.scenario["id"] in ("R19", "R20", "R21")]), runs)
                 self.assertEqual("ogc-processes" in self.suite.sdks[sdk].get("notApplicable", {}), not runs)
 
     def test_a_reader_that_does_not_load_and_a_filter_that_finds_nothing_fail_apart(self):

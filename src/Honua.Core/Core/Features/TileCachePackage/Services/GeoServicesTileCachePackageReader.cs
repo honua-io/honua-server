@@ -360,12 +360,11 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
         };
     }
 
-    private static IEnumerable<TileCachePackageTile> DecodeCompactV2Bundle(
+    internal static IEnumerable<TileCachePackageTile> DecodeCompactV2Bundle(
         byte[] bundle,
         int level,
         int baseRow,
         int baseCol,
-        DecompressionBudget budget,
         CancellationToken cancellationToken)
     {
         if (bundle.Length < CompactV2HeaderSize + CompactV2IndexSize)
@@ -401,7 +400,7 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
             entries.Add(new CompactV2IndexEntry(i, offset, size));
         }
 
-        RejectAliasedBundleEntries(entries, budget);
+        RejectAliasedBundleEntries(entries, bundle.Length);
 
         foreach (var entry in entries)
         {
@@ -423,10 +422,12 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
         }
     }
 
-    // Reject overlapping ranges to prevent repeated copies of the same bundle bytes, and charge accepted ranges to the budget before copying.
+    // Reject overlapping ranges to prevent repeated copies of the same bundle bytes.
+    // The full bundle byte length was already charged to the decompression budget by ReadBounded,
+    // so non-overlapping ranges inside the bundle must not be charged a second time.
     private static void RejectAliasedBundleEntries(
         List<CompactV2IndexEntry> entries,
-        DecompressionBudget budget)
+        long bundleLength)
     {
         var ordered = entries.ToArray();
         Array.Sort(ordered, static (left, right) =>
@@ -447,13 +448,12 @@ public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackag
 
             coveredEnd = entry.Offset + entry.Size;
             tileBytes += entry.Size;
-            if (tileBytes > budget.Remaining)
+            if (tileBytes > bundleLength)
             {
-                throw DecompressedLimitExceeded();
+                throw new InvalidDataException(
+                    "Compact Cache V2 bundle index exceeds the bundle byte length.");
             }
         }
-
-        budget.Remaining -= tileBytes;
     }
 
     private readonly record struct CompactV2IndexEntry(int Index, long Offset, int Size);

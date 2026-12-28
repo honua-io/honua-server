@@ -264,6 +264,9 @@ public sealed class LocalProcessWorkspaceEndpointTests : IAsyncLifetime
         create.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         using var read = await reader.GetAsync($"/api/v1/agent/workspaces/{workspace.WorkspaceId}");
         read.StatusCode.Should().Be(HttpStatusCode.OK);
+        var readWorkspace = JsonSerializer.Deserialize(
+            await read.Content.ReadAsStringAsync(), LocalProcessJsonContext.Default.AgentWorkspaceIdentity);
+        readWorkspace.Should().Be(workspace);
         var prefix = $"/api/v1/agent/workspaces/{workspace.WorkspaceId}/processes/local/";
         using var identity = await reader.GetAsync(prefix + "project/identity");
         identity.StatusCode.Should().Be(HttpStatusCode.OK);

@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from pr_gate_repository import ROOT, RepositoryFixture
 import pr_gate_definition as gate
 import pr_gate_steps as steps
+import pr_lints
 
 SCRIPT = ROOT / 'scripts/ci/pr-gate-checks.py'
 spec = importlib.util.spec_from_file_location('pr_gate_checks', SCRIPT)
@@ -200,7 +201,10 @@ class ExecutionTests(unittest.TestCase):
     def test_lint_can_run_apart_from_the_build(self):
         self.assertEqual(self.stages('run'), (['lint', 'gate'], []))
         self.assertEqual(self.stages('lint'), (['lint'], []))
-        self.assertEqual(self.stages('run', '--skip-lint'), (['gate'], ['Vendor terms', 'Clean code']))
+        self.assertEqual(
+            self.stages('run', '--skip-lint'),
+            (['gate'], [lint.NAME for lint in checks.LINTS]),
+        )
 
     def test_only_projects_of_the_local_tests_are_built(self):
         run = checks.PrePrRun(RecordingRunner(Path()), None)
@@ -317,6 +321,47 @@ class MergeViewTests(RepositoryFixture, unittest.TestCase):
         self.assertEqual(view.git('rev-parse', 'HEAD^2^'), head)
         self.assertEqual(view.git('diff', '--name-only', 'HEAD^1', 'HEAD').splitlines(), ['new.cs', 'source.cs'])
         self.assertEqual((self.git('rev-parse', 'HEAD'), self.git('status', '--porcelain')), (head, status))
+
+
+class QuickWorkflowParityTests(unittest.TestCase):
+    def workflow_copy(self, directory):
+        root = Path(directory)
+        (root / '.github/workflows').mkdir(parents=True)
+        for workflow in pr_lints.QUICK_WORKFLOWS:
+            shutil.copy(ROOT / workflow, root / workflow)
+        return root
+
+    def test_quick_workflows_match_local_checks_and_excuses(self):
+        self.assertEqual(pr_lints.quick_workflow_parity_errors(ROOT), [])
+
+    def test_new_job_in_quick_workflow_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.workflow_copy(directory)
+            path = root / '.github/workflows/repo-hygiene.yml'
+            text = path.read_text()
+            text = text.replace(
+                '  evidence-paths:\n',
+                '  new-check:\n    steps:\n      - run: "true"\n  evidence-paths:\n',
+                1,
+            )
+            path.write_text(text)
+            self.assertEqual(
+                pr_lints.quick_workflow_parity_errors(root),
+                ["only in workflow: ('.github/workflows/repo-hygiene.yml', 'new-check')"],
+            )
+
+    def test_changed_step_in_excused_quick_job_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.workflow_copy(directory)
+            path = root / '.github/workflows/repo-hygiene.yml'
+            text = path.read_text()
+            old = 'python3 scripts/ci/check-shard-identities.py'
+            self.assertIn(old, text)
+            path.write_text(text.replace(old, old + '\n          python3 scripts/ci/extra.py', 1))
+            errors = pr_lints.quick_workflow_parity_errors(root)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertRegex(errors[0], 'changed inside an excused job')
+            self.assertIn('shard-identities', errors[0])
 
 
 if __name__ == '__main__':

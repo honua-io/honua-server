@@ -467,8 +467,7 @@
       ],
       "isolated": false,
       "coverageRequired": false,
-      "shardRouted": false,
-      "notInCi": "Needs a live Redshift warehouse. Honua.Redshift.UnitTests covers the connector in CI."
+      "shardRouted": false
     },
     "tests/dotnet/Honua.Db.Redshift.UnitTests/Honua.Redshift.UnitTests.csproj": {
       "role": "unit",

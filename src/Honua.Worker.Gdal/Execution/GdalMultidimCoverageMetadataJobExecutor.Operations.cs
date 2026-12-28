@@ -82,41 +82,75 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         return (yAxisAscending, zarrRootPath, vsiOut);
     }
 
+    // Best-effort convert via gdalmdimtranslate (ADR-0039 Path B) so pixel slices resolve through the Zarr reader.
     private async Task<(string? ZarrRootPath, string VsiOut)> ConvertToZarrAsync(
         ConvertStageRequest stage,
         CancellationToken toolCancellation)
     {
-        // Best-effort convert so pixel slices resolve through the existing Zarr
-        // reader (ADR-0039 Path B). This is a multidimensional dataset, so use
-        // gdalmdimtranslate rather than the classic-raster gdal_translate CLI.
-        // The same derived store is what classic gdalinfo can open inside a
-        // container: GDAL's netCDF driver refuses /vsi sources unless Linux
-        // userfaultfd is available, and Docker's default seccomp blocks it.
+        if (IsZarrSourceKey(stage.ObjectKey))
+        {
+            // Never run gdalmdimtranslate --overwrite over an existing Zarr store.
+            return (null, stage.VsiPath.TrimEnd('/'));
+        }
+
+        if (ValidateZarrConvertSize(stage.MdimJson, options.CurrentValue) is { } sizeError)
+        {
+            Log.ZarrConvertFailed(logger, stage.OperationId, sizeError);
+            return (null, string.Empty);
+        }
+
         string? zarrRootPath = DeriveZarrRootPath(stage.ObjectKey);
         var vsiOut = GdalVsiPath.Build(stage.Provider, stage.Bucket, zarrRootPath, stage.LocalStorageRoot);
+        if (PathsOverlapOrMatch(stage.VsiPath, vsiOut))
+        {
+            Log.ZarrConvertFailed(logger, stage.OperationId, "refused Zarr conversion targeting the source path");
+            return (null, stage.VsiPath.TrimEnd('/'));
+        }
+
         using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
-        var convertResult = await RunConvertAsync(
-            new ConvertRequest
-            {
-                Runner = runner,
-                Context = stage.Context,
-                VsiIn = stage.VsiPath,
-                VsiOut = vsiOut,
-                Workspace = stage.Workspace,
-                JobCancellation = stage.JobCancellation,
-            },
-            toolCancellation).ConfigureAwait(false);
+        var convertResult = await RunConvertAsync(CreateConvertRequest(stage, vsiOut), toolCancellation).ConfigureAwait(false);
         if (convertResult is not { Succeeded: true })
         {
-            var error = convertResult is null
-                ? "gdalmdimtranslate timed out"
-                : $"exit {convertResult.ExitCode}: {GdalErrorSanitizer.Sanitize(convertResult.StandardError, stage.Workspace)}";
-            Log.ZarrConvertFailed(logger, stage.OperationId, error);
+            LogZarrConvertFailure(stage, convertResult);
             zarrRootPath = null;
         }
 
         return (zarrRootPath, vsiOut);
     }
+
+    private ConvertRequest CreateConvertRequest(ConvertStageRequest stage, string vsiOut) => new()
+    {
+        Runner = runner,
+        Context = stage.Context,
+        VsiIn = stage.VsiPath,
+        VsiOut = vsiOut,
+        Workspace = stage.Workspace,
+        JobCancellation = stage.JobCancellation,
+    };
+
+    private void LogZarrConvertFailure(ConvertStageRequest stage, GdalCommandResult? convertResult)
+    {
+        var error = convertResult is null
+            ? "gdalmdimtranslate timed out"
+            : $"exit {convertResult.ExitCode}: {GdalErrorSanitizer.Sanitize(convertResult.StandardError, stage.Workspace)}";
+        Log.ZarrConvertFailed(logger, stage.OperationId, error);
+    }
+
+    private static bool PathsOverlapOrMatch(string sourcePath, string targetPath)
+    {
+        var normalizedSource = sourcePath.TrimEnd('/');
+        var normalizedTarget = targetPath.TrimEnd('/');
+        if (string.Equals(normalizedSource, normalizedTarget, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return normalizedTarget.StartsWith(normalizedSource + "/", StringComparison.OrdinalIgnoreCase)
+            || normalizedSource.StartsWith(normalizedTarget + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string? ValidateZarrConvertSize(string mdimJson, GdalWorkerOptions opts)
+        => GdalMultidimConvertSizeGuard.Validate(mdimJson, opts);
 
     private static async Task<bool?> ReadYAxisAscendingAsync(
         YAxisReadRequest request,

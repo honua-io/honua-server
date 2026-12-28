@@ -4,6 +4,7 @@
 using System.Reflection;
 using FluentAssertions;
 using Honua.Core.Features.Alerts.Abstractions;
+using Honua.Core.Features.Assets;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Query;
 using Honua.Core.Features.Styling.Abstractions;
@@ -56,6 +57,7 @@ public sealed class PublishedLayerScopeContractTests
 
     private static readonly string[] ReadsNoFeatureRows =
     [
+        $"{nameof(IAssetProfileStore)}.{nameof(IAssetProfileStore.ListAsync)}",
         $"{nameof(IChangeTracker)}.{nameof(IChangeTracker.GetLayerGenerationAsync)}",
         $"{nameof(IChangeTracker)}.{nameof(IChangeTracker.HasLayerChangedSinceAsync)}",
         $"{nameof(ICountedFeatureStreamReader)}.{nameof(ICountedFeatureStreamReader.CanResolveEmptyPageFromCount)}",
@@ -65,5 +67,7 @@ public sealed class PublishedLayerScopeContractTests
         $"{nameof(IQueryProcessor)}.{nameof(IQueryProcessor.ShouldUseStreaming)}",
         $"{nameof(IQueryProcessor)}.{nameof(IQueryProcessor.ToFeatureQuery)}",
         $"{nameof(IQueryProcessor)}.{nameof(IQueryProcessor.ValidateQuery)}",
+        $"{nameof(IWorkTaskStore)}.{nameof(IWorkTaskStore.ListAsync)}",
+        $"{nameof(IWorkTaskStore)}.{nameof(IWorkTaskStore.ListHistoryAsync)}",
     ];
 }

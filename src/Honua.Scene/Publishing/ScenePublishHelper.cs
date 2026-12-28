@@ -143,6 +143,7 @@ internal static class ScenePublishHelper
                 commit.StagingDirectory,
                 SceneAssetHydration.BuildToken(commit.Job.DatasetId, storagePrefix),
                 cancellationToken)).ConfigureAwait(false);
+            commit.Job.ObserveScratchDirectory(commit.StagingDirectory);
         }
 
         Guid? registeredDatasetId = null;

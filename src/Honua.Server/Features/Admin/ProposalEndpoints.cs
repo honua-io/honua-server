@@ -179,7 +179,7 @@ internal static class ProposalEndpoints
         var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
         var executionView = ProposalContentAccess.ForCaller(
             context, proposal, OperationProposalExecutionView.From(proposal, execution));
-        var detail = ToDetail(ProposalContentAccess.ForCaller(context, proposal), executionView, staleReason);
+        var detail = await BuildEnrichedDetailAsync(proposal, context, (staleReason, executionView)).ConfigureAwait(false);
         return Results.Json(await ProposalActorNames.For(context).NameAsync(detail, proposal).ConfigureAwait(false),
             ProposalJsonContext.Default.ProposalDetailResponse);
     }
@@ -363,7 +363,7 @@ internal static class ProposalEndpoints
             proposal = await SettleAsync(proposal, context).ConfigureAwait(false);
             var review = await authority.OpenReviewAsync(proposal, context).ConfigureAwait(false);
             var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
-            var shown = ToDetail(ProposalContentAccess.ForCaller(context, proposal), staleReason: staleReason);
+            var shown = await BuildEnrichedDetailAsync(proposal, context, (staleReason, null)).ConfigureAwait(false);
             var detail = await ProposalActorNames.For(context).NameAsync(shown, proposal).ConfigureAwait(false);
             return Results.Json(new ProposalHumanReviewResponse { Proposal = detail, Review = review },
                 ProposalHumanReviewJsonContext.Default.ProposalHumanReviewResponse);
@@ -537,6 +537,17 @@ internal static class ProposalEndpoints
                 .ConfigureAwait(false) == StylePresetPinState.Stale
             ? StylePresetProposalTargetChanged.ProposalReason
             : null;
+    }
+
+    private static async Task<ProposalDetailResponse> BuildEnrichedDetailAsync(
+        OperationProposal proposal,
+        HttpContext context,
+        (string? StaleReason, OperationProposalExecutionView? Execution) view)
+    {
+        var detail = ToDetail(ProposalContentAccess.ForCaller(context, proposal), view.Execution, view.StaleReason);
+        var enrichedDiff = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(proposal, detail.Diff, context)
+            .ConfigureAwait(false);
+        return ReferenceEquals(enrichedDiff, detail.Diff) ? detail : detail with { Diff = enrichedDiff };
     }
 
     private static ProposalDetailResponse ToDetail(

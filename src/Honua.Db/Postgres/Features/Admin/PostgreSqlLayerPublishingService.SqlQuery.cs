@@ -175,9 +175,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
             : new PublishedGeometryField(
                 geometryColumn,
                 introspection.IsGeography ? MetadataV2FieldType.Geography : MetadataV2FieldType.Geometry);
+        var attributeColumns = string.IsNullOrWhiteSpace(geometryColumn)
+            ? selectedColumns
+            : selectedColumns
+                .Where(col => !string.Equals(col.Name, geometryColumn, StringComparison.OrdinalIgnoreCase))
+                .ToList();
         var fields = WithExactFieldTypes(
-            BuildLayerFields(selectedColumns, primaryKeyColumn, geometryField, request.FieldDomains),
-            selectedColumns,
+            BuildLayerFields(attributeColumns, primaryKeyColumn, geometryField, request.FieldDomains),
+            attributeColumns,
             PublishFieldTypePolicy.ForPublish(request, primaryKeyColumn.Name));
         var publishedNames = WithPublishableFieldNames(
             fields, primaryKeyColumn.Name, ReservedNamesFor(request, primaryKeyColumn.Name));

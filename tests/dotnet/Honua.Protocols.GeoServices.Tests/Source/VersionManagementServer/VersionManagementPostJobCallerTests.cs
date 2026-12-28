@@ -4,10 +4,12 @@
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -26,10 +28,15 @@ public sealed class VersionManagementPostJobCallerTests : IAsyncLifetime
     private const string VersionBase = "/rest/services/" + BranchVersioningPublicationFixture.ServiceName + "/VersionManagementServer";
 
     private readonly IVersionJobRunner _runner = Substitute.For<IVersionJobRunner>();
+    private readonly IEditedLayerCacheInvalidator _editedCacheInvalidator = Substitute.For<IEditedLayerCacheInvalidator>();
     private readonly WebAppFixture _fixture;
 
     public VersionManagementPostJobCallerTests()
-        => _fixture = new WebAppFixture().ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton(_runner)));
+        => _fixture = new WebAppFixture().ConfigureServices(services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(_runner));
+            services.Replace(ServiceDescriptor.Singleton(_editedCacheInvalidator));
+        });
 
     public async Task InitializeAsync()
     {
@@ -92,6 +99,38 @@ public sealed class VersionManagementPostJobCallerTests : IAsyncLifetime
         accepted.Should().Contain("pending");
         (seen.Caller?.Submitter).Should().NotBeNull("full post jobs apply the caller's row policies after the request has ended");
         seen.LayerIndex.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/post")]
+    public async Task SyncPost_EditedVersion_InvalidatesPostedStorageLayerCaches()
+    {
+        var versionName = $"admin.sync-post-cache-{Guid.NewGuid():N}";
+        using var created = JsonDocument.Parse(await PostAsync(
+            "create", ("versionName", versionName), ("accessPermission", "private")));
+        var version = created.RootElement.GetProperty("versionInfo").GetProperty("versionGuid").GetString();
+        var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+        var service = snapshot.Index.ServicesByName[BranchVersioningPublicationFixture.ServiceName];
+        var layer0 = snapshot.Graph.Publications.Single(layer => layer.ServiceId == service.Metadata.Id && layer.LayerIndex == 0);
+        var expectedStorageLayerId = snapshot.ResolveStorageBinding(layer0)!.StorageLayerId!.Value;
+
+        using var editContent = new FormUrlEncodedContent(
+        [
+            new KeyValuePair<string, string>("f", "json"),
+            new KeyValuePair<string, string>("gdbVersion", versionName),
+            new KeyValuePair<string, string>("adds", """[{"geometry":{"x":1,"y":2},"attributes":{"name":"PostedTileFeature"}}]"""),
+        ]);
+        using var editResponse = await _fixture.Client.PostAsync(
+            $"/rest/services/{BranchVersioningPublicationFixture.ServiceName}/FeatureServer/0/applyEdits",
+            editContent);
+        editResponse.EnsureSuccessStatusCode();
+
+        _editedCacheInvalidator.ClearReceivedCalls();
+
+        using var posted = JsonDocument.Parse(await PostAsync($"versions/{version}/post"));
+        posted.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
+        await _editedCacheInvalidator.Received(1)
+            .InvalidateEditedStorageLayerAsync(expectedStorageLayerId, Arg.Any<CancellationToken>());
     }
 
     private async Task<string> PostAsync(string operation, params (string Key, string Value)[] fields)

@@ -195,30 +195,37 @@ Current gaps, stated as fact. Protocol-level GeoServices REST parity detail live
 - **WMTS serves the built-in WebMercatorQuad and WorldCRS84Quad tile matrix sets**,
   plus operator-configured custom sets, on the GeoServices `MapServer/WMTS` alias
   and the `/ogc` classic surface.
-- **SensorThings discovery and navigation cover the five exposed entity sets.**
+- **SensorThings discovery and navigation cover all eight exposed entity sets.**
   Both `/sta/v1.1` and `/sta/v1.1/` list Things, Sensors, ObservedProperties,
-  Datastreams and Observations. Follow links in either direction between a
-  Datastream and its Thing/Sensor/ObservedProperty, and between an Observation
-  and its Datastream. Related Datastream collections apply query options within
-  the relationship, including counts and continuation links.
+  Datastreams, Observations, Locations, HistoricalLocations and
+  FeaturesOfInterest. Follow links in either direction across Datastream and
+  its Thing/Sensor/ObservedProperty/Observations, Thing and its
+  Locations/HistoricalLocations, Location and its Things/HistoricalLocations,
+  HistoricalLocation and its Thing/Locations, and Observation and its
+  FeatureOfInterest. Related collections apply query options within the
+  relationship, including counts and continuation links.
 - **SensorThings `geo.intersects` reads a polygon as map clients draw it**, with straight
   edges in longitude and latitude. The OData endpoint follows great circles instead. To
   cross the 180th meridian, continue the longitudes beyond it, such as 170 to 190 or
   -190 to -170. A ring from 170 to -170 covers the long way round, through longitude 0.
 - **SensorThings query options are honoured or refused, never ignored.** `$filter`,
-  `$orderby`, `$select`, `$top`, `$skip` and `$count` work on every entity set, and
-  `$expand` works on Datastreams for `Thing`, `Sensor`, `ObservedProperty` and
-  `Observations` (including nested `$top`/`$skip`/`$filter`/`$orderby`). Anything
-  outside that surface fails the request rather than returning unfiltered data:
-  expanding `Datastreams` from a Thing/Sensor/ObservedProperty, or `Datastream`/
-  `FeatureOfInterest` from an Observation, returns HTTP 501. Follow the entity's
-  `@iot.navigationLink` for supported relationships instead. FeaturesOfInterest
-  and Locations are not exposed; observations omit FeatureOfInterest links even
-  when a stored row carries an opaque FeatureOfInterest identifier. Explicit
-  `$select=FeatureOfInterest` and `$expand=FeatureOfInterest` return HTTP 501. A `$filter` naming an unknown property, or carrying
-  a literal of the wrong type for its property, returns HTTP 400. Collection-only
-  options (`$filter`, `$orderby`, `$top`, `$skip`, `$count`) on single-entity routes,
-  including singleton navigation, return HTTP 400 because they cannot apply.
+  `$orderby`, `$select`, `$top`, `$skip`, `$count` and `$expand` work across the
+  exposed entity sets and their navigation relationships (including nested
+  `$top`/`$skip`/`$filter`/`$orderby`). Comparing a JSON member with a date or
+  timestamp literal matches valid ISO-8601 string values and ignores non-date
+  JSON values instead of failing. A `$filter` naming an unknown property, or
+  carrying a literal of the wrong type for a typed non-JSON property, returns
+  HTTP 400. Collection-only options (`$filter`, `$orderby`, `$top`, `$skip`,
+  `$count`) on single-entity routes, including singleton navigation, return
+  HTTP 400 because they cannot apply.
+- **The SensorThings observation stream omits oversized results from realtime events.**
+  Observation rows are stored with their full `result` regardless of size. When
+  a single observation's event on `/sta/v1.1/ObservationsStream` would exceed the
+  65,536-byte realtime payload limit, the stream emits that item with
+  `"result": null` and `"resultOmitted": true`; fetch the full result from the
+  Observation resource by its `id`. If an observation event still exceeds
+  65,536 bytes without its `result`, the insert is rejected with SQLSTATE
+  `54000`.
 - **A SensorThings answer with `$expand` holds at most 2,000 related entities.** A page
   that would need more ends earlier, with an `@iot.nextLink` to the next entities. When
   the first entity of the page alone needs more, its nested collections are cut and each
@@ -299,6 +306,24 @@ Current gaps, stated as fact. Protocol-level GeoServices REST parity detail live
 - **STAC API has no transaction extensions**; `bbox`/`intersects` remain CRS84.
 - **OpenUSD/Omniverse export is a preview manifest only** (Pro-gated): no USD
   geometry conversion, USDZ packaging, or Nucleus publishing.
+
+## Feature identifiers
+
+Managed feature storage (`honua.features.objectid`), the core `Feature` model,
+and `MetadataV2ObjectIdField` always identify rows with an integer `OBJECTID`
+(`BIGINT` / `Int64`).
+
+| Surface | Feature id type |
+| --- | --- |
+| GeoServices REST (`FeatureServer` / `MapServer`) | Integer `OBJECTID` only (`Integer` or `BigInteger`). Never serves text ids. |
+| OData | Integer `ObjectId` key (`Edm.Int64`) only. Never serves text ids. |
+| gRPC | `int64` `object_id` only. Never serves text ids. |
+| OGC API Features | Integer `objectid` by default. Serves a text `id` only when a resource explicitly declares a `String` field with semantic role `id.primary` (or an `id` attribute); the underlying row key stays numeric. |
+
+Because GeoServices REST, OData, and gRPC never serve text feature ids, the
+cross-SDK conformance seed uses numeric `objectid` keys so every scenario runs
+across all transports. OGC API Features string-identifier behavior is verified
+directly by `OgcFeaturesStringIdentifierEndpointTests`.
 
 Esri, ArcGIS, and the Esri product names used here are trademarks, registered trademarks, or service
 marks of Esri in the United States and other countries. They identify the products Honua is compatible

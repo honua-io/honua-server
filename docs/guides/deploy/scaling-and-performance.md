@@ -117,6 +117,16 @@ Calls to external services (GeoServices REST/GeoServer imports, geocoders, key v
 
 Policies are cached per `serviceType` for circuit-breaker isolation and retry transient failures (`HttpRequestException`, timeout-caused `TaskCanceledException`, `SocketException`, and HTTP `408`, `429`, `500`, `502`, `503`, `504`). See `ResiliencePolicyOptions` (`src/Honua.Core/Core/Features/Infrastructure/Resilience/ResiliencePolicyOptions.cs`) for field defaults and delay calculation (`GetDelay`).
 
+## 3D scene capacity and scaling
+
+When experimental 3D scene capabilities are enabled, size scene publish budgets and object-storage delivery alongside the database pool and cache limits above:
+
+- **Shared ledger vs per-replica ceilings:** Every replica shares the PostgreSQL scene job ledger (`MaxDeploymentJobs`, `MaxDeploymentInFlightBytes`, `MaxStoredBytes`) while enforcing per-replica CPU/memory concurrency (`MaxRunningJobs`, `MaxAdmittedJobs`, `MaxAdmittedBytes`).
+- **Object-origin streaming:** Configure S3-compatible or Azure Blob storage for multi-replica deployments so 3D Tiles and COPC byte-range reads stream directly from object storage without hydrating the full scene tree on each replica. Size local `SceneGeneration__OutputRoot` scratch for active publish jobs (`>= 2.5 × MaxAdmittedBytes + MaxRunningJobs × MaxOutputBytes`) plus any locally hydrated I3S/OpenUSD/gRPC scenes.
+- **Monitoring and qualification:** Provision [`docker/monitoring/grafana/dashboards/honua-scene-operations.json`](../../../docker/monitoring/grafana/dashboards/honua-scene-operations.json) and aggregate `honua_scene_stored_bytes` / `honua_scene_stored_scenes` with `max(...) by (state)` across replicas.
+
+See [3D Tiles and scenes capacity guidance](../../reference/protocols/3d-tiles-and-scenes.md#capacity-guidance), [scene limits and usage](../../reference/protocols/3d-tiles-and-scenes.md#scene-limits-and-usage), and [release SLO scenarios and evidence](../../reference/protocols/3d-tiles-and-scenes.md#release-slo-scenarios-and-evidence) for complete single-node and multi-replica baselines, metrics, and SLO verification commands.
+
 ## Verify
 
 > Inspect the connection-pool panel in Honua Console's Operate view; the underlying monitoring route is not exposed by the OpenAPI explorer.

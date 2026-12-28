@@ -24,8 +24,8 @@ public interface IOgcTileCacheSink
         OgcTileCacheRecord record,
         CancellationToken cancellationToken = default);
 
-    // Creates the cache or replaces everything it holds with these tiles, in one transaction: when reading or
-    // writing them fails, the earlier cache stays as it was.
+    // Creates the cache or replaces the tiles within descriptor.MinZoom..MaxZoom in one transaction, preserving
+    // other zoom levels: when reading or writing them fails, the earlier cache stays as it was.
     Task<OgcTileCacheReplacement> ReplaceCacheAsync(
         OgcTileCacheDescriptor descriptor,
         IAsyncEnumerable<TileCachePackageTile> tiles,

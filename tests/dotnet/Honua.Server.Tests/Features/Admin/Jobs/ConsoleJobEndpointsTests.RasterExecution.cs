@@ -31,6 +31,51 @@ public sealed partial class ConsoleJobEndpointsTests
             .Should().BeFalse("an unobserved value is absent, not zero");
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/jobs/{jobId}")]
+    public async Task GetJobDetail_ForBatchRasterJob_ReturnsRequestedResourcesAndApproximateCost()
+    {
+        SeedRasterJob(RasterExecutionTelemetryJson.Serialize(SucceededBatchRasterExecution()));
+
+        using var detail = await ReadJsonAsync(await _client.GetAsync($"/api/v1/admin/jobs/{RasterJobId}"));
+
+        var execution = detail.RootElement.GetProperty("rasterExecution");
+        execution.GetProperty("placement").GetString().Should().Be("batch");
+        var batch = execution.GetProperty("batch");
+        batch.GetProperty("requestedVcpus").GetDouble().Should().Be(4d);
+        batch.GetProperty("requestedMemoryBytes").GetInt64().Should().Be(8L * 1024 * 1024 * 1024);
+        batch.GetProperty("requestedScratchBytes").GetInt64().Should().Be(100L * 1024 * 1024 * 1024);
+        batch.GetProperty("attemptCount").GetInt32().Should().Be(2);
+        batch.GetProperty("status").GetString().Should().Be("succeeded");
+        batch.GetProperty("observedRunSeconds").GetDouble().Should().Be(900d);
+        batch.GetProperty("estimatedCost").GetDecimal().Should().BeGreaterThan(0m);
+        batch.GetProperty("currencyCode").GetString().Should().Be("USD");
+        batch.GetProperty("pricingModel").GetString().Should().Be("on-demand");
+        batch.GetProperty("pricingVersion").GetString().Should().Be(RasterBatchPricingSchedule.DefaultPricingVersion);
+    }
+
+    private static RasterExecutionTelemetrySummary SucceededBatchRasterExecution() => FailedRasterExecution() with
+    {
+        Placement = RasterExecutionPlacement.Batch,
+        BackendFamily = RasterTelemetryBackendFamily.AwsBatch,
+        Outcome = RasterTelemetryOutcome.Succeeded,
+        FailureClass = null,
+        ReasonCode = "ok",
+        Batch = RasterBatchCostEstimator.ApplyCostEstimate(
+            new RasterBatchCostMetadata
+            {
+                RequestedVcpus = 4d,
+                RequestedMemoryBytes = 8L * 1024 * 1024 * 1024,
+                RequestedScratchBytes = 100L * 1024 * 1024 * 1024,
+                AttemptCount = 2,
+                Status = RasterBatchJobStatus.Succeeded,
+                ObservedRunSeconds = 900d,
+                PricingModel = RasterBatchPricingModel.OnDemand,
+            },
+            RasterBatchPricingSchedule.Default,
+            new DateTimeOffset(2026, 12, 28, 4, 0, 0, TimeSpan.Zero)),
+    };
+
     [IntegrationTheory]
     [InlineData(null)]
     [InlineData("{not json")]

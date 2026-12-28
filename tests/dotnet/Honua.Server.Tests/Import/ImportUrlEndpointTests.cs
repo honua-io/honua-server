@@ -4,6 +4,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.TestKit;
 using Honua.Core.Features.Operations.Abstractions;
@@ -191,6 +192,12 @@ public sealed class ImportUrlEndpointTests : IAsyncLifetime
         using var response = await _client.GetAsync("/api/v1/admin/imports/jobs");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        root.ValueKind.Should().Be(JsonValueKind.Object);
+        var jobs = root.GetProperty("jobs");
+        jobs.ValueKind.Should().Be(JsonValueKind.Array);
+        jobs.GetArrayLength().Should().Be(0);
     }
 
     [IntegrationTest]

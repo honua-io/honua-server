@@ -461,19 +461,19 @@ public sealed partial class FormPackageValidator
             AddError(issues, "attachmentsDisallowedBySubmitPolicy", "submitPolicy.allowAttachments must be true when attachment policy or fields are enabled.", path: "submitPolicy.allowAttachments");
         }
 
-        var maxCount = Math.Min(package.AttachmentPolicy.MaxAttachmentsPerSubmission ?? _attachmentLimits.MaxAttachmentsPerFeature, _attachmentLimits.MaxAttachmentsPerFeature);
+        var maxCount = package.AttachmentPolicy.MaxAttachmentsPerSubmission ?? _attachmentLimits.MaxAttachmentsPerFeature;
         if (maxCount <= 0 || maxCount > _attachmentLimits.MaxAttachmentsPerFeature)
         {
             AddError(issues, "attachmentCountLimitInvalid", $"Attachment max count must be between 1 and {_attachmentLimits.MaxAttachmentsPerFeature}.", path: "attachmentPolicy.maxAttachmentsPerSubmission");
         }
 
-        var maxSize = Math.Min(package.AttachmentPolicy.MaxAttachmentBytes ?? _attachmentLimits.MaxAttachmentSize, _attachmentLimits.MaxAttachmentSize);
+        var maxSize = package.AttachmentPolicy.MaxAttachmentBytes ?? _attachmentLimits.MaxAttachmentSize;
         if (maxSize <= 0 || maxSize > _attachmentLimits.MaxAttachmentSize)
         {
             AddError(issues, "attachmentSizeLimitInvalid", $"Attachment max size must be between 1 and {_attachmentLimits.MaxAttachmentSize} bytes.", path: "attachmentPolicy.maxAttachmentBytes");
         }
 
-        var maxTotal = Math.Min(package.AttachmentPolicy.MaxTotalBytes ?? _attachmentLimits.MaxTotalAttachmentSize, _attachmentLimits.MaxTotalAttachmentSize);
+        var maxTotal = package.AttachmentPolicy.MaxTotalBytes ?? _attachmentLimits.MaxTotalAttachmentSize;
         if (maxTotal <= 0 || maxTotal > _attachmentLimits.MaxTotalAttachmentSize)
         {
             AddError(issues, "attachmentTotalLimitInvalid", $"Attachment total size must be between 1 and {_attachmentLimits.MaxTotalAttachmentSize} bytes.", path: "attachmentPolicy.maxTotalBytes");
