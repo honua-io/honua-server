@@ -79,11 +79,8 @@ esac
                 self.assertEqual(selected, selector)
                 self.assertEqual(len(calls.splitlines()), 2)
 
-    def test_advisory_work_leaves_two_idle_heavy_runners_for_required_jobs(self):
-        for idle in (1, 2):
-            with self.subTest(idle=idle):
-                self.assertEqual(self.select({'idle': idle})[0], 'ubuntu-24.04')
-        for idle in (3, 8):
+    def test_advisory_work_stays_on_fresh_online_heavy_pool_even_when_busy(self):
+        for idle in (0, 1, 2, 3, 8, 20, 64):
             with self.subTest(idle=idle):
                 self.assertEqual(self.select({'idle': idle})[0], ['self-hosted', 'honua-heavy'])
 
@@ -91,13 +88,14 @@ esac
         return self.select({'pool': ['trunk-full'], 'label': '', 'idle': 0, 'trunk_full': {'version': 1, 'idle': 12},
                             'trunk_full_label': json.dumps(TRUNK_FULL_POOL), **options})
 
-    def test_trunk_full_pool_is_selected_when_enough_of_it_is_idle(self):
-        for idle in (10, 12):
+    def test_trunk_full_pool_is_selected_when_host_is_fresh_and_online(self):
+        for idle in (0, 9, 10, 12, 64):
             with self.subTest(idle=idle):
                 self.assertEqual(self.select_trunk_full(trunk_full={'version': 1, 'idle': idle})[0], TRUNK_FULL_POOL)
 
     def test_trunk_full_run_keeps_its_usual_runners_when_the_pool_is_not_ready(self):
-        for options in ({'trunk_full': {'version': 1, 'idle': 9}}, {'trunk_full': {'version': 2, 'idle': 12}},
+        for options in ({'trunk_full': {'version': 1, 'idle': -1}}, {'trunk_full': {'version': 1, 'idle': 65}},
+                        {'trunk_full': {'version': 2, 'idle': 12}},
                         {'trunk_full': {'version': 1, 'idle': '12'}}, {'trunk_full': None}, {'age': 100}, {'age': -100},
                         {'instance': 'i-old'}, {'error': 'host'}, {'error': 'heartbeat'}):
             with self.subTest(options=options):
@@ -111,8 +109,8 @@ esac
     def test_heavy_selection_never_names_the_trunk_full_pool(self):
         self.assertEqual(self.select_trunk_full(pool=[])[0], 'ubuntu-24.04')
 
-    def test_busy_stale_mismatched_or_future_heartbeat_falls_back(self):
-        for options in ({'idle': 0}, {'age': 100}, {'age': -100}, {'instance': 'i-old'}, {'idle': 9}):
+    def test_stale_mismatched_invalid_or_future_heartbeat_falls_back(self):
+        for options in ({'idle': -1}, {'idle': 65}, {'age': 100}, {'age': -100}, {'instance': 'i-old'}):
             with self.subTest(options=options):
                 self.assertEqual(self.select(options)[0], 'ubuntu-24.04')
 
@@ -147,7 +145,7 @@ esac
     def test_selector_trust_and_timeouts(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/advisory-runner-select.yml').read_text())
         job = workflow['jobs']['select']
-        # honua-light hosts only offer the snap AWS CLI, which cannot start in the runner sandbox.
+        # Must stay GitHub-hosted so scale-to-zero never deadlocks the health probe itself.
         self.assertEqual(job['runs-on'], 'ubuntu-latest')
         self.assertEqual(job['outputs']['runner'], '${{ steps.select.outputs.runner || toJSON(inputs.hosted-runner) }}')
         checkout = job['steps'][0]
@@ -315,7 +313,10 @@ esac
     def test_all_callers_preserve_analysis_and_fallback(self):
         cases = [('codeql.yml', 'analyze', 'ubuntu-latest'),
                  ('store-image-size.yml', 'measure', 'ubuntu-24.04'),
-                 ('serving-image-boundary.yml', 'build-and-verify', 'ubuntu-latest')]
+                 ('serving-image-boundary.yml', 'build-and-verify', 'ubuntu-latest'),
+                 ('compose-release-lifecycle.yml', 'compose-release-lifecycle', 'ubuntu-latest'),
+                 ('ai-admission-contract.yml', 'contract', 'ubuntu-latest'),
+                 ('cloud-integration-harness.yml', 'local-substrate', 'ubuntu-latest')]
         for name, job_name, hosted in cases:
             with self.subTest(workflow=name):
                 workflow = yaml.safe_load((ROOT / '.github/workflows' / name).read_text())

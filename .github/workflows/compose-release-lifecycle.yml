@@ -53,11 +53,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runner-select:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    uses: ./.github/workflows/advisory-runner-select.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      hosted-runner: ubuntu-latest
+    secrets:
+      wake-role: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
+
   compose-release-lifecycle:
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ubuntu-latest
+    needs: runner-select
+    if: >-
+      always() && !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '"ubuntu-latest"') || 'ubuntu-latest' }}
     timeout-minutes: 150
+    env:
+      CANDIDATE_TAG: honua-lifecycle:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+      EXECUTOR_TAG: honua-lifecycle:executor-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      - name: Use the job's own temp directory
+        timeout-minutes: 1
+        run: |
+          {
+            echo "TMPDIR=${RUNNER_TEMP}"
+            echo "TEMP=${RUNNER_TEMP}"
+            echo "TMP=${RUNNER_TEMP}"
+          } >> "${GITHUB_ENV}"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -101,7 +126,7 @@ jobs:
           context: .
           file: docker/Dockerfile.aot
           load: true
-          tags: honua-lifecycle:candidate
+          tags: ${{ env.CANDIDATE_TAG }}
           secrets: |
             github_actor=${{ github.actor }}
             github_token=${{ github.token }}
@@ -112,8 +137,8 @@ jobs:
         run: python3 -m unittest discover -s scripts/docker -p 'test_lifecycle_prior.py' -v
       - name: Build the dedicated customer executor image
         run: |
-          docker build --file docker/Dockerfile.compose-executor --tag honua-lifecycle:executor \
-            --build-arg HONUA_SERVER_IMAGE=honua-lifecycle:candidate .
+          docker build --file docker/Dockerfile.compose-executor --tag "${EXECUTOR_TAG}" \
+            --build-arg "HONUA_SERVER_IMAGE=${CANDIDATE_TAG}" .
       - name: Verify customer package and isolation contract
         env:
           TMPDIR: ${{ runner.temp }}
@@ -123,11 +148,15 @@ jobs:
           export TMPDIR="${RUNNER_TEMP}"
           python3 -m venv "${RUNNER_TEMP}/honua-lifecycle-venv"
           "${RUNNER_TEMP}/honua-lifecycle-venv/bin/pip" install pytest jsonschema
-          export HONUA_LIFECYCLE_EXECUTOR_IMAGE="$(docker image inspect --format '{{.Id}}' honua-lifecycle:executor)"
-          export HONUA_LIFECYCLE_IMAGE="$(docker image inspect --format '{{.Id}}' honua-lifecycle:candidate)"
+          export HONUA_LIFECYCLE_EXECUTOR_IMAGE="$(docker image inspect --format '{{.Id}}' "${EXECUTOR_TAG}")"
+          export HONUA_LIFECYCLE_IMAGE="$(docker image inspect --format '{{.Id}}' "${CANDIDATE_TAG}")"
           "${RUNNER_TEMP}/honua-lifecycle-venv/bin/pytest" -q --tb=short --no-showlocals \
             tests/integration/test_compose_managed_custody_lifecycle.py \
             tests/integration/test_compose_manual_rc1_rollback.py::test_manual_database_restore_replaces_partitioned_schema
+      - name: Clean up per-run Docker image tags
+        if: always()
+        run: |
+          docker rmi -f "${EXECUTOR_TAG}" "${CANDIDATE_TAG}" || true
       - name: Report lifecycle qualification scope
         if: always()
         run: |

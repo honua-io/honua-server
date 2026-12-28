@@ -26,9 +26,9 @@ permissions:
 
 jobs:
   select:
-    # Hosted, like PR Gate's runner-select: honua-light hosts only have the snap
-    # AWS CLI, which snap-confine refuses inside the runner sandbox, so every
-    # read failed as "host unreadable" there and all callers stayed hosted.
+    # Must stay GitHub-hosted: HONUA_LIGHT_RUNNER lives on the scale-to-zero build
+    # host, so placing this health probe there would deadlock whenever the host is
+    # stopped (e.g. nightly runs) instead of falling back to hosted compute.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

@@ -325,7 +325,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
             "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '\"ubuntu-24.04\"') || 'ubuntu-latest' }}")
         self.assertIn('always() && !cancelled()', job['if'])
         admission = workflow('advisory-runner-select.yml')['jobs']['select']
-        # honua-light hosts only offer the snap AWS CLI, which cannot start in the runner sandbox.
+        # Must stay GitHub-hosted so scale-to-zero never deadlocks the health probe itself.
         self.assertEqual(admission['runs-on'], 'ubuntu-latest')
         budgets = re.fullmatch(
             r"\$\{\{ matrix.compilation == 'aot' && (\d+) \|\| (\d+) \}\}",
@@ -528,7 +528,12 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertNotIn('if', journey)
         self.assertNotIn('continue-on-error', journey)
         self.assertIn('install pytest jsonschema', journey['run'])
-        self.assertIn("docker image inspect --format '{{.Id}}' honua-lifecycle:candidate", journey['run'])
+        self.assertIn('honua-lifecycle:candidate-${{ github.run_id }}-${{ github.run_attempt }}', job['env']['CANDIDATE_TAG'])
+        self.assertIn('honua-lifecycle:executor-${{ github.run_id }}-${{ github.run_attempt }}', job['env']['EXECUTOR_TAG'])
+        self.assertIn('docker image inspect --format \'{{.Id}}\' "${CANDIDATE_TAG}"', journey['run'])
+        cleanup = next(step for step in steps if step.get('name') == 'Clean up per-run Docker image tags')
+        self.assertEqual(cleanup['if'], 'always()')
+        self.assertIn('docker rmi -f "${EXECUTOR_TAG}" "${CANDIDATE_TAG}"', cleanup['run'])
         self.assertIn(partitioned_restore, journey['run'])
         scripts = '\n'.join(step.get('run', '') for step in steps)
         self.assertNotIn('build-lifecycle-prior.sh', scripts)
