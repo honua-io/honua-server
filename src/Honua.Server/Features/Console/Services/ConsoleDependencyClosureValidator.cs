@@ -34,6 +34,7 @@ internal sealed class ConsoleDependencyClosureValidator(
         var visited = new HashSet<string>(StringComparer.Ordinal) { root.Id };
         var conflicts = new List<ConsoleShareDependencyConflict>();
         var reported = new HashSet<string>(StringComparer.Ordinal);
+        var reportedDepthCaps = new HashSet<string>(StringComparer.Ordinal);
         var frontier = new Queue<(ConsoleContentItem Item, int Depth)>();
         frontier.Enqueue((root, 0));
 
@@ -42,7 +43,7 @@ internal sealed class ConsoleDependencyClosureValidator(
             var (current, depth) = frontier.Dequeue();
             if (depth >= cap)
             {
-                AddDepthCapConflict(current, (itemId, cap), (conflicts, reported));
+                AddDepthCapConflict(current, (itemId, cap), (conflicts, reportedDepthCaps));
                 continue;
             }
 

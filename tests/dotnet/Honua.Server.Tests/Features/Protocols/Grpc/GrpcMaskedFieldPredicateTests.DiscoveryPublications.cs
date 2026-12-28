@@ -71,7 +71,7 @@ public sealed partial class GrpcMaskedFieldPredicateTests
         var response = await _sut.DescribeService(new() { ServiceId = "test", PageSize = 1 }, context);
 
         response.Layers.Should().ContainSingle().Which.Name.Should()
-            .Be(stacFirst ? "STAC title" : "Feature title");
+            .Be("Feature title", "DescribeService selects the preferred publication deterministically regardless of order");
         response.NextPageToken.Should().BeEmpty();
         AssertNoRead();
     }

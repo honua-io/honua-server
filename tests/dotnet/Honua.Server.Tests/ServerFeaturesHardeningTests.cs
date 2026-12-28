@@ -195,7 +195,8 @@ public sealed class ServerFeaturesHardeningTests
             Name = "Restricted Layer",
             ItemType = ConsoleContentItemType.Layer,
             Visibility = ConsoleVisibility.Public,
-            OwnerId = "owner-1"
+            OwnerId = "owner-1",
+            Provenance = [new ConsoleProvenanceRef { Kind = "layer", ItemId = "dep-beyond-depth", Rel = "uses" }]
         };
         var root = new ConsoleContentItem
         {
