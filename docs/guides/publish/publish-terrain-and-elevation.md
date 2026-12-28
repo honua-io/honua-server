@@ -55,7 +55,7 @@ Coordinates default to WGS 84; pass `srid` for projected input and `mosaicRule` 
 
 ### 5. Sample an elevation profile
 
-Use `SceneView.elevationProfile` from `@honua/sdk-js/scene-workspace` with the published layer id, the line from `[-122.45, 37.76]` to `[-122.40, 37.80]`, and `sampleCount: 100`.
+Open `http://localhost:8080/elevation/1/profile?line=LINESTRING(-122.45%2037.76,-122.40%2037.80)&sampleCount=100` in a browser (or call `client.elevation().profile("1", line="LINESTRING(-122.45 37.76, -122.40 37.80)", sample_count=100)` with the Python SDK).
 
 Returns ordered distance/elevation samples along the line (geodesic distances, PostGIS 3.4+ required). `sampleCount` defaults to 100, capped by `Limits:Elevation:MaxSampleCount`.
 
@@ -81,6 +81,7 @@ More help: [troubleshooting](../deploy/troubleshooting.md).
 
 ## Next steps
 
+- [3D in Honua](../3d-in-honua.md) — cross-surface 3D Tiles, terrain, elevation, and I3S overview.
 - [Terrain and elevation reference](../../reference/protocols/terrain-and-elevation.md) — full response contracts, caching, and limits.
 - [Publish rasters](publish-rasters.md) — raster import options and mosaic strategies.
 - [Publish 3D scenes](publish-3d-scenes.md) — 3D Tiles on top of your terrain.

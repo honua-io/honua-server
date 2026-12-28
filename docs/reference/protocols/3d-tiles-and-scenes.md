@@ -416,7 +416,7 @@ See [Scale and tune performance](../../guides/deploy/scaling-and-performance.md#
 
 ## gRPC scene access
 
-`SceneService`, `TileService`, and `ElevationService` expose the same scene/tile/elevation reads over gRPC — see [gRPC](grpc.md). `SceneService` needs `scene.catalog` and `TileService` needs `serve.3d-tiles-scene` ([enable the 3D surfaces](#enable-the-3d-surfaces)); `ElevationService` is always on.
+`SceneService` (`ListScenes`, `GetScene`, `ResolveScene`), `TileService` (`GetTile`, `StreamTiles`), and `ElevationService` (`GetElevation`, `GetElevationProfile`) expose the same scene/tile/elevation reads over gRPC — see [gRPC](grpc.md) and [3D in Honua](../../guides/3d-in-honua.md#5-grpc-geospatialv1). `SceneService` needs `scene.catalog` and `TileService` needs `serve.3d-tiles-scene` ([enable the 3D surfaces](#enable-the-3d-surfaces)); `ElevationService` is always on.
 
 ## OGC API - 3D GeoVolumes
 
@@ -497,9 +497,12 @@ without it their routes return `404` whatever the edition.
 | `scene.bim-ingest` | Enterprise | `/api/v1/admin/scenes/ingest/citygml` | `402` entitlement response |
 | `scene.pointcloud-ingest` | Enterprise | `/api/v1/admin/scenes/ingest/pointcloud` | `402` entitlement response |
 | `serve.elevation` | Community | Elevation profile/value routes | Not edition-gated |
-| `raster.terrain-rgb` | Community | Terrain-RGB tiles | Not edition-gated |
+| `raster.terrain-rgb` | Community | Terrain-RGB tiles (`/terrain/{datasetId}/tile.json`, `.png`) | Not edition-gated |
+| `serve.terrain-quantized-mesh` | Community | Quantized-mesh terrain (`/terrain/{datasetId}/layer.json`, `.terrain`) | Not edition-gated |
+| `analytics.line-of-sight`, `analytics.viewshed`, `analytics.sun-shadow`, `analytics.slice` | Pro | Elevation surface-analysis routes (`POST /elevation/{datasetId}/*`) | `402` entitlement response |
 
 ## Guides that use this
 
+- [3D in Honua](../../guides/3d-in-honua.md) — cross-surface upload-to-Cesium workflow, storage profiles, and examples across REST, JavaScript, Python, .NET, gRPC, MCP, and Console.
 - [Publish 3D scenes](../../guides/publish/publish-3d-scenes.md) — generation, extrusion, hosting, and CesiumJS rendering.
 - [Publish terrain and elevation](../../guides/publish/publish-terrain-and-elevation.md)

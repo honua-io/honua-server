@@ -7,7 +7,7 @@ description: "Establishes OGC 3D Tiles 1.1 as the canonical hosted scene format,
 
 ## Status
 
-Accepted (2026-08-22); amended 2026-12-21, 2026-12-26. Tracked by
+Accepted (2026-08-22); amended 2026-12-21, 2026-12-26, 2026-12-28. Tracked by
 [#3278](https://github.com/honua-io/honua-server/issues/3278) and the 3D epic
 [#3249](https://github.com/honua-io/honua-server/issues/3249). This ADR is the
 architecture input to the 2026.1 capability truth pass in
@@ -40,6 +40,37 @@ any deferred capability to implemented.
 >   hosted scenes. `serve.i3s-scene` remains Enterprise-gated (`402` when
 >   unlicensed) and Experimental (off by default until
 >   `Capabilities:Experimental:serve.i3s-scene:Enabled=true`).
+
+> **Amendment (2026-12-28):** Verified against `origin/trunk` (`#3288` / `#3443–#3448`).
+> - **Shared upload-to-resolve delivery pipeline:** Large or interruptible scene
+>   sources enter through the shared resumable upload-session contract
+>   (`/api/v1/admin/upload-sessions/*`, returning an opaque, credential-free
+>   `stagedReference`) consumed by `POST /api/v1/admin/scenes/ingest/{archive,model,citygml,pointcloud}`
+>   alongside feature-layer `POST /api/v1/admin/scenes/generate`. Each job runs
+>   through `SceneGeneration` under shared PostgreSQL quota/storage accounting
+>   (`GET /api/v1/admin/scenes/usage`), promotes an attempt-fenced immutable
+>   object revision (streamed per object on S3-compatible / Azure Blob origins
+>   without whole-tree hydration, with a 1-hour grace sweep for unserved objects),
+>   and projects lifecycle state through the thin `GET /api/v1/admin/scenes/assets*`
+>   view over catalog + job state (no second asset table or duplicate workflow
+>   state machine). Runtime clients consume the canonical credential-free resolver
+>   (`GET /api/scenes/{sceneId}/resolve`, gRPC `SceneService.ResolveScene`, and
+>   MCP `honua_scene_resolve`) and, when protected, bind an ephemeral host-local
+>   session via `POST /scenes/{sceneId}/access-envelope`.
+> - **Independent maturity axes:** HTTP/CesiumJS 3D Tiles serving (including
+>   archive/model import, feature-layer generation, and quantized-mesh terrain),
+>   gRPC `SceneService`/`TileService`, Enterprise I3S `SceneServer`, direct COPC
+>   range serving (`/scenes/{sceneId}/copc`), OGC API - 3D GeoVolumes
+>   (Experimental candidate draft), and Azure Blob storage qualification
+>   (`#3456`) advance on independent maturity and evidence axes. I3S, gRPC,
+>   COPC, and Azure qualification do not block HTTP/JavaScript 3D Tiles maturity.
+> - **Client SDK alignment:** `@honua/app-platform/scene-workspace` and
+>   `@honua/sdk-js/scene-workspace` were retired under
+>   [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md); browser apps
+>   consume `/api/scenes/{sceneId}/resolve` + `POST /scenes/{sceneId}/access-envelope`
+>   directly with CesiumJS and `/terrain/{datasetId}/tile.json` with MapLibre.
+>   `HonuaSceneGrpcService.ResolveScene` is shipped on `origin/trunk`. See the
+>   cross-surface guide in [3D in Honua](../guides/3d-in-honua.md).
 
 ## Context
 
