@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Admin.Domain;
 using Honua.Db.Postgres.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -119,6 +120,31 @@ public sealed class LayerExtentSqlTests(PostgresFixture fixture)
             targetSrid: 4326);
 
         extent.MaxY.Should().BeGreaterThanOrEqualTo(exact.MaxY).And.BeApproximately(exact.MaxY, 0.001);
+    }
+
+    [UnitTest]
+    public void CreateLayerTimeSpanCommand_UsesExtentTimeoutBudgetInsteadOfDefault30Seconds()
+    {
+        var layer = new PostgreSqlLayerPublishingService.LayerExtentRefreshMetadata(
+            LayerId: 42,
+            LayerName: "events",
+            Schema: "public",
+            Table: "events",
+            GeometryColumn: "geom",
+            SourceSrid: 4326,
+            IsManagedStore: false,
+            PublishedSrid: 4326);
+        var columns = new PostgreSqlLayerPublishingService.LayerTimeColumns(
+            new PostgreSqlLayerPublishingService.TimeColumn("recorded_at", "recorded_at"),
+            new PostgreSqlLayerPublishingService.TimeColumn("ended_at", "ended_at"));
+
+        using var command = PostgreSqlLayerPublishingService.CreateLayerTimeSpanCommand(
+            transaction: null,
+            new PostgreSqlLayerPublishingService.LayerTimeScan(layer, columns));
+
+        command.CommandTimeout.Should().Be(300);
+        command.CommandText.Should().Contain("MIN(\"recorded_at\")");
+        command.CommandText.Should().Contain("MAX(\"ended_at\")");
     }
 
     private static async Task<(double MinX, double MinY, double MaxX, double MaxY)> ReadExtentAsync(

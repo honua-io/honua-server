@@ -69,8 +69,9 @@ internal sealed partial class GeoservicesImportService
         var wkt = GetOptionalStringProperty(spatialReference, "wkt")
             ?? GetOptionalStringProperty(spatialReference, "latestWkt");
         var sourceValue = BuildGeoServicesSourceValue(wkid, latestWkid, wkt);
-        var normalizedSrid = latestWkid ?? NormalizeGeoServicesWkid(wkid);
-        var allowFallbackCrsUri = latestWkid.HasValue || IsKnownGeoServicesAlias(wkid);
+        var rawSrid = latestWkid ?? wkid;
+        var normalizedSrid = NormalizeGeoServicesWkid(rawSrid);
+        var allowFallbackCrsUri = latestWkid.HasValue || IsKnownGeoServicesAlias(rawSrid);
 
         return MigrationInventoryHelpers.BuildSpatialReferenceAsync(
             _crsRegistry,

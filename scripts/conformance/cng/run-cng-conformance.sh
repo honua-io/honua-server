@@ -66,8 +66,13 @@ PMTILES_HTTP_STATUS=2
 PMTILES_HTTP_DETAIL="not run"
 TILES_STATUS=2
 CONSUMER_STATUS=2
+GEOZARR_STATUS=2
 GEOPARQUET_DETAIL="not run"
 FLATGEOBUF_DETAIL="not run"
+PMTILES_DETAIL="not run"
+TILES_DETAIL="not run"
+CONSUMER_DETAIL="not run"
+GEOZARR_DETAIL="not run"
 PMTILES_DETAIL="not run"
 TILES_DETAIL="not run"
 CONSUMER_DETAIL="not run"
@@ -372,6 +377,34 @@ validate_honua_consumer_artifacts() {
     echo -e "${GREEN}${CONSUMER_DETAIL}${NC}"
 }
 
+validate_geozarr_conventions() {
+    echo -e "\n${BLUE}[GeoZarr] diagnostic conventions cell (GEOZARR-01..GEOZARR-06; claims_conformance=false)${NC}"
+    local evidence="$ARTIFACTS_DIR/geozarr-consumer-evidence.json"
+    local report="$RESULTS_DIR/geozarr-conventions-report.json"
+    if [[ "$ARTIFACT_GEN_STATUS" -ne 0 ]]; then
+        GEOZARR_STATUS=1
+        GEOZARR_DETAIL="artifact generator exited ${ARTIFACT_GEN_STATUS}"
+        echo -e "${RED}${GEOZARR_DETAIL}${NC}"
+        return
+    fi
+    if [[ ! -s "$evidence" ]]; then
+        GEOZARR_STATUS=1
+        GEOZARR_DETAIL="geozarr-consumer-evidence.json missing or empty"
+        echo -e "${RED}${GEOZARR_DETAIL}${NC}"
+        return
+    fi
+    if python3 scripts/conformance/cng/geozarr_conventions.py evaluate \
+        --evidence "$evidence" --output "$report" 2>&1 | tee "$RESULTS_DIR/geozarr-conventions.log"; then
+        GEOZARR_STATUS=0
+        GEOZARR_DETAIL="geozarr-conventions-v1 passed (GEOZARR-01..06; diagnostic, claims_conformance=false, outside frozen 24-row denominator)"
+        echo -e "${GREEN}${GEOZARR_DETAIL}${NC}"
+    else
+        GEOZARR_STATUS=1
+        GEOZARR_DETAIL="geozarr-conventions-v1 failed (see $RESULTS_DIR/geozarr-conventions.log)"
+        echo -e "${RED}${GEOZARR_DETAIL}${NC}"
+    fi
+}
+
 # --- Orchestration --------------------------------------------------------
 
 install_tools || exit 1
@@ -383,6 +416,13 @@ echo -e "${YELLOW}Generating canonical COG, HDF5/netCDF, and Zarr inputs...${NC}
 if ! python3 scripts/conformance/cng/generate-canonical-fixtures.py --output "$ARTIFACTS_DIR" \
     2>&1 | tee "$RESULTS_DIR/canonical-fixture-gen.log"; then
     echo -e "${RED}Canonical input fixture generation failed${NC}"
+    exit 1
+fi
+
+echo -e "${YELLOW}Generating GeoZarr diagnostic multiscale and negative fixtures...${NC}"
+if ! python3 scripts/conformance/cng/geozarr_conventions.py generate --output "$ARTIFACTS_DIR" \
+    2>&1 | tee "$RESULTS_DIR/geozarr-fixture-gen.log"; then
+    echo -e "${RED}GeoZarr fixture generation failed${NC}"
     exit 1
 fi
 
@@ -418,6 +458,7 @@ fi
 validate_pmtiles
 validate_3dtiles
 validate_honua_consumer_artifacts
+validate_geozarr_conventions
 
 # --- Summary --------------------------------------------------------------
 
@@ -448,6 +489,7 @@ cat > "$SUMMARY_FILE" << EOF
 | PMTiles v3 | \`PMTilesWriter\` | \`pmtiles verify\` | $(status_label $PMTILES_STATUS) | $PMTILES_DETAIL |
 | 3D Tiles 1.1 | \`TilesetDocumentWriter\` + \`GeometryTileBuilder\` | \`3d-tiles-validator\` + \`gltf_validator\` | $(status_label $TILES_STATUS) | $TILES_DETAIL |
 | COG / Zarr consumer | \`CogTiffTileEncoder\` + \`ZarrSubsetReader\` | range-read accounting (value oracles in validate-canonical-artifacts.py) | $(status_label $CONSUMER_STATUS) | $CONSUMER_DETAIL |
+| GeoZarr diagnostic | \`GeoZarrMetadataParser\` + \`GeoZarrMultiscaleResolver\` + \`GeoZarrDiscoveryProjection\` | \`geozarr_conventions.py evaluate\` (\`GEOZARR-01\`–\`06\`, \`claims_conformance=false\`) | $(status_label $GEOZARR_STATUS) | $GEOZARR_DETAIL |
 
 ## Consumer-format validation
 
@@ -473,7 +515,7 @@ cat "$SUMMARY_FILE"
 # Fail the lane if any hard-gated format did not pass. A "not run" outcome is
 # also a failure: supported formats cannot be certified by skipped validators.
 OVERALL=0
-for s in $GEOPARQUET_STATUS $FLATGEOBUF_STATUS $PMTILES_STATUS $PMTILES_HTTP_STATUS $TILES_STATUS $CONSUMER_STATUS; do
+for s in $GEOPARQUET_STATUS $FLATGEOBUF_STATUS $PMTILES_STATUS $PMTILES_HTTP_STATUS $TILES_STATUS $CONSUMER_STATUS $GEOZARR_STATUS; do
     if [[ "$s" != "0" ]]; then
         OVERALL=1
     fi

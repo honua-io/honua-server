@@ -332,6 +332,26 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([], catalog.gate_fast_projects(self.entries, completed=[self.unit]))
         self.assertEqual([self.unit], catalog.gate_fast_projects(self.entries, completed=[self.integration]))
 
+    def test_repository_gate_fast_selects_protocol_and_ai_unit_projects(self):
+        real_catalog = json.loads((Path(__file__).resolve().parents[2] / catalog.CATALOG).read_text())
+        selected = catalog.gate_fast_projects(real_catalog)
+        expected_protocols = sorted(
+            path for path, entry in real_catalog['projects'].items()
+            if entry['role'] == 'unit' and entry['isolated'] and 'Honua.Protocols.' in path
+        )
+        self.assertTrue(expected_protocols, 'expected isolated protocol unit projects in catalog')
+        for project in expected_protocols:
+            self.assertIn(project, selected)
+        ai_unit = 'tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj'
+        self.assertIn(ai_unit, selected)
+        actions = {action['project']: action['filter'] for action in catalog.gate_fast_actions(selected)}
+        self.assertEqual(
+            'Tier=Fast&FullyQualifiedName!~McpTaxonomyAlignmentTests&FullyQualifiedName!~CapabilityRegistryConformanceTests',
+            actions[ai_unit],
+        )
+        for project in expected_protocols:
+            self.assertEqual('Tier=Fast', actions[project])
+
     def test_discovery_prunes_artifact_directories_before_traversal(self):
         artifacts = (self.root / self.unit).parent / 'obj' / 'nested'
         artifacts.mkdir(parents=True)

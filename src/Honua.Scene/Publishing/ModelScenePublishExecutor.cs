@@ -74,27 +74,18 @@ internal sealed partial class ModelScenePublishExecutor
         var stopwatch = Stopwatch.StartNew();
 
         // 1. Validate placement and normalize the model to self-contained GLB before any disk I/O.
-        var tileTransform = GltfModelNormalizer.BuildPlacementTransform(request.Placement);
-        var normalized = GltfModelNormalizer.NormalizeToGlb(
+        var (tileTransform, sceneId, displayName) = job.MeasureValidation(() => ValidatePlacementAndOptions(request, intentId));
+
+        var normalized = job.MeasureTiling(() => GltfModelNormalizer.NormalizeToGlb(
             request.ModelBytes,
             request.FileName,
             serverOptions.GeneratorTag,
-            cancellationToken);
+            cancellationToken));
 
         var (boundsDegrees, minHeight, maxHeight) = GltfModelNormalizer.ComputeGeographicBounds(
             normalized.LocalBounds,
             tileTransform);
         var extent = ScenePublishHelper.ToExtent(boundsDegrees, minHeight, maxHeight);
-
-        var seedName = Path.GetFileNameWithoutExtension(request.FileName);
-        var sceneId = ScenePublishHelper.ResolveSceneId(
-            request.SceneId,
-            string.IsNullOrWhiteSpace(seedName) ? "model" : seedName,
-            intentId);
-        var displayName = ScenePublishHelper.ResolveDisplayName(
-            request.DisplayName,
-            string.IsNullOrWhiteSpace(seedName) ? "3D Model" : seedName,
-            sceneId);
         ScenePublishHelper.ValidateCommonOptions(
             displayName,
             RootTilesetFileName,
@@ -165,6 +156,7 @@ internal sealed partial class ModelScenePublishExecutor
                 Path.Join(stagingDirectory, ModelTileFileName),
                 normalized.GlbBytes,
                 cancellationToken)).ConfigureAwait(false);
+            job.ObserveScratchDirectory(stagingDirectory);
 
             var commit = new ScenePublishCommitContext
             {
@@ -226,6 +218,30 @@ internal sealed partial class ModelScenePublishExecutor
                     ex => ModelIngestLog.StagingCleanupFailed(_logger, stagingToCleanup, ex));
             }
         }
+    }
+
+    private static (double[] Transform, string SceneId, string DisplayName) ValidatePlacementAndOptions(
+        ModelSceneIngestRequest request,
+        string intentId)
+    {
+        var placementTransform = GltfModelNormalizer.BuildPlacementTransform(request.Placement);
+        var resolvedSeedName = Path.GetFileNameWithoutExtension(request.FileName);
+        var resolvedSceneId = ScenePublishHelper.ResolveSceneId(
+            request.SceneId,
+            string.IsNullOrWhiteSpace(resolvedSeedName) ? "model" : resolvedSeedName,
+            intentId);
+        var resolvedDisplayName = ScenePublishHelper.ResolveDisplayName(
+            request.DisplayName,
+            string.IsNullOrWhiteSpace(resolvedSeedName) ? "3D Model" : resolvedSeedName,
+            resolvedSceneId);
+        ScenePublishHelper.ValidateCommonOptions(
+            resolvedDisplayName,
+            RootTilesetFileName,
+            request.EditionGate,
+            request.CacheMaxAgeSeconds,
+            extent: null,
+            request.RequiresAuth);
+        return (placementTransform, resolvedSceneId, resolvedDisplayName);
     }
 
     internal static partial class ModelIngestLog

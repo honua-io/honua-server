@@ -13,6 +13,7 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Scene;
 using Honua.Infrastructure.SharedCaching;
 using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Validation;
@@ -75,6 +76,7 @@ internal static partial class SceneEndpoints
             .WithSummary("Get the root 3D Tiles tileset.json document for a hosted scene")
             .WithDescription("Returns the OGC 3D Tiles root document. Cesium and other 3D Tiles clients resolve nested tile content URIs relative to this URL.")
             .WithTags(ScenesTag)
+            .WithMetadata(new SceneDeliverySurfaceMetadata(SceneDeliverySurface.Tileset))
             .CacheOutput("SceneTilesetMetadata")
             .WithSharedCacheClass(ResponseCacheClass.StaticObject)
             .Produces(StatusCodes.Status200OK, contentType: SceneContentTypes.JsonContentType)
@@ -127,6 +129,7 @@ internal static partial class SceneEndpoints
             .WithSummary("Get a 3D Tiles tile, glTF, texture, or nested tileset asset")
             .WithDescription("Serves binary tile (b3dm/i3dm/pnts/cmpt), glTF/GLB, texture, JSON, or related payloads under a hosted scene's asset prefix.")
             .WithTags(ScenesTag)
+            .WithMetadata(new SceneDeliverySurfaceMetadata(SceneDeliverySurface.Asset))
             .CacheOutput("SceneTileAsset")
             .WithSharedCacheClass(ResponseCacheClass.StaticObject)
             .Produces(StatusCodes.Status200OK, contentType: SceneContentTypes.DefaultContentType)
@@ -319,9 +322,15 @@ internal static partial class SceneEndpoints
             var ifNoneMatch = context.Request.Headers[HeaderNames.IfNoneMatch].ToString();
             if (!context.RequestServices.GetRequiredService<IETagService>().IsModified(ifNoneMatch, etag))
             {
+                SceneDeliveryMetrics.RecordCacheResponse(SceneCacheSurface.OpenUsd, SceneCacheOutcome.NotModified);
                 return Results.StatusCode(StatusCodes.Status304NotModified);
             }
 
+            SceneDeliveryMetrics.RecordCacheResponse(SceneCacheSurface.OpenUsd, SceneCacheOutcome.Bypass);
+            SceneDeliveryMetrics.RecordEgressBytes(
+                SceneDeliverySurface.OpenUsd,
+                isProtected ? SceneAccessTier.Protected : SceneAccessTier.Public,
+                manifest.SizeBytes);
             Log.OpenUsdManifestGenerated(logger, scene.Id, manifest.SizeBytes, isProtected);
             return Results.Text(manifest.Content, SceneContentTypes.OpenUsdStageContentType, Encoding.UTF8);
         }
@@ -381,7 +390,6 @@ internal static partial class SceneEndpoints
             return StandardErrorHelpers.CreateNotFound(context, "Scene was not found.");
         }
 
-        var isProtected = scene.AccessPolicy is not null;
         var (denied, tokenTransport) = AuthorizeSceneRead(context, scene, logger);
         if (denied is not null)
         {
@@ -403,8 +411,15 @@ internal static partial class SceneEndpoints
         activity?.SetTag(SceneTelemetry.SceneIdTag, scene.Id);
         activity?.SetTag(SceneTelemetry.AssetPathTag, resolvedAssetPath);
 
-        var caching = new SceneResponseCaching(cacheMaxAge, tokenTransport);
-        var origin = new OriginAssetRequest { Context = context, Scene = scene, AssetPath = resolvedAssetPath, Caching = caching };
+        var surface = assetPath is null ? SceneDeliverySurface.Tileset : SceneDeliverySurface.Asset;
+        var origin = new OriginAssetRequest
+        {
+            Context = context,
+            Scene = scene,
+            AssetPath = resolvedAssetPath,
+            Surface = surface,
+            Caching = new SceneResponseCaching(cacheMaxAge, tokenTransport),
+        };
         if (context.RequestServices.GetRequiredService<ISceneObjectOriginReader>().IsObjectStoreAuthoritative(scene))
         {
             return SceneAssetResolver.IsSafeRelativePath(resolvedAssetPath)
@@ -419,31 +434,7 @@ internal static partial class SceneEndpoints
                 : MapResolutionError(context, scene, resolvedAssetPath, error, activity, logger);
         }
 
-        var etag = await ConfigurationResponseETag.ForResponseAsync(context, ComputeETag(resolved.File), resolved.ContentType)
-            .ConfigureAwait(false);
-        SetCacheHeaders(context, etag, resolved.File, cacheMaxAge, isProtected, scene.CachePolicy, tokenTransport);
-
-        var ifNoneMatch = context.Request.Headers[HeaderNames.IfNoneMatch].ToString();
-        if (!context.RequestServices.GetRequiredService<IETagService>().IsModified(ifNoneMatch, etag))
-        {
-            return Results.StatusCode(StatusCodes.Status304NotModified);
-        }
-
-        if (HttpMethods.IsHead(context.Request.Method))
-        {
-            context.Response.ContentType = resolved.ContentType;
-            context.Response.ContentLength = resolved.File.Length;
-            return Results.Empty;
-        }
-
-        Log.ServingAsset(logger, scene.Id, resolvedAssetPath, resolved.ContentType, resolved.File.Length);
-
-        return Results.File(
-            resolved.File.FullName,
-            resolved.ContentType,
-            lastModified: resolved.File.LastWriteTimeUtc,
-            entityTag: EntityTagHeaderValue.Parse(etag),
-            enableRangeProcessing: true);
+        return await ServeLocalAssetAsync(origin, resolved, logger).ConfigureAwait(false);
     }
 
     private static IResult? AuthorizePolicyAndEdition(HttpContext context, SceneDataset scene)

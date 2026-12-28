@@ -108,9 +108,15 @@ internal sealed partial class MySqlFeatureQueryBuilder
                 clauses.Add($"{MySqlIdentifier.Quote(clause.Field)} {direction}");
             }
 
-            // Caller ORDER BY is kept as supplied. Appending the primary key would change
-            // tie-breaking the caller did not request. Distinct selects do not call this
-            // method; unpaged and paged caller sorts share this path.
+            // Paged caller sorts append the primary key as a deterministic tie-breaker so rows
+            // sharing a sort value cannot repeat or skip between pages. Distinct selects do not
+            // call this method.
+            if ((query.Limit.HasValue || query.Offset is > 0)
+                && !orderBy.Any(clause => string.Equals(clause.Field, mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase)))
+            {
+                clauses.Add($"{mapping.QuotedPrimaryKeyColumn} ASC");
+            }
+
             sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", clauses)}");
             return;
         }

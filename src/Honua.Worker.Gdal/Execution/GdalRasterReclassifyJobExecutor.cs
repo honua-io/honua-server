@@ -314,9 +314,9 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             return failure;
         }
 
-        if (sourceNoData is { } srcNd && !double.IsFinite(srcNd) && literal is not null)
+        if (sourceNoData is { } srcNd && literal is not null)
         {
-            request.Args[1] = GdalNoData.WrapNonFiniteSourceMask(request.Args[1], new('A', srcNd, literal));
+            request.Args[1] = GdalNoData.WrapSourceNoDataMask(request.Args[1], new('A', srcNd, literal), request.DataType);
         }
 
         if (literal is not null)
@@ -335,12 +335,19 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
         // gdal_calc.py matches source NoData with `==` (missing NaN) and multiplies
         // non-finite --NoDataValue by mask (NaN * 0 == NaN), so select a finite sentinel.
         var effectiveNoData = request.ExplicitNoData ?? sourceNoData;
-        if (effectiveNoData is { } nodata && double.IsFinite(nodata))
+        var fitsOutputType = effectiveNoData is { } checkNoData
+            && (request.DataType is null || request.ExplicitNoData.HasValue || GdalNoData.CanHold(request.DataType, checkNoData));
+        if (effectiveNoData is { } nodata && double.IsFinite(nodata) && fitsOutputType)
         {
             return (nodata.ToString("R", CultureInfo.InvariantCulture), null);
         }
 
-        if (sourceNoData is not { } nonFiniteSource || double.IsFinite(nonFiniteSource))
+        if (sourceNoData is not { } srcNoData)
+        {
+            return (null, null);
+        }
+
+        if (double.IsFinite(srcNoData) && (request.DataType is null || GdalNoData.CanHold(request.DataType, srcNoData)))
         {
             return (null, null);
         }

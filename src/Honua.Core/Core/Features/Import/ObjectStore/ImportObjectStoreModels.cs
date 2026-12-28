@@ -17,6 +17,8 @@ public static class ImportObjectStoreProblems
 
     public const string RequesterPays = "import.source_requester_pays";
 
+    public const string Unavailable = "import.source_unavailable";
+
     public const string TypePrefix = "https://honua.io/problems/";
 
     public static string TypeFor(string code) => TypePrefix + code;
@@ -95,6 +97,9 @@ public sealed class ImportObjectStoreException : Exception
         => new(
             ImportObjectStoreProblems.RequesterPays,
             "Requester-pays buckets are not supported. Turn off requester pays or copy the data to a bucket you pay for.");
+
+    public static ImportObjectStoreException Unavailable(string message)
+        => new(ImportObjectStoreProblems.Unavailable, message);
 }
 
 public interface IImportObjectStoreReader

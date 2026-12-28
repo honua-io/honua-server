@@ -211,7 +211,7 @@ public sealed partial class FormPackageValidatorTests
         var result = await validator.ValidateForPublishAsync(package);
 
         result.IsValid.Should().BeFalse();
-        result.Issues.Select(static issue => issue.Code).Should().Contain(
+        result.Issues.Select(static issue => issue.Code).Should().Contain([
             "targetOperationUnsupported",
             "sectionNotFound",
             "sectionIdDuplicate",
@@ -231,7 +231,7 @@ public sealed partial class FormPackageValidatorTests
             "privacyTransformUnsupported",
             "privacyRetentionInvalid",
             "offlineTransportUnsupported",
-            "offlineTransportRequired");
+            "offlineTransportRequired"]);
     }
 
     [UnitTest]
@@ -258,11 +258,11 @@ public sealed partial class FormPackageValidatorTests
         var result = await validator.ValidateSubmissionAsync(packageVersion, request);
 
         result.IsValid.Should().BeFalse();
-        result.Issues.Select(static issue => issue.Code).Should().Contain(
+        result.Issues.Select(static issue => issue.Code).Should().Contain([
             "operationNotAllowed",
             "targetFeatureIdRequired",
             "geometrySridMismatch",
-            "requiredAttachmentMissing");
+            "requiredAttachmentMissing"]);
     }
 
     [UnitTest]

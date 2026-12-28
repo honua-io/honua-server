@@ -76,7 +76,8 @@ public sealed partial class SharingOAuth2Tests(SharingOAuth2Tests.PortalHost hos
         payload.RefreshToken.Should().NotBeNullOrWhiteSpace();
         payload.TokenType.Should().Be("Bearer");
         payload.Username.Should().Be("named.user@example.com");
-        payload.Ssl.Should().BeTrue();
+        // TestServer requests use http://, and SharingOAuth2Endpoints reports context.Request.IsHttps.
+        payload.Ssl.Should().BeFalse();
 
         response.Headers.CacheControl.Should().NotBeNull();
         response.Headers.CacheControl!.NoStore.Should().BeTrue();

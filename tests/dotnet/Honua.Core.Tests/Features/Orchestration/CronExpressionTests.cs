@@ -78,6 +78,22 @@ public sealed class CronExpressionTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("0/15 * * * *", 7, 15)]
+    [InlineData("5/15 * * * *", 7, 20)]
+    [InlineData("5/15 * * * *", 50, 5)]
+    public void GetNextOccurrence_AppliesStepToStartValue(string expression, int startMinute, int expectedMinute)
+    {
+        var cron = CronExpression.Parse(expression);
+        var start = new DateTimeOffset(2026, 4, 16, 12, startMinute, 0, TimeSpan.Zero);
+        var expectedHour = expectedMinute < startMinute ? 13 : 12;
+
+        var next = cron.GetNextOccurrence(start, TimeZoneInfo.Utc);
+
+        Assert.Equal(new DateTimeOffset(2026, 4, 16, expectedHour, expectedMinute, 0, TimeSpan.Zero), next);
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public void GetNextOccurrence_ReturnsNullForUnreachableSchedule()
     {

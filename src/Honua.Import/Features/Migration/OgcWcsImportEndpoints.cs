@@ -102,6 +102,7 @@ internal static partial class OgcWcsImportEndpoints
         {
             var service = context.RequestServices.GetRequiredService<OgcWcsImportService>();
             var result = await service.ImportAsync(importRequest, cancellationToken).ConfigureAwait(false);
+            await OgcCoverageImportEndpoints.InvalidateImportedLayersAsync(context.RequestServices, result.Records).ConfigureAwait(false);
 
             var response = CoverageImportFailureProblem.WhenNothingImported(context, result.Records)
                 ?? Results.Json(result, OgcWcsImportJsonContext.Default.OgcWcsImportResult);

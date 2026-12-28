@@ -25,6 +25,7 @@ internal sealed partial class ExternalServiceDiscoveryService(
     ILogger<ExternalServiceDiscoveryService> logger)
 {
     internal const string HttpClientName = "external-service-discovery";
+    internal const string GeoServicesTokenMode = "arcgis-token";
     private const int DefaultTimeoutSeconds = 30;
     private const int MaximumTimeoutSeconds = 120;
     private const int MaxCatalogServices = 250;
@@ -1125,7 +1126,7 @@ internal sealed partial class ExternalServiceDiscoveryService(
                     Encoding.UTF8.GetBytes($"{credentials.Username}:{credentials.Password}"));
                 return new ResolvedAuth(null, $"Basic {encoded}", null);
 
-            case "arcgis-token":
+            case GeoServicesTokenMode:
                 return await MintGeoServicesTokenAsync(serviceUri, credentials, timeoutSeconds, cancellationToken)
                     .ConfigureAwait(false);
 
@@ -1173,16 +1174,19 @@ internal sealed partial class ExternalServiceDiscoveryService(
             form.Add(new("client", "requestip"));
         }
 
-        var token = await PostFormAsync(
-                tokenUri,
-                form,
-                ExternalServiceDiscoveryJsonContext.Default.GeoServicesTokenDocument,
-                timeoutSeconds,
+        var token = await PostTokenWithRetryAsync(
+                new TokenPostRequest(tokenUri, form, timeoutSeconds),
                 cancellationToken)
             .ConfigureAwait(false);
 
         if (token.Error is not null || string.IsNullOrWhiteSpace(token.Token))
         {
+            if (IsTransientTokenStatus(token.Error?.Code))
+            {
+                throw new ExternalServiceDiscoveryRemoteException(
+                    $"GeoServices token endpoint is temporarily unavailable (status {token.Error!.Code}).");
+            }
+
             throw new ExternalServiceDiscoveryRequestException(
                 "ArcGIS token request was rejected. Verify the username, password, and token URL.");
         }
@@ -1217,11 +1221,11 @@ internal sealed partial class ExternalServiceDiscoveryService(
         };
 
         var token = await PostFormAsync(
-                tokenUri,
-                form,
-                ExternalServiceDiscoveryJsonContext.Default.OAuthTokenDocument,
-                timeoutSeconds,
-                cancellationToken)
+                new FormPostSpec<OAuthTokenDocument>(
+                    tokenUri,
+                    form,
+                    ExternalServiceDiscoveryJsonContext.Default.OAuthTokenDocument),
+                new FormPostAttempt(Math.Max(1, timeoutSeconds), cancellationToken))
             .ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(token.Error) || string.IsNullOrWhiteSpace(token.AccessToken))
@@ -1231,36 +1235,6 @@ internal sealed partial class ExternalServiceDiscoveryService(
         }
 
         return new ResolvedAuth(token.AccessToken, null, null);
-    }
-
-    private async Task<T> PostFormAsync<T>(
-        Uri uri,
-        IEnumerable<KeyValuePair<string, string>> form,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> jsonTypeInfo,
-        int timeoutSeconds,
-        CancellationToken cancellationToken)
-    {
-        var client = httpClientFactory.CreateClient(HttpClientName);
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-
-        using var content = new FormUrlEncodedContent(form);
-        using var requestMessage = new HttpRequestMessage(HttpMethod.Post, uri) { Content = content };
-        using var response = await client
-            .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
-            .ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new ExternalServiceDiscoveryRequestException(
-                $"Authentication token endpoint returned status {(int)response.StatusCode}.");
-        }
-
-        // ResponseHeadersRead bypasses HttpClient.MaxResponseContentBufferSize, so bound the body
-        // explicitly before deserializing, matching GetJsonAsync.
-        using var buffered = await ReadBoundedContentAsync(response.Content, timeoutCts.Token).ConfigureAwait(false);
-        var result = JsonSerializer.Deserialize(buffered, jsonTypeInfo);
-        return result ?? throw new ExternalServiceDiscoveryRequestException(
-            "Authentication token endpoint returned an empty response.");
     }
 
     private static string DeriveGeoServicesTokenUrl(Uri serviceUri)

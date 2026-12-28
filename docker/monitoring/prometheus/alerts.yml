@@ -140,3 +140,23 @@ groups:
           summary: "Raster jobs failed because scratch space ran out"
           description: "{{ $labels.placement }} raster executions failed on a full scratch volume in the last 15 minutes."
           runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts"
+
+      - alert: HonuaRasterBatchBudgetWarning
+        expr: sum(increase(raster_batch_estimated_cost_total[24h])) by (placement, pricing_model) > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AWS Batch raster spend is approaching budget"
+          description: "Estimated AWS Batch {{ $labels.pricing_model }} raster spend over the last 24h reached ${{ $value | printf \"%.2f\" }}."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts"
+
+      - alert: HonuaRasterBatchBudgetExceeded
+        expr: sum(increase(raster_batch_estimated_cost_total[24h])) by (placement) > 200
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AWS Batch raster spend exceeded daily budget"
+          description: "Estimated AWS Batch raster spend over the last 24h reached ${{ $value | printf \"%.2f\" }}, exceeding the $200 daily budget."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts"
