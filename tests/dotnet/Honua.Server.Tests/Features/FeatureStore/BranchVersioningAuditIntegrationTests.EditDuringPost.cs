@@ -66,6 +66,25 @@ public sealed partial class BranchVersioningAuditIntegrationTests
         (await ReadVersionNamesAsync(store, version)).Should().BeEquivalentTo("First updated during post", "Second updated during post");
     }
 
+    [IntegrationTest]
+    public async Task ApplyEdits_WhenPostVersionRowUpdatesCascadeAcrossRetries_KeepsEveryUpdate()
+    {
+        var store = CreateFeatureStore();
+        var version = await CreatePublicVersionAsync(CreateVersionManager());
+        var first = await CreateBranchFeatureAsync(version, "Posted first");
+        var second = await CreateBranchFeatureAsync(version, "Posted second");
+
+        var edit = await ApplyEditAcrossVersionRowUpdatesAsync(
+            version,
+            FeatureEditBatch.Create(
+                updates: [BuildFeature("First updated after cascade", (2, 2), first), BuildFeature("Second updated after cascade", (3, 3), second)],
+                versionContext: VersionContext.ForVersion(version)),
+            updateCount: 4);
+
+        edit.UpdatedCount.Should().Be(2);
+        (await ReadVersionNamesAsync(store, version)).Should().BeEquivalentTo("First updated after cascade", "Second updated after cascade");
+    }
+
     private async Task<long> CreateBranchFeatureAsync(GdbVersion version, string name)
     {
         var created = await CreateFeatureStore().ApplyEditsAsync(
@@ -141,6 +160,59 @@ public sealed partial class BranchVersioningAuditIntegrationTests
     private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)
     {
         await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    // Reproduces the 4 separate honua.gdb_versions commits a single PostAsync can emit
+    // (Posting, replay guard, common_ancestor_gen, Active) while a RepeatableRead edit retries.
+    private async Task<FeatureEditResult> ApplyEditAcrossVersionRowUpdatesAsync(
+        GdbVersion version, FeatureEditBatch edit, int updateCount)
+    {
+        var (currentConn, currentTx) = await OpenVersionRowUpdateLockAsync(version.VersionId);
+        try
+        {
+            var pendingEdit = CreateFeatureStore().ApplyEditsAsync(PointsLayerId, edit, CancellationToken.None);
+            for (var step = 1; step < updateCount; step++)
+            {
+                await WaitForBlockedSessionsAsync(currentConn.ProcessID, 1, pendingEdit);
+                var nextConn = await OpenSchemaConnectionAsync();
+                var nextTx = await nextConn.BeginTransactionAsync();
+                var nextUpdate = StartVersionRowUpdateAsync(nextConn, nextTx, version.VersionId);
+                await WaitForBlockedSessionsAsync(currentConn.ProcessID, 2, pendingEdit);
+                await currentTx.CommitAsync();
+                await currentTx.DisposeAsync();
+                await currentConn.DisposeAsync();
+                (currentConn, currentTx) = (nextConn, nextTx);
+                await nextUpdate;
+            }
+
+            await WaitForBlockedSessionsAsync(currentConn.ProcessID, 1, pendingEdit);
+            await currentTx.CommitAsync();
+            return await pendingEdit;
+        }
+        finally
+        {
+            await currentTx.DisposeAsync();
+            await currentConn.DisposeAsync();
+        }
+    }
+
+    private async Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> OpenVersionRowUpdateLockAsync(Guid versionId)
+    {
+        var connection = await OpenSchemaConnectionAsync();
+        var transaction = await connection.BeginTransactionAsync();
+        await StartVersionRowUpdateAsync(connection, transaction, versionId);
+        return (connection, transaction);
+    }
+
+    private static async Task StartVersionRowUpdateAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Guid versionId)
+    {
+        await using var command = new NpgsqlCommand(
+            "UPDATE honua.gdb_versions SET modified_at = now() WHERE version_id = $1",
+            connection,
+            transaction);
+        command.Parameters.AddWithValue(versionId);
         await command.ExecuteNonQueryAsync();
     }
 }
