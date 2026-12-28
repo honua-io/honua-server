@@ -72,38 +72,10 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(50, "Writing GeoJSON file", cancellationToken).ConfigureAwait(false);
 
-        long written = 0;
-        long rejected = 0;
-        string? stagedReference;
-        AsyncServiceScope? transformScope = _scopeFactory?.CreateAsyncScope();
+        SinkWriteOutcome outcome;
         try
         {
-            var reprojector = transformScope is { } scope
-                ? GeometryReprojector.From(scope.ServiceProvider)
-                : GeometryReprojector.InMemory;
-            stagedReference = await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
-                new GeoJsonFeatureCollectionWriteRequest
-                {
-                    ResolvedPath = resolvedPath,
-                    Source = ReprojectToWgs84Async(source, reprojector, cancellationToken),
-                    Context = context,
-                    WriteFeature = (geoJsonWriter, jsonWriter, feature) =>
-                    {
-                        var concrete = feature as Feature ?? new Feature(feature.Geometry, feature.Attributes);
-                        geoJsonWriter.Write(concrete, jsonWriter);
-                        if (feature.Geometry is null)
-                        {
-                            rejected++;
-                        }
-                        else
-                        {
-                            written++;
-                        }
-
-                        return concrete;
-                    },
-                },
-                cancellationToken).ConfigureAwait(false);
+            outcome = await WriteWithScopeAsync((resolvedPath, source), context, cancellationToken).ConfigureAwait(false);
         }
         catch (TransformInputException ex)
         {
@@ -114,13 +86,8 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
             Log.SinkWriteFailed(_logger, job.OperationId, HandledProcessId, ex);
             return JobExecutionResult.Failed($"{HandledProcessId} write failed: {ex.GetType().Name}.");
         }
-        finally
-        {
-            if (transformScope is { } scope)
-            {
-                await scope.DisposeAsync().ConfigureAwait(false);
-            }
-        }
+
+        var (stagedReference, written, rejected) = outcome;
 
         // The rename committed an immutable output. Preserve its receipt even when
         // cancellation arrives after commit, independently of the cancelled job token.
@@ -138,6 +105,52 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
+    }
+
+    private readonly record struct SinkWriteOutcome(string? StagedReference, long Written, long Rejected);
+
+    private async Task<SinkWriteOutcome> WriteWithScopeAsync(
+        (string ResolvedPath, IAsyncEnumerable<IFeature> Source) target,
+        IJobExecutionContext context,
+        CancellationToken cancellationToken)
+    {
+        var counts = new long[2];
+        AsyncServiceScope? transformScope = _scopeFactory?.CreateAsyncScope();
+        try
+        {
+            var reprojector = transformScope is { } scope
+                ? GeometryReprojector.From(scope.ServiceProvider)
+                : GeometryReprojector.InMemory;
+            var stagedReference = await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
+                new GeoJsonFeatureCollectionWriteRequest
+                {
+                    ResolvedPath = target.ResolvedPath,
+                    Source = ReprojectToWgs84Async(target.Source, reprojector, cancellationToken),
+                    Context = context,
+                    WriteFeature = (geoJsonWriter, jsonWriter, feature) =>
+                        WriteCountedFeature((geoJsonWriter, jsonWriter), feature, counts),
+                },
+                cancellationToken).ConfigureAwait(false);
+            return new SinkWriteOutcome(stagedReference, counts[0], counts[1]);
+        }
+        finally
+        {
+            if (transformScope is { } scope)
+            {
+                await scope.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static Feature WriteCountedFeature(
+        (NetTopologySuite.IO.GeoJsonWriter GeoJson, Newtonsoft.Json.JsonTextWriter Json) writers,
+        IFeature feature,
+        long[] counts)
+    {
+        var concrete = feature as Feature ?? new Feature(feature.Geometry, feature.Attributes);
+        writers.GeoJson.Write(concrete, writers.Json);
+        counts[feature.Geometry is null ? 1 : 0]++;
+        return concrete;
     }
 
     private static async IAsyncEnumerable<IFeature> ReprojectToWgs84Async(
