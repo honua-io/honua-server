@@ -6,9 +6,10 @@ Honua API.
 
 | File | Purpose |
 |---|---|
-| `scenarios.v1.json` | The scenarios: reads R01 to R21, UI U01 to U04, writes W01 to W10 |
+| `scenarios.v1.json` | The scenarios: reads R01 to R31 (including geoprocessing matrix R22 to R31), UI U01 to U04, writes W01 to W10 |
 | `scenarios.schema.json` | The shape of that file |
-| `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
+| `gp_matrix.v1.json`, `gp_matrix.schema.json`, `gp_matrix.py` | Layer-aware geoprocessing tool matrix checked against `BuiltInProcessCatalog.cs` and `scenarios.v1.json` |
+| `seed.py`, `seed/*.sql` | Creates the services `sdk_conformance` and `sdk_conformance_gp`, and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
 | `faults/proxy.py`, `faults/exchange.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
@@ -163,8 +164,12 @@ does, so use a database that holds test data only. Every command refuses a datab
 | `zones_north_first` | 72009 | 3 | Squares stored in EPSG:3851, whose definition puts northing before easting |
 | `swap_alpha` | 72010 | 12 | Points published at service layer number `72011` (stored id of `swap_beta`) |
 | `swap_beta` | 72011 | 7 | Points published at service layer number `72010` (stored id of `swap_alpha`) |
+| `gp_points` (`sdk_conformance_gp`, order 2) | 72101 | 36 (60 stored) | Points behind permanent filter `visibility = 'public'`, overlapping UTM zones |
+| `gp_zones_utm` (`sdk_conformance_gp`, order 0) | 72102 | 6 | Projected EPSG:26904 zones with carried fields |
+| `gp_zones_north_first` (`sdk_conformance_gp`, order 1) | 72103 | 4 | Projected north-first EPSG:3851 polygons |
+| `gp_editable` (`sdk_conformance_gp`, order 5) | 72104 | 20 | Editable points for copy, delete and calculate-field matrix rows |
 
-All layers except `editable` and `replica` refuse edits. Every row in the conformance seed uses a numeric integer
+All `sdk_conformance` layers except `editable` and `replica` refuse edits; `gp_editable` in `sdk_conformance_gp` is also reset by `reset`. Every row in the conformance seed uses a numeric integer
 `objectid` because core storage, GeoServices REST, OData, and gRPC never serve text feature ids (only OGC API Features
 can expose a string `id.primary` attribute, covered in `OgcFeaturesStringIdentifierEndpointTests`). Decimal columns are
 64-bit floating point, because layer fields have no decimal type; every seeded decimal has at most 11 significant
@@ -273,7 +278,7 @@ Not covered:
 - **HTTP/2 with TLS, and streams from the client.** The proxy sends a call on when the client has finished it.
 - **Path prefixes on the server.** The proxy adds `/gis` to links itself, so R14 tests the SDK and not how the server
   builds links when `Public__BaseUrl` has a path.
-- **WebSocket.** HTTP/1.1 `Upgrade` requests are tunneled to the upstream server; faults that answer before forwarding (`refuse`, `respond`, `redirect`) still apply. W10 runs over server-sent events.
+- **WebSocket.** HTTP/1.1 `Upgrade` requests on the feature stream path are tunneled to the upstream server; each upgrade attempt is logged with its `"at"` timestamp, pre-forward faults (`refuse`, `respond`, `redirect`) apply, and `cut` counts RFC 6455 WebSocket data messages (stripping `Sec-WebSocket-Extensions` while armed). W10 runs over server-sent events or WebSocket.
 - **A closed port.** `refuse` accepts the connection and resets it.
 
 ## Results and known gaps
@@ -296,7 +301,8 @@ SDK ships and, for each, the values of the parameters `readPath`, `path` and `so
 applies when all of its values are listed for its transport, so `offline-download` runs on `grpc` only for an SDK that can
 download a layer over gRPC. An SDK that gains a transport or a read path adds it there. One that starts to follow the next
 links of a transport takes it out of `pagesByOffset`. `notApplicable` gives the reason for each transport that a scenario
-asks of the SDK and the SDK does not ship, such as `ogc-processes` without a geoprocessing package. `missingRunners`
+asks of the SDK and the SDK does not ship, such as `ogc-processes` without a geoprocessing package. `geoprocessingMatrix`
+states explicitly whether the SDK must run every layer-aware tool row (`R22` to `R31`) or why it does not. `missingRunners`
 names the scenarios of the suite version an SDK pins that its runner has no code for, with the reason. A scenario of a
 newer version is not listed, because no runner has it before the SDK moves its pin. Neither is anything of an SDK
 without a pin. The list excuses nothing: these scenarios stay required, so that SDK is red at their tier.

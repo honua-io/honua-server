@@ -773,12 +773,18 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var responseFeatureId = await QuerySingleItemGmlIfNativeAsync(new SingleItemGmlInput
             {
                 Store = !exposedFields.HasAliasesOrComputed &&
+                        crsDefinition.Srid != resourceSrid &&
                         string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase)
                     ? featureReader as IGmlFeatureStore
                     : null,
+                Context = context,
+                ETagService = _etagService,
                 LayerId = layerId,
                 ObjectId = objectId,
-                Resource = resource,
+                Resource = callerResource,
+                EntityETag = resolvedFeature.Value.IsStorageSnapshot
+                    ? OgcFeatureEntityTag.Compute(resolvedFeature.Value.Feature, _etagService, callerResource)
+                    : null,
                 HiddenIdAttribute = hiddenIdAttribute,
                 ResourceSrid = resourceSrid,
                 CrsDefinition = crsDefinition
@@ -817,57 +823,27 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     : StandardErrorHelpers.CreateInternalServerError(context, "Feature response could not be projected.");
             }
 
-            var responseFeature = loadedFeatures.Response;
-            var entityFeature = loadedFeatures.Entity;
-
             stopwatch.Stop();
             OgcFeaturesLog.ItemQueryCompleted(_logger, collectionId, featureId, stopwatch.Elapsed.TotalMilliseconds);
-            var entityETag = OgcFeatureEntityTag.Compute(entityFeature, _etagService, resource);
-
-            var ogcFeature = BuildSingleItemOgcFeature(new SingleItemOgcFeatureInput
+            var itemResult = await FormatSingleItemResponseAsync(new SingleItemResponseContext
             {
-                ResponseFeature = responseFeature,
-                LinkTemplate = _ogcFeaturesOptions.IncludeFeatureLinks
-                    ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl)
-                    : null,
+                Context = context,
+                CollectionId = collectionId,
+                FeatureId = featureId,
+                OutputFormat = outputFormat,
+                CacheBaseUrl = cacheBaseUrl,
+                CrsDefinition = crsDefinition,
                 Resource = resource,
-                AxisOrder = crsDefinition.AxisOrder,
-                ExposedFields = exposedFields
-            });
-
-            if (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
-            {
-                AppendLinkHeaders(context, OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl).Build(featureId));
-                return FormatSingleItemTextResult(new SingleItemTextFormat
-                {
-                    Feature = ogcFeature,
-                    OutputFormat = outputFormat,
-                    CrsDefinition = crsDefinition,
-                    CallerResource = callerResource,
-                    Resource = resource,
-                    ExposedFields = exposedFields
-                });
-            }
-
-            if (cacheableFormat)
-            {
-                var cachedResult = await CreateCachedSingleItemResultAsync(new SingleItemCacheInput
-                {
-                    Context = context,
-                    OgcFeature = ogcFeature,
-                    OutputFormat = outputFormat,
-                    EntityETag = entityETag,
-                    CanCache = canCache,
-                    CacheKey = cacheKey,
-                    CacheTtl = cacheTtl
-                }, cancellationToken).ConfigureAwait(false);
-                HonuaTelemetry.SetSuccess(featureActivity, 1);
-                return cachedResult;
-            }
-
+                CallerResource = callerResource,
+                ExposedFields = exposedFields,
+                LoadedFeatures = loadedFeatures,
+                CacheableFormat = cacheableFormat,
+                CanCache = canCache,
+                CacheKey = cacheKey,
+                CacheTtl = cacheTtl
+            }, cancellationToken).ConfigureAwait(false);
             HonuaTelemetry.SetSuccess(featureActivity, 1);
-            return OgcResponseFormatter.FormatFeatureResponse(ogcFeature, OgcJsonContext.Default.GeoJsonFeature, outputFormat, "Feature");
+            return itemResult;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

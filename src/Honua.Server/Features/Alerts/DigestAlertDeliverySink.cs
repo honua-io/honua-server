@@ -242,13 +242,14 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
                 return;
             }
 
-            var retryable = (int)response.StatusCode >= 500 || (int)response.StatusCode == 429;
+            var status = (int)response.StatusCode;
+            var retryable = status >= 500 || status is 408 or 429 || WebhookDeliveryHelper.IsEndpointRefusal(status);
             await MarkBatchFailedAsync(
                 batchItems,
                 dispatchStore,
                 now,
                 retryable,
-                $"Digest webhook responded with {(int)response.StatusCode}.",
+                $"Digest webhook responded with {status}.",
                 cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

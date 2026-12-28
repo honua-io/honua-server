@@ -345,6 +345,14 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
         self.assertEqual(driver.recovery["status"], "failed")
         self.assertIn("timed out", driver.recovery["reason"])
 
+    def test_compose_tmpfs_mounts_tmp_honua_without_masking_tmp(self) -> None:
+        expected = "/tmp/honua:rw,noexec,nosuid,size=512m,uid=1001,gid=1001,mode=750"
+        for rel in ("docker-compose.yml", "docker/compose/docker-compose.production.yml"):
+            compose = load_yaml(rel)
+            tmpfs = compose["services"]["honua"]["tmpfs"]
+            self.assertIn(expected, tmpfs, msg=rel)
+            self.assertFalse(any(entry.startswith("/tmp:") for entry in tmpfs), msg=rel)
+
 
 if __name__ == "__main__":
     unittest.main()

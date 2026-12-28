@@ -151,12 +151,29 @@
           "items": {
             "$ref": "#/$defs/transport"
           }
+        },
+        "geoprocessingMatrix": {
+          "description": "Whether the SDK must run every layer-aware geoprocessing matrix row, or why it does not.",
+          "type": "object",
+          "properties": {
+            "required": {
+              "type": "boolean"
+            },
+            "reason": {
+              "$ref": "#/$defs/reason"
+            }
+          },
+          "required": [
+            "required"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "repository",
         "requiredCases",
-        "readPaths"
+        "readPaths",
+        "geoprocessingMatrix"
       ],
       "additionalProperties": false
     },

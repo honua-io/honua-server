@@ -218,6 +218,11 @@ internal sealed partial class ODataQueryService
             return booleanResult;
         }
 
+        if (result is null)
+        {
+            return false;
+        }
+
         throw new ArgumentException("OData filter did not evaluate to a boolean expression.");
     }
 
@@ -242,37 +247,28 @@ internal sealed partial class ODataQueryService
     {
         if (expression.Operator is BinaryOperator.And or BinaryOperator.Or)
         {
-            var leftBool = ToBoolean(EvaluateExpression(expression.Left, payload));
-            var rightBool = ToBoolean(EvaluateExpression(expression.Right, payload));
-            return expression.Operator == BinaryOperator.And ? leftBool && rightBool : leftBool || rightBool;
+            return EvaluateLogical(expression, payload);
         }
 
         if (expression.Operator is BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Div or BinaryOperator.Modulo)
         {
-            var leftRaw = EvaluateExpression(expression.Left, payload);
-            var rightRaw = EvaluateExpression(expression.Right, payload);
-            if (leftRaw is null || rightRaw is null)
-            {
-                return null;
-            }
+            return EvaluateArithmetic(expression, payload);
+        }
 
-            var leftNumber = ToNumber(leftRaw);
-            var rightNumber = ToNumber(rightRaw);
-
-            return expression.Operator switch
-            {
-                BinaryOperator.Add => leftNumber + rightNumber,
-                BinaryOperator.Subtract => leftNumber - rightNumber,
-                BinaryOperator.Multiply => leftNumber * rightNumber,
-                BinaryOperator.Divide => NumericTolerance.IsEffectivelyZero(rightNumber) ? throw new ArgumentException("Division by zero.") : leftNumber / rightNumber,
-                BinaryOperator.Div => NumericTolerance.IsEffectivelyZero(rightNumber) ? throw new ArgumentException("Division by zero.") : Math.Truncate(leftNumber / rightNumber),
-                BinaryOperator.Modulo => NumericTolerance.IsEffectivelyZero(rightNumber) ? throw new ArgumentException("Modulo by zero.") : leftNumber % rightNumber,
-                _ => throw new ArgumentException($"Unsupported arithmetic operator {expression.Operator}.")
-            };
+        if (expression.Operator is BinaryOperator.In or BinaryOperator.NotIn)
+        {
+            var matched = EvaluateIn(expression, payload);
+            return expression.Operator == BinaryOperator.In ? matched : !matched;
         }
 
         var left = EvaluateExpression(expression.Left, payload);
         var right = EvaluateExpression(expression.Right, payload);
+
+        if ((left is null || right is null)
+            && expression.Left is FunctionCall { FunctionName: "POSITION" or "SUBSTRING" })
+        {
+            return null;
+        }
 
         return expression.Operator switch
         {
@@ -286,12 +282,68 @@ internal sealed partial class ODataQueryService
         };
     }
 
-    private static bool EvaluateUnary(UnaryExpression expression, IReadOnlyDictionary<string, object?> payload)
+    private static double? EvaluateArithmetic(
+        BinaryExpression expression,
+        IReadOnlyDictionary<string, object?> payload)
+    {
+        var leftRaw = EvaluateExpression(expression.Left, payload);
+        var rightRaw = EvaluateExpression(expression.Right, payload);
+        if (leftRaw is null || rightRaw is null)
+        {
+            return null;
+        }
+
+        var leftNumber = ToNumber(leftRaw);
+        var rightNumber = ToNumber(rightRaw);
+
+        return expression.Operator switch
+        {
+            BinaryOperator.Add => leftNumber + rightNumber,
+            BinaryOperator.Subtract => leftNumber - rightNumber,
+            BinaryOperator.Multiply => leftNumber * rightNumber,
+            BinaryOperator.Divide => NumericTolerance.IsEffectivelyZero(rightNumber) ? throw new ArgumentException("Division by zero.") : leftNumber / rightNumber,
+            BinaryOperator.Div => NumericTolerance.IsEffectivelyZero(rightNumber) ? throw new ArgumentException("Division by zero.") : Math.Truncate(leftNumber / rightNumber),
+            BinaryOperator.Modulo => NumericTolerance.IsEffectivelyZero(rightNumber) ? throw new ArgumentException("Modulo by zero.") : leftNumber % rightNumber,
+            _ => throw new ArgumentException($"Unsupported arithmetic operator {expression.Operator}.")
+        };
+    }
+
+    private static bool EvaluateIn(
+        BinaryExpression expression,
+        IReadOnlyDictionary<string, object?> payload)
+    {
+        var candidate = EvaluateExpression(expression.Left, payload);
+        if (expression.Right is not ValueList list)
+        {
+            throw new ArgumentException("IN operator requires a value list.");
+        }
+
+        return list.Values.Any(item => AreEqual(candidate, EvaluateExpression(item, payload)));
+    }
+
+    private static bool? EvaluateLogical(
+        BinaryExpression expression,
+        IReadOnlyDictionary<string, object?> payload)
+    {
+        var left = ToNullableBoolean(EvaluateExpression(expression.Left, payload));
+        var right = ToNullableBoolean(EvaluateExpression(expression.Right, payload));
+        if (expression.Operator == BinaryOperator.And)
+        {
+            return left == false || right == false ? false : left == true && right == true ? true : null;
+        }
+
+        return left == true || right == true ? true : left == false && right == false ? false : null;
+    }
+
+    private static bool? ToNullableBoolean(object? value)
+        => value is null ? null : ToBoolean(value);
+
+    private static bool? EvaluateUnary(UnaryExpression expression, IReadOnlyDictionary<string, object?> payload)
     {
         var operand = EvaluateExpression(expression.Operand, payload);
         return expression.Operator switch
         {
-            UnaryOperator.Not => !ToBoolean(operand),
+            UnaryOperator.Not => operand is null ? null : !ToBoolean(operand),
             UnaryOperator.IsNull => operand == null,
             UnaryOperator.IsNotNull => operand != null,
             _ => throw new ArgumentException($"Unsupported unary operator {expression.Operator}.")
@@ -309,7 +361,7 @@ internal sealed partial class ODataQueryService
             "LOWER" => args.Length == 1 ? Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToLowerInvariant() : throw new ArgumentException("LOWER requires one argument."),
             "UPPER" => args.Length == 1 ? Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToUpperInvariant() : throw new ArgumentException("UPPER requires one argument."),
             "TRIM" => args.Length == 1 ? Convert.ToString(args[0], CultureInfo.InvariantCulture)?.Trim() : throw new ArgumentException("TRIM requires one argument."),
-            "LENGTH" => args.Length == 1 ? (Convert.ToString(args[0], CultureInfo.InvariantCulture)?.Length ?? 0) : throw new ArgumentException("LENGTH requires one argument."),
+            "LENGTH" => args.Length == 1 ? (args[0] is null ? null : Convert.ToString(args[0], CultureInfo.InvariantCulture)?.Length) : throw new ArgumentException("LENGTH requires one argument."),
             "SUBSTRING" => EvaluateSubstring(args),
             "REPLACE" => EvaluateReplace(args),
             "CONCAT" => EvaluateConcat(args),
@@ -387,11 +439,16 @@ internal sealed partial class ODataQueryService
         return string.Concat(parts);
     }
 
-    private static int EvaluatePosition(object?[] args)
+    private static int? EvaluatePosition(object?[] args)
     {
         if (args.Length != 2)
         {
             throw new ArgumentException("POSITION requires two arguments.");
+        }
+
+        if (args[0] is null || args[1] is null)
+        {
+            return null;
         }
 
         var needle = Convert.ToString(args[0], CultureInfo.InvariantCulture) ?? string.Empty;
@@ -405,6 +462,11 @@ internal sealed partial class ODataQueryService
         if (args.Length is < 2 or > 3)
         {
             throw new ArgumentException("SUBSTRING requires 2 or 3 arguments.");
+        }
+
+        if (args[0] is null || args[1] is null || (args.Length == 3 && args[2] is null))
+        {
+            return null;
         }
 
         var value = Convert.ToString(args[0], CultureInfo.InvariantCulture) ?? string.Empty;

@@ -69,7 +69,12 @@ internal static partial class ProcessEndpoints
                     $"{baseUrl}{BasePath}/processes/{Uri.EscapeDataString(definition.ProcessId)}/execution",
                     "http://www.opengis.net/def/rel/ogc/1.0/execute",
                     MediaTypes.Json,
-                    "Execute process"))
+                    "Execute process"),
+                Link.Create(
+                    $"{baseUrl}{BasePath}/processes/{Uri.EscapeDataString(definition.ProcessId)}/agents",
+                    RelationTypes.DescribedBy,
+                    MediaTypes.Json,
+                    "Agent note"))
         };
 
     private static ImmutableArray<string> BuildOgcJobControlOptions(ProcessDefinition definition)

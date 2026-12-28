@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Alerts;
 using Honua.TestKit.Attributes;
@@ -154,6 +155,20 @@ public sealed class SlackAlertDeliverySinkTests
         Assert.False(result.Retryable);
         httpClientFactory.DidNotReceive().CreateClient("alerts-slack");
     }
+
+    [UnitTheory]
+    [MemberData(nameof(AlertTestFixtures.EndpointRefusalStatusCodes), MemberType = typeof(AlertTestFixtures))]
+    public Task DeliverAsync_MarksEndpointRefusalsAsRetryable(HttpStatusCode statusCode)
+        => AlertTestFixtures.AssertRetryableFailureAsync("alerts-slack", statusCode, SendSlackAsync);
+
+    [UnitTheory]
+    [MemberData(nameof(AlertTestFixtures.ClientRejectionStatusCodes), MemberType = typeof(AlertTestFixtures))]
+    public Task DeliverAsync_MarksClientRejectionsAsNonRetryable(HttpStatusCode statusCode)
+        => AlertTestFixtures.AssertNonRetryableFailureAsync("alerts-slack", statusCode, SendSlackAsync);
+
+    private static Task<AlertDeliveryResult> SendSlackAsync(IHttpClientFactory factory)
+        => new SlackAlertDeliverySink(factory, Options.Create(CreateOptionsWithSlack()))
+            .DeliverAsync(AlertTestFixtures.CreateDispatchItem(AlertChannelType.Slack), AlertTestFixtures.CreateAlertEvent());
 
     [UnitTest]
     public void ChannelType_ReturnsSlack()

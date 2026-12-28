@@ -189,6 +189,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         }
 
         var maxCollections = request.MaxCollections <= 0 ? 100 : request.MaxCollections;
+        var sharedCrs = ReadStringArray(document.RootElement, "crs");
         var collections = new List<OgcApiFeaturesCollectionSnapshot>();
 
         foreach (var collectionElement in collectionsElement.EnumerateArray().Take(maxCollections))
@@ -200,10 +201,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
             }
 
             collections.Add(await ReadCollectionAsync(
-                    collectionElement,
-                    id,
-                    serviceUri,
-                    request,
+                    BuildCollectionRequest(collectionElement, id, new CollectionScanScope(serviceUri, request, sharedCrs)),
                     cancellationToken)
                 .ConfigureAwait(false));
         }
@@ -213,36 +211,59 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
             .ToArray();
     }
 
-    private async Task<OgcApiFeaturesCollectionSnapshot> ReadCollectionAsync(
-        JsonElement collectionElement,
+    private readonly record struct CollectionScanScope(
+        Uri ServiceUri,
+        OgcApiFeaturesScanRequest ScanRequest,
+        IReadOnlyList<string> SharedCrs);
+
+    private static CollectionReadRequest BuildCollectionRequest(
+        JsonElement element,
         string id,
-        Uri serviceUri,
-        OgcApiFeaturesScanRequest request,
+        CollectionScanScope scope) => new()
+        {
+            Element = element,
+            Id = id,
+            ServiceUri = scope.ServiceUri,
+            ScanRequest = scope.ScanRequest,
+            SharedCrs = scope.SharedCrs
+        };
+
+    private readonly record struct CollectionReadRequest
+    {
+        public required JsonElement Element { get; init; }
+        public required string Id { get; init; }
+        public required Uri ServiceUri { get; init; }
+        public required OgcApiFeaturesScanRequest ScanRequest { get; init; }
+        public required IReadOnlyList<string> SharedCrs { get; init; }
+    }
+
+    private async Task<OgcApiFeaturesCollectionSnapshot> ReadCollectionAsync(
+        CollectionReadRequest input,
         CancellationToken cancellationToken)
     {
-        var links = ReadLinks(collectionElement).ToArray();
+        var links = ReadLinks(input.Element).ToArray();
         var itemEncodings = links
             .Where(static link => IsRel(link, "items") || LinkLooksLikeItems(link))
             .Select(static link => link.Type)
             .Where(static type => !string.IsNullOrWhiteSpace(type))
             .Select(static type => type!)
             .ToArray();
-        var fields = await ReadCollectionFieldsAsync(links, serviceUri, cancellationToken).ConfigureAwait(false);
-        var itemsProbe = await ProbeItemsAsync(id, links, serviceUri, request, cancellationToken).ConfigureAwait(false);
+        var fields = await ReadCollectionFieldsAsync(links, input.ServiceUri, cancellationToken).ConfigureAwait(false);
+        var itemsProbe = await ProbeItemsAsync(input.Id, links, input.ServiceUri, input.ScanRequest, cancellationToken).ConfigureAwait(false);
 
         return new OgcApiFeaturesCollectionSnapshot
         {
-            Id = id,
-            Title = ReadString(collectionElement, "title"),
-            Description = ReadString(collectionElement, "description"),
+            Id = input.Id,
+            Title = ReadString(input.Element, "title"),
+            Description = ReadString(input.Element, "description"),
             GeometryType = itemsProbe.GeometryType,
-            FeatureCount = itemsProbe.FeatureCount ?? ReadNullableInt32(collectionElement, "itemCount"),
+            FeatureCount = itemsProbe.FeatureCount ?? ReadNullableInt32(input.Element, "itemCount"),
             Links = links,
             PaginationLinks = itemsProbe.PaginationLinks,
-            CrsDeclarations = ReadCrsDeclarations(collectionElement, "collection").ToArray(),
+            CrsDeclarations = ReadCrsDeclarations(input.Element, "collection", input.SharedCrs).ToArray(),
             ItemEncodings = itemEncodings.Concat(itemsProbe.ItemEncodings).ToArray(),
             Fields = fields,
-            VendorExtensions = ReadVendorExtensions(collectionElement)
+            VendorExtensions = ReadVendorExtensions(input.Element)
         };
     }
 
@@ -347,7 +368,8 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         foreach (var property in properties.Value.EnumerateObject()
                      .OrderBy(static property => property.Name, StringComparer.Ordinal))
         {
-            if (string.Equals(property.Name, "geometry", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(property.Name, "geometry", StringComparison.OrdinalIgnoreCase) ||
+                property.Value.ValueKind != JsonValueKind.Object)
             {
                 continue;
             }
@@ -430,7 +452,10 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
                                 string.Equals(item.GetString(), "null", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static IEnumerable<OgcApiFeaturesCrsDeclaration> ReadCrsDeclarations(JsonElement element, string defaultRole)
+    private static IEnumerable<OgcApiFeaturesCrsDeclaration> ReadCrsDeclarations(
+        JsonElement element,
+        string defaultRole,
+        IReadOnlyList<string>? sharedCrs = null)
     {
         if (element.TryGetProperty("storageCrs", out var storageCrs) &&
             storageCrs.ValueKind == JsonValueKind.String &&
@@ -446,14 +471,12 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         if (element.TryGetProperty("crs", out var crs) &&
             crs.ValueKind == JsonValueKind.Array)
         {
-            foreach (var item in crs.EnumerateArray()
-                         .Where(static item => item.ValueKind == JsonValueKind.String &&
-                             !string.IsNullOrWhiteSpace(item.GetString())))
+            foreach (var value in ExpandSupportedCrs(crs, sharedCrs))
             {
                 yield return new OgcApiFeaturesCrsDeclaration
                 {
                     Role = "supported",
-                    Value = item.GetString()!
+                    Value = value
                 };
             }
         }
@@ -480,6 +503,56 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         {
             yield break;
         }
+    }
+
+    private static IEnumerable<string> ExpandSupportedCrs(JsonElement crsArray, IReadOnlyList<string>? sharedCrs)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in crsArray.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            var value = item.GetString();
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                continue;
+            }
+
+            if (string.Equals(value, "#/crs", StringComparison.Ordinal) && sharedCrs is { Count: > 0 })
+            {
+                foreach (var shared in sharedCrs)
+                {
+                    if (seen.Add(shared))
+                    {
+                        yield return shared;
+                    }
+                }
+
+                continue;
+            }
+
+            if (seen.Add(value))
+            {
+                yield return value;
+            }
+        }
+    }
+
+    private static string[] ReadStringArray(JsonElement element, string propertyName)
+    {
+        if (!element.TryGetProperty(propertyName, out var array) ||
+            array.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return array.EnumerateArray()
+            .Where(static item => item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+            .Select(static item => item.GetString()!)
+            .ToArray();
     }
 
     private static OgcApiFeaturesLink[] ReadLinks(JsonElement element)
