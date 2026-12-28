@@ -147,7 +147,8 @@ public sealed class InMemoryGeoServicesMigrationEvidenceStore : IGeoServicesMigr
             return GeoServicesMigrationRunStatuses.ManifestOnly;
         }
 
-        return run.Parity.Classification switch
+        var classification = run.Parity.Classification?.Trim().ToLowerInvariant();
+        return classification switch
         {
             GeoServicesMigrationParityClassifications.Pass => GeoServicesMigrationRunStatuses.Pass,
             GeoServicesMigrationParityClassifications.Warn => GeoServicesMigrationRunStatuses.Warn,
