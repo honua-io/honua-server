@@ -11,6 +11,8 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Identity.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Authentication;
@@ -24,6 +26,7 @@ using Honua.Infrastructure.Security;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -302,5 +305,83 @@ public sealed partial class TileExportJobServiceTests
             .Should().ThrowAsync<TileExportForbiddenException>();
         await storage.DidNotReceive().GetPresignedUrlAsync(Arg.Any<string>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
     }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task GetResult_MapServiceAddressedByNameAmongSiblingProtocols_ResolvesMapServiceAndMintsUrl()
+    {
+        var store = new InMemoryExecutionJobStore();
+        var storage = Substitute.For<ICloudFileStorage>();
+        var expiresAt = DateTimeOffset.UtcNow.AddHours(1);
+        storage.GetMetadataAsync("artifact-key", Arg.Any<CancellationToken>())
+            .Returns(StoredArtifact("artifact-key", expiresAt, 2048));
+        storage.GetPresignedUrlAsync("artifact-key", Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns("https://signed.example/map-artifact");
+        var authorizer = Substitute.For<ILayerAccessAuthorizer>();
+        authorizer.AuthorizePublicationAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<MetadataV2Layer>(),
+                Arg.Any<MetadataV2Object>(),
+                Arg.Is<MetadataV2Service?>(svc => svc != null && svc.Metadata.Id == "svc-map-world"),
+                AuthorizationOperation.Export,
+                Arg.Any<CancellationToken>())
+            .Returns(AccessDecision.Allowed());
+        var service = CreateAuthorizedMapService(store, storage, authorizer);
+        var plan = CreatePlan();
+        var job = await service.SubmitAsync(plan, null, null, Principal(Owner), default);
+        await MarkSucceededAsync(store, job.OperationId, "artifact-key");
+
+        var result = await service.GetResultAsync(job.OperationId, ScopeFor(plan), Principal(Owner), default);
+
+        result.DownloadUrl.Should().Be("https://signed.example/map-artifact");
+        result.SizeBytes.Should().Be(2048);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task GetResult_CallerLostMapSourceAccess_ThrowsForbiddenBeforeMintingUrl()
+    {
+        var store = new InMemoryExecutionJobStore();
+        var storage = Substitute.For<ICloudFileStorage>();
+        var authorizer = Substitute.For<ILayerAccessAuthorizer>();
+        authorizer.AuthorizePublicationAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<MetadataV2Layer>(),
+                Arg.Any<MetadataV2Object>(),
+                Arg.Any<MetadataV2Service?>(),
+                AuthorizationOperation.Export,
+                Arg.Any<CancellationToken>())
+            .Returns(AccessDecision.Forbidden("revoked"));
+        var service = CreateAuthorizedMapService(store, storage, authorizer);
+        var plan = CreatePlan();
+        var job = await service.SubmitAsync(plan, null, null, Principal(Owner), default);
+        await MarkSucceededAsync(store, job.OperationId, "artifact-key");
+
+        await FluentActions.Awaiting(() => service.GetResultAsync(job.OperationId, ScopeFor(plan), Principal(Owner), default))
+            .Should().ThrowAsync<TileExportForbiddenException>();
+        await storage.DidNotReceive().GetPresignedUrlAsync(Arg.Any<string>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
+    }
+
+    private static TileExportJobService CreateAuthorizedMapService(
+        InMemoryExecutionJobStore store,
+        ICloudFileStorage storage,
+        ILayerAccessAuthorizer authorizer)
+        => new(new TileExportJobServiceDependencies
+        {
+            TimeProvider = TimeProvider.System,
+            StorageOptions = StorageOptions(),
+            Logger = NullLogger<TileExportJobService>.Instance,
+            JobStore = store,
+            JobQueue = new InMemoryJobQueue(),
+            Storage = storage,
+            LayerAccessAuthorizer = authorizer,
+            MetadataGraphProvider = new TestMetadataV2GraphBuilder()
+                .AddResource("res-layer-0", "world_layer", MetadataV2ObjectType.FeatureDataset)
+                .AddStorageBinding("bind-layer-0", "res-layer-0", "public.world_layer", storageLayerId: 0)
+                .AddService("svc-image-world", "world-basemap", protocols: [ServiceProtocols.ImageServer])
+                .AddService("svc-map-world", "world-basemap", protocols: [ServiceProtocols.MapServer])
+                .AddPublication("pub-map-0", "svc-map-world", "res-layer-0", layerIndex: 0, storageBindingId: "bind-layer-0")
+                .BuildProvider(),
+        });
 
 }

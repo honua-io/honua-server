@@ -102,10 +102,8 @@ internal sealed partial class TileExportJobService
         }
 
         var snapshot = await _metadataGraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.ServicesById.TryGetValue(plan.ResourceId, out var service))
-        {
-            throw new TileExportForbiddenException("The exported map service is no longer available to this principal.");
-        }
+        var service = ResolveMapServerService(snapshot, plan.ResourceId)
+            ?? throw new TileExportForbiddenException("The exported map service is no longer available to this principal.");
 
         var tenantId = JobSecurityContextCapture.Capture(principal, _rbacOptions, _tenantContext).TenantId;
         var publicationsByLayerId = snapshot
@@ -148,5 +146,36 @@ internal sealed partial class TileExportJobService
         {
             throw new TileExportForbiddenException("Access to the exported raster layer is no longer permitted.");
         }
+    }
+
+    private static MetadataV2Service? ResolveMapServerService(
+        MetadataV2GraphSnapshot snapshot,
+        string serviceId)
+    {
+        if (snapshot.Index.ServicesById.TryGetValue(serviceId, out var exactId))
+        {
+            return exactId.IsRoutable() && ServiceProtocols.IsProtocolEnabled(exactId, ServiceProtocols.MapServer)
+                ? exactId
+                : null;
+        }
+
+        var candidates = snapshot.Graph.Services
+            .Where(service =>
+                service.IsRoutable()
+                && string.Equals(service.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase)
+                && ServiceProtocols.IsProtocolEnabled(service, ServiceProtocols.MapServer))
+            .ToArray();
+        if (candidates.Length <= 1)
+        {
+            return candidates.Length == 1 ? candidates[0] : null;
+        }
+
+        var preferred = candidates
+            .Where(service => snapshot.PublicationsForService(service.Metadata.Id)
+                .Any(publication =>
+                    snapshot.IsRoutable(publication, ServiceProtocols.MapServer)
+                    && ServiceProtocols.IsPreferredPublicationType(ServiceProtocols.MapServer, publication.PublicationType)))
+            .ToArray();
+        return preferred.Length == 1 ? preferred[0] : null;
     }
 }
