@@ -115,6 +115,28 @@ class PruneTests(unittest.TestCase):
             MODULE.main(["--org", "o", "--package", "p"], delete=lambda path: deleted.append(path))
         self.assertEqual(deleted, [])
 
+    def test_historical_floating_tag_lock_revision_is_skipped_while_current_pin_is_kept(self):
+        import base64
+        digest = "sha256:" + "d" * 64
+        legacy_raw = json.dumps({"serverImage": "ghcr.io/honua-io/honua-server:nightly-aot"}).encode("utf-8")
+        legacy_payload = {"encoding": "base64", "content": base64.b64encode(legacy_raw).decode("ascii")}
+        responses = [
+            [{"sha": "a" * 40}, {"sha": "b" * 40}],
+            lock_payload("c" * 40, digest),
+            legacy_payload,
+        ]
+        sha7s, digests = MODULE.read_pinned_images(lambda _path: responses.pop(0), "o/p")
+        self.assertEqual(sha7s, {"ccccccc"})
+        self.assertEqual(digests, {digest})
+
+    def test_current_unpinned_lock_revision_still_fails_closed(self):
+        import base64
+        legacy_raw = json.dumps({"serverImage": "ghcr.io/honua-io/honua-server:nightly-aot"}).encode("utf-8")
+        legacy_payload = {"encoding": "base64", "content": base64.b64encode(legacy_raw).decode("ascii")}
+        responses = [[{"sha": "a" * 40}], legacy_payload]
+        with self.assertRaises(MODULE.PruneError):
+            MODULE.read_pinned_images(lambda _path: responses.pop(0), "o/p")
+
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):

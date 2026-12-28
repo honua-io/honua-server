@@ -6,22 +6,30 @@ using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Migration.Services;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 
 namespace Honua.Core.Tests.Features.Import;
 
 public sealed class IdleTimeoutReadStreamTests
 {
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
+
     [UnitTest]
     public async Task ReadAsync_WhenUpstreamStalls_ThrowsHttpRequestExceptionWithTimeoutInner()
     {
+        var timeProvider = new ManualTimeProvider();
         await using var inner = ScriptedStream.Stalling([Encoding.UTF8.GetBytes("ab")]);
-        await using var stream = new IdleTimeoutReadStream(inner, TimeSpan.FromMilliseconds(150));
+        await using var stream = new IdleTimeoutReadStream(inner, IdleTimeout, timeProvider);
 
         var buffer = new byte[16];
         var first = await stream.ReadAsync(buffer);
         first.Should().Be(2);
 
-        var act = async () => await stream.ReadAsync(buffer);
+        var readTask = stream.ReadAsync(buffer).AsTask();
+        await inner.StallEntered.WaitAsync(TimeSpan.FromSeconds(5));
+        timeProvider.Advance(IdleTimeout);
+
+        var act = async () => await readTask;
         var thrown = await act.Should().ThrowAsync<HttpRequestException>();
         thrown.Which.InnerException.Should().BeOfType<TimeoutException>();
     }
@@ -29,45 +37,67 @@ public sealed class IdleTimeoutReadStreamTests
     [UnitTest]
     public async Task ReadAsync_WhenChunksArriveWithinIdleWindow_CompletesAcrossTotalDuration()
     {
+        var timeProvider = new ManualTimeProvider();
+        var start = timeProvider.GetUtcNow();
         var chunks = new[]
         {
             Encoding.UTF8.GetBytes("one-"),
             Encoding.UTF8.GetBytes("two-"),
             Encoding.UTF8.GetBytes("three-"),
-            Encoding.UTF8.GetBytes("four-"),
-            Encoding.UTF8.GetBytes("five")
+            Encoding.UTF8.GetBytes("four")
         };
-        // Keep a wide gap between per-chunk delay (200 ms) and idle timeout (800 ms) so
-        // scheduler jitter on busy CI hosts never trips the idle timer, while total
-        // elapsed time (~1,000 ms) still exceeds the idle window.
-        await using var inner = ScriptedStream.Finite(chunks, TimeSpan.FromMilliseconds(200));
-        await using var stream = new IdleTimeoutReadStream(inner, TimeSpan.FromMilliseconds(800));
+        await using var inner = ScriptedStream.Finite(chunks, () => timeProvider.Advance(TimeSpan.FromSeconds(20)));
+        await using var stream = new IdleTimeoutReadStream(inner, IdleTimeout, timeProvider);
         using var output = new MemoryStream();
 
         await stream.CopyToAsync(output);
 
-        Encoding.UTF8.GetString(output.ToArray()).Should().Be("one-two-three-four-five");
+        Encoding.UTF8.GetString(output.ToArray()).Should().Be("one-two-three-four");
+        (timeProvider.GetUtcNow() - start).Should().Be(TimeSpan.FromSeconds(80));
     }
 
     [UnitTest]
     public async Task MigrationHttpContentReader_WhenBodyStalls_ThrowsHttpRequestExceptionWithTimeoutInner()
     {
+        var timeProvider = new ManualTimeProvider();
+        await using var body = ScriptedStream.Stalling([Encoding.UTF8.GetBytes("{\"ok\":")]);
         using var response = new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StreamContent(ScriptedStream.Stalling([Encoding.UTF8.GetBytes("{\"ok\":")]))
+            Content = new StreamContent(body)
         };
 
-        var act = async () => await MigrationHttpContentReader.ReadStringWithLimitAsync(
+        var readTask = MigrationHttpContentReader.ReadStringWithLimitAsync(
             response,
             new MigrationContentReadLimits
             {
                 MaxBytes = MigrationHttpContentReader.DefaultMaxResponseBytes,
-                IdleTimeout = TimeSpan.FromMilliseconds(150)
+                IdleTimeout = IdleTimeout,
+                TimeProvider = timeProvider
             },
             CancellationToken.None);
+        await body.StallEntered.WaitAsync(TimeSpan.FromSeconds(5));
+        timeProvider.Advance(IdleTimeout);
 
+        var act = async () => await readTask;
         var thrown = await act.Should().ThrowAsync<HttpRequestException>();
         thrown.Which.InnerException.Should().BeOfType<TimeoutException>();
+    }
+
+    [UnitTest]
+    public async Task ReadAsync_WhenCallerCancels_PropagatesOperationCanceledException()
+    {
+        var timeProvider = new ManualTimeProvider();
+        await using var inner = ScriptedStream.Stalling([]);
+        await using var stream = new IdleTimeoutReadStream(inner, IdleTimeout, timeProvider);
+        using var callerCts = new CancellationTokenSource();
+
+        var buffer = new byte[16];
+        var readTask = stream.ReadAsync(buffer, callerCts.Token).AsTask();
+        await inner.StallEntered.WaitAsync(TimeSpan.FromSeconds(5));
+        await callerCts.CancelAsync();
+
+        var act = async () => await readTask;
+        await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
     private enum StreamEndBehavior
@@ -80,21 +110,24 @@ public sealed class IdleTimeoutReadStreamTests
     {
         private readonly IReadOnlyList<byte[]> _chunks;
         private readonly StreamEndBehavior _endBehavior;
-        private readonly TimeSpan? _delayBetweenChunks;
+        private readonly Action? _beforeChunk;
+        private readonly TaskCompletionSource _stallEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _index;
 
-        private ScriptedStream(IReadOnlyList<byte[]> chunks, StreamEndBehavior endBehavior, TimeSpan? delayBetweenChunks)
+        private ScriptedStream(IReadOnlyList<byte[]> chunks, StreamEndBehavior endBehavior, Action? beforeChunk)
         {
             _chunks = chunks;
             _endBehavior = endBehavior;
-            _delayBetweenChunks = delayBetweenChunks;
+            _beforeChunk = beforeChunk;
         }
 
-        public static ScriptedStream Stalling(IReadOnlyList<byte[]> chunks)
-            => new(chunks, StreamEndBehavior.Stall, delayBetweenChunks: null);
+        public Task StallEntered => _stallEntered.Task;
 
-        public static ScriptedStream Finite(IReadOnlyList<byte[]> chunks, TimeSpan delayBetweenChunks)
-            => new(chunks, StreamEndBehavior.Complete, delayBetweenChunks: delayBetweenChunks);
+        public static ScriptedStream Stalling(IReadOnlyList<byte[]> chunks)
+            => new(chunks, StreamEndBehavior.Stall, beforeChunk: null);
+
+        public static ScriptedStream Finite(IReadOnlyList<byte[]> chunks, Action beforeChunk)
+            => new(chunks, StreamEndBehavior.Complete, beforeChunk: beforeChunk);
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -111,11 +144,8 @@ public sealed class IdleTimeoutReadStreamTests
         {
             if (_index < _chunks.Count)
             {
-                if (_delayBetweenChunks is { } delay)
-                {
-                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-                }
-
+                _beforeChunk?.Invoke();
+                cancellationToken.ThrowIfCancellationRequested();
                 var chunk = _chunks[_index++];
                 chunk.CopyTo(buffer);
                 return chunk.Length;
@@ -123,7 +153,12 @@ public sealed class IdleTimeoutReadStreamTests
 
             if (_endBehavior == StreamEndBehavior.Stall)
             {
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+                _stallEntered.TrySetResult();
+                var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var registration = cancellationToken.Register(
+                    static (state, token) => ((TaskCompletionSource)state!).TrySetCanceled(token),
+                    pending);
+                await pending.Task.ConfigureAwait(false);
             }
 
             return 0;

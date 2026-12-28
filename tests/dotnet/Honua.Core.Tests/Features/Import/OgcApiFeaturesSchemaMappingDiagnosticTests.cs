@@ -15,6 +15,7 @@ using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Services;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Tests.Features.Import;
@@ -134,6 +135,47 @@ public sealed partial class OgcApiFeaturesSchemaMappingDiagnosticTests
         result.MappingDiagnostics.Should()
             .Contain(d => d.PropertyName == "speed_limit" &&
                           d.Classification == OgcApiFeaturesSchemaMappingClassification.Unsupported);
+    }
+
+    [UnitTest]
+    public async Task ImportCollectionAsync_WithJsonbPropertiesSinkTable_EmitsNoProjectionErrors()
+    {
+        var handler = new SchemaFixtureHandler(includeSchema: true);
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://demo.example") };
+        var sink = new IntrospectableSink(new[]
+        {
+            new OgcApiFeaturesSinkColumn { Name = "source_feature_id", DataType = "text" },
+            new OgcApiFeaturesSinkColumn { Name = "properties", DataType = "jsonb" },
+            new OgcApiFeaturesSinkColumn { Name = "geometry", DataType = "geometry" },
+            new OgcApiFeaturesSinkColumn { Name = "imported_at", DataType = "timestamptz" }
+        });
+
+        var service = CreateService(httpClient, sink);
+        var result = await service.ImportCollectionAsync(NewRequest());
+
+        result.Success.Should().BeTrue();
+        result.MappingDiagnostics.Should().BeEmpty();
+        result.Warnings.Should().NotContain(w => w.Contains("will not be projected", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTest]
+    public async Task ImportCollectionAsync_WithJsonbPropertiesAndTypedColumn_DiagnosesTypedColumnOnly()
+    {
+        var handler = new SchemaFixtureHandler(includeSchema: true);
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://demo.example") };
+        var sink = new IntrospectableSink(new[]
+        {
+            new OgcApiFeaturesSinkColumn { Name = "properties", DataType = "jsonb" },
+            new OgcApiFeaturesSinkColumn { Name = "name", DataType = "varchar(32)" }
+        });
+
+        var service = CreateService(httpClient, sink);
+        var result = await service.ImportCollectionAsync(NewRequest());
+
+        result.Success.Should().BeTrue();
+        var diagnostic = result.MappingDiagnostics.Should().ContainSingle().Subject;
+        diagnostic.PropertyName.Should().Be("name");
+        diagnostic.Classification.Should().Be(OgcApiFeaturesSchemaMappingClassification.ManualReview);
     }
 
     [Trait("Tier", "Fast")]

@@ -9,8 +9,9 @@ namespace Honua.Core.Features.Migration.Services;
 internal sealed class IdleTimeoutReadStream : DelegatingStream
 {
     private readonly TimeSpan _idleTimeout;
+    private readonly TimeProvider _timeProvider;
 
-    public IdleTimeoutReadStream(Stream inner, TimeSpan idleTimeout)
+    public IdleTimeoutReadStream(Stream inner, TimeSpan idleTimeout, TimeProvider? timeProvider = null)
         : base(inner)
     {
         if (idleTimeout <= TimeSpan.Zero)
@@ -19,6 +20,7 @@ internal sealed class IdleTimeoutReadStream : DelegatingStream
         }
 
         _idleTimeout = idleTimeout;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public override bool CanSeek => false;
@@ -33,13 +35,13 @@ internal sealed class IdleTimeoutReadStream : DelegatingStream
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        idleCts.CancelAfter(_idleTimeout);
+        using var timerCts = new CancellationTokenSource(_idleTimeout, _timeProvider);
+        using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timerCts.Token);
         try
         {
             return await Inner.ReadAsync(buffer, idleCts.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException ex) when (idleCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (timerCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             throw new HttpRequestException(
                 $"Migration source stopped sending data for {_idleTimeout.TotalSeconds:0.#} seconds.",
