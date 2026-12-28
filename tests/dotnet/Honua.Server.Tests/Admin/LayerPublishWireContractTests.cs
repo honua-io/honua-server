@@ -126,6 +126,37 @@ public sealed class LayerPublishWireContractTests
     }
 
     [UnitTest]
+    public void PublishRequest_WithSqlQueryAndOmittedSchemaTable_RoundTripsViaSourceGeneratedJson()
+    {
+        const string json = """
+            {
+              "layerName": "CitiesFiltered",
+              "primaryKey": "id",
+              "sqlQuery": {
+                "sql": "SELECT id, name, geom FROM public.cities WHERE population >= :min_pop",
+                "parameters": [
+                  { "name": "min_pop", "defaultValue": "1000", "validationPattern": "[0-9]+", "dataType": "int" }
+                ],
+                "statementTimeoutMs": 5000
+              }
+            }
+            """;
+
+        var request = JsonSerializer.Deserialize(json, LayerPublishingJsonContext.Default.PublishLayerRequest);
+
+        Assert.NotNull(request);
+        Assert.True(string.IsNullOrEmpty(request.Schema));
+        Assert.True(string.IsNullOrEmpty(request.Table));
+        Assert.NotNull(request.SqlQuery);
+        Assert.Equal(5000, request.SqlQuery.StatementTimeoutMs);
+        var parameter = Assert.Single(request.SqlQuery.Parameters);
+        Assert.Equal("min_pop", parameter.Name);
+        Assert.Equal("1000", parameter.DefaultValue);
+        Assert.Equal("[0-9]+", parameter.ValidationPattern);
+        Assert.Equal(Honua.Core.Features.Metadata.Domain.V2.SqlQueryParameterType.Int, parameter.DataType);
+    }
+
+    [UnitTest]
     public async Task Accepted_EmitsDocumentedHandleAndLocation_WithoutACompletedLayer()
     {
         const string statusUrl = "/api/v1/admin/connections/roads/layers/jobs/publish";

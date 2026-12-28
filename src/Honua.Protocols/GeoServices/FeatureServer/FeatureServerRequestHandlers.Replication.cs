@@ -1063,15 +1063,15 @@ internal static partial class FeatureServerEndpoints
         }
 
         int[] publicLayerIds = [.. replicaLayers.Select(static layer => layer.PublicLayerId)];
-        var parsedSyncLayers = ParseSyncLayers(values, publicLayerIds);
-        if (parsedSyncLayers.Error is not null)
+        var (parsedSyncLayers, syncLayerGens, syncLayerError) = ReadSyncLayerOptions(values, publicLayerIds);
+        if (syncLayerError is not null)
         {
             return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid syncLayers parameter",
-                [parsedSyncLayers.Error]);
+                syncLayerError.Value.Title,
+                [syncLayerError.Value.Message]);
         }
-        var syncLayerGens = parsedSyncLayers.LayerServerGens;
-        var directions = ResolveSyncDirections(requestedDirection, parsedSyncLayers.LayerDirections, publicLayerIds);
+
+        var directions = ResolveSyncDirections(requestedDirection, parsedSyncLayers!.LayerDirections, publicLayerIds);
         var syncDirection = directions.Overall;
         if (DescribePartialDownload(replica, directions, publicLayerIds) is { } partialDownloadError)
         {

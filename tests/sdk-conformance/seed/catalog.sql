@@ -6,7 +6,7 @@
 -- credentials can run every scenario that does not test credentials.
 
 DELETE FROM honua.service_layers WHERE service_name = 'sdk_conformance';
-DELETE FROM honua.layers WHERE layer_id BETWEEN 72001 AND 72009;
+DELETE FROM honua.layers WHERE layer_id BETWEEN 72001 AND 72011;
 
 INSERT INTO honua.services (
     service_name, description, srid, supported_formats, capabilities, service_extent, metadata)
@@ -48,13 +48,15 @@ FROM (VALUES
     (72006, 'editable',        'Editable points with attachments',                                 'Point', 4326, NULL),
     (72007, 'replica',         'Points available for offline synchronization',                     'Point', 4326, NULL),
     (72008, 'points_900',      'Points that fit in one exported file',                             'Point', 4326, 'observed_at'),
-    (72009, 'zones_north_first', 'Square zones stored in a system whose first axis is northing',    'Polygon', 3851, NULL)
+    (72009, 'zones_north_first', 'Square zones stored in a system whose first axis is northing',    'Polygon', 3851, NULL),
+    (72010, 'swap_alpha',      'Points whose service layer number is the stored id of swap_beta',   'Point', 4326, NULL),
+    (72011, 'swap_beta',       'Points whose service layer number is the stored id of swap_alpha',  'Point', 4326, NULL)
 ) AS layer(layer_id, layer_name, description, geometry_type, srid, temporal_column);
 
 INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
 SELECT 'sdk_conformance', layer_id, layer_id - 72001
 FROM honua.layers
-WHERE layer_id BETWEEN 72001 AND 72009;
+WHERE layer_id BETWEEN 72001 AND 72011;
 
 INSERT INTO honua.layer_fields (layer_id, field_name, field_type, field_order, max_length, nullable, description)
 SELECT
@@ -114,5 +116,15 @@ FROM (VALUES
     ( 6, 72008, 'shape',         'Geometry', NULL, true,  'Geometry'),
     ( 1, 72009, 'objectid',      'Integer',  NULL, false, 'Object id'),
     ( 2, 72009, 'name',          'String',   64,   false, 'Name'),
-    ( 3, 72009, 'shape',         'Geometry', NULL, true,  'Geometry')
+    ( 3, 72009, 'shape',         'Geometry', NULL, true,  'Geometry'),
+    ( 1, 72010, 'objectid',      'Integer',  NULL, false, 'Object id'),
+    ( 2, 72010, 'name',          'String',   64,   false, 'Name'),
+    ( 3, 72010, 'layer_tag',     'String',   32,   false, 'alpha'),
+    ( 4, 72010, 'amount',        'Integer',  NULL, false, 'Whole number'),
+    ( 5, 72010, 'shape',         'Geometry', NULL, true,  'Geometry'),
+    ( 1, 72011, 'objectid',      'Integer',  NULL, false, 'Object id'),
+    ( 2, 72011, 'name',          'String',   64,   false, 'Name'),
+    ( 3, 72011, 'layer_tag',     'String',   32,   false, 'beta'),
+    ( 4, 72011, 'amount',        'Integer',  NULL, false, 'Whole number'),
+    ( 5, 72011, 'shape',         'Geometry', NULL, true,  'Geometry')
 ) AS field(position, layer_id, field_name, field_type, max_length, nullable, description);

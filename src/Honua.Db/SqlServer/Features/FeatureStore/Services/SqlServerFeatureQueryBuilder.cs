@@ -571,6 +571,23 @@ internal static partial class SqlServerFeatureQueryBuilder
         }
 
         sb.Append(" ORDER BY ").Append(string.Join(", ", clauses));
+        AppendPrimaryKeyTiebreakerIfPaged(sb, mapping, query);
+    }
+
+    private static void AppendPrimaryKeyTiebreakerIfPaged(
+        StringBuilder sb,
+        SqlServerLayerMapping mapping,
+        FeatureQuery query)
+    {
+        if (!IsPaging(query)
+            || query.Distinct
+            || query.OrderBy is not { IsDefaultOrEmpty: false } orderBy
+            || orderBy.Any(clause => string.Equals(clause.Field, mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        sb.Append(", ").Append(mapping.QuotedPrimaryKeyColumn).Append(" ASC");
     }
 
     private static bool IsPaging(FeatureQuery query)
@@ -618,8 +635,8 @@ internal static partial class SqlServerFeatureQueryBuilder
         }
 
         // SQL Server requires ORDER BY before OFFSET / FETCH NEXT. When the caller did not
-        // supply one, fall back to the primary key. A caller ORDER BY is left unchanged:
-        // appending the key would change tie-breaking the caller did not request.
+        // supply one, fall back to the primary key. Caller ORDER BY clauses append the primary
+        // key as a tie-breaker in AppendOrderByClause so paged reads stay deterministic.
         // Distinct projections order their selected columns and suppress this fallback
         // because the key is not in that select list.
         if (!suppressPrimaryKeyTiebreaker

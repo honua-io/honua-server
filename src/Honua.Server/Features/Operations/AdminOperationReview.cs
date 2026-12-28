@@ -13,6 +13,25 @@ using Honua.Core.Features.WorkflowPackages.Domain;
 
 namespace Honua.Server.Features.Operations;
 
+internal sealed record AdminOperationReviewRequest
+{
+    public required IOperationDescriptor Descriptor { get; init; }
+
+    public required OperationRequest Request { get; init; }
+
+    public required OperationPolicyContext Context { get; init; }
+
+    public required string Method { get; init; }
+
+    public required string Path { get; init; }
+
+    public required ProposalRiskLevel Risk { get; init; }
+
+    public required string Payload { get; init; }
+
+    public AdminOperationChangeContext? ChangeContext { get; init; }
+}
+
 internal static class AdminOperationReview
 {
     public static OperationProposalPlan Create(IOperationDescriptor descriptor, OperationRequest request,
@@ -27,10 +46,23 @@ internal static class AdminOperationReview
         if (request.ConnectionId is not null) lines.Add($"connectionId: {DisplayText(request.ConnectionId)}");
         if (request.ServiceName is not null) lines.Add($"serviceName: {DisplayText(request.ServiceName)}");
         foreach (var field in request.Fields) lines.Add($"field: {DisplayText(field)}");
-        foreach (var parameter in request.Parameters.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+        if (IsCreateOperation(descriptor.OperationId, method))
         {
-            var schema = descriptor.InputSchema.FirstOrDefault(input => input.Name == parameter.Key)?.Schema;
-            lines.Add($"{DisplayText(parameter.Key)}: {DisplayValue(parameter.Key, parameter.Value, schema)}");
+            lines.AddRange(AdminOperationChangeComparison.BuildLines(new AdminOperationChangeComparisonRequest
+            {
+                Descriptor = descriptor,
+                Request = request,
+                Context = new AdminOperationChangeContext { IsCreate = true },
+                FormatValue = DisplayValue,
+            }));
+        }
+        else
+        {
+            foreach (var parameter in request.Parameters.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+            {
+                var schema = descriptor.InputSchema.FirstOrDefault(input => input.Name == parameter.Key)?.Schema;
+                lines.Add($"{DisplayText(parameter.Key)}: {DisplayValue(parameter.Key, parameter.Value, schema)}");
+            }
         }
 
         return new OperationProposalPlan
@@ -42,6 +74,37 @@ internal static class AdminOperationReview
             ExecutionPayload = payload,
         };
     }
+
+    public static OperationProposalPlan CreateWithChanges(AdminOperationReviewRequest input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var plan = Create(input.Descriptor, input.Request, input.Context, input.Method, input.Path, input.Risk, input.Payload);
+        if (input.ChangeContext is not { } changeContext)
+        {
+            return plan;
+        }
+
+        var headers = plan.Diff.TakeWhile(static line =>
+            line.StartsWith("Mode: ", StringComparison.Ordinal)
+            || line.StartsWith("Target operation: ", StringComparison.Ordinal)
+            || line.StartsWith("Tenant: ", StringComparison.Ordinal)
+            || line.StartsWith("connectionId: ", StringComparison.Ordinal)
+            || line.StartsWith("serviceName: ", StringComparison.Ordinal)
+            || line.StartsWith("field: ", StringComparison.Ordinal));
+        var comparison = AdminOperationChangeComparison.BuildLines(new AdminOperationChangeComparisonRequest
+        {
+            Descriptor = input.Descriptor,
+            Request = input.Request,
+            Context = changeContext,
+            FormatValue = DisplayValue,
+        });
+        return plan with { Diff = [.. headers, .. comparison] };
+    }
+
+    internal static bool IsCreateOperation(string operationId, string method)
+        => string.Equals(method, HttpMethod.Post.Method, StringComparison.OrdinalIgnoreCase)
+            && (operationId.EndsWith(".create", StringComparison.Ordinal)
+                || operationId.EndsWith(".publish", StringComparison.Ordinal));
 
     private const int MaxSummaryTargets = 3;
 
@@ -75,7 +138,7 @@ internal static class AdminOperationReview
             && !name.EndsWith("Reference", StringComparison.OrdinalIgnoreCase)
             && !IsSensitive(name, schema);
 
-    private static string DisplayValue(string name, string? value, WorkflowSchemaDefinition? schema)
+    internal static string DisplayValue(string name, string? value, WorkflowSchemaDefinition? schema)
     {
         if (schema is null || IsSensitive(name, schema)) return "[redacted]";
         if (value is null) return "null";
@@ -152,7 +215,7 @@ internal static class AdminOperationReview
         name.Contains("privateKey", StringComparison.OrdinalIgnoreCase) ||
         name.Contains("authorization", StringComparison.OrdinalIgnoreCase));
 
-    private static string DisplayText(string? value)
+    internal static string DisplayText(string? value)
     {
         var buffer = new ArrayBufferWriter<byte>();
         // This is text inside a JSON response field, never an HTML fragment. Keep

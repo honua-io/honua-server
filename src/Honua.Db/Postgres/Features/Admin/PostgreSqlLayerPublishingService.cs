@@ -1182,7 +1182,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         double MaxY,
         int Srid);
 
-    private sealed record LayerExtentRefreshMetadata(
+    internal sealed record LayerExtentRefreshMetadata(
         int LayerId,
         string LayerName,
         string Schema,

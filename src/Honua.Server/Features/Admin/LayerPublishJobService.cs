@@ -38,6 +38,13 @@ internal sealed class LayerPublishJobService(
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(routeId);
 
+        if (request.SqlQuery is not null)
+        {
+            var sqlQuerySummary = await publishingService.PublishLayerAsync(
+                connectionString, request, CancellationToken.None).ConfigureAwait(false);
+            return new LayerPublishAdmission(LayerPublishAdmissionKind.Completed, sqlQuerySummary, null, 0, null);
+        }
+
         // Pre-accept only. An aborted count publishes nothing and rolls nothing back.
         var rowCount = await CountSourceRowsAsync(connectionString, request, requestCancellation).ConfigureAwait(false);
         var threshold = options.Value.GetValidatedAsyncPublishRowThreshold();

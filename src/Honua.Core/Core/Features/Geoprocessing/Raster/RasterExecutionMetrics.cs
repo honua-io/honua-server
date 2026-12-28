@@ -68,8 +68,36 @@ public static class RasterExecutionMetrics
     private static readonly Histogram<long> PeakRss = RasterMeter.CreateHistogram(
         RasterExecutionTelemetry.Metrics.WorkerPeakRss, unit: null, "Peak resident bytes of the largest native tool process.", tags: null, ByteSizes);
 
+    private static readonly InstrumentAdvice<double> VcpuCounts = new()
+    {
+        HistogramBucketBoundaries = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64],
+    };
+
+    private static readonly InstrumentAdvice<long> GpuCounts = new()
+    {
+        HistogramBucketBoundaries = [0, 1, 2, 4, 8],
+    };
+
     private static readonly Histogram<long> PeakScratch = RasterMeter.CreateHistogram(
         RasterExecutionTelemetry.Metrics.WorkerPeakScratch, unit: null, "Peak scratch bytes of one execution.", tags: null, ByteSizes);
+
+    private static readonly Histogram<double> BatchRequestedVcpus = RasterMeter.CreateHistogram(
+        RasterExecutionTelemetry.Metrics.BatchRequestedVcpus, unit: null, "vCPUs requested for one AWS Batch raster submission.", tags: null, VcpuCounts);
+
+    private static readonly Histogram<long> BatchRequestedMemory = RasterMeter.CreateHistogram(
+        RasterExecutionTelemetry.Metrics.BatchRequestedMemory, unit: null, "Memory bytes requested for one AWS Batch raster submission.", tags: null, ByteSizes);
+
+    private static readonly Histogram<long> BatchRequestedGpus = RasterMeter.CreateHistogram(
+        RasterExecutionTelemetry.Metrics.BatchRequestedGpus, unit: null, "GPUs requested for one AWS Batch raster submission.", tags: null, GpuCounts);
+
+    private static readonly Counter<long> BatchAttempts = RasterMeter.CreateCounter<long>(
+        RasterExecutionTelemetry.Metrics.BatchAttempts, unit: null, "AWS Batch raster execution attempts submitted.");
+
+    private static readonly Counter<long> BatchStatusTransitions = RasterMeter.CreateCounter<long>(
+        RasterExecutionTelemetry.Metrics.BatchStatusTransitions, unit: null, "AWS Batch raster job status transitions observed.");
+
+    private static readonly Counter<double> BatchEstimatedCost = RasterMeter.CreateCounter<double>(
+        RasterExecutionTelemetry.Metrics.BatchEstimatedCost, unit: null, "Approximate attributable AWS Batch raster compute cost.");
 
     // A counter that first appears at one has no earlier sample, so increase() would miss the first
     // failure of a class.
@@ -101,6 +129,71 @@ public static class RasterExecutionMetrics
         RecordArtifactIo(summary);
         RecordResources(summary);
     }
+
+    public static void RecordBatchSubmission(RasterBatchCostMetadata batch)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+
+        var tags = CreateBatchTags(batch);
+        if (batch.RequestedVcpus is > 0)
+        {
+            BatchRequestedVcpus.Record(batch.RequestedVcpus.Value, tags);
+        }
+
+        if (batch.RequestedMemoryBytes is > 0)
+        {
+            BatchRequestedMemory.Record(batch.RequestedMemoryBytes.Value, tags);
+        }
+
+        if (batch.RequestedGpuCount is > 0)
+        {
+            BatchRequestedGpus.Record(batch.RequestedGpuCount.Value, tags);
+        }
+
+        BatchAttempts.Add(1, tags);
+        BatchStatusTransitions.Add(1, tags);
+        SeedTerminalCostZero(batch.PricingModel, RasterBatchJobStatus.Succeeded);
+        SeedTerminalCostZero(batch.PricingModel, RasterBatchJobStatus.Failed);
+    }
+
+    public static void RecordBatchTransition(RasterBatchCostMetadata? previous, RasterBatchCostMetadata current)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+
+        var tags = CreateBatchTags(current);
+        if (previous is null || previous.Status != current.Status)
+        {
+            BatchStatusTransitions.Add(1, tags);
+        }
+
+        if (current.EstimatedCost is > 0m && previous?.PricedAt is null)
+        {
+            BatchEstimatedCost.Add((double)current.EstimatedCost.Value, tags);
+        }
+    }
+
+    private static void SeedTerminalCostZero(RasterBatchPricingModel pricingModel, RasterBatchJobStatus status)
+    {
+        var tags = RasterExecutionTelemetry.CreateBatchMetricTags(new RasterBatchMetricDimensions
+        {
+            Placement = RasterExecutionPlacement.Batch,
+            BackendFamily = RasterTelemetryBackendFamily.AwsBatch,
+            PricingModel = pricingModel,
+            BatchStatus = status,
+            Outcome = RasterBatchCostEstimator.MapOutcome(status),
+        });
+        BatchEstimatedCost.Add(0d, tags);
+    }
+
+    private static System.Diagnostics.TagList CreateBatchTags(RasterBatchCostMetadata batch)
+        => RasterExecutionTelemetry.CreateBatchMetricTags(new RasterBatchMetricDimensions
+        {
+            Placement = RasterExecutionPlacement.Batch,
+            BackendFamily = RasterTelemetryBackendFamily.AwsBatch,
+            PricingModel = batch.PricingModel,
+            BatchStatus = batch.Status,
+            Outcome = RasterBatchCostEstimator.MapOutcome(batch.Status),
+        });
 
     private static void RecordPhases(RasterExecutionTelemetrySummary summary)
     {

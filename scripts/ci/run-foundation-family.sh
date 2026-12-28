@@ -80,6 +80,7 @@ tests/dotnet/Honua.Plugins.Tests/Honua.Plugins.Tests.csproj|Honua.Plugins-tests|
 tests/dotnet/Honua.GeoServicesRest.Tests/Honua.GeoServicesRest.Tests.csproj|Honua.GeoServicesRest-tests|||
 tests/dotnet/Honua.Db.Postgres.Security.Tests/Honua.Postgres.Security.Tests.csproj|postgres-security-tests|||separate-build
 tests/dotnet/Honua.Db.MySql.Tests/Honua.MySql.Tests.csproj|mysql-tests||HONUA_TEST_MYSQL=1|
+tests/dotnet/Honua.Db.Redshift.Tests/Honua.Redshift.Tests.csproj|redshift-standin-tests|Category=RedshiftStandIn|HONUA_TEST_REDSHIFT=1|
 SPEC
       ;;
     *)

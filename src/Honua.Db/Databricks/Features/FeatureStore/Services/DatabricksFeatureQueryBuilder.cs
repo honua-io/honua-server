@@ -231,11 +231,20 @@ internal static class DatabricksFeatureQueryBuilder
 
         var scope = CreateFieldScope(mapping);
         var clauses = new List<string>(orderBy.Length);
+        var ordersByPrimaryKey = false;
         foreach (var clause in orderBy)
         {
             DatabricksIdentifier.ValidateAttributeName(clause.Field);
             var resolved = RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, clause.Field, "ORDER BY");
+            ordersByPrimaryKey |= string.Equals(resolved, mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase);
             clauses.Add($"{Dialect.QuoteIdentifier(resolved)} {(clause.Ascending ? "ASC" : "DESC")}");
+        }
+
+        if (!query.Distinct
+            && (query.Limit.HasValue || query.Offset is > 0 || query.AfterFeatureId.HasValue)
+            && !ordersByPrimaryKey)
+        {
+            clauses.Add($"{Dialect.QuoteIdentifier(mapping.PrimaryKeyColumn)} ASC");
         }
 
         sql.Append(" ORDER BY ").Append(string.Join(", ", clauses));

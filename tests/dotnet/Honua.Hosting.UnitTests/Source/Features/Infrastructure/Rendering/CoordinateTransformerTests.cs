@@ -299,19 +299,23 @@ public class CoordinateTransformerTests
         CoordinateTransformer.LinearUnitToMeters(2222).Should().Be(0.3048);
         CoordinateTransformer.LinearUnitToMeters(2225).Should().Be(expected);
         CoordinateTransformer.LinearUnitToMeters(2229).Should().Be(expected);
-        CoordinateTransformer.LinearUnitToMeters(2281).Should().Be(expected);
+        CoordinateTransformer.LinearUnitToMeters(2281).Should().Be(0.3048);
         CoordinateTransformer.LinearUnitToMeters(2286).Should().Be(expected);
-        // NAD83(HARN) foot zone
-        CoordinateTransformer.LinearUnitToMeters(2867).Should().Be(expected);
+        // NAD83(HARN) foot zone (Arizona East is international foot)
+        CoordinateTransformer.LinearUnitToMeters(2867).Should().Be(0.3048);
         CoordinateTransformer.LinearUnitToMeters(2885).Should().Be(expected);
         // NAD83 / Indiana
         CoordinateTransformer.LinearUnitToMeters(2965).Should().Be(expected);
         // NAD83 / Arkansas, Illinois, NH, Rhode Island
         CoordinateTransformer.LinearUnitToMeters(3433).Should().Be(expected);
         CoordinateTransformer.LinearUnitToMeters(3438).Should().Be(expected);
-        // NAD83(NSRS2007) foot zone
+        // NAD83 / Kentucky, PA South, Iowa North (ftUS) and Alabama East/West (metres)
+        CoordinateTransformer.LinearUnitToMeters(3089).Should().Be(expected);
+        CoordinateTransformer.LinearUnitToMeters(3365).Should().Be(expected);
+        CoordinateTransformer.LinearUnitToMeters(3417).Should().Be(expected);
         CoordinateTransformer.LinearUnitToMeters(3451).Should().Be(expected);
-        CoordinateTransformer.LinearUnitToMeters(3466).Should().Be(expected);
+        CoordinateTransformer.LinearUnitToMeters(3465).Should().Be(1.0);
+        CoordinateTransformer.LinearUnitToMeters(3466).Should().Be(1.0);
         // NAD83 Wisconsin, New Jersey, Ohio and Hawaii ftUS codes
         CoordinateTransformer.LinearUnitToMeters(2287).Should().Be(expected);
         CoordinateTransformer.LinearUnitToMeters(2289).Should().Be(expected);
@@ -334,7 +338,7 @@ public class CoordinateTransformerTests
         CoordinateTransformer.LinearUnitToMeters(2290).Should().Be(1.0);
         CoordinateTransformer.LinearUnitToMeters(2866).Should().Be(1.0);
         CoordinateTransformer.LinearUnitToMeters(2931).Should().Be(1.0);
-        CoordinateTransformer.LinearUnitToMeters(3432).Should().Be(1.0);
+        CoordinateTransformer.LinearUnitToMeters(3432).Should().Be(1200.0 / 3937.0);
         CoordinateTransformer.LinearUnitToMeters(3439).Should().Be(1.0);
         CoordinateTransformer.LinearUnitToMeters(3450).Should().Be(1.0);
         CoordinateTransformer.LinearUnitToMeters(3467).Should().Be(1.0);

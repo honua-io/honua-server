@@ -5,8 +5,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.ObjectStorage;
 using Honua.Server.Features.Admin;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -234,6 +237,23 @@ public sealed class ObjectStorageConnectionEndpointsTests(ObjectStorageConnectio
         response.UnknownValueNotes.Should().HaveCount(2);
         response.UnknownValueNotes.Should().Contain(note => note.Contains("TrustedPrincipalArn", StringComparison.Ordinal));
         response.UnknownValueNotes.Should().Contain(note => note.Contains("InstallationId", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public void MapBrowseProblem_MapsUnavailableTo503AndKeepsNotFound404AndForbidden403()
+    {
+        var unavailable = ObjectStorageConnectionEndpoints.MapBrowseProblem(
+            ImportObjectStoreException.Unavailable("Object storage timed out. Try again later."));
+        var notFound = ObjectStorageConnectionEndpoints.MapBrowseProblem(
+            ImportObjectStoreException.NotFound("The bucket was not found."));
+        var forbidden = ObjectStorageConnectionEndpoints.MapBrowseProblem(
+            ImportObjectStoreException.Forbidden("The connection role cannot list this bucket prefix."));
+
+        unavailable.Should().BeOfType<JsonHttpResult<Honua.Infrastructure.Models.ApiResponse<object>>>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        notFound.Should().BeOfType<NotFound<Honua.Infrastructure.Models.ApiResponse<object>>>();
+        forbidden.Should().BeOfType<JsonHttpResult<Honua.Infrastructure.Models.ApiResponse<object>>>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
     }
 
     private const string TaskRoleArn = "arn:aws:iam::123456789012:role/honua-server-task";
