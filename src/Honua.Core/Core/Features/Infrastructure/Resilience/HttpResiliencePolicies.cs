@@ -1,11 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
-using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using Microsoft.Extensions.Logging;
 using Polly;
 using Polly.CircuitBreaker;
 using Polly.Wrap;
@@ -18,8 +15,13 @@ public static class HttpResiliencePolicies
 
     internal const string OnCircuitBreakerCallbackKey = "OnCircuitBreakerCallback";
 
-    // Per-service-type policy caches for circuit breaker isolation.
-    private static readonly ConcurrentDictionary<string, IAsyncPolicy<HttpResponseMessage>> _httpPolicies = new(StringComparer.Ordinal);
+    internal const int MaxCachedPolicies = 1024;
+
+    private static readonly Lock PolicyCacheLock = new();
+
+    private static readonly Dictionary<PolicyCacheKey, LinkedListNode<PolicyCacheEntry>> PolicyCache = new();
+
+    private static readonly LinkedList<PolicyCacheEntry> PolicyCacheLru = new();
 
     public static ResiliencePolicyOptions HttpDefaults { get; } = new()
     {
@@ -54,12 +56,19 @@ public static class HttpResiliencePolicies
     public static IAsyncPolicy<HttpResponseMessage> GetHttpPolicy(
         string serviceType,
         ResiliencePolicyOptions? options = null)
+        => GetHttpPolicy(serviceType, requestUri: null, options);
+
+    internal static IAsyncPolicy<HttpResponseMessage> GetHttpPolicy(
+        string serviceType,
+        Uri? requestUri,
+        ResiliencePolicyOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceType);
         var effectiveOptions = options ?? HttpDefaults;
-        var cacheKey = $"{serviceType}|{GetOptionsHash(effectiveOptions)}";
+        var authorityScope = GetAuthorityScope(requestUri);
+        var cacheKey = PolicyCacheKey.Create(serviceType, authorityScope, effectiveOptions);
 
-        return _httpPolicies.GetOrAdd(cacheKey, _ => BuildHttpPolicy(effectiveOptions));
+        return GetOrAddPolicy(cacheKey, effectiveOptions);
     }
 
     public static Context CreateHttpContext(
@@ -116,6 +125,48 @@ public static class HttpResiliencePolicies
     internal static IAsyncPolicy<HttpResponseMessage> CreateFreshHttpPolicy(ResiliencePolicyOptions? options = null)
         => BuildHttpPolicy(options ?? HttpDefaults);
 
+    internal static int CachedPolicyCount
+    {
+        get
+        {
+            lock (PolicyCacheLock)
+            {
+                return PolicyCache.Count;
+            }
+        }
+    }
+
+    private static IAsyncPolicy<HttpResponseMessage> GetOrAddPolicy(
+        PolicyCacheKey cacheKey,
+        ResiliencePolicyOptions options)
+    {
+        lock (PolicyCacheLock)
+        {
+            if (PolicyCache.TryGetValue(cacheKey, out var existingNode))
+            {
+                PolicyCacheLru.Remove(existingNode);
+                PolicyCacheLru.AddFirst(existingNode);
+                return existingNode.Value.Policy;
+            }
+
+            if (PolicyCache.Count >= MaxCachedPolicies && PolicyCacheLru.Last is { } evictedNode)
+            {
+                PolicyCacheLru.RemoveLast();
+                PolicyCache.Remove(evictedNode.Value.Key);
+            }
+
+            var policy = BuildHttpPolicy(options);
+            var node = PolicyCacheLru.AddFirst(new PolicyCacheEntry(cacheKey, policy));
+            PolicyCache[cacheKey] = node;
+            return policy;
+        }
+    }
+
+    private static string GetAuthorityScope(Uri? requestUri)
+        => requestUri is { IsAbsoluteUri: true }
+            ? requestUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped).ToLowerInvariant()
+            : string.Empty;
+
     private static AsyncPolicyWrap<HttpResponseMessage> BuildHttpPolicy(ResiliencePolicyOptions options)
     {
         var builder = Policy<HttpResponseMessage>
@@ -129,10 +180,17 @@ public static class HttpResiliencePolicies
             attempt => options.GetDelay(attempt),
             (result, delay, attempt, context) =>
             {
-                if (context.TryGetValue(OnRetryCallbackKey, out var obj) &&
-                    obj is Action<DelegateResult<HttpResponseMessage>, TimeSpan, int> callback)
+                try
                 {
-                    callback(result, delay, attempt);
+                    if (context.TryGetValue(OnRetryCallbackKey, out var obj) &&
+                        obj is Action<DelegateResult<HttpResponseMessage>, TimeSpan, int> callback)
+                    {
+                        callback(result, delay, attempt);
+                    }
+                }
+                finally
+                {
+                    result.Result?.Dispose();
                 }
             });
 
@@ -156,20 +214,22 @@ public static class HttpResiliencePolicies
                 // Half-open events are not currently observed by tests.
             });
 
-        return Policy.WrapAsync(retryPolicy, circuitPolicy);
+        // Wrap the circuit breaker outside the retry policy so retries within a single request
+        // count as one logical request failure rather than tripping the breaker on one call.
+        return Policy.WrapAsync(circuitPolicy, retryPolicy);
     }
 
-    private static string GetOptionsHash(ResiliencePolicyOptions options)
-    {
-        // Simple hash based on key properties for cache key differentiation
-        var hash = HashCode.Combine(
-            options.MaxRetryAttempts,
-            options.BaseDelay,
-            options.BackoffExponent,
-            options.JitterPercentage,
-            options.CircuitBreakerFailures,
-            options.CircuitBreakDuration);
+    private readonly record struct PolicyCacheEntry(PolicyCacheKey Key, IAsyncPolicy<HttpResponseMessage> Policy);
 
-        return hash.ToString("x8", CultureInfo.InvariantCulture);
+    private readonly record struct PolicyCacheKey(
+        string ServiceType,
+        string AuthorityScope,
+        ResiliencePolicyOptions Options)
+    {
+        public static PolicyCacheKey Create(
+            string serviceType,
+            string authorityScope,
+            ResiliencePolicyOptions options)
+            => new(serviceType, authorityScope, options with { });
     }
 }

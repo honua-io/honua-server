@@ -171,6 +171,17 @@ public sealed class TileOperationsEndpointsTests(TileOperationsEndpointsTests.Ti
 
         // Job may complete before cancel arrives (race), returning 400
         response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.Accepted, HttpStatusCode.BadRequest);
+        var body = await response.Content.ReadAsStringAsync();
+        using var json = JsonDocument.Parse(body);
+        if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted)
+        {
+            GetPropertyCaseInsensitive(json.RootElement, "jobId").GetString().Should().Be(jobId);
+            GetPropertyCaseInsensitive(json.RootElement, "message").GetString().Should().Be("Cancellation requested.");
+        }
+        else
+        {
+            GetPropertyCaseInsensitive(json.RootElement, "detail").GetString().Should().Contain("cannot be cancelled");
+        }
     }
 
     private async Task<HttpResponseMessage> PostTileOperationAsync(string body)

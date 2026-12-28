@@ -22,7 +22,7 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 [Trait("Category", "Unit")]
 [Trait("Tier", "Fast")]
-public sealed class McpToolResultContractTests
+public sealed partial class McpToolResultContractTests
 {
     private static readonly Dictionary<Type, JsonTypeInfo> ResultTypes = new()
     {

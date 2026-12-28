@@ -4,6 +4,7 @@
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -78,7 +79,7 @@ public static partial class VersionManagementServerEndpoints
                 BlockedByConflicts = result.BlockedByConflicts,
             };
 
-            await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(call.Context).ConfigureAwait(false);
+            await InvalidatePostedCachesAsync(call.Context, result).ConfigureAwait(false);
             return Results.Json(response, VersionManagementJsonContext.Default.PostResponse,
                 contentType: "application/json");
         }
@@ -97,6 +98,32 @@ public static partial class VersionManagementServerEndpoints
         catch (VersionLockedException ex)
         {
             return InProgress(call.Context, ex);
+        }
+    }
+
+    // Posting writes branch edits onto DEFAULT, so cached tiles, map images, and CDN copies must be evicted too.
+    private static async Task InvalidatePostedCachesAsync(HttpContext context, VersionPostResult result)
+    {
+        await InvalidatePostedLayersAsync(context, result).ConfigureAwait(false);
+        await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(context).ConfigureAwait(false);
+    }
+
+    private static async Task InvalidatePostedLayersAsync(HttpContext context, VersionPostResult result)
+    {
+        if (!result.Posted || result.PostedLayerIds.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        var invalidator = context.RequestServices.GetService<IEditedLayerCacheInvalidator>();
+        if (invalidator is null)
+        {
+            return;
+        }
+
+        foreach (var layerId in result.PostedLayerIds.Distinct())
+        {
+            await invalidator.InvalidateEditedStorageLayerAsync(layerId, CancellationToken.None).ConfigureAwait(false);
         }
     }
 

@@ -265,7 +265,7 @@ internal static class GdalNoData
     }
 
     // 64-bit limits are compared after the same rounding that reading the value as a double applied.
-    private static bool CanHold(string bandType, double value) => bandType.ToUpperInvariant() switch
+    internal static bool CanHold(string bandType, double value) => bandType.ToUpperInvariant() switch
     {
         "BYTE" or "UINT8" => IsWholeNumberWithin(value, byte.MinValue, byte.MaxValue),
         "INT8" => IsWholeNumberWithin(value, sbyte.MinValue, sbyte.MaxValue),
@@ -345,11 +345,18 @@ internal static class GdalNoData
 
     // gdal_calc.py masks source nodata with `==`, which never matches NaN and lets an expression turn the hole into data.
     // The sentinel is an array of its own type because a bare literal would take the narrower type of the calculation and round.
-    internal static string WrapNonFiniteSourceMask(string calc, CalcSourceMask mask)
+    // Also masks finite source nodata when outputDataType cannot hold it, so gdal_calc never clamps holes to valid class 0.
+    internal static string WrapSourceNoDataMask(string calc, CalcSourceMask mask, string? outputDataType)
     {
         if (double.IsFinite(mask.SourceNoData))
         {
-            return calc;
+            if (outputDataType is null || CanHold(outputDataType, mask.SourceNoData))
+            {
+                return calc;
+            }
+
+            var sourceLiteral = FormatBareCalcLiteral(mask.SourceNoData);
+            return $"where({mask.BandLetter}=={sourceLiteral},full({mask.BandLetter}.shape,{mask.OutputNoDataLiteral}),{calc})";
         }
 
         var maskPredicate = double.IsNaN(mask.SourceNoData)

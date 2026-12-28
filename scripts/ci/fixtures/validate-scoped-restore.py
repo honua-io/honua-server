@@ -88,6 +88,8 @@ class ScopedRestoreTests(unittest.TestCase):
             self.assertTrue(any(c.startswith('restore ') and 'Postgres.Security' in c for c in calls))
             self.assertFalse(any(c.startswith(('build ','test ')) and 'Postgres.Security' in c for c in calls))
             self.assertTrue(any(c.startswith('test ') and 'MySql' in c for c in calls))
+            self.assertTrue(any(c.startswith('test ') and 'Honua.Redshift.Tests.csproj' in c
+                                and '--filter Category=RedshiftStandIn' in c for c in calls))
 
 
 if __name__ == '__main__':

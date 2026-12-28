@@ -22,25 +22,7 @@ internal sealed partial class AwsImportObjectStoreReader(
         using var lease = await clients.LeaseAsync(location.Connection, cancellationToken).ConfigureAwait(false);
         try
         {
-            var response = await lease.Client.GetObjectMetadataAsync(
-                new GetObjectMetadataRequest
-                {
-                    BucketName = location.Bucket,
-                    Key = location.Key,
-                    ExpectedBucketOwner = location.Connection.ExpectedBucketOwner,
-                },
-                cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(response.ETag))
-            {
-                throw ImportObjectStoreException.Changed("The object did not return an ETag.");
-            }
-
-            return new ImportObjectHead
-            {
-                SizeBytes = response.ContentLength,
-                ETag = response.ETag,
-                ContentType = response.Headers.ContentType,
-            };
+            return await ReadHeadAsync(lease.Client, location, cancellationToken).ConfigureAwait(false);
         }
         catch (AmazonS3Exception ex)
         {
@@ -53,8 +35,38 @@ internal sealed partial class AwsImportObjectStoreReader(
                 Log.HostIdentityUnavailable(logger, location.Bucket);
             }
 
-            throw ImportObjectStoreException.Forbidden("The host identity cannot read the object.");
+            throw ImportObjectStoreException.Unavailable("Object storage could not be reached. Try again later.");
         }
+        catch (Exception ex) when (ex is TimeoutException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            throw ImportObjectStoreException.Unavailable("Object storage timed out. Try again later.");
+        }
+    }
+
+    private static async Task<ImportObjectHead> ReadHeadAsync(
+        IAmazonS3 client,
+        ImportObjectLocation location,
+        CancellationToken cancellationToken)
+    {
+        var response = await client.GetObjectMetadataAsync(
+            new GetObjectMetadataRequest
+            {
+                BucketName = location.Bucket,
+                Key = location.Key,
+                ExpectedBucketOwner = location.Connection.ExpectedBucketOwner,
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(response.ETag))
+        {
+            throw ImportObjectStoreException.Changed("The object did not return an ETag.");
+        }
+
+        return new ImportObjectHead
+        {
+            SizeBytes = response.ContentLength,
+            ETag = response.ETag,
+            ContentType = response.Headers.ContentType,
+        };
     }
 
     public async Task<Stream> OpenReadAsync(
@@ -82,7 +94,11 @@ internal sealed partial class AwsImportObjectStoreReader(
         }
         catch (AmazonClientException)
         {
-            throw ImportObjectStoreException.Forbidden("Object storage could not be reached. Try again later.");
+            throw ImportObjectStoreException.Unavailable("Object storage could not be reached. Try again later.");
+        }
+        catch (Exception ex) when (ex is TimeoutException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            throw ImportObjectStoreException.Unavailable("Object storage timed out. Try again later.");
         }
     }
 
@@ -101,6 +117,12 @@ internal sealed partial class AwsImportObjectStoreReader(
         if (AwsObjectStoreErrors.IsNotFound(exception))
         {
             return ImportObjectStoreException.NotFound("The object was not found.");
+        }
+
+        if (AwsObjectStoreErrors.IsTransient(exception))
+        {
+            return ImportObjectStoreException.Unavailable(
+                $"Object storage returned {exception.ErrorCode ?? exception.StatusCode.ToString()}. Try again later.");
         }
 
         if (AwsObjectStoreErrors.IsRequesterPaysSignal(exception))

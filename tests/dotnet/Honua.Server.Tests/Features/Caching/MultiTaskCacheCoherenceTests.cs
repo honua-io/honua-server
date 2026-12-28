@@ -96,6 +96,11 @@ public sealed partial class MultiTaskCacheCoherenceTests : IAsyncLifetime
         using var tile = await clientB.GetAsync(TilePath);
         collection.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
         tile.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+        CacheStatus(collection).Should().NotStartWith("Honua; hit", "revoked public access must not replay the cached collection");
+        CacheStatus(tile).Should().NotStartWith("Honua; hit", "revoked public access must not replay the cached tile");
+        (await collection.Content.ReadAsStringAsync()).Should().NotContain("Described on task A");
+        tile.Content.Headers.ContentType?.MediaType.Should().NotBe("application/vnd.mapbox-vector-tile",
+            "revoked public access must not serve the cached vector tile payload");
     }
 
     [IntegrationTest]

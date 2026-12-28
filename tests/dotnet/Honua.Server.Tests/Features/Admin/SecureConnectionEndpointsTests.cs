@@ -1293,7 +1293,7 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
         {
             LastSslMode = target.SslMode;
             LastPort = target.Port;
-            return $"Host=localhost;Port={target.Port};Database=test;Username=test;Password=test;SslMode=Require";
+            return $"Host=localhost;Port={target.Port};Database=test;Username=test;Password=test;SslMode={target.SslMode}";
         }
 
         public Task<ConnectionHealthStatus> TestConnectionAsync(

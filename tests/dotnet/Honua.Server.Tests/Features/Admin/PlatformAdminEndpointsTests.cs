@@ -105,6 +105,7 @@ public sealed class PlatformAdminEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/performance/enhanced/summary")]
     public async Task GetEnhancedPerformanceEndpoints_ReturnOk()
     {
+        const string prefix = "/api/v1/admin/performance/enhanced";
         var endpoints = new[]
         {
             "/api/v1/admin/performance/enhanced/database/query-performance",
@@ -120,7 +121,7 @@ public sealed class PlatformAdminEndpointsTests : IAsyncLifetime
 
         foreach (var endpoint in endpoints)
         {
-            var response = await _client.GetAsync(endpoint);
+            using var response = await _client.GetAsync(endpoint);
             var responseBody = await response.Content.ReadAsStringAsync();
             var allowedMethods = response.Headers.TryGetValues("Allow", out var headerValues)
                 ? string.Join(',', headerValues)
@@ -131,7 +132,100 @@ public sealed class PlatformAdminEndpointsTests : IAsyncLifetime
                 endpoint,
                 allowedMethods,
                 responseBody);
+
+            using var document = JsonDocument.Parse(responseBody);
+            AssertEnhancedPerformancePayload(endpoint[prefix.Length..], document.RootElement);
         }
+    }
+
+    private static void AssertEnhancedPerformancePayload(string route, JsonElement root)
+    {
+        root.ValueKind.Should().Be(JsonValueKind.Object, route);
+        switch (route)
+        {
+            case "/database/query-performance":
+                AssertQueryPerformancePayload(root);
+                break;
+            case "/database/slow-queries":
+                AssertArrayCountMatchesTotal(root, "slowQueries");
+                break;
+            case "/resources/tracking":
+                AssertResourceTrackingPayload(root);
+                break;
+            case "/resources/potential-leaks":
+                AssertArrayCountMatchesTotal(root, "potentialLeaks");
+                break;
+            case "/exceptions/statistics":
+                AssertExceptionStatisticsPayload(root);
+                break;
+            case "/exceptions/recent":
+                AssertArrayCountMatchesTotal(root, "exceptions");
+                break;
+            case "/cache/statistics":
+                AssertCacheStatisticsPayload(root);
+                break;
+            case "/cache/effectiveness":
+                AssertCacheEffectivenessPayload(root);
+                break;
+            case "/summary":
+                root.GetProperty("overallHealthScore").GetDouble().Should().BeInRange(0d, 100d);
+                root.GetProperty("cacheStatistics").GetProperty("hitRatio").GetDouble().Should().BeInRange(0d, 1d);
+                root.GetProperty("collectedAt").GetDateTimeOffset().Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(-5));
+                break;
+            default:
+                throw new InvalidOperationException($"Unexpected route: {route}");
+        }
+    }
+
+    private static void AssertQueryPerformancePayload(JsonElement root)
+    {
+        var totalQueries = root.GetProperty("totalQueries").GetInt64();
+        totalQueries.Should().BeGreaterOrEqualTo(0);
+        root.GetProperty("slowQueries").GetInt64().Should().BeInRange(0, totalQueries);
+        root.GetProperty("failedQueries").GetInt64().Should().BeInRange(0, totalQueries);
+        root.GetProperty("byQueryType").ValueKind.Should().Be(JsonValueKind.Object);
+    }
+
+    private static void AssertResourceTrackingPayload(JsonElement root)
+    {
+        root.GetProperty("trackedResources").GetInt32().Should().BeGreaterOrEqualTo(0);
+        root.GetProperty("disposedResources").GetInt64().Should().BeGreaterOrEqualTo(0);
+        root.GetProperty("potentialLeaks").GetInt32().Should().BeGreaterOrEqualTo(0);
+        root.GetProperty("byResourceType").ValueKind.Should().Be(JsonValueKind.Object);
+    }
+
+    private static void AssertExceptionStatisticsPayload(JsonElement root)
+    {
+        var totalExceptions = root.GetProperty("totalExceptions").GetInt64();
+        totalExceptions.Should().BeGreaterOrEqualTo(0);
+        root.GetProperty("criticalExceptions").GetInt64().Should().BeInRange(0, totalExceptions);
+        root.GetProperty("byCategory").ValueKind.Should().Be(JsonValueKind.Object);
+        root.GetProperty("bySeverity").ValueKind.Should().Be(JsonValueKind.Object);
+        root.GetProperty("mostCommonTypes").ValueKind.Should().Be(JsonValueKind.Array);
+    }
+
+    private static void AssertCacheStatisticsPayload(JsonElement root)
+    {
+        var hits = root.GetProperty("cacheHits").GetInt64();
+        var misses = root.GetProperty("cacheMisses").GetInt64();
+        root.GetProperty("totalRequests").GetInt64().Should().BeGreaterOrEqualTo(hits + misses);
+        root.GetProperty("hitRatio").GetDouble().Should().BeInRange(0d, 1d);
+    }
+
+    private static void AssertCacheEffectivenessPayload(JsonElement root)
+    {
+        root.GetProperty("topAccessedKeys").ValueKind.Should().Be(JsonValueKind.Array);
+        root.GetProperty("lowEfficiencyKeys").ValueKind.Should().Be(JsonValueKind.Array);
+        root.GetProperty("largestItems").ValueKind.Should().Be(JsonValueKind.Array);
+        root.GetProperty("evictionMetrics").ValueKind.Should().Be(JsonValueKind.Object);
+    }
+
+    private static void AssertArrayCountMatchesTotal(JsonElement root, string arrayProperty)
+    {
+        var items = root.GetProperty(arrayProperty);
+        items.ValueKind.Should().Be(JsonValueKind.Array);
+        root.GetProperty("totalCount").GetInt32().Should().Be(items.GetArrayLength());
+        root.GetProperty("collectedAt").GetDateTimeOffset().Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(-5));
     }
 
     [IntegrationTest]

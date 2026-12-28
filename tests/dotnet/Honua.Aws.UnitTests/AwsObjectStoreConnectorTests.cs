@@ -161,6 +161,70 @@ public sealed class AwsObjectStoreConnectorTests
         Assert.Contains("could not be reached", result.Message, StringComparison.Ordinal);
     }
 
+    [UnitTheory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "ServiceUnavailable")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "SlowDown")]
+    [InlineData(HttpStatusCode.InternalServerError, "InternalError")]
+    [InlineData(HttpStatusCode.TooManyRequests, "TooManyRequests")]
+    [InlineData(HttpStatusCode.RequestTimeout, "RequestTimeout")]
+    public async Task Browse_TransientS3Errors_ThrowUnavailableNotForbidden(HttpStatusCode status, string errorCode)
+    {
+        var error = new AmazonS3Exception("temporary") { StatusCode = status, ErrorCode = errorCode };
+        using var s3 = new FakeS3 { ListError = error };
+        using var factory = s3.CreateFactory();
+
+        var failure = await Assert.ThrowsAsync<ImportObjectStoreException>(
+            () => Connector(factory).BrowseAsync(new ObjectStorageBrowseRequest { Connection = BuiltIn, Prefix = "layers/" }, CancellationToken.None));
+
+        Assert.Equal(ImportObjectStoreProblems.Unavailable, failure.Code);
+        Assert.Contains("Try again later", failure.Message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public async Task Browse_UnreachableAndTimeout_ThrowUnavailableNotForbidden()
+    {
+        foreach (var error in new Exception[] { new AmazonClientException("network down"), new TimeoutException("timed out"), new TaskCanceledException("http timeout") })
+        {
+            using var s3 = new FakeS3 { ListError = error };
+            using var factory = s3.CreateFactory();
+
+            var failure = await Assert.ThrowsAsync<ImportObjectStoreException>(
+                () => Connector(factory).BrowseAsync(new ObjectStorageBrowseRequest { Connection = BuiltIn, Prefix = "layers/" }, CancellationToken.None));
+
+            Assert.Equal(ImportObjectStoreProblems.Unavailable, failure.Code);
+        }
+    }
+
+    [UnitTest]
+    public async Task Browse_AccessDenied_RemainsForbidden()
+    {
+        using var s3 = new FakeS3 { ListError = Denied() };
+        using var factory = s3.CreateFactory();
+
+        var failure = await Assert.ThrowsAsync<ImportObjectStoreException>(
+            () => Connector(factory).BrowseAsync(new ObjectStorageBrowseRequest { Connection = BuiltIn, Prefix = "layers/" }, CancellationToken.None));
+
+        Assert.Equal(ImportObjectStoreProblems.Forbidden, failure.Code);
+    }
+
+    [UnitTest]
+    public async Task Test_TransientS3FailureAndTimeout_ReportTemporaryFailureNotPermissionRefusal()
+    {
+        using var s3 = new FakeS3 { ListError = new AmazonS3Exception("slow down") { StatusCode = HttpStatusCode.ServiceUnavailable, ErrorCode = "SlowDown" } };
+        using var factory = s3.CreateFactory();
+        var slowDown = await Connector(factory).TestAsync(BuiltIn, CancellationToken.None);
+
+        using var timedOutS3 = new FakeS3 { ListError = new TaskCanceledException("http timeout") };
+        using var timedOutFactory = timedOutS3.CreateFactory();
+        var timedOut = await Connector(timedOutFactory).TestAsync(BuiltIn, CancellationToken.None);
+
+        Assert.False(slowDown.IsHealthy);
+        Assert.Contains("Try again later", slowDown.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("cannot list", slowDown.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(timedOut.IsHealthy);
+        Assert.Contains("timed out", timedOut.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static AwsObjectStoreConnector Connector(AwsObjectStoreClientFactory factory) => new(factory);
 
     private static byte[] Tiff(string ghost)

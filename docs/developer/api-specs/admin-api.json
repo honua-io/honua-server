@@ -32581,22 +32581,22 @@
       "PublishLayerRequest": {
         "type": "object",
         "required": [
-          "schema",
-          "table",
           "layerName"
         ],
         "properties": {
           "schema": {
             "type": "string",
+            "nullable": true,
             "minLength": 1,
             "maxLength": 63,
-            "description": "Source schema"
+            "description": "Source schema (required unless sqlQuery is provided)"
           },
           "table": {
             "type": "string",
+            "nullable": true,
             "minLength": 1,
             "maxLength": 63,
-            "description": "Source table"
+            "description": "Source table or view (required unless sqlQuery is provided)"
           },
           "layerName": {
             "type": "string",
@@ -32786,6 +32786,84 @@
             "minimum": 0,
             "nullable": true,
             "description": "Optional explicit zero-based layer index within the service."
+          },
+          "sqlQuery": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublishLayerSqlQuery"
+              }
+            ],
+            "nullable": true,
+            "description": "Optional read-only parameterized SQL query binding. Runs as a subquery under the query builder so row policies and field masks still apply."
+          }
+        }
+      },
+      "PublishLayerSqlQuery": {
+        "type": "object",
+        "required": [
+          "sql"
+        ],
+        "description": "Read-only SQL query binding with optional named parameters, defaults, and validation regular expressions.",
+        "properties": {
+          "sql": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "Read-only SELECT query template using %param% or :param placeholders."
+          },
+          "parameters": {
+            "type": "array",
+            "maxItems": 32,
+            "description": "Named parameter definitions with optional defaults and validation regexes.",
+            "items": {
+              "$ref": "#/components/schemas/PublishLayerSqlQueryParameter"
+            }
+          },
+          "statementTimeoutMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 100,
+            "maximum": 60000,
+            "nullable": true,
+            "description": "Optional read-only statement timeout in milliseconds."
+          }
+        }
+      },
+      "PublishLayerSqlQueryParameter": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Parameter identifier referenced in the SQL template."
+          },
+          "defaultValue": {
+            "type": "string",
+            "nullable": true,
+            "description": "Default parameter value used when the request omits this parameter."
+          },
+          "validationPattern": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256,
+            "description": "Optional regular expression that incoming parameter values must match."
+          },
+          "dataType": {
+            "type": "string",
+            "enum": [
+              "text",
+              "int",
+              "bigint",
+              "double",
+              "boolean",
+              "uuid",
+              "date",
+              "timestamptz"
+            ],
+            "default": "text",
+            "description": "PostgreSQL type used to bind the parameter."
           }
         }
       },

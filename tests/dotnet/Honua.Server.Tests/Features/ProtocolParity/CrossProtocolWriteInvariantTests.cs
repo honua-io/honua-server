@@ -193,17 +193,36 @@ public sealed class CrossProtocolWriteInvariantTests(ProtocolParityFixture fixtu
     {
         using var ogcCreateBody = ProbeProtocolClient.GeoJsonContent(new { type = "Feature", geometry = ProbeProtocolClient.GeoPoint(1, 2), properties = new { name = "x" } });
         using var ogcCreate = await fixture.Client.PostAsync($"/ogc/features/collections/{layer.StorageLayerId}/items", ogcCreateBody);
-        ((int)ogcCreate.StatusCode).Should().BeInRange(400, 499);
+        await AssertOgcMethodNotAllowedAsync(ogcCreate, "Create edits are not enabled");
         using var ogcDelete = await fixture.Client.DeleteAsync($"/ogc/features/collections/{layer.StorageLayerId}/items/{rowId}");
-        ((int)ogcDelete.StatusCode).Should().BeInRange(400, 499);
+        await AssertOgcMethodNotAllowedAsync(ogcDelete, "Delete edits are not enabled");
         using var odataCreateBody = ProbeProtocolClient.JsonContent(new { Geometry = ProbeProtocolClient.GeoPoint(1, 2), Attributes = new { name = "x" } });
         using var odataCreate = await fixture.Client.PostAsync($"/odata/Layers({layer.StorageLayerId})/Features", odataCreateBody);
-        ((int)odataCreate.StatusCode).Should().BeInRange(400, 499);
+        await AssertODataMethodNotAllowedAsync(odataCreate, "Create edits are not enabled");
         using var odataDelete = await fixture.Client.DeleteAsync($"/odata/Features({layer.StorageLayerId},{rowId})");
-        ((int)odataDelete.StatusCode).Should().BeInRange(400, 499);
+        await AssertODataMethodNotAllowedAsync(odataDelete, "Delete edits are not enabled");
         await AssertGeoServicesDeleteDeniedAsync(layer, rowId);
         await AssertGrpcDeleteDeniedAsync(layer, rowId);
         await AssertWfsUpdateOnlyAsync(layer, rowId);
+    }
+
+    private static async Task AssertOgcMethodNotAllowedAsync(HttpResponseMessage response, string expectedDetail)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed, body);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var doc = JsonDocument.Parse(body);
+        doc.RootElement.GetProperty("status").GetInt32().Should().Be(405);
+        doc.RootElement.GetProperty("detail").GetString().Should().Contain(expectedDetail);
+    }
+
+    private static async Task AssertODataMethodNotAllowedAsync(HttpResponseMessage response, string expectedMessage)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed, body);
+        using var doc = JsonDocument.Parse(body);
+        doc.RootElement.TryGetProperty("error", out var error).Should().BeTrue(body);
+        error.GetProperty("message").GetString().Should().Contain(expectedMessage);
     }
 
     private async Task AssertGeoServicesDeleteDeniedAsync(ProbeLayer layer, long rowId)
@@ -218,7 +237,10 @@ public sealed class CrossProtocolWriteInvariantTests(ProtocolParityFixture fixtu
         var fsBody = await fsResp.Content.ReadAsStringAsync();
         using var fsDoc = JsonDocument.Parse(fsBody);
         fsDoc.RootElement.TryGetProperty("error", out var fsError).Should().BeTrue(fsBody);
-        fsError.GetProperty("code").GetInt32().Should().BeInRange(400, 499);
+        fsError.GetProperty("code").GetInt32().Should().Be(400, fsBody);
+        fsError.GetProperty("message").GetString().Should().Be("Bad Request", fsBody);
+        fsError.GetProperty("details").EnumerateArray().Select(d => d.GetString())
+            .Should().Contain(d => d != null && d.Contains("Delete edits are not enabled", StringComparison.Ordinal));
     }
 
     private async Task AssertGrpcDeleteDeniedAsync(ProbeLayer layer, long rowId)
@@ -228,7 +250,9 @@ public sealed class CrossProtocolWriteInvariantTests(ProtocolParityFixture fixtu
         Func<Task> grpcDelete = async () => await grpcClient.ApplyEditsAsync(
             new Proto.ApplyEditsRequest { ServiceId = layer.ServiceName, LayerId = layer.ServiceLayerIndex, Deletes = { rowId } },
             _client.GrpcHeaders());
-        await grpcDelete.Should().ThrowAsync<RpcException>();
+        var ex = await grpcDelete.Should().ThrowAsync<RpcException>();
+        ex.Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+        ex.Which.Status.Detail.Should().Contain("Delete edits are not enabled");
     }
 
     private async Task AssertWfsUpdateOnlyAsync(ProbeLayer layer, long rowId)
@@ -243,7 +267,11 @@ public sealed class CrossProtocolWriteInvariantTests(ProtocolParityFixture fixtu
             """;
         using var wfsDelContent = new StringContent(wfsDelete, Encoding.UTF8, "application/xml");
         using var wfsDelResp = await fixture.Client.PostAsync("/wfs", wfsDelContent);
-        ((int)wfsDelResp.StatusCode).Should().BeInRange(400, 499);
+        var wfsDelBody = await wfsDelResp.Content.ReadAsStringAsync();
+        wfsDelResp.StatusCode.Should().Be(HttpStatusCode.Forbidden, wfsDelBody);
+        wfsDelResp.Content.Headers.ContentType?.MediaType.Should().Be("application/xml");
+        wfsDelBody.Should().Contain("ExceptionReport");
+        wfsDelBody.Should().Contain("OperationNotSupported");
         var wfsUpdate = await _client.SendWfsUpdateNameAsync(wfsType, rid, "allowed-update");
         wfsUpdate.Status.Should().Be(200, wfsUpdate.Body);
     }

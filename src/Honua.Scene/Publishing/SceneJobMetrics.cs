@@ -8,6 +8,12 @@ using Honua.ServiceDefaults;
 
 namespace Honua.Infrastructure.Scene;
 
+internal enum SceneValidationOutcome
+{
+    Valid,
+    Invalid,
+}
+
 // Every label value comes from a closed enum, so scene, file and user names cannot reach a series.
 internal static class SceneJobMetrics
 {
@@ -38,6 +44,26 @@ internal static class SceneJobMetrics
         "honua_scene_job_staged_bytes",
         unit: null,
         "Size in bytes of the finished output tree a scene job staged, not its peak scratch use.");
+
+    private static readonly Histogram<long> JobPeakScratchBytes = HonuaTelemetry.Meter.CreateHistogram<long>(
+        "honua_scene_job_peak_scratch_bytes",
+        unit: null,
+        "Peak staging and scratch directory size in bytes observed during a scene publish or import job.");
+
+    private static readonly Counter<long> ValidationCount = HonuaTelemetry.Meter.CreateCounter<long>(
+        "honua_scene_validation_total",
+        unit: null,
+        "Scene source and output validation executions by source kind and outcome.");
+
+    private static readonly Histogram<double> ValidationDurationMs = HonuaTelemetry.Meter.CreateHistogram<double>(
+        "honua_scene_validation_duration_ms",
+        unit: null,
+        "Wall-clock duration of scene validation work in milliseconds by source kind and outcome.");
+
+    private static readonly Histogram<double> TilingCpuMs = HonuaTelemetry.Meter.CreateHistogram<double>(
+        "honua_scene_tiling_cpu_ms",
+        unit: null,
+        "Process CPU time spent in scene tiling and mesh/point-cloud generation in milliseconds by source kind.");
 
     private static readonly Counter<long> SourceBytes = HonuaTelemetry.Meter.CreateCounter<long>(
         "honua_scene_source_bytes_total",
@@ -81,6 +107,37 @@ internal static class SceneJobMetrics
 
     public static void RecordStaged(SceneSourceKind sourceKind, SceneOutputSize output)
         => JobStagedBytes.Record(output.Bytes, SourceKindTag(sourceKind));
+
+    public static void RecordPeakScratch(SceneSourceKind sourceKind, long peakBytes)
+    {
+        if (peakBytes < 0)
+        {
+            return;
+        }
+
+        JobPeakScratchBytes.Record(peakBytes, SourceKindTag(sourceKind));
+    }
+
+    public static void RecordValidation(SceneSourceKind sourceKind, SceneValidationOutcome outcome, TimeSpan duration)
+    {
+        var tags = new TagList
+        {
+            { SourceKindLabel, sourceKind.ToWireValue() },
+            { OutcomeLabel, ToWireValue(outcome) },
+        };
+        ValidationCount.Add(1, tags);
+        ValidationDurationMs.Record(Math.Max(0.0, duration.TotalMilliseconds), tags);
+    }
+
+    public static void RecordTilingCpu(SceneSourceKind sourceKind, double cpuMilliseconds)
+        => TilingCpuMs.Record(Math.Max(0.0, cpuMilliseconds), SourceKindTag(sourceKind));
+
+    internal static string ToWireValue(SceneValidationOutcome outcome) => outcome switch
+    {
+        SceneValidationOutcome.Valid => "valid",
+        SceneValidationOutcome.Invalid => "invalid",
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown scene validation outcome."),
+    };
 
     public static void RecordPublished(SceneSourceKind sourceKind, SceneOutputSize output)
     {

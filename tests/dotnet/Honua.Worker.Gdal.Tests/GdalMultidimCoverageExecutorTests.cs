@@ -23,9 +23,11 @@ public sealed class GdalMultidimCoverageExecutorTests
         out string scratch)
     {
         scratch = Path.Join(Path.GetTempPath(), "honua-gdal-multidim-test");
+        var options = GdalJobFactory.Options(scratch);
+        options.CurrentValue.AllowedCoverageBuckets = ["honua-cubes", "cubes", "honua-multidim-fixtures", "noaa-gfs", "b"];
         return new GdalMultidimCoverageMetadataJobExecutor(
             runner,
-            GdalJobFactory.Options(scratch),
+            options,
             NullLogger<GdalMultidimCoverageMetadataJobExecutor>.Instance);
     }
 
@@ -356,6 +358,7 @@ public sealed class GdalMultidimCoverageExecutorTests
             var opts = new GdalWorkerOptions
             {
                 ScratchRoot = scratch,
+                AllowedCoverageBuckets = ["cubes"],
                 MaxRemoteScratchCopyBytes = 10L * 1024L * 1024L,
             };
             var executor = new GdalMultidimCoverageMetadataJobExecutor(

@@ -158,6 +158,8 @@ internal static class HostedScenePublishPipeline
                 bytes,
                 cancellationToken).ConfigureAwait(false);
         }
+
+        request.Job.ObserveScratchDirectory(stagingDirectory);
     }
 
     private static async Task<Guid?> UploadAndRegisterAsync(
@@ -176,6 +178,7 @@ internal static class HostedScenePublishPipeline
                 paths.StagingDirectory,
                 SceneAssetHydration.BuildToken(request.Job.DatasetId, storagePrefix),
                 cancellationToken).ConfigureAwait(false);
+            request.Job.ObserveScratchDirectory(paths.StagingDirectory);
         }
 
         return await TryRegisterSceneAsync(

@@ -91,8 +91,13 @@ internal sealed class ReplicaUploadLayerReceipts
     private static LayerReceiptKey BuildKey(ReplicaUploadLayerReceiptScope scope, ReplicaUploadLayerEdits layer)
     {
         var fingerprint = ComputeLayerFingerprint(scope.Request, layer);
-        var uploadKey = string.Create(CultureInfo.InvariantCulture,
-            $"layer:{layer.PublicLayerId}:{fingerprint}:{scope.UploadCursor}");
+        // Keyed requests must never share a layer receipt with another request carrying identical edits.
+        // Keyless retries keep the content-and-cursor key so fixing one rejected layer still replays committed ones.
+        var uploadKey = scope.Upload.UploadKey.StartsWith("key:", StringComparison.Ordinal)
+            ? string.Create(CultureInfo.InvariantCulture,
+                $"layer:{layer.PublicLayerId}:{scope.Upload.UploadKey}:{fingerprint}:{scope.UploadCursor}")
+            : string.Create(CultureInfo.InvariantCulture,
+                $"layer:{layer.PublicLayerId}:{fingerprint}:{scope.UploadCursor}");
         return new LayerReceiptKey(scope.Upload with { UploadKey = uploadKey }, fingerprint);
     }
 

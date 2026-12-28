@@ -227,9 +227,12 @@ capabilities and are not provided by these local commands.
 | `HonuaRasterScratchLow` | The worker's scratch volume is more than 90% full | Enlarge the volume behind `GdalWorker__ScratchRoot`, or run fewer jobs per volume |
 | `HonuaRasterScratchExhausted` | A job needed more scratch than was left | Compare `estimate.expectedScratchBytes` with `actual.peakScratchBytes` in the job's `rasterExecution`, then enlarge the volume or reduce the input |
 | `HonuaRasterArtifactBytesAbnormal` | Outputs are over 1 GiB and ten times larger than usual, often a wrong cell size or extent. A worker's first output after a start is not compared | Open the newest raster jobs and compare `actual.outputCells` with what the request needed |
+| `HonuaRasterBatchBudgetWarning` | Rolling 24-hour estimated AWS Batch raster spend for a pricing model exceeded $50 | Inspect recent Batch jobs' `rasterExecution.batch` requested resources and run time, or shift eligible queues to `spot` |
+| `HonuaRasterBatchBudgetExceeded` | Rolling 24-hour estimated AWS Batch raster spend exceeded the $200 daily budget | Pause or throttle high-cost Batch workloads, inspect retry loops in `raster_batch_attempts_total`, and verify `ControlPlane:AwsBatch:Pricing` rates |
 
-The scratch and output-size alerts cover long-running workers only. A job on AWS Batch runs in a
-one-job worker, which exports no metrics: read its `rasterExecution` instead.
+The scratch and output-size alerts cover long-running workers only. AWS Batch queue-age, resource,
+attempt, status, and budget alerts are emitted by the server control plane; read each job's
+`rasterExecution.batch` for per-job details.
 
 A failed raster job's `failureClass` says what ended it. A job that the worker refused has the outcome
 `refused` and only a `reasonCode`. See
