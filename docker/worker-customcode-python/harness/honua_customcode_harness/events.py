@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import stat
 import threading
 import time
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 SCHEMA = "honua.gp.events/v1"
 SCHEMA_VERSION = 1
@@ -103,6 +105,18 @@ def _limit(value: Any, length: int) -> str:
     return text if len(text) <= length else text[:length]
 
 
+def _open_append_nofollow(path: Path) -> BinaryIO:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(path, flags, 0o644)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"Event journal path must be a regular file: {path}")
+        return os.fdopen(fd, "wb")
+    except Exception:
+        os.close(fd)
+        raise
+
+
 class EventJournal:
     """Append-only, bounded ``honua.gp.events/v1`` journal.
 
@@ -127,10 +141,11 @@ class EventJournal:
         self.bytes = 0
         self.dropped = 0
         self._mirror = mirror
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._start = time.monotonic()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.touch()
+        with _open_append_nofollow(self.path):
+            pass
 
     @property
     def truncated(self) -> bool:
@@ -159,7 +174,7 @@ class EventJournal:
             if not terminal and (self.count >= self.max_events or self.bytes + len(encoded) > self.max_bytes):
                 self.dropped += 1
                 return False
-            with self.path.open("ab") as stream:
+            with _open_append_nofollow(self.path) as stream:
                 stream.write(encoded)
             self.count += 1
             self.bytes += len(encoded)

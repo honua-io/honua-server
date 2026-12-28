@@ -10,7 +10,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Import;
 
-[Collection("Unit")]
 public sealed class UniversalProgressStoreCompareAndSetTests
 {
     private static UniversalProgressStore CreateInMemoryStore()

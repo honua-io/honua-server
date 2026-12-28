@@ -8,7 +8,6 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure;
 
-[Collection("Unit")]
 public sealed class JobCancellationNotifierExtensionsTests
 {
     [UnitTest]

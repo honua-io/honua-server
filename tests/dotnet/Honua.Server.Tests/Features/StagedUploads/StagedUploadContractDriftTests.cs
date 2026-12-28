@@ -15,7 +15,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Honua.Server.Tests.Features.StagedUploads;
 
 // The fixtures are the documents external clients parse. A change here is a contract change.
-[Collection("Unit")]
 public sealed class StagedUploadContractDriftTests
 {
     private static readonly StagedUploadPart _part = new()

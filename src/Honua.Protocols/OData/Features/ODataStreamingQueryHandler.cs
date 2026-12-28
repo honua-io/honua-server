@@ -850,7 +850,7 @@ internal sealed partial class ODataStreamingQueryHandler(
         try
         {
             var parser = new Honua.Core.Queries.Filters.OData.ODataFilterParser();
-            var expression = parser.Parse(filter);
+            var expression = parser.ParseQueryFilter(filter);
             var layerIds = new HashSet<int>();
             if (!TryCollectLayerIds(expression, layerIds) || layerIds.Count != 1)
             {
