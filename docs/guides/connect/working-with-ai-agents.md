@@ -60,9 +60,9 @@ conflicts with a rule, stop and ask.
 - Restrict access only after that, and only as far as asked. Never revoke or narrow your own access
   before you finish. That includes your API key, a role you depend on, and an access policy that
   excludes you. If the last step will lock you out, do it last, and say what you can no longer verify.
-- A map and the services it draws on have separate access. To share a map with a team, change the
-  map's sharing: its publication audience (`honua_studio_propose_publication` in the `setup` workflow
-  view, `?view=setup`, with the requested visibility). Don't change the service's access policy
+- A map and the services it draws on have separate access. To share a map with a team, publish
+  the map with the requested visibility using `honua_publish_map` (in the `setup` workflow view,
+  `?view=setup`, which files a proposal for human approval in Console). Don't change the service's access policy
   unless the user asks you to. If the team can't read a layer the map uses, tell the user and ask
   before widening access to it.
 - If the audience is unclear ("public", "the team"), ask who should see the map and each of its layers.
