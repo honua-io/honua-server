@@ -73,6 +73,8 @@ anonymous GET /ogc/coverages/collections/{collectionId}/coverage
 anonymous GET /ogc/coverages/collections/{collectionId}/schema
 anonymous GET /ogc/coverages/conformance
 anonymous GET /ogc/coverages/openapi.json
+anonymous GET /ogc/features/collections/{collectionId}/agents
+anonymous GET /ogc/processes/processes/{processId}/agents
 anonymous GET /ogc/services/{serviceId}/wmts
 anonymous GET /ogc/wmts
 anonymous GET /rest
