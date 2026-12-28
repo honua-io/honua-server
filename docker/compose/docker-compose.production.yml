@@ -32,7 +32,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
-      - /tmp:noexec,nosuid,size=512m
+      - /tmp/honua:rw,noexec,nosuid,size=512m,uid=1001,gid=1001,mode=750
     volumes:
       - honua_storage:/var/lib/honua/storage
       - ${HONUA_IDENTITY_DIRECTORY:-./identity}:/run/honua/identity:ro
