@@ -275,6 +275,11 @@
       "csproj": "tests/dotnet/Honua.Worker.Gdal.Tests/Honua.Worker.Gdal.Tests.csproj",
       "artifact_suffix": "honua-worker-gdal-tests",
       "proof_filter": "FullyQualifiedName~Honua"
+    },
+    {
+      "csproj": "tests/dotnet/Honua.Db.Redshift.Tests/Honua.Redshift.Tests.csproj",
+      "artifact_suffix": "honua-redshift-tests",
+      "proof_filter": "FullyQualifiedName~Honua"
     }
   ]
 }

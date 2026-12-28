@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
+using Honua.Infrastructure.Realtime;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Primitives;
 
@@ -42,7 +43,9 @@ internal static class CloudDemoEndpoints
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Get]))
             .AllowAnonymous()
             .Produces(StatusCodes.Status200OK, contentType: "text/event-stream")
-            .Produces<CloudDemoProblemResponse>(StatusCodes.Status404NotFound, "application/json");
+            .Produces<CloudDemoProblemResponse>(StatusCodes.Status404NotFound, "application/json")
+            .Produces(StatusCodes.Status429TooManyRequests)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
     }
 
     private static async Task<IResult> HandleResetAsync(
@@ -112,6 +115,12 @@ internal static class CloudDemoEndpoints
                 StatusCodes.Status404NotFound,
                 "cloud_demo_disabled",
                 "Cloud demo services are not enabled.");
+        }
+
+        using var admission = RealtimeNotificationSessionLimiter.TryOpen(context);
+        if (admission is null)
+        {
+            return Results.Empty;
         }
 
         var query = context.Request.Query;

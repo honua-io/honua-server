@@ -200,7 +200,13 @@ internal sealed class DuckDbSqlFilterTranslator : SqlFilterExpressionVisitorBase
     {
         if (!isGeographic && spatial.DistanceInMeters)
         {
-            var metersPerUnit = CrsLinearUnitFactor.LinearUnitToMeters(context.Wkid);
+            if (CrsLinearUnitFactor.ResolveLinearUnitToMeters(context.Wkid) is not { } metersPerUnit)
+            {
+                throw Unsupported(
+                    $"Distance spatial filters with metre units for layer SRID {context.Wkid} " +
+                    "(linear unit cannot be established from the EPSG projected CRS catalog)");
+            }
+
             if (Math.Abs(metersPerUnit - 1d) > 1e-12)
             {
                 if (spatial.Distance is Literal { Type: LiteralType.Number, Value: not null } literal)

@@ -107,8 +107,12 @@ Server implementation:
   workflow. Endpoint tests using fake TIFF bytes prove transport/policy behavior,
   not COG file layout. Real published output still needs independent validation.
 - **Zarr / GeoZarr** — the default lane validates a decoded subset from Honua's
-  supported Zarr reader. Optional worker-derived stores have the separate
-  engineering rehearsal below. Neither establishes GeoZarr convention conformance.
+  supported Zarr reader and executes the diagnostic `geozarr-conventions-v1` cell
+  (`GEOZARR-01`–`GEOZARR-06`, `scripts/conformance/cng/geozarr_conventions.py` +
+  `GeoZarrConsumerArtifacts`) against pinned v3 multiscale and fail-closed
+  negative fixtures. Optional worker-derived stores have the separate engineering
+  rehearsal below. GeoZarr remains draft/technical-paper work
+  (`claims_conformance=false`, outside the frozen 24-row CNG denominator).
 - **COPC** — worker-assisted ingestion/transcoding exists; native COPC spatial
   range access and COPC production are not qualified by this lane.
 - **HDF5 / netCDF** — the default `canonical.nc` is written by xarray and remains
@@ -130,6 +134,7 @@ itself rather than only in this page:
 | `honua.pmtiles`, `3dtiles/` | `artifact-gen` driving Honua's writers | `true` |
 | `honua.cog.tif` | `artifact-gen` driving `CogMetadataExtractor` + `CogTiffTileEncoder` | `true` |
 | Zarr subset in `honua-consumer-evidence.json` | `artifact-gen` driving `ZarrSubsetReader` | `true` |
+| `geozarr-consumer-evidence.json` (`geozarr-conventions-v1` diagnostic cell) | `artifact-gen` driving `GeoZarrMetadataParser` + `GeoZarrMultiscaleResolver` + `GeoZarrDiscoveryProjection` | `true`, diagnostic (`claims_conformance=false`) |
 | `canonical.webmercator.cog.tif` | `rio_cogeo.cog_translate` | **input, not evidence** |
 | `canonical.zarr` (shared-input store cells) | `xarray.to_zarr` | **`false`** |
 | `honua-derived.zarr` (opt-in `zarr/array-read` and `fsspec/store-read` only) | source-matched worker conversion with verified registration/output receipt | `true`, engineering only |

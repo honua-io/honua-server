@@ -6,6 +6,7 @@ using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Operations.Services;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Server.Features.Infrastructure;
 
@@ -19,10 +20,9 @@ internal sealed partial class QueuedOperationReconciler(
     ILogger<QueuedOperationReconciler> logger) : BackgroundService
 {
     private const int DefaultMaxItemsPerSweep = 50;
-    internal static readonly TimeSpan AbandonedAcceptedAge = TimeSpan.FromHours(1);
-    internal static readonly TimeSpan AuditRetryWindow = TimeSpan.FromDays(1);
-    internal const string AbandonedAcceptedReason =
-        "The server stopped tracking this accepted operation before it finished, so its outcome is unknown. Check the affected resources before retrying.";
+    internal static readonly TimeSpan AbandonedAcceptedAge = OperationEnvelopeFactory.AbandonedAcceptedAge;
+    internal static readonly TimeSpan AuditRetryWindow = OperationEnvelopeFactory.IndeterminateAuditRetryWindow;
+    internal const string AbandonedAcceptedReason = OperationEnvelopeFactory.AbandonedAcceptedReason;
     private static readonly TimeSpan SweepInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan DefaultSweepTimeBudget = TimeSpan.FromSeconds(30);

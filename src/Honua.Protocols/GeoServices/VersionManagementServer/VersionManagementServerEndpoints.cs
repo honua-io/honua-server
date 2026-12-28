@@ -774,6 +774,7 @@ public static partial class VersionManagementServerEndpoints
         if (result.CanPost && !hasConflicts)
         {
             var post = await execution.VersionManager.PostAsync(execution.VersionId, cancellationToken).ConfigureAwait(false);
+            await InvalidatePostedLayersAsync(call.Context, post).ConfigureAwait(false);
             postState = (post.Posted, post.AppliedChanges, post.ServerGeneration, !post.BlockedByConflicts && post.Posted);
         }
 

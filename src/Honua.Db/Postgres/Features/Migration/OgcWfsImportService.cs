@@ -81,6 +81,11 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             throw new ArgumentException("PageSize must be greater than zero.", nameof(request));
         }
 
+        if (request.RequestTimeoutSeconds <= 0)
+        {
+            throw new ArgumentException("RequestTimeoutSeconds must be greater than zero.", nameof(request));
+        }
+
         request = request with { PageSize = OgcWfsImportRequest.ClampPageSize(request.PageSize) };
 
         var stopwatch = Stopwatch.StartNew();

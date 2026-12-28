@@ -111,13 +111,10 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
                     activity: activity);
             }
 
-            // Clamp an over-extent trim to the intersection with the coverage extent instead
-            // of requiring full containment. This matches the plain IRasterStore GetCoverage
-            // path (over-extent trims answer the intersection, exercised by CITE) and lets a
-            // client that echoes the DescribeCoverage-advertised extent — which can round a
-            // hair outside the Zarr metadata extent — read the intersection rather than 404.
+            // Read only the intersecting cells from storage, but keep outputExtent unclipped so
+            // covered pixels stay positioned accurately and uncovered areas render transparent.
             nativeReadBounds = Clamp(requestedBounds, metadata.Extent);
-            outputExtent = nativeReadBounds;
+            outputExtent = requestedBounds;
         }
         else
         {

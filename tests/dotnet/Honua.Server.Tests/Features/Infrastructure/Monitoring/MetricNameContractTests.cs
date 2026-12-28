@@ -235,6 +235,66 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public void CommittedSceneExpressions_GroupOnlyByLabelsTheInstrumentsSet()
+    {
+        var allowedSceneLabels = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "source_kind",
+            "outcome",
+            "limit",
+            "state",
+            "origin",
+            "operation",
+            "surface",
+            "access_tier",
+            "cache_outcome",
+        };
+
+        var sceneExpressions = CommittedPromqlExpressions()
+            .Where(committed => committed.Expression.Contains("honua_scene_", StringComparison.Ordinal))
+            .ToList();
+
+        sceneExpressions.Should().Contain(
+            committed => committed.Path == "honua-scene-operations.json",
+            "the committed scene operations dashboard must be covered by the label guard");
+
+        var labels = sceneExpressions
+            .SelectMany(committed => Grouping.Matches(committed.Expression))
+            .SelectMany(grouping => grouping.Groups["labels"].Value.Split(',', StringSplitOptions.TrimEntries))
+            .Distinct(StringComparer.Ordinal)
+            .Except(["le", "instance"], StringComparer.Ordinal)
+            .ToList();
+
+        labels.Should().NotBeEmpty();
+        labels.Where(label => !allowedSceneLabels.Contains(label)).Should().BeEmpty(
+            "every grouping label on honua_scene_* expressions must come from the closed-enum scene metric labels");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void SceneSloScenarioContract_ReferencesOnlyExportedContractSeries()
+    {
+        var contractSeries = LoadContract()
+            .SelectMany(entry => entry.Series)
+            .ToHashSet(StringComparer.Ordinal);
+        var sloPath = RepositoryPaths.Resolve("eng", "telemetry", "scene-slo-scenarios.v1.json");
+        File.Exists(sloPath).Should().BeTrue("scene SLO scenario contract must exist at {0}", sloPath);
+
+        using var document = JsonDocument.Parse(File.ReadAllText(sloPath));
+        var scenarios = document.RootElement.GetProperty("scenarios").EnumerateArray().ToArray();
+        scenarios.Should().HaveCount(7, "all seven required scene release SLO scenarios must be defined");
+
+        var referencedSeries = scenarios
+            .SelectMany(scenario => scenario.GetProperty("metrics").EnumerateArray())
+            .Select(item => item.GetString() ?? string.Empty)
+            .ToArray();
+        referencedSeries.Should().NotBeEmpty();
+        referencedSeries.Where(series => !contractSeries.Contains(series)).Should().BeEmpty(
+            "every metric series referenced in eng/telemetry/scene-slo-scenarios.v1.json must exist in eng/telemetry/metric-name-contract.v1.json");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public void CommittedPromqlExpressions_OnlyReferenceSeriesTheServerExports()
     {
         // The consumer half of the guard. Renaming a series is only half a break; the other half is

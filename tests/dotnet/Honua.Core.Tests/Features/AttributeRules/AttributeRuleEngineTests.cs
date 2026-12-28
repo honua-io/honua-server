@@ -319,6 +319,35 @@ public sealed class AttributeRuleEngineTests
         result.Attributes["code"].Should().Be("AB");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Apply_ConstraintRule_ComparesTwoTextValuesAsTextNotNumbers()
+    {
+        var differentText = AttributeRuleExpression.Evaluate(
+            "$feature.code == '1'",
+            Attributes(("code", "01")),
+            expectBoolean: true);
+        differentText.Status.Should().Be(AttributeRuleExpressionStatus.Violated);
+
+        var sameText = AttributeRuleExpression.Evaluate(
+            "$feature.code == '01'",
+            Attributes(("code", "01")),
+            expectBoolean: true);
+        sameText.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+
+        var jsonText = AttributeRuleExpression.Evaluate(
+            "$feature.code != '1'",
+            Attributes(("code", System.Text.Json.JsonElement.Parse("\"01\""))),
+            expectBoolean: true);
+        jsonText.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+
+        var numericStillEqual = AttributeRuleExpression.Evaluate(
+            "$feature.count == 1.0",
+            Attributes(("count", 1)),
+            expectBoolean: true);
+        numericStillEqual.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+    }
+
     private static MetadataV2Object ResourceWithRules(params MetadataV2AttributeRule[] rules)
         => new()
         {

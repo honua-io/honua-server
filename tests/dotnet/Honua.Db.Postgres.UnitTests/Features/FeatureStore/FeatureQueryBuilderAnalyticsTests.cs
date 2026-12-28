@@ -320,7 +320,7 @@ public sealed class FeatureQueryBuilderAnalyticsTests
 
         result.Sql.Should().Contain("tile_membership");
         result.Sql.Should().Contain("generate_series");
-        result.Sql.Should().Contain("<= $2");
+        result.Sql.Should().Contain("ST_DWithin(p.geom_m, n.geom_m, $2)");
         result.Sql.Should().Contain("m2.objectid = m1.objectid");
         result.Sql.Should().Contain("cluster_walk");
         result.Sql.Should().Contain("ST_ClusterDBSCAN(geom_m");

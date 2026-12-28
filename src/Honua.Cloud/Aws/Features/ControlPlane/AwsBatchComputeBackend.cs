@@ -9,6 +9,7 @@ using Amazon.Runtime;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Logging;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
@@ -32,6 +33,8 @@ internal static class AwsBatchParameterKeys
     public const string JobDefinitionArnTierPrefix = JobDefinitionArn + ".";
 
     public const string EphemeralGib = "batch.ephemeral_gib";
+
+    public const string PricingModel = "batch.pricing_model";
 }
 
 // SubmitJob cannot override ephemeral storage, so each storage tier needs its own job definition.
@@ -201,6 +204,8 @@ internal sealed class AwsBatchExecutionOptions
 
     // Each job-definition ARN is stored as an entry value because a colon in an ARN is a configuration-path delimiter.
     public List<AwsBatchJobDefinitionContractOptions> JobDefinitions { get; set; } = [];
+
+    public AwsBatchPricingOptions Pricing { get; set; } = new();
 }
 
 internal sealed class AwsBatchJobDefinitionContractOptions
@@ -526,7 +531,8 @@ internal sealed partial class AwsBatchComputeBackend(
                 Status = ExecutionJobStatus.Queued,
                 ProviderOperationId = result.JobId,
                 ResolvedParameters = resolvedParameters,
-                Message = $"Submitted AWS Batch job '{result.JobName}' ({result.JobId}) to queue '{jobQueue}'."
+                Message = $"Submitted AWS Batch job '{result.JobName}' ({result.JobId}) to queue '{jobQueue}'.",
+                BatchTelemetry = AwsBatchRasterTelemetry.ForSubmission(job, options.Value, RasterBatchJobStatus.Submitted),
             };
         }
         catch (InvalidOperationException) when (job.Audit.CustomCodeOwnerScope is not null)
@@ -577,7 +583,8 @@ internal sealed partial class AwsBatchComputeBackend(
             {
                 Status = ExecutionJobStatus.Failed,
                 ProviderOperationId = null,
-                Message = "AWS Batch rejected job submission."
+                Message = "AWS Batch rejected job submission.",
+                BatchTelemetry = AwsBatchRasterTelemetry.ForSubmission(job, options.Value, RasterBatchJobStatus.Failed),
             };
         }
     }
@@ -675,7 +682,8 @@ internal sealed partial class AwsBatchComputeBackend(
                 Status = mapped,
                 IsRetryable = !IsHarnessReportedFailure(job, state),
                 ProviderOperationId = providerId,
-                Message = message
+                Message = message,
+                BatchTelemetry = ObserveBatchTelemetry(job, state, mapped),
             };
         }
         catch (Exception ex) when (IsProviderRequestException(ex, cancellationToken))
@@ -809,7 +817,8 @@ internal sealed partial class AwsBatchComputeBackend(
                     && job.Spec.Parameters.TryGetValue("env.HONUA_JOB_ATTEMPT", out var preparedAttempt)
                     && int.TryParse(preparedAttempt, NumberStyles.None, CultureInfo.InvariantCulture, out var recoveredAttempt)
                     && recoveredAttempt == job.AttemptCount + 1 ? recoveredAttempt : null,
-                Message = $"Discovered AWS Batch job '{summary.JobId}' by name '{pendingJobName}' in state {summary.Status ?? "UNKNOWN"}."
+                Message = $"Discovered AWS Batch job '{summary.JobId}' by name '{pendingJobName}' in state {summary.Status ?? "UNKNOWN"}.",
+                BatchTelemetry = ObserveBatchTelemetry(job, summary, mapped),
             };
         }
         catch (Exception ex) when (IsProviderRequestException(ex, cancellationToken))
@@ -824,6 +833,18 @@ internal sealed partial class AwsBatchComputeBackend(
             };
         }
     }
+
+    private RasterBatchCostMetadata? ObserveBatchTelemetry(
+        ExecutionJobRecord job,
+        AwsBatchJobState state,
+        ExecutionJobStatus mappedStatus) => AwsBatchRasterTelemetry.ForObservation(new AwsBatchObservationTelemetryInput
+        {
+            Job = job,
+            State = state,
+            MappedStatus = mappedStatus,
+            Options = options.Value,
+            ObservedAt = DateTimeOffset.UtcNow,
+        });
 
     private static bool HasPendingDiscoveryExpired(ExecutionJobRecord job)
     {
@@ -894,7 +915,8 @@ internal sealed partial class AwsBatchComputeBackend(
                 {
                     Status = currentMapped,
                     ProviderOperationId = providerId,
-                    Message = BuildObservationMessage(state)
+                    Message = BuildObservationMessage(state),
+                    BatchTelemetry = ObserveBatchTelemetry(job, state, currentMapped),
                 };
             }
 
@@ -932,7 +954,8 @@ internal sealed partial class AwsBatchComputeBackend(
             {
                 Status = postMapped,
                 ProviderOperationId = providerId,
-                Message = message
+                Message = message,
+                BatchTelemetry = ObserveBatchTelemetry(job, postCancelState, postMapped),
             };
         }
         catch (Exception ex) when (IsProviderRequestException(ex, cancellationToken))

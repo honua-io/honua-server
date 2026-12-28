@@ -133,8 +133,7 @@ public class OracleFeatureQueryBuilderTests
 
         var result = OracleFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns);
 
-        Assert.Contains("ORDER BY \"name\" DESC, \"area\" ASC", result.Sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("\"OBJECTID\" ASC", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"name\" DESC, \"area\" ASC, \"OBJECTID\" ASC", result.Sql, StringComparison.Ordinal);
         Assert.Contains("FETCH NEXT :p1 ROWS ONLY", result.Sql, StringComparison.Ordinal);
     }
 
@@ -972,6 +971,30 @@ public class OracleFeatureQueryBuilderTests
         Assert.Contains(") OR \"area\" IN (:p1000, ", result.Sql, StringComparison.Ordinal);
         Assert.Contains(") OR \"area\" IN (:p2000, ", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain(":p999, :p1000", result.Sql, StringComparison.Ordinal);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildSelectQuery_PagedWithCallerOrderBy_AppendsPrimaryKeyTiebreaker()
+    {
+        var mapping = BuildMapping();
+        var pagedQuery = new FeatureQuery
+        {
+            OrderBy = [OrderByClause.Asc("name")],
+            Limit = 10,
+            Offset = 5
+        };
+
+        var paged = OracleFeatureQueryBuilder.BuildSelectQuery(mapping, pagedQuery, _attributeColumns);
+        Assert.Contains("ORDER BY \"name\" ASC, \"OBJECTID\" ASC OFFSET", paged.Sql, StringComparison.Ordinal);
+
+        var withPk = new FeatureQuery
+        {
+            OrderBy = [OrderByClause.Asc("name"), OrderByClause.Desc("objectid")],
+            Limit = 10
+        };
+        var withPkResult = OracleFeatureQueryBuilder.BuildSelectQuery(mapping, withPk, _attributeColumns);
+        Assert.Contains("ORDER BY \"name\" ASC, \"OBJECTID\" DESC OFFSET", withPkResult.Sql, StringComparison.Ordinal);
     }
 
     private static void AssertObjectIdParameters(ParameterizedQuery result, string inClause)
