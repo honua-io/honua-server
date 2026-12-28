@@ -147,10 +147,46 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
         IFeature feature,
         long[] counts)
     {
-        var concrete = feature as Feature ?? new Feature(feature.Geometry, feature.Attributes);
-        writers.GeoJson.Write(concrete, writers.Json);
-        counts[feature.Geometry is null ? 1 : 0]++;
-        return concrete;
+        Feature original;
+        Feature geoJson;
+        if (feature is GeoJsonFileFeature pair)
+        {
+            (original, geoJson) = (pair.Original, pair.Wgs84);
+        }
+        else
+        {
+            original = feature as Feature ?? new Feature(feature.Geometry, feature.Attributes);
+            geoJson = original;
+        }
+
+        writers.GeoJson.Write(geoJson, writers.Json);
+        counts[geoJson.Geometry is null ? 1 : 0]++;
+        return original;
+    }
+
+    private sealed class GeoJsonFileFeature(Feature original, Feature wgs84) : IFeature
+    {
+        public Feature Original { get; } = original;
+
+        public Feature Wgs84 { get; } = wgs84;
+
+        public NetTopologySuite.Geometries.Geometry? Geometry
+        {
+            get => Original.Geometry;
+            set => Original.Geometry = value;
+        }
+
+        public NetTopologySuite.Geometries.Envelope? BoundingBox
+        {
+            get => Original.BoundingBox;
+            set => Original.BoundingBox = value;
+        }
+
+        public IAttributesTable Attributes
+        {
+            get => Original.Attributes;
+            set => Original.Attributes = value;
+        }
     }
 
     private static async IAsyncEnumerable<IFeature> ReprojectToWgs84Async(
@@ -184,7 +220,8 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
                     $"GeoJSON output requires WGS 84 (EPSG:4326) coordinates and SRID {geometry.SRID} could not be transformed to EPSG:4326."));
             }
 
-            yield return new Feature(reprojected, feature.Attributes);
+            var original = feature as Feature ?? new Feature(feature.Geometry, feature.Attributes);
+            yield return new GeoJsonFileFeature(original, new Feature(reprojected, feature.Attributes));
         }
     }
 
