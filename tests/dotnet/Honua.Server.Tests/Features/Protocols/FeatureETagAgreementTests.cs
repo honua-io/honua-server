@@ -8,6 +8,8 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FluentAssertions;
+using Grpc.Net.Client;
+using Grpc.Net.Client.Web;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
@@ -15,14 +17,22 @@ using Honua.TestKit.Helpers;
 namespace Honua.Server.Tests.Features.Protocols;
 
 [Collection("Database")]
-[Protocol(TestProtocols.OgcApiFeatures, TestProtocols.ODataV4, TestProtocols.Wfs20)]
+[Protocol(TestProtocols.OgcApiFeatures, TestProtocols.ODataV4, TestProtocols.Wfs20, TestProtocols.Grpc, TestProtocols.FeatureServer)]
 public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip roundTrip)
     : IClassFixture<EditableLayerRoundTrip>, IDisposable
 {
     private readonly HttpClient _client = roundTrip.Host.CreateAdminClient();
     private readonly PublishedEditableLayer _layer = roundTrip.Layer;
+    private readonly GrpcChannel _grpcChannel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
+    {
+        HttpHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, roundTrip.Host.CreateHandler()),
+    });
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _grpcChannel.Dispose();
+        _client.Dispose();
+    }
 
     private string LocalTypeName => EditableLayerRoundTrip.LayerName.Replace(' ', '_');
 
@@ -40,22 +50,33 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
     [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
     [Endpoint("GET /odata/Layers({layerId})/Features({objectId})")]
     [Endpoint("GET /wfs")]
+    [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
+    [Endpoint("POST /rest/services/{serviceName}/FeatureServer/{layerId}/applyEdits")]
     public async Task GetFeature_SameStoredFeature_SharesOneETagThatEveryProtocolsWriteChanges()
     {
-        var (featureId, createdETag) = await CreateTaggedFeatureAsync("created");
-        var odataPath = $"/odata/Layers({await EditableLayerRoundTrip.FindODataLayerIdAsync(_client)})/Features({featureId})";
-        var wfsResourceId = await FindWfsResourceIdAsync(featureId);
-        var seen = new List<string> { await ReadSharedETagAsync(featureId, odataPath, wfsResourceId) };
-        createdETag.Should().Be(seen[0], "the tag a client gets for the feature it created is the one it can edit with");
+        var target = await CreateFeatureTargetAsync("created");
+        var seen = new List<string> { await ReadSharedETagAsync(target.FeatureId, target.ODataPath, target.WfsFid) };
+        target.CreatedETag.Should().Be(seen[0], "the tag a client gets for the feature it created is the one it can edit with");
 
-        await SendOkAsync(HttpMethod.Put, $"{ItemsPath}/{featureId}", GeoJson("through OGC API"));
-        seen.Add(await ReadSharedETagAsync(featureId, odataPath, wfsResourceId));
+        var ogcPutTag = await SendTaggedOkAsync(HttpMethod.Put, $"{ItemsPath}/{target.FeatureId}", GeoJson("through OGC API"));
+        var afterOgcPut = await ReadSharedETagAsync(target.FeatureId, target.ODataPath, target.WfsFid);
+        WithoutConfigurationGeneration(ogcPutTag).Should().Be(afterOgcPut);
+        seen.Add(afterOgcPut);
 
-        await SendOkAsync(HttpMethod.Patch, odataPath, Json("""{"Attributes":{"name":"through OData"}}"""));
-        seen.Add(await ReadSharedETagAsync(featureId, odataPath, wfsResourceId));
+        var odataPatchTag = await SendTaggedOkAsync(HttpMethod.Patch, target.ODataPath, Json("""{"Attributes":{"name":"through OData"}}"""));
+        var afterOdataPatch = await ReadSharedETagAsync(target.FeatureId, target.ODataPath, target.WfsFid);
+        odataPatchTag.Should().Be(afterOdataPatch);
+        seen.Add(afterOdataPatch);
 
-        await SendOkAsync(HttpMethod.Post, "/wfs", RenameTransaction(wfsResourceId, "through WFS"));
-        seen.Add(await ReadSharedETagAsync(featureId, odataPath, wfsResourceId));
+        await SendOkAsync(HttpMethod.Post, "/wfs", RenameTransaction(target.WfsFid, "through WFS"));
+        seen.Add(await ReadSharedETagAsync(target.FeatureId, target.ODataPath, target.WfsFid));
+
+        var numericId = long.Parse(target.FeatureId, CultureInfo.InvariantCulture);
+        await UpdateViaGrpcAsync(numericId, "through gRPC");
+        seen.Add(await ReadSharedETagAsync(target.FeatureId, target.ODataPath, target.WfsFid));
+
+        await UpdateViaGeoServicesAsync(numericId, "through GeoServices");
+        seen.Add(await ReadSharedETagAsync(target.FeatureId, target.ODataPath, target.WfsFid));
 
         seen.Should().OnlyHaveUniqueItems();
     }
@@ -87,10 +108,14 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
     private async Task<string> ReadSharedETagAsync(string featureId, string odataPath, string wfsResourceId)
     {
         var wfsItem = $"{GetFeaturePath}&RESOURCEID={Uri.EscapeDataString(wfsResourceId)}";
+        var (odataHeaderTag, odataBodyTag) = await ReadODataETagsAsync(odataPath);
         var tags = new Dictionary<string, string?>
         {
-            ["OGC API Features"] = WithoutConfigurationGeneration(await ReadETagAsync($"{ItemsPath}/{featureId}")),
-            ["OData"] = await ReadETagAsync(odataPath),
+            ["OGC API Features GeoJSON"] = WithoutConfigurationGeneration(await ReadETagAsync($"{ItemsPath}/{featureId}")),
+            ["OGC API Features GML"] = WithoutConfigurationGeneration(await ReadETagAsync($"{ItemsPath}/{featureId}?f=gml")),
+            ["OGC API Features CSV"] = WithoutConfigurationGeneration(await ReadETagAsync($"{ItemsPath}/{featureId}?f=csv")),
+            ["OData header"] = odataHeaderTag,
+            ["OData @odata.etag"] = odataBodyTag,
             ["WFS GML"] = await ReadETagAsync(wfsItem),
             ["WFS GML by filter"] = await ReadETagAsync($"{GetFeaturePath}&FILTER={Uri.EscapeDataString(ResourceIdFilter(wfsResourceId))}"),
             ["WFS GeoJSON"] = await ReadETagAsync($"{wfsItem}&OUTPUTFORMAT=application/json"),
@@ -98,7 +123,7 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
         };
         tags.Values.Should().NotContainNulls(Describe(tags));
         tags.Values.Distinct().Should().ContainSingle(Describe(tags));
-        return tags["OData"]!;
+        return tags["OData header"]!;
     }
 
     // protects=reading one feature for its ETag returns the GeoJSON a page of the same features returns; fails_when=coordinates, rounding, id or properties differ between the two reads; no_claim=output in another CRS

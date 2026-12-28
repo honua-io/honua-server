@@ -204,13 +204,14 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
             ? new GeoServicesSpatialReference { Wkid = srid, LatestWkid = srid }
             : null;
 
-        var effectiveGeometryLimits = GeometryOutputProcessor.ForGeometrySrid(
-            GeometryOutputProcessor.CreateEffectiveLimits(
-                _geometryLimits,
-                geometryPrecision,
-                maxAllowableOffset,
-                forceSimplify: maxAllowableOffset is > 0),
-            srid);
+        var effectiveGeometryLimits = GeometryOutputProcessor.CreateGeoServicesEffectiveLimits(
+            _geometryLimits,
+            new GeometryOutputProcessor.GeoServicesGeometryLimitOptions
+            {
+                PrecisionOverride = geometryPrecision,
+                MaxAllowableOffset = maxAllowableOffset,
+                GeometrySrid = srid
+            });
 
         var featuresByOriginId = new Dictionary<long, List<Feature>>();
 

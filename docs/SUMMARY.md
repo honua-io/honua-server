@@ -216,6 +216,8 @@
   - [GeocodeServer provider parity](reference/geocoding/geocode-server-parity.md)
 - [Data formats](reference/data-formats.md)
 - [CQL2 & filtering](reference/cql2-and-filtering.md)
+- [Per-layer permanent filters](reference/layer-permanent-filters.md)
+- [Published operation agent notes](reference/agent-notes/operations.md)
 - [Geoprocessing operations](reference/geoprocessing-operations.md)
 - [GP process release descriptor and lock](reference/gp-process-release.md)
 - [GP harness events](reference/gp-harness-events.v1.md)

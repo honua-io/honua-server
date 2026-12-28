@@ -234,6 +234,76 @@ public sealed class OData401Wave3RegressionTests
     }
 
     [UnitTest]
+    public void ODataFilter_NegatedInWithLongList_KeepsNullRowsAndAvoidsDepthLimit()
+    {
+        var service = CreateQueryService();
+        var values = string.Join(", ", Enumerable.Range(1, 80));
+        var rows = new[]
+        {
+            new Dictionary<string, object?> { ["a"] = 5 },
+            new Dictionary<string, object?> { ["a"] = 80 },
+            new Dictionary<string, object?> { ["a"] = 99 },
+            new Dictionary<string, object?> { ["a"] = null }
+        };
+
+        service.ApplyBasicFilter(rows, $"not (a in ({values}))")
+            .Select(r => r["a"])
+            .Should().BeEquivalentTo(new object?[] { 99, null });
+    }
+
+    [UnitTest]
+    public void ODataFilter_NegatedInWithNullLiteral_ExcludesNullRows()
+    {
+        var service = CreateQueryService();
+        var rows = new[]
+        {
+            new Dictionary<string, object?> { ["a"] = 1 },
+            new Dictionary<string, object?> { ["a"] = 5 },
+            new Dictionary<string, object?> { ["a"] = null }
+        };
+
+        service.ApplyBasicFilter(rows, "not (a in (1, 2, null))")
+            .Select(r => r["a"])
+            .Should().BeEquivalentTo(new object?[] { 5 });
+    }
+
+    [UnitTest]
+    public void ODataFilter_NegatedStringFunctions_LeaveOutNullRows()
+    {
+        var service = CreateQueryService();
+        var rows = new[]
+        {
+            new Dictionary<string, object?> { ["name"] = "alpha" },
+            new Dictionary<string, object?> { ["name"] = "beta" },
+            new Dictionary<string, object?> { ["name"] = null }
+        };
+
+        service.ApplyBasicFilter(rows, "not contains(name, 'alp')")
+            .Select(r => r["name"]).Should().BeEquivalentTo(new object?[] { "beta" });
+        service.ApplyBasicFilter(rows, "not startswith(name, 'alp')")
+            .Select(r => r["name"]).Should().BeEquivalentTo(new object?[] { "beta" });
+        service.ApplyBasicFilter(rows, "not endswith(name, 'pha')")
+            .Select(r => r["name"]).Should().BeEquivalentTo(new object?[] { "beta" });
+    }
+
+    [UnitTest]
+    public void ODataFilter_LengthOnNull_PropagatesNull()
+    {
+        var service = CreateQueryService();
+        var rows = new[]
+        {
+            new Dictionary<string, object?> { ["name"] = "alpha" },
+            new Dictionary<string, object?> { ["name"] = "" },
+            new Dictionary<string, object?> { ["name"] = null }
+        };
+
+        service.ApplyBasicFilter(rows, "length(name) eq null")
+            .Select(r => r["name"]).Should().BeEquivalentTo(new object?[] { null });
+        service.ApplyBasicFilter(rows, "not (length(name) eq 0)")
+            .Select(r => r["name"]).Should().BeEquivalentTo(new object?[] { "alpha", null });
+    }
+
+    [UnitTest]
     public void Ieee754Compatible_MediaTypeAndWriteParsing()
     {
         var context = new DefaultHttpContext();

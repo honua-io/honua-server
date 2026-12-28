@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Models;
@@ -58,7 +59,7 @@ internal static class ImageServerCogExport
             return null;
         }
 
-        var refusal = Refuse(context, request);
+        var (renderSpec, refusal) = ResolveRenderSpecAndRefusal(context, request, resolver!);
         if (refusal is not null)
         {
             return new ImageServerCogExportResult(null, refusal);
@@ -77,17 +78,18 @@ internal static class ImageServerCogExport
                 $"The export needs more than {MaxTiles} COG tile reads; request a smaller extent or size."));
         }
 
-        return await RenderCanvasAsync(context, (resolver!, canvas, request.Query), cancellationToken).ConfigureAwait(false);
+        return await RenderCanvasAsync(context, (resolver!, canvas, request.Query, renderSpec), cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<ImageServerCogExportResult> RenderCanvasAsync(
         HttpContext context,
-        (ICogTileResolver Resolver, CogCanvas Canvas, RasterQuery Query) plan,
+        (ICogTileResolver Resolver, CogCanvas Canvas, RasterQuery Query, RasterRenderSpec? RenderSpec) plan,
         CancellationToken cancellationToken)
     {
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(ImageServerCogExport).FullName!)
             ?? NullLogger.Instance;
-        var batch = await new CogTileSource(plan.Resolver, logger).ReadBatchAsync(plan.Canvas.Reads, cancellationToken).ConfigureAwait(false);
+        var source = new CogTileSource(plan.Resolver, logger) { RenderSpec = plan.RenderSpec };
+        var batch = await source.ReadBatchAsync(plan.Canvas.Reads, cancellationToken).ConfigureAwait(false);
         if (DescribeReadFailure(context, batch) is { } readError)
         {
             return new ImageServerCogExportResult(null, readError);
@@ -139,30 +141,82 @@ internal static class ImageServerCogExport
         return lockIds.Distinct().Where(byId.ContainsKey).Select(id => byId[id]).ToArray();
     }
 
-    private static IResult? Refuse(HttpContext context, ImageServerCogExportRequest request)
+    private static (RasterRenderSpec? RenderSpec, IResult? Refusal) ResolveRenderSpecAndRefusal(
+        HttpContext context,
+        ImageServerCogExportRequest request,
+        ICogTileResolver resolver)
     {
         if (!ImageServerCogRasters.IsEntitled(context))
         {
-            return ImageServerCogRasters.PaymentRequired(context);
+            return (null, ImageServerCogRasters.PaymentRequired(context));
         }
 
-        var unsupported = Unsupported(request);
-        return unsupported is null ? null : StandardErrorHelpers.CreateNotImplemented(context, unsupported);
+        var (renderSpec, ruleRefusal) = TryMapCogRenderSpec(context, request, resolver);
+        if (ruleRefusal is not null)
+        {
+            return (null, ruleRefusal);
+        }
+
+        var unsupported = renderSpec is null
+            ? Unsupported(request)
+            : UnsupportedWithMappedRenderSpec(request);
+        return unsupported is null ? (renderSpec, null) : (null, StandardErrorHelpers.CreateNotImplemented(context, unsupported));
+    }
+
+    private static (RasterRenderSpec? Spec, IResult? Refusal) TryMapCogRenderSpec(
+        HttpContext context,
+        ImageServerCogExportRequest request,
+        ICogTileResolver resolver)
+    {
+        if (string.IsNullOrWhiteSpace(request.Request.RenderingRule)
+            || !string.IsNullOrWhiteSpace(request.Request.BandIds)
+            || resolver is not IRenderedCogTileResolver)
+        {
+            return (null, null);
+        }
+
+        var mapped = ImageServerRenderingRuleMapper.TryMapJson(request.Request.RenderingRule);
+        return mapped.Status switch
+        {
+            ImageServerRenderingRuleSpecStatus.Invalid =>
+                (null, StandardErrorHelpers.CreateBadRequest(context, mapped.Reason ?? "Invalid renderingRule.")),
+            ImageServerRenderingRuleSpecStatus.Mapped =>
+                (mapped.Spec is { IsDefault: false } spec ? spec : null, null),
+            _ =>
+                (null, StandardErrorHelpers.CreateNotImplemented(context, mapped.Reason ?? "renderingRule is not applied to cloud COG layers.")),
+        };
     }
 
     // The tile route hands out raw/jpeg tiles in Web Mercator, so that is what composes.
     internal static string? Unsupported(ImageServerCogExportRequest request)
     {
         var query = request.Query;
-        if (query.OutputFormat is not (RasterFormat.PNG or RasterFormat.JPEG))
-        {
-            return "Cloud COG layers export png or jpg; pixel blocks and TIFF read raster_data only.";
-        }
-
         if (query.Bands is { Length: > 0 } || query.Stretch is not null || query.Colormap is not null
             || query.BandArithmetic is not null || query.Terrain is not null || query.RenderingClip is not null)
         {
             return "renderingRule and bandIds are not applied to cloud COG layers.";
+        }
+
+        return UnsupportedFormatOrSrid(request);
+    }
+
+    private static string? UnsupportedWithMappedRenderSpec(ImageServerCogExportRequest request)
+    {
+        var query = request.Query;
+        if (!string.IsNullOrWhiteSpace(request.Request.BandIds) || query.Terrain is not null || query.RenderingClip is not null)
+        {
+            return "renderingRule and bandIds are not applied to cloud COG layers.";
+        }
+
+        return UnsupportedFormatOrSrid(request);
+    }
+
+    private static string? UnsupportedFormatOrSrid(ImageServerCogExportRequest request)
+    {
+        var query = request.Query;
+        if (query.OutputFormat is not (RasterFormat.PNG or RasterFormat.JPEG))
+        {
+            return "Cloud COG layers export png or jpg; pixel blocks and TIFF read raster_data only.";
         }
 
         var bboxSrid = SpatialReferenceHelpers.TryParseSrid(request.Request.BboxSr);
@@ -279,6 +333,8 @@ internal static class ImageServerCogExport
     {
         public RasterFormat? Format { get; init; }
 
+        public RasterRenderSpec? RenderSpec { get; init; }
+
         public async Task<ConcurrentDictionary<TileRead, TilePixels>> ReadAllAsync(IReadOnlyList<TileRead> reads, CancellationToken cancellationToken)
             => (await ReadBatchAsync(reads, cancellationToken).ConfigureAwait(false)).Tiles;
 
@@ -312,6 +368,12 @@ internal static class ImageServerCogExport
         private async Task<TilePixels?> TryReadAsync(TileBatchCollector collector, TileRead read, CancellationToken cancellationToken)
         {
             var metadata = read.Registration.Metadata!;
+            if (RenderSpec is { IsDefault: false } renderSpec && Resolver is IRenderedCogTileResolver renderedResolver)
+            {
+                return await TryReadRenderedAsync(collector, (read, renderedResolver, renderSpec), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             var format = Format ?? (metadata.Compression == "JPEG"
                 ? RasterFormat.JPEG
                 : CanDecodeRawSamples(metadata) ? RasterFormat.Raw : RasterFormat.PNG);
@@ -328,6 +390,34 @@ internal static class ImageServerCogExport
                 }
 
                 return result is { Data.Length: > 0 } found ? new TilePixels(found.Data, format) : null;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+            {
+                collector.RecordFailure(ex);
+                ImageServerLog.CogTileReadSkipped(Logger, ex, read.Registration.Id, read.Tile.Z, read.Tile.Y, read.Tile.X);
+                return null;
+            }
+        }
+
+        private async Task<TilePixels?> TryReadRenderedAsync(
+            TileBatchCollector collector,
+            (TileRead Read, IRenderedCogTileResolver Resolver, RasterRenderSpec Spec) target,
+            CancellationToken cancellationToken)
+        {
+            var read = target.Read;
+            try
+            {
+                var request = new RenderedCogTileRequest
+                {
+                    Registration = read.Registration,
+                    Level = read.Tile.Z,
+                    Row = read.Tile.Y,
+                    Col = read.Tile.X,
+                    Format = RasterFormat.PNG,
+                    RenderSpec = target.Spec,
+                };
+                var result = await target.Resolver.GetRenderedTileAsync(request, cancellationToken).ConfigureAwait(false);
+                return result is { Data.Length: > 0 } found ? new TilePixels(found.Data, RasterFormat.PNG) : null;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
             {

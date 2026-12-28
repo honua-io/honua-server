@@ -19,7 +19,7 @@ internal static partial class WmsRequestHandlers
     private const double HalfPixel = 0.5;
 
     // The point asked about, in the request CRS, with the size of one map pixel.
-    private readonly record struct WmsClick((double X, double Y) Point, (double Width, double Height) Pixel)
+    internal readonly record struct WmsClick((double X, double Y) Point, (double Width, double Height) Pixel)
     {
         private const double SmallestReach = 0.000001;
 
@@ -36,8 +36,22 @@ internal static partial class WmsRequestHandlers
                 return double.MaxValue;
             }
 
-            var toPixels = new AffineTransformation().Translate(-Point.X, -Point.Y).Scale(1 / Pixel.Width, 1 / Pixel.Height);
-            return toPixels.Transform(geometry).Distance(geometry.Factory.CreatePoint(new Coordinate(0, 0)));
+            if (!double.IsFinite(Pixel.Width) || Pixel.Width <= 0 ||
+                !double.IsFinite(Pixel.Height) || Pixel.Height <= 0)
+            {
+                return double.MaxValue;
+            }
+
+            var scaleX = 1 / Pixel.Width;
+            var scaleY = 1 / Pixel.Height;
+            if (!double.IsFinite(scaleX) || !double.IsFinite(scaleY))
+            {
+                return double.MaxValue;
+            }
+
+            var toPixels = new AffineTransformation().Translate(-Point.X, -Point.Y).Scale(scaleX, scaleY);
+            var distance = toPixels.Transform(geometry).Distance(geometry.Factory.CreatePoint(new Coordinate(0, 0)));
+            return double.IsFinite(distance) ? distance : double.MaxValue;
         }
     }
 

@@ -3,25 +3,25 @@
 
 -- Pure-SQL reproducible answer key for the geoprocessing conformance matrix (sdk_conformance_gp).
 
-CREATE FUNCTION pg_temp.gp_ids_sha256(ids bigint[]) RETURNS text
+CREATE OR REPLACE FUNCTION pg_temp.gp_ids_sha256(ids bigint[]) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
     SELECT encode(sha256(convert_to(COALESCE(string_agg(id::text, ',' ORDER BY id), ''), 'UTF8')), 'hex')
     FROM unnest(ids) AS id
 $$;
 
-CREATE FUNCTION pg_temp.gp_summary(ids bigint[]) RETURNS jsonb
+CREATE OR REPLACE FUNCTION pg_temp.gp_summary(ids bigint[]) RETURNS jsonb
 LANGUAGE sql IMMUTABLE AS $$
     SELECT jsonb_build_object(
         'count', COALESCE(array_length(ids, 1), 0),
         'idsSha256', pg_temp.gp_ids_sha256(ids))
 $$;
 
-CREATE FUNCTION pg_temp.gp_empty() RETURNS jsonb
+CREATE OR REPLACE FUNCTION pg_temp.gp_empty() RETURNS jsonb
 LANGUAGE sql IMMUTABLE AS $$
     SELECT pg_temp.gp_summary(ARRAY[]::bigint[])
 $$;
 
-CREATE TEMPORARY VIEW gp_answer_key AS
+CREATE OR REPLACE TEMPORARY VIEW gp_answer_key AS
 SELECT jsonb_build_object(
     'keyVersion', 1,
     'service', jsonb_build_object(
@@ -32,6 +32,16 @@ SELECT jsonb_build_object(
             FROM honua.service_layers AS sl
             JOIN honua.layers AS l USING (layer_id)
             WHERE sl.service_name = 'sdk_conformance_gp')),
+    'layers', jsonb_build_object(
+        'gp_points', jsonb_build_object(
+            'storedCount', (SELECT count(*) FROM honua.features WHERE layer_id = 72101),
+            'count', (SELECT count(*) FROM honua.features WHERE layer_id = 72101 AND attributes ->> 'visibility' = 'public')),
+        'gp_zones_utm', jsonb_build_object(
+            'count', (SELECT count(*) FROM honua.features WHERE layer_id = 72102)),
+        'gp_zones_north_first', jsonb_build_object(
+            'count', (SELECT count(*) FROM honua.features WHERE layer_id = 72103)),
+        'gp_editable', jsonb_build_object(
+            'count', (SELECT count(*) FROM honua.features WHERE layer_id = 72104))),
     'tools', jsonb_build_object(
         'bufferAggregate', jsonb_build_object(
             'filtered', (
@@ -42,7 +52,7 @@ SELECT jsonb_build_object(
                   AND (attributes ->> 'amount')::bigint >= 40),
             'projected', (
                 SELECT jsonb_build_object(
-                    'count', count(DISTINCT (attributes ->> 'active')::boolean),
+                    'count', count(*),
                     'groups', jsonb_agg(jsonb_build_object('active', active, 'rowCount', row_count) ORDER BY active))
                 FROM (
                     SELECT (attributes ->> 'active')::boolean AS active, count(*) AS row_count

@@ -132,9 +132,9 @@ Use the current draft generation and preserve unrelated edits. “Make the impor
 
 Ask for the outcome in GIS terms: “Map these parcels by zoning, keep the existing overlays, show a legend, and save a version I can reopen. Tell me which checks passed before publishing.” The agent resolves the selected Layers and styling fields rather than asking you to supply internal identifiers.
 
-For a Map using Catalog Layers, the agent copies the discovered `studioSourceId` from `honua_list_layers` or `honua_describe_layer` into the drawing layer's `sourceId`. The drawing layer's own `id` identifies that presentation within the map. Ordinary catalog editing does not require portable `sourceBindings` or a `mapSpec` export; those and supported inline overrides are separate source mechanisms. Discovery leaves data access subject to the current caller's permissions.
+For a Map using Catalog Layers, the agent discovers readable layers with `honua_list_layers` and `honua_describe_layer`, binds their canonical service and layer identifiers into the map document, and leaves data access subject to the current caller's permissions.
 
-`honua_studio_validate_draft` checks structure, and `honua_studio_preview_draft` returns a plan. Source access and canvas rendering remain unverified after either result. A `honua_render_map` image previews the requested Layers, independently of the saved Studio Map. The visual preview action above requires an actual Studio canvas or another supported consumer of that exact Map; it has no equivalent MCP render call.
+`honua_render_map` renders a server-side PNG preview of the requested Layers so you can inspect ordering, styling, and extent before publishing. Publish the checked map document through `honua_publish_map`, which files a governed proposal for human approval in Console before activating the hosted route.
 
 Preview the result with the real renderer. Check all layers, ordering, labels, legend, attribution, and useful extent. A blank map could be a legitimate empty selection or a broken dependency; establish which.
 

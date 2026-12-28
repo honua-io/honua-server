@@ -23,7 +23,7 @@ from json_schema import canonical, load_json, schema_errors  # noqa: E402
 SCENARIOS = load_json((SUITE_DIR / "scenarios.v1.json").read_text(encoding="utf-8"))
 SCHEMA = load_json((SUITE_DIR / "scenarios.schema.json").read_text(encoding="utf-8"))
 EXPECTED_IDS = (
-    [f"R{number:02}" for number in range(1, 22)]
+    [f"R{number:02}" for number in range(1, 32)]
     + [f"U{number:02}" for number in range(1, 5)]
     + [f"W{number:02}" for number in range(1, 11)])
 
@@ -284,6 +284,17 @@ class ScenarioListTests(unittest.TestCase):
         literals = {check["actual"]: check["expected"]["value"] for check in attachments["assertions"]}
         self.assertEqual(hashlib.sha256(payload).hexdigest(), literals["downloadSha256"])
         self.assertEqual(len(payload), literals["downloadSize"])
+
+    def test_w10_states_the_reconnect_attempt_count_setting(self):
+        steps = " ".join(scenario_by_id("W10")["steps"]).lower()
+        self.assertIn("reconnect-attempt count", steps)
+        self.assertIn("6", steps)
+
+    def test_every_gp_matrix_tool_has_a_scenario_row(self):
+        matrix = load_json((SUITE_DIR / "gp_matrix.v1.json").read_text(encoding="utf-8"))
+        matrix_tools = [tool["processId"] for tool in matrix["tools"]]
+        scenario_tools = [scenario["processId"] for scenario in SCENARIOS["scenarios"] if "processId" in scenario]
+        self.assertEqual(matrix_tools, scenario_tools)
 
 
 if __name__ == "__main__":

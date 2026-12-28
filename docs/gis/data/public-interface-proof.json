@@ -3240,9 +3240,9 @@
         {
           "proofClass": "scenario-depth",
           "proofMechanism": "Drive-time areas over the pgRouting fixture road network contain the vertices reachable within each time or distance limit and exclude the unreachable ones.",
-          "executionLane": "nightly:routing-nightly",
+          "executionLane": "weekly:routing-weekly",
           "evidenceLocations": [
-            ".github/workflows/routing-nightly.yml",
+            ".github/workflows/routing-weekly.yml",
             "tests/dotnet/Honua.Server.Tests/Routing/TravelTimeAreaPgRoutingTests.cs"
           ],
           "ownerRepo": "honua-server",

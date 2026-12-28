@@ -694,6 +694,15 @@ internal sealed partial class MetadataReleaseReconciler(
 
         [LoggerMessage(9127, LogLevel.Warning, "Metadata release reconciliation for operation {OperationId} hit a transient failure ({ExceptionType}); deferring to the next cycle.")]
         public static partial void MetadataReleaseDeferred(ILogger logger, string operationId, string exceptionType);
+
+        [LoggerMessage(9128, LogLevel.Warning, "Data-populate job failed before activation for metadata release {OperationId}")]
+        public static partial void MetadataReleaseDataJobFailed(ILogger logger, string operationId, Exception exception);
+
+        [LoggerMessage(9129, LogLevel.Warning, "Candidate smoke check threw for metadata release {OperationId}")]
+        public static partial void MetadataReleaseCandidateSmokeFailed(ILogger logger, string operationId, Exception exception);
+
+        [LoggerMessage(9132, LogLevel.Warning, "Smoke check threw after activation of revision {Revision} for metadata release {OperationId}")]
+        public static partial void MetadataReleaseSmokeThrew(ILogger logger, string operationId, long revision, Exception exception);
     }
 
     internal static partial class BackgroundLog

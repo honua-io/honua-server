@@ -28,7 +28,16 @@ ANSWER_KEY = {"layers": {
     "swap_alpha": {"count": 12, "idsSha256": "alpha", "storedId": 72010, "serviceLayerIndex": 72011},
     "swap_beta": {"count": 7, "idsSha256": "beta", "storedId": 72011, "serviceLayerIndex": 72010}},
     "queries": {"group3InView": {"idsSha256": "view"},
-                "largeAmounts": {"count": 300, "idsSha256": "large", "matchingIds": [5, 6]}}}
+                "largeAmounts": {"count": 300, "idsSha256": "large", "matchingIds": [5, 6]}},
+    "gpMatrix": {"tools": {
+        "bufferAggregate": {
+            "filtered": {"count": 21, "idsSha256": "buf-filtered"},
+            "projected": {"count": 2, "groups": [{"active": False, "rowCount": 3}, {"active": True, "rowCount": 3}]}},
+        "spatialJoin": {
+            "activeCarried": {"count": 18, "idsSha256": "join-ids",
+                              "carried": [{"objectid": 721100001, "zone_code": "Z1", "zone_label": "Zone 1"}]}},
+        "calculateField": {
+            "openSelected": {"count": 2, "idsSha256": "calc-ids", "updatedAmountSum": 70}}}}}
 
 DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE = {
     "saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250, "loadedAmountSum": 900,
@@ -131,6 +140,23 @@ class AlternativeOutcomeTests(unittest.TestCase):
                 ("refusal", "none"), ("rowCount", count), ("idsSha256", sha)]))
             wrong_layer = {"refusal": "none", "rowCount": other_data["count"], "idsSha256": other_data["idsSha256"]}
             self.assertTrue(failures(scenario_by_id("R21"), ScenarioRun({"target": target}, wrong_layer, ANSWER_KEY)))
+
+    def test_geoprocessing_matrix_rows_check_answers_and_prompt_empty_results(self):
+        empty_hash = hashlib.sha256(b"").hexdigest()
+        empty_ok = {"emptyTypedResult": True, "emptyRowCount": 0, "emptyIdsSha256": empty_hash}
+        self.assert_outcomes("R22", OutcomeExpectation({}, {
+            "filteredCount": 21, "filteredIdsSha256": "buf-filtered", "projectedCount": 2,
+            "projectedGroups": [{"active": False, "rowCount": 3}, {"active": True, "rowCount": 3}], **empty_ok}, [
+            ("filteredCount", 20), ("filteredIdsSha256", "wrong"), ("projectedCount", 1),
+            ("projectedGroups", [{"active": True, "rowCount": 3}]),
+            ("emptyTypedResult", False), ("emptyRowCount", 1), ("emptyIdsSha256", "wrong")]))
+        self.assert_outcomes("R23", OutcomeExpectation({}, {
+            "rowCount": 18, "idsSha256": "join-ids",
+            "carried": [{"objectid": 721100001, "zone_code": "Z1", "zone_label": "Zone 1"}], **empty_ok}, [
+            ("rowCount", 0), ("carried", []), ("emptyTypedResult", False)]))
+        self.assert_outcomes("R31", OutcomeExpectation({}, {
+            "rowCount": 2, "idsSha256": "calc-ids", "updatedAmountSum": 70, **empty_ok}, [
+            ("rowCount", 0), ("updatedAmountSum", 60), ("emptyRowCount", 1)]))
 
     def test_a_collection_in_a_user_interface(self):
         collection = as_variant(scenario_by_id("R01"), scenario_by_id("R01")["variants"][0])

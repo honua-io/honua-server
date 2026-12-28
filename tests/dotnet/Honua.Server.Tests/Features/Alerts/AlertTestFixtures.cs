@@ -4,9 +4,11 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Alerts;
 using Honua.Alerts.Ops;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Alerts;
 
@@ -15,6 +17,56 @@ internal static partial class AlertTestFixtures
     public const string RoutableWebhookBaseUrl = "https://8.8.8.8";
 
     public const string HostnameWebhookBaseUrl = "https://alerts.example.test";
+
+    public static TheoryData<HttpStatusCode> EndpointRefusalStatusCodes =>
+        new()
+        {
+            HttpStatusCode.Unauthorized,
+            HttpStatusCode.Forbidden,
+            HttpStatusCode.NotFound,
+            HttpStatusCode.MethodNotAllowed,
+            HttpStatusCode.RequestTimeout,
+            HttpStatusCode.Gone,
+        };
+
+    public static TheoryData<HttpStatusCode> ClientRejectionStatusCodes =>
+        new()
+        {
+            HttpStatusCode.BadRequest,
+            HttpStatusCode.UnprocessableEntity,
+        };
+
+    public static async Task<AlertDeliveryResult> DeliverWithStatusAsync(
+        string clientName,
+        HttpStatusCode statusCode,
+        Func<IHttpClientFactory, Task<AlertDeliveryResult>> deliver)
+    {
+        var handler = new FakeHttpMessageHandler(statusCode);
+        using var client = new HttpClient(handler);
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(clientName).Returns(client);
+        return await deliver(factory);
+    }
+
+    public static async Task AssertRetryableFailureAsync(
+        string clientName,
+        HttpStatusCode statusCode,
+        Func<IHttpClientFactory, Task<AlertDeliveryResult>> deliver)
+    {
+        var result = await DeliverWithStatusAsync(clientName, statusCode, deliver);
+        Assert.False(result.Succeeded);
+        Assert.True(result.Retryable);
+    }
+
+    public static async Task AssertNonRetryableFailureAsync(
+        string clientName,
+        HttpStatusCode statusCode,
+        Func<IHttpClientFactory, Task<AlertDeliveryResult>> deliver)
+    {
+        var result = await DeliverWithStatusAsync(clientName, statusCode, deliver);
+        Assert.False(result.Succeeded);
+        Assert.False(result.Retryable);
+    }
 
     public static AlertDestinationGuard GuardWithUnavailableResolver()
         => new((_, _) => Task.FromException<IPAddress[]>(new SocketException((int)SocketError.TryAgain)));

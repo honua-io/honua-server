@@ -10,6 +10,7 @@ namespace Honua.Db.Oracle.Features.FeatureStore.Services;
 
 internal sealed class OracleSpatialMetadataProbe : IOracleSpatialMetadataProbe
 {
+    internal const int DefaultCommandTimeoutSeconds = 30;
     private readonly IOracleConnectionFactory _connectionFactory;
 
     public OracleSpatialMetadataProbe(IOracleConnectionFactory connectionFactory)
@@ -38,6 +39,7 @@ internal sealed class OracleSpatialMetadataProbe : IOracleSpatialMetadataProbe
 
         await using var command = connection.CreateCommand();
         command.BindByName = true;
+        command.CommandTimeout = DefaultCommandTimeoutSeconds;
         command.CommandText = BuildGeometryColumnTypeSql(includeOwner: !string.IsNullOrWhiteSpace(mapping.SchemaName));
         command.Parameters.Add(new OracleParameter("p_table", mapping.TableName));
         command.Parameters.Add(new OracleParameter("p_column", mapping.GeometryColumn));
@@ -72,6 +74,7 @@ internal sealed class OracleSpatialMetadataProbe : IOracleSpatialMetadataProbe
 
         await using var command = connection.CreateCommand();
         command.BindByName = true;
+        command.CommandTimeout = DefaultCommandTimeoutSeconds;
         command.CommandText = BuildArcSdeVersioningSql(includeOwner: !string.IsNullOrWhiteSpace(mapping.SchemaName));
         command.Parameters.Add(new OracleParameter("p_table", mapping.TableName));
         if (!string.IsNullOrWhiteSpace(mapping.SchemaName))

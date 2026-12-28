@@ -84,6 +84,124 @@ public sealed record MultidimensionalCoverageMetadata
     public required IReadOnlyList<MultidimensionalCoverageVariable> Variables { get; init; }
 
     public CoverageSampleStatistics? Statistics { get; init; }
+
+    public IReadOnlyList<MultidimensionalCoverageGroup>? Groups { get; init; }
+
+    public MultidimensionalCoverageConventions? Conventions { get; init; }
+
+    public IReadOnlyList<MultidimensionalCoverageOmission>? Omissions { get; init; }
+
+    public MultidimensionalDerivedZarrReference? DerivedZarr { get; init; }
+
+    public MultidimensionalCoverageProblem? LastScanProblem { get; init; }
+
+    public MultidimensionalCoverageProblem? DerivedZarrProblem { get; init; }
+
+    public string? LastScanJobId { get; init; }
+}
+
+public sealed record MultidimensionalCoverageGroup
+{
+    public required string Path { get; init; }
+
+    public required string Name { get; init; }
+
+    public string? ParentPath { get; init; }
+
+    public IReadOnlyList<MultidimensionalCoverageDimension> Dimensions { get; init; } = [];
+
+    public IReadOnlyList<string> Variables { get; init; } = [];
+
+    public IReadOnlyList<string> ChildGroups { get; init; } = [];
+}
+
+public sealed record MultidimensionalCoverageConventions
+{
+    public string? RawConventions { get; init; }
+
+    public string? CfVersion { get; init; }
+
+    public MultidimensionalCrsConvention? Crs { get; init; }
+
+    public MultidimensionalTemporalConvention? Temporal { get; init; }
+
+    public MultidimensionalVerticalConvention? Vertical { get; init; }
+}
+
+public sealed record MultidimensionalCrsConvention
+{
+    public int? Srid { get; init; }
+
+    public string? Authority { get; init; }
+
+    public string? Code { get; init; }
+
+    public string? Name { get; init; }
+
+    public string? Source { get; init; }
+
+    public string? GridMappingName { get; init; }
+
+    public string? WktSummary { get; init; }
+}
+
+public sealed record MultidimensionalTemporalConvention
+{
+    public string? CoordinateName { get; init; }
+
+    public string? Units { get; init; }
+
+    public string? Calendar { get; init; }
+
+    public string? StandardName { get; init; }
+}
+
+public sealed record MultidimensionalVerticalConvention
+{
+    public string? CoordinateName { get; init; }
+
+    public string? Units { get; init; }
+
+    public string? Positive { get; init; }
+
+    public string? StandardName { get; init; }
+}
+
+public sealed record MultidimensionalCoverageOmission
+{
+    public required string Code { get; init; }
+
+    public required string Category { get; init; }
+
+    public required string Target { get; init; }
+
+    public required string Reason { get; init; }
+}
+
+public sealed record MultidimensionalDerivedZarrReference
+{
+    public required long ZarrStoreId { get; init; }
+
+    public required string Version { get; init; }
+
+    public string? RootVersion { get; init; }
+
+    public string? ZarrFormat { get; init; }
+
+    public string? PrimaryVariable { get; init; }
+
+    public DateTimeOffset? RecordedAt { get; init; }
+}
+
+public sealed record MultidimensionalCoverageProblem
+{
+    public required string Code { get; init; }
+
+    public required string Title { get; init; }
+
+    public required string Detail { get; init; }
+
+    public string? ZarrReasonCode { get; init; }
 }
 
 public sealed record MultidimensionalCoverageVariable(
@@ -94,7 +212,12 @@ public sealed record MultidimensionalCoverageVariable(
     string? Units,
     string? LongName,
     string? StandardName,
-    double? NoData);
+    double? NoData)
+{
+    public string GroupPath { get; init; } = "/";
+
+    public string? FullName { get; init; }
+}
 
 public enum MultidimensionalAxisKind
 {

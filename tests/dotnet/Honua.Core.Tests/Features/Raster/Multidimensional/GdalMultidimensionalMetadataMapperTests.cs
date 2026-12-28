@@ -301,4 +301,117 @@ public sealed class GdalMultidimensionalMetadataMapperTests
         variable.DataType.Should().Be("Float64");
         variable.NoData.Should().BeNull("the stored sentinel is not a physical value");
     }
+
+    private const string NestedGroupsConventionsJson = """
+    {
+      "type": "group",
+      "name": "/",
+      "attributes": { "Conventions": "CF-1.8" },
+      "dimensions": [
+        { "name": "time", "full_name": "/time", "size": 2, "type": "TEMPORAL", "indexing_variable": { "time": { "full_name": "/time", "attributes": { "standard_name": "time", "calendar": "gregorian" }, "unit": "hours since 2024-01-01 00:00:00" } } },
+        { "name": "level", "full_name": "/level", "size": 3, "type": "VERTICAL", "direction": "DOWN", "indexing_variable": { "level": { "full_name": "/level", "attributes": { "standard_name": "air_pressure", "positive": "down" }, "unit": "hPa" } } },
+        { "name": "y", "full_name": "/y", "size": 4, "type": "HORIZONTAL_Y" },
+        { "name": "x", "full_name": "/x", "size": 4, "type": "HORIZONTAL_X" }
+      ],
+      "arrays": {
+        "crs": { "full_name": "/crs", "datatype": "Int32", "dimensions": [], "attributes": { "grid_mapping_name": "mercator" } },
+        "sst": {
+          "full_name": "/sst", "datatype": "Float32", "dimensions": ["/time", "/level", "/y", "/x"], "dimension_size": [2, 3, 4, 4],
+          "srs": { "wkt": "PROJCRS[\"WGS 84 / Pseudo-Mercator\",BASEGEOGCRS[\"WGS 84\"],ID[\"EPSG\",3857]]" },
+          "attributes": { "grid_mapping": "crs" }, "unit": "degC"
+        }
+      },
+      "groups": {
+        "diagnostics": {
+          "name": "diagnostics",
+          "arrays": {
+            "quality_flag": { "full_name": "/diagnostics/quality_flag", "datatype": "Int16", "dimensions": ["/time", "/y", "/x"], "dimension_size": [2, 4, 4], "block_size": [1, 4, 4] }
+          }
+        }
+      }
+    }
+    """;
+
+    [UnitTest]
+    public void Map_NestedGroupsAndConventions_ExtractsHierarchyCrsTemporalAndVerticalDetails()
+    {
+        var metadata = GdalMultidimensionalMetadataMapper.Map(
+            NestedGroupsConventionsJson, MultidimensionalCoverageFormat.NetCdf4, []);
+
+        metadata.Srid.Should().Be(3857);
+        metadata.Groups.Should().HaveCount(2);
+        metadata.Groups![0].Path.Should().Be("/");
+        metadata.Groups[0].ChildGroups.Should().Equal("/diagnostics");
+        metadata.Groups[1].Path.Should().Be("/diagnostics");
+        metadata.Groups[1].Variables.Should().Equal("quality_flag");
+        metadata.Variables.Select(v => v.FullName).Should().Equal("/sst", "/diagnostics/quality_flag");
+        metadata.Conventions!.CfVersion.Should().Be("1.8");
+        metadata.Conventions.Crs!.Authority.Should().Be("EPSG");
+        metadata.Conventions.Crs.Code.Should().Be("3857");
+        metadata.Conventions.Crs.GridMappingName.Should().Be("mercator");
+        metadata.Conventions.Temporal!.Calendar.Should().Be("gregorian");
+        metadata.Conventions.Vertical!.Positive.Should().Be("down");
+    }
+
+    [UnitTest]
+    public void Map_UnsupportedMeshConvention_ThrowsWithStableProblemCode()
+    {
+        const string json = """
+        {"type":"group","name":"/","attributes":{"Conventions":"CF-1.8 UGRID-1.0"},"arrays":{"mesh":{"datatype":"Float32","dimensions":["/node"],"dimension_size":[10]}}}
+        """;
+
+        var act = () => GdalMultidimensionalMetadataMapper.Map(json, MultidimensionalCoverageFormat.NetCdf4, []);
+
+        act.Should().Throw<MultidimensionalCoverageUnsupportedLayoutException>()
+            .Which.Code.Should().Be(MultidimensionalCoverageProblemCodes.UnsupportedConvention);
+    }
+
+    [UnitTest]
+    public void Map_UnsupportedDataTypeOnly_ThrowsWithStableProblemCode()
+    {
+        const string json = """
+        {"type":"group","name":"/","arrays":{"stations":{"datatype":{"type":"compound","name":"station_t"},"dimensions":["/n"],"dimension_size":[4]}}}
+        """;
+
+        var act = () => GdalMultidimensionalMetadataMapper.Map(json, MultidimensionalCoverageFormat.CloudOptimizedHdf5, []);
+
+        act.Should().Throw<MultidimensionalCoverageUnsupportedLayoutException>()
+            .Which.Code.Should().Be(MultidimensionalCoverageProblemCodes.UnsupportedDataType);
+    }
+
+    [UnitTest]
+    public void Map_MixedSupportedAndUnsupportedVariables_RecordsTypedOmissionForSkippedVariable()
+    {
+        const string json = """
+        {
+          "type": "group", "name": "/", "attributes": { "Conventions": "CF-1.8" },
+          "dimensions": [{ "name": "time", "full_name": "/time", "size": 2, "type": "TEMPORAL", "indexing_variable": { "time": { "full_name": "/time", "attributes": { "calendar": "360_day" }, "unit": "days since 2020-01-01" } } }],
+          "arrays": {
+            "sst": { "full_name": "/sst", "datatype": "Float32", "dimensions": ["/time"], "dimension_size": [2] },
+            "labels": { "full_name": "/labels", "datatype": "String", "dimensions": ["/time"], "dimension_size": [2] }
+          }
+        }
+        """;
+
+        var metadata = GdalMultidimensionalMetadataMapper.Map(json, MultidimensionalCoverageFormat.NetCdf4, []);
+
+        metadata.Variables.Should().ContainSingle().Which.Name.Should().Be("sst");
+        metadata.Omissions.Should().NotBeNull();
+        metadata.Omissions!.Select(o => o.Code).Should().Contain(["unsupported_variable_datatype", "non_gregorian_calendar"]);
+    }
+
+    [UnitTest]
+    public void Map_ExcessiveGroupNesting_ThrowsUnsupportedStructureProblemCode()
+    {
+        var nested = """{"name":"leaf","arrays":{"v":{"datatype":"Float32","dimensions":["/x"],"dimension_size":[2]}}}""";
+        for (var i = 0; i < 18; i++)
+        {
+            nested = "{\"name\":\"g" + i + "\",\"groups\":{\"g" + i + "\":" + nested + "}}";
+        }
+
+        var act = () => GdalMultidimensionalMetadataMapper.Map(nested, MultidimensionalCoverageFormat.CloudOptimizedHdf5, []);
+
+        act.Should().Throw<MultidimensionalCoverageUnsupportedLayoutException>()
+            .Which.Code.Should().Be(MultidimensionalCoverageProblemCodes.UnsupportedStructure);
+    }
 }

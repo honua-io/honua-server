@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Shared.Services;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Models;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -167,24 +168,26 @@ internal sealed partial class FeatureServerQueryHandler
                 [$"Unsupported classificationMethod '{methodName}'. Supported: esriClassifyEqualInterval, esriClassifyQuantile, esriClassifyNaturalBreaks, esriClassifyStandardDeviation."]);
         }
 
-        // Normalization is only meaningful when the renderer ratios two fields;
-        // computing the breaks over a normalized field requires materializing the
-        // ratio values which is out of scope for the statistics fast paths.
-        if (normalizationField is not null
-            && method is ClassificationMethod.Quantile or ClassificationMethod.NaturalBreaks)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Unsupported normalization",
-                ["normalizationField is only supported with esriClassifyEqualInterval or esriClassifyStandardDeviation."]);
-        }
-
         double[] breaks;
         double minValue;
         try
         {
-            (minValue, breaks) = await ComputeClassBreaksAsync(
-                layer, classificationField, fieldType, method, breakCount, cancellationToken)
-                .ConfigureAwait(false);
+            (minValue, breaks) = normalizationField is not null
+                ? await ComputeNormalizedClassBreaksAsync(
+                    layer,
+                    new NormalizedClassBreakSpec
+                    {
+                        ClassificationField = classificationField,
+                        NormalizationField = normalizationField,
+                        FieldType = fieldType,
+                        Method = method,
+                        BreakCount = breakCount
+                    },
+                    cancellationToken)
+                    .ConfigureAwait(false)
+                : await ComputeClassBreaksAsync(
+                    layer, classificationField, fieldType, method, breakCount, cancellationToken)
+                    .ConfigureAwait(false);
         }
         catch (InvalidOperationException ex) when (IsClientSafeInvalidOperation(ex))
         {
@@ -252,6 +255,7 @@ internal sealed partial class FeatureServerQueryHandler
         }
 
         var fields = new List<string>();
+        var typedFields = new List<(string Name, MetadataV2FieldType Type)>();
         foreach (var element in fieldsElement.EnumerateArray())
         {
             if (element.ValueKind != JsonValueKind.String)
@@ -262,7 +266,7 @@ internal sealed partial class FeatureServerQueryHandler
             }
 
             var fieldName = element.GetString();
-            if (string.IsNullOrWhiteSpace(fieldName) || !TryResolveField(layer.Context.Resource, fieldName, out _))
+            if (string.IsNullOrWhiteSpace(fieldName) || !TryResolveField(layer.Context.Resource, fieldName, out var resolvedType))
             {
                 return StandardErrorHelpers.CreateBadRequest(context,
                     "Invalid uniqueValueFields",
@@ -270,6 +274,7 @@ internal sealed partial class FeatureServerQueryHandler
             }
 
             fields.Add(fieldName);
+            typedFields.Add((fieldName, resolvedType));
         }
 
         if (fields.Count == 0 || fields.Count > MaxUniqueValueFields)
@@ -288,7 +293,7 @@ internal sealed partial class FeatureServerQueryHandler
         ImmutableArray<ImmutableArray<string?>> distinctRows;
         try
         {
-            distinctRows = await ComputeDistinctValuesAsync(layer, fields, cancellationToken).ConfigureAwait(false);
+            distinctRows = await ComputeDistinctValuesAsync(layer, typedFields, cancellationToken).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex) when (IsClientSafeInvalidOperation(ex))
         {
@@ -485,16 +490,16 @@ internal sealed partial class FeatureServerQueryHandler
     [RequiresPublishedLayerScope]
     private async Task<ImmutableArray<ImmutableArray<string?>>> ComputeDistinctValuesAsync(
         FilteredLayer layer,
-        List<string> fields,
+        List<(string Name, MetadataV2FieldType Type)> fields,
         CancellationToken cancellationToken)
     {
         var query = new FeatureQuery
         {
             Where = layer.Filter.Where,
             SqlFilter = layer.Filter.SqlFilter,
-            OutFields = [.. fields],
+            OutFields = [.. fields.Select(static f => f.Name)],
             Distinct = true,
-            OrderBy = [.. fields.Select(static f => new OrderByClause(f, ascending: true))],
+            OrderBy = [.. fields.Select(static f => new OrderByClause(f.Name, ascending: true))],
             // Providers that ignore Distinct return raw rows that are deduplicated
             // below; bound the scan so the request cannot materialize an
             // arbitrarily large layer in memory.
@@ -519,9 +524,11 @@ internal sealed partial class FeatureServerQueryHandler
         foreach (var feature in result.Items)
         {
             var row = ImmutableArray.CreateBuilder<string?>(fields.Count);
-            foreach (var field in fields)
+            foreach (var (fieldName, fieldType) in fields)
             {
-                row.Add(feature.Attributes.TryGetValue(field, out var raw) ? FormatValue(raw) : null);
+                row.Add(feature.Attributes.TryGetValue(fieldName, out var raw)
+                    ? FormatValueForField(raw, fieldType)
+                    : null);
             }
 
             var rowValues = row.ToImmutable();
@@ -537,6 +544,33 @@ internal sealed partial class FeatureServerQueryHandler
         }
 
         return rows.ToImmutable();
+    }
+
+    internal static string? FormatValueForField(object? value, MetadataV2FieldType fieldType)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        var wireValue = GeoServicesAttributeProjection.ToWireValue(value);
+        if (wireValue is null)
+        {
+            return null;
+        }
+
+        if (fieldType == MetadataV2FieldType.Boolean &&
+            GeoServicesFieldConventions.ConvertBooleanToSmallInteger(wireValue) is { } booleanSmallInt)
+        {
+            return booleanSmallInt.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (GeoServicesFieldConventions.TryConvertTemporalValue(wireValue, fieldType, out var temporalValue))
+        {
+            return FormatValue(temporalValue);
+        }
+
+        return FormatValue(wireValue);
     }
 
     internal static double[] BuildEqualIntervalBreaks(double min, double max, int breakCount)
@@ -855,7 +889,7 @@ internal sealed partial class FeatureServerQueryHandler
         return Math.Round(value, 4).ToString("0.####", CultureInfo.InvariantCulture);
     }
 
-    private enum ClassificationMethod
+    internal enum ClassificationMethod
     {
         EqualInterval,
         Quantile,

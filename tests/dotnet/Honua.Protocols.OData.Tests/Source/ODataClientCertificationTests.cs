@@ -55,15 +55,6 @@ public sealed class ODataClientCertificationTests : IClassFixture<ODataClientCer
             doc.RootElement.GetProperty("value").ValueKind.Should().Be(JsonValueKind.Array);
         });
 
-    [IntegrationTest(Skip = "In-process WebAppFixture host does not terminate TLS; TLS termination is exercised by the production deployment lane.")]
-    [Trait("CertId", "CERT-CONN-02")]
-    [Operation(Operations.GetMetadata)]
-    [Endpoint("GET /odata")]
-    public Task CertConn02_TlsHandshake()
-    {
-        return Task.CompletedTask;
-    }
-
     // ---------- AUTH ----------
 
     [IntegrationTest]

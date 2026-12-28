@@ -51,7 +51,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder
         var startSql = SqlNumber(start);
         var sizeSql = SqlNumber(size);
         var rowBinIndex = $"CAST(FLOOR(({valueExpr} - {startSql}) / {sizeSql}) AS BIGINT)";
-        var rangePredicate = string.Empty;
+        var rangePredicate = $" AND isfinite({valueExpr})";
         if (bin.IntervalEnd is { } end)
         {
             if (!double.IsFinite(end) || end <= start)
@@ -59,9 +59,15 @@ internal sealed partial class DuckDBFeatureQueryBuilder
                 throw new ArgumentOutOfRangeException(nameof(bin), end, "IntervalEnd must be a finite value greater than IntervalStart.");
             }
 
-            var lastBinIndex = Math.Max(0, (long)Math.Ceiling((end - start) / size) - 1);
+            var rawBins = Math.Ceiling((end - start) / size);
+            if (!double.IsFinite(rawBins) || rawBins >= long.MaxValue)
+            {
+                throw new ArgumentOutOfRangeException(nameof(bin), size, "IntervalSize produces a bin count that exceeds supported bounds.");
+            }
+
+            var lastBinIndex = Math.Max(0, (long)rawBins - 1);
             rowBinIndex = $"LEAST({rowBinIndex}, {lastBinIndex.ToString(CultureInfo.InvariantCulture)})";
-            rangePredicate = $" AND {valueExpr} >= {startSql} AND {valueExpr} <= {SqlNumber(end)}";
+            rangePredicate += $" AND {valueExpr} >= {startSql} AND {valueExpr} <= {SqlNumber(end)}";
         }
 
         var lowerBoundary = $"({startSql} + {RowBinIndexColumn} * {sizeSql})";

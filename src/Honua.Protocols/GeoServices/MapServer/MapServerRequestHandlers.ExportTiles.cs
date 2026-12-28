@@ -159,17 +159,26 @@ internal static partial class MapServerEndpoints
             async IAsyncEnumerable<TilePackageWriter.PackagedTile> RenderTilesAsync(
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
             {
+                var serviceSrid = plan.Service.ResolveSrid(plan.Layers.Select(static layer => layer.Layer.Resource));
+                var maxFeatures = plan.Service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
+                var visibleLayersByZoom = new Dictionary<int, RenderLayerDescriptor[]>();
                 foreach (var tile in plan.Tiles)
                 {
                     token.ThrowIfCancellationRequested();
+                    if (!visibleLayersByZoom.TryGetValue(tile.Z, out var visibleLayers))
+                    {
+                        visibleLayers = FilterRenderLayersForTileZoom(plan.RenderLayers, tile.Z);
+                        visibleLayersByZoom[tile.Z] = visibleLayers;
+                    }
+
                     var renderResult = await RenderRasterTileV2Async(
                         context,
-                        plan.Service.ResolveSrid(plan.Layers.Select(static layer => layer.Layer.Resource)),
-                        plan.RenderLayers,
+                        serviceSrid,
+                        visibleLayers,
                         tile.Z,
                         tile.Y,
                         tile.X,
-                        plan.Service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer,
+                        maxFeatures,
                         token).ConfigureAwait(false);
 
                     if (!renderResult.IsSuccess)

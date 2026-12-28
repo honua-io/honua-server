@@ -147,7 +147,10 @@ internal sealed class GeoServicesQueryParameterAdapter(
                 Hints = QueryHints.Create(
                     preferStreaming: (queryParams.ResultRecordCount ?? request.QueryLimits.MaxRecordCount) > DefaultLimits.DefaultResultCount,
                     enableCaching: true,
-                    requireExactCount: queryParams.ReturnCountOnly || queryParams.ReturnExtentOnly || queryParams.ReturnIdsOnly)
+                    requireExactCount: queryParams.ReturnCountOnly || queryParams.ReturnExtentOnly || queryParams.ReturnIdsOnly) with
+                {
+                    MaxOffset = request.QueryLimits.MaxOffset
+                }
             };
 
             return QueryAdapterResult.Success(unifiedQuery, metadata);

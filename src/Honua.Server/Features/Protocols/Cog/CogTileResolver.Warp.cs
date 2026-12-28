@@ -93,6 +93,13 @@ internal sealed partial class CogTileResolver
             return new CogStandaloneTileOutcome { AdmissionDenial = result.AdmissionDenial, Failure = result.Failure, ObjectETag = serve.Pinned.ETag };
         }
 
+        if (result.Block is { } emptyBlock && !HasAnyValidPixel(emptyBlock))
+        {
+            // A warped tile holding only masked, NoData, or non-finite pixels has no imagery
+            // here; leave it absent so an overlapping file underneath can draw instead.
+            return LogTileNotFound(serve);
+        }
+
         return result.Block is { } block
             && EncodeWarpedBlock(serve, block, (output.Format, output.Extent, cancellationToken)) is { } encoded
             ? new CogStandaloneTileOutcome
@@ -101,6 +108,30 @@ internal sealed partial class CogTileResolver
                 ObjectETag = serve.Pinned.ETag,
             }
             : LogTileNotFound(serve) with { ReadFailed = result.ReadFailed || result.Block is not null };
+    }
+
+    private static bool HasAnyValidPixel(RasterBlock block)
+    {
+        var hasNoData = block.NoData.HasValue && double.IsFinite(block.NoData.Value);
+        var noData = block.NoData.GetValueOrDefault();
+        for (var i = 0; i < block.Mask.Length; i++)
+        {
+            if (block.Mask[i] == 0)
+            {
+                continue;
+            }
+
+            for (var band = 0; band < block.Bands.Count; band++)
+            {
+                var value = block.Bands[band][i];
+                if (double.IsFinite(value) && (!hasNoData || !CogNoData.Matches(value, noData)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static (byte[] Data, string ContentType)? EncodeWarpedBlock(
