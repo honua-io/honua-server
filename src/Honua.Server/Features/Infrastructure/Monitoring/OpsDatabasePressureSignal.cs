@@ -93,5 +93,7 @@ internal sealed class OpsFindingsExtendedSignals
 
     public OpsFindingsCollectionLedger? CollectionLedger { get; init; }
 
+    public ServingResourceErrorTracker? ResourceErrors { get; init; }
+
     public TimeProvider? TimeProvider { get; init; }
 }

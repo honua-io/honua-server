@@ -81,7 +81,7 @@ internal sealed partial class CatalogActivationWatcher(
         var now = (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         if (now > watch.ActivatedAt + CatalogActivationErrorWatch.BakePeriod)
         {
-            await store.ExpireAsync(watch.Id, cancellationToken).ConfigureAwait(false);
+            await ExpireWatchAsync(scoped, (watch, now), cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -162,6 +162,34 @@ internal sealed partial class CatalogActivationWatcher(
 
         await store.CompletePurgeAsync(watch.Id, cancellationToken).ConfigureAwait(false);
         _nextPurgeAttempt.Remove(watch.Id);
+    }
+
+    private static async Task ExpireWatchAsync(
+        IServiceProvider scoped,
+        (CatalogActivationWatch Watch, DateTimeOffset Now) target,
+        CancellationToken cancellationToken)
+    {
+        var (watch, now) = target;
+        var store = scoped.GetRequiredService<ICatalogActivationWatchStore>();
+        if (scoped.GetService<IOpsHealthRollupStore>() is not { } health)
+        {
+            await store.ExpireAsync(watch.Id, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var rows = await health.ReadLatencyAsync(
+            OpsHealthRollupTier.OneMinute, watch.ActivatedAt.AddMinutes(-3), now, cancellationToken).ConfigureAwait(false);
+        var seconds = scoped.GetService<IOptions<TracingOptions>>()?.Value.ServingLatencyWindowSeconds ?? 300;
+        var evidence = new CatalogActivationEvidence(watch.ActivatedAt, TimeSpan.FromSeconds(seconds > 0 ? seconds : 300));
+        var coverage = CatalogActivationErrorWatch.MeasureCoverage(evidence, now, rows);
+        if (coverage.HadEnoughRequests)
+        {
+            await store.ExpireAsync(watch.Id, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var reason = $"Catalog revision {watch.Revision} watch ended without enough requests to compare (measured up to {coverage.MaxBeforeRequests} before and {coverage.MaxAfterRequests} after; need {CatalogActivationErrorWatch.MinimumSampleCount} each).";
+        await store.ExpireInsufficientTrafficAsync(watch.Id, reason, cancellationToken).ConfigureAwait(false);
     }
 
     // A quarter of the rollback's age, between one and thirty minutes: frequent while the rollback is

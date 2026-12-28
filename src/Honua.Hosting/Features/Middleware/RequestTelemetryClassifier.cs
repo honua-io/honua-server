@@ -183,6 +183,11 @@ internal static class RequestTelemetryClassifier
             return HonuaTelemetry.Protocols.ImageServer;
         }
 
+        if (value.Contains("/VectorTileServer", StringComparison.OrdinalIgnoreCase))
+        {
+            return HonuaTelemetry.Protocols.VectorTileServer;
+        }
+
         if (value.Contains("/MapServer", StringComparison.OrdinalIgnoreCase))
         {
             return HonuaTelemetry.Protocols.MapServer;

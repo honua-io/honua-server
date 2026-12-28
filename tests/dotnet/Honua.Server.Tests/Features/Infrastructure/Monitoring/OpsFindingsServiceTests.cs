@@ -1746,6 +1746,7 @@ public sealed partial class OpsFindingsServiceTests
                 DatabasePressureSignal = databasePressureSignal,
                 AdmissionGate = admissionGate,
                 RollupStore = rollupStore,
+                ResourceErrors = new ServingResourceErrorTracker(),
             });
 
     private static DeployPreflightSnapshot BuildDeploySnapshot(
