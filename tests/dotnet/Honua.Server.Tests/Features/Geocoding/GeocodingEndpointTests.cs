@@ -740,6 +740,10 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
         });
         using var suggestResponse = await client.PostAsync("/rest/services/GeocodeServer/suggest", suggestContent);
         Assert.Equal(HttpStatusCode.OK, suggestResponse.StatusCode);
+        using var suggestDoc = JsonDocument.Parse(await suggestResponse.Content.ReadAsStringAsync());
+        var suggestions = suggestDoc.RootElement.GetProperty("suggestions").EnumerateArray().ToArray();
+        Assert.NotEmpty(suggestions);
+        Assert.Equal("1600 Pennsylvania Ave NW", suggestions[0].GetProperty("text").GetString());
 
         using var reverseContent = new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -748,9 +752,21 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
         });
         using var reverseResponse = await client.PostAsync("/rest/services/GeocodeServer/reverseGeocode", reverseContent);
         Assert.Equal(HttpStatusCode.OK, reverseResponse.StatusCode);
+        using var reverseDoc = JsonDocument.Parse(await reverseResponse.Content.ReadAsStringAsync());
+        Assert.Equal("1600 Pennsylvania Ave NW", reverseDoc.RootElement.GetProperty("address").GetProperty("Match_addr").GetString());
+        Assert.Equal(-77.03655, reverseDoc.RootElement.GetProperty("location").GetProperty("x").GetDouble(), 5);
+        Assert.Equal(38.89768, reverseDoc.RootElement.GetProperty("location").GetProperty("y").GetDouble(), 5);
 
         using var gpMessagesResponse = await client.GetAsync("/rest/services/default/GPServer/Buffer/jobs/nonexistent/messages?f=json");
         Assert.NotEqual(HttpStatusCode.MethodNotAllowed, gpMessagesResponse.StatusCode);
+        var gpBody = await gpMessagesResponse.Content.ReadAsStringAsync();
+        Assert.NotEmpty(gpBody);
+        using var gpDoc = JsonDocument.Parse(gpBody);
+        Assert.True(gpDoc.RootElement.TryGetProperty("error", out var gpError) || gpDoc.RootElement.TryGetProperty("messages", out _));
+        if (gpDoc.RootElement.TryGetProperty("error", out gpError))
+        {
+            Assert.True(gpError.GetProperty("code").GetInt32() >= 400);
+        }
     }
 
     [IntegrationTest]

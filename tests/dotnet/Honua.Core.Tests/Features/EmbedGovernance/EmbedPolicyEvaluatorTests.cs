@@ -266,4 +266,21 @@ public sealed class EmbedPolicyEvaluatorTests
             key, new EmbedPolicyRequest { ServiceId = "services/Roads", ContentId = "layer-1", TenantId = "globex" })
             .Reason.Should().Be(EmbedPolicyDenyReason.TenantMismatch);
     }
+
+    [UnitTest]
+    public void EvaluateKeyAndOrigin_DeniesInactiveAndDisallowedOrigin()
+    {
+        var active = Key(new EmbedKeyScope { AllowedEmbedOrigins = ["https://app.example.com"] });
+        var revoked = Key(new EmbedKeyScope { AllowedEmbedOrigins = ["https://app.example.com"] }, revokedAt: _now);
+
+        EmbedPolicyEvaluator.EvaluateKeyAndOrigin(
+            active, new EmbedPolicyRequest { Origin = "https://app.example.com" }, _now)
+            .Allowed.Should().BeTrue();
+        EmbedPolicyEvaluator.EvaluateKeyAndOrigin(
+            active, new EmbedPolicyRequest { Origin = "https://evil.example.org" }, _now)
+            .Reason.Should().Be(EmbedPolicyDenyReason.OriginNotAllowed);
+        EmbedPolicyEvaluator.EvaluateKeyAndOrigin(
+            revoked, new EmbedPolicyRequest { Origin = "https://app.example.com" }, _now)
+            .Reason.Should().Be(EmbedPolicyDenyReason.KeyInactive);
+    }
 }

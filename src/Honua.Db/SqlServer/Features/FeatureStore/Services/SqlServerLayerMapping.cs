@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Db.SqlServer.Features.FeatureStore.Services;
 
@@ -22,6 +23,8 @@ internal sealed record SqlServerLayerMapping
     public string? GeometryColumn { get; init; }
 
     public int? Srid { get; init; }
+
+    public int? AdvertisedSrid { get; init; }
 
     public required SqlServerGeometryColumnType GeometryColumnType { get; init; }
 
@@ -49,13 +52,18 @@ internal sealed record SqlServerLayerMapping
         ? "geography"
         : "geometry";
 
+    public bool MatchesStorageSrid(int srid)
+        => Srid is int storageSrid
+            && SpatialReferenceExtensions.NormalizeWebMercatorSrid(storageSrid)
+               == SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid);
+
     public static SqlServerLayerMapping FromStorage(int layerId, LayerStorageMapping storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
         return FromStorage(layerId, storage.ToFeatureStorageMapping());
     }
 
-    public static SqlServerLayerMapping FromStorage(int layerId, FeatureStorageMapping storage)
+    public static SqlServerLayerMapping FromStorage(int layerId, FeatureStorageMapping storage, int? advertisedSrid = null)
     {
         ArgumentNullException.ThrowIfNull(storage);
 
@@ -106,6 +114,7 @@ internal sealed record SqlServerLayerMapping
             PrimaryKeyColumn = storage.PrimaryKeyColumn,
             GeometryColumn = storage.GeometryColumn,
             Srid = storage.StorageSrid,
+            AdvertisedSrid = advertisedSrid,
             GeometryColumnType = columnType
         };
     }

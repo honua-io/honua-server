@@ -16,6 +16,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SCHEMA_PATH = ROOT / "docs/developer/api-specs/agent-note.v1.schema.json"
 DEFAULT_MATRIX_PATH = ROOT / "docs/gis/data/capability-matrix.v1.json"
+DEFAULT_PUBLISHED_JSON = ROOT / "docs/reference/agent-notes/operations.v1.json"
+DEFAULT_PUBLISHED_MD = ROOT / "docs/reference/agent-notes/operations.md"
 
 NOTE_SCHEMA_CONST = "honua.agent-note/v1"
 NOTE_SCHEMA_ID = "https://honua.io/spec/agent-note/v1.schema.json"
@@ -26,6 +28,10 @@ MCP_URI_RE = re.compile(r"^honua://[A-Za-z0-9._/-]+$")
 FORBIDDEN_KEYS = {"authorization", "cookie", "x-api-key", "api_key", "token", "access_token", "secret"}
 REQUIRED_TOP_KEYS = {"schema", "kind", "id", "title", "source_catalog", "declared_capabilities", "stable_urls", "query_patterns", "caveats"}
 OPTIONAL_TOP_KEYS = {"layer_details", "operation_details"}
+OPERATION_TITLE_OVERRIDES = {
+    "identity.portal-sharing": "Portal Sharing Read Surface",
+    "identity.portal-token": "Portal Token Issuance",
+}
 
 
 def sha256_file(path: Path) -> str:
@@ -111,7 +117,7 @@ def _build_operation_note(entry: dict[str, Any], catalog: dict[str, str]) -> dic
         "schema": NOTE_SCHEMA_CONST,
         "kind": "operation",
         "id": key,
-        "title": entry.get("displayName") or key,
+        "title": OPERATION_TITLE_OVERRIDES.get(key) or entry.get("displayName") or key,
         "source_catalog": catalog,
         "declared_capabilities": _derive_declared_capabilities(entry),
         "stable_urls": {"metadata": f"/api/v1/capabilities/{safe_id}/agents", "mcp_resource": f"honua://operations/{safe_id}/agents"},
@@ -270,6 +276,95 @@ def render_markdown(note: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _render_operation_section(note: dict[str, Any]) -> list[str]:
+    caps = ", ".join(f"`{cap}`" for cap in note["declared_capabilities"])
+    lines = [
+        f"## `{note['id']}`",
+        "",
+        f"- Title: {note['title']}",
+        f"- Metadata path: `{note['stable_urls']['metadata']}`",
+        f"- MCP resource: `{note['stable_urls']['mcp_resource']}`",
+        f"- Declared capabilities: {caps}",
+    ]
+    if note["caveats"]:
+        lines.append(f"- Caveats: {' '.join(note['caveats'])}")
+    lines.append("")
+    return lines
+
+
+def render_operations_markdown(notes: list[dict[str, Any]]) -> str:
+    catalog = notes[0]["source_catalog"] if notes else {"path": "", "sha256": ""}
+    lines = [
+        "---",
+        "type: reference",
+        'title: "Published operation agent notes"',
+        'description: "Catalog-derived honua.agent-note/v1 operation notes generated from docs/gis/data/capability-matrix.v1.json."',
+        "---",
+        "# Published operation agent notes",
+        "",
+        "Derived mechanically from `docs/gis/data/capability-matrix.v1.json`. Do not hand-edit;",
+        "regenerate with `python3 scripts/ci/fixtures/generate_agent_notes.py --write-published`.",
+        "",
+        f"- Schema: `{NOTE_SCHEMA_CONST}`",
+        f"- Source catalog: `{catalog['path']}` (`{catalog['sha256']}`)",
+        f"- Operation count: {len(notes)}",
+        "- Machine-readable bundle: `docs/reference/agent-notes/operations.v1.json`",
+        "- Live per-layer notes: `GET /ogc/features/collections/{collectionId}/agents` and `honua://layers/{layerId}/agents`",
+        "- Live per-process notes: `GET /ogc/processes/processes/{processId}/agents` and `honua://operations/{operationId}/agents`",
+        "",
+    ]
+    for note in notes:
+        lines.extend(_render_operation_section(note))
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def write_published_notes(
+    matrix_path: Path = DEFAULT_MATRIX_PATH,
+    json_path: Path = DEFAULT_PUBLISHED_JSON,
+    md_path: Path = DEFAULT_PUBLISHED_MD,
+) -> list[dict[str, Any]]:
+    notes = generate_operation_notes(matrix_path)
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(json.dumps(notes, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    md_path.write_text(render_operations_markdown(notes), encoding="utf-8")
+    return notes
+
+
+def _check_published_entry_parity(note: dict[str, Any], expected_by_id: dict[str, dict[str, Any]]) -> None:
+    validate_note(note)
+    if note["kind"] != "operation":
+        raise ValueError("published note must have kind='operation'")
+    key = note["operation_details"]["capability_key"]
+    if key not in expected_by_id:
+        raise ValueError(f"unknown capability_key in capability matrix: {key}")
+    expected = expected_by_id[key]
+    for field in ("id", "title", "declared_capabilities", "stable_urls", "query_patterns", "caveats", "operation_details"):
+        if note[field] != expected[field]:
+            raise ValueError(f"{field} drifted for {key}")
+
+
+def check_published_notes(
+    matrix_path: Path = DEFAULT_MATRIX_PATH,
+    json_path: Path = DEFAULT_PUBLISHED_JSON,
+    md_path: Path = DEFAULT_PUBLISHED_MD,
+) -> int:
+    if not json_path.is_file() or not md_path.is_file():
+        raise ValueError(f"published agent note artifacts missing: {json_path} / {md_path}")
+    committed = json.loads(json_path.read_text(encoding="utf-8"))
+    if not isinstance(committed, list) or not committed:
+        raise ValueError("published operations.v1.json must be a non-empty JSON array")
+    expected = generate_operation_notes(matrix_path)
+    expected_by_id = {n["id"]: n for n in expected}
+    for note in committed:
+        _check_published_entry_parity(note, expected_by_id)
+    if [n["id"] for n in committed] != [n["id"] for n in expected]:
+        raise ValueError("published operation agent notes set drifted from capability matrix")
+    if md_path.read_text(encoding="utf-8") != render_operations_markdown(committed):
+        raise ValueError("published operations.md drifted from published operations.v1.json")
+    return len(committed)
+
+
 def _sample_layer_note() -> dict[str, Any]:
     return {
         "schema": NOTE_SCHEMA_CONST, "kind": "layer", "id": "critical_facilities", "title": "Critical Facilities",
@@ -354,12 +449,50 @@ class AgentNoteContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown note properties"):
             validate_note(note)
 
+    def test_published_notes_roundtrip_and_rejects_drift(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            json_out = Path(tmp) / "operations.v1.json"
+            md_out = Path(tmp) / "operations.md"
+            written = write_published_notes(DEFAULT_MATRIX_PATH, json_out, md_out)
+            self.assertEqual(check_published_notes(DEFAULT_MATRIX_PATH, json_out, md_out), len(written))
+
+            drifted = json.loads(json_out.read_text(encoding="utf-8"))
+            drifted[0]["declared_capabilities"].append("Create")
+            json_out.write_text(json.dumps(drifted, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "declared_capabilities drifted"):
+                check_published_notes(DEFAULT_MATRIX_PATH, json_out, md_out)
+
+
+def _run_cli(args: argparse.Namespace) -> int:
+    validate_schema_file(args.schema)
+    if args.write_published:
+        notes = write_published_notes(args.matrix, args.published_json, args.published_md)
+        print(f"OK: wrote {len(notes)} published operation agent notes to {args.published_json} and {args.published_md}.")
+        return 0
+    if args.check_published:
+        count = check_published_notes(args.matrix, args.published_json, args.published_md)
+        print(f"OK: verified {count} published operation agent notes with zero drift.")
+        return 0
+    notes = generate_operation_notes(args.matrix)
+    for note in notes:
+        check_operation_drift(note, args.matrix)
+    if args.output is not None:
+        args.output.write_text(json.dumps(notes, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"OK: generated and verified {len(notes)} operation agent notes with zero drift.")
+    return 0
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA_PATH)
     parser.add_argument("--matrix", type=Path, default=DEFAULT_MATRIX_PATH)
     parser.add_argument("--output", type=Path, help="Optional JSON output path for generated operation notes.")
+    parser.add_argument("--published-json", type=Path, default=DEFAULT_PUBLISHED_JSON)
+    parser.add_argument("--published-md", type=Path, default=DEFAULT_PUBLISHED_MD)
+    parser.add_argument("--write-published", action="store_true", help="Write committed published operation notes.")
+    parser.add_argument("--check-published", action="store_true", help="Verify committed published operation notes have zero drift.")
     parser.add_argument("--test", action="store_true", help="Run built-in unittest suite.")
     args = parser.parse_args()
 
@@ -369,14 +502,7 @@ def main() -> int:
         return 0 if result.wasSuccessful() else 1
 
     try:
-        validate_schema_file(args.schema)
-        notes = generate_operation_notes(args.matrix)
-        for note in notes:
-            check_operation_drift(note, args.matrix)
-        if args.output is not None:
-            args.output.write_text(json.dumps(notes, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(f"OK: generated and verified {len(notes)} operation agent notes with zero drift.")
-        return 0
+        return _run_cli(args)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

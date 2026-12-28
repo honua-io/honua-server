@@ -101,6 +101,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return discoveredGeometryColumn;
     }
 
+    internal static string? CanonicalizeGeometryColumn(string? requestedGeometryColumn, TableInfo tableInfo)
+    {
+        if (string.IsNullOrWhiteSpace(requestedGeometryColumn))
+        {
+            return tableInfo.GeometryColumn;
+        }
+
+        var trimmed = requestedGeometryColumn.Trim();
+        if (!string.IsNullOrWhiteSpace(tableInfo.GeometryColumn) &&
+            string.Equals(tableInfo.GeometryColumn, trimmed, StringComparison.OrdinalIgnoreCase))
+        {
+            return tableInfo.GeometryColumn;
+        }
+
+        return trimmed;
+    }
+
     private static string? ResolveGeometryTypeForValidation(
         TableInfo tableInfo,
         List<TablePublishValidationCheck> checks)

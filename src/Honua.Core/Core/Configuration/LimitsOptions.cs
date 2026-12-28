@@ -88,7 +88,7 @@ public class QueryLimits
     [Range(1, 50)]
     public int MaxFilterDepth { get; set; } = 10;
 
-    [Range(0, 1000000)]
+    [Range(0, int.MaxValue)]
     public int MaxOffset { get; set; } = 1000000;
 
     [Range(100, 10000)]

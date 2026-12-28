@@ -162,6 +162,58 @@ def stale_part(gap: dict[str, Any], outcomes: Outcomes) -> str | None:
     return ", ".join(name for name in gap.get("observations", []) if name not in failing)
 
 
+def _gp_matrix_scenario_problems(suite: Suite, required_processes: list[str]) -> Iterator[str]:
+    scenarios_by_process: dict[str, dict[str, Any]] = {}
+    for scenario in suite.scenarios["scenarios"]:
+        process_id = scenario.get("processId")
+        if process_id is None:
+            continue
+        if process_id in scenarios_by_process:
+            yield f"geoprocessing matrix process {process_id} is listed more than once in scenarios.v1.json"
+        scenarios_by_process[process_id] = scenario
+
+    for process_id in required_processes:
+        scenario = scenarios_by_process.get(process_id)
+        if scenario is None:
+            yield f"geoprocessing matrix tool {process_id} has no scenario row in scenarios.v1.json"
+        elif "ogc-processes" not in scenario["appliesTo"]["transports"]:
+            yield f"scenario {scenario['id']} for {process_id} does not run on ogc-processes"
+
+
+def _gp_matrix_sdk_problems(suite: Suite, required_processes: list[str]) -> Iterator[str]:
+    matrix_sdks = suite.gp_matrix.get("sdks", {})
+    for sdk, support in suite.sdks.items():
+        sdk_matrix, expected_matrix = support.get("geoprocessingMatrix"), matrix_sdks.get(sdk)
+        if sdk_matrix is None:
+            yield f"sdks.v1.json does not state geoprocessingMatrix for {sdk}"
+            continue
+        if expected_matrix is None or sdk_matrix["required"] != expected_matrix["required"]:
+            yield f"sdks.v1.json disagrees with gp_matrix.v1.json on whether {sdk} runs the geoprocessing matrix"
+            continue
+        if not sdk_matrix["required"]:
+            if not sdk_matrix.get("reason"):
+                yield f"sdks.v1.json marks {sdk} optional for geoprocessingMatrix without a reason"
+            if "ogc-processes" not in support.get("notApplicable", {}):
+                yield f"sdks.v1.json marks {sdk} optional for geoprocessingMatrix without ogc-processes in notApplicable"
+            continue
+        if "ogc-processes" not in support["readPaths"]:
+            yield f"sdks.v1.json requires {sdk} to run geoprocessingMatrix without ogc-processes in readPaths"
+            continue
+        sdk_processes = {case.scenario.get("processId") for case in cases_for(suite, sdk) if case.transport == "ogc-processes"}
+        for process_id in required_processes:
+            if process_id not in sdk_processes:
+                yield f"{sdk} is required to run geoprocessing matrix tool {process_id} but no case applies"
+
+
+def gp_matrix_problems(suite: Suite) -> Iterator[str]:
+    """Verify every layer-aware geoprocessing matrix tool row exists in scenarios and sdks.v1.json."""
+    if suite.gp_matrix is None:
+        return
+    required_processes = [tool["processId"] for tool in suite.gp_matrix["tools"]]
+    yield from _gp_matrix_scenario_problems(suite, required_processes)
+    yield from _gp_matrix_sdk_problems(suite, required_processes)
+
+
 def gap_list_problems(suite: Suite, today: date) -> Iterator[str]:
     """What is wrong with the list itself, whatever a run reports and whether or not a gap has expired."""
     for gap in suite.gaps:
@@ -181,7 +233,8 @@ class Exam:
     today: date
 
     def problems_in(self, run: dict[str, Any]) -> list[str]:
-        list_problems = [*count_problems(self.suite), *gap_list_problems(self.suite, self.today)]
+        list_problems = [
+            *count_problems(self.suite), *gp_matrix_problems(self.suite), *gap_list_problems(self.suite, self.today)]
         if list_problems:
             return list_problems
         cases = {case.key: case for case in cases_for(self.suite, self.sdk)}
@@ -257,7 +310,8 @@ def repository_suite(gaps_path: Path = SUITE_DIR / "gaps.v1.json") -> Suite:
     return Suite(
         read(SUITE_DIR / "scenarios.v1.json", "scenarios.schema.json"),
         read(SUITE_DIR / "sdks.v1.json", "sdks.schema.json")["sdks"],
-        read(gaps_path, "gaps.schema.json")["gaps"])
+        read(gaps_path, "gaps.schema.json")["gaps"],
+        read(SUITE_DIR / "gp_matrix.v1.json", "gp_matrix.schema.json"))
 
 
 def main() -> int:

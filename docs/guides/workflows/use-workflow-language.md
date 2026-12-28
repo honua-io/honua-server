@@ -183,8 +183,8 @@ workflow:
           concept: /concepts/domain/map.md
       interfaces:
         - kind: mcp
-          operation: honua_studio_set_layer_visibility
-          contract: /studio/mcp-tools.md
+          operation: honua_publish_map
+          contract: /guides/connect/ai-agents-mcp.md
       effect: update
       effectTarget: map_content
       preconditions:
@@ -253,9 +253,10 @@ Keep four observations distinct:
 4. **User outcome:** the visible map, query result, or operational health
    satisfies the original request.
 
-`honua_studio_preview_draft` returns a preview plan. It is not evidence that
-the browser rendered the correct result. Local preview is not a saved version;
-job acceptance is not terminal success; a pending proposal is not publication.
+A server-side `honua_render_map` image previews the requested layers, but is not
+evidence that the hosted map document was published or that a client rendered the
+full application. Local preview is not a saved version;
+job acceptance is not terminal success; a pending `honua_publish_map` proposal is not publication.
 After an interrupted write, inspect the returned durable identity before retrying.
 
 For analysis, verify the selected records, spatial meaning, and output lineage,

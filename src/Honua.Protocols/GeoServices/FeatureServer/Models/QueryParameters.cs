@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Models;
 
-public sealed class QueryParameters
+public sealed record QueryParameters
 {
     public string? Where { get; init; }
 
@@ -52,6 +52,8 @@ public sealed class QueryParameters
     public string? GeometryType { get; init; }
 
     public string? SpatialRel { get; init; }
+
+    public string? RelationParam { get; init; }
 
     public double? Distance { get; init; }
 

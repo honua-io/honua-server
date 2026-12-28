@@ -35,8 +35,9 @@ public sealed class GeometryServiceInfoTests
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
 
-        // Honua does not advertise the reference GSR server version (see NoGeoServicesServerVersionTests).
+        // Honua does not advertise the reference GSR server version.
         root.TryGetProperty("currentVersion", out _).Should().BeFalse();
+        root.TryGetProperty("fullVersion", out _).Should().BeFalse();
         root.TryGetProperty("serviceDescription", out _).Should().BeTrue();
         root.TryGetProperty("maxBufferCount", out var maxBuffer).Should().BeTrue();
         maxBuffer.GetInt32().Should().BeGreaterThan(0);

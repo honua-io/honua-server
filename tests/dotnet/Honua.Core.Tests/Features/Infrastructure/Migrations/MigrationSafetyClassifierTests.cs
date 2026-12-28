@@ -232,6 +232,7 @@ public sealed class MigrationSafetyClassifierTests
     [InlineData("DROP SCHEMA honua CASCADE;", "drop-schema")]
     [InlineData("DROP SEQUENCE honua.layers_id_seq;", "drop-sequence")]
     [InlineData("ALTER TABLE honua.layers RENAME TO layers_v2;", "rename-table")]
+    [InlineData("ALTER INDEX honua.layers_name_idx RENAME TO layers_title_idx;", "rename-index")]
     public void DetectBreakingRules_FlagsEachBreakingPattern(string sql, string expectedRule)
     {
         MigrationSafetyClassifier.DetectBreakingRules(sql).Should().Contain(expectedRule);
@@ -470,6 +471,18 @@ public sealed class MigrationSafetyClassifierTests
         result.Classification.Should().Be(MigrationSafetyClassification.ContractAnnotated);
         result.IsBreaking.Should().BeTrue();
         result.BreakingRules.Should().Contain("drop-column");
+    }
+
+    [Theory]
+    [InlineData("ALTER TABLE honua.layers RENAME CONSTRAINT old_ck TO new_ck;", "rename-constraint")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN required_kind text NOT NULL;", "add-required-column-without-default")]
+    [InlineData("ALTER TABLE honua.layers ADD CONSTRAINT ck_len CHECK (length(name) > 0);", "constrain-existing-columns")]
+    [InlineData("ALTER DOMAIN honua.slug SET NOT NULL;", "constrain-domain")]
+    public void MigrationNarrowingAnalyzer_FlagsNarrowingRules(string sql, string expectedRule)
+    {
+        var rules = MigrationNarrowingAnalyzer.Detect(sql);
+
+        rules.Should().Contain(expectedRule);
     }
 
     [Theory]

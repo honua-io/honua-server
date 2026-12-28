@@ -487,6 +487,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return await ReadSpatialEstimatesAsync(query, SpatialEstimate.CountAndExtent, cancellationToken).ConfigureAwait(false);
     }
 
+    public bool SupportsTopFeatures => false;
+
     public Task<QueryResult<Feature>> QueryTopFeaturesAsync(
         int layerId,
         FeatureQuery query,
@@ -1612,6 +1614,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     {
         var filter = query.SpatialFilter!.Value;
         var filterGeometry = BuildFilterGeometryExpression(query, sql);
+        if (filter.Distance is > 0 &&
+            filter.SpatialRelationship is not (SpatialRelationship.WithinDistance
+                or SpatialRelationship.BeyondDistance
+                or SpatialRelationship.NearestNeighbor))
+        {
+            filterGeometry = BufferFilterGeometry(filterGeometry, query, sql);
+        }
 
         return filter.SpatialRelationship switch
         {
@@ -1627,6 +1636,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             SpatialRelationship.Overlaps => $"ST_Overlaps({geometryColumn}, {filterGeometry})",
             SpatialRelationship.Disjoint => $"ST_Disjoint({geometryColumn}, {filterGeometry})",
             SpatialRelationship.Equals => $"ST_Equals({geometryColumn}, {filterGeometry})",
+            SpatialRelationship.Relation => BuildRelationPredicate((geometryColumn, filterGeometry), filter, sql),
             SpatialRelationship.WithinDistance => BuildDistancePredicate(geometryColumn, filterGeometry, filter, sql, beyond: false),
             SpatialRelationship.BeyondDistance => BuildDistancePredicate(geometryColumn, filterGeometry, filter, sql, beyond: true),
             _ => filter.AntimeridianSplit
@@ -1658,6 +1668,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return TransformFilterGeometryIfNeeded(envelope, new DatumTransformSql.FilterTransform(srid, _storageSrid, query.SpatialFilterDatumTransformation)
             {
                 Relationship = filter.SpatialRelationship,
+                IsEnvelope = true,
             });
         }
 
@@ -1668,6 +1679,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return TransformFilterGeometryIfNeeded(geometry, new DatumTransformSql.FilterTransform(sourceSrid, _storageSrid, query.SpatialFilterDatumTransformation)
         {
             Relationship = filter.SpatialRelationship,
+            IsEnvelope = filter.IsSimpleEnvelope,
         });
     }
 

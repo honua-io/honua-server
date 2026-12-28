@@ -33,15 +33,20 @@ public sealed class IdleTimeoutReadStreamTests
         {
             Encoding.UTF8.GetBytes("one-"),
             Encoding.UTF8.GetBytes("two-"),
-            Encoding.UTF8.GetBytes("three")
+            Encoding.UTF8.GetBytes("three-"),
+            Encoding.UTF8.GetBytes("four-"),
+            Encoding.UTF8.GetBytes("five")
         };
-        await using var inner = ScriptedStream.Finite(chunks, TimeSpan.FromMilliseconds(80));
-        await using var stream = new IdleTimeoutReadStream(inner, TimeSpan.FromMilliseconds(200));
+        // Keep a wide gap between per-chunk delay (200 ms) and idle timeout (800 ms) so
+        // scheduler jitter on busy CI hosts never trips the idle timer, while total
+        // elapsed time (~1,000 ms) still exceeds the idle window.
+        await using var inner = ScriptedStream.Finite(chunks, TimeSpan.FromMilliseconds(200));
+        await using var stream = new IdleTimeoutReadStream(inner, TimeSpan.FromMilliseconds(800));
         using var output = new MemoryStream();
 
         await stream.CopyToAsync(output);
 
-        Encoding.UTF8.GetString(output.ToArray()).Should().Be("one-two-three");
+        Encoding.UTF8.GetString(output.ToArray()).Should().Be("one-two-three-four-five");
     }
 
     [UnitTest]

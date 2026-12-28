@@ -60,6 +60,7 @@ internal static partial class FeatureServerEndpoints
         [
             "returnFieldGroups",
             "returnPbfFeatureEncodings",
+            "returnDomainNames",
             // The GSR client SDKs appends returnAdvancedSymbols to the
             // layer/service metadata GET during ServiceFeatureTable.LoadAsync.
             // Rejecting it here makes LoadAsync return 400, which blocks the entire

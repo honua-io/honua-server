@@ -3,6 +3,8 @@
 
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Forms.Packages;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
@@ -45,14 +47,16 @@ internal sealed class FormOfflinePolicyService
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, $"Published form package '{formId}' was not found.");
         }
 
-        var response = BuildResponse(context, packageVersion);
+        var servicePath = await ResolveServicePathAsync(context, packageVersion.Package.Target?.ServiceId ?? string.Empty, context.RequestAborted)
+            .ConfigureAwait(false);
+        var response = BuildResponse(context, packageVersion, servicePath);
         FormOfflinePolicyLog.PolicyServed(_logger, formId, packageVersion.Version, response.AvailableTransports.Length);
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Pragma = "no-cache";
         return Results.Json(response, FormPackageJsonContext.Default.FormOfflinePolicyResponse);
     }
 
-    private static FormOfflinePolicyResponse BuildResponse(HttpContext context, FormPackageVersion packageVersion)
+    private static FormOfflinePolicyResponse BuildResponse(HttpContext context, FormPackageVersion packageVersion, string servicePath)
     {
         var package = packageVersion.Package;
         var policy = package.OfflinePolicy;
@@ -64,7 +68,7 @@ internal sealed class FormOfflinePolicyService
         if (policy.Enabled && policy.ReplicaTransportEnabled)
         {
             transports.Add("feature-server-replica");
-            AddReplicaLinks(context, serviceId, links);
+            AddReplicaLinks(context, servicePath, links);
         }
 
         if (policy.Enabled && policy.FieldCollectionTransportEnabled)
@@ -89,13 +93,37 @@ internal sealed class FormOfflinePolicyService
         };
     }
 
-    private static void AddReplicaLinks(HttpContext context, string serviceId, List<FormLink> links)
+    internal static async Task<string> ResolveServicePathAsync(HttpContext context, string serviceId, CancellationToken cancellationToken = default)
     {
-        var encodedService = Uri.EscapeDataString(serviceId);
-        links.Add(new FormLink { Rel = "create-replica", Href = Absolute(context, $"/rest/services/{encodedService}/FeatureServer/createReplica"), Method = HttpMethods.Post });
-        links.Add(new FormLink { Rel = "extract-changes", Href = Absolute(context, $"/rest/services/{encodedService}/FeatureServer/extractChanges"), Method = HttpMethods.Post });
-        links.Add(new FormLink { Rel = "synchronize-replica", Href = Absolute(context, $"/rest/services/{encodedService}/FeatureServer/synchronizeReplica"), Method = HttpMethods.Post });
-        links.Add(new FormLink { Rel = "unregister-replica", Href = Absolute(context, $"/rest/services/{encodedService}/FeatureServer/unRegisterReplica"), Method = HttpMethods.Post });
+        if (string.IsNullOrWhiteSpace(serviceId))
+        {
+            return "/rest/services/";
+        }
+
+        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
+        if (graphProvider is not null)
+        {
+            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            var matched = snapshot.Graph.Services.FirstOrDefault(service =>
+                string.Equals(service.Metadata.Id, serviceId, StringComparison.Ordinal)
+                || string.Equals(service.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(MetadataV2ServicePaths.QualifiedName(snapshot.Graph, service), serviceId, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null)
+            {
+                return MetadataV2ServicePaths.GeoServicesPath(snapshot.Graph, matched);
+            }
+        }
+
+        return $"/rest/services/{MetadataV2ServicePaths.EscapePath(serviceId)}";
+    }
+
+    internal static void AddReplicaLinks(HttpContext context, string servicePath, List<FormLink> links)
+    {
+        var trimmed = servicePath.TrimEnd('/');
+        links.Add(new FormLink { Rel = "create-replica", Href = Absolute(context, $"{trimmed}/FeatureServer/createReplica"), Method = HttpMethods.Post });
+        links.Add(new FormLink { Rel = "extract-changes", Href = Absolute(context, $"{trimmed}/FeatureServer/extractChanges"), Method = HttpMethods.Post });
+        links.Add(new FormLink { Rel = "synchronize-replica", Href = Absolute(context, $"{trimmed}/FeatureServer/synchronizeReplica"), Method = HttpMethods.Post });
+        links.Add(new FormLink { Rel = "unregister-replica", Href = Absolute(context, $"{trimmed}/FeatureServer/unRegisterReplica"), Method = HttpMethods.Post });
     }
 
     private static void AddFieldCollectionLinks(HttpContext context, List<FormLink> links)

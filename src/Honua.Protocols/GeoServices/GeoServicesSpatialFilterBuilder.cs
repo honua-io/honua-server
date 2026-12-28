@@ -60,30 +60,19 @@ internal static class GeoServicesSpatialFilterBuilder
             throw new ArgumentException("Distance must be a finite number.");
         }
 
-        // GSR semantics: a `distance` (+ optional `units`) supplied alongside the default
-        // intersects relationship buffers the input geometry by that distance before the
-        // spatial test, matching every feature within the buffer. Without this, the distance
-        // was silently ignored and an exact intersects against a point returned nothing.
-        // A buffer is applied only for intersects; another relationship with a distance would
-        // silently run its exact predicate, so it is refused.
-        if (queryParams.Distance is > 0 && relationship != SpatialRelationship.Intersects)
-        {
-            throw new ArgumentException(
-                $"distance is supported with esriSpatialRelIntersects only, not {queryParams.SpatialRel}.");
-        }
-
+        var relationPattern = ResolveRelationPattern(relationship, queryParams.RelationParam);
         if (queryParams.Distance is > 0)
         {
-            var (distance, unit) = NormalizeDistance(queryParams.Distance.Value, queryParams.Units, linearMetersPerUnit);
-            return SpatialFilter.CreateDistanceFilter(
-                wkbBytes,
-                distance,
-                unit,
-                withinDistance: true,
-                inputSrid) with
-            {
-                ReturnDistance = queryParams.ReturnDistance
-            };
+            return BuildBufferedSpatialFilter(
+                new BufferedSpatialFilterInput
+                {
+                    WkbBytes = wkbBytes,
+                    Relationship = relationship,
+                    RelationPattern = relationPattern,
+                    InputSrid = inputSrid,
+                    LinearMetersPerUnit = linearMetersPerUnit
+                },
+                queryParams);
         }
 
         var isSimpleEnvelope = geometry is
@@ -125,6 +114,7 @@ internal static class GeoServicesSpatialFilterBuilder
         {
             Geometry = wkbBytes,
             SpatialRelationship = relationship,
+            RelationPattern = relationPattern,
             Srid = inputSrid,
             ReturnDistance = queryParams.ReturnDistance,
             IsSimpleEnvelope = isSimpleEnvelope,
@@ -137,8 +127,70 @@ internal static class GeoServicesSpatialFilterBuilder
         };
     }
 
+    private readonly record struct BufferedSpatialFilterInput
+    {
+        public required byte[] WkbBytes { get; init; }
+        public required SpatialRelationship Relationship { get; init; }
+        public string? RelationPattern { get; init; }
+        public int? InputSrid { get; init; }
+        public double? LinearMetersPerUnit { get; init; }
+    }
+
+    private static string? ResolveRelationPattern(SpatialRelationship relationship, string? rawRelationParam)
+    {
+        if (relationship == SpatialRelationship.Relation)
+        {
+            return ParseRelationPattern(rawRelationParam);
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawRelationParam))
+        {
+            _ = ParseRelationPattern(rawRelationParam);
+        }
+
+        return null;
+    }
+
+    private static SpatialFilter BuildBufferedSpatialFilter(
+        BufferedSpatialFilterInput input,
+        QueryParameters queryParams)
+    {
+        var (distance, unit) = NormalizeDistance(queryParams.Distance!.Value, queryParams.Units, input.LinearMetersPerUnit);
+        if (input.Relationship == SpatialRelationship.Intersects)
+        {
+            return SpatialFilter.CreateDistanceFilter(
+                input.WkbBytes,
+                distance,
+                unit,
+                withinDistance: true,
+                input.InputSrid) with
+            {
+                ReturnDistance = queryParams.ReturnDistance
+            };
+        }
+
+        return new SpatialFilter
+        {
+            Geometry = input.WkbBytes,
+            SpatialRelationship = input.Relationship,
+            RelationPattern = input.RelationPattern,
+            Srid = input.InputSrid,
+            Distance = distance,
+            DistanceUnit = unit,
+            ReturnDistance = queryParams.ReturnDistance,
+            IsSimpleEnvelope = false,
+            AllowEnvelopeOnly = false,
+            AntimeridianSplit = false
+        };
+    }
+
     private static SpatialRelationship ParseSpatialRelationship(string? spatialRel)
     {
+        if (string.Equals(spatialRel, "esriSpatialRelRelation", StringComparison.OrdinalIgnoreCase))
+        {
+            return SpatialRelationship.Relation;
+        }
+
         return spatialRel?.ToLowerInvariant() switch
         {
             "esrispatialrelintersects" or null => SpatialRelationship.Intersects,
@@ -155,6 +207,23 @@ internal static class GeoServicesSpatialFilterBuilder
             "beyonddistance" => SpatialRelationship.BeyondDistance,
             _ => throw new ArgumentException($"{InvalidSpatialRelMessagePrefix} {spatialRel}")
         };
+    }
+
+    internal static string ParseRelationPattern(string? relationParam)
+    {
+        if (string.IsNullOrWhiteSpace(relationParam))
+        {
+            throw new ArgumentException("relationParam is required when spatialRel is esriSpatialRelRelation.");
+        }
+
+        var normalized = relationParam.Trim().ToUpperInvariant();
+        if (normalized.Length != 9 || !normalized.All(static ch => ch is '0' or '1' or '2' or 'T' or 'F' or '*'))
+        {
+            throw new ArgumentException(
+                "relationParam must be a 9-character DE-9IM pattern containing only 0, 1, 2, T, F, or *.");
+        }
+
+        return normalized;
     }
 
     private const double MetersPerNauticalMile = 1852.0;

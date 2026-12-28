@@ -99,7 +99,7 @@ public sealed class AgentNoteGeneratorTests
         first.Schema.Should().Be(AgentNoteConstants.Schema);
         first.Kind.Should().Be(AgentNoteConstants.OperationKind);
         first.StableUrls.McpResource.Should().Be("honua://operations/vector/buffer/agents");
-        first.StableUrls.Metadata.Should().Be("/api/v1/capabilities/process/vector/buffer/agents");
+        first.StableUrls.Metadata.Should().Be("/ogc/processes/processes/vector.buffer/agents");
         first.DeclaredCapabilities.Should().Contain(["process.vector.buffer", "entrypoint:job", "mode:async", "output:featurelayer"]);
         first.OperationDetails!.EntryCount.Should().Be(2);
         first.Caveats.Should().Contain(c => c.Contains("source_layer, distance_meters"));

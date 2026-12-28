@@ -34,16 +34,7 @@ internal sealed class DuckDBManagedSource(
             throw new InvalidOperationException("A managed DuckDB source requires one object storage connection and GeoParquet key.");
         }
 
-        Task<string> staged;
-        lock (_gate)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!_staged.TryGetValue((connectionId, key), out staged!))
-            {
-                staged = StageAsync(connectionId, key, cancellationToken);
-                _staged.Add((connectionId, key), staged);
-            }
-        }
+        var staged = GetOrStartStagingTask(connectionId, key);
 
         var path = await staged.WaitAsync(cancellationToken).ConfigureAwait(false);
         var plan = DuckDBExternalSourceSql.BuildExternalSourcePlan(new DuckDBLayerOptions
@@ -53,6 +44,42 @@ internal sealed class DuckDBManagedSource(
             ExternalSource = new DuckDBExternalSourceOptions { Path = path },
         }, resolvedPaths: null);
         await bootstrap.PrepareConnectionAsync(connection, [plan], cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task<string> GetOrStartStagingTask(Guid connectionId, string key)
+    {
+        var cacheKey = (connectionId, key);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_staged.TryGetValue(cacheKey, out var existing))
+            {
+                return existing;
+            }
+
+            // Run staging independent of the first caller's cancellation token so one
+            // canceled request cannot abort another caller sharing the same source.
+            var staged = StageAsync(connectionId, key, CancellationToken.None);
+            _staged.Add(cacheKey, staged);
+            _ = staged.ContinueWith(
+                task =>
+                {
+                    if (task.IsFaulted || task.IsCanceled)
+                    {
+                        lock (_gate)
+                        {
+                            if (_staged.TryGetValue(cacheKey, out var current) && ReferenceEquals(current, task))
+                            {
+                                _staged.Remove(cacheKey);
+                            }
+                        }
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            return staged;
+        }
     }
 
     private async Task<string> StageAsync(Guid connectionId, string key, CancellationToken cancellationToken)
@@ -94,6 +121,11 @@ internal sealed class DuckDBManagedSource(
         {
             DeleteStagedFile(path);
             throw;
+        }
+        finally
+        {
+            // Scope StagingSlots to concurrent downloads rather than the lifetime of cached temp files.
+            StagingSlots.Release();
         }
     }
 
@@ -165,10 +197,6 @@ internal sealed class DuckDBManagedSource(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             DuckDbLog.ManagedSourceCleanupFailed(connectionLogger, ex);
-        }
-        finally
-        {
-            StagingSlots.Release();
         }
     }
 }

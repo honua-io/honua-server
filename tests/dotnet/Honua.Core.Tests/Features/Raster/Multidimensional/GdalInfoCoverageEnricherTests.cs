@@ -95,6 +95,22 @@ public sealed class GdalInfoCoverageEnricherTests
         enriched.Variables.Should().ContainSingle().Which.Name.Should().Be("sst");
     }
 
+    [UnitTheory]
+    [InlineData("days since 1-1-1", "{0,9.96921e+36}")]
+    [InlineData("days since 1-1-1", "{-1000000,10}")]
+    [InlineData("hours since 2026-01-01 00:00:00", "{1e15,2e15}")]
+    public void Enrich_OutOfRangeCfTime_LeavesScanReadableWithoutTemporalExtent(string units, string values)
+    {
+        var json = GdalInfoJson
+            .Replace("hours since 2026-01-01 00:00:00", units, StringComparison.Ordinal)
+            .Replace("{0,6,12}", values, StringComparison.Ordinal);
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), json);
+
+        enriched.Extent.Should().NotBeNull();
+        enriched.Temporal.Should().BeNull();
+    }
+
     [UnitTest]
     public void Enrich_ToleratesEmptyOrInvalidJson()
     {
