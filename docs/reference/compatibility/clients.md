@@ -300,6 +300,24 @@ Current gaps, stated as fact. Protocol-level GeoServices REST parity detail live
 - **OpenUSD/Omniverse export is a preview manifest only** (Pro-gated): no USD
   geometry conversion, USDZ packaging, or Nucleus publishing.
 
+## Feature identifiers
+
+Managed feature storage (`honua.features.objectid`), the core `Feature` model,
+and `MetadataV2ObjectIdField` always identify rows with an integer `OBJECTID`
+(`BIGINT` / `Int64`).
+
+| Surface | Feature id type |
+| --- | --- |
+| GeoServices REST (`FeatureServer` / `MapServer`) | Integer `OBJECTID` only (`Integer` or `BigInteger`). Never serves text ids. |
+| OData | Integer `ObjectId` key (`Edm.Int64`) only. Never serves text ids. |
+| gRPC | `int64` `object_id` only. Never serves text ids. |
+| OGC API Features | Integer `objectid` by default. Serves a text `id` only when a resource explicitly declares a `String` field with semantic role `id.primary` (or an `id` attribute); the underlying row key stays numeric. |
+
+Because GeoServices REST, OData, and gRPC never serve text feature ids, the
+cross-SDK conformance seed uses numeric `objectid` keys so every scenario runs
+across all transports. OGC API Features string-identifier behavior is verified
+directly by `OgcFeaturesStringIdentifierEndpointTests`.
+
 Esri, ArcGIS, and the Esri product names used here are trademarks, registered trademarks, or service
 marks of Esri in the United States and other countries. They identify the products Honua is compatible
 with; Honua is not affiliated with, sponsored by, or endorsed by Esri.

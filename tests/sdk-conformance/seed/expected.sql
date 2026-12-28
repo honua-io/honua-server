@@ -145,6 +145,12 @@ SELECT jsonb_build_object(
                     'epsg3851', pg_temp.vertices(geometry, 3851, 4)) ORDER BY objectid)
                 FROM honua.features WHERE layer_id = 72009)),
         'points_900', pg_temp.layer_totals(72008),
+        'swap_alpha', pg_temp.layer_totals(72010) || jsonb_build_object(
+            'storedId', 72010,
+            'serviceLayerIndex', 72011),
+        'swap_beta', pg_temp.layer_totals(72011) || jsonb_build_object(
+            'storedId', 72011,
+            'serviceLayerIndex', 72010),
         'points_filtered', (
             SELECT jsonb_build_object(
                 'count', count(*) FILTER (WHERE visible),
